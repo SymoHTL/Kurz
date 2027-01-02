@@ -1,0 +1,6 @@
+// expect: error sign-mix at 6
+// rules: T41
+
+long n = 4609434218613702656
+print(double.FromBits(ulong(n)))
+print(double.FromBits(n))

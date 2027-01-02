@@ -1,0 +1,8 @@
+// expect: error keyword-redefined at 6
+// allow: keywords
+// rules: J16
+
+// `cache` and `cached` are the words of forms of the language, and no keyword is declared as either
+keyword cache <name n> from <int start> {
+    int n = start
+}

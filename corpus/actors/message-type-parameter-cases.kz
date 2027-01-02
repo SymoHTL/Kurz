@@ -1,0 +1,49 @@
+// expect: output
+// | 1 sold
+// | nothing is sold
+// | 3
+// | 4
+// rules: U1
+
+data GivenUp
+data Stock(int Left)
+
+// the result of a message can have cases of its own beside what the block gives
+actor Store(int left) {
+    mut int kept = 0
+
+    pub R | GivenUp Write<R: Crosses>((Stock) => R | GivenUp block) => block(Stock(left))
+
+    pub void Keep<T: Crosses>(List<T> items) {
+        kept = kept + items.Count
+    }
+
+    // one that is not `pub` needs no limit: each `send` of it is held to the types it gives
+    void Count<T>(T item) {
+        kept = kept + 1
+    }
+
+    pub int Kept() {
+        send Count("the message comes after this one")
+        return kept
+    }
+}
+
+s = spawn Store(1)
+for wanted in 1..2 {
+    said = s.Write(stock => {
+        if stock.Left < wanted {
+            return GivenUp
+        }
+
+        return "{wanted} sold"
+    }) else {
+        GivenUp => "nothing is sold"
+    }
+    print(said)
+}
+
+send s.Keep(["a", "b"])
+s.Keep([7])
+print(s.Kept())
+print(s.Kept())

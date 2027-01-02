@@ -1,0 +1,692 @@
+// Rows of types with fields of every kind, rows read by a type that has changed since, and bytes that are no row.
+data Street(string Name, int No)
+data Purchase(long Id, string Item, decimal Price, int? Count, List<string> Tags, Street To, string? Note)
+data Whole(
+    bool A, byte B, sbyte C, short D, ushort E, int F, uint G, long H, ulong I, float J, double K, decimal L, string M, timestamp N, duration O,
+    int? P, string? Q, List<int> R, List<string> S, Bytes T, Street U, Nothing V, Street? W, List<Street> X, List<List<int>?> Y, double? Z)
+data Fixed(int A, double? B, Nothing C)
+data Alone(string Text)
+
+ulong DrawnBits(Draws draws) => (ulong(draws.Below(65536)) << 48) + (ulong(draws.Below(65536)) << 32) + (ulong(draws.Below(65536)) << 16) + ulong(draws.Below(65536))
+
+decimal DrawnDecimal(Draws draws) {
+    texts = ["0", "0.00", "1.0", "1.00", "-7.5", "79228162514264337593543950335", "-0.0000000000000000000000000001", "1234.5678"]
+    return decimal.Parse(texts[draws.Below(texts.Count)]) else {
+        ParseError => throw "no decimal"
+    }
+}
+
+T DrawnValue<T>(Draws draws) {
+    match T.Kind {
+        TypeKind.Float => return float(NumberOf(DrawnBits(draws) >> 32, Floats()))
+        TypeKind.Double => return draws.Below(4) == 0 ? double(draws.Below(100)) / 4.0 : NumberOf(DrawnBits(draws), Doubles())
+        TypeKind.Decimal => return DrawnDecimal(draws)
+        TypeKind.Nullable => {
+            T none = null
+            return draws.Below(3) == 0 ? none : DrawnIn(none, draws)
+        }
+        TypeKind.List => {
+            mut T items = []
+            Draw(mut items, draws)
+            return items
+        }
+        TypeKind.Data => return T.Make(f => DrawnValue<f.Type>(draws))
+        else => return Drawn<T>(draws)
+    }
+}
+
+U DrawnIn<U>(U? of, Draws draws) => DrawnValue<U>(draws)
+
+void Draw<U>(mut List<U> items, Draws draws) {
+    for i in 0..<draws.Below(4) {
+        items.Add(DrawnValue<U>(draws))
+    }
+}
+
+Layout LayoutOf<T>() => LayoutFrom(LayoutBytes<T>()) else {
+    NoKey n => throw n.Why
+}
+
+// the way from rows of the type `A` to the type `B`
+Way WayBetween<A, B>() => WayTo(LayoutOf<A>(), LayoutOf<B>(), "T", "") else {
+    Misfit m => throw "{m}"
+}
+
+// What is wrong with a row that comes back from its bytes, or the empty text. The text tells -0.0 from 0.0 and 1.0 from 1.00, which are equal.
+string Returned<T>(T row, List<Way> ways) {
+    back = RowFrom<T>(RowBytes(row, ways.Count - 1, ways[ways.Count - 1]), ways) else {
+        NoRow n => return "{row}: {n.Why}"
+    }
+
+    return back == row && "{back}" == "{row}" ? "" : "{row} comes back as {back}"
+}
+
+string AllReturned<T>(uint seed) {
+    draws = Draws(seed)
+    way = WayBetween<T, T>()
+    for i in 0..<500 {
+        said = Returned(DrawnValue<T>(draws), [way])
+        if said != "" {
+            return said
+        }
+    }
+
+    return ""
+}
+
+test "a row comes back from its bytes, whatever its fields hold" within 60s {
+    for seed in 1U..3U {
+        check(AllReturned<Whole>(seed) == "")
+        check(AllReturned<Purchase>(seed) == "")
+        check(AllReturned<Fixed>(seed) == "")
+        check(AllReturned<Alone>(seed) == "")
+        check(AllReturned<Nothing>(seed) == "")
+        check(AllReturned<Visit>(seed) == "")
+    }
+}
+
+// Bytes in a file outlive the program that wrote them.
+test "a row and a layout have the bytes that files hold" {
+    row = Purchase(1L, "ab", 1.50m, 3, ["x", "", "yz"], Street("c", 2), null)
+    Bytes bytes = [
+        // the layout, the ends of the item, the price, the tags and the street
+        0, 5, 0, 23, 0, 27, 0, 36, 0, 41,
+        // the fixed fields
+        128, 0, 0, 0, 0, 0, 0, 1, 1, 128, 0, 0, 3,
+        // the item, the price, the tags with their count and two ends, the street, the note that is none
+        97, 98, 49, 46, 53, 48, 0, 3, 0, 7, 0, 7, 120, 121, 122, 128, 0, 0, 2, 99, 0
+    ]
+    check(RowBytes(row, 5, WayBetween<Purchase, Purchase>()) == bytes)
+    Bytes layout = [
+        18, 0, 7, 0, 2, 73, 100, 8, 0, 4, 73, 116, 101, 109, 13, 0, 5, 80, 114, 105, 99, 101, 12, 0, 5, 67, 111, 117, 110, 116, 16, 6,
+        0, 4, 84, 97, 103, 115, 17, 13, 0, 2, 84, 111, 18, 0, 2, 0, 4, 78, 97, 109, 101, 13, 0, 2, 78, 111, 6, 0, 4, 78, 111, 116, 101, 16, 13
+    ]
+    check(LayoutBytes<Purchase>() == layout)
+    forms = from p in LayoutOf<Whole>().Parts select p.Of.Is.Number
+    check(forms == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16, 17, 17, 17, 18, 18, 16, 17, 17, 16])
+}
+
+test "the bits of a floating-point number are those of IEEE 754, and give it back" within 60s {
+    numbers = [1.0, 1.5, -2.0, 0.1, 5e-324, 2.2250738585072014e-308, 2.225073858507201e-308, double.MaxValue, -0.0, 0.0, 1.0 / 0.0, -1.0 / 0.0, 4611686018427387904.0]
+    bits = [
+        4607182418800017408UL, 4609434218613702656UL, 13835058055282163712UL, 4591870180066957722UL, 1UL, 4503599627370496UL, 4503599627370495UL,
+        9218868437227405311UL, 9223372036854775808UL, 0UL, 9218868437227405312UL, 18442240474082181120UL, 4886405595696988160UL]
+    for i in 0..<numbers.Count {
+        check(BitsOf(numbers[i], Doubles()) == bits[i])
+    }
+
+    check(BitsOf(double(0.1f), Floats()) == 1036831949UL)
+    check(BitsOf(double(float.MaxValue), Floats()) == 2139095039UL)
+    draws = Draws(1U)
+    mut same = 0
+    mut none = 0
+    for i in 0..<100000 {
+        // every exponent, the one of the numbers below the least normal one and the one of the infinities often
+        n = DrawnBits(draws)
+        d = draws.Below(8) == 0 ? n & 9227875636482146303UL : (draws.Below(8) == 0 ? n | 9218868437227405312UL : n)
+        f = d >> 32
+        same = same + (BitsOf(NumberOf(d, Doubles()), Doubles()) == d ? 1 : 0) + (BitsOf(double(float(NumberOf(f, Floats()))), Floats()) == f ? 1 : 0)
+        none = none + (NumberOf(d, Doubles()) != NumberOf(d, Doubles()) ? 1 : 0) + (NumberOf(f, Floats()) != NumberOf(f, Floats()) ? 1 : 0)
+    }
+
+    // a number that is none loses which one it is
+    check(same + none == 200000)
+    check(none > 10000 && same > 100000)
+}
+
+// 65,535 is the last end that two bytes hold.
+test "a row of more bytes than two can count has ends of four" {
+    way = WayBetween<Purchase, Purchase>()
+    mut text = "0123456789abcdef"
+    while text.Bytes.Count < 65536 {
+        text = "{text}{text}"
+    }
+
+    ends = Purchase(1L, "", 1m, null, [], Street("", 2), null)
+    empty = RowBytes(ends, 0, way).Count
+    for more in -1..1 {
+        item = string.FromUtf8(text.Bytes[0..<65537 - empty + more]) else {
+            InvalidUtf8 => throw "no text"
+        }
+
+        row = ends with { Item = item }
+        b = RowBytes(row, 7, way)
+        // four ends and the count of the tags
+        check(b.Count == 65537 + more + (more > 0 ? 10 : 0))
+        check(b[0] == (more > 0 ? 128 : 0) && b[1] == 7)
+        check(Returned(row, [way]) == "")
+    }
+}
+
+// The versions of a type: fields in another order, one gone, one more that can be null, one of a wider number, one that can be null now, and the same in a
+// type that a field, a list and a nullable field hold. The items of a list can be null now, and one number is another one and can be null.
+data Old(long Id, string Name, int Age, Street At, List<Street> Others, Street? Last, bool Gone, List<short> Points, int? Seen)
+data StreetNow(string? Town, long No, string? Name, int? Floor)
+data Now(List<StreetNow?> Others, string? Name, string? Mail, StreetNow? At, long Id, StreetNow? Last, List<int>? Marks, decimal? Age, List<double?> Points, long? Seen)
+
+StreetNow Moved(Street s) => StreetNow(null, s.No, s.Name, null)
+
+StreetNow? MovedToo(Street s) => Moved(s)
+
+double? Wide(short n) => double(n)
+
+Now Changed(Old o) {
+    last = o.Last
+    seen = o.Seen
+    long? now = seen == null ? null : long(seen)
+    return Now(
+        (from s in o.Others select MovedToo(s)), o.Name, null, Moved(o.At), o.Id, last == null ? null : Moved(last), null, decimal(o.Age),
+        (from n in o.Points select Wide(n)), now)
+}
+
+test "a row is read by a type that has changed since, each field by its name" {
+    draws = Draws(5U)
+    ways = [WayBetween<Old, Now>(), WayBetween<Now, Now>()]
+    for i in 0..<500 {
+        old = DrawnValue<Old>(draws)
+        row = RowFrom<Now>(RowBytes(old, 0, WayBetween<Old, Old>()), ways) else {
+            NoRow n => throw n.Why
+        }
+
+        check(row == Changed(old))
+        check(Returned(DrawnValue<Now>(draws), ways) == "")
+    }
+}
+
+test "a field that the type does not have is not looked at" {
+    street = Street("Main", 1)
+    mut b = RowBytes(Old(1L, "Ann", 30, street, [], null, true, [], null), 0, WayBetween<Old, Old>())
+    // the last but one of the fixed fields, behind four ends, a long and an int
+    check(b[22] == 1)
+    b[22] = 9
+    match RowFrom<Old>(b, [WayBetween<Old, Old>()]) {
+        Old own => throw "the byte 9 was read as {own.Gone}"
+        NoRow n => check(n.Why == "a bool that is neither")
+    }
+
+    row = RowFrom<Now>(b, [WayBetween<Old, Now>()]) else {
+        NoRow n => throw n.Why
+    }
+
+    check(row.Id == 1L && row.At == Moved(street))
+}
+
+data Narrow(sbyte A, byte B, short C, ushort D, int E, uint F, long G, ulong H, float I)
+data Shorts(short A, short B)
+data UShorts(ushort B)
+data Ints(int A, int B, int C, int D)
+data UInts(uint B, uint D)
+data Longs(long A, long B, long C, long D, long E, long F)
+data ULongs(ulong B, ulong D, ulong F)
+data Floated(float A, float B, float C, float D)
+data Doubled(double A, double B, double C, double D, double E, double F, double I)
+data Decimals(decimal A, decimal B, decimal C, decimal D, decimal E, decimal F, decimal G, decimal H)
+
+// the row as a type of wider numbers has it
+T Widened<T>(Narrow n) => RowFrom<T>(RowBytes(n, 0, WayBetween<Narrow, Narrow>()), [WayBetween<Narrow, T>()]) else {
+    NoRow e => throw e.Why
+}
+
+test "a number is read as one of each type that has all its values, and as one of no other" {
+    least = Narrow(
+        sbyte.MinValue, byte.MinValue, short.MinValue, ushort.MinValue, int.MinValue, uint.MinValue, long.MinValue, ulong.MinValue, -float.MaxValue)
+    most = Narrow(
+        sbyte.MaxValue, byte.MaxValue, short.MaxValue, ushort.MaxValue, int.MaxValue, uint.MaxValue, long.MaxValue, ulong.MaxValue, float.MaxValue)
+    for n in [least, most, Narrow(-1, 1, -1, 1, -1, 1U, -1L, 1UL, 0.1f)] {
+        check(Widened<Shorts>(n) == Shorts(n.A, n.B))
+        check(Widened<UShorts>(n) == UShorts(n.B))
+        check(Widened<Ints>(n) == Ints(n.A, n.B, n.C, n.D))
+        check(Widened<UInts>(n) == UInts(n.B, n.D))
+        check(Widened<Longs>(n) == Longs(n.A, n.B, n.C, n.D, n.E, n.F))
+        check(Widened<ULongs>(n) == ULongs(n.B, n.D, n.F))
+        check(Widened<Floated>(n) == Floated(n.A, n.B, n.C, n.D))
+        check(Widened<Doubled>(n) == Doubled(n.A, n.B, n.C, n.D, n.E, n.F, n.I))
+        check(Widened<Decimals>(n) == Decimals(n.A, n.B, n.C, n.D, n.E, n.F, n.G, n.H))
+    }
+
+    mut wider = List<string>()
+    for a in 1..18 {
+        for b in 1..18 {
+            narrow = Form.From(a) else {
+                Invalid => throw "a form that is none"
+            }
+
+            wide = Form.From(b) else {
+                Invalid => throw "a form that is none"
+            }
+
+            if Widens(narrow, wide) {
+                wider.Add("{narrow} {wide}")
+            }
+        }
+    }
+
+    all = [
+        "Byte Short", "Byte UShort", "Byte Int", "Byte UInt", "Byte Long", "Byte ULong", "Byte Float", "Byte Double", "Byte Decimal",
+        "SByte Short", "SByte Int", "SByte Long", "SByte Float", "SByte Double", "SByte Decimal",
+        "Short Int", "Short Long", "Short Float", "Short Double", "Short Decimal",
+        "UShort Int", "UShort UInt", "UShort Long", "UShort ULong", "UShort Float", "UShort Double", "UShort Decimal",
+        "Int Long", "Int Double", "Int Decimal", "UInt Long", "UInt ULong", "UInt Double", "UInt Decimal", "Long Decimal", "ULong Decimal", "Float Double"
+    ]
+    check(wider == all)
+}
+
+data Asks(int Name)
+data AsksDeep(List<StreetAsked> Others)
+data StreetAsked(string Name, int No, string Town)
+data AsksNull(string? Age)
+data AsksLess(int Id)
+data AsksOther(float Age)
+data AsksSure(int Seen)
+data AsksWhole(Street Last)
+data AsksPart(List<string> Others)
+data AsksNew(string Mail = "")
+
+string Unfit<B>() {
+    WayTo(LayoutOf<Old>(), LayoutOf<B>(), "Users", "") else {
+        Misfit m => return "{m.Table} {m.Field}: {m.Why}"
+    }
+
+    return ""
+}
+
+test "a type that does not fit the rows is told the table, the field and why" {
+    check(Unfit<Asks>() == "Users Name: the rows hold string, and the type int")
+    check(Unfit<AsksDeep>() == "Users Others[].Town: the rows do not have it, and it cannot be null")
+    check(Unfit<AsksNull>() == "Users Age: the rows hold int, and the type string?")
+    // the way back from a type with more values
+    check(Unfit<AsksLess>() == "Users Id: the rows hold long, and the type int")
+    check(Unfit<AsksOther>() == "Users Age: the rows hold int, and the type float")
+    check(Unfit<AsksSure>() == "Users Seen: the rows hold int?, and the type int")
+    check(Unfit<AsksWhole>() == "Users Last: the rows hold data?, and the type data")
+    check(Unfit<AsksPart>() == "Users Others[]: the rows hold data, and the type string")
+    // no generic code can read the value a field has where none is given
+    check(Unfit<AsksNew>() == "Users Mail: the rows do not have it, and it cannot be null")
+    check(NameOf(LayoutOf<Whole>().Parts[24].Of) == "List<List<int>?>")
+}
+
+data Sized(int A) {
+    pub int Twice = A * 2
+}
+
+data Holding(int A, Sized B)
+data Counted(int A) {
+    int twice = A * 2
+}
+
+data Linked(int A, Linked? Next)
+
+// The number that the layout of a table gets that has so many others.
+int LastLayout(int others) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open() else {
+        IoError => return -3
+        Damaged => return -3
+    }
+
+    rows = TypedRows<Street>(Tables(pages, NoPage()), "Streets", LayoutBytes<Street>())
+    own = WayBetween<Street, Street>()
+    while rows.Ways.Count < others {
+        rows.Ways.Add(own)
+    }
+
+    rows.Keep() else {
+        Stopped => return -3
+        IoError => return -3
+        Damaged => return -3
+    }
+
+    check(Returned(Street("Main", 1), rows.Ways) == "")
+    return rows.Number
+}
+
+// The number of bytes of a row whose type is no row's, or whose value is not one of its own type.
+int RowCount(int kind) {
+    if kind == 0 {
+        return RowBytes(Counted(1), 0, WayBetween<Counted, Counted>()).Count
+    }
+
+    if kind == 1 {
+        return RowBytes(Sized(1), 0, WayBetween<Sized, Sized>()).Count
+    }
+
+    if kind == 2 {
+        return RowBytes(Holding(1, Sized(1)), 0, WayBetween<Holding, Holding>()).Count
+    }
+
+    if kind == 3 {
+        Animal rex = Dog(1, "Rex")
+        return RowBytes(rex, 0, WayBetween<Animal, Animal>()).Count
+    }
+
+    if kind == 4 {
+        return RowBytes(Stay(Dog(1, "Rex"), 2), 0, WayBetween<Stay, Stay>()).Count
+    }
+
+    if kind == 5 {
+        return LayoutBytes<Linked>().Count
+    }
+
+    if kind >= 7 {
+        return LastLayout(Large() - 8 + kind)
+    }
+
+    row = RowFrom<Sized>([0, 0, 128, 0, 0, 1, 128, 0, 0, 2], [WayBetween<Sized, Sized>()]) else {
+        NoRow => return -2
+    }
+
+    return row.Twice
+}
+
+test "a row says all of its value and names its layout, or the call crashes" {
+    counts = [6, -1, -1, -1, -1, -1, -1, 32767, -1]
+    for kind in 0..8 {
+        count = attempt { RowCount(kind) } else {
+            Crashed => -1
+        }
+
+        check(count == counts[kind])
+    }
+}
+
+void Met(mut List<string> ways, string way) {
+    if !ways.Contains(way) {
+        ways.Add(way)
+    }
+}
+
+Bytes Spoiled(Draws draws, Bytes from) {
+    mut b = from
+    for i in 0..draws.Below(3) {
+        what = draws.Below(4)
+        if what == 0 || b.Count == 0 {
+            b.Add(byte(draws.Below(256)))
+        } else if what == 1 {
+            b = b[0..<draws.Below(b.Count)]
+        } else {
+            b[draws.Below(b.Count)] = byte(draws.Below(2) == 0 ? draws.Below(4) : draws.Below(256))
+        }
+    }
+
+    return b
+}
+
+data Priced(decimal Price)
+data Basket(List<string> Items)
+
+string Why<T>(Bytes bytes, int at, byte with_, Way way) {
+    mut b = bytes
+    b[at] = with_
+    RowFrom<T>(b, [way]) else {
+        NoRow n => return n.Why
+    }
+
+    return ""
+}
+
+test "one changed byte of a row is found where the row could not be read" {
+    b = RowBytes(Purchase(1L, "ab", 1.50m, 3, ["x", "", "yz"], Street("c", 2), null), 0, WayBetween<Purchase, Purchase>())
+    own = WayBetween<Purchase, Purchase>()
+    priced = WayBetween<Purchase, Priced>()
+    check(Why<Purchase>(b, 1, 1, own) == "a layout that its table does not have")
+    // the mark of the count
+    check(Why<Purchase>(b, 18, 1, own) == "")
+    check(Why<Purchase>(b, 18, 2, own) == "a value without the mark that says whether it is null")
+    // the end of the item, which is where the price starts, among the ends, and behind the end of the price
+    check(Why<Priced>(b, 3, 23, priced) == "")
+    check(Why<Priced>(b, 3, 5, priced) == "a field that stands outside of its value")
+    check(Why<Priced>(b, 3, 28, priced) == "a field that stands outside of its value")
+    // the end of the price behind the row
+    check(Why<Priced>(b, 5, 200, priced) == "a field that stands outside of its value")
+    // the count of the tags: as many as the bytes have ends for, and one more
+    check(Why<Purchase>(b, 30, 4, own) == "an item that stands outside of its list")
+    check(Why<Purchase>(b, 30, 5, own) == "a list that has not as many items as it says")
+    // a count that is no int
+    check(Why<Basket>([128, 0, 0, 255, 255, 255], 2, 255, WayBetween<Basket, Basket>()) == "a list that has not as many items as it says")
+}
+
+string WhyNone<T>(Bytes bytes) {
+    RowFrom<T>(bytes, [WayBetween<T, T>()]) else {
+        NoRow n => return n.Why
+    }
+
+    return ""
+}
+
+// the bytes of a row, and `behind` after them
+Bytes RowOfIts<T>(T row, Bytes behind) {
+    mut b = RowBytes(row, 0, WayBetween<T, T>())
+    b.AddRange(behind)
+    return b
+}
+
+test "a row has as many bytes as its parts take, and none behind them" {
+    row = RowOfIts(Fixed(1, null, Nothing), [])
+    check(WhyNone<Fixed>(row) == "")
+    check(WhyNone<Fixed>(RowOfIts(Fixed(1, null, Nothing), [0])) == "bytes behind a value")
+    check(WhyNone<Fixed>(row[0..<row.Count - 1]) == "a value cut short")
+    // a text that is null, as the last part of a row
+    noted = Purchase(1L, "ab", 1.50m, 3, [], Street("c", 2), null)
+    check(WhyNone<Purchase>(RowOfIts(noted, [])) == "")
+    check(WhyNone<Purchase>(RowOfIts(noted, [0])) == "bytes behind a value")
+    // a text that is the last part takes as many bytes as there are
+    check(WhyNone<Alone>(RowOfIts(Alone("ab"), "c".Bytes)) == "")
+}
+
+// Rows and layouts of which some bytes were changed: each is read or is none, and those that are read have bytes that give the same row again.
+test "bytes that are no row are none, and no crash" within 120s {
+    draws = Draws(9U)
+    mut ways = List<string>()
+    mut rows = 0
+    own = WayBetween<Whole, Whole>()
+    for i in 0..<20000 {
+        row = RowFrom<Whole>(Spoiled(draws, RowBytes(DrawnValue<Whole>(draws), 0, own)), [own]) else {
+            NoRow n => {
+                Met(mut ways, n.Why)
+                continue
+            }
+        }
+
+        rows = rows + 1
+        check(Returned(row, [own]) == "")
+    }
+
+    check(rows > 1000)
+    check(ways.Contains("a layout that its table does not have") && ways.Contains("no number of a layout"))
+    check(ways.Contains("a value cut short") && ways.Contains("a value without the mark that says whether it is null"))
+    check(ways.Contains("a field that stands outside of its value") && ways.Contains("an item that stands outside of its list"))
+    check(ways.Contains("a list without its count") && ways.Contains("a list that has not as many items as it says"))
+    check(ways.Contains("a decimal that is none") && ways.Contains("a text that is no UTF-8") && ways.Contains("a bool that is neither"))
+    check(ways.Contains("bytes behind a value"))
+    check(ways.Count == 13)
+}
+
+test "bytes that are no layout are none, and a layout that nobody wrote gives rows or none" within 120s {
+    draws = Draws(11U)
+    mut ways = List<string>()
+    mut read = 0
+    for i in 0..<20000 {
+        layout = LayoutFrom(Spoiled(draws, LayoutBytes<Old>())) else {
+            NoKey n => {
+                Met(mut ways, n.Why)
+                continue
+            }
+        }
+
+        way = WayTo(layout, LayoutOf<Now>(), "", "") else {
+            Misfit => {
+                Met(mut ways, "a misfit")
+                continue
+            }
+        }
+
+        RowFrom<Now>(RowBytes(DrawnValue<Old>(draws), 0, WayBetween<Old, Old>()), [way]) else {
+            NoRow => {
+                Met(mut ways, "no row")
+                continue
+            }
+        }
+
+        read = read + 1
+    }
+
+    check(read > 100)
+    check(ways.Contains("a misfit") && ways.Contains("no row") && ways.Contains("a form that is none") && ways.Contains("a name cut short"))
+    check(ways.Contains("bytes behind the layout") && ways.Contains("a number cut short") && ways.Contains("a text that is no UTF-8"))
+    check(ways.Count == 7)
+    // lists in one another, one too many
+    mut deep = Bytes()
+    for i in 0..64 {
+        deep.Add(17)
+    }
+
+    mut fits = deep[0..<64]
+    fits.Add(1)
+    deep.Add(1)
+    check(NameOfBytes(fits).Bytes.Count == 64 * 6 + 4)
+    check(NameOfBytes(deep) == "a layout nested too deep")
+}
+
+string NameOfBytes(Bytes bytes) {
+    layout = LayoutFrom(bytes) else {
+        NoKey n => return n.Why
+    }
+
+    return NameOf(layout)
+}
+
+string | IoError | Damaged | Misfit Told(Tables tables) => "{RowsIn<Street>(tables, "User").Ways.Count}"
+
+// A store with a table of the first type, opened again by a program with the second one and by one with the first.
+string | Stopped | IoError | Damaged | Misfit | NoRow | Missing Versions(HinderedDisk disk) {
+    pages = Pages(disk, 512, 0)
+    pages.Open()
+    tables = Tables(pages, pages.Current.Root)
+    street = Street("Main", 1)
+    ann = Old(1L, "Ann", 30, street, [street], null, true, [7], 9)
+    // read before a row is there, as a table is that has no layout yet
+    early = RowsIn<Old>(tables, "Users")
+    rows = RowsIn<Old>(tables, "Users")
+    tables.Of("Users").Put(KeyBytes(1L), BytesFor(rows, ann))
+    tables.Of("Users").Put(KeyBytes(2L), BytesFor(early, ann with { Id = 2L }))
+    // another table counts its own
+    tables.Of("User").Put(KeyBytes(1L), BytesFor(RowsIn<Street>(tables, "User"), street))
+    // the second type that writes to a table finds the layout that came after its look at it
+    second = RowsIn<Now>(tables, "Both")
+    tables.Of("Both").Put(KeyBytes(1L), BytesFor(RowsIn<Old>(tables, "Both"), ann))
+    BytesFor(second, Changed(ann))
+    check(second.Number == 1 && RowOf(second, tables.Of("Both").Get(KeyBytes(1L))) == Changed(ann))
+    pages.Commit(tables.Save(), true)
+
+    // a state that is given up takes its layout with it
+    lost = Tables(pages, pages.Current.Root)
+    BytesFor(RowsIn<Now>(lost, "Users"), Changed(ann))
+    lost.Save()
+    pages.Undo()
+
+    next = Tables(pages, pages.Current.Root)
+    now = RowsIn<Now>(next, "Users")
+    // what meets a read that the disk refuses goes on where it is asked again
+    disk.Reads = 0
+    refused = BytesFor(now, Changed(ann)) else {
+        IoError => Bytes()
+    }
+
+    mut said = "{refused.Count} {now.Ways.Count} {now.Number}"
+    check(RowOf(now, next.Of("Users").Get(KeyBytes(2L))) == Changed(ann with { Id = 2L }))
+    next.Of("Users").Put(KeyBytes(3L), BytesFor(now, Changed(ann)))
+    pages.Commit(next.Save(), true)
+
+    pages.Open()
+    last = Tables(pages, pages.Current.Root)
+    again = RowsIn<Now>(last, "Users")
+    said = "{said}, {again.Ways.Count} {again.Number}"
+    check(RowOf(again, last.Of("Users").Get(KeyBytes(3L))) == Changed(ann))
+    check(RowOf(again, last.Of("Users").Get(KeyBytes(1L))) == Changed(ann))
+    said = "{said}, {RowsIn<Street>(last, "User").Ways.Count}"
+    // an entry of the layouts that is none
+    last.Of(LayoutsTable()).Put(LayoutPlace("User", 1), [18, 0, 1])
+    spoiled = Told(last) else {
+        Damaged d => d.Why
+    }
+
+    said = "{said}, {spoiled}"
+    // the first program again: its layout is there, and a row of the other one may have no name
+    RowsIn<Old>(last, "Users") else {
+        Misfit m => return "{said}, {m.Field}"
+    }
+
+    return "a misfit is taken"
+}
+
+test "a table keeps each layout once, and gives the rows of an older one" {
+    said = Versions(HinderedDisk(TestDisk(Bytes(), Recorded()))) else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+        Misfit m => "{m}"
+        NoRow n => n.Why
+        Missing => "missing"
+    }
+
+    check(said == "0 1 -1, 2 1, 1, a layout of a table, here or under this page: a number cut short, Name")
+}
+
+data Lodger(int Id, string Name, int? Age, string? Note, long Paid)
+
+// for each field, whether these rows have the same bytes there
+List<bool> SameIn(Bytes a, Bytes b) {
+    ways = [WayBetween<Lodger, Lodger>()]
+    mut same = List<bool>()
+    for i in 0..<5 {
+        same.Add(SameField(a, b, ways, i))
+    }
+
+    return same
+}
+
+test "a field of two rows in one layout is the same where its value is, and nothing is said of one in another layout or cut short" {
+    way = WayBetween<Lodger, Lodger>()
+    mut filled = Bytes()
+    for i in 0..<70000 {
+        filled.Add(120)
+    }
+
+    wide = TextOf(filled) else {
+        NoKey n => throw n.Why
+    }
+    names = ["", "a", "ab", "ac", "abc", wide, "{wide}y"]
+    mut rows = List<Lodger>()
+    mut written = List<Bytes>()
+    for i in 0..<60 {
+        rows.Add(Lodger(i % 2, names[i % 7], i % 3 == 0 ? null : i % 4 * 256, i % 5 == 0 ? null : names[i % 4], long(i % 3) << 40))
+        written.Add(RowBytes(rows[i], 0, way))
+    }
+
+    mut same = 0
+    for i in 0..<60 {
+        for k in 0..<60 {
+            a = rows[i]
+            b = rows[k]
+            told = SameIn(written[i], written[k])
+            // a row with a text so long says where its fields end in more bytes, and nothing is said of it beside one without
+            if (a.Name.Bytes.Count > 60000) != (b.Name.Bytes.Count > 60000) {
+                check(told == [false, false, false, false, false])
+                continue
+            }
+
+            check(told == [a.Id == b.Id, a.Name == b.Name, a.Age == b.Age, a.Note == b.Note, a.Paid == b.Paid])
+            same = same + (told.Contains(true) && told.Contains(false) ? 1 : 0)
+        }
+    }
+
+    check(same > 500)
+    row = RowBytes(Lodger(7, "Ann", 40, "a note", 5L), 0, way)
+    none = [false, false, false, false, false]
+    check(SameIn(RowBytes(Lodger(7, "Ann", 40, "a note", 5L), 1, way), row) == none)
+    for n in 0..<row.Count {
+        told = SameIn(row[0..<n], row)
+        // the numbers stand up to 21 and the name up to 24, and the note goes to the end of the row, wherever that is
+        check(told == (n < 21 ? none : [true, n >= 24, true, false, true]))
+    }
+}

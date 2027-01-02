@@ -1,0 +1,11 @@
+// expect: error snapshot-outside at 6
+// rules: Y20
+
+// a function stores no text, since each of its calls would share the one place beside its value
+void Holds(int total) {
+    check snapshot(total)
+}
+
+test "holds" {
+    Holds(42)
+}

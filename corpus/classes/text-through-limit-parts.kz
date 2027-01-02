@@ -1,0 +1,40 @@
+// expect: output
+// | [[K1, K2]]
+// | [[a: K3]]
+// | [none]
+// | [K4]
+// | [K4]
+// | [null]
+// | [Node { N = 1, Next = Node { N = 2, Next = null } }]
+// | [Slot { Held = K5 }]
+// rules: A10
+
+// a list, a map, a nullable value and a `data` value meet a limit whose one method is `string Text()` where each part of them has a text
+interface Texty {
+    string Text()
+}
+
+class K(int n) {
+    pub string Text() => "K{n}"
+}
+
+data Node(int N, Node? Next)
+
+data Slot(K Held)
+
+string Show<T: Texty>(T item) => "[{item.Text()}]"
+
+string Of<T: Texty>(T? item) => item == null ? "[none]" : Show(item)
+
+print(Show([K(1), K(2)]))
+mut m = Map<string, K>()
+m["a"] = K(3)
+print(Show(m))
+K? none = null
+print(Of(none))
+K? four = K(4)
+print(Of(four))
+print(Show<K?>(four))
+print(Show<K?>(none))
+print(Show(Node(1, Node(2, null))))
+print(Show(Slot(K(5))))

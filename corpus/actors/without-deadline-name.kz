@@ -1,0 +1,10 @@
+// expect: output
+// | 7
+// | 5
+// rules: U70
+
+// both words are names where no block `without deadline { ... }` stands
+deadline = 4
+without = deadline + 1
+print(without + 2)
+print(without)

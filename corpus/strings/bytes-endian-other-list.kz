@@ -1,0 +1,7 @@
+// expect: error unknown-name at 6
+// rules: X17
+
+mut xs = List<int>()
+// a list of other items has no such member
+xs.AddLittleEndian(1)
+print(xs)

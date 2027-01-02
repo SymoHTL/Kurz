@@ -1,0 +1,28 @@
+// expect: output
+// | already exists: taken.txt
+// | already exists: lost
+// | not found: none
+// rules: S1, S38
+
+void | IoError Refused() {
+    File.WriteAll("taken.txt", "1".Bytes)
+    File.CreateSymbolicLink("lost", "nowhere")
+    File.CreateSymbolicLink("taken.txt", "nowhere") else {
+        IoError e => print(e)
+    }
+
+    // a link that leads nowhere has its path too
+    Directory.CreateSymbolicLink("lost", "nowhere") else {
+        IoError e => print(e)
+    }
+    target = File.LinkTarget("none") else {
+        IoError e => "{e}"
+    }
+    print(target ?? "no link")
+    File.Delete("taken.txt")
+    File.Delete("lost")
+}
+
+Refused() else {
+    IoError e => print(e)
+}

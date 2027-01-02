@@ -1,0 +1,90 @@
+// The checks of holders.kz: at which `move` another variable is proven to hold the value, and what ends the proof (U12, U47). No program reads the holder
+// behind the `move`, which ends it too.
+
+string Movers() => "class Job(mut int N)\nclass Box \{\n    pub mut Job? Item = null\n    pub mut weak Job? Seen = null\n    pub void Clear() \{\n        Item = null\n    }\n}\nclass Holder(Job Item)\nclass Made \{\n    pub mut int N = 0\n    pub Made(Job job) \{\n        N = job.N\n    }\n}\ndata Card(string Name, Job Item)\nint Count(Job job) => job.N\nvoid Emptied(Box full) => full.Clear()\nactor Worker \{\n    pub void Run(Job job) => print(job.N)\n}\nw = spawn Worker()\none = Job(1)\n"
+
+// Whether the `move` behind the lines `between` is told to copy; a program with an error or another lint says so.
+string HolderSheet(string between) {
+    text = "{Movers()}{between}\nw.Run(move one)\n"
+    line = text.Split("\n").Count - 1
+    said = LintsOf(text)
+    return said == "" ? "no" : (said == "{line} move-copies" ? "yes" : said)
+}
+
+test "a move of what another variable is proven to hold is a lint, whichever way that one took it (U12, U47)" {
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Add(one)") == "yes")
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Insert(0, one)") == "yes")
+    check(HolderSheet("mut jobs = [Job(2)]\njobs[0] = one") == "yes")
+    check(HolderSheet("mut jobs = Map<string, Job>()\njobs[\"a\"] = one") == "yes")
+    check(HolderSheet("box = Box()\nbox.Item = one") == "yes")
+    check(HolderSheet("box = Box()\nbox.Seen = one") == "yes")
+    check(HolderSheet("mut same = Job(2)\nprint(same.N)\nsame = one") == "yes")
+    check(HolderSheet("mut jobs = [Job(3)]\nprint(jobs.Count)\njobs = [Job(2), one]") == "yes")
+    check(HolderSheet("mut held = Holder(Job(2))\nprint(held.Item.N)\nheld = Holder(one)") == "yes")
+    check(HolderSheet("mut card = Card(\"b\", Job(2))\nprint(card.Name)\ncard = Card(\"a\", one)") == "yes")
+    check(HolderSheet("mut cards = [Card(\"b\", Job(2))]\nprint(cards.Count)\ncards = [Card(\"a\", one)]") == "yes")
+    // an item more lets go of none, and so does a read of the value itself
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Add(one)\njobs.Add(Job(2))\njobs.Insert(0, Job(3))") == "yes")
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Add(one)\nprint(one.N)") == "yes")
+}
+
+test "what may have let go of the value ends the proof, and a call that keeps what it likes begins none (U12, U47)" {
+    check(HolderSheet("mut made = Made(Job(2))\nprint(made.N)\nmade = Made(one)") == "no")
+    check(HolderSheet("print(Count(one))") == "no")
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Add(copy one)") == "no")
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Add(one)\njobs.Clear()") == "no")
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Add(one)\njobs = List<Job>()") == "no")
+    // a read of the holder, whatever it does
+    check(HolderSheet("mut jobs = List<Job>()\njobs.Add(one)\nprint(jobs.Count)") == "no")
+    // one way of two alone
+    check(HolderSheet("mut jobs = List<Job>()\nif one.N > 1 \{\n    jobs.Add(one)\n}") == "no")
+    check(HolderSheet("if one.N > 0 \{\n    mut jobs = List<Job>()\n    jobs.Add(one)\n}") == "no")
+    // the instance itself, another name of it and a lambda that reads it
+    check(HolderSheet("box = Box()\nbox.Item = one\nbox.Clear()") == "no")
+    check(HolderSheet("box = Box()\nsame = box\nbox.Item = one\nEmptied(same)") == "no")
+    check(HolderSheet("box = Box()\nclear = () => box.Clear()\nbox.Item = one\nclear()") == "no")
+    check(HolderSheet("box = Box()\nbox.Item = one\nprint(one.N)") == "no")
+}
+
+test "an instance given to a `mut` parameter, which may put another in its place, is held by none (U12, U47, M7)" {
+    given = "{Movers()}void Renew(mut Job j) \{\n    j = Job(j.N + 1)\n}\nw.Run(copy one)\nmut two = Job(2)\nmut jobs = List<Job>()\n"
+    line = given.Split("\n").Count + 2
+    check(LintsOf("{given}Renew(mut two)\njobs.Add(two)\nw.Run(move two)\n") == "{line} move-copies")
+    check(LintsOf("{given}jobs.Add(two)\nRenew(mut two)\nw.Run(move two)\n") == "")
+}
+
+// The same for a list, a map or a `data` value that is moved, which a change through its own name gives a block of its own (M3).
+string ValueSheet(string type, string between) {
+    text = "{Movers()}actor Taker \{\n    pub void Take({type} held) => print(\"taken\")\n}\nt = spawn Taker()\nw.Run(copy one)\n{between}\nt.Take(move a)\n"
+    line = text.Split("\n").Count - 1
+    said = LintsOf(text)
+    return said == "" ? "no" : (said == "{line} move-copies" ? "yes" : said)
+}
+
+test "a value that is no instance is held as long as its own variable is not read again, and always where that one is not mut (U12, U47, M3)" {
+    check(ValueSheet("List<Job>", "a = [one]\nmut b = [Job(2)]\nprint(b.Count)\nb = a") == "yes")
+    check(ValueSheet("List<Job>", "a = [one]\nmut outer = List<List<Job>>()\nouter.Add(a)\nprint(a.Count)") == "yes")
+    check(ValueSheet("List<Job>", "mut a = [one]\nmut b = [Job(2)]\nprint(b.Count)\na.Add(Job(2))\nb = a") == "yes")
+    check(ValueSheet("List<Job>", "mut a = [one]\nmut b = [Job(2)]\nprint(b.Count)\nb = a\na.Add(Job(2))") == "no")
+    check(ValueSheet("List<Job>", "mut a = [one]\nmut b = [Job(2)]\nprint(b.Count)\nb = a\na.Clear()") == "no")
+    check(ValueSheet("List<Job>", "mut a = [one]\nmut b = [Job(2)]\nprint(b.Count)\nb = a\na[0] = Job(2)") == "no")
+    check(ValueSheet("List<Job>", "mut a = [one]\nmut outer = List<List<Job>>()\nouter.Add(a)\na.Add(Job(2))") == "no")
+    check(ValueSheet("List<Job>", "mut a = [one]\nmut outer = List<List<Job>>()\na.Add(Job(2))\nouter.Add(a)") == "yes")
+    // an item added to the second name of a list gives that name a list of its own
+    check(ValueSheet("List<Job>", "a = [one]\nmut b = [Job(2)]\nprint(b.Count)\nb = a\nb.Add(Job(2))") == "no")
+    check(ValueSheet("Map<string, Job>", "mut a = Map<string, Job>()\nmut outer = List<Map<string, Job>>()\na[\"x\"] = one\nouter.Add(a)") == "yes")
+    check(ValueSheet("Map<string, Job>", "mut a = Map<string, Job>()\nmut outer = List<Map<string, Job>>()\nouter.Add(a)\na[\"x\"] = one") == "no")
+    check(ValueSheet("Card", "mut a = Card(\"a\", one)\nmut b = a\nprint(a.Name)\nprint(b.Name)\na = Card(\"b\", one)\nb = a") == "yes")
+    check(ValueSheet("Card", "mut a = Card(\"a\", one)\nmut b = Card(\"c\", Job(2))\nprint(b.Name)\nb = a\na = a with \{ Name = \"b\" }") == "no")
+}
+
+test "each place that takes into another actor is told, and a call in the same one, whose move copies nothing, is not (U12)" {
+    held = "{Movers()}void Print(move Job job) => print(job.N)\nint Taken(move Job job) => job.N\nactor Own(Job First) \{\n    pub int Get() => First.N\n}\nw.Run(copy one)\nmut jobs = List<Job>()\njobs.Add(one)\n"
+    line = held.Split("\n").Count
+    check(LintsOf("{held}print((spawn Own(move one)).Get())\n") == "{line} move-copies")
+    check(LintsOf("{held}parallel \{\n    Print(move one)\n    print(2)\n}\n") == "{line + 1} move-copies")
+    check(LintsOf("{held}n = attempt \{\n    return Taken(move one)\n} else \{\n    Crashed => 0\n}\nprint(n)\n") == "{line + 1} move-copies")
+    check(LintsOf("{held}print(Taken(move one))\n") == "")
+    check(LintsOf("{held}allow move-copies w.Run(move one)\n") == "")
+    check(LintTexts("{held}w.Run(move one)\n").StartsWith("`one` is still held by `jobs`, which took it at line {line - 1},"))
+}

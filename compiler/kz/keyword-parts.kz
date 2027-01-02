@@ -1,0 +1,636 @@
+// ---- the optional parts, the quoted tokens and the detached blocks of a keyword (chapter 21) ------------------------------
+
+// J2: a group of a keyword's template: the places of its `[` and its `]`, and the number of the optional part whose code it holds.
+data KeywordGroup(int Open, int Close, int Part)
+
+// J2: the most optional parts whose sets are each read at the declaration, as the C# compiler's `OmittedPartsLimit`.
+int PartLimit() => 8
+
+// J2: whether the token of an expression goes on from one that stands before it, so that it ends no expression slot.
+bool GoesOn(string sign) => match sign {
+    "(" => true
+    "." => true
+    "?." => true
+    "[" => true
+    "?" => true
+    "??" => true
+    "||" => true
+    "&&" => true
+    "|" => true
+    "^" => true
+    "&" => true
+    "==" => true
+    "!=" => true
+    "<" => true
+    "<=" => true
+    ">" => true
+    ">=" => true
+    ".." => true
+    "..<" => true
+    "<<" => true
+    ">>" => true
+    "+" => true
+    "-" => true
+    "+%" => true
+    "-%" => true
+    "*" => true
+    "/" => true
+    "%" => true
+    "*%" => true
+    else => false
+}
+
+// J2: the element of a pattern that a string of it stands for: the one word or the one sign it holds.
+PatternPart | Fail OneToken(Token quoted, int part) {
+    held = Lex(quoted.Text.Bytes, quoted.Line) else {
+        Fail => return Unsupported(quoted.Line, "a quoted token of a keyword's pattern that is no sign and no word this compiler reads")
+    }
+
+    mut found = List<Token>()
+    for t in held {
+        if !Ends(t) {
+            found.Add(t)
+        }
+    }
+
+    if found.Count != 1 {
+        if found.Count == 2 && found[0].Kind == Tk.Glued && IsSign(found[1], ">") {
+            return PatternPart(quoted.Line, 4, ">>", NoType(), part, false)
+        }
+
+        inside = found.Count == 0 ? "none: write the token a use writes, as \"[\"" : "more: write one quoted token for each"
+        return Fail(quoted.Line, "syntax", "a quoted token holds one token of the language, and {quoted.Raw?.Text ?? quoted.Text} holds {inside} (J2)")
+    }
+
+    t = found[0]
+    if t.Kind == Tk.Word {
+        if t.Text == "into" {
+            return Unsupported(quoted.Line, "the word `into` in a keyword's pattern")
+        }
+
+        return PatternPart(quoted.Line, 0, t.Text, NoType(), part, false)
+    }
+
+    if t.Kind != Tk.Sign && t.Kind != Tk.Glued {
+        return Unsupported(quoted.Line, "a literal as a quoted token of a keyword's pattern")
+    }
+
+    return PatternPart(quoted.Line, 4, t.Text, NoType(), part, false)
+}
+
+// J2: what is said of the part `next` of the pattern of `word` behind the expression slot `slot`, which nothing ends there.
+string Unended(string slot, PatternPart next, string word) {
+    if next.Kind == 1 {
+        return "the expression slots `{slot}` and `{next.Id}` of `{word}` follow each other, with no fixed word to end the first (J2)"
+    }
+
+    if next.Kind == 0 {
+        return "the fixed word `{next.Id}` after the expression slot `{slot}` goes on from an expression, so the slot would not end there (J2)"
+    }
+
+    mut how = "as an operator"
+    if next.Id == "(" {
+        how = "as a call"
+    } else if next.Id == "." || next.Id == "?." {
+        how = "as a member"
+    } else if next.Id == "[" {
+        how = "as an index"
+    } else if next.Id == "?" {
+        how = "as `c ? a : b`"
+    }
+
+    return "the quoted token \"{next.Id}\" after the expression slot `{slot}` goes on from an expression {how}, so the slot would not end there: put a fixed word between them (J2)"
+}
+
+// J2: every expression slot ends where a use can see it end: before no other expression slot, no word and no sign that goes on from an
+// expression, past the optional parts a use can leave out too.
+void | Fail SlotsEnd(List<PatternPart> found, string word) {
+    for i in 0..<found.Count {
+        if found[i].Kind != 1 {
+            continue
+        }
+
+        mut j = i + 1
+        while j < found.Count {
+            next = found[j]
+            if next.Kind == 5 {
+                // a use writes nothing for a type slot
+                j = j + 1
+                continue
+            }
+
+            if next.Kind == 1 || (next.Kind == 0 && (next.Id == "else" || next.Id == "with")) || (next.Kind == 4 && GoesOn(next.Id)) {
+                return Fail(next.Line, "syntax", Unended(found[i].Id, next, word))
+            }
+
+            if next.Part == 0 || next.Part == found[i].Part {
+                break
+            }
+
+            while j < found.Count && found[j].Part == next.Part {
+                j = j + 1
+            }
+        }
+    }
+}
+
+// The number of the one optional part that starts with the word, 0 for none, and -1 where two do.
+int PartNamed(Keyword k, string word) {
+    mut found = 0
+    for i in 0..<k.Pattern.Count {
+        if StartsPart(k, i) && k.Pattern[i].Id == word {
+            if found != 0 {
+                return -1
+            }
+
+            found = k.Pattern[i].Part
+        }
+    }
+
+    return found
+}
+
+// Whether the element of the pattern is the first of an optional part.
+bool StartsPart(Keyword k, int at) => k.Pattern[at].Part > 0 && (at == 0 || k.Pattern[at - 1].Part != k.Pattern[at].Part)
+
+// J2: whether the `[` at the place stands right after an expression, where it is an index, or after a `?` the list literal of a conditional's
+// first side (T40), and starts no group.
+bool AfterValue(List<Token> tokens, int at) {
+    mut before = at - 1
+    if before >= 1 && IsSign(tokens[before], "?") {
+        before = before - 1
+    }
+
+    if before < 0 {
+        return false
+    }
+
+    t = tokens[before]
+    if t.Kind == Tk.Word {
+        return !IsReserved(t.Text) || t.Text == "this" || t.Text == "true" || t.Text == "false" || t.Text == "null"
+    }
+
+    return t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Char || t.Kind == Tk.Template || IsSign(t, ")") || IsSign(t, "]")
+}
+
+// The core words that no expression starts with, as the C# parser's `NoExpressionWords` lists them.
+bool StartsNoExpression(string word) => match word {
+    "if" => true
+    "while" => true
+    "for" => true
+    "else" => true
+    "return" => true
+    "throw" => true
+    "break" => true
+    "continue" => true
+    "data" => true
+    "class" => true
+    "interface" => true
+    "enum" => true
+    "flags" => true
+    "raw" => true
+    "use" => true
+    "with" => true
+    "in" => true
+    else => false
+}
+
+// The place of the `]` that closes the `[` at the place, or -1 where another token closes it or none does.
+int ClosingBracket(List<Token> tokens, int open) {
+    mut depth = 0
+    for i in open..<tokens.Count {
+        t = tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+            if depth == 0 {
+                if IsSign(t, "]") {
+                    return i
+                }
+
+                return -1
+            }
+        }
+    }
+
+    return -1
+}
+
+// J2: finds the groups of a template, each a `[` before the first word of an optional part, on its line, that is no index.
+void | Fail FindGroups(Keyword k) {
+    mut end = -1
+    for i in 0..<Max(k.Body.Count - 1, 0) {
+        open = k.Body[i]
+        word = k.Body[i + 1]
+        if !IsSign(open, "[") || word.Kind != Tk.Word || word.Line != open.Line || AfterValue(k.Body, i) {
+            continue
+        }
+
+        part = PartNamed(k, word.Text)
+        if part == 0 {
+            if StartsNoExpression(word.Text) {
+                return Fail(open.Line, "syntax", "the group `[{word.Text}` of the template of `{k.Word}` names no optional part of its pattern: a group starts with the first fixed word of one (J2)")
+            }
+
+            continue
+        }
+
+        if part < 0 {
+            return Fail(open.Line, "syntax", "the group `[{word.Text}` of the template of `{k.Word}` names no one optional part of its pattern: two of them start with `{word.Text}` (J2)")
+        }
+
+        if i < end {
+            return Unsupported(open.Line, "a group inside a group of a keyword's template")
+        }
+
+        end = ClosingBracket(k.Body, i)
+        if end < 0 {
+            return Fail(open.Line, "syntax", "the group `[{word.Text}` of the template of `{k.Word}` is closed by no `]` (J2)")
+        }
+
+        k.Groups.Add(KeywordGroup(i, end, part))
+    }
+}
+
+// J2: the template's tokens without the `[` and the `]` of its groups, and without the code of the parts left out.
+List<Token> Grouped(Keyword k, List<int> left) {
+    mut kept = List<Token>()
+    mut group = 0
+    mut past = 0
+    for i in 0..<k.Body.Count {
+        if group < k.Groups.Count && i == k.Groups[group].Open {
+            if left.Contains(k.Groups[group].Part) {
+                past = k.Groups[group].Close + 1
+                group = group + 1
+            }
+        } else if group < k.Groups.Count && i == k.Groups[group].Close {
+            group = group + 1
+        } else if i >= past {
+            kept.Add(k.Body[i])
+        }
+    }
+
+    return kept
+}
+
+// J2: the optional parts that change what the template reads where a use leaves them out: one a group names, or that holds an expression
+// slot or a name slot the template reads.
+List<int> MovingParts(Keyword k) {
+    mut parts = List<int>()
+    for g in k.Groups {
+        if !parts.Contains(g.Part) {
+            parts.Add(g.Part)
+        }
+    }
+
+    for e in k.Pattern {
+        if e.Part > 0 && (e.Kind == 1 || (e.Kind == 2 && k.Reads.Contains(e.Id))) && !parts.Contains(e.Part) {
+            parts.Add(e.Part)
+        }
+    }
+
+    return parts
+}
+
+// The parts a set leaves out: the bit of a part's place in the list says whether the set holds it.
+List<int> PartsIn(List<int> parts, int set) {
+    mut left = List<int>()
+    mut rest = set
+    for p in parts {
+        if rest % 2 == 1 {
+            left.Add(p)
+        }
+
+        rest = rest / 2
+    }
+
+    return left
+}
+
+// The name of the set of the parts left out, of those that change what the template reads.
+string SetName(List<int> moving, List<int> left) {
+    mut name = "without"
+    for p in moving {
+        if left.Contains(p) {
+            name = "{name} {p}"
+        }
+    }
+
+    return name
+}
+
+// J7: whether the template reads a name slot that a use which leaves these parts out gives a name.
+bool ReadsName(Keyword k, List<int> left) {
+    for e in k.Pattern {
+        if e.Kind == 2 && k.Reads.Contains(e.Id) && !left.Contains(e.Part) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J7: the names a use that leaves these parts out gives the name slots its template reads.
+List<string> NamesRead(Keyword k, List<int> left, Map<string, string> renames) {
+    mut names = List<string>()
+    for e in k.Pattern {
+        if e.Kind == 2 && k.Reads.Contains(e.Id) && !left.Contains(e.Part) {
+            names.Add(renames[e.Id] ?? "")
+        }
+    }
+
+    return names
+}
+
+// J7, M5: the calls of methods the template writes through those slots, each by the name the use gives.
+List<SlotCall> CallsThrough(Keyword k, List<int> left, Map<string, string> renames) {
+    mut calls = List<SlotCall>()
+    for e in k.Pattern {
+        if e.Kind == 2 && k.Reads.Contains(e.Id) && !left.Contains(e.Part) {
+            for c in k.Calls {
+                if c.Slot == e.Id {
+                    calls.Add(SlotCall(renames[e.Id] ?? "", c.Path, c.Member, c.Line))
+                }
+            }
+        }
+    }
+
+    return calls
+}
+
+// J2, J7: the template read with every set of its parts left out, the smallest sets first, each a function that nothing calls, whose
+// parameters are the expression slots a use then writes. What a name slot the template reads stands for is known at a use alone, so a
+// set that gives it a name is read at the uses of the program, and as a function where none writes it (WithoutRead).
+void | Fail ReadSets(Cursor c, Keyword k, Map<string, string> renames, Map<string, int> fills, List<Block> given) {
+    k.Moving = MovingParts(k)
+    if k.Moving.Count > PartLimit() {
+        return Unsupported(k.Line, "a keyword's template with more than {PartLimit()} optional parts that change what it reads")
+    }
+
+    mut sets = 1
+    for i in 0..<k.Moving.Count {
+        sets = sets * 2
+    }
+
+    for count in 0..k.Moving.Count {
+        for set in 0..<sets {
+            left = PartsIn(k.Moving, set)
+            if left.Count != count {
+                continue
+            }
+
+            KeepSet(c.Words, k, set, left, renames, ReadSet(c, k, left, renames, fills, given))
+            NoteLacking(c.Words, k, left, renames)
+        }
+    }
+}
+
+// The mark, among what the slots of a template stand for, of one that is read alone: the line of its keyword. No slot has such a name.
+string ReadAlone() => "read alone"
+
+// J7: notes the name that the template read alone gives to a name slot of a use in it, whose own template declares it (LearnGiven).
+void NotesGiven(Cursor c, Keyword used, string slot, Token name) {
+    alone = c.Fills[ReadAlone()] ?? 0
+    if alone > 0 && !used.Reads.Contains(slot) {
+        c.Words.Fixed["gives {alone} {name.Text}"] = name.Line
+    }
+}
+
+// J7: a name that a template gives to such a slot is a declaration of the template: a word of its own is one of its names, new at each use, and a name
+// slot of it is one that it declares.
+void LearnGiven(Keywords words, Keyword k, Map<string, string> renames) {
+    body = Grouped(k, List<int>())
+    for t in body {
+        line = t.Kind == Tk.Word && SlotNamed(k, t.Text).Kind == 0 ? words.Fixed["gives {k.Line} {t.Text}"] ?? 0 : 0
+        if line > 0 && !k.Own.Contains(t.Text) {
+            k.Own.Add(t.Text)
+            words.Fixed["declares {k.Word} {t.Text}"] = line
+            words.Fixed["assigns {k.Word} {t.Text}"] = 0
+            k.Free = from name in k.Free where name != t.Text && name != "?{t.Text}"
+        }
+    }
+
+    k.Reads = from slot in k.Reads where !words.Fixed.ContainsKey("gives {k.Line} {renames[slot] ?? ""}")
+}
+
+// J2: the new names of the slots of the parts `left` out, each with the word its part starts with, for the text of a read of one outside a group of
+// its part (SlotLeftOut).
+void NoteLacking(Keywords words, Keyword k, List<int> left, Map<string, string> renames) {
+    for e in k.Pattern {
+        if (e.Kind == 1 || e.Kind == 2) && left.Contains(e.Part) {
+            mut word = ""
+            for first in k.Pattern {
+                word = word == "" && first.Part == e.Part ? first.Id : word
+            }
+
+            words.Fixed["lacks {renames[e.Id] ?? ""} {word}"] = k.Line
+        }
+    }
+}
+
+// The function one set of the parts left out, the set's number and its parts, is read as, among the keyword's: a function of its own, off the
+// path the templates nest through (ParseStatement).
+void KeepSet(Keywords words, Keyword k, int set, List<int> left, Map<string, string> renames, Block read) {
+    mut params = List<Param>()
+    for e in k.Pattern {
+        if e.Kind == 1 && !left.Contains(e.Part) {
+            params.Add(Param(e.Line, Reworded(e.Type, renames), renames[e.Id] ?? "", false))
+        }
+    }
+
+    mut id = "keyword {k.Word}"
+    if left.Count > 0 {
+        id = "template {k.Word} {set}"
+    }
+
+    types = SlotTypes(k, renames)
+    mut body = read
+    if ReadsName(k, left) {
+        if types.Count == 0 {
+            unread = UnreadId(k.Word, k.Needed.Count)
+            k.Checks.Add(Function(k.Line, Prim("void"), unread, params, read, false, false))
+            words.Fixed["unread {unread}"] = k.Line
+            for name in NamesRead(k, left, renames) {
+                words.Fixed["reads {unread} {name}"] = k.Line
+            }
+        }
+
+        k.Needed.Add(SetName(k.Moving, left))
+        if left.Count > 0 {
+            return
+        }
+
+        body = Block(List<Stmt>())
+    }
+
+    made = Function(k.Line, Prim("void"), id, params, body, false, false)
+    if types.Count > 0 {
+        k.Drafts.Add(Generic(made, types, false, List<Param>(), false, List<string>(), List<ConstantParam>(), List<Function>(), NoClass()))
+    } else {
+        k.Checks.Add(made)
+    }
+}
+
+Block | Fail ReadSet(Cursor c, Keyword k, List<int> left, Map<string, string> renames, Map<string, int> fills, List<Block> given) {
+    tokens = Standing(Grouped(k, left), renames, 0)
+    KeepTokens(c.Words, tokens)
+    written = WrittenTokens(c, k, fills, left)
+    around = StandsInTemplate(c.Words, TemplatePart(k, renames))
+    // J8: one level deep, wherever the use stands that reads it first
+    read = TemplateBlock(c, tokens, fills, given, 1, k.Into == "" ? 0 : 3, written) else {
+        Fail f => {
+            StandsInTemplate(c.Words, around)
+            return f
+        }
+    }
+    StandsInTemplate(c.Words, around)
+    return k.Into == "" ? read : EndsInEntry(k, read)
+}
+
+// Whether the function is one a keyword's declaration is read as (ReadSets), whose name no program can write, or one that a block of it declares (F20).
+bool IsTemplate(Function f) => f.Id.StartsWith("keyword ") || f.Id.StartsWith("template ") || (f.Place?.Template ?? false)
+
+// J2, E1: the templates are read before the code that uses them, so that an error of one is its declaration's; a build emits none, so their
+// text leaves the module, as a test's does.
+void | Fail EmitTemplates(Emit e, Block main) {
+    OwnNames(e)
+    if (from f in e.Functions any IsTemplate(f)) {
+        TopsNoted(e, main)
+    }
+
+    mut drafted = 0
+    for f in e.Functions {
+        if IsTemplate(f) {
+            DraftTemplates(e, mut drafted, f.Line)
+            code = e.Code
+            built = e.AsmLine
+            e.Code = ""
+            e.CountAt["in test"] = 1 // (LeavesWithTest)
+            e.CountAt["in template"] = 1 // (UnitAlone)
+            EmitFunction(e, f)
+            e.CountAt["in template"] = 0
+            e.CountAt["in test"] = 0
+            e.AsmLine = built
+            e.Code = code
+        }
+    }
+
+    DraftTemplates(e, mut drafted, 0)
+    // F16: the top-level code, which is emitted after the templates, is in no function, so that its variables are its own
+    e.InFunction = false
+    e.Class = ""
+    e.Returns = VoidType()
+}
+
+// J7: the variables of the file, which no template reads and of which its error speaks (Unseen): the code that declares them is read behind the templates.
+void TopsNoted(Emit e, Block main) {
+    names = e.TopNames
+    e.TopNames = Map<string, int>()
+    TopNamed(e, main.Items)
+    for id, _ in e.TopNames {
+        e.CountAt["top {id}"] = 1
+    }
+
+    e.TopNames = names
+}
+
+// J7, V9: the names that a template read at its uses alone declares (KeepSlots), each held to what the file declares at the line of its first
+// declaration in the template. Those of a template read alone are held where its code is read (OwnNameAllowed).
+void | Fail OwnNames(Emit e) {
+    for key, one in e.Uses {
+        parts = key.Split(" ")
+        if parts.Count == 4 && parts[1] == "owns" {
+            OwnNameTaken(e, parts[3], int.Parse(parts[2]) else { ParseError => 0 }, one == 1) else {
+                Fail f => {
+                    e.CountAt["code read"] = 1 // the errors of the code are said beside it (Erring)
+                    if e.Recovers == 0 {
+                        return f
+                    }
+
+                    Noted(e, f)
+                }
+            }
+        }
+    }
+}
+
+// J6, C12: the line of the first `break` or `continue` that leaves the block of a use written from the token `from` on, one that stands in no
+// loop of the block or names the label of a loop around the use, and 0 where none does.
+int LeavesBlock(Cursor c, int from) {
+    mut loops = List<bool>() // for each open brace, whether it opens the body of a loop
+    mut bodies = Map<int, bool>()
+    for i in from..<c.Pos {
+        t = c.Tokens[i]
+        if IsSign(t, "\{") {
+            loops.Add(bodies[i] ?? false)
+        } else if IsSign(t, "}") && loops.Count > 0 {
+            loops.RemoveAt(loops.Count - 1)
+        } else if IsWord(t, "for") || IsWord(t, "while") || IsWord(t, "loop") {
+            bodies[LoopBody(c.Tokens, i)] = true
+        } else if IsWord(t, "break") || IsWord(t, "continue") {
+            to = c.Tokens[i + 1]
+            if !loops.Contains(true) || (to.Kind == Tk.Word && c.Labels.Contains(to.Text)) {
+                return t.Line
+            }
+        }
+    }
+
+    return 0
+}
+
+// J6: whether a use of the keyword may leave the code it stands in by a jump its template writes, or that of a keyword its template uses.
+bool MayLeave(Keywords words, string word) {
+    for t in words.All[words.At[word] ?? 0].Body {
+        if IsWord(t, "return") || IsWord(t, "break") || IsWord(t, "continue") || (t.Kind == Tk.Word && words.At.ContainsKey(t.Text)) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J6: the detached block `slot` of a use of `k` holds no `return`, and no `break` or `continue` that leaves it: `keyword-jump` at its line, and at a
+// block slot's where the use stands in a template and gives a slot that is not detached to `every`, whose job runs it, or to the `attempt` of `retry`.
+void | Fail StaysInside(Cursor c, Keyword k, string slot, int from) {
+    mut around = List<int>() // for each open brace: a loop's (1), the body of a lambda or an arm (2), another (0)
+    mut bodies = Map<int, int>()
+    for i in from..<c.Pos {
+        t = c.Tokens[i]
+        if IsSign(t, "\{") {
+            mut kind = bodies[i] ?? 0
+            if i > from && IsSign(c.Tokens[i - 1], "=>") {
+                kind = 2
+            }
+
+            around.Add(kind)
+        } else if IsSign(t, "}") && around.Count > 0 {
+            around.RemoveAt(around.Count - 1)
+        } else if IsWord(t, "for") || IsWord(t, "while") || IsWord(t, "loop") {
+            bodies[LoopBody(c.Tokens, i)] = 1
+        } else if t.Kind == Tk.Word && c.Words.At.ContainsKey(t.Text) && MayLeave(c.Words, t.Text) {
+            return Unsupported(t.Line, "a use in a detached block of a keyword whose template writes a jump or uses another keyword")
+        } else if t.Kind == Tk.Word && c.Fills.ContainsKey("{t.Text} leaves") && (Ends(c.Tokens[i + 1]) || IsSign(c.Tokens[i + 1], "}")) && (Ends(c.Tokens[i - 1]) || IsSign(c.Tokens[i - 1], "\{") || IsSign(c.Tokens[i - 1], "=>")) {
+            runs = k.Word == "every" ? "job of `every`" : "`attempt` of `{k.Word}`"
+            if !Has(LibraryWords(), k.Word) || StandsAsArm(k, slot) {
+                return Unsupported(t.Line, "a block that is not detached in a detached block of a keyword's template")
+            }
+
+            return Fail(c.Fills["{t.Text} leaves"] ?? 0, "keyword-jump", "a `return` in the block `{t.Text}` would leave the {runs} that runs it: a block the template runs apart is `<detached block {t.Text}>` (J6)")
+        } else if IsWord(t, "return") || IsWord(t, "break") || IsWord(t, "continue") {
+            if !IsWord(t, "return") && around.Contains(1) {
+                if !Ends(c.Tokens[i + 1]) && !IsSign(c.Tokens[i + 1], "}") {
+                    return Unsupported(t.Line, "a `break` or a `continue` with a label or a value in a detached block")
+                }
+
+                continue
+            }
+
+            if around.Contains(2) {
+                return Unsupported(t.Line, "a jump in a lambda or an arm of a detached block")
+            }
+
+            return Fail(t.Line, "keyword-jump", "`{t.Text}` cannot leave the block of `{k.Word}`, which its template runs apart (J6)")
+        }
+    }
+}

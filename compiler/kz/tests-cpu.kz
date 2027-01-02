@@ -1,0 +1,117 @@
+// ---- the tests of `--cpu` ----------------------------------------------------------------------------------------------------
+
+// Clang's lines for the macros given, each with the value 1.
+string MacroLines(List<string> macros) {
+    mut lines = List<string>()
+    for m in macros {
+        lines.Add("#define {m} 1")
+    }
+
+    return string.Join("\n", lines)
+}
+
+// The macros of a CPU with SSE4.2, and those of one with AVX2 too.
+List<string> UpToSse42() => ["__SSE__", "__SSE2__", "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__"]
+
+List<string> UpToAvx2() => ["__SSE__", "__SSE2__", "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__", "__AVX__", "__AVX2__"]
+
+// An x86-64 CPU named `made`, of clang's two answers.
+NamedCpu MadeCpu(string driver, List<string> macros) => CpuFrom("made", false, "23.1.6", driver, MacroLines(macros), MacroLines(["__SSE__", "__SSE2__"]))
+
+Runtime BuiltFor(NamedCpu cpu) => Unbuilt() with { Cpu = cpu }
+
+test "a CPU has the sets clang defines for it beyond the baseline, their classes and the features the driver passes (R18)" {
+    cpu = MadeCpu(" \"-cc1\" \"-target-cpu\" \"made\" \"-target-feature\" \"+avx2\" \"-target-feature\" \"-sha\" \"-O0\"\n", UpToAvx2())
+    check(cpu.Fault == "" && string.Join(" ", cpu.Sets) == "__AVX2__ __AVX__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSSE3__")
+    check(string.Join(" ", cpu.Features) == "+avx2 -sha")
+    check(string.Join(" ", cpu.Classes) == "X86.X86Base X86.Sse X86.Sse2 X86.Sse3 X86.Ssse3 X86.Sse41 X86.Sse42 X86.Avx X86.Avx2")
+    named = MadeCpu("", ["__SSE__", "__SSE2__", "__znver4__", "__tune_znver4__", "__SSE3__(x)"])
+    check(named.Fault == "" && named.Sets.Count == 0 && named.Features.Count == 0)
+}
+
+test "a set the start check cannot read refuses the CPU, which is read as the baseline then (R18)" {
+    cpu = MadeCpu("", ["__SSE__", "__SSE2__", "__AVX__", "__XOP9__"])
+    check(cpu.Fault == "error: clang 23.1.6 gives the x86-64 CPU `made` a set the start check cannot read, `__XOP9__`\n  help: name a CPU without it, or none")
+    check(cpu.Classes.Count == 0 && cpu.Sets.Count == 0)
+    program = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")
+    check(WritesOn(program, BuiltFor(cpu), "load i64, ptr @kz.cpu") && !WritesOn(program, BuiltFor(cpu), "stage1.cpu.check"))
+}
+
+test "a 64-bit Arm CPU with a set beyond the baseline is refused, and one without has none (R18)" {
+    plain = "#define __ARM_NEON 1\n#define __ARM_ARCH 8"
+    check(CpuFrom("a", true, "23", "", plain, plain).Fault == "" && CpuFrom("a", true, "23", "", "{plain}\n#define __tune_a__ 1", plain).Fault == "")
+    more = CpuFrom("a", true, "23", "", "{plain}\n#define __ARM_FEATURE_AES 1", plain)
+    check(more.Fault == "error: not supported: `a`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)\n  help: build without --cpu")
+}
+
+test "the failure for a CPU clang does not know names clang's target, whose line ends in \\r\\n on Windows (R18)" {
+    asked = "clang version 23.1.6\r\nTarget: x86_64-pc-windows-msvc\r\nThread model: posix\r\n"
+    check(UnknownCpu("no-clang", "pentium9", false, asked, true).Fault.Contains("`clang --target=x86_64-pc-windows-msvc --print-supported-cpus`"))
+    check(UnknownCpu("no-clang", "pentium9", false, "", true).Fault.Contains("`clang --target=the default target --print-supported-cpus`"))
+}
+
+test "the failure for an unknown CPU offers the CPU of the machine that builds only where the build is for its architecture (section 2, issue K1256)" {
+    check(UnknownCpu("no-clang", "pentium9", false, "", true).Fault.EndsWith("\n  help: name one of those, or native"))
+    check(UnknownCpu("no-clang", "haswell", true, "", false).Fault.EndsWith("\n  help: name one of those"))
+}
+
+test "clang takes the CPU by the option of its architecture" {
+    check(CpuFlag("native", false) == "-march=native" && CpuFlag("cortex-a53", true) == "-mcpu=cortex-a53")
+    cpu = MadeCpu("", UpToSse42())
+    check(Has(OptionsOf(BuiltFor(cpu)), "-march=made") && !Has(OptionsOf(BuiltFor(cpu) with { Arm = true }), "-march=made"))
+    without = string.Join(" ", OptionsOf(Unbuilt() with { Options = "-O2 -lm" }))
+    check(without == "-O2 -lm")
+}
+
+test "a test of a class the build's CPU has is a constant, one it lacks reads the word (R18)" {
+    rt = BuiltFor(MadeCpu("", UpToSse42()))
+    known = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")
+    check(WritesOn(known, rt, "icmp eq i1 true, true") && !WritesOn(known, rt, "load i64, ptr @kz.cpu"))
+    check(WritesOn(Under("X86.Sha", "print(v.GetElement(0))"), rt, "load i64, ptr @kz.cpu"))
+    // a class the CPU has is guarded as one of the baseline is
+    check(VerdictOn(Vectored("print(X86.Sse41.Extract(v, 2))\n"), rt) == "2 intrinsic-unguarded")
+}
+
+test "a function of a set takes the features of the driver before its own (R18)" {
+    rt = BuiltFor(MadeCpu("\"-target-feature\" \"+avx2\" \"-target-feature\" \"+cx16\"", UpToAvx2()))
+    check(WritesOn(Under("X86.Sha", "print(v.GetElement(0))"), rt, "\"target-features\"=\"+avx2,+cx16,+sha,+sse2,+sse\""))
+    // and a block guarded by a class the CPU has stands in no function of its own
+    check(!WritesOn(Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))"), rt, "target-features\"=\"+avx2"))
+}
+
+test "a run of SHA instructions on a CPU with AVX cleans the upper halves once (R18)" {
+    program = "w = Vector128.Create(uint(1))\nif X86.Sha.IsSupported \{\n    a = X86.Sha.Sha1FourRounds(w, w, 0)\n    print(X86.Sha.Sha1FourRounds(a, w, 1).GetElement(0))\n}\n"
+    mut cleans = 0
+    match Compile("t.kz", program.Bytes, false, Granted(), BuiltFor(MadeCpu("", UpToAvx2()))) {
+        Bytes ir => cleans = string.FromUtf8Lossy(ir).Split("  call void @llvm.x86.avx.vzeroupper()\n").Count - 1
+        Fail => cleans = -1
+    }
+
+    check(cleans == 1)
+    check(!WritesOn(program, BuiltFor(MadeCpu("", UpToSse42())), "vzeroupper") && !Writes(program, "vzeroupper"))
+}
+
+test "a program for a CPU with sets is checked before main, and one for the baseline is not (R18)" {
+    rt = BuiltFor(MadeCpu("", UpToSse42()))
+    check(WritesOn("print(1)\n", rt, "@llvm.global_ctors = appending global [1 x \{ i32, ptr, ptr }] [\{ i32, ptr, ptr } \{ i32 65535, ptr @\"stage1.cpu.check\", ptr null }]"))
+    check(WritesOn("print(1)\n", rt, "define internal void @\"stage1.cpu.check\"() \"target-cpu\"=\"x86-64\"") && WritesOn("print(1)\n", rt, "KURZ_INTRINSICS_SSE41"))
+    without = BuiltFor(MadeCpu("", ["__SSE__", "__SSE2__"]))
+    check(!WritesOn("print(1)\n", without, "stage1.cpu") && WritesOn("print(1)\n", without, "define ") && !Writes("print(1)\n", "stage1.cpu"))
+}
+
+test "a set is turned off by its class's variable, by those it derives from and by the one of every set, the nearest first (R18)" {
+    for s in CpuSets() {
+        if s.Name == "avx2" {
+            check(string.Join(" ", SettingsOf(s)) == "KURZ_INTRINSICS_AVX2 KURZ_INTRINSICS_AVX KURZ_INTRINSICS_SSE42 KURZ_INTRINSICS_SSE41 KURZ_INTRINSICS_SSSE3 KURZ_INTRINSICS_SSE3 KURZ_INTRINSICS")
+        } else if s.Name == "movbe" {
+            check(string.Join(" ", SettingsOf(s)) == "KURZ_INTRINSICS")
+        }
+    }
+
+    mut names = List<string>()
+    for s in CheckedSets(MadeCpu("", UpToAvx2())) {
+        names.Add(s.Name)
+    }
+
+    check(string.Join(" ", names) == "sse3 ssse3 sse4.1 sse4.2 avx avx2")
+}

@@ -1,0 +1,41 @@
+// expect: output
+// | user Ada
+// | order 7
+// | long 5
+// | int 6
+// | long 7
+// rules: F13
+
+data User(string Name)
+data Order(int Number)
+
+void Show((User) => string f) {
+    print("user {f(User("Ada"))}")
+}
+
+void Show((Order) => int f) {
+    print("order {f(Order(7))}")
+}
+
+void Count(() => string f) {
+    print("text {f()}")
+}
+
+void Count(() => long f) {
+    print("long {f()}")
+}
+
+void Size(() => int f) {
+    print("int {f()}")
+}
+
+void Size(() => long f) {
+    print("long {f()}")
+}
+
+Show(x => x.Name) // an `Order` has no `Name`
+Show(x => x.Number)
+int five = 5
+Count(() => five) // an `int` widens to a `long` and to no `string`
+Size(() => 6)
+Size(() => 7L)

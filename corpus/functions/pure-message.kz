@@ -1,0 +1,16 @@
+// expect: error not-pure at 16
+// rules: F19
+
+actor Counter {
+    mut int n = 0
+
+    pub int Next() {
+        n = n + 1
+        return n
+    }
+}
+
+int Both(pure (int) => int f) => f(1) + f(2)
+
+c = spawn Counter()
+print(Both(x => c.Next() + x))

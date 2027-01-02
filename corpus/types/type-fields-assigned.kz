@@ -1,0 +1,12 @@
+// expect: error assign-immutable at 8
+// rules: T33
+
+data Point(int X, int Y = 2)
+
+void Rename<T>() {
+    for f in T.Fields {
+        f.Name = "Z"
+    }
+}
+
+Rename<Point>()

@@ -1,0 +1,18 @@
+// expect: output
+// | 4 2 7 0
+// | a 1 1
+// | none c 6
+// rules: F12, T19
+
+// the defaults of a generic class's constructor and of its methods, two of them of types that name the type parameter
+class Shelf<T>(T First, int Room = 2, List<T>? More = null) {
+    pub T? Given(T? other = null) => other
+    pub int Sum(int n, int add = 4) => n + add
+    pub int Held() => More?.Count ?? 0
+}
+
+numbers = Shelf(4)
+print("{numbers.First} {numbers.Room} {numbers.Sum(3)} {numbers.Held()}")
+words = Shelf("a", 1, ["b"])
+print("{words.First} {words.Room} {words.Held()}")
+print("{words.Given() ?? "none"} {words.Given("c") ?? "none"} {words.Sum(1, add: 5)}")

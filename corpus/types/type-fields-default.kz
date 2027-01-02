@@ -1,0 +1,45 @@
+// expect: output
+// | Id is required
+// | Role = guest
+// | named
+// | Office = Room { Floor = 2, Name = floor 2 }
+// | named
+// | User { Id = a1, Role = guest, Office = Room { Floor = 2, Name = floor 2 } }
+// | none has a default
+// rules: T33, D11
+
+data Room(int Floor) {
+    pub string Name = Named(Floor)
+}
+
+data User(string Id, string Role = "guest", Room Office = Room(2))
+data Point(int X, int Y)
+
+string Named(int floor) {
+    print("named")
+    return "floor {floor}"
+}
+
+// A pass checks the block that `f.HasDefault` takes and not the other, and each read of `f.Default` makes the value anew, as a
+// call that leaves the argument out does
+void Describe<T>() {
+    for f in T.Fields {
+        if f.HasDefault {
+            print("{f.Name} = {f.Default}")
+        } else {
+            print("{f.Name} is required")
+        }
+    }
+}
+
+int Defaults<T>() {
+    mut count = 0
+    for f in T.Fields {
+        count = count + (f.HasDefault ? 1 : 0)
+    }
+    return count
+}
+
+Describe<User>()
+print(User("a1"))
+print(Defaults<Point>() == 0 ? "none has a default" : "some have")

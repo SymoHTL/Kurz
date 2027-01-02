@@ -1,0 +1,130 @@
+// ---- defaults that T6 folds (F12), names that `char` has no member of, and constant type parameters ----
+test "a default folds whole numbers, comparisons and the words between them (F12, T6)" {
+    check(Verdict("void F(int n = -(3 + 4), bool b = !true || false, double x = 1.5 * 2) \{\n    print(\"\{n} \{b} \{x}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(int n = -(3 + 4)) \{\n    print(n)\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(bool b = !true || false) \{\n    print(b)\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(bool a = 1 < 2, bool b = 1.5 > 2.5, bool c = 1 < 2 && 3 < 4, bool d = 'a' < 'b') \{\n    print(\"\{a} \{b} \{c} \{d}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(int a = 7 / 2, int b = 7 % 4, int c = ~5, int d = 1 << 4, int e = 0xF0 & 0x3C) \{\n    print(\"\{a} \{b} \{c} \{d} \{e}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(long n = 2147483647 + 1) \{\n    print(n)\n}\n\nF()\n") == "ok true")
+    check(Verdict("enum Mode \{ Plain, Loud }\n\nvoid F(bool a = Mode.Plain == Mode.Loud, bool b = !(Mode.Plain != Mode.Plain)) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("enum Mode \{ Plain = 1, Loud = 2 }\n\nvoid F(bool a = Mode.Plain < Mode.Loud) \{\n    print(a)\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(double a = double(3) + 0.5, long b = long(3) + 1) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(bool a = true && 1 > 2 || !false) \{\n    print(a)\n}\n\nF()\nF(false)\n") == "ok true")
+}
+
+test "a default is the value of a `data` type without fields where the parameter lists it as a case (F12, D8, O6)" {
+    plain = "data Plain\nstring Of(int | Plain p = Plain) => match p \{\n    Plain => \"plain\"\n    int n => \"\{n}\"\n}\n"
+    check(Verdict("{plain}print(\"\{Of()} \{Of(4)}\")\n") == "ok true")
+    check(Verdict("data Plain\ndata Other\nint Of(int | Plain p = Other) => 1\nprint(Of())\n") == "3 type-mismatch")
+    check(Verdict("data Plain\nint Of(Secret<Bytes> | Plain key = Plain) => match key \{\n    Plain => 1\n    Secret<Bytes> => 2\n}\nprint(Of())\n") == "ok true")
+}
+
+test "a default folds reals, decimals and durations (F12, T6)" {
+    check(Verdict("void F(int n = -(3 + 4), bool b = !true, double x = -(1.5 * 2)) \{\n    print(\"\{n} \{b} \{x}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(double x = 1.5 * 2) \{\n    print(x)\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(double a = 0.0 / 0.0, float b = 0.1f + 0.2f, double c = 1.0 / 0.0) \{\n    print(\"\{a} \{b} \{c}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(decimal d = 1.5m + 0.25m, decimal e = -1.5m, decimal g = 2m * 3m) \{\n    print(\"\{d} \{e} \{g}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(decimal d = 1m / 3m) \{\n    print(d)\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(duration d = 1s + 500ms, duration e = -(2s)) \{\n    print(\"\{d} \{e}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(bool a = 1.5 < 2.0, bool c = 2L > 1, bool d = 'a' < 'b', bool e = \"a\" == \"b\") \{\n    print(\"\{a} \{c} \{d} \{e}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(double a = double.MaxValue + 1, float b = 1.5f * 2, double c = 1.5 + 2) \{\n    print(\"\{a} \{b} \{c}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(double a = 1.5f + 2.0) \{\n    print(a)\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(decimal a = 1.5m + 2, decimal b = 1m / 3) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(duration a = 2s + 500ms, bool b = 2s > 1s) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(bool a = 1.5f < 2.0, double b = 1 + 1.5) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("void F(double a = -double.MaxValue, long b = ~3, bool c = 'a' == 'b' || \"x\" < \"y\", duration d = -(2s)) \{\n    print(\"\{a} \{b} \{c} \{d}\")\n}\n\nF()\n") == "ok true")
+}
+
+test "a default folds sets of a `flags` type (F12, D13)" {
+    check(Verdict("flags Rights \{ Read, Write }\n\nvoid F(Rights b = Rights.Read | Rights.Write) \{\n    print(\"\{b}\")\n}\n\nF()\n") == "ok true")
+    check(Verdict("flags Rights \{ Read, Write }\n\nvoid F(Rights b = ~Rights.Read, Rights c = Rights.Read & Rights.Write) \{\n    print(\"\{b} \{c}\")\n}\n\nF()\n") == "ok true")
+}
+
+test "a default of a constructor, a method, an actor and generic code folds as one of a function (F12)" {
+    check(Verdict("class P(double X = 1.5 * 2, bool B = !false) \{\n    pub string Text() => \"\{X} \{B}\"\n}\n\nprint(P())\n") == "ok true")
+    check(Verdict("data P(double X = 1.5 * 2, bool B = !false)\n\nprint(P())\nprint(P(X: 2.0))\n") == "ok true")
+    check(Verdict("class Box(int A = 1 + 2, bool B = !true) \{\n    pub int Get(double x = 1.0 / 3.0) => A\n}\n\nb = Box()\nprint(\"\{b.A} \{b.B} \{b.Get()}\")\n") == "ok true")
+    check(Verdict("data Box(double A = 0.1 + 0.2, bool B = 1 < 2)\n\nprint(Box())\nprint(Box(B: false))\n") == "ok true")
+    check(Verdict("data P(int X, bool B)\n\nvoid F(P p = P(1 + 2, 1 < 2)) \{\n    print(p)\n}\n\nF()\n") == "ok true")
+    check(Verdict("actor Counter \{\n    pub bool Ask(bool deep = !false, double x = 0.5 * 3) => deep && x > 1\n}\n\nc = spawn Counter()\nprint(c.Ask())\n") == "ok true")
+    check(Verdict("T Same<T>(T x, bool deep = !false, double y = 1.5 * 2) => deep ? x : x\n\nprint(Same(3))\n") == "ok true")
+}
+
+test "a default of a parameter whose type names a type parameter is read on the text of the generic code (F12, T19)" {
+    or = "T? Or<T>(T? v = null) => v\n"
+    check(Verdict("{or}print(Or(3) ?? 4)\nprint(Or<int>() ?? 4)\n") == "ok true")
+    check(Verdict("{or}print(Or() ?? 4)\n") == "2 cannot-infer")
+    check(Verdict("T Or<T>(T v = 3) => v\nprint(Or(3))\n") == "1 type-mismatch")
+    check(Verdict("int Or<T>(T v, List<T> xs = []) => xs.Count\nprint(Or(3))\n") == "1 default-not-constant")
+    check(Verdict("data Bounds<K>(K? From = null, bool After = false, K? To = null)\nprint(Bounds<int>(3).From ?? Bounds<int>(To: 4).To ?? 0)\nprint(Bounds(3, true).After)\n") == "ok true")
+    check(Verdict("data Pair<T>(T A, T B = 3)\nprint(Pair(1))\n") == "1 type-mismatch")
+}
+
+test "a default whose operation is an error is told so (F12, T6, T25)" {
+    check(Verdict("void F(string s = \"a\" + \"b\", int n = 7 / 2, int m = 7 % 4, int k = ~5) \{\n    print(\"\{s} \{n} \{m} \{k}\")\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(int n = 1 / 0) \{\n    print(n)\n}\n\nF()\n") == "1 constant-divide-by-zero")
+    check(Verdict("void F(byte n = 200 + 100) \{\n    print(n)\n}\n\nF()\n") == "1 constant-overflow")
+    check(Verdict("void F(decimal d = 1m / 0m) \{\n    print(d)\n}\n\nF()\n") == "1 constant-divide-by-zero")
+    check(Verdict("void F(long n = 2147483647L + 1, uint u = 3u - 4u) \{\n    print(n)\n}\n\nF()\n") == "1 constant-overflow")
+    check(Verdict("void F(bool a = int.MaxValue > 5L, bool b = 5u == 5) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "1 sign-mix")
+    check(Verdict("void F(bool a = !3) \{\n    print(a)\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(string a = \"a\" ?? \"b\") \{\n    print(a)\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(int a = 1.5 + 1.5) \{\n    print(a)\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(int a = 1.5) \{\n    print(a)\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(duration a = 2s * 3, bool b = 2s == 2000ms) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(string a = \"a\" + \"b\") \{\n    print(a)\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(int a = 7 / 0, int b = 3) \{\n    print(a)\n}\n\nF()\n") == "1 constant-divide-by-zero")
+    check(Verdict("void F(byte a = 200 + 100) \{\n    print(a)\n}\n\nF()\n") == "1 constant-overflow")
+    check(Verdict("void F(bool a = 2s > 1) \{\n    print(\"\{a}\")\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(duration a = 2s * 3, duration b = 2s * 1.5) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(double a = 2.5m * 2, decimal b = 1 + 1.5m) \{\n    print(\"\{a} \{b}\")\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(bool a = 'a' == \"a\") \{\n    print(\"\{a}\")\n}\n\nF()\n") == "1 type-mismatch")
+    check(Verdict("void F(double a = 1.5m + 1.5) \{\n    print(\"\{a}\")\n}\n\nF()\n") == "1 type-mismatch")
+}
+
+test "a default that folds to no constant is `default-not-constant` (F12)" {
+    check(Verdict("void F(bool b = 1 == 1.0) \{\n    print(\"\{b}\")\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("flags Rights \{ Read, Write }\n\nvoid F(bool a = Rights.Read == Rights.Write) \{\n    print(\"\{a}\")\n}\n\nF()\n") == "3 default-not-constant")
+    // a function of the file is no value, and a method none either; a lambda is one and no constant
+    check(Verdict("int Double(int n) => n * 2\nint F((int) => int f = Double) => f(1)\nprint(F())\n") == "2 syntax")
+    check(Verdict("class Shop \{\n    pub static int Twice(int n) => n * 2\n}\nint F((int) => int f = Shop.Twice) => f(1)\nprint(F())\n") == "4 not supported")
+    // a member is in sight in a method of a class, generic or not, and in none of a `data` type
+    for head in ["class A(int M)", "class A<T>(T N, int M)"] {
+        check(Verdict("{head} \{\n    pub int F(int x = M) => x\n}\nprint(1)\n") == "2 default-not-constant")
+        check(Verdict("{head} \{\n    pub int F(int x = M) => x\n}\nprint(1)\n".Replace("class", "data")) == "2 unknown-name")
+    }
+    check(Verdict("void F(string s = \"x\{1 + 2}\", bool b = \"a\" == \"b\", bool c = !(1 < 2)) \{\n    print(\"\{s} \{b} \{c}\")\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("void F(int a = 2 > 1 ? 3 : 4) \{\n    print(a)\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("void F(double a = long.MaxValue + 1.5) \{\n    print(a)\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("void F(bool c = 2.5m > 1) \{\n    print(\"\{c}\")\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("void F(double a = -(long.MaxValue + 1.5)) \{\n    print(\"\{a}\")\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("data Point(double X)\n\nvoid F(Point a = Point(long.MaxValue + 1.5)) \{\n    print(\"\{a}\")\n}\n\nF()\n") == "3 default-not-constant")
+    // what makes a value folds to none, whatever stands around it, and an error of an argument stands first
+    given = "data P(int N)\nenum E \{ A, B }\nclass C(int N)\nint G(int b) => b\nkeyword twice <int n> \{\n    n * 2\n}\n"
+    for value in ["[1].Count", "\"abc\".Bytes.Count", "P(1).N", "C(1).N", "G(1)", "-G(1)", "G(1) + 1", "twice 2"] {
+        check(Verdict("{given}int F(int a = {value}) => a\nprint(F())\n") == "8 default-not-constant")
+    }
+
+    check(Verdict("{given}int F(int a = G(\"x\")) => a\nprint(F())\n") == "8 type-mismatch")
+}
+
+test "`char` has no members of its own (V10)" {
+    check(Verdict("print(char.From(value: 65))\n") == "1 unknown-name")
+    check(Verdict("x = char.From(65)\nprint(x)\n") == "1 unknown-name")
+    check(Verdict("char c = 'a'\nprint(char.IsDigit(c))\nprint(char.MaxValue)\n") == "2 unknown-name")
+    check(Verdict("print(char.Parse(\"a\"))\n") == "1 unknown-name")
+    check(Verdict("x = char.ToUpper('a')\nprint(x)\n") == "1 unknown-name")
+    check(Verdict("int char = 3\nprint(char)\n") == "1 reserved-word")
+    check(Verdict("print(char.MaxValue)\n") == "1 unknown-name")
+    check(Verdict("print(char.Kind)\n") == "1 unknown-name")
+    check(Verdict("x = char.Parse(\"a\")\nprint(x)\n") == "1 unknown-name")
+    check(Verdict("bool F(char c) => char.IsLetter(c)\n\nprint(F('a'))\n") == "1 unknown-name")
+    check(Verdict("char.Show()\n") == "1 unknown-name")
+}
+
+test "a constant type parameter is of a type, and of no other type parameter (T35)" {
+    check(Verdict("enum Mode \{ Plain, Loud }\n\nvoid Pair<const Mode M, const M N>() \{\n}\n\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("void Pair<T, const T N>() \{\n}\n\nprint(1)\n") == "1 syntax")
+    check(Verdict("enum Mode \{ Plain, Loud }\n\nvoid Pair<const M N, const Mode M>() \{\n}\n\nprint(1)\n") == "3 syntax")
+    check(Verdict("enum Mode \{ Plain, Loud }\n\nvoid Pair<const int M, const M N>() \{\n}\n\nprint(1)\n") == "3 unknown-name")
+}

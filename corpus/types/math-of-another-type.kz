@@ -1,0 +1,5 @@
+// expect: error type-mismatch at 5
+// rules: T43
+
+x = 2.5
+print(int.Max(1, x))

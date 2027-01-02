@@ -1,0 +1,20 @@
+// expect: output
+// | whole
+// | too long
+// | none
+// rules: J16
+
+data TooLong
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+cache cuts<string, string | TooLong> for 60s max 10
+
+// a value of a cache whose type is a union keeps the cases of the call that makes it
+for text in ["whole", "longer", ""] {
+    cut = cached cuts[text] { text == "" ? "none" : Cut(text) }
+    match cut {
+        string s => print(s)
+        TooLong => print("too long")
+    }
+}

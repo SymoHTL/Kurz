@@ -1,0 +1,12 @@
+// expect: error unknown-name at 9
+// rules: O8, V10
+
+data Found
+data Missing
+
+int Of(Found | Missing x) => match x {
+    Found => 1
+    Mising => 2
+}
+
+print(Of(Missing))

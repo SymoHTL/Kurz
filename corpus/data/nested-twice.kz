@@ -1,0 +1,35 @@
+// expect: output
+// | L16 { A = [L15 { A = [L14 { A = [], B = [] }], B = [] }], B = [] }
+// | true
+// | false
+// | 7
+// rules: A3, D3
+
+// each type holds the one before it in two ways, so 65536 ways lead from `L16` to `L0`: a program of such types builds at once
+data L0(int N)
+data L1(List<L0> A, List<L0> B)
+data L2(List<L1> A, List<L1> B)
+data L3(List<L2> A, List<L2> B)
+data L4(List<L3> A, List<L3> B)
+data L5(List<L4> A, List<L4> B)
+data L6(List<L5> A, List<L5> B)
+data L7(List<L6> A, List<L6> B)
+data L8(List<L7> A, List<L7> B)
+data L9(List<L8> A, List<L8> B)
+data L10(List<L9> A, List<L9> B)
+data L11(List<L10> A, List<L10> B)
+data L12(List<L11> A, List<L11> B)
+data L13(List<L12> A, List<L12> B)
+data L14(List<L13> A, List<L13> B)
+data L15(List<L14> A, List<L14> B)
+data L16(List<L15> A, List<L15> B)
+
+L16 Made() => L16([L15([L14([], [])], [])], [])
+
+a = Made()
+print(a)
+print(a == Made())
+print(a == L16([], a.A))
+mut seen = Map<L16, int>()
+seen[a] = 7
+print(seen[Made()] ?? 0)

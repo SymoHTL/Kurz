@@ -1,0 +1,14 @@
+// expect: error type-mismatch at 7
+// rules: T19, M9
+
+// a function that reads its type is checked in its copies, and its map needs the limit all the same
+int Distinct<K>(List<K> items) {
+    print(K.Kind == TypeKind.String)
+    mut seen = Map<K, bool>()
+    for item in items {
+        seen[item] = true
+    }
+    return seen.Count
+}
+
+print(Distinct(["a", "b", "a"]))

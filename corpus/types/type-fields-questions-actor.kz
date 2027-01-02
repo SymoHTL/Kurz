@@ -1,0 +1,37 @@
+// expect: output
+// | Id+1
+// | Id+1
+// rules: T33
+
+data KeyAttribute : Attribute
+
+data User([Key] int Id, string Name)
+
+// the questions are constants, so the errors of a call, which `attempt` and the calls between actors ask for, have none of theirs
+string Keys<T>() {
+    const assert(T.Fields.Count(f => f.Has<KeyAttribute>()) == 1, "{T} has no key")
+    mut names = ""
+    for f in T.Fields {
+        match f.Has<KeyAttribute>() {
+            true => names = "{names}{f.Name}"
+            false => { }
+        }
+
+        if f.Is<string>() {
+            names = "{names}+"
+        }
+    }
+
+    return "{names}{T.Fields.Count(f => f.Is<int>())}"
+}
+
+actor Worker {
+    pub string Ask() => Keys<User>()
+}
+
+w = spawn Worker()
+print(w.Ask())
+said = attempt { Keys<User>() } else {
+    Crashed c => "a crash"
+}
+print(said)

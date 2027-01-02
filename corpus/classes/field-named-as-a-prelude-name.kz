@@ -1,0 +1,23 @@
+// expect: output
+// | 1
+// | 1
+// | 1
+// rules: K7
+
+// Inside its class's method a field named as a name every file sees, `Log`, is the field before a member as alone, as C#'s
+// lookup of a simple name finds a member of the enclosing type first, and `this.Log` names it as C#'s `this.` does.
+class Account(mut List<string> Log) {
+    pub void Note(string note) {
+        Log.Add(note)
+    }
+
+    pub int Count() => Log.Count
+
+    pub int Named() => this.Log.Count
+}
+
+a = Account(List<string>())
+a.Note("x")
+print(a.Count())
+print(a.Named())
+print(a.Log.Count)

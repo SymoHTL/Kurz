@@ -1,0 +1,31 @@
+// expect: error static-wait at 28
+// rules: K20
+
+// a `spawn` waits for nothing, but the actor's construction runs before it comes back: a wait in there is one of the initial value
+int Length(string path) {
+    bytes = File.ReadAll(path) else {
+        IoError => return 0
+    }
+
+    return bytes.Count
+}
+
+actor Notes {
+    int size = Length("notes.txt")
+
+    pub void Show() => print(size)
+}
+
+int Start() {
+    notes = spawn Notes()
+    send notes.Show()
+    return 1
+}
+
+class Desk {
+    pub static int Few = 3
+    // its way leads through `Start` to the construction of `Notes`
+    pub static int Begun = Start()
+}
+
+print(Desk.Begun)

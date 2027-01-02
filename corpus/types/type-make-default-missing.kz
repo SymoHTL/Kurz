@@ -1,0 +1,9 @@
+// expect: error unknown-name at 7
+// rules: T33
+
+data User(string Name, string Role = "guest")
+
+// `Name` has no default value, so its argument has no `f.Default`
+T Fresh<T>() => T.Make(f => f.Default)
+
+print(Fresh<User>())

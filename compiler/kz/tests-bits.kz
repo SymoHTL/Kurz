@@ -1,0 +1,92 @@
+// ---- the bits of a number (T41), the upper half of a product (T42), and a whole number in a list of bytes (X17) ----------------------
+
+test "the bits of a double and a float are an unsigned integer of their size, of a decimal its two words in four parts, and FromBits makes the number again (T41)" {
+    check(Verdict("d = 1.5\nulong wide = d.Bits\nuint narrow = 1.5f.Bits\nDecimalBits parts = 1.50m.Bits\nprint(wide + ulong(narrow) + ulong(parts.Flags))\n") == "ok true")
+    check(Writes("mut d = 1.5\nd = d + 1.0\nprint(d.Bits)\n", "bitcast double %"))
+    check(Writes("mut f = 1.5f\nf = f + 1.0f\nprint(f.Bits)\n", "bitcast float %"))
+    check(Writes("ulong n = 5\nprint(double.FromBits(n))\n", " to double"))
+    check(Verdict("print(double.FromBits(bits: 5))\nprint(float.FromBits(5))\n") == "ok true")
+    check(Verdict("match decimal.FromBits(DecimalBits(1, 0, 0, 0)) \{\n    decimal m => print(m)\n    Invalid => print(0)\n}\n") == "ok true")
+    check(Verdict("print(decimal.FromBits(1.5m.Bits))\n") == "1 unlisted-case")
+    check(Verdict("n = 5L\nprint(double.FromBits(n))\n") == "2 sign-mix")
+    check(Verdict("print(double.FromBits(1.5))\n") == "1 type-mismatch")
+    check(Verdict("print(decimal.FromBits(5))\n") == "1 type-mismatch")
+    check(Verdict("print(double.FromBits())\n") == "1 argument-mismatch")
+    check(Verdict("print(long.FromBits(5))\n") == "1 unknown-name")
+    check(Verdict("d = 1.5\nprint(d.bits)\n") == "2 unknown-name")
+    check(Verdict("d = 1.5\nprint(d.Size)\n") == "2 unknown-name")
+    check(Verdict("mut d = 1.5\nd.Bits = 0\nprint(d)\n") == "2 assign-immutable")
+    check(Verdict("mut d = 1.5\nd.Size = 0\nprint(d)\n") == "2 unknown-name")
+    check(VerdictSeeing("DecimalBits", "data DecimalBits(uint Low)\nprint(1)\n") == "1 redeclared" && Has(NamesSeen().Split(" "), "DecimalBits"))
+    check(BitsOf(DoubleType()) == ULongType() && TypeName(BitsOf(FloatType())) == "uint" && BitsOf(LongType()) == NoType())
+}
+
+test "MultiplyHigh gives the upper half of the product of two numbers of 64 bits, with their signs or without (T42)" {
+    check(Verdict("ulong a = ulong.MultiplyHigh(5, b: 7)\nlong b = long.MultiplyHigh(-5, 7)\nprint(\"\{a} \{b}\")\n") == "ok true")
+    check(Writes("ulong n = 5\nprint(ulong.MultiplyHigh(n, 7))\n", "mul nuw i128 %"))
+    check(Writes("long n = 5\nprint(long.MultiplyHigh(n, 7))\n", "mul nsw i128 %"))
+    check(Verdict("print(int.MultiplyHigh(1, 2))\n") == "1 unknown-name")
+    check(Verdict("n = 5L\nprint(ulong.MultiplyHigh(n, 2))\n") == "2 sign-mix")
+    check(Verdict("print(ulong.MultiplyHigh(1.5, 2))\n") == "1 type-mismatch")
+    check(Verdict("print(ulong.MultiplyHigh(1))\n") == "1 argument-mismatch")
+}
+
+test "MultiplyHigh of a secret gives a secret behind a barrier, of a narrower one that widens too (T42, H8)" {
+    check(Verdict("s = Secret(5UL)\nprint(ulong.MultiplyHigh(3, s).Declassify())\n") == "ok true")
+    check(Verdict("s = Secret(5UL)\nprint(ulong.MultiplyHigh(b: s, a: s).Declassify())\n") == "ok true")
+    check(Verdict("print(long.MultiplyHigh(Secret(-5), 7).Declassify())\n") == "ok true")
+    check(Verdict("s = Secret(5U)\nSecret<ulong> high = ulong.MultiplyHigh(s, 3)\nprint(high.Declassify())\n") == "ok true")
+    check(WritesWithin("Secret<ulong> High(Secret<ulong> a) => ulong.MultiplyHigh(a, 3)\nprint(High(Secret(5UL)).Declassify())\n", "define internal %\"stage1.d.Secret<ulong>\" @\"f.High.1\"(", " = call i64 asm \"\", \"=r,0\"(i64 %"))
+    check(Verdict("s = Secret(5UL)\nulong plain = ulong.MultiplyHigh(s, 3)\nprint(plain)\n") == "2 type-mismatch")
+    check(Verdict("s = Secret(5)\nprint(ulong.MultiplyHigh(s, 3).Declassify())\n") == "2 type-mismatch")
+    check(Verdict("s = Secret(5L)\nprint(ulong.MultiplyHigh(s, 3).Declassify())\n") == "2 type-mismatch")
+    check(Verdict("s = Secret(5UL)\nprint(ulong.MultiplyHigh(s, 3))\n") == "2 secret-logged")
+    check(Verdict("s = Secret(-5L)\nif long.MultiplyHigh(s, 3) == -1 \{\n    print(1)\n}\n") == "2 secret-timing")
+    two = "void Show(ulong n) \{\n    print(n)\n}\nvoid Show(Secret<ulong> n) \{\n    print(n.Declassify())\n}\n"
+    check(Verdict("{two}Show(ulong.MultiplyHigh(Secret(5UL), 3))\nShow(ulong.MultiplyHigh(5, 3))\n") == "ok true")
+}
+
+test "a whole number wider than a byte goes into a list of bytes by one store and comes out by one load, its bytes turned for the highest first (X17)" {
+    for type in ["short", "ushort", "int", "uint", "long", "ulong"] {
+        check(IsWider(Prim(type)))
+        for order in ["LittleEndian", "BigEndian"] {
+            check(Verdict("mut row = Bytes()\nrow.Add{order}({type}(5))\nrow.Add{order}(value: {type}(5))\n{type} n = {type}.From{order}(row, 0)\nprint(n)\nprint({type}.From{order}(at: 1, bytes: row))\n") == "ok true")
+        }
+    }
+
+    for argument in ["byte(5)", "sbyte(5)", "1.5", "true", "\"a\"", "1s", "row"] {
+        check(Verdict("mut row = Bytes()\nrow.AddLittleEndian({argument})\nprint(row)\n") == "2 argument-mismatch")
+    }
+
+    for type in ["byte", "sbyte", "double", "decimal"] {
+        check(Verdict("print({type}.FromLittleEndian(Bytes(), 0))\n") == "1 unknown-name")
+    }
+
+    // the one store of the two bytes, of a register: the variable's own is that of its constant
+    check(Writes("mut row = Bytes()\nshort n = 5\nrow.AddLittleEndian(n)\nprint(row)\n", "store i16 %"))
+    check(Writes("mut row = Bytes()\nrow.AddBigEndian(5)\nprint(row)\n", "call i32 @llvm.bswap.i32(i32 "))
+    check(!Writes("mut row = Bytes()\nrow.AddLittleEndian(5)\nprint(row)\n", "llvm.bswap"))
+    check(Writes("print(short.FromBigEndian(Bytes(), 0))\n", "call i16 @llvm.bswap.i16(i16 %"))
+    check(Verdict("mut row = Bytes()\nrow.AddBigEndian()\nprint(row)\n") == "2 argument-mismatch")
+    check(Verdict("mut row = Bytes()\nrow.AddBigEndian(item: 5)\nprint(row)\n") == "2 argument-mismatch")
+    check(Verdict("mut row = Bytes()\nmut n = 5\nrow.AddBigEndian(mut n)\nn = 6\nprint(row)\n") == "3 mut-at-call")
+    check(Verdict("mut row = Bytes()\nrow.AddBigEndian(mut row)\nprint(row)\n") == "2 argument-mismatch")
+    check(Verdict("print(int.FromBigEndian(Bytes()))\n") == "1 argument-mismatch")
+    check(Verdict("print(int.FromBigEndian(\"abcd\", 0))\n") == "1 type-mismatch")
+    check(Verdict("print(int.FromBigEndian(Bytes(), 0L))\n") == "1 narrowing-conversion")
+    check(Verdict("mut xs = List<int>()\nxs.AddLittleEndian(1)\nprint(xs)\n") == "2 unknown-name")
+    check(Verdict("long? Maybe() => null\nn = Maybe()\nmut row = Bytes()\nrow.AddLittleEndian(n)\nprint(row)\n") == "4 nullable-unchecked")
+}
+
+test "a list takes the bytes of a number as Add takes an item: through a mut variable, after ?. and not while the call around it holds the list (X17, M5, M7, N5)" {
+    check(Verdict("row = Bytes()\nrow.AddLittleEndian(1)\nprint(row)\n") == "2 mut-required")
+    check(Verdict("mut row = Bytes()\nf = () => \{\n    row.AddLittleEndian(1)\n}\nf()\nprint(row)\n") == "3 capture-assign")
+    check(Verdict("mut Bytes? row = Bytes()\nrow?.AddLittleEndian(1)\nprint(row)\n") == "ok true")
+    check(Verdict("mut Bytes? row = Bytes()\nrow?.AddLittleEndian(1.5)\nprint(row)\n") == "2 argument-mismatch")
+    check(Verdict("mut Bytes? row = Bytes()\nrow?.AddLittleEndian()\nprint(row)\n") == "2 argument-mismatch")
+    check(Verdict("mut List<int>? xs = [1]\nxs?.AddLittleEndian(1)\nprint(xs)\n") == "2 unknown-name")
+    check(Verdict("data Bag(Bytes Row)\nmut bag = Bag(Bytes())\nbag.Row.AddBigEndian(1UL)\nprint(bag.Row)\n") == "ok true")
+    held = "data Miss\nint | Miss Seek() => Miss\nint Size(Bytes held, int more) => held.Count + more\nmut row = Bytes()\nn = Size(row, Seek() else \{\n    Miss => \{\n        row.ADD(1)\n        5\n    }\n})\nprint(n)\n"
+    check(Verdict(held.Replace("ADD", "AddLittleEndian")) == "7 changed-while-held")
+    check(Verdict(held.Replace("ADD", "AddBigEndian")) == "7 changed-while-held")
+}

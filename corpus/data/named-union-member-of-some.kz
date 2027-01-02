@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 10
+// rules: D24
+
+data Cat(string Name)
+data Dog(string Name, int Age)
+
+union Pet(Cat, Dog)
+
+Pet pet = Dog("Rex", 3)
+print(pet.Age)

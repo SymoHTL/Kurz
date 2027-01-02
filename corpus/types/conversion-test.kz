@@ -1,0 +1,7 @@
+// expect: throws overflow at 5
+// build: test
+// rules: T20
+
+byte Low(int n) => byte(n)
+
+print(Low(300))

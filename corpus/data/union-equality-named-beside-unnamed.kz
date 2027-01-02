@@ -1,0 +1,11 @@
+// expect: error type-mismatch at 11
+// rules: D3
+
+// D3's widening of `==` takes two unions written with `|` alone: a named union beside a union that holds it is two
+// types, as a value of a named union is no value of another union written with its cases (D23)
+data Cat(string Name)
+data Dog(int Age)
+union Pet(Cat, Dog)
+Pet p = Dog(3)
+string | Pet q = Dog(3)
+print(p == q)

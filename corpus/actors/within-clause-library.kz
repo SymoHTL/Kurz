@@ -1,0 +1,6 @@
+// expect: error syntax at 6
+// rules: U41
+
+// a call of the library is no call of an actor's method either: the clause is refused, and `Environment` is no actor
+
+print(Environment.Args() within 2s)

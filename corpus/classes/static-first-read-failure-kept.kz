@@ -1,0 +1,41 @@
+// expect: output
+// | loading
+// | lost order 3 [3, 4] at 19
+// | lost order 3 [3, 4] at 33
+// | lost order 3 [3, 4] at 33
+// | 2
+// rules: K20, U30
+
+// the code of a field's initial value fails once: the failure is kept, and each read of the field raises it again at its own line, with
+// the value that was thrown, so that the supervisor's block reads the same reason each time
+data Lost(string Order, List<int> Parts)
+
+class Store {
+    pub static List<int> Items = Load(3)
+
+    static List<int> Load(int n) {
+        print("loading")
+        if n > 2 {
+            throw Lost("order {n}", [n, n + 1])
+        }
+
+        return [n]
+    }
+}
+
+actor Reader on crash (c) {
+    match c.Reason {
+        Lost l => print("lost {l.Order} {l.Parts} at {c.Place.Line}")
+        RuntimeError e => print("{e.Kind}")
+    }
+    restart
+} {
+    pub void Show(int i) => print(Store.Items[i])
+    pub int Half(int n) => n / 2
+}
+
+r = spawn Reader()
+send r.Show(0)
+send r.Show(0)
+send r.Show(0)
+print(r.Half(4))

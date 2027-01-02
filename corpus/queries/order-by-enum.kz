@@ -1,0 +1,7 @@
+// expect: error enum-number at 7
+// rules: Q4
+
+enum Plan { Free, Pro }
+
+// the values of an enum are ordered by their numbers, and `Plan` numbers none
+print(from p in [Plan.Pro, Plan.Free] order by p)

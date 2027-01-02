@@ -1,0 +1,32 @@
+// expect: output
+// | test "a value goes through its bytes" ... ok
+// | test "bytes that end too soon name the field" ... ok
+// | 2 tests: 2 passed, 0 failed, 0 not run
+// command: test
+// rules: H15
+
+class Clock {
+    pub int Hour() => 12
+}
+
+data Visit([DataId(Number: 1)] int Hour, [DataId(Number: 2)] string Who = "nobody")
+
+Bytes Kept(Clock clock) => Binary.Write(Visit(clock.Hour(), "ann"))
+
+test "a value goes through its bytes" {
+    visit = Binary.Read<Visit>(Kept(Clock())) else {
+        BinaryError e => throw e.Text()
+        Invalid => throw "invalid"
+    }
+    check visit == Visit(12, "ann")
+    check visit.Who == "ann"
+}
+
+test "bytes that end too soon name the field" {
+    bytes = Kept(Clock())
+    match Binary.Read<Visit>(bytes[0..4]) {
+        Visit => check false
+        BinaryError e => check e == BinaryError(BinaryKind.Cut, "$.Hour", 2)
+        Invalid => check false
+    }
+}

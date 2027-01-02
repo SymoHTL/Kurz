@@ -1,0 +1,32 @@
+// expect: output
+// | no value: 1
+// | a value: 4
+// | no value: 2
+// | a value: 6
+// | no value: 3
+// rules: F13
+
+void Do(int n, () => void f) {
+    print("no value: {n}")
+    f()
+}
+
+void Do(int n, () => int f) {
+    print("a value: {f()}")
+}
+
+int Four() => 4
+
+void Nothing() {
+}
+
+Do(1, () => Nothing())
+Do(1, () => Four()) // a call that gives a value fits both, and the function that takes the value wins
+Do(2, () => {
+    Four()
+})
+Do(2, () => {
+    return 6
+})
+() => void quiet = () => Four()
+Do(3, quiet) // a variable has its type, whatever its lambda calls

@@ -1,0 +1,39 @@
+// expect: output
+// | 5 [1, 7]
+// | 6 [1, 7, 8] true
+// rules: N3, R3
+
+// a field of the instance a `weak` reference names is assigned, an item written and a `mut` method called behind a test that shows
+// the reference not null, each behind a test of its own, since each assignment and each call ends what the test showed (N9); a strong
+// reference made of it holds the instance for as many writes as follow
+class Till {
+    pub mut int Count = 0
+    pub mut List<int> Sums = [1]
+}
+
+class Clerk(mut weak Till? At) {
+    pub void Close(int sum) {
+        held = At
+        if held != null {
+            held.Count = held.Count + 1
+            held.Sums.Add(sum)
+        }
+    }
+}
+
+mut Till? till = Till()
+weak Till? near = till
+if near != null {
+    near.Count = 5
+}
+if near != null {
+    near.Sums.Add(0)
+}
+if near != null {
+    near.Sums[1] = 7
+}
+print("{till?.Count ?? 0} {till?.Sums ?? []}")
+
+clerk = Clerk(till)
+clerk.Close(8)
+print("{till?.Count ?? 0} {till?.Sums ?? []} {clerk.At != null}")

@@ -1,0 +1,84 @@
+// expect: output
+// | building
+// | 20 7
+// | Point { X = 4, Names = [a1, b2] }
+// | Green Round { Name = r3, R = 2.5 }
+// | x2y
+// | [a1, b2, c] [a1, b2]
+// | 70 7
+// | 190
+// | [[changed, b2], [z1, w2], [a1, b2]]
+// | [[a1, b2], [z1], [a1, b2]]
+// | [a1, b2, more] [a1, b2]
+// | Point { X = 5, Names = [a1, b2] } 4
+// | 6
+// rules: K18, K20
+
+// a field computed at its first read holds a value that no actor owns, here a list, a map, a data value, a derived one, an enum's
+// value, a text, a list of lists and an `int?`. What a program changes is its own copy, and the field stays as it was computed
+enum Color { Red, Green }
+
+data Point(int X, List<string> Names)
+
+data Shape
+data Round(string Name, double R) : Shape
+
+Map<string, int> Build() {
+    print("building")
+    mut made = Map<string, int>()
+    for i in 0..<20 {
+        made["k{i}"] = i
+    }
+
+    return made
+}
+
+Color Pick(int n) => n == 1 ? Color.Green : Color.Red
+
+int? Half(int n) => n % 2 == 0 ? n / 2 : null
+
+class T {
+    pub static List<string> Names = ["a{1}", "b{2}"]
+    pub static Map<string, int> Ages = Build()
+    pub static Point P = Point(4, Names)
+    pub static Color C = Pick(1)
+    pub static Shape S = Round("r{3}", 2.5)
+    pub static string Text = "x{Names.Count}y"
+    pub static List<List<string>> Deep = [Names, ["z{1}"], Names]
+    pub static int? Six = Half(12)
+}
+
+print("{T.Ages.Count} {T.Ages["k7"] ?? 0}")
+print(T.P)
+print("{T.C} {T.S}")
+print(T.Text)
+
+mut names = T.Names
+names.Add("c")
+print("{names} {T.Names}")
+
+mut ages = T.Ages
+ages["k7"] = 70
+print("{ages["k7"] ?? 0} {T.Ages["k7"] ?? 0}")
+mut sum = 0
+for name, age in T.Ages {
+    sum = sum + age
+}
+
+print(sum)
+
+mut deep = T.Deep
+deep[1].Add("w{2}")
+deep[0][0] = "changed"
+print(deep)
+print(T.Deep)
+
+mut first = T.Deep[0]
+first.Add("more")
+print("{first} {T.Deep[0]}")
+
+moved = T.P with { X = 5 }
+print("{moved} {T.P.X}")
+if T.Six != null {
+    print(T.Six + 0)
+}

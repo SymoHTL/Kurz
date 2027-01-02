@@ -1,0 +1,48 @@
+// expect: output
+// | outer
+// | 5
+// | bad 3
+// | 4
+// | 6
+// allow: keywords
+// rules: J11
+
+// a template that ends in the use of another keyword gives the value that one's template ends in, and such a use is the value an arm of
+// `else` gives, as any other expression is
+data Bad(int Why)
+
+int | Bad Find(int n) {
+    if n > 2 {
+        return Bad(n)
+    }
+
+    return n
+}
+
+keyword more <int n> {
+    n + 1
+}
+
+keyword outer <int n> {
+    print("outer")
+    more n
+}
+
+keyword say <string s> {
+    print(s)
+}
+
+print(outer 4)
+
+x = Find(3) else {
+    Bad b => {
+        say "bad {b.Why}"
+        more b.Why
+    }
+}
+print(x)
+
+y = Find(5) else {
+    Bad b => more b.Why
+}
+print(y)

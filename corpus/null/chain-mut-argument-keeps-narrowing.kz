@@ -1,0 +1,52 @@
+// expect: output
+// | 8
+// | 9
+// | 10
+// | 11
+// rules: N7
+
+// a `mut` argument ends nothing of a variable it does not change, nor of a path that the test reads after the call, an assignment
+// in a loop's body nothing of what the loop's last test shows, and an arm's on the right side of `&&` nothing where the value it
+// gives the variable is not `null` either
+data NotFound
+
+data Point(int? X)
+
+int | NotFound Find(int id) => NotFound
+
+Point? Make(int x) => Point(x)
+
+int Drop(mut Point? point) {
+    point = null
+    return 7
+}
+
+int Fill(mut Point? point) {
+    point = Point(8)
+    return 8
+}
+
+mut Point? p = Point(7)
+mut Point? other = Point(1)
+if p?.X == Drop(mut other) {
+    print(p.X + 1)
+}
+
+if Fill(mut p) == p?.X {
+    print(p.X + 1)
+}
+
+while p?.X != 9 {
+    p = Point(9)
+}
+
+print(p.X + 1)
+mut last = Make(1)
+if last?.X == 1 && (Find(1) else {
+    NotFound => {
+        last = Point(11)
+        1
+    }
+}) == 1 {
+    print(last.X ?? 0)
+}

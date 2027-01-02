@@ -1,0 +1,20 @@
+// expect: error type-mismatch at 16
+// rules: T19
+
+interface Shape {
+    int Area()
+}
+
+data Tag<U: Shape>(int Count)
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    tags = List<Tag<T>>()
+    return tags.Count
+}
+
+print(Measure(Square(3)))

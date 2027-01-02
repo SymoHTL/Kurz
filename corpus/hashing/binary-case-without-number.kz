@@ -1,0 +1,14 @@
+// expect: error const-assert-failed at 10
+// rules: H15
+
+data Card([DataId(Number: 1)] string Digits)
+
+union Payment([DataId(Number: 1)] Card, string)
+
+data Order([DataId(Number: 1)] Payment Paid)
+
+match Binary.Read<Order>(Bytes()) {
+    Order read => print(read)
+    BinaryError e => print(e)
+    Invalid => print("invalid")
+}

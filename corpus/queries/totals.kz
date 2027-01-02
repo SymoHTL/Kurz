@@ -1,0 +1,30 @@
+// expect: output
+// | 3
+// | 12
+// | 12000000000
+// | 1
+// | -1
+// | 4
+// | true
+// | false
+// | 4
+// | 7
+// | 14
+// rules: Q8
+
+xs = [4, 1, 7]
+print(from x in xs count)
+print(from x in xs sum x)
+
+// the sum has the type that `+` gives, so `long` values add up to a `long`
+print(from x in xs sum long(x) * 1000000000)
+print(from x in xs min x)
+print(from x in xs max (-x))
+print(from x in xs average x)
+print(from x in xs any x > 5)
+print(from x in xs all x > 5)
+print(from x in xs first)
+print(from x in xs last)
+
+// a word after `select` reads what it gives
+print(from x in xs where x > 4 select x * 2 first)

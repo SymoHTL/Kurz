@@ -1,0 +1,1662 @@
+// The actors of a store on a disk that is an actor too, so that the keeper and each worker have the same one, and on a file.
+
+// What a disk was asked for, how much of it was a force, and in how many of its lives a keeper opened the store on it: a store that a refusal of the disk
+// stopped and that the same keeper opens again does not count.
+data Load(int Forces, int Writes, int Opened)
+
+// A disk that several actors use. It refuses the request that `Refuse` counts down to, and after `Break` each change.
+actor Platter {
+    TestDisk disk = TestDisk(Bytes(), Recorded())
+    mut int changes = -1
+    mut bool does = false
+    mut bool broken = false
+    mut duration slow = 0ms
+    mut bool holds = false
+    mut int passes = -1
+    mut bool forgets = false
+    mut Bytes asked = Bytes()
+    mut Bytes sure = Bytes()
+    mut int forces = 0
+    mut int begun = 0
+    mut int writes = 0
+    mut int opened = 0
+    mut bool blind = false
+    mut int reads = -1
+    mut bool stands = false
+
+    pub Bytes | IoError Read(long at, int count) => blind ? IoError(IoKind.Other, 5, "") : disk.Read(at, count)
+
+    // The read that comes after so many others ends no more, up to `GoOn`; those behind it do.
+    pub void StandAt(int after) {
+        reads = after
+    }
+
+    pub void GoOn() {
+        stands = false
+    }
+
+    pub bool Stands() => stands
+
+    // whether the read that somebody begins is that one
+    pub bool Stays() {
+        now = reads == 0
+        reads = reads < 0 ? reads : reads - 1
+        stands = stands || now
+        return now
+    }
+
+    // each read is refused from here on, or none
+    pub void Blind(bool from) {
+        blind = from
+    }
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        writes = writes + 1
+        // each page of a write counts, and it ends at the one that is refused
+        for w in disk.Each(at, bytes) {
+            refused = Counts()
+            if !refused || does {
+                disk.Write(w.At, w.Bytes)
+            }
+
+            if refused {
+                return IoError(IoKind.Other, 5, "")
+            }
+        }
+    }
+
+    // Who asks takes the time over it, `Slowness`: where its time limit cuts that, the disk goes on for the others.
+    pub void | IoError Force() {
+        forces = forces + 1
+        if Counts() {
+            if forgets {
+                disk.Back(sure)
+            }
+
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        sure = asked
+    }
+
+    // From now on a force that is refused takes all with it that was written after the begin of the last one that was not.
+    pub void Forgets() {
+        forgets = true
+        sure = disk.Held
+    }
+
+    pub duration Slowness() {
+        begun = begun + 1
+        asked = forgets ? disk.Held : asked
+        if passes == 0 {
+            holds = true
+        }
+
+        passes = passes < 0 ? passes : passes - 1
+        return slow
+    }
+
+    // The forces after so many more end no more, up to `Hold(false)`.
+    pub void HoldAfter(int more) {
+        passes = more
+    }
+
+    // how many forces it was asked for, the one under way among them
+    pub int Begun() => begun
+
+    pub long | IoError Size() => disk.Size()
+
+    pub void | IoError Cut(long at) {
+        if Counts() {
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        disk.Cut(at)
+    }
+
+    // The write or force that comes after so many others is refused; such a write is done all the same where `done`.
+    pub void Refuse(int after, bool done) {
+        changes = after
+        does = done
+    }
+
+    // whether the request that `Refuse` named has come
+    pub bool Refused() => changes == -1
+
+    pub void Break(bool from) {
+        broken = from
+    }
+
+    pub void Slow(duration d) {
+        slow = d
+    }
+
+    // From now on no force ends, up to `Hold(false)`.
+    pub void Hold(bool on) {
+        holds = on
+    }
+
+    pub bool Holds() => holds
+
+    pub Load Asked() => Load(forces, writes, opened)
+
+    pub void Opens() {
+        opened = opened + 1
+    }
+
+    pub Bytes Held() => disk.Held
+
+    bool Counts() {
+        if changes < 0 {
+            return broken
+        }
+
+        changes = changes - 1
+        return changes == -1 || broken
+    }
+}
+
+class FarDisk(Platter On) : Disk {
+    pub Bytes | IoError Read(long at, int count) {
+        if On.Stays() {
+            while On.Stands() {
+                Environment.Sleep(1ms)
+            }
+        }
+
+        return On.Read(at, count)
+    }
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        On.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        slow = On.Slowness()
+        if slow > 0ms {
+            Environment.Sleep(slow)
+        }
+
+        while On.Holds() {
+            Environment.Sleep(1ms)
+        }
+
+        On.Force()
+    }
+
+    pub long | IoError Size() => On.Size()
+
+    pub void | IoError Cut(long at) {
+        On.Cut(at)
+    }
+}
+
+// Runs blocks that read and write bytes.
+actor Worker(Keeper Of, int Who, () => Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Reads, () => Adder Adds, Forcer? Forces = null) {
+    BlockRunner runs = BlockRunner(Of, Who, Reads, Adds, Forces)
+
+    pub void Keep(Portion p) {
+        runs.Keep(p)
+    }
+
+    pub long Kept() => runs.Kept()
+
+    pub void LetGo() {
+        runs.LetGo()
+    }
+
+    // the number in this row, or 0, read by a block that changes nothing
+    pub long | Waits | Stopped | IoError | Damaged NumberAt(int key) {
+        tx = runs.Begin(false)
+        n = tx.In("n").Get(KeyAt(key)) else {
+            Missing => KeyBytes(0L)
+        }
+        runs.GiveUp()
+        return NumberOf(n)
+    }
+
+    pub R | GivenUp | Unsure | Waits | Stopped | IoError | Damaged Write<R: Crosses>((Tx) => R | GivenUp | Stopped | IoError | Damaged body, bool force) {
+        mut tx = runs.Begin()
+        while true {
+            given = body(tx) else {
+                GivenUp => {
+                    runs.GiveUp()
+                    return GivenUp
+                }
+                Stopped => {
+                    tx = runs.Fails(Stopped)
+                    continue
+                }
+                IoError e => {
+                    tx = runs.Fails(e)
+                    continue
+                }
+                Damaged d => {
+                    tx = runs.Fails(d)
+                    continue
+                }
+            }
+            tx = runs.End(force) else {
+                Through => return given
+            }
+        }
+    }
+}
+
+data Crew(Platter Disk, Keeper Keeper, List<Worker> Workers)
+
+// a store of small pages on a new disk, with so many workers
+Crew CrewOf(int count, duration wait = 1s, bool opened = true) {
+    disk = spawn Platter()
+    keeper = spawn Keeper(() => {
+        disk.Opens()
+        pages = Pages(FarDisk(disk), 512, 0, MostWait: wait)
+        pages.Open()
+        return pages
+    }, () => Summing())
+    if opened {
+        keeper.Open() else {
+            else => throw "the store does not open"
+        }
+    }
+
+    mut workers = List<Worker>()
+    for who in 0..<count {
+        workers.Add(spawn Worker(keeper, who, () => {
+            pages = Pages(FarDisk(disk), 512, 65536L)
+            pages.OpenToRead(Plain)
+            return pages
+        }, () => Summing()))
+    }
+
+    return Crew(disk, keeper, workers)
+}
+
+// Reads the number of a row, or 0 where it is not there, writes the next one and gives the one it read.
+Bytes | Stopped | IoError | Damaged NextOf(Tx tx, Bytes key) {
+    rows = tx.In("n")
+    n = rows.Get(key) else {
+        Missing => KeyBytes(0L)
+    }
+    before = KeyFrom<long>(n) else {
+        NoKey w => throw w.Why
+    }
+    rows.Put(key, KeyBytes(before + 1L))
+    return n
+}
+
+long NumberOf(Bytes given) => KeyFrom<long>(given) else {
+    NoKey w => throw w.Why
+}
+
+// What a drawer rings when it has drawn them all, for those who must not wait for it: a call of the drawer itself waits until then (U17).
+actor Bell {
+    mut bool rung = false
+
+    pub void Ring() {
+        rung = true
+    }
+
+    pub bool Rung() => rung
+}
+
+// Draws numbers of so many rows, one after the other, from the row `First` on, and keeps them. It waits `Between` two of them, and gives each `Limit`.
+actor Drawer(Worker By, int First, int Rows, duration Between = 0ms, duration Limit = 5s, Bell? AtEnd = null) {
+    mut List<long> drawn = []
+    mut bool done = false
+    mut List<string> wrong = []
+
+    pub void Draw(int count) {
+        pause = Pause()
+        mut i = 0
+        while i < count {
+            key = KeyAt(First + i % Rows)
+            i = i + 1
+            given = By.Write(tx => NextOf(tx, key), true) within Limit else {
+                Waits => {
+                    i = i - 1
+                    pause.Once()
+                    continue
+                }
+                GivenUp => {
+                    wrong.Add("given up")
+                    continue
+                }
+                Unsure => {
+                    wrong.Add("unsure")
+                    continue
+                }
+                Stopped => {
+                    wrong.Add("stopped")
+                    continue
+                }
+                IoError e => {
+                    wrong.Add("{e}")
+                    continue
+                }
+                Damaged d => {
+                    wrong.Add(d.Why)
+                    continue
+                }
+            }
+            drawn.Add(long((i - 1) % Rows) * 1000000L + NumberOf(given))
+            Environment.Sleep(Between)
+        }
+
+        done = true
+        bell = AtEnd
+        if bell != null {
+            send bell.Ring()
+        }
+    }
+
+    // whether it has drawn them all: the call waits while it draws (U17)
+    pub bool Done() => done
+
+    pub List<long> Drawn() => drawn
+
+    pub List<string> Wrong() => wrong
+}
+
+int CountOfNext(Worker w, int key) {
+    given = w.Write(tx => NextOf(tx, KeyAt(key)), true) else {
+        else => throw "not in time"
+    }
+    return given.Count
+}
+
+int CountOfCrash(Worker w) {
+    given = w.Write<Bytes>(tx => {
+        PutIn(tx, KeyAt(1), KeyBytes(8L))
+        throw "a block that crashes"
+    }, true) else {
+        // a `throw` here would look as the crash
+        else => return -2
+    }
+    return given.Count
+}
+
+// Lets all of these draw so many numbers at the same time. A test's actors run on one thread, where the statements of a `parallel` run one after the other
+// (Z8), so it lets them by messages, each of whose receivers works in a branch of its own of the chain of the test: a call of one waits where an actor waits in
+// a call of another (U17). `PackageTests` has a program with callers on several threads.
+void LetDraw(List<Drawer> drawers, int count) {
+    for d in drawers {
+        send d.Draw(count)
+    }
+}
+
+void WaitFor(List<Drawer> drawers) {
+    for d in drawers {
+        check(d.Done() within 60s)
+    }
+}
+
+test "blocks of many callers at the same time go in one after the other, each once" within 60s {
+    crew = CrewOf(4)
+    mut drawers = List<Drawer>()
+    for i in 0..<8 {
+        // the second one of a worker comes at any moment of what the first one has it do, and one that comes at once waits for its end
+        drawers.Add(spawn Drawer(crew.Workers[i % 4], 0, 3, i < 4 ? 0ms : 2ms))
+    }
+
+    LetDraw(drawers, 60)
+    WaitFor(drawers)
+    mut all = List<long>()
+    for d in drawers {
+        check(d.Wrong().Count == 0)
+        all.AddRange(d.Drawn())
+    }
+
+    // each number of each row was given to one of them, and none was left out
+    check(all.Count == 480)
+    all.Sort()
+    for row in 0..<3 {
+        for n in 0..<160 {
+            check(all[row * 160 + n] == long(row) * 1000000L + long(n))
+        }
+    }
+}
+
+// what a block of one row said that wrote `value` there
+string Said(Worker w, int key, long value, bool force = true) {
+    // a block of one worker asks this of another one
+    vouch w.Write(tx => PutIn(tx, KeyAt(key), KeyBytes(value)), force) else {
+        Waits => return "it is busy"
+        GivenUp => return "given up"
+        Unsure => return "unsure"
+        Stopped => return "stopped"
+        IoError e => return "refused {e.Code}"
+        Damaged d => return d.Why
+    }
+
+    return ""
+}
+
+Bytes | IoError | Damaged PutIn(Tx tx, Bytes key, Bytes value) {
+    tx.In("n").Put(key, value)
+    return Bytes()
+}
+
+// the number in the row, or -1
+long NumberIn(Worker w, int key) {
+    given = w.Write(tx => {
+        n = tx.In("n").Get(KeyAt(key)) else {
+            Missing => return KeyBytes(-1L)
+        }
+
+        return n
+    }, true) else {
+        else => throw "no reading"
+    }
+    return NumberOf(given)
+}
+
+// whether the time of this caller, which puts a row of its own, is over before its block is in
+bool CutIn(Crew crew, duration limit, int who = 0) {
+    mut cut = false
+    within limit {
+        count = attempt { CountOfNext(crew.Workers[who], 50 + who) } else {
+            Crashed c => -1
+        }
+        cut = count == -1
+    }
+    return cut
+}
+
+// Callers whose time is over while the disk is busy, beside others, up to the one whose commit was under way, so that the keeper went with it. Each is one of
+// another worker than the one before, since a worker that crashed starts again after a pause.
+void CutOff(Crew crew) {
+    opened = crew.Disk.Asked().Opened
+    mut i = 0
+    while crew.Disk.Asked().Opened == opened {
+        check(i < 100)
+        crew.Disk.Slow(50ms)
+        CutIn(crew, 25ms, 4 + i % 4)
+        crew.Disk.Slow(3ms)
+        Environment.Sleep(100ms)
+        i = i + 1
+    }
+}
+
+test "a caller whose time is over ends the keeper, and the others go on" within 60s {
+    crew = CrewOf(8)
+    check(Said(crew.Workers[0], 0, 0L) == "")
+    // alone, so that the commit under way is this caller's: the keeper goes with it, and the next call finds the store opened again
+    crew.Disk.Slow(2s)
+    check(CutIn(crew, 1s))
+    crew.Disk.Slow(3ms)
+    check(Said(crew.Workers[1], 1, 7L) == "")
+    check(crew.Disk.Asked().Opened == 2)
+    mut drawers = List<Drawer>()
+    for i in 1..3 {
+        drawers.Add(spawn Drawer(crew.Workers[i], 0, 1))
+    }
+
+    LetDraw(drawers, 100)
+    CutOff(crew)
+    WaitFor(drawers)
+    // whether the crash met one of these too is chance, which the test after this one leaves less to
+    mut unsure = 0
+    mut all = List<long>()
+    for d in drawers {
+        wrong = d.Wrong()
+        check(from w in wrong all w == "unsure")
+        unsure = unsure + wrong.Count
+        all.AddRange(d.Drawn())
+    }
+
+    check(all.Count + unsure == 300)
+    // no number was drawn twice, and the row counts all that were drawn, and at most each one of those that nobody can say it of
+    all.Sort()
+    for i in 1..<all.Count {
+        check(all[i - 1] < all[i])
+    }
+
+    last = NumberIn(crew.Workers[0], 0)
+    check(last >= long(all.Count))
+    check(last <= long(all.Count + unsure))
+}
+
+// How many blocks have begun that wait for a commit of another one before they end.
+actor Gate {
+    mut int came = 0
+
+    pub void Comes() {
+        came = came + 1
+    }
+
+    pub int Came() => came
+}
+
+// A block that draws a number and ends once the disk is at a force that came after so many, and `later` than that. Gives what its caller hears.
+string SaidOfHeld(Worker w, int key, Gate gate, Platter disk, int begun, duration later) {
+    w.Write(tx => {
+        n = NextOf(tx, KeyAt(key))
+        gate.Comes()
+        while disk.Begun() == begun {
+            Environment.Sleep(1ms)
+        }
+
+        Environment.Sleep(later)
+        return n
+    }, true) else {
+        Waits => return "it is busy"
+        GivenUp => return "given up"
+        Unsure => return "unsure"
+        Stopped => return "stopped"
+        IoError e => return "refused {e.Code}"
+        Damaged d => return d.Why
+    }
+
+    return "in"
+}
+
+actor HeldUp(Worker By, Gate Gate, Platter Disk, int Begun) {
+    mut string heard = ""
+
+    pub void Draws() {
+        heard = SaidOfHeld(By, 0, Gate, Disk, Begun, 20ms)
+    }
+
+    // writes a row of its own once two blocks wait for that
+    pub void Commits() {
+        while Gate.Came() < 2 {
+            Environment.Sleep(1ms)
+        }
+
+        said = Said(By, 1, 1L)
+        heard = said == "" ? "in" : said
+    }
+
+    // what the caller heard, or nothing up to then
+    pub string Heard() => heard
+}
+
+// Two runs are handed in while the disk is at the commit of a third one, and go in together at the end of that. The caller of the one has time for half of its
+// force. The keeper takes the two in the order in which they came (U17), and this one comes 20 ms before the other: it asks for the commit first, and the keeper
+// goes with it. Gives what the caller of the other one hears.
+string HeardBeside(Crew crew, int round) {
+    crew.Disk.Slow(300ms)
+    begun = crew.Disk.Begun()
+    gate = spawn Gate()
+    other = spawn HeldUp(crew.Workers[1], gate, crew.Disk, begun)
+    third = spawn HeldUp(crew.Workers[2], gate, crew.Disk, begun)
+    send other.Draws()
+    while gate.Came() < 1 {
+        Environment.Sleep(1ms)
+    }
+
+    send third.Commits()
+    within 450ms {
+        attempt { SaidOfHeld(crew.Workers[4 + round % 4], 50 + round, gate, crew.Disk, begun, 0ms) } else {
+            Crashed c => ""
+        }
+    }
+    // one whose time was over before its block began, on a busy machine, holds up nobody: the round goes on without it, and the next one tries again
+    if gate.Came() < 2 {
+        gate.Comes()
+    }
+
+    while other.Heard() == "" || third.Heard() == "" {
+        Environment.Sleep(5ms)
+    }
+
+    crew.Disk.Slow(0ms)
+    check(third.Heard() == "in")
+    return other.Heard()
+}
+
+test "whose run goes in with that of a caller whose time is over hears that nobody can say whether it is in" within 60s {
+    crew = CrewOf(8)
+    check(Said(crew.Workers[0], 0, 0L) == "")
+    mut said = "in"
+    mut round = 0
+    while said == "in" {
+        check(round < 40)
+        check(crew.Disk.Asked().Opened == 1)
+        said = HeardBeside(crew, round)
+        round = round + 1
+    }
+
+    check(said == "unsure")
+    // each round drew one number, and only of the last one nobody can say it
+    last = NumberIn(crew.Workers[0], 0)
+    check(last == long(round) || last == long(round - 1))
+    check(crew.Disk.Asked().Opened == 2)
+}
+
+test "a commit takes as long as the disk needs, where its caller gives it the time" within 120s {
+    crew = CrewOf(1)
+    check(Said(crew.Workers[0], 0, 0L) == "")
+    crew.Disk.Slow(8s)
+    bell = spawn Bell()
+    drawer = spawn Drawer(crew.Workers[0], 0, 1, Limit: 60s, AtEnd: bell)
+    LetDraw([drawer], 1)
+    Environment.Sleep(50ms)
+    // longer than the 5 seconds that a call has where it names no limit
+    advance 7s
+    Environment.Sleep(50ms)
+    check(!bell.Rung())
+    advance 2s
+    Environment.Sleep(50ms)
+    check(bell.Rung() && drawer.Done())
+    check(drawer.Wrong().Count == 0)
+    check(drawer.Drawn() == [0L])
+    check(crew.Disk.Asked().Opened == 1)
+}
+
+// what the callers in chains of their own were told, and how many times one of them began
+actor Hears {
+    mut int begun = 0
+    mut List<string> all = []
+
+    // whether its one caller lives for the second time: where that life ends too, the next one does nothing
+    pub bool Second() {
+        begun = begun + 1
+        return begun == 2
+    }
+
+    pub void Add(string said) {
+        all.Add(said)
+    }
+
+    pub List<string> All() => all
+}
+
+// Puts a row in its second life, which has a chain of its own (U22), and is `Slowly` over it. What it calls waits for the end of what an actor does for another
+// chain (U17).
+actor OwnChain(Worker By, int Key, Hears To, duration Slowly) {
+    bool second = To.Second() && Told(By, Key, To, Slowly)
+
+    pub void Fall() {
+        throw "it begins again"
+    }
+}
+
+bool Told(Worker w, int key, Hears to, duration slowly) {
+    said = w.Write(tx => {
+        Environment.Sleep(slowly)
+        return PutIn(tx, KeyAt(key), KeyBytes(7L))
+    }, true) within 60s else {
+        else => {
+            to.Add("not in time")
+            return false
+        }
+    }
+    to.Add("{said.Count}")
+    return true
+}
+
+test "who comes while the disk is slow waits as long as its own limit" within 120s {
+    crew = CrewOf(3)
+    for who in 0..<3 {
+        check(Said(crew.Workers[who], who, 0L) == "")
+    }
+
+    // one that begins while the disk is busy, and one that is in the middle of its block by then
+    first = spawn Hears()
+    second = spawn Hears()
+    begins = spawn OwnChain(crew.Workers[1], 1, first, 0ms) on crash restart after 1ms
+    ends = spawn OwnChain(crew.Workers[2], 2, second, 100ms) on crash restart after 1ms
+    crew.Disk.Slow(8s)
+    send ends.Fall()
+    Environment.Sleep(50ms)
+    drawer = spawn Drawer(crew.Workers[0], 0, 1, Limit: 60s)
+    LetDraw([drawer], 1)
+    Environment.Sleep(20ms)
+    crew.Disk.Slow(0ms)
+    send begins.Fall()
+    Environment.Sleep(100ms)
+    advance 7s
+    Environment.Sleep(50ms)
+    check(first.All().Count + second.All().Count == 0)
+    advance 2s
+    Environment.Sleep(100ms)
+    check(drawer.Done() && drawer.Wrong().Count == 0)
+    check(first.All() == ["0"])
+    check(second.All() == ["0"])
+    check(NumberIn(crew.Workers[0], 1) == 7L)
+    check(NumberIn(crew.Workers[0], 2) == 7L)
+    check(crew.Disk.Asked().Opened == 1)
+}
+
+test "after a force that the disk refused nobody can say what went in, and the store goes on" within 60s {
+    mut unsure = 0
+    mut refused = 0
+    mut after = 0
+    mut came = true
+    // the opening made its file, and each write and force of a commit is refused in its turn
+    while came {
+        for done in [false, true] {
+            crew = CrewOf(2)
+            check(Said(crew.Workers[0], 1, 5L) == "")
+            crew.Disk.Refuse(after, done)
+            said = Said(crew.Workers[0], 1, 6L)
+            came = crew.Disk.Refused()
+            crew.Disk.Refuse(-1, false)
+            n = NumberIn(crew.Workers[1], 1)
+            check(said == "" || said == "unsure" || said == "refused 5")
+            check(said != "" || n == 6L)
+            check(said != "refused 5" || n == 5L)
+            check(n == 5L || n == 6L)
+            unsure = unsure + (said == "unsure" ? 1 : 0)
+            refused = refused + (said == "refused 5" ? 1 : 0)
+            check(Said(crew.Workers[1], 1, 7L) == "")
+            check(NumberIn(crew.Workers[0], 1) == 7L)
+        }
+
+        after = after + 1
+    }
+
+    // the writes of its pages, the head and the force
+    check(after >= 5)
+    check(unsure >= 1)
+    check(refused >= 1)
+}
+
+test "a block that is given up or crashes changes nothing and holds nobody up" within 60s {
+    crew = CrewOf(3)
+    w = crew.Workers[0]
+    check(Said(w, 1, 5L) == "")
+    said = w.Write(tx => {
+        PutIn(tx, KeyAt(1), KeyBytes(8L))
+        if NumberOf(tx.In("n").Get(KeyAt(1)) else { Missing => throw "no row" }) == 8L {
+            return GivenUp
+        }
+
+        return "it is saved"
+    }, true) else {
+        GivenUp => "given up"
+        else => throw "something else"
+    }
+    check(said == "given up")
+    check(NumberIn(w, 1) == 5L)
+    count = attempt { CountOfCrash(w) } else {
+        Crashed c => -1
+    }
+    check(count == -1)
+    check(NumberIn(crew.Workers[1], 1) == 5L)
+    // the worker is started again
+    check(Said(w, 1, 6L) == "")
+    check(NumberIn(w, 1) == 6L)
+}
+
+// Loses its first run, since the other worker changes the row that it read, and gives itself up in the second one.
+Bytes | GivenUp | Stopped | IoError | Damaged UpInTheSecond(Tx tx, Worker other, bool crashes = false) {
+    n = tx.In("n").Get(KeyAt(1)) else {
+        Missing => throw "no row"
+    }
+    if NumberOf(n) != 5L {
+        check(!crashes)
+        check(NumberOf(n) == 6L)
+        return GivenUp
+    }
+
+    check(Said(other, 1, 6L) == "")
+    tx.In("n").Put(KeyAt(1), KeyBytes(50L))
+    return Bytes()
+}
+
+test "a block that is given up while rows are held for it leaves nobody waiting" within 60s {
+    crew = CrewOf(2)
+    check(Said(crew.Workers[0], 1, 5L) == "")
+    given = crew.Workers[0].Write(tx => UpInTheSecond(tx, crew.Workers[1]), true) else {
+        GivenUp => [7]
+        else => throw "it does not end"
+    }
+    check(given.Count == 1)
+    check(Said(crew.Workers[1], 1, 7L) == "")
+    check(NumberIn(crew.Workers[0], 1) == 7L)
+}
+
+int CrashInTheSecond(Crew crew) {
+    given = crew.Workers[0].Write(tx => UpInTheSecond(tx, crew.Workers[1], true), true) else {
+        // a `throw` here would look as the crash
+        else => return -2
+    }
+    return given.Count
+}
+
+test "a worker that crashed while rows were held for it lets go of them as it starts again" within 60s {
+    crew = CrewOf(2)
+    check(Said(crew.Workers[0], 1, 5L) == "")
+    count = attempt { CrashInTheSecond(crew) } else {
+        Crashed c => -1
+    }
+    check(count == -1)
+    // the crash came in the second run, since only the first one has the other worker write this
+    check(NumberIn(crew.Workers[1], 1) == 6L)
+    // nobody gives the first worker another block
+    check(Said(crew.Workers[1], 1, 7L) == "")
+    check(NumberIn(crew.Workers[1], 1) == 7L)
+}
+
+// Loses its first run as `UpInTheSecond` does. While rows are held for the second one, the disk refuses the commit of another block and all that comes after.
+Bytes | Stopped | IoError | Damaged ShutInTheSecond(Tx tx, Crew crew) {
+    n = tx.In("n").Get(KeyAt(1)) else {
+        Missing => throw "no row"
+    }
+    if NumberOf(n) == 5L {
+        check(Said(crew.Workers[1], 1, 6L) == "")
+    } else {
+        StopStore(crew.Disk, crew.Workers[1])
+        crew.Disk.Break(true)
+    }
+
+    tx.In("n").Put(KeyAt(1), KeyBytes(50L))
+    return Bytes()
+}
+
+// Refuses each request of a commit in its turn, up to the head: that stops the store.
+void StopStore(Platter disk, Worker other) {
+    mut turn = 0
+    disk.Refuse(turn, false)
+    while Said(other, 2, 6L) != "unsure" {
+        turn = turn + 1
+        check(turn < 20)
+        disk.Refuse(turn, false)
+    }
+
+    disk.Refuse(-1, false)
+}
+
+test "a block whose store does not open again leaves nobody waiting" within 60s {
+    crew = CrewOf(2)
+    check(Said(crew.Workers[0], 1, 5L) == "")
+    said = crew.Workers[0].Write(tx => ShutInTheSecond(tx, crew), true) else {
+        IoError e => KeyBytes(long(e.Code))
+        else => throw "it does not end"
+    }
+    check(NumberOf(said) == 5L)
+    check(Said(crew.Workers[1], 1, 7L) == "refused 5")
+    crew.Disk.Break(false)
+    check(Said(crew.Workers[1], 1, 8L) == "")
+    check(NumberIn(crew.Workers[0], 1) == 8L)
+}
+
+Bytes | IoError | Damaged InBoth(Tx tx, long value) {
+    tx.In("n").Put(KeyAt(1), KeyBytes(value))
+    tx.In("m").Put(KeyAt(2), KeyBytes(value))
+    return Bytes()
+}
+
+void PutInBoth(Worker w, long value) {
+    // a block of one worker asks this of another one
+    vouch w.Write(tx => InBoth(tx, value), true) else {
+        else => throw "the rows are not put"
+    }
+}
+
+// Reads two rows of two tables. Where the first one is 5, the store is opened again between the two, since the disk refuses a head, and takes the pages of the
+// state that this run stands on for others.
+Bytes | Stopped | IoError | Damaged BetweenTwo(Tx tx, Platter disk, Worker other, bool shut = false) {
+    first = tx.In("n").Get(KeyAt(1)) else {
+        Missing => throw "no row"
+    }
+    if NumberOf(first) == 5L {
+        StopStore(disk, other)
+        for i in 0..<30 {
+            PutInBoth(other, 7L + long(i))
+        }
+
+        if shut {
+            StopStore(disk, other)
+            disk.Break(true)
+        }
+    }
+
+    second = tx.In("m").Get(KeyAt(2)) else {
+        Missing => throw "no row"
+    }
+    return KeyBytes(NumberOf(first) * 100L + NumberOf(second))
+}
+
+Crew CrewOfTwoRows() {
+    crew = CrewOf(2)
+    check(Said(crew.Workers[0], 1, 5L) == "")
+    crew.Workers[0].Write(tx => {
+        tx.In("m").Put(KeyAt(2), KeyBytes(9L))
+        return Bytes()
+    }, true) else {
+        else => throw "no row"
+    }
+    return crew
+}
+
+test "a run whose state went away while the store does not open hears of the disk" within 60s {
+    crew = CrewOfTwoRows()
+    said = crew.Workers[0].Write(tx => BetweenTwo(tx, crew.Disk, crew.Workers[1], true), true) else {
+        IoError e => KeyBytes(long(e.Code))
+        Damaged d => throw d.Why
+        else => throw "it does not end"
+    }
+    check(NumberOf(said) == 5L)
+}
+
+test "a run whose state went away with an opening begins anew" within 60s {
+    crew = CrewOfTwoRows()
+    given = crew.Workers[0].Write(tx => BetweenTwo(tx, crew.Disk, crew.Workers[1]), true) else {
+        Damaged d => throw d.Why
+        else => throw "it does not end"
+    }
+    check(NumberOf(given) == 3636L)
+}
+
+// Has a clock run from within a call, whose time limit goes along.
+actor Starter {
+    pub void Begin(Keeper of) {
+        clock = spawn Clock(of, spawn Lives(), 4s)
+        send clock.Run()
+    }
+}
+
+test "what does not wait for the disk is forced after a while, by a clock that an actor began too" within 120s {
+    for byActor in [false, true] {
+        crew = CrewOf(1, 20s)
+        if byActor {
+            (spawn Starter()).Begin(crew.Keeper)
+        } else {
+            clock = spawn Clock(crew.Keeper, spawn Lives(), 4s)
+            send clock.Run()
+        }
+
+        check(Said(crew.Workers[0], 1, 5L, false) == "")
+        before = crew.Disk.Asked().Forces
+        mut forces = ""
+        for i in 0..<7 {
+            // less than the limit of a call that is under way
+            advance 4100ms
+            Environment.Sleep(50ms)
+            forces = "{forces}{crew.Disk.Asked().Forces - before}"
+        }
+
+        check(forces == "0001111")
+    }
+}
+
+// A store with a commit that waits, which a crash of its keeper or a refusal of the disk closed after that.
+Crew ClosedOne(bool crash) {
+    crew = CrewOf(2, 20s)
+    check(Said(crew.Workers[0], 1, 5L, false) == "")
+    if crash {
+        crew.Disk.Slow(2s)
+        check(CutIn(crew, 1s))
+        crew.Disk.Slow(0ms)
+    } else {
+        StopStore(crew.Disk, crew.Workers[1])
+    }
+
+    return crew
+}
+
+test "the clock opens a store again that was closed while a commit waits" within 60s {
+    for crash in [true, false] {
+        crew = ClosedOne(crash)
+        before = crew.Disk.Asked()
+        clock = spawn Clock(crew.Keeper, spawn Lives(), 4s)
+        send clock.Run()
+        // the clock begins its pause, and nobody calls the keeper but it
+        Environment.Sleep(50ms)
+        advance 4100ms
+        Environment.Sleep(50ms)
+        now = crew.Disk.Asked()
+        check(now.Forces > before.Forces)
+        check(now.Opened == before.Opened + (crash ? 1 : 0))
+    }
+}
+
+// `count` rows of 5,000 bytes from the key `first` on, each block 40 of them, put in or deleted.
+void Bulk(Worker w, int first, int count, bool gone) {
+    mut from = first
+    while from < first + count {
+        at = from
+        w.Write(tx => {
+            for i in at..<at + 40 {
+                if gone {
+                    tx.In("bulk").Delete(KeyAt(i))
+                } else {
+                    tx.In("bulk").Put(KeyAt(i), LongOf(Draws(uint(i)), 5000))
+                }
+            }
+
+            return Bytes()
+        }, false) else {
+            else => throw "the rows do not go in"
+        }
+        from = from + 40
+    }
+}
+
+// how many of these rows are as they were put in
+long BulkIn(Worker w, int first, int count) {
+    given = w.Write(tx => {
+        mut whole = 0L
+        for i in first..<first + count {
+            row = tx.In("bulk").Get(KeyAt(i)) else {
+                Missing => continue
+            }
+            whole = whole + (row == LongOf(Draws(uint(i)), 5000) ? 1L : 0L)
+        }
+
+        return KeyBytes(whole)
+    }, true) else {
+        else => throw "no reading"
+    }
+    return NumberOf(given)
+}
+
+test "blocks go in while the file of their store is made shorter, and the call after them makes it as short as its rows" within 120s {
+    crew = CrewOf(3)
+    Bulk(crew.Workers[0], 0, 240, false)
+    Bulk(crew.Workers[0], 240, 160, false)
+    Bulk(crew.Workers[0], 0, 240, true)
+    mut drawers = List<Drawer>()
+    for i in 0..<4 {
+        drawers.Add(spawn Drawer(crew.Workers[i % 2], 1000, 3))
+    }
+
+    LetDraw(drawers, 40)
+    done = AllCompacted(crew.Keeper) else {
+        else => throw "the file is not made shorter"
+    }
+    WaitFor(drawers)
+    // a block that was open at the end of that call kept the pages it read, wherever they stand, and none is open now
+    after = AllCompacted(crew.Keeper) else {
+        else => throw "the file is not made shorter"
+    }
+    mut all = List<long>()
+    for d in drawers {
+        check(d.Wrong().Count == 0)
+        all.AddRange(d.Drawn())
+    }
+
+    // each number went out once
+    all.Sort()
+    check(all.Count == 160)
+    for i in 1..<all.Count {
+        check(all[i] != all[i - 1])
+    }
+
+    check(BulkIn(crew.Workers[2], 240, 160) == 160L)
+    // 160 rows on 11 pages of 512 bytes each, and 400 of them before
+    check(done.From > 4400L * 512L)
+    check(after.To < 2200L * 512L)
+}
+
+test "a call that makes a file shorter does not go on with one that its caller left" within 60s {
+    crew = CrewOf(2)
+    Bulk(crew.Workers[0], 0, 80, false)
+    Bulk(crew.Workers[0], 0, 40, true)
+    left = crew.Keeper.Round(true) else {
+        More => Shrunk(0L, 0L)
+        else => throw "a round"
+    }
+    // the call has more to do
+    check(left == Shrunk(0L, 0L))
+    Bulk(crew.Workers[0], 80, 80, false)
+    stood = crew.Disk.Size() else {
+        IoError => throw "no size"
+    }
+    done = AllCompacted(crew.Keeper) else {
+        else => throw "the file is not made shorter"
+    }
+    check(done.From == stood)
+    check(BulkIn(crew.Workers[1], 40, 120) == 120L)
+}
+
+test "a worker opens a store that nobody opened" within 60s {
+    crew = CrewOf(1, opened: false)
+    check(Said(crew.Workers[0], 1, 5L) == "")
+    check(NumberIn(crew.Workers[0], 1) == 5L)
+    check(crew.Disk.Asked().Opened == 1)
+}
+
+Bytes | Stopped | IoError | Damaged AllOfIt(Tx tx) {
+    rows = tx.In("n")
+    added = rows.Add(KeyAt(1), [103, 0]) == Reply.Done
+    far = rows.Add(KeyAt(3), [90, 0]) == Reply.TooFar
+    gone = rows.Delete(KeyAt(2))
+    walk = rows.Walk(Bytes(), Bytes(), true)
+    mut said = Bytes()
+    said.Add(byte(added && far && gone ? 1 : 0))
+    while true {
+        row = walk.Next() else {
+            Missing => break
+        }
+        said.AddRange(row.Value)
+    }
+
+    tx.Send("mail", [7])
+    return said
+}
+
+List<Message> | Stopped | IoError | Damaged SentFrom(Platter disk) {
+    pages = Pages(FarDisk(disk), 512, 0)
+    pages.Open()
+    return Outbox(pages).Behind(0UL, 10, 1000)
+}
+
+test "a block adds, deletes, walks and sends at its worker as one does at the store" within 60s {
+    crew = CrewOf(2)
+    crew.Workers[0].Write(tx => {
+        for i in 1..3 {
+            tx.In("n").Put(KeyAt(i), [byte(i)])
+        }
+
+        return Bytes()
+    }, true) else {
+        else => throw "no rows"
+    }
+    given = crew.Workers[1].Write(tx => AllOfIt(tx), true) else {
+        else => throw "it does not end"
+    }
+    // against the order of the keys: the third row, as it was, and the first one with 3 more
+    check(given.Count == 3 && given[0] == 1 && given[1] == 3 && given[2] == 4)
+    sent = SentFrom(crew.Disk) else {
+        else => throw "no messages"
+    }
+    check(sent.Count == 1 && sent[0].To == "mail" && sent[0].Content[0] == 7)
+}
+
+// Loses its first run where the row is even, since the other worker makes it odd, and makes it even.
+Bytes | Stopped | IoError | Damaged LosesOnce(Tx tx, Worker other) {
+    n = NumberOf(NextOf(tx, KeyAt(1)))
+    if n % 2L == 0L {
+        check(Said(other, 1, n + 1L) == "")
+    }
+
+    return KeyBytes(n)
+}
+
+// Lets another block draw from the row that this one read, and gives whether that one was done before this one ends.
+Bytes | Stopped | IoError | Damaged AheadOf(Tx tx, Drawer other, Bell bell) {
+    NextOf(tx, KeyAt(1))
+    send other.Draw(1)
+    Environment.Sleep(50ms)
+    // that block waits for this one
+    return [byte(bell.Rung() ? 1 : 0)]
+}
+
+test "a block that reads a crowded row at its worker is ahead of those that come after it" within 60s {
+    crew = CrewOf(2)
+    check(Said(crew.Workers[0], 1, 0L) == "")
+    for i in 0..<4 {
+        n = crew.Workers[0].Write(tx => LosesOnce(tx, crew.Workers[1]), true) else {
+            else => throw "it does not end"
+        }
+        check(NumberOf(n) == 2L * long(i) + 1L)
+    }
+
+    bell = spawn Bell()
+    other = spawn Drawer(crew.Workers[1], 1, 1, AtEnd: bell)
+    first = crew.Workers[0].Write(tx => AheadOf(tx, other, bell), true) else {
+        else => throw "it does not end"
+    }
+    check(first[0] == 0)
+    WaitFor([other])
+    check(other.Wrong().Count == 0)
+    check(other.Drawn()[0] == 9L)
+}
+
+// a run at its end, handed in at a keeper for a commit
+data AtKeeper(Seat Me, Brought Run, long Commit)
+
+// A run at this reader that puts `value` in a row, and reads the row before where it `reads`.
+AtKeeper | IoError | Damaged RunAt(Keeping k, Reader r, Turn? turn, int who, string table, int key, long value, bool reads, bool force = true) {
+    begun = k.Begin(Seat(who, k.Life), turn, r.Last) else {
+        Waits => throw "nobody stands before it"
+    }
+    b = r.Begin(begun.Job)
+    rows = b.In(table)
+    if reads {
+        rows.Get(KeyAt(key)) else {
+            Missing => Bytes()
+        }
+    }
+
+    rows.Put(KeyAt(key), KeyBytes(value))
+    me = Seat(who, begun.Life)
+    so = r.So(b)
+    b.Drop()
+    return AtKeeper(me, so, k.Hand(me, so, force))
+}
+
+// how the run ended, once the disk has what its caller waits for
+string HowSettled(Keeping k, AtKeeper r) {
+    o = k.Settle(r.Me, r.Commit) else {
+        Unsure => return "unsure"
+        IoError e => return "refused {e.Code}"
+        Damaged => return "damaged"
+    }
+    once = o.Once
+    if once != null {
+        k.Force(once) else {
+            NotIn => return "not in"
+            Unsure => return "unsure"
+            Stopped => return "stopped"
+            IoError e => return "refused {e.Code}"
+        }
+    }
+
+    return "{o.End.How}"
+}
+
+int | IoError | Damaged RowsOf(Pages pages, string table) => Tables(pages, pages.Current.Root).Of(table).From(Bytes(), 100).Count
+
+long | IoError | Damaged PageOfTable(Pages pages, string table) {
+    named = Tree(pages, pages.Current.Root).Get(table.Bytes) else {
+        Missing => throw "no table of this name"
+    }
+    return RefAt(named, 0).Page
+}
+
+// A keeper is given a run and is gone before or after its commit. What the one after it, on the same disk, says to a worker that knows the first one alone.
+string | Stopped | IoError | Damaged OfAnotherLife(bool commits) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    first = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    run = RunAt(first, reader, null, 0, "n", 1, 5L, true)
+    mut said = commits ? HowSettled(first, run) : "handed in"
+
+    anew = Pages(disk, 512)
+    anew.Open()
+    second = KeepingOf(anew, Summing())
+    // another worker is shown the same state under the same number that the first keeper had for it, where that made no commit
+    RunAt(second, ReaderOn(disk), null, 1, "m", 1, 5L, true)
+    c = second.Come(run.Me, run.Run, "n", KeyAt(1), 0L)
+    said = "{said}, {c.Number} {c.Waits} {c.Move == null} {second.Stands(run.Me)} {second.Hand(run.Me, run.Run, true)} {second.Seats}, {HowSettled(second, run)}"
+    // it asks for its next run as if it had a place in the line and knew what was shown to it
+    begun = second.Begin(run.Me, Turn(2, 1L, run.Run.Needs), 7L) else {
+        Waits => return "{said}, waits"
+    }
+    b = reader.Begin(begun.Job)
+    b.Drop()
+    said = "{said}, {begun.Job.Run} {begun.Job.Number} {begun.Life == second.Life} {begun.Job.On.Anew == null} {reader.Last == begun.Job.On.View.Number}"
+    return "{said}, {RowsOf(anew, "n")}"
+}
+
+string LivesOf(bool commits) => OfAnotherLife(commits) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "what a keeper told a worker before it crashed counts for nothing at the next one" {
+    mut lives = List<long>()
+    for i in 0..<100 {
+        lives.Add(LifeDrawn())
+    }
+
+    lives.Sort()
+    check(lives[0] > 0L)
+    for i in 1..<lives.Count {
+        check(lives[i - 1] < lives[i])
+    }
+
+    check(LivesOf(true) == "Went, 0 false true false 0 1, unsure, 1 0 true true true, 1")
+    check(LivesOf(false) == "handed in, 0 false true false 0 1, Lost, 1 0 true true true, 0")
+}
+
+// Two runs of two workers are handed in at a keeper, and the disk refuses the request of their commit after `turn` others, or, where `turn` is -1, the keeper
+// crashes in it. The disk refuses what comes after that too. What the two are told then, and the second one once more where the disk works again.
+string | Waits | Unsure | Stopped | IoError | Damaged NotOpened(int turn) {
+    disk = spawn Platter()
+    keeper = spawn Keeper(() => {
+        pages = Pages(FarDisk(disk), 512, 0)
+        pages.Open()
+        return pages
+    }, () => Summing())
+    keeper.Open() else {
+        else => throw "the store does not open"
+    }
+    reader = Reader(OpenedToRead(FarDisk(disk), 512, 65536L), Summing())
+    mut runs = List<AtKeeper>()
+    for who in 0..<2 {
+        begun = keeper.Begin(Seat(who, 0L), null, reader.Last)
+        b = reader.Begin(begun.Job)
+        b.In("n").Put(KeyAt(who), KeyBytes(1L))
+        so = reader.So(b)
+        b.Drop()
+        me = Seat(who, begun.Life)
+        runs.Add(AtKeeper(me, so, keeper.Hand(me, so, true)))
+    }
+
+    mut first = "crashed"
+    if turn < 0 {
+        disk.Slow(2s)
+        within 1s {
+            first = attempt { AtTheKeeper(keeper, runs[0]) } else {
+                Crashed c => "crashed"
+            }
+        }
+        disk.Slow(0ms)
+    } else {
+        disk.Refuse(turn, false)
+        first = AtTheKeeper(keeper, runs[0])
+    }
+
+    disk.Break(true)
+    second = AtTheKeeper(keeper, runs[1])
+    disk.Break(false)
+    disk.Refuse(-1, false)
+    return "{first}, {second}, {AtTheKeeper(keeper, AtKeeper(Seat(1, 0L), runs[1].Run, 0L))}"
+}
+
+string AtTheKeeper(Keeper keeper, AtKeeper r) {
+    pause = Pause()
+    while true {
+        o = keeper.Settle(r.Me, r.Commit) else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+            Unsure => return "unsure"
+            Stopped => return "stopped"
+            IoError e => return "refused {e.Code}"
+            Damaged => return "damaged"
+        }
+        once = o.Once
+        if once != null {
+            OnDisk(keeper, null, once) else {
+                Unsure => return "unsure"
+                NotIn => return "not in"
+            }
+        }
+
+        return "{o.End.How}"
+    }
+}
+
+string SaidNotOpened(int turn) => NotOpened(turn) else {
+    Waits => "waits"
+    Unsure => "unsure"
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "a run that may be in the file is never called refused where the store does not open" within 60s {
+    check(SaidNotOpened(-1) == "crashed, unsure, Lost")
+    // a page of the commit, where each run goes in by itself after it, then its head and its force, and nothing after that
+    for turn in 0..<9 {
+        check(SaidNotOpened(turn) == (turn == 2 || turn == 3 ? "unsure, unsure, Lost" : "Went, Went, Lost"))
+    }
+}
+
+test "a force that the disk refuses while no block waits for it is told to the block that begins after it" within 60s {
+    crew = CrewOf(1, 20s)
+    w = crew.Workers[0]
+    check(Said(w, 1, 5L, false) == "")
+    crew.Disk.Refuse(0, false)
+    TickOnce(crew.Keeper, 20s, null)
+    check(crew.Disk.Refused())
+    check(Said(w, 1, 6L) == "refused 5")
+    // one of them hears it, and the store is open for all after that
+    check(NumberIn(w, 1) == 5L)
+    check(Said(w, 1, 7L) == "")
+}
+
+// Three runs handed in together, of which the second one changes a table that is damaged on the disk.
+string | Stopped | IoError | Damaged BesideADamagedTable() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512, 0)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    HowSettled(k, RunAt(k, reader, null, 0, "bad", 1, 1L, false))
+    HowSettled(k, RunAt(k, reader, null, 0, "n", 1, 1L, false))
+    disk.Write(PageOfTable(pages, "bad") * 512L, [1, 2, 3])
+    runs = [RunAt(k, reader, null, 0, "n", 2, 1L, false), RunAt(k, reader, null, 1, "bad", 2, 1L, false), RunAt(k, reader, null, 2, "n", 3, 1L, false)]
+    mut said = ""
+    for r in runs {
+        said = "{said}{HowSettled(k, r)} "
+    }
+
+    return "{said}{RowsOf(pages, "n")} rows, {k.Seats}"
+}
+
+// Three runs handed in together where the disk refuses one request of their commit after so many others: what each is told, "" where it refused none.
+string | Stopped | IoError | Damaged TogetherRefused(int after, bool writes) {
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 512, 0)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    HowSettled(k, RunAt(k, reader, null, 0, "n", 9, 1L, false))
+    runs = [RunAt(k, reader, null, 0, "n", 1, 1L, false), RunAt(k, reader, null, 1, "n", 2, 1L, false), RunAt(k, reader, null, 2, "n", 3, 1L, false)]
+    disk.Reads = writes ? -1 : after
+    disk.Writes = writes ? after : -1
+    mut said = ""
+    for r in runs {
+        said = "{said}{HowSettled(k, r)} "
+    }
+
+    left = writes ? disk.Writes : disk.Reads
+    disk.Reads = -1
+    disk.Writes = -1
+    if left >= 0 {
+        return ""
+    }
+
+    stops = pages.IsStopped
+    if stops {
+        pages.OpenAgain()
+    }
+
+    return "{said}{RowsOf(pages, "n")} {k.Seats} {stops}"
+}
+
+string SaidTogether(int after, bool writes) => TogetherRefused(after, writes) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "what one run meets at its end is no reason for those beside it to fail" {
+    said = BesideADamagedTable() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "Went damaged Went 3 rows, 0")
+    mut refused = 0
+    while SaidTogether(refused, false) != "" {
+        check(SaidTogether(refused, false) == "Went Went Went 4 0 false")
+        refused = refused + 1
+    }
+
+    check(refused >= 2)
+    mut parts = 0
+    mut heads = 0
+    mut n = 0
+    mut so = SaidTogether(n, true)
+    while so != "" {
+        parts = parts + (so == "Went Went Went 4 0 false" ? 1 : 0)
+        heads = heads + (so == "unsure unsure unsure 1 0 true" ? 1 : 0)
+        n = n + 1
+        so = SaidTogether(n, true)
+    }
+
+    check(parts >= 2)
+    check(heads == 1)
+    check(parts + heads == n)
+}
+
+// Two runs that change what the other one read. The one that lost has its next run, or only its place in the line, and its worker crashes.
+string | Stopped | IoError | Damaged GoneInLine(bool begins) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    first = RunAt(k, reader, null, 0, "n", 1, 1L, true)
+    second = RunAt(k, reader, null, 1, "n", 1, 2L, true)
+    mut said = HowSettled(k, first)
+    o = k.Settle(second.Me, second.Commit) else {
+        Unsure => return "unsure"
+    }
+    e = o.End
+    said = "{said} {e.How}"
+    if begins {
+        RunAt(k, reader, e.Again, 1, "n", 1, 3L, true)
+    }
+
+    said = "{said}, {k.Of.Waiting} {pages.Held} {k.Seats}"
+    k.Free(1)
+    return "{said}, {k.Of.Waiting} {pages.Held} {k.Seats}, {HowSettled(k, second)}, {RowsOf(pages, "n")}"
+}
+
+// A worker crashes with a run that it handed in and that waits for a commit, or with a place at a row that it asked for: what stays of it at the keeper.
+string | Stopped | IoError | Damaged GoneBefore(bool asked) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    if asked {
+        MadeCrowded(k.Of, 3)
+        begun = k.Begin(Seat(1, k.Life), null, reader.Last) else {
+            Waits => return "waits"
+        }
+        b = reader.Begin(begun.Job)
+        k.Come(Seat(1, k.Life), reader.So(b), "t", KeyAt(3), reader.Last)
+        b.Drop()
+    } else {
+        RunAt(k, reader, null, 1, "n", 2, 2L, false)
+    }
+
+    said = "{k.Of.Waiting} {k.Seats}"
+    k.Free(1)
+    return "{said}, {k.Of.Waiting} {k.Seats} {pages.Held}, {HowSettled(k, RunAt(k, reader, null, 0, "n", 1, 1L, false))} {RowsOf(pages, "n")}"
+}
+
+string SaidGoneBefore(bool asked) => GoneBefore(asked) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+// Two runs go in together, and the worker of the second one crashes before it asks how it ended. What its next run is told, and the rows and forces.
+string | Stopped | IoError | Damaged NotAsked(bool force) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    forces = ForcesIn(disk.Log)
+    first = RunAt(k, reader, null, 0, "n", 1, 1L, false, force)
+    RunAt(k, reader, null, 1, "n", 2, 2L, false, false)
+    said = "{HowSettled(k, first)} {RowsOf(pages, "n")} {ForcesIn(disk.Log) - forces}"
+    k.Free(1)
+    return "{said}, {HowSettled(k, RunAt(k, reader, null, 1, "n", 3, 3L, false, false))} {RowsOf(pages, "n")}"
+}
+
+string SaidNotAsked(bool force) => NotAsked(force) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "one of those that go in together asks for the disk, and what nobody asked for goes with its worker" {
+    check(SaidNotAsked(true) == "Went 2 1, Went 3")
+    check(SaidNotAsked(false) == "Went 2 0, Went 3")
+}
+
+string SaidInLine(bool begins) => GoneInLine(begins) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "a worker that crashed leaves no place in the line and no state that is held" {
+    check(SaidGoneBefore(false) == "0 1, 0 0 0, Went 1")
+    check(SaidGoneBefore(true) == "1 1, 0 0 0, Went 1")
+    check(SaidInLine(false) == "Went Lost, 1 0 1, 0 0 0, Lost, 1")
+    check(SaidInLine(true) == "Went Lost, 1 1 1, 0 0 0, Lost, 1")
+}
+
+// Two workers on a store in a file, which each of them reads beside the keeper that holds it.
+string | IoError InAFile(string path, Secret<Bytes> | Plain key) {
+    keeper = spawn Keeper(() => {
+        pages = Pages(FileAt(path, UsualPage()), UsualPage())
+        pages.OpenAs(key)
+        return pages
+    }, () => Summing())
+    keeper.Open() else {
+        else => return "the store does not open"
+    }
+    mut workers = List<Worker>()
+    for who in 0..<2 {
+        workers.Add(spawn Worker(keeper, who, () => {
+            pages = Pages(FileToRead(path), UsualPage())
+            pages.OpenToRead(key)
+            return pages
+        }, () => Summing()))
+    }
+
+    mut drawers = List<Drawer>()
+    for w in workers {
+        drawers.Add(spawn Drawer(w, 0, 2))
+    }
+
+    LetDraw(drawers, 20)
+    WaitFor(drawers)
+    mut all = 0
+    for d in drawers {
+        all = all + d.Drawn().Count + d.Wrong().Count * 1000
+    }
+
+    return "{all}, {NumberIn(workers[0], 0)} {NumberIn(workers[1], 1)}"
+}
+
+string FileSaid(string path, Secret<Bytes> | Plain key) {
+    Gone(path)
+    said = InAFile(path, key) else {
+        IoError e => "{e}"
+    }
+    Gone(path)
+    return said
+}
+
+test "the workers read a store's file beside the keeper that holds it" within 60s {
+    check(FileSaid("kurzdb-tests-3.db", Plain) == "40, 20 20")
+    check(FileSaid("kurzdb-tests-4.db", KeyOfTests()) == "40, 20 20")
+}
+
+string Opening(Keeper keeper) {
+    keeper.Open() else {
+        WrongKey => return "wrong key"
+        KeyNeeded => return "key needed"
+        else => return "something else"
+    }
+    return "open"
+}
+
+// A keeper with this key, or with none for 0, and a worker of it, on a disk that has a store which the key 1 opens: what the opening says and a block.
+string ByKey(Platter disk, int last) {
+    keeper = spawn Keeper(() => {
+        pages = Pages(FarDisk(disk), UsualPage())
+        if last == 0 {
+            pages.OpenAs(Plain)
+        } else {
+            pages.OpenAs(KeyOfTests(last))
+        }
+
+        return pages
+    }, () => Summing())
+    w = spawn Worker(keeper, 0, () => {
+        pages = Pages(FarDisk(disk), UsualPage())
+        pages.OpenToRead(KeyOfTests())
+        return pages
+    }, () => Summing())
+    return "{Opening(keeper)} {Said(w, 1, 1L)}"
+}
+
+test "a store that its key does not open stays closed to its callers" {
+    disk = spawn Platter()
+    check(ByKey(disk, 1) == "open ")
+    check(ByKey(disk, 2) == "wrong key stopped")
+    check(ByKey(disk, 0) == "key needed stopped")
+}

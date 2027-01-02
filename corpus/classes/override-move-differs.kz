@@ -1,0 +1,12 @@
+// expect: error override-without-virtual at 9
+// rules: K7
+
+class Counter {
+    pub virtual int Count(List<int> items) => items.Count
+}
+
+class Taker : Counter {
+    pub override int Count(move List<int> items) => items.Count
+}
+
+print(1)

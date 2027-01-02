@@ -1,0 +1,9 @@
+// expect: error redeclared at 7
+// rules: V9
+
+// an error of a parameter names the line its name stands on, where its type stands over several lines
+int Size() => 1
+int Count(List<
+    int> Size) => 1
+
+print(Count([Size()]))

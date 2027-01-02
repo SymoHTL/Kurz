@@ -1,0 +1,26 @@
+// expect: error nullable-unchecked at 26
+// rules: N5, N9
+
+// a `mut` call after `?.` on a value past an item is held to what a call in its arguments can change, as one on a path is: the list a field of an
+// instance holds, and not the list of a variable, which no function reaches
+data Seat(int N) {
+    pub mut void Up(int n) {
+        N = N + n
+    }
+}
+
+data Row(Seat? Left)
+
+class Desk {
+    pub mut List<Row> All = [Row(Seat(10))]
+}
+
+int Emptied(Desk d) {
+    d.All[0] = Row(null)
+    return 5
+}
+
+desk = Desk()
+mut rows = [Row(Seat(1))]
+rows[0].Left?.Up(Emptied(desk))
+desk.All[0].Left?.Up(Emptied(desk))

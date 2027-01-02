@@ -1,0 +1,32 @@
+// expect: output
+// | 999999
+// | freed
+// | 999999
+// | freed
+// rules: R1
+
+data Link<T>(T Value, Link<T>? Rest)
+data Hold<T>(int Value, T Rest)
+union Chain(string, Hold<Chain>)
+
+mut Link<int>? head = null
+for i in 0..<1000000 {
+    head = Link<int>(i, head)
+}
+
+print(head?.Value ?? -1)
+head = null
+print("freed")
+
+mut Chain chain = "end"
+for i in 0..<1000000 {
+    chain = Hold<Chain>(i, chain)
+}
+
+match chain {
+    Hold<Chain> h => print(h.Value)
+    string s => print(s)
+}
+
+chain = "end"
+print("freed")

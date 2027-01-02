@@ -1,0 +1,59 @@
+// The characters of a text, of a string and of a builder (T15, T16, T21, X15), and the index of a value that is no list (M9).
+
+test "the characters of a text are counted, read at a position and walked in its bytes, and no list of them is made (T15, T16, C6)" {
+    counted = "s = \"a\{1}\"\nprint(s.Chars.Count)\n"
+    check(Writes(counted, " = call i64 @\"std.CodePoints.\"(ptr ") && !Writes(counted, "call ptr @\"std.CodePointList.\"("))
+    read = "s = \"a\{1}\"\nprint(s.Chars[1])\n"
+    check(Writes(read, " = call i64 @\"std.CodePointStart.\"(ptr ") && Writes(read, " = call i32 @\"std.CodePointAt.\"(ptr ") && Writes(read, "c\"index-out-of-range\"") && !Writes(read, "call ptr @\"std.CodePointList.\"("))
+    walked = "s = \"a\{1}\"\nfor c in s.Chars \{\n    print(c)\n}\n"
+    check(Writes(walked, " = call i32 @\"std.CodePointAt.\"(ptr ") && !Writes(walked, "call ptr @\"std.CodePointList.\"(") && !Writes(walked, "std.CodePointStart.\"(ptr "))
+}
+
+test "the byte-order mark at the start of a file is skipped, and one that stands anywhere else is no text of a program (L1)" {
+    check Verdict("\uFEFFprint(1)\n") == "ok true" && Verdict("\uFEFF// a comment\r\nprint(missing)\r\n") == "2 unknown-name"
+    check Verdict("\uFEFF\uFEFFprint(1)\n") == "1 syntax" && Verdict("print(1)\n\uFEFFprint(2)\n") == "2 syntax" && Verdict("print(\"\{\uFEFF1}\")\n") == "1 syntax"
+}
+
+test "the count of a string's bytes and a byte at a position are read in the string, and no list of them is made (T15, T14)" {
+    listed = "s = \"a\{1}\"\nxs = s.Bytes\nprint(xs)\n"
+    check(Writes(listed, "call ptr @\"std.StringList.\"(") && Writes(listed, "call ptr @\"std.ListOf.\"("))
+    for program in ["s = \"a\{1}\"\nprint(s.Bytes.Count)\n", "s = \"a\{1}\"\nprint(s.Bytes[1])\n"] {
+        check(!Writes(program, "call ptr @\"std.StringList.\"(") && !Writes(program, "call ptr @\"std.ListOf.\"("))
+        check(Writes(program, " = extractvalue %kz.str ") && Verdict(program) == "ok true")
+    }
+
+    read = "s = \"a\{1}\"\nprint(s.Bytes[1])\n"
+    check(Writes(read, " = icmp uge i64 1, ") && Writes(read, "c\"index-out-of-range\"") && Writes(read, " = load i8, ptr "))
+    check(Verdict("print(\"ab\".Bytes[\"a\"])\n") == "1 type-mismatch" && Verdict("int? i = null\nprint(\"ab\".Bytes[i])\n") == "2 nullable-unchecked")
+    check(Verdict("string? s = null\nprint(s.Bytes.Count)\n") == "2 nullable-unchecked" && Verdict("string? s = null\nprint(s.Bytes[0])\n") == "2 nullable-unchecked")
+}
+
+test "the characters as a value are a list of chars, made where they stand (T15, T21)" {
+    for program in ["xs = \"ab\".Chars\nprint(xs)\n", "print(\"ab\".Chars)\n", "print(\"ab\".Chars == ['a'])\n", "print(\"ab\".Chars.Contains('a'))\n", "print(\"ab\".Chars[0..<1])\n", "string? s = \"ab\"\nprint(s?.Chars)\n"] {
+        check(Writes(program, " = call ptr @\"std.CodePointList.\"(ptr "))
+    }
+
+    check(Verdict("List<char> xs = \"ab\".Chars\nprint(xs)\n") == "ok true" && Verdict("List<string> xs = \"ab\".Chars\nprint(xs)\n") == "1 type-mismatch")
+}
+
+test "the characters of a builder are read as a string's are (X15)" {
+    check(Building("for c in tb.Chars \{\n    print(c)\n}") == "ok true" && Building("print(tb.Chars.Count)") == "ok true" && Building("print(tb.Chars[0])") == "ok true" && Building("print(tb.Chars)") == "ok true")
+}
+
+test "no change goes through the characters of a text, and what they are read from is not null (M4, N2)" {
+    check(Verdict("mut s = \"ab\"\ns.Chars[0] = 'x'\nprint(s)\n") == "2 assign-immutable")
+    check(Verdict("string? s = null\nprint(s.Chars)\n") == "2 nullable-unchecked" && Verdict("string? s = null\nprint(s.Chars.Count)\n") == "2 nullable-unchecked")
+    check(Verdict("string? s = null\nfor c in s.Chars \{\n    print(c)\n}\n") == "2 nullable-unchecked")
+    check(Verdict("for c in \"ab\".Chars \{\n    c = 'x'\n    print(c)\n}\n") == "2 assign-immutable" && Verdict("for i, c in \"ab\".Chars \{\n    print(c)\n}\n") == "1 type-mismatch")
+    check(Verdict("print(\"ab\".Chars[\"a\"])\n") == "1 type-mismatch" && Verdict("int? i = null\nprint(\"ab\".Chars[i])\n") == "2 nullable-unchecked")
+}
+
+test "an index and a part of a string and of a builder are string-index, and of any other value but a list type-mismatch (T15, M9, N2)" {
+    check(Verdict("s = \"ab\"\nprint(s[0])\n") == "2 string-index" && Verdict("s = \"ab\"\nprint(s[0..<1])\n") == "2 string-index" && Building("print(tb[0])") == "2 string-index")
+    check(Building("print(tb[0..<1])") == "2 string-index")
+    check(Verdict("n = 5\nprint(n[0])\n") == "2 type-mismatch" && Verdict("n = 5\nprint(n[0..<1])\n") == "2 type-mismatch")
+    check(Verdict("string? s = null\nprint(s[0])\n") == "2 nullable-unchecked" && Verdict("string? s = null\nprint(s[0..<1])\n") == "2 nullable-unchecked")
+    check(Verdict("string? s = \"ab\"\nprint(s[0])\n") == "2 string-index")
+    check(Verdict("s = \"ab\"\nprint(s[1..0])\n") == "2 reversed-range") // the ends are read before the value is refused
+    check(Verdict("string? s = null\nprint(s[1..0])\n") == "2 nullable-unchecked") // and after one that may be `null` is
+}

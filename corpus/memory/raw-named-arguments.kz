@@ -1,0 +1,29 @@
+// expect: output
+// | 2 5
+// | 11
+// | 11 to 7
+// | 2
+// | 1 2
+// allow: raw
+// rules: R10, R19, D11
+
+// the functions of raw memory and of the atomic types take an argument by the name of its parameter, as any function does
+mut long n = 2
+raw {
+    c = AtomicLong.FromPtr(ptr: &n)
+    print("{c.Load(order: MemoryOrder.Acquire)} {n + 3}")
+    c.Store(5, order: MemoryOrder.Release)
+    Fence(order: MemoryOrder.SeqCst)
+    c.FetchAdd(6, order: MemoryOrder.Relaxed)
+    print(c.Load(MemoryOrder.Relaxed))
+    was = c.CompareExchange(11, 7, success: MemoryOrder.AcqRel, failure: MemoryOrder.Acquire) else {
+        NotExchanged<long> other => other.Value
+    }
+    print("{was} to {c.Load(MemoryOrder.Relaxed)}")
+    p = List<int>.Allocate(n: 2)
+    *p = 1
+    *(p + 1) = 2
+    xs = List<int>.FromRaw(p: p, n: 2)
+    print(xs.Count)
+    print("{xs[0]} {xs[1]}")
+}

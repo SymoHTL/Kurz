@@ -1,0 +1,4 @@
+// expect: error unknown-name at 4
+// rules: H13
+
+print(SameBuild.Copy(7))

@@ -1,0 +1,215 @@
+// ---- the files a program takes into its executable (S43) -----------------------------------------------------------------------
+
+// A folder with the files these tests take in, "" where it cannot be made.
+string SiteFolder() {
+    kept = EnvironmentText("TEMP")
+    folder = "{(kept == "" ? "/tmp" : kept)}/kurz-embed-{(timestamp.Now - timestamp.FromUnixSeconds(0)).WholeNanoseconds}"
+    match SiteFilled(folder) {
+        bool made => return made ? folder : ""
+        IoError => return ""
+    }
+}
+
+bool | IoError SiteFilled(string folder) {
+    Directory.Create("{folder}/site/css")
+    Directory.Create("{folder}/site/.git")
+    Directory.Create("{folder}/empty")
+    File.WriteAll("{folder}/site/page.html", "<p>\r\n".Bytes)
+    File.WriteAll("{folder}/site/data.bin", [0, 1, 255, 34, 92])
+    File.WriteAll("{folder}/site/copy.bin", [0, 1, 255, 34, 92])
+    File.WriteAll("{folder}/site/none.txt", Bytes())
+    File.WriteAll("{folder}/site/css/a.css", "a \{}".Bytes)
+    File.WriteAll("{folder}/site/.env", "secret".Bytes)
+    File.WriteAll("{folder}/site/.git/config", "secret".Bytes)
+    File.WriteAll("{folder}/bad.txt", [97, 10, 255])
+    return true
+}
+
+// The module of a program whose file stands in the folder, or the line, the id and the text of its error.
+string MadeIn(string folder, string text) {
+    match Compile("{folder}/t.kz", text.Bytes, false, Granted(), Unbuilt()) {
+        Bytes ir => return string.FromUtf8Lossy(ir)
+        Fail f => return "{f.Line} {f.Id} {f.Text}"
+    }
+}
+
+int Holdings(string text, string part) => text.Split(part).Count - 1
+
+test "the bytes of a file stand in the module once, as a list that is never freed, however many calls and files give them (S43)" {
+    folder = SiteFolder()
+    ir = MadeIn(folder, "int Same<T>(T x) => File.Embed(\"site/data.bin\").Count\nprint(Same(1) + Same(\"a\") + File.Embed(\"site/copy.bin\").Count + Directory.Embed(\"site\").Count)\n")
+    check(Holdings(ir, "constant \{ i64, i32, i32, [5 x i8] } \{ i64 -9223372036854775808, i32 5, i32 5, [5 x i8] c\"\\00\\01\\FF\\22\\5C\" }") == 1)
+    check(Holdings(ir, "c\"a \{}\"") == 1 && Holdings(ir, "c\"css/a.css\"") == 1 && !ir.Contains("secret") && !ir.Contains("c\".env"))
+    Removed(folder, HostIsWindows())
+}
+
+test "the text of a file is a constant wherever a literal is one, and a call reads nothing while the program runs (S43, T6, F12, F19)" {
+    folder = SiteFolder()
+    ir = MadeIn(folder, "pure string Page(string text = File.EmbedText(\"site/page.html\")) => text\nprint(Page())\n")
+    check(ir.Contains("c\"<p>\\0D\\0A\""))
+    check(MadeIn(folder, "pure int Size() => File.Embed(path: \"site/data.bin\").Count + Directory.Embed(\"empty\").Count\nprint(Size())\n").Contains("define "))
+    check(MadeIn(folder, "print(File.EmbedText(\"site/none.txt\") == \"\")\nprint(File.Embed(\"site/none.txt\").Count)\n").Contains("define "))
+    // a hole of a string is parsed again where its code is written
+    check(MadeIn(folder, "print(\"\{File.Embed(\"site/data.bin\")[0]} \{File.EmbedText(\"site/css/a.css\")}\")\n").Contains("(ptr @\"stage1.embed."))
+    Removed(folder, HostIsWindows())
+}
+
+test "a field or a parameter named `File` hides it where the field or the parameter is seen alone (S43, V9)" {
+    folder = SiteFolder()
+    photo = "data Photo(string File)\n\nprint(Photo(File: \"a\").File)\n"
+    ir = MadeIn(folder, "{photo}print(File.Embed(\"site/data.bin\").Count)\nprint(File.EmbedText(\"site/css/a.css\"))\nprint(Directory.Embed(\"site\").Count)\n")
+    check(ir.Contains("c\"a \{}\"") && ir.Contains("c\"css/a.css\"") && Holdings(ir, "c\"\\00\\01\\FF\\22\\5C\"") == 1)
+    check(MadeIn(folder, "{photo}print(File.Embed(\"none.txt\").Count)\n").StartsWith("4 not-embedded `none.txt` is not taken in: the folder of this file holds no `none.txt` ("))
+    shelf = "class Kept(int N) \{\n    pub int Embed(string path) => N\n}\n\nclass Shelf(Kept File) \{\n    pub int Go() => File.Embed(\"no file\")\n}\n\nprint(Shelf(Kept(4)).Go())\n"
+    check(MadeIn(folder, "{shelf}print(File.Embed(\"bad.txt\").Count)\n").Contains("c\"a\\0A\\FF\""))
+    Removed(folder, HostIsWindows())
+}
+
+test "a path that leads nowhere or out of its file's folder is not-embedded at the call (S43)" {
+    folder = SiteFolder()
+    stays = "a path stays in the folder of this file"
+    calls = ["File.Embed(\"../t.kz\")", "File.Embed(\"site/../bad.txt\")", "File.Embed(\"/etc/hostname\")", "File.Embed(\"C:a\")", "File.Embed(\"site\\\\page.html\")", "File.Embed(\"./bad.txt\")",
+        "File.Embed(\"site//page.html\")", "File.Embed(\"\")", "Directory.Embed(\".\")", "File.Embed(\"none.txt\")", "File.Embed(\"site/none.html\")", "File.Embed(\"site/Page.html\")",
+        "File.Embed(\"bad.txt/a\")", "File.Embed(\"site\")", "Directory.Embed(\"bad.txt\")", "File.EmbedText(\"bad.txt\")"]
+    why = [stays, stays, stays, stays, stays, stays,
+        stays, stays, stays, "the folder of this file holds no `none.txt` (", "`site` holds no `none.html` (", "`site` holds no `Page.html`, but `page.html` (",
+        "`bad.txt` is no folder (", "it is a folder, which `Directory.Embed` takes (", "it is a file, which `File.Embed` takes (", "line 2 of it holds a byte that is no UTF-8"]
+    for i in 0..<calls.Count {
+        met = MadeIn(folder, "print(1)\nprint({calls[i]})\n")
+        check(met.StartsWith("2 not-embedded ") && met.Contains(why[i]))
+    }
+
+    Removed(folder, HostIsWindows())
+}
+
+bool | IoError LinksMade(string folder) {
+    File.CreateSymbolicLink("{folder}/to-page.html", "site/page.html")
+    Directory.CreateSymbolicLink("{folder}/to-site", "site")
+    Directory.Create("{folder}/holds")
+    File.CreateSymbolicLink("{folder}/holds/to-nowhere", "nowhere")
+    return true
+}
+
+test "a link is taken in neither at the end of a path, on its way nor in a folder (S43, S38)" {
+    folder = SiteFolder()
+    made = LinksMade(folder) else {
+        IoError => false
+    }
+    check(made || HostIsWindows()) // Windows asks for a right to make one
+    if made {
+        check(MadeIn(folder, "print(File.Embed(\"to-page.html\").Count)\n").StartsWith("1 not-embedded `to-page.html` is not taken in: `to-page.html` is a link"))
+        check(MadeIn(folder, "print(File.Embed(\"to-site/page.html\").Count)\n").Contains(": `to-site` is a link"))
+        check(MadeIn(folder, "print(Directory.Embed(\"to-site\").Count)\n").Contains(": `to-site` is a link"))
+        check(MadeIn(folder, "print(Directory.Embed(\"holds\").Count)\n").Contains(": `to-nowhere` in it is a link"))
+    }
+
+    Removed(folder, HostIsWindows())
+}
+
+// The program in `shop` beside the folder `site`, whose `project.kz` holds `lines`: its module, or the line, the id and the text of its error.
+string MadeShop(string folder, string lines, string main, string inner) {
+    made = ShopFilled("{folder}/shop", lines, main, inner) else {
+        IoError => false
+    }
+    if !made {
+        return "no folder"
+    }
+
+    mut allow = List<string>()
+    sources = SourcesWithin(ProgramPath("{folder}/shop", true), "shop", false, mut allow) else {
+        Fail f => return f.Text
+    }
+    match CompileAll(sources, false, allow, Unbuilt()) {
+        Bytes ir => return string.FromUtf8Lossy(ir)
+        Fail f => return ReportLine(Parts(sources), f)
+    }
+}
+
+bool | IoError ShopFilled(string shop, string lines, string main, string inner) {
+    Directory.Create("{shop}/inner")
+    File.WriteAll("{shop}/project.kz", lines.Bytes)
+    File.WriteAll("{shop}/main.kz", main.Bytes)
+    File.WriteAll("{shop}/inner/a.kz", inner.Bytes)
+    return true
+}
+
+test "a folder outside that a line of project.kz names is read by every file of the program (S43)" {
+    folder = SiteFolder()
+    ir = MadeShop(folder, "embed \"../site\" as \"web\" // the site\n", "print(File.EmbedText(\"web/page.html\"))\nprint(Directory.Embed(\"web\").Count)\n", "string Told() => File.EmbedText(\"web/css/a.css\")\n")
+    check(ir.Contains("c\"<p>\\0D\\0A\"") && ir.Contains("c\"css/a.css\"") && !ir.Contains("secret"))
+    Removed(folder, HostIsWindows())
+}
+
+test "a line of project.kz that names no folder outside is not-embedded at that line (S43)" {
+    folder = SiteFolder()
+    written = "the path of a folder is written as names"
+    named = "the name behind `as` is one name"
+    paths = ["../none", "../Site", "../site/js", "none", "../bad.txt", "../site/../site", "/etc", "", "../site", "../site", "../site", "../site"]
+    names = ["web", "web", "web", "web", "web", "web", "web", "web", "", "a/b", ".web", "Inner"]
+    why = ["`..` holds no `none`", "`..` holds no `Site`, but `site`", "`../site` holds no `js`", "the folder of the program holds no `none`", "`../bad.txt` is no folder", written, written, written,
+        named, named, named, "`Inner` stands in the folder of the program"]
+    for i in 0..<paths.Count {
+        said = MadeShop(folder, "allow raw\nembed \"{paths[i]}\" as \"{names[i]}\"\n", "print(1)\n", "int One() => 1\n")
+        check(said.StartsWith("shop/project.kz:2: not-embedded: `{paths[i]}` is not taken in: {why[i]}"))
+    }
+
+    said = MadeShop(folder, "embed \"../site\" as \"web\"\nembed \"../empty\" as \"web\"\n", "print(1)\n", "int One() => 1\n")
+    check(said.StartsWith("shop/project.kz:2: not-embedded: `../empty` is not taken in: a line above it gives the name `web` (S43)"))
+    Removed(folder, HostIsWindows())
+}
+
+test "the name of a folder outside hides no folder beside the file that writes the call (S43)" {
+    folder = SiteFolder()
+    line = "embed \"../site\" as \"web\"\n"
+    check(MadeShop(folder, line, "print(File.EmbedText(\"web/none.html\"))\n", "int One() => 1\n").StartsWith("shop/main.kz:1: not-embedded: `web/none.html` is not taken in: `web` holds no `none.html` (S43)"))
+    Directory.Create("{folder}/shop/inner/web") else {
+        IoError e => throw "{e}"
+    }
+    check(MadeShop(folder, line, "print(1)\n", "int One() => File.Embed(\"web/page.html\").Count\n").StartsWith("shop/inner/a.kz:1: not-embedded: `web/page.html` is not taken in: `web` stands in the folder of this file"))
+    Removed(folder, HostIsWindows())
+}
+
+test "a template's path is the keyword's own wherever a use stands, and its error stands at the declaration alone (S43, J4, E1)" {
+    folder = SiteFolder()
+    says = "keyword page <string name> \{\n    print(name)\n    print(File.EmbedText(\"site/none.html\"))\n}\npage \"a\"\npage \"b\"\n"
+    check(MadeIn(folder, says).StartsWith("3 not-embedded "))
+    check(MadeIn(folder, says.Replace("none.html", "page.html")).Contains("c\"<p>\\0D\\0A\""))
+    // the use gives a path of its own
+    given = "keyword page <string text> \{\n    print(text)\n}\npage File.EmbedText(\"site/none.html\")\n"
+    check(MadeIn(folder, given).StartsWith("4 not-embedded "))
+    Removed(folder, HostIsWindows())
+}
+
+test "a call on a field named `File` is a method of its class, and nothing is read for it (S43, V9)" {
+    page = "class Page() \{\n    pub string EmbedText(string s) => s\n    pub string Embed(string s) => s\n}\n"
+    check(Verdict("{page}class Box(Page File) \{\n    pub string Say() => File.EmbedText(\"a\") == \"a\" ? File.Embed(\"b\") : \"\"\n}\nprint(Box(Page()).Say())\n") == "ok true")
+    // the one of every file, in a program with such a field
+    check(Verdict("class Box(int File) \{\n    pub int Say() => File\n}\nprint(Box(File.Embed(\"a\").Count).Say())\n") == "4 not-embedded")
+}
+
+test "a call in a template is read from the keyword's line in a program with a field of its name, and one outside from its own (S43, J4, V9)" {
+    folder = SiteFolder()
+    two = "data Two(int File)\nkeyword page \{\n    print(File.EmbedText(\"site/page.html\"))\n}\npage\n"
+    check(MadeIn(folder, two).Contains("c\"<p>\\0D\\0A\""))
+    check(MadeIn(folder, "{two}print(File.EmbedText(\"site/css/a.css\"))\n").Contains("c\"<p>\\0D\\0A\""))
+    check(MadeIn(folder, "{two}print(File.EmbedText(\"site/none.html\"))\n").StartsWith("6 not-embedded "))
+    Removed(folder, HostIsWindows())
+}
+
+test "a field of the type `File` itself hides none of the type's functions (S43, K7)" {
+    folder = SiteFolder()
+    own = "class Two(File? File) \{\n    pub string Say() => File.EmbedText(\"site/page.html\")\n}\nprint(Two(null).Say())\n"
+    check(MadeIn(folder, own).Contains("c\"<p>\\0D\\0A\""))
+    check(MadeIn(folder, "class Two() \{\n    pub File? File = null\n\n    pub string Say() => File.EmbedText(\"site/page.html\")\n}\nprint(Two().Say())\n").Contains("c\"<p>\\0D\\0A\""))
+    // the type of something else
+    check(MadeIn(folder, "class Two(File? Log) \{\n    pub File? Opened() => Log\n}\nprint(Two(null).Opened() == null)\nprint(File.EmbedText(\"site/page.html\"))\n").Contains("c\"<p>\\0D\\0A\""))
+    // and a field of another type hides them in its own class alone
+    check(MadeIn(folder, "class Box(int File) \{\n    pub int Say() => File\n}\n{own}").Contains("c\"<p>\\0D\\0A\""))
+    Removed(folder, HostIsWindows())
+}
+
+test "a path is a literal with no hole, one string (S43, F13)" {
+    check(Verdict("name = \"a\"\nprint(File.Embed(name).Count)\n") == "2 not-embedded" && Verdict("name = \"a\"\nprint(Directory.Embed(\"\{name}\").Count)\n") == "2 not-embedded")
+    check(Verdict("print(File.Embed().Count)\n") == "1 argument-mismatch" && Verdict("print(File.EmbedText(\"a\", \"b\"))\n") == "1 argument-mismatch")
+    check(Verdict("print(File.EmbedAll(\"a\"))\n") == "1 unknown-name" && Verdict("print(Directory.EmbedText(\"a\"))\n") == "1 unknown-name")
+}

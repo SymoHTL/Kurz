@@ -1,0 +1,28 @@
+// expect: output
+// | total 5
+// | idle 2
+// | a
+// | total 6
+// | b
+// allow: keywords
+// rules: J2, J5
+
+void idle(int gap) {
+    print("idle {gap}")
+}
+
+// the first use writes the part `idle`, which binds its slot `gap` and fills the group; the second leaves it out, which binds nothing
+// and fills nothing of the group
+keyword hold <int total> [idle <int gap>] <block body> {
+    print("total {total}")
+    [idle(gap)]
+    body
+}
+
+hold 5 idle 2 {
+    print("a")
+}
+
+hold 6 {
+    print("b")
+}

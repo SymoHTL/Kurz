@@ -1,0 +1,39 @@
+// expect: output
+// | 2
+// | 3
+// | Big
+// | no value 7
+// | Read | Write
+// rules: T33
+
+enum Size { Small = 1, Big = 2 }
+flags Access { Read, Write }
+
+int NumberOf<T>(T value) {
+    match T.Kind {
+        TypeKind.Int => return value
+        TypeKind.Enum => return value.Number
+        else => const assert(false, "{T} has no number")
+    }
+}
+
+T | Invalid Of<T>(int n) {
+    match T.Kind {
+        TypeKind.Int => return n
+        TypeKind.Enum => return T.From(n)
+        else => const assert(false, "{T} has no number")
+    }
+}
+
+void Show<T>(int n) {
+    match Of<T>(n) {
+        T value => print(value)
+        Invalid => print("no value {n}")
+    }
+}
+
+print(NumberOf(Size.Big))
+print(NumberOf(Access.Read | Access.Write))
+Show<Size>(2)
+Show<Size>(7)
+Show<Access>(3)

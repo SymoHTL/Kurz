@@ -1,0 +1,5 @@
+// expect: error syntax at 4
+// rules: F4
+
+int Run((void) => int f) => 1
+print(1)

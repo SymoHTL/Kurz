@@ -1,0 +1,6 @@
+// expect: error mut-required at 5
+// rules: X17
+
+row = "a".Bytes
+row.AddLittleEndian(1)
+print(row)

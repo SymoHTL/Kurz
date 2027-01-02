@@ -1,0 +1,11 @@
+// expect: error type-mismatch at 11
+// rules: O12
+
+// no field of a `Product` is `[Unique]`, so the call has no case `Taken` that an arm could take
+data UniqueAttribute : Attribute
+data Product(int Id, string Name)
+data Taken
+
+void | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) {}
+
+Put(Product(1, "chair")) else { Taken => print("taken") }

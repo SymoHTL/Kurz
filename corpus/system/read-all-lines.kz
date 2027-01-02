@@ -1,0 +1,38 @@
+// expect: output
+// | 4: <a> <b> <> <c>
+// | 2: <x> <y>
+// | 0:
+// | 1: <>
+// | 2: <a> <>
+// | 2: <> <>
+// rules: S29
+
+// each line between angle brackets, so that an empty one shows
+void | IoError | InvalidUtf8 Show(string text) {
+    File.WriteAll("read-all-lines.txt", text.Bytes)
+    lines = File.ReadAllLines("read-all-lines.txt")
+    File.Delete("read-all-lines.txt")
+    mut shown = "{lines.Count}:"
+    for line in lines {
+        shown = "{shown} <{line}>"
+    }
+
+    print(shown)
+}
+
+void Lines(string text) {
+    Show(text) else {
+        IoError e => print(e)
+        InvalidUtf8 u => print(u)
+    }
+}
+
+// `\n`, `\r\n` and a lone `\r` end a line, and the last line needs no line break
+Lines("a\nb\r\n\r\nc")
+Lines("x\ry\n")
+// an empty file has no line, one line break alone one empty line, and a final line break no empty line after it
+Lines("")
+Lines("\n")
+Lines("a\n\n")
+// `\r\r\n` is a lone `\r` and a `\r\n`
+Lines("\r\r\n")

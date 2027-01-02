@@ -1,0 +1,1698 @@
+// ---- the counts (R1) ------------------------------------------------------------------------------------------------------
+
+// What the walks over the parts of a type found, each kept by the type's name from the moment that every type of the file has its fields
+// (`Fielded`), since the answer hangs on the type alone: where each type holds the one before it twice, a walk that keeps nothing reads twice as
+// many types for each of them (issue K1122). `Counts` holds what Counted found, `Points` CountedPointee, `Ends`, `Enlists` and `Frees` HoldsPart in
+// the walks 0, 1 and 2, `Lists` Listed, `Chains` Chained, `Copies` TakesCopy and `Splits` SplitsRelease. The emitter and every copy of its state
+// (Saved) have one instance, so that a reading whose state goes nowhere leaves what it found.
+class TypeAnswers(mut Map<string, bool> Counts, mut Map<string, bool> Points, mut Map<string, bool> Ends, mut Map<string, bool> Enlists, mut Map<string, bool> Lists, mut Map<string, bool> Chains, mut Map<string, bool> Copies, mut Map<string, bool> Frees, mut Map<string, bool> Splits)
+
+TypeAnswers NoAnswers() => TypeAnswers(Map<string, bool>(), Map<string, bool>(), Map<string, bool>(), Map<string, bool>(), Map<string, bool>(), Map<string, bool>(), Map<string, bool>(), Map<string, bool>(), Map<string, bool>())
+
+// R1: whether a value of the type holds a block with a count: a string, a list, a map, a `weak` reference (R3), a block of a `data` type
+// (IsBlock), a `data` value with a field that holds one, a union with a case that holds one; a function (F15), whose block holds the variables
+// it took. A literal string holds none, which the count of its bytes says at run time (T15).
+bool Counted(Emit e, Type type) {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsResource(type) || type == BuilderType() {
+        return true
+    }
+
+    if !IsData(type) && !IsUnion(type) {
+        return false
+    }
+
+    answers = e.Answers
+    kept = answers.Counts[TypeName(type)]
+    if kept != null {
+        return kept
+    }
+
+    mut found = false
+    match type {
+        DataOf d => {
+            for f in TheRecord(e, d.Name).Fields {
+                if !found && Counted(e, f.Type) {
+                    found = true
+                }
+            }
+        }
+        UnionOf => {
+            for c in CasesOf(e, type) {
+                if !found && Counted(e, c) {
+                    found = true
+                }
+            }
+        }
+        else => found = false
+    }
+
+    if e.Fielded {
+        answers.Counts[TypeName(type)] = found
+    }
+
+    return found
+}
+
+// D8, D6: whether neither the `data` type named nor any derived from it has a field, so that every value that stands for one is a constant.
+bool Unfielded(Emit e, string id) {
+    mut none = TheRecord(e, id).Fields.Count == 0
+    for x in e.Records {
+        if none && x.Kin.Base == id {
+            none = Unfielded(e, x.Id)
+        }
+    }
+
+    return none
+}
+
+// R10, R13: whether a value of the type holds a counted reference, as it is asked of what a pointer points to and of state outside a function:
+// as Counted, but that a constant of the module (Unfielded), whose count no holder changes, is none. That is a `data` type's alone (IsKin):
+// an instance of a class is a counted block with no field too. A type parameter leaves it open (PointerTo).
+bool CountedPointee(Emit e, Type type) {
+    if e.Opaque.ContainsKey(TypeName(type)) {
+        return false
+    }
+    answers = e.Answers
+    kept = answers.Points[TypeName(type)]
+    if kept != null {
+        return kept
+    }
+
+    mut found = Counted(e, type)
+    match type {
+        DataOf d => {
+            if IsKin(e, type) {
+                found = !Unfielded(e, d.Name)
+            } else if found && !IsBlock(e, type) {
+                found = false
+                for f in TheRecord(e, d.Name).Fields {
+                    found = found || CountedPointee(e, f.Type)
+                }
+            }
+        }
+        UnionOf => {
+            found = false
+            for c in CasesOf(e, type) {
+                found = found || CountedPointee(e, c)
+            }
+        }
+        else => found = Counted(e, type)
+    }
+
+    if e.Fielded {
+        answers.Points[TypeName(type)] = found
+    }
+
+    return found
+}
+
+// Whether the IR of a value is a constant the module holds, a literal string's or a `data` value's of no fields, or a list's without
+// items, `null` (M11), or the `null` of a nullable list (Niche), which holds no block.
+bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null" || ir.StartsWith("@\"stage1.unit.") || ir == "inttoptr (i64 1 to ptr)"
+
+// The name in the IR of a function of the runtime's IR that stage 1 calls (Wanted), as the runtime names it, and declared in the
+// module where the runtime's object is linked (Callee). The name is read from the runtime's text at the first call and kept.
+string Fn(Emit e, string key) {
+    LoneKey(e, key)
+    if e.Graph.Asks {
+        what = Doing(key)
+        if what != "" {
+            Does(e, what) // U69
+        }
+    }
+
+    mut name = e.CallNames[key] ?? ""
+    if name == "" {
+        name = CallName(e.Rt, key)
+        e.CallNames[key] = name
+    }
+
+    if e.Rt.Object != "" && !e.UsedAt.ContainsKey(name) {
+        DeclareAt(e, name, e.Rt.Calls[key] ?? -1)
+    }
+
+    return name
+}
+
+// R1: one more holder of every block the value holds, as the C# emitter's `Retain` makes it: a string's by the runtime's
+// `retain.string`, a `data` value's and a union's by a function of the module for its type (CountHelper).
+void Retained(Emit e, Value v) {
+    if !Counted(e, v.Type) || IsLiteral(v.Ir) {
+        return
+    }
+
+    if v.Type == StringType() {
+        Line(e, "  call void {Fn(e, "retain.string")}(%kz.str {v.Ir})")
+        return
+    }
+
+    if IsList(v.Type) || v.Type == CommandType() || HoldsBytes(v.Type) {
+        Line(e, "  call void {Fn(e, "std.ListRetain.")}(ptr {v.Ir})")
+        return
+    }
+
+    if IsMap(v.Type) {
+        Line(e, "  call void {Fn(e, "std.MapRetain.")}(ptr {v.Ir})")
+        return
+    }
+
+    if IsHandle(v.Type) || v.Type == ChildType() {
+        // S5, S19: the functions the C# emitter writes for every kind of handle, whose block holds its count where a child's does
+        Line(e, "  call void {Fn(e, "retain.File")}(ptr {v.Ir})")
+        return
+    }
+
+    Line(e, "  call void {CountHelper(e, "retain", v.Type)}({Ir(v.Type)} {v.Ir})")
+}
+
+// R1: one holder less of every block the value holds, a block that loses its last holder freed, as the C# emitter's `Release` makes
+// it: a string's by the runtime's `release.string`, a `data` value's and a union's by a function of the module for its type.
+void Released(Emit e, Value v) {
+    if v.Type == WalkType() {
+        // M10: a loop over a map ends, at its end, a `break` or a `return` (EmitForInMap)
+        Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr {After(v.Ir, 5)}, i32 -1)")
+        return
+    }
+
+    if v.Type == FillType() {
+        // J16: a case the body of a `cached` use passes on fails its fill (EmitCached)
+        Line(e, "  call void {Fn(e, "rt.common.CacheAbandoned.")}(ptr {Got(e, "load ptr, ptr {v.Ir}")})")
+        return
+    }
+
+    if v.Type == SessionType() {
+        // U12: a session of copies left before its last one (CopiedIn)
+        Line(e, "  call void {Fn(e, "rt.common.CopyAbort.")}(ptr {v.Ir})")
+        return
+    }
+
+    if IsLate(v) {
+        Released(e, Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {After(v.Ir, 5)}"), false))
+        return
+    }
+
+    if IsMarked(v) {
+        // M3, issue K891: the mark of a call on a block its place stands in, taken off with the call's count (HoldAll)
+        block = After(v.Ir, 5)
+        AddsToCount(e, block, "-{BlockMark()}")
+        Released(e, Value(v.Type, block, false))
+        return
+    }
+
+    if IsOutlived(v) {
+        // R15: what an address read in a branch may lead into, let go of where that way was taken (Outlive)
+        place = After(v.Ir, 5)
+        held = Label(e)
+        done = Label(e)
+        Line(e, "  br i1 {Got(e, "load i1, ptr {place}")}, label %{held}, label %{done}")
+        Open(e, held)
+        Line(e, "  store i1 false, ptr {place}")
+        at = Got(e, "getelementptr {OutlivedIr(v.Type)}, ptr {place}, i32 0, i32 1")
+        Released(e, Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {at}"), false))
+        Line(e, "  br label %{done}")
+        Open(e, done)
+        return
+    }
+
+    if IsAddressed(v) {
+        // R15: what an address may lead into, let go of with its statement (HoldForAddress)
+        Released(e, Value(v.Type, After(v.Ir, 5), false))
+        return
+    }
+
+    if IsStep(v) {
+        // D16, issue K1203: the record of a nullable place a call works in (StepsHeld)
+        Line(e, "  call void {OtherHelper(e, "step.ended", v.Type)}(ptr {After(v.Ir, 5)})")
+        return
+    }
+
+    if v.Type == DeadlineType() {
+        // U38: the deadline a block of `within` replaced, set again at every way out of it (EmitDeadline)
+        Line(e, "  call void {Fn(e, "rt.common.BlockExit.")}(i64 {v.Ir})")
+        return
+    }
+
+    if v.Type == LiftedType() {
+        // U70: the deadlines a block `without deadline` kept, set again so
+        Line(e, "  call void {Fn(e, "rt.common.BlockBound.")}(ptr {v.Ir})")
+        return
+    }
+
+    if !Counted(e, v.Type) || IsLiteral(v.Ir) {
+        return
+    }
+
+    if v.Type == StringType() {
+        Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {v.Ir})")
+        return
+    }
+
+    if IsHandle(v.Type) {
+        Line(e, "  call void {Fn(e, "release.File")}(ptr {v.Ir})")
+        return
+    }
+
+    if v.Type == ChildType() {
+        Line(e, "  call void {Fn(e, "release.ChildProcess")}(ptr {v.Ir})")
+        return
+    }
+
+    if v.Type == CommandType() {
+        // S17: the block of a list of strings
+        Released(e, Value(TextsType(), v.Ir, false))
+        return
+    }
+
+    if HoldsBytes(v.Type) {
+        // X15, H3: the block of a list of bytes
+        Released(e, Value(BytesType(), v.Ir, false))
+        return
+    }
+
+    Line(e, "  call void {CountHelper(e, "release", v.Type)}({Ir(v.Type)} {v.Ir})")
+}
+
+// The function of the module that raises (`retain`) or lowers (`release`) the counts a value of a `data` type or of a union holds,
+// written once for each type after the program's functions (CountHelpers).
+string CountHelper(Emit e, string kind, Type held) {
+    type = Family(e, held)
+    key = TypeName(type)
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Counts.Count
+        e.Counts.Add(type)
+    }
+
+    return "@\"stage1.{kind}.{key}\""
+}
+
+// R1: the functions of CountHelper, each type's pair, those of the types they reach among them, as the C# emitter's `EachHeld` walks a
+// value: a `data` value's counted fields in their order, a union's counted case by its tag, a block's count raised or lowered
+// (BlockCount), and the parts of a value that holds a block let go of in R1's order (ReleasePart); then the functions of OtherHelper,
+// and R1's work lists where a block is let go of (Drain). They carry no line of the source.
+void CountHelpers(Emit e) {
+    e.Scope = -1
+    mut i = 0
+    mut k = 0
+    while i < e.Counts.Count || k < e.Others.Count {
+        if i < e.Counts.Count {
+            type = e.Counts[i]
+            CountBody(e, "retain", type)
+            CountBody(e, "release", type)
+            i = i + 1
+        } else {
+            EntersHelper(e, e.Others[k])
+            OtherBody(e, e.Others[k])
+            Enters(e, "")
+            k = k + 1
+        }
+    }
+
+    Drain(e)
+}
+
+void CountBody(Emit e, string kind, Type type) {
+    v = Value(type, "%a0", false)
+    if Fat(e, type) {
+        PairCount(e, kind, type)
+    } else if IsFunction(type) {
+        FunctionCount(e, kind)
+    } else if IsBlock(e, type) {
+        BlockCount(e, kind, type)
+    } else if IsWeak(type) {
+        name = TypeName(type)
+        WeakCount(e, kind, name.Substring(5, name.Bytes.Count - 6))
+    } else if IsMap(type) {
+        if kind == "retain" {
+            Retained(e, v)
+            Line(e, "  ret void")
+        } else if Chained(e, type) {
+            // R1: a map of a chain, whose last holder puts its block on its type's work list, as the C# emitter's `ReleaseChained` does
+            ends = Label(e)
+            held = Label(e)
+            Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapRelease.")}(ptr %a0)")}, label %{ends}, label %{held}")
+            Open(e, ends)
+            Enlist(e, type)
+            Open(e, held)
+            Line(e, "  ret void")
+        } else {
+            MapReleaseBody(e, type)
+        }
+    } else if IsList(type) {
+        // M9, R1: a list's block held once more, or once less, the last holder letting go of its items' blocks and freeing it, as the
+        // C# emitter's `release` helper of a list does
+        if kind == "retain" {
+            Retained(e, v)
+        } else if Chained(e, type) {
+            // R1: a list of a chain, whose last holder puts its block on its type's work list, as the C# emitter's `ReleaseChained` does
+            last = Temp(e)
+            ends = Label(e)
+            held = Label(e)
+            Line(e, "  {last} = call i1 {Fn(e, "std.ListRelease.")}(ptr %a0)")
+            Line(e, "  br i1 {last}, label %{ends}, label %{held}")
+            Open(e, ends)
+            Enlist(e, type)
+            Open(e, held)
+        } else {
+            last = Temp(e)
+            free = Label(e)
+            done = Label(e)
+            Line(e, "  {last} = call i1 {Fn(e, "std.ListRelease.")}(ptr %a0)")
+            Line(e, "  br i1 {last}, label %{free}, label %{done}")
+            Open(e, free)
+            item = ItemType(e, type)
+            if HoldsPart(e, item, 1) {
+                // R1: the items' parts that end at once in their order, then, back to front, the parts that put a block on a work
+                // list, with the lists held, as the C# emitter's `release` helper of such a list lets go of them
+                under = HoldLists(e)
+                ItemWalks(e, item)
+                DrainHeld(e, under)
+            } else if Counted(e, item) {
+                each = Items(e, "%a0", item)
+                if ItemGone(e, item) {
+                    ReleasedMoved(e, Value(item, each.Item, false))
+                } else {
+                    Released(e, Value(item, each.Item, false))
+                }
+
+                NextItem(e, each)
+            }
+
+            Line(e, "  call void {Fn(e, "std.ListFree.")}(ptr %a0, i64 {Measure(e, item).Bytes})")
+            Line(e, "  br label %{done}")
+            Open(e, done)
+        }
+
+        Line(e, "  ret void")
+    } else if kind == "release" && HoldsPart(e, type, 1) {
+        // R1: the parts that end at once in their order, then, in the reverse order, those that put a block on a work list, then the
+        // split containers, with the lists held, as the C# emitter's `release` helper of a value that holds a block lets go of them
+        under = HoldLists(e)
+        for walk in 0..<3 {
+            if HoldsPart(e, type, walk) {
+                ReleasePart(e, v, walk)
+            }
+        }
+
+        DrainHeld(e, under)
+        Line(e, "  ret void")
+    } else if IsUnion(type) {
+        cases = CasesOf(e, type)
+        labels = ByCase(e, v, cases)
+        for i in 0..<cases.Count {
+            Open(e, labels[i])
+            if cases[i] != VoidType() && Counted(e, cases[i]) {
+                Counting(e, kind, Payload(e, v, cases[i]))
+            }
+
+            Line(e, "  ret void")
+        }
+    } else {
+        fields = TheRecord(e, TypeName(type)).Fields
+        for i in 0..<fields.Count {
+            if Counted(e, fields[i].Type) {
+                Counting(e, kind, Value(fields[i].Type, FieldOf(e, type, "%a0", i), false))
+            }
+        }
+
+        Line(e, "  ret void")
+    }
+
+    Close(e, "define internal void @\"stage1.{kind}.{TypeName(type)}\"({Ir(type)} %a0) \{")
+}
+
+void Counting(Emit e, string kind, Value v) {
+    if kind == "retain" {
+        Retained(e, v)
+    } else {
+        Released(e, v)
+    }
+}
+
+// R1, D10: a block's count raised (`retain`) or lowered (`release`), as the C# emitter's `RetainBlock` and `ReleaseBlock` write them:
+// the last count puts the block on its type's work list, linked through that count, which counts nothing from there on, and, unless a
+// release is already working the lists off, works them off (Drain), so that a chain of any length is freed with no deeper stack than
+// the nesting of the types in it.
+void BlockCount(Emit e, string kind, Type type) {
+    count = Temp(e)
+    left = Temp(e)
+    Line(e, "  {count} = load i64, ptr %a0")
+    if HoldsUnit(e, type) {
+        // D8: the constant of a type without fields is held for ever (Unit)
+        constant = Label(e)
+        counted = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp slt i64 {count}, 0")}, label %{constant}, label %{counted}")
+        Open(e, constant)
+        Line(e, "  ret void")
+        Open(e, counted)
+    }
+
+    if kind == "retain" {
+        Line(e, "  {left} = add i64 {count}, 1")
+        Line(e, "  store i64 {left}, ptr %a0")
+        Line(e, "  ret void")
+        return
+    }
+
+    Line(e, "  {left} = sub i64 {count}, 1")
+    Line(e, "  store i64 {left}, ptr %a0")
+    none = Temp(e)
+    last = Label(e)
+    held = Label(e)
+    Line(e, "  {none} = icmp eq i64 {left}, 0")
+    Line(e, "  br i1 {none}, label %{last}, label %{held}")
+    Open(e, last)
+    Enlist(e, type)
+    Open(e, held)
+    Line(e, "  ret void")
+}
+
+// R1, D10: the block `%a0` whose last count was let go of, a block of a `data` type or of a list or a map of a chain (Chained), put on its
+// type's work list, linked through that count, which counts nothing from there on, the list's bit set, by which the drain finds it, and,
+// unless a release is already working the lists off, the lists worked off (Drain), as the C# emitter's `Enlist` does.
+void Enlist(Emit e, Type type) {
+    OtherHelper(e, "drop", type)
+    list = Pending(TypeName(type))
+    number = ListNumber(e, TypeName(type))
+    head = Temp(e)
+    busy = Temp(e)
+    drain = Label(e)
+    waits = Label(e)
+    Line(e, "  {head} = load ptr, ptr {list}")
+    Line(e, "  store ptr {head}, ptr %a0")
+    Line(e, "  store ptr %a0, ptr {list}")
+    word = WaitingWord(e, number)
+    Line(e, "  store i64 {Got(e, "or i64 {Got(e, "load i64, ptr {word}")}, {1L << number % 64}")}, ptr {word}")
+    Line(e, "  {busy} = load i1, ptr @\"stage1.releasing\"")
+    Line(e, "  br i1 {busy}, label %{waits}, label %{drain}")
+    Open(e, drain)
+    Line(e, "  store i1 true, ptr @\"stage1.releasing\"")
+    Line(e, "  call void @\"stage1.drain\"()")
+    Line(e, "  store i1 false, ptr @\"stage1.releasing\"")
+    Line(e, "  ret void")
+    Open(e, waits)
+    Line(e, "  ret void")
+}
+
+// R1: the work list of the blocks of the type named, a `data` type or a list or a map of a chain (Chained), a global of the thread's own
+// (Drain).
+string Pending(string id) => "@\"stage1.pending.{id}\""
+
+// The number of a type's work list, in the order the lists are first named.
+int ListNumber(Emit e, string id) {
+    key = "pending.{id}"
+    known = e.CountAt[key] ?? -1
+    if known >= 0 {
+        return known
+    }
+
+    number = e.CountAt["pending lists"] ?? 0
+    e.CountAt["pending lists"] = number + 1
+    e.CountAt[key] = number
+    return number
+}
+
+// The place of the 64 bits of `stage1.waiting` among which the bit of the list of the number stands.
+string WaitingWord(Emit e, int number) => number < 64 ? "@\"stage1.waiting\"" : Got(e, "getelementptr i64, ptr @\"stage1.waiting\", i64 {number / 64}")
+
+// R1: the work lists held while a release lets go of several values, as the C# emitter's `Hold` holds them: the flag of a release under
+// way read, then set, so that each block whose last count it lets go of waits on its list; DrainHeld ends the hold. A hold is noted among
+// the counts' types, since the module of one that ends no block has no list and the flag and its function all the same (Drain).
+string HoldLists(Emit e) {
+    e.CountAt["held.lists"] = 0
+    under = Temp(e)
+    Line(e, "  {under} = load i1, ptr @\"stage1.releasing\"")
+    Line(e, "  store i1 true, ptr @\"stage1.releasing\"")
+    return under
+}
+
+// R1: the end of HoldLists: unless a release was under way before it, the lists worked off and the flag cleared.
+void DrainHeld(Emit e, string under) {
+    drain = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {under}, label %{done}, label %{drain}")
+    Open(e, drain)
+    Line(e, "  call void @\"stage1.drain\"()")
+    Line(e, "  store i1 false, ptr @\"stage1.releasing\"")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// R1: whether letting go of a value of the type may put a block on a work list, as the C# emitter's `Listed` reads it: a block, a list
+// or a map of a chain (Chained), a function, whose variables may hold one, and a list, a map, a plain `data` value or a union that holds one, each plain `data` type and
+// each union read once (`Seen`).
+bool Listed(Emit e, Type type) {
+    answers = e.Answers
+    kept = answers.Lists[TypeName(type)]
+    if kept != null {
+        return kept
+    }
+
+    e.Seen = Map<string, int>()
+    found = ListedIn(e, type)
+    if e.Fielded {
+        answers.Lists[TypeName(type)] = found
+    }
+
+    return found
+}
+
+bool ListedIn(Emit e, Type type) {
+    if IsBlock(e, type) || IsFunction(type) {
+        return true
+    }
+
+    mut found = false
+    match type {
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found && ListedIn(e, f.Type) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && ListedIn(e, c) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = Chained(e, type) || ListedIn(e, ItemOf(e, l))
+        MapOf m => found = Chained(e, type) || ListedIn(e, KeyType(e, m.Key)) || ListedIn(e, KeyType(e, m.Value))
+        else => found = false
+    }
+
+    return found
+}
+
+// R1: whether the list or the map type is one of a chain, as the C# emitter's `Chained` reads it: its items, or its entries' keys or
+// values, hold a list or a map of its own type through plain `data` values, unions, lists and maps, as `data L(int V, List<L> Rest)`
+// holds `List<L>` in its items, so that the release of one block of the type can reach the release of another, one call deeper for
+// each link. Its last count puts its block on a work list, as a block's does (Enlist), so that a chain of any length is freed with no
+// stack deeper than the nesting of the types in it (issue K824). A block and an instance end the walk, each let go of by its own release.
+bool Chained(Emit e, Type type) {
+    if !IsMap(type) && !IsList(type) {
+        return false
+    }
+
+    answers = e.Answers
+    kept = answers.Chains[TypeName(type)]
+    if kept != null {
+        return kept
+    }
+
+    mut walked = Map<string, int>()
+    mut found = ReachesList(e, IsMap(type) ? KeyOfMap(e, type) : ItemType(e, type), TypeName(type), mut walked)
+    if !found && IsMap(type) {
+        found = ReachesList(e, ValueOfMap(e, type), TypeName(type), mut walked)
+    }
+
+    if e.Fielded {
+        answers.Chains[TypeName(type)] = found
+    }
+
+    return found
+}
+
+// Whether a value of the type holds the list or the map type named `target` through plain `data` values, unions, lists and maps,
+// each of these types walked once (Chained).
+bool ReachesList(Emit e, Type type, string target, mut Map<string, int> walked) {
+    if IsBlock(e, type) {
+        return false
+    }
+
+    mut found = false
+    match type {
+        ListOf l => {
+            key = TypeName(type)
+            if key == target {
+                found = true
+            } else if !walked.ContainsKey(key) {
+                walked[key] = 1
+                items = ReachesList(e, ItemOf(e, l), target, mut walked)
+                found = items
+            }
+        }
+        MapOf m => {
+            key = TypeName(type)
+            if key == target {
+                found = true
+            } else if !walked.ContainsKey(key) {
+                walked[key] = 1
+                keys = ReachesList(e, KeyType(e, m.Key), target, mut walked)
+                found = keys
+                if !found {
+                    values = ReachesList(e, KeyType(e, m.Value), target, mut walked)
+                    found = values
+                }
+            }
+        }
+        DataOf d => {
+            if !walked.ContainsKey(d.Name) {
+                walked[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found {
+                        reached = ReachesList(e, f.Type, target, mut walked)
+                        found = reached
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !walked.ContainsKey(u.Key) {
+                walked[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found {
+                        reached = ReachesList(e, c, target, mut walked)
+                        found = reached
+                    }
+                }
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+bool IsData(Type type) {
+    mut found = false
+    match type {
+        DataOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R1: whether a value of the type holds a counted part that a walk lets go of, as the C# emitter's `Holds` reads it: a plain `data`
+// value's fields and a union's cases are its parts, and any other counted value is one part, of the walk 0 where it ends at once, of
+// the walk 1 where it puts a block on a work list (Listed), and of all three where its release is split (SplitsRelease).
+bool HoldsPart(Emit e, Type type, int walk) {
+    if IsUnion(type) || (IsData(type) && !IsBlock(e, type)) {
+        answers = e.Answers
+        kept = match walk {
+            0 => answers.Ends[TypeName(type)]
+            1 => answers.Enlists[TypeName(type)]
+            else => answers.Frees[TypeName(type)]
+        }
+        if kept != null {
+            return kept
+        }
+
+        mut parts = CasesOf(e, type)
+        if IsData(type) {
+            parts = List<Type>()
+            for f in FieldsOf(e, type) {
+                parts.Add(f.Type)
+            }
+        }
+
+        mut found = false
+        for part in parts {
+            found = found || (part != VoidType() && HoldsPart(e, part, walk))
+        }
+
+        if e.Fielded && walk == 0 {
+            answers.Ends[TypeName(type)] = found
+        } else if e.Fielded && walk == 1 {
+            answers.Enlists[TypeName(type)] = found
+        } else if e.Fielded {
+            answers.Frees[TypeName(type)] = found
+        }
+
+        return found
+    }
+
+    if SplitsRelease(e, type) {
+        return true
+    }
+
+    return walk < 2 && Counted(e, type) && Listed(e, type) == (walk == 1)
+}
+
+// R1: the counted parts of a value that a walk lets go of, as the C# emitter's `ReleasePart` does: of a plain `data` value or a union
+// that holds a part that puts a block on a work list, those of the walk, in their order in the walks 0 and 2 and in the reverse order in
+// the walk 1, which, the lists being last in, first out, ends the blocks in the order of the fields, and of a value whose release is split
+// its part of the walk (`release.ends`, `release.listed`, `release.free`, OtherHelper); any other value whole.
+void ReleasePart(Emit e, Value v, int walk) {
+    plain = IsUnion(v.Type) || (IsData(v.Type) && !IsBlock(e, v.Type))
+    if plain ? HoldsPart(e, v.Type, 1) : SplitsRelease(e, v.Type) {
+        Line(e, "  call void {OtherHelper(e, WalkName(walk), v.Type)}({Ir(v.Type)} {v.Ir})")
+        return
+    }
+
+    Released(e, v)
+}
+
+string WalkName(int walk) => match walk {
+    0 => "release.ends"
+    1 => "release.listed"
+    else => "release.free"
+}
+
+// R1: the part of a walk of a value whose release is split (SplitsRelease), a list, a map or a function value, with the count of its block as
+// the mark between the walks, as the C# emitter's `SplitBody` writes it. The walk 0 lowers the count, and the last holder closes the handles of
+// what the block holds and leaves the count at 0. The walk 1, where the count is 0, lets go back to front of what goes on a work list, and
+// lowers the count below 0 each time it meets the block, which one value may hold in two places; the walk 2 raises the count each time it meets
+// the block, and frees it the last time. A block held elsewhere keeps a count over 0, which the walks 1 and 2 leave alone.
+void SplitBody(Emit e, Type type, int walk) {
+    some = Label(e)
+    none = Label(e)
+    mine = Label(e)
+    mut block = "%a0"
+    if IsFunction(type) {
+        block = Got(e, "extractvalue %kz.fn %a0, 1")
+    }
+
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{none}, label %{some}")
+    Open(e, some)
+    count = Got(e, "load i64, ptr {block}")
+    if walk == 0 {
+        lowered = Got(e, "sub i64 {count}, 1")
+        Line(e, "  store i64 {lowered}, ptr {block}")
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {lowered}, 0")}, label %{mine}, label %{none}")
+        Open(e, mine)
+        SplitWalk(e, type, block, 0)
+    } else if walk == 1 {
+        counted = Label(e)
+        first = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp sle i64 {count}, 0")}, label %{counted}, label %{none}")
+        Open(e, counted)
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {count}, 0")}, label %{first}, label %{mine}")
+        Open(e, first)
+        SplitWalk(e, type, block, 1)
+        Line(e, "  br label %{mine}")
+        Open(e, mine)
+        Line(e, "  store i64 {Got(e, "sub i64 {count}, 1")}, ptr {block}")
+    } else {
+        counted = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp slt i64 {count}, 0")}, label %{counted}, label %{none}")
+        Open(e, counted)
+        raised = Got(e, "add i64 {count}, 1")
+        Line(e, "  store i64 {raised}, ptr {block}")
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {raised}, 0")}, label %{mine}, label %{none}")
+        Open(e, mine)
+        SplitWalk(e, type, block, 2)
+        if IsList(type) {
+            Line(e, "  call void {Fn(e, "std.ListFree.")}(ptr %a0, i64 {Measure(e, ItemType(e, type)).Bytes})")
+        } else if IsMap(type) {
+            Line(e, "  call void {Fn(e, "std.MapFree.")}(ptr %a0, i64 {EntrySize(e, type)})")
+        }
+    }
+
+    Line(e, "  br label %{none}")
+    Open(e, none)
+    Line(e, "  ret void")
+}
+
+// The walk over what the block of a value whose release is split holds: a list's items, a map's entries, and what a function took by the function
+// that lets go of it, which frees that block in the walk 2 (TakenBody).
+void SplitWalk(Emit e, Type type, string block, int walk) {
+    if IsList(type) {
+        ItemWalk(e, ItemType(e, type), walk)
+    } else if IsMap(type) {
+        EntryWalk(e, type, walk)
+    } else {
+        drop = Got(e, "load ptr, ptr {Got(e, "getelementptr i64, ptr {block}, i64 1")}")
+        Line(e, "  call void {drop}(ptr {block}, i32 {walk + 1})")
+    }
+}
+
+// A function of the module for a type, written once after the program's functions (CountHelpers): `equal` and `text` of a `data` type
+// that holds a value of its own type, `copy` and `drop` of a block, and of a list or a map of a chain, the walks of ReleasePart and the
+// other kinds OtherBody writes, those of a map (`map.get` and its siblings) among them; its name. Its key joins the kind and the
+// type's name, which holds no `.`, in the map of the counts' types.
+string OtherHelper(Emit e, string kind, Type type) {
+    key = "{kind}.{TypeName(type)}"
+    Follow(e, "helper {key}", List<string>(), NoType(), true)
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        e.Others.Add(key)
+    }
+
+    return "@\"stage1.{key}\""
+}
+
+// The body of a function of OtherHelper, by the kind its key starts with.
+void OtherBody(Emit e, string key) {
+    if key.StartsWith("intrinsic.") {
+        IntrinsicBody(e, key)
+        return
+    }
+
+    if key.StartsWith("cross.") || key.StartsWith("keep.") {
+        CrossBody(e, key)
+        return
+    }
+
+    if key.StartsWith("piece.copy.") {
+        CopyPieceBody(e, key)
+        return
+    }
+
+    if key.StartsWith("piece.rest.") {
+        PieceRestBody(e, key)
+        return
+    }
+
+    if key.StartsWith("static.first.") {
+        FirstBody(e, key)
+        return
+    }
+
+    if key.StartsWith("cache.") {
+        CacheBody(e, key)
+        return
+    }
+
+    if key.StartsWith("input.") {
+        InputBody(e, key)
+        return
+    }
+
+    if key.StartsWith("value.") {
+        ValueBody(e, key)
+        return
+    }
+
+    if key.StartsWith("choices.") {
+        ChoicesKept(e, key)
+        return
+    }
+
+    if key.StartsWith("snapshots.") {
+        SnapshotsKept(e, key)
+        return
+    }
+
+    if key.StartsWith("message.") {
+        e.CountAt["in function"] = -2 // U13: what runs a message is no call of the code that sends it
+        MessageBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
+    if key.StartsWith("per.start.") {
+        e.CountAt["in function"] = -2 // U56: PerReference counts the start at each message that can make it
+        PerStartBody(e, After(key, 10))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal %kz.actor @\"stage1.{key}\"() \{")
+        return
+    }
+
+    if key.StartsWith("actor.restart.") {
+        e.CountAt["in function"] = -2
+        RestartBody(e, After(key, 14))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("actor.block.") {
+        e.CountAt["in function"] = -2
+        BlockEntry(e, KeyType(e, After(key, 12)))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("attempt.crash.") {
+        e.CountAt["in function"] = -2
+        crashed = KeyType(e, After(key, 14))
+        Line(e, "  ret {Ir(crashed)} {CrashedMade(e, crashed, false)}")
+        e.CountAt["in function"] = -1
+        Close(e, "define internal {Ir(crashed)} @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("attempt.") {
+        e.CountAt["in function"] = -2
+        AttemptBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
+    if key.StartsWith("parallel.") {
+        e.CountAt["in function"] = -2
+        StatementBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
+    if key.StartsWith("thrown.copy.") {
+        ThrownCopy(e, KeyType(e, After(key, 12)))
+        Close(e, "define internal ptr @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("face.") {
+        FaceBody(e, key)
+        return
+    }
+
+    if key.StartsWith("query.") {
+        QueryPartBody(e, key)
+        return
+    }
+
+    if key.StartsWith("room.") {
+        RoomBody(e, key)
+        return
+    }
+
+    if key.StartsWith("sort") {
+        SortBody(e, key)
+        return
+    }
+
+    if key.StartsWith("env.") {
+        TakenBody(e, key)
+        return
+    }
+
+    if key.StartsWith("pick.") {
+        PickBody(e, key)
+        return
+    }
+
+    if key.StartsWith("box.") {
+        BoxBody(e, key)
+        return
+    }
+
+    if key.StartsWith("via.") {
+        ViaBody(e, key)
+        return
+    }
+
+    for kind in ["list.add", "list.range", "list.insert", "list.remove", "list.clear", "list.reverse", "list.find", "list.run", "list.room", "list.own", "list.alone", "list.copy", "store.reached", "store.kept", "step.ended", "release.ends", "release.listed", "release.free", "table", "last", "less", "same", "upgrade", "alive", "unweak", "append.room", "builder.room", "equal", "ieee", "hash", "hashes", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "kept", "own", "drop", "bodies", "map.own", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.entry", "map.contains", "map.clear", "map.once", "map.put", "map.text"] {
+        if key.StartsWith("{kind}.") {
+            type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
+            KindBody(e, kind, type)
+            return
+        }
+    }
+}
+
+void KindBody(Emit e, string kind, Type type) {
+    if kind.StartsWith("map.") {
+        MapBody(e, kind, type)
+        return
+    }
+
+    if kind.StartsWith("list.") {
+        ListBody(e, kind, type)
+        return
+    }
+
+    if kind == "kept" {
+        KeptBody(e, type)
+        return
+    }
+
+    v = Value(type, "%a0", false)
+    name = "@\"stage1.{kind}.{TypeName(type)}\""
+    if kind == "table" {
+        TableBody(e, type)
+        return
+    }
+
+    if kind == "last" {
+        Enlist(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "less" {
+        if IsNullable(e, type) {
+            NullableLess(e, type)
+        } else {
+            Line(e, "  ret i1 {SortsBefore(e, type, "%a0", "%a1")}")
+        }
+
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if IsKin(e, type) && (kind == "equal" || kind == "text" || kind == "copy" || kind == "drop" || kind == "bodies") {
+        KinBody(e, kind, type)
+        return
+    }
+
+    if kind == "same" {
+        Line(e, "  ret i1 {FieldsEqual(e, type, "%a0", "%a1")}")
+        Close(e, "define internal i1 {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if IsList(type) && (kind == "equal" || kind == "ieee") {
+        Line(e, "  ret i1 {ListEqual(e, type, "%a0", "%a1", kind == "ieee")}")
+        Close(e, "define internal i1 {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if IsUnion(type) && (kind == "equal" || kind == "ieee") {
+        Line(e, "  ret i1 {UnionEqual(e, type, "%a0", "%a1", kind == "ieee")}")
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "equal" && Fat(e, type) {
+        PairEqual(e, type)
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "equal" {
+        // D3: every field equal, as the C# emitter's `EqualBody` compares them; the two are of one type, whose number is not compared: of a
+        // class another one derives from PairEqual compares the tables first
+        all = FieldsEqual(e, type, "%a0", "%a1")
+        Line(e, "  ret i1 {all}")
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "append.room" {
+        AppendRoomBody(e)
+        Close(e, "define internal ptr {name}(ptr %a0, i64 %a1) \{")
+        return
+    }
+
+    if kind == "builder.room" {
+        BuilderRoomBody(e)
+        Close(e, "define internal void {name}(ptr %a0, i64 %a1) \{")
+        return
+    }
+
+    if kind == "unweak" {
+        // R3, K6: a `weak` reference to an instance of the class let go of, which its table holds (Virtuals)
+        LessWeak(e, TypeName(type))
+        Line(e, "  ret void")
+        Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "upgrade" {
+        UpgradeBody(e)
+        Close(e, "define internal ptr {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "alive" {
+        LiveBody(e)
+        Close(e, "define internal ptr {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "hash" {
+        HashBody(e, type)
+        Close(e, "define internal i64 {name}(ptr %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "hashes" {
+        InstanceHash(e, type)
+        Close(e, "define internal i64 {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if kind == "text" {
+        // A3: the name of its type and its fields, as the C# emitter's `DerivedText` writes it
+        shown = IsUnion(type) ? UnionText(e, Value(type, "%a0", false)) : RecordText(e, TheRecord(e, TypeName(type)), "%a0")
+        Line(e, "  ret %kz.str {shown.Ir}")
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "io.text" {
+        IoErrorText(e)
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "exit.text" {
+        ExitText(e)
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "parse.text" {
+        ParseErrorText(e)
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "variable.text" || kind == "hex.text" {
+        if kind == "variable.text" {
+            KindedText(e, "EnvError", "EnvKind", ": ")
+        } else {
+            KindedText(e, "HexError", "HexKind", " at ")
+        }
+
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "store.reached" || kind == "store.kept" {
+        if kind == "store.reached" {
+            ReachedBody(e, type)
+        } else {
+            KeptPlaceBody(e, type)
+        }
+
+        Close(e, "define internal void {name}(ptr %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "step.ended" {
+        StepEndedBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "copy" || kind == "own" {
+        if kind == "copy" {
+            CopyBody(e, type)
+        } else {
+            OwnBody(e, type)
+        }
+
+        Close(e, "define internal ptr {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "drop" {
+        if type == TakenType() {
+            // F15, issue K829: the variables of a function of which one can hold a function, which their own function lets go of
+            ends = Got(e, "load ptr, ptr {Got(e, "getelementptr i64, ptr %a0, i64 1")}")
+            Line(e, "  call void {ends}(ptr %a0, i32 4)")
+            Line(e, "  ret void")
+        } else if IsList(type) {
+            // R1: the end of a list of a chain that its work list gives, its items let go of in R1's walks, then its block freed, as the
+            // C# emitter's `DropChained` ends it; the lists are worked off with a release under way (Drain)
+            item = ItemType(e, type)
+            ItemWalks(e, item)
+            Line(e, "  call void {Fn(e, "std.ListFree.")}(ptr %a0, i64 {Measure(e, item).Bytes})")
+            Line(e, "  ret void")
+        } else if IsMap(type) {
+            // R1: the end of a map of a chain, its entries let go of in R1's walks, then its block freed, as `DropChained` ends it
+            EntryWalks(e, type)
+            Line(e, "  call void {Fn(e, "std.MapFree.")}(ptr %a0, i64 {EntrySize(e, type)})")
+            Line(e, "  ret void")
+        } else {
+            DropBody(e, type)
+        }
+
+        Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    walk = match kind {
+        "release.ends" => 0
+        "release.listed" => 1
+        else => 2
+    }
+
+    if IsList(type) || IsMap(type) || IsFunction(type) {
+        SplitBody(e, type, walk)
+    } else if IsUnion(type) {
+        cases = CasesOf(e, type)
+        labels = ByCase(e, v, cases)
+        for i in 0..<cases.Count {
+            Open(e, labels[i])
+            if cases[i] != VoidType() && HoldsPart(e, cases[i], walk) {
+                ReleasePart(e, Payload(e, v, cases[i]), walk)
+            }
+
+            Line(e, "  ret void")
+        }
+    } else {
+        FieldsWalked(e, type, walk)
+        Line(e, "  ret void")
+    }
+
+    Close(e, "define internal void {name}({Ir(type)} %a0) \{")
+}
+
+// R1: the fields of the `data` value `%a0` that a walk lets go of (ReleasePart), in their order in the walks 0 and 2 and in the reverse
+// order in the walk 1, read from the plain value or from its block.
+void FieldsWalked(Emit e, Type type, int walk) {
+    fields = FieldsOf(e, type)
+    for n in 0..<fields.Count {
+        mut i = n
+        if walk == 1 {
+            i = fields.Count - 1 - n
+        }
+
+        if HoldsPart(e, fields[i].Type, walk) {
+            ReleasePart(e, Value(fields[i].Type, FieldOf(e, type, "%a0", i), false), walk)
+        }
+    }
+}
+
+// R1: the end of a block whose last count was let go of, as the C# emitter's `DropBlock` writes it: the counted values in its fields let
+// go of in R1's order, those that end at once in their order, then back to front those that put a block on a work list, which ends those
+// blocks in the order of the fields, then the split containers, then the block given back to the standard library's `Free` with its size.
+void DropBody(Emit e, Type type) {
+    for walk in 0..<3 {
+        FieldsWalked(e, type, walk)
+    }
+    if IsClass(e, type) && CountsWeak(e, TypeName(type)) {
+        LessWeak(e, TypeName(type))
+    } else {
+        FreeBlock(e, TypeName(type))
+    }
+
+    Line(e, "  ret void")
+}
+
+// D10: the block `%a0` of the type given back to the standard library's `Free` with its size.
+void FreeBlock(Emit e, string id) {
+    end = Got(e, "getelementptr {BlockIr(id)}, ptr null, i32 1")
+    size = Got(e, "ptrtoint ptr {end} to i64")
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {size})")
+}
+
+// R3: one weak count less of the block `%a0` of an instance of the class, the one its strong counts held together or a `weak`
+// reference's; the last one gives the block back.
+void LessWeak(Emit e, string id) {
+    place = Got(e, "getelementptr i64, ptr %a0, i64 1")
+    left = Got(e, "sub i64 {Got(e, "load i64, ptr {place}")}, 1")
+    Line(e, "  store i64 {left}, ptr {place}")
+    last = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{last}, label %{done}")
+    Open(e, last)
+    FreeBlock(e, id)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// R3: a `weak` reference held once more (`retain`) or once less, which counts the block of its instance alone; `null` holds none. K6: the
+// block a pair names is let go of by the function its table holds (`unweak`), which knows its size.
+void WeakCount(Emit e, string kind, string id) {
+    type = RecordType(id)
+    block = Placement(e, type, "%a0")
+    some = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{none}, label %{some}")
+    Open(e, some)
+    if kind == "retain" {
+        place = Got(e, "getelementptr i64, ptr {block}, i64 1")
+        Line(e, "  store i64 {Got(e, "add i64 {Got(e, "load i64, ptr {place}")}, 1")}, ptr {place}")
+    } else if Fat(e, type) {
+        table = Got(e, "extractvalue {Ir(type)} %a0, 1")
+        ends = Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 3")}")
+        Line(e, "  call void {ends}(ptr {block})")
+    } else {
+        LessWeak(e, id)
+    }
+
+    Line(e, "  br label %{none}")
+    Open(e, none)
+    Line(e, "  ret void")
+}
+
+// R3: the instance a `weak` reference names, held once more, or `null` where the reference is `null` or the instance's strong count is
+// 0, whose fields are gone while the block stands for its `weak` references.
+void UpgradeBody(Emit e) {
+    some = Label(e)
+    live = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{none}, label %{some}")
+    Open(e, some)
+    count = Got(e, "load i64, ptr %a0")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {count}, 0")}, label %{none}, label %{live}")
+    Open(e, live)
+    Line(e, "  store i64 {Got(e, "add i64 {count}, 1")}, ptr %a0")
+    Line(e, "  ret ptr %a0")
+    Open(e, none)
+    Line(e, "  ret ptr null")
+}
+
+// R3, D3: the instance a `weak` reference names, with no count of it, or `null` where UpgradeBody gives `null`.
+void LiveBody(Emit e) {
+    some = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{none}, label %{some}")
+    Open(e, some)
+    gone = Got(e, "icmp eq i64 {Got(e, "load i64, ptr %a0")}, 0")
+    Line(e, "  ret ptr {Got(e, "select i1 {gone}, ptr null, ptr %a0")}")
+    Open(e, none)
+    Line(e, "  ret ptr null")
+}
+
+// M3, M4: a new block with the bytes of a block, whose one count the caller holds and which holds a count of each counted value in its
+// fields, as the C# emitter's `CopyBlock` makes it.
+void CopyBody(Emit e, Type type) {
+    Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+    end = Temp(e)
+    size = Temp(e)
+    copy = Temp(e)
+    Line(e, "  {end} = getelementptr {BlockIr(TypeName(type))}, ptr null, i32 1")
+    Line(e, "  {size} = ptrtoint ptr {end} to i64")
+    Line(e, "  {copy} = call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
+    Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {copy}, ptr %a0, i64 {size}, i1 false)")
+    Line(e, "  store i64 1, ptr {copy}")
+    fields = FieldsOf(e, type)
+    for i in 0..<fields.Count {
+        if Counted(e, fields[i].Type) {
+            held = Value(fields[i].Type, FieldOf(e, type, copy, i), false)
+            Retained(e, held)
+            if HoldsMark(e, held.Type) {
+                KeptAt(e, held, FieldAt(e, type, copy, i))
+            }
+        }
+    }
+
+    Line(e, "  ret ptr {copy}")
+}
+
+// M7 (issue K646): the block the place holds made the place's own: one with one count, which the place alone holds, as it
+// is, and any other a copy put into the place, as the C# emitter's `OwnDataBlock` writes it. A block that calls on a place in it hold beside
+// the place alone stays the place's too, so that what they write stands (ChangesInPlace).
+void OwnBody(Emit e, Type type) {
+    held = Got(e, "load ptr, ptr %a0")
+    alone = Label(e)
+    shared = Label(e)
+    if ChangesInPlace(e, type) {
+        Line(e, "  br i1 {HeldByOthers(e, held)}, label %{shared}, label %{alone}")
+    } else {
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {Got(e, "load i64, ptr {held}")}, 1")}, label %{alone}, label %{shared}")
+    }
+    Open(e, alone)
+    Line(e, "  ret ptr {held}")
+    Open(e, shared)
+    Line(e, "  ret ptr {Copied(e, type, held, "%a0")}")
+}
+
+// R1: the work lists of the blocks let go of, each a global of the thread's own, and the function that works them off, as the C#
+// emitter's `EmitDrain` writes them: each block on a type's list taken off, its count set back to 0 and ended (DropBody), which may put
+// more on the lists, round after round while a list holds a block. A list that holds one has its bit set in `stage1.waiting` (Enlist), so
+// that the first one at or after the list worked off last, or else the first of all, is found without a read of the lists between them, in
+// one word of bits for each 64 lists (issue K1090). The flag of a release under way and the bits are declared here, once, after every
+// function that names them.
+void Drain(Emit e) {
+    mut drops = List<string>()
+    for key in e.Others {
+        if key.StartsWith("drop.") {
+            drops.Add(key.Substring(5, key.Bytes.Count - 5))
+        }
+    }
+
+    if drops.Count == 0 && !e.CountAt.ContainsKey("held.lists") {
+        return
+    }
+
+    Global(e, "@\"stage1.releasing\" = internal thread_local(localexec) global i1 false\n")
+    for id in drops {
+        Global(e, "{Pending(id)} = internal thread_local(localexec) global ptr null\n")
+    }
+
+    if drops.Count > 0 {
+        WorkOffLists(e, drops)
+    }
+
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.drain\"() \{")
+}
+
+// The body of Drain where the program has a work list, up to its return.
+void WorkOffLists(Emit e, List<string> drops) {
+    words = (drops.Count + 63) / 64
+    Global(e, "@\"stage1.waiting\" = internal thread_local(localexec) global [{words} x i64] zeroinitializer\n")
+    Use(e, "llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1)")
+    at = "%v{e.Slots + 1}" // the list worked off last
+    word = "%v{e.Slots + 2}"
+    bits = "%v{e.Slots + 3}"
+    turns = "%v{e.Slots + 4}"
+    e.Slots = e.Slots + 4
+    Alloca(e, "  {at} = alloca i64\n  store i64 0, ptr {at}\n  {word} = alloca i64\n  {bits} = alloca i64\n  {turns} = alloca i64\n")
+    look = Label(e)
+    Line(e, "  br label %{look}")
+    Open(e, look)
+    from = Got(e, "load i64, ptr {at}")
+    own = Got(e, "lshr i64 {from}, 6")
+    Line(e, "  store i64 {own}, ptr {word}")
+    after = Got(e, "shl i64 -1, {Got(e, "and i64 {from}, 63")}")
+    Line(e, "  store i64 {Got(e, "and i64 {WaitingBits(e, own)}, {after}")}, ptr {bits}")
+    Line(e, "  store i64 0, ptr {turns}")
+    test = Label(e)
+    around = Label(e)
+    found = Label(e)
+    Line(e, "  br label %{test}")
+    Open(e, test)
+    waiting = Got(e, "load i64, ptr {bits}")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {waiting}, 0")}, label %{around}, label %{found}")
+    Open(e, around) // the words after it, then the first ones, up to its own, read whole
+    turn = Got(e, "add i64 {Got(e, "load i64, ptr {turns}")}, 1")
+    Line(e, "  store i64 {turn}, ptr {turns}")
+    more = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ugt i64 {turn}, {words}")}, label %{done}, label %{more}")
+    Open(e, more)
+    following = Got(e, "urem i64 {Got(e, "add i64 {Got(e, "load i64, ptr {word}")}, 1")}, {words}")
+    Line(e, "  store i64 {following}, ptr {word}")
+    Line(e, "  store i64 {WaitingBits(e, following)}, ptr {bits}")
+    Line(e, "  br label %{test}")
+    Open(e, found)
+    first = Got(e, "call i64 @llvm.cttz.i64(i64 {waiting}, i1 true)")
+    number = Got(e, "or i64 {Got(e, "shl i64 {Got(e, "load i64, ptr {word}")}, 6")}, {first}")
+    Line(e, "  store i64 {number}, ptr {at}")
+    none = Label(e)
+    mut ones = List<string>()
+    mut arms = ""
+    for id in drops {
+        one = Label(e)
+        ones.Add(one)
+        arms = "{arms} i64 {ListNumber(e, id)}, label %{one}"
+    }
+
+    Line(e, "  switch i64 {number}, label %{none} [{arms} ]")
+    for i in 0..<drops.Count {
+        id = drops[i]
+        listed = ListNumber(e, id)
+        Open(e, ones[i])
+        block = Got(e, "load ptr, ptr {Pending(id)}")
+        rest = Got(e, "load ptr, ptr {block}")
+        Line(e, "  store ptr {rest}, ptr {Pending(id)}")
+        Line(e, "  store i64 0, ptr {block}")
+        place = WaitingWord(e, listed)
+        held = Got(e, "load i64, ptr {place}")
+        cleared = Got(e, "and i64 {held}, {~(1L << listed % 64)}")
+        Line(e, "  store i64 {Got(e, "select i1 {Got(e, "icmp eq ptr {rest}, null")}, i64 {cleared}, i64 {held}")}, ptr {place}")
+        Line(e, "  call void @\"stage1.drop.{id}\"(ptr {block})")
+        Line(e, "  br label %{look}")
+    }
+
+    Open(e, none)
+    Line(e, "  unreachable")
+    Open(e, done)
+}
+
+// The 64 bits of `stage1.waiting` at an index of the program.
+string WaitingBits(Emit e, string index) => Got(e, "load i64, ptr {Got(e, "getelementptr i64, ptr @\"stage1.waiting\", i64 {index}")}")
+
+// R1: the items' parts of the list `%a0` that end at once in their order, then, back to front, the parts that put a block on a work list,
+// then the split containers in their order, as the C# emitter's `ItemWalks` lets go of them.
+void ItemWalks(Emit e, Type item) {
+    for walk in 0..<3 {
+        ItemWalk(e, item, walk)
+    }
+}
+
+void ItemWalk(Emit e, Type item, int walk) {
+    if !HoldsPart(e, item, walk) {
+        return
+    }
+
+    if walk == 1 {
+        back = ItemsBack(e, "%a0", item)
+        ItemPart(e, Value(item, back.Item, false), 1)
+        NextBack(e, back)
+    } else {
+        each = Items(e, "%a0", item)
+        ItemPart(e, Value(item, each.Item, false), walk)
+        NextItem(e, each)
+    }
+}
+
+// R1, U12: a part of a list's item let go of, through a test for the empty address where a loop may have taken the item (ItemGone).
+void ItemPart(Emit e, Value v, int walk) {
+    if !ItemGone(e, v.Type) || !IsOneAddress(e, v.Type) {
+        ReleasePart(e, v, walk)
+        return
+    }
+
+    here = Label(e)
+    gone = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {v.Ir}, null")}, label %{gone}, label %{here}")
+    Open(e, here)
+    ReleasePart(e, v, walk)
+    Line(e, "  br label %{gone}")
+    Open(e, gone)
+}
+
+// The opening of a walk of the items of a list back to front, as Items walks them in their order; NextBack closes it.
+Each ItemsBack(Emit e, string list, Type item) {
+    count = ListCount(e, list)
+    items = ItemsOf(e, list)
+    e.Slots = e.Slots + 1
+    counter = "%v{e.Slots}"
+    Alloca(e, "  {counter} = alloca i32\n")
+    last = Temp(e)
+    Line(e, "  {last} = sub i32 {count}, 1")
+    Line(e, "  store i32 {last}, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Temp(e)
+    more = Temp(e)
+    Line(e, "  {i} = load i32, ptr {counter}")
+    Line(e, "  {more} = icmp sge i32 {i}, 0")
+    Line(e, "  br i1 {more}, label %{body}, label %{done}")
+    Open(e, body)
+    wide = Temp(e)
+    at = Temp(e)
+    x = Temp(e)
+    Line(e, "  {wide} = sext i32 {i} to i64")
+    Line(e, "  {at} = getelementptr {Ir(item)}, ptr {items}, i64 {wide}")
+    Line(e, "  {x} = load {Ir(item)}, ptr {at}")
+    return Each(counter, check, done, x, wide)
+}
+
+void NextBack(Emit e, Each each) {
+    i = Temp(e)
+    n = Temp(e)
+    Line(e, "  {i} = load i32, ptr {each.Counter}")
+    Line(e, "  {n} = sub i32 {i}, 1")
+    Line(e, "  store i32 {n}, ptr {each.Counter}")
+    Line(e, "  br label %{each.Check}")
+    Open(e, each.Done)
+}
+
+// R1: a region, a statement's or a condition's: the counted values made in it that no place took over, its loose values, are let
+// go of at its end, the last made first, as the C# emitter's `InRegion` lets go of them.
+void Enter(Emit e) {
+    e.Regions.Add(e.Held.Count)
+}
+
+void Leave(Emit e) {
+    start = e.Regions[e.Regions.Count - 1]
+    mut i = e.Held.Count - 1
+    while i >= start {
+        Released(e, e.Held[i])
+        e.Held.RemoveAt(i)
+        i = i - 1
+    }
+
+    e.Regions.RemoveAt(e.Regions.Count - 1)
+}
+
+// R1: a counted value made where nothing holds it, a call's result, an interpolation's or a member's: a loose value of the region.
+Value Loose(Emit e, Value v) {
+    if v.Ir != "" && !IsLiteral(v.Ir) && Counted(e, v.Type) {
+        e.Held.Add(v)
+    }
+
+    return v
+}
+
+// Whether a value is a loose value of an open region.
+bool IsHeld(Emit e, string ir) {
+    for h in e.Held {
+        if h.Ir == ir {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R1: the value for a place that holds it, a variable, a field or a result, as the C# emitter's `Owned` gives it: a loose value
+// taken over from its region, any other value counted once more.
+Value Owned(Emit e, Value v) {
+    if !Counted(e, v.Type) {
+        return v
+    }
+
+    mut i = e.Held.Count - 1
+    while i >= 0 {
+        if e.Held[i].Ir == v.Ir {
+            e.Held.RemoveAt(i)
+            return v
+        }
+
+        i = i - 1
+    }
+
+    Retained(e, v)
+    return v
+}
+
+// R1: a value stored into a place that held one of its type, which lets go of the old value after it holds the new one.
+void StoreOver(Emit e, Value v, string place) {
+    if !Counted(e, v.Type) {
+        Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {place}")
+        return
+    }
+
+    old = Temp(e)
+    Line(e, "  {old} = load {Ir(v.Type)}, ptr {place}")
+    Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {place}")
+    Released(e, Value(v.Type, old, false))
+}
+
+// R1: a jump out of the regions from `region` on and out of the scopes deeper than `depth`, a `return` out of every one: it lets go of
+// their loose values and of their variables' values, the innermost first, as the C# emitter's `Leaving` does. A parameter and a loop's
+// variable hold no count of their own.
+void Leaving(Emit e, int region, int depth) {
+    if region < e.Regions.Count {
+        start = e.Regions[region]
+        mut i = e.Held.Count - 1
+        while i >= start {
+            Released(e, e.Held[i])
+            i = i - 1
+        }
+    }
+
+    mut k = e.Vars.Count - 1
+    while k >= 0 {
+        v = e.Vars[k]
+        if v.Live && v.Depth > depth && v.Kind != 1 && v.Kind != 2 && Counted(e, v.Type) {
+            t = Temp(e)
+            Line(e, "  {t} = load {Ir(v.Type)}, ptr {v.Slot}")
+            if MayBeMoved(e, v.Slot) {
+                ReleasedMoved(e, Value(v.Type, t, false))
+            } else {
+                Released(e, Value(v.Type, t, false))
+            }
+        } else if v.Type == NoType() && v.Live && v.Depth > depth {
+            Marked(e, "  ; end {v.Slot}") // Q1: a variable in front of a query's loop that no value fed so far (CellTyped)
+        }
+
+        k = k - 1
+    }
+}
+
+// C4, O5: a value an arm holds with no name, the case it took, let go of at the end of its block, as a variable's is.
+void Hold(Emit e, Value v, int line) {
+    if !Counted(e, v.Type) {
+        return
+    }
+
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {Ir(v.Type)}\n")
+    Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {slot}")
+    e.Vars.Add(Var("", v.Type, false, 4, line, e.Depth, slot, true, true))
+}

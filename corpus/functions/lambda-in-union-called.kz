@@ -1,0 +1,36 @@
+// expect: output
+// | 2
+// | 3
+// | 8
+// | 10
+// rules: F7
+
+union Step((int) => int, string)
+
+void Run(Step step, int n) {
+    match step {
+        (int) => int f => print(f(n))
+        string s => print(s)
+    }
+}
+
+class Machine(Step first) {
+    pub void Go(int n) {
+        Run(first, n)
+    }
+}
+
+void Show(Step step) {
+    Run(step, 9)
+}
+
+void Show(int n) {
+    print(n)
+}
+
+Run((int n) => n + 1, 1)
+Machine((int n) => n + 1).Go(2)
+mut steps = List<Step>()
+steps.Add((int n) => n + 4)
+Run(steps[0], 4)
+Show((int n) => n + 1) // of the two functions, the one whose parameter's type has the lambda's

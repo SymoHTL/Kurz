@@ -1,0 +1,5 @@
+// expect: error unknown-name at 5
+// rules: H11
+
+// the two calls are `Key` and `Bytes`
+print(SecureRandom.Next())

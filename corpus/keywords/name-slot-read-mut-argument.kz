@@ -1,0 +1,16 @@
+// expect: error syntax at 11
+// allow: keywords
+// rules: J7
+
+void Fill(mut int n) {
+    n = 1
+}
+
+// the template reads `c` and does not declare it, so `c` stands for the use's name, and `mut c` would hand the use's variable to a parameter that changes it
+keyword fill <name c> {
+    Fill(mut c)
+}
+
+mut x = 7
+fill x
+print(x)

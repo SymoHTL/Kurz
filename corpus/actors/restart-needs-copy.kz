@@ -1,0 +1,23 @@
+// expect: error restart-needs-copy at 17
+// rules: U22
+
+// a restart gives the constructor its arguments again, and a connection has no copy that a restart could give: the actor is spawned
+// `on crash stop`, or takes the connection in a message
+actor Talk(TcpStream Client) {
+    pub void Done() {
+        Client.Close() else {
+            IoError e => print(e)
+        }
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    talk = spawn Talk(move client)
+    talk.Done()
+}
+
+Main() else {
+    IoError e => print(e)
+}

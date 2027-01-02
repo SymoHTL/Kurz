@@ -1,0 +1,9 @@
+// expect: error unknown-name at 5
+// rules: F20
+
+int Next(int n) {
+    int More() => n + 1
+    return More()
+}
+
+print(Next(1))

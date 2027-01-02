@@ -1,0 +1,5 @@
+// expect: error sign-mix at 5
+// rules: T42
+
+long n = 5
+print(ulong.MultiplyHigh(n, 7))

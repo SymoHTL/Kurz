@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 8
+// rules: J14
+
+// the fallback is the arm of the `else` of the template's `attempt`, whose value has the type of the body's
+x = retry 2 {
+    5
+} else {
+    "five"
+}
+print(x)

@@ -1,0 +1,1259 @@
+// The ordered tree of one table: keys and values are bytes, the keys in the order of their bytes. A node is a page: a leaf holds keys with
+// their values, a branch for each child where it stands and a key that nothing under it stands before. In front of the entries stands where
+// each of them starts, so that a read of one key searches the page as it is, which halves its time against a node taken apart. A change makes
+// the nodes on its way anew in memory, each out of its page's bytes, and `Save` writes each of them once, however many changes went through it.
+
+// The most bytes of a key, and of a value in a leaf, so that a page holds two rows and a node that is cut fits in two pages: 984 where a page has 4 KiB
+// and keeps some of it free, for a cipher or for the allocator, so a key that a store in the clear takes is none too long for an encrypted one. A page that is
+// full to its end has 1,000.
+int MostBytes(int pageBytes) => pageBytes / 64 * 16 - 24
+
+// what stands in front of the places of a node's entries: its kind, and how many there are
+int NodeHead() => 3
+
+// below 0 where `a` stands before `b`, 0 where they are the same
+int KeyOrder(Bytes a, Bytes b) => OrderOfParts(a, 0, a.Count, b, 0, b.Count)
+
+// The same of the `count` bytes of `a` from `at` on and the `size` bytes of `b` from `other` on. Eight bytes read as one number, the first of them on top, stand
+// in the order of the bytes.
+int OrderOfParts(Bytes a, int at, int count, Bytes b, int other, int size) {
+    shorter = count < size ? count : size
+    mut i = 0
+    while i + 8 <= shorter {
+        one = ulong.FromBigEndian(a, at + i)
+        two = ulong.FromBigEndian(b, other + i)
+        if one != two {
+            return one < two ? -1 : 1
+        }
+
+        i = i + 8
+    }
+
+    if i + 4 <= shorter {
+        one = uint.FromBigEndian(a, at + i)
+        two = uint.FromBigEndian(b, other + i)
+        if one != two {
+            return one < two ? -1 : 1
+        }
+
+        i = i + 4
+    }
+
+    while i < shorter {
+        if a[at + i] != b[other + i] {
+            return int(a[at + i]) - int(b[other + i])
+        }
+
+        i = i + 1
+    }
+
+    return count - size
+}
+
+// a child of a branch: the page it stands on, or, where it was changed and is on no page, its place among the changed nodes of the tree. A node
+// holds no other one: instances that do can form a ring, which the compiler refuses (R2).
+data Child(PageRef Ref, int Changed)
+
+Child OnPage(PageRef r) => Child(r, -1)
+
+Child InMemory(int at) => Child(NoPage(), at)
+
+// A value as its leaf has it: the bytes, or, `Apart`, what names the pages of its own that a longer one stands on.
+data LeafValue(Bytes Raw, bool Apart)
+
+// the size that stands before a value on pages of its own, which no value in a leaf has
+int ApartMark() => 65535
+
+// how many bytes a value of this size takes in the leaf
+int InLeaf(int size) => size == ApartMark() ? ApartBytes() : size
+
+// How long a value is at most that a change writes over one of the same length, byte by byte: at about 1,000 bytes that takes as long as to make their page anew.
+int WrittenOver() => 400
+
+// A node in memory. Its entries stand in `Held` as a page has them, so a node that was read is its page, and what a change does not touch is not taken apart:
+// a new entry goes behind the others, and the one it takes the place of stays there, in nobody's way, up to `Content`. `Page` is where it was read from, 0
+// where it was made in memory.
+class Node(bool Leaf, long Page = 0L) {
+    pub mut Bytes Held = []
+    // whether `Held` is the node's page, with all entries where `Content` would write them
+    pub mut bool AsPage = false
+    // where each entry starts in `Held`, in the order of the keys, where that is not its page, which says it itself
+    mut List<int> places = []
+    // no child before the one and none behind the other stands in memory alone
+    mut int changedFrom = 65535
+    mut int changedTo = -1
+    // the bytes of its page
+    pub mut int Size = NodeHead()
+
+    pub int Count => AsPage ? ShortAt(Held, 1) : places.Count
+
+    int Place(int i) => AsPage ? ShortAt(Held, NodeHead() + 2 * i) : places[i]
+
+    // Before an entry comes, goes or moves: from here on the places are not those of the page.
+    void Loosen() {
+        changedFrom = 0
+        changedTo = 65535
+        if AsPage {
+            mut all = List<int>()
+            for i in 0..<Count {
+                all.Add(ShortAt(Held, NodeHead() + 2 * i))
+            }
+
+            places = all
+            AsPage = false
+        }
+    }
+
+    // from which child on and before which one those stand that can be in memory alone
+    pub int ChangedFrom => changedFrom < ChangedEnd ? changedFrom : ChangedEnd
+    pub int ChangedEnd => changedTo < Count ? changedTo + 1 : Count
+
+    // the bytes of the entry `i` on the page, those of its place with them
+    pub int EntrySize(int i) {
+        at = Place(i)
+        return Leaf ? 6 + ShortAt(Held, at) + InLeaf(ShortAt(Held, at + 2)) : 4 + ShortAt(Held, at) + RefBytes()
+    }
+
+    pub int KeyFrom(int i) => Place(i) + (Leaf ? 4 : 2)
+
+    // where its value starts, or the place of its child
+    pub int RestFrom(int i) => KeyFrom(i) + ShortAt(Held, Place(i))
+
+    // how many bytes its value has here
+    pub int RestSize(int i) => InLeaf(ShortAt(Held, Place(i) + 2))
+
+    pub Bytes Key(int i) => Held[KeyFrom(i)..<RestFrom(i)]
+
+    // below 0 where the key of the entry `i` stands before `key`, 0 where it is the same
+    pub int OrderOf(int i, Bytes key) => OrderAt(Held, KeyFrom(i), ShortAt(Held, Place(i)), key)
+
+    // the same against the key of the entry `j` of another node
+    pub int OrderTo(int i, Node other, int j) {
+        at = KeyFrom(i)
+        count = ShortAt(Held, Place(i))
+        from = other.KeyFrom(j)
+        size = ShortAt(other.Held, other.Place(j))
+        shorter = count < size ? count : size
+        for k in 0..<shorter {
+            if Held[at + k] != other.Held[from + k] {
+                return int(Held[at + k]) - int(other.Held[from + k])
+            }
+        }
+
+        return count - size
+    }
+
+    pub bool IsApart(int i) => ShortAt(Held, Place(i) + 2) == ApartMark()
+
+    pub LeafValue Value(int i) {
+        from = RestFrom(i)
+        return LeafValue(Held[from..<from + InLeaf(ShortAt(Held, Place(i) + 2))], IsApart(i))
+    }
+
+    // both at once, for a walk
+    pub LeafRow RowAt(int i) requires Leaf {
+        at = Place(i)
+        value = ShortAt(Held, at + 2)
+        from = at + 4 + ShortAt(Held, at)
+        return LeafRow(Held[at + 4..<from], LeafValue(Held[from..<from + InLeaf(value)], value == ApartMark()))
+    }
+
+    pub Child ChildAt(int i) {
+        at = RestFrom(i)
+        return IsChanged(i) ? InMemory(int(UintAt(Held, at))) : OnPage(RefAt(Held, at))
+    }
+
+    // whether the child `i` is on no page: its place holds a number that no page has then, whose last byte is 255
+    pub bool IsChanged(int i) => Held[RestFrom(i) + 7] == 255
+
+    // the first entry whose key is not before `key`
+    pub int From(Bytes key) {
+        head = Leaf ? 4 : 2
+        mut low = 0
+        mut high = Count
+        while low < high {
+            middle = (low + high) / 2
+            at = Place(middle)
+            if OrderAt(Held, at + head, ShortAt(Held, at), key) < 0 {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+
+        return low
+    }
+
+    // the child under which `key` stands: the last whose first key is not after it, the first child also for what stands before it
+    pub int Under(Bytes key) {
+        at = From(key)
+        if at < Count && OrderOf(at, key) == 0 {
+            return at
+        }
+
+        return at == 0 ? 0 : at - 1
+    }
+
+    pub void Insert(int i, Bytes key, LeafValue value) requires Leaf {
+        at = Behind()
+        PutShort(mut Held, key.Count)
+        PutShort(mut Held, value.Apart ? ApartMark() : value.Raw.Count)
+        Held.AddRange(key)
+        Held.AddRange(value.Raw)
+        Take(i, at)
+    }
+
+    pub void InsertChild(int i, Bytes key, Child c) requires !Leaf {
+        at = Behind()
+        PutShort(mut Held, key.Count)
+        Held.AddRange(key)
+        PutRef(mut Held, NoPage())
+        Take(i, at)
+        SetChild(i, c)
+    }
+
+    void Take(int i, int at) {
+        Loosen()
+        places.Insert(i, at)
+        Size = Size + EntrySize(i)
+    }
+
+    // Where an entry goes that is added.
+    int Behind() {
+        Tidy()
+        return Held.Count
+    }
+
+    // What is left of entries that went takes at most as much room as the node and 4 KiB where an entry is added.
+    void Tidy() {
+        if Held.Count > 2 * Size + 4096 {
+            Pack()
+        }
+    }
+
+    void Pack() {
+        Loosen()
+        mut b = Bytes()
+        Join(mut b, 0, Count)
+        mut at = 0
+        for i in 0..<Count {
+            entry = EntrySize(i) - 2
+            places[i] = at
+            at = at + entry
+        }
+
+        Held = b
+    }
+
+    pub void RemoveAt(int i) {
+        Loosen()
+        Size = Size - EntrySize(i)
+        places.RemoveAt(i)
+        Tidy()
+    }
+
+    pub void SetValue(int i, LeafValue value) {
+        if InLeaf(ShortAt(Held, Place(i) + 2)) == value.Raw.Count && value.Raw.Count <= WrittenOver() {
+            // in its place, where the bytes of the node stay those of its page
+            mark = value.Apart ? ApartMark() : value.Raw.Count
+            Held[Place(i) + 2] = byte(mark & 255)
+            Held[Place(i) + 3] = byte(mark >> 8)
+            from = RestFrom(i)
+            for k in 0..<value.Raw.Count {
+                Held[from + k] = value.Raw[k]
+            }
+
+            return
+        }
+
+        key = Key(i)
+        RemoveAt(i)
+        Insert(i, key, value)
+    }
+
+    pub void SetKey(int i, Bytes key) requires !Leaf {
+        c = ChildAt(i)
+        RemoveAt(i)
+        InsertChild(i, key, c)
+    }
+
+    // in its place, where the bytes of the node stay those of its page
+    pub void SetChild(int i, Child c) requires !Leaf {
+        mut ref = Bytes()
+        if c.Changed >= 0 {
+            changedFrom = i < changedFrom ? i : changedFrom
+            changedTo = i > changedTo ? i : changedTo
+            PutUint(mut ref, uint(c.Changed))
+            ref.AddRange([0, 0, 0, 255, 0, 0, 0, 0])
+        } else {
+            PutRef(mut ref, c.Ref)
+        }
+
+        at = RestFrom(i)
+        for k in 0..<RefBytes() {
+            Held[at + k] = ref[k]
+        }
+    }
+
+    // takes the entries from `at` on into a node of their own
+    pub Node Cut(int at) {
+        right = Node(Leaf)
+        right.Append(this, at)
+        for i in at..<Count {
+            Size = Size - EntrySize(i)
+        }
+
+        Loosen()
+        places = places[0..<at]
+        Tidy()
+        return right
+    }
+
+    // takes the entries of another node from `at` on, whose keys stand behind its own
+    pub void Append(Node other, int at) {
+        Loosen()
+        mut place = Behind()
+        other.Join(mut Held, at, other.Count)
+        for i in at..<other.Count {
+            entry = other.EntrySize(i)
+            places.Add(place)
+            place = place + entry - 2
+            Size = Size + entry
+        }
+    }
+
+    // takes away the entries from `at` on and before `end`
+    pub void Lose(int at, int end) {
+        for i in at..<end {
+            Size = Size - EntrySize(i)
+        }
+
+        Loosen()
+        mut left = places[0..<at]
+        left.AddRange(places[end..<Count])
+        places = left
+        Tidy()
+    }
+
+    // Whether the change can leave less than a quarter of a page of this node: a leaf loses what the change takes, a branch one entry at most, which goes or
+    // gets a shorter key.
+    pub bool CanFall(int pageBytes, Bytes key, LeafValue value, bool gone) {
+        least = pageBytes / 4
+        // the most that one entry takes, so the entries of a fuller node need no look
+        most = MostBytes(pageBytes)
+        if Size - (Leaf ? 6 + 2 * most : 4 + most + RefBytes()) >= least {
+            return false
+        }
+
+        // each other entry of a branch takes at least its head and its child, so with this many of them no one takes as much
+        if !Leaf && NodeHead() + (Count - 1) * (4 + RefBytes()) >= least {
+            return false
+        }
+
+        mut loses = 0
+        if Leaf {
+            i = From(key)
+            if i < Count && OrderOf(i, key) == 0 {
+                loses = gone ? EntrySize(i) : InLeaf(ShortAt(Held, Place(i) + 2)) - value.Raw.Count
+            }
+        } else {
+            for i in 0..<Count {
+                loses = EntrySize(i) > loses ? EntrySize(i) : loses
+            }
+        }
+
+        return Size - loses < least
+    }
+
+    // where to cut so that the two sides are as even as they can be
+    pub int Middle() {
+        size = Size - NodeHead()
+        mut left = 0
+        for i in 0..<Count {
+            entry = EntrySize(i)
+            if left + entry / 2 >= size / 2 && i > 0 {
+                return i
+            }
+
+            left = left + entry
+        }
+
+        return Count - 1
+    }
+
+    // the entries from `first` on and before `end`, one behind the other, those that stand so in one copy
+    pub void Join(mut Bytes into, int first, int end) {
+        mut i = first
+        while i < end {
+            from = Place(i)
+            mut to = from
+            while i < end && Place(i) == to {
+                to = to + EntrySize(i) - 2
+                i = i + 1
+            }
+
+            into.AddRange(Held[from..<to])
+        }
+    }
+
+    // what its page holds
+    pub Bytes Content() {
+        if AsPage {
+            return Held
+        }
+
+        mut b = Bytes()
+        b.Add(byte(Leaf ? 1 : 2))
+        PutShort(mut b, Count)
+        mut at = NodeHead() + 2 * places.Count
+        // where each run of entries that stand one behind the other begins and ends: all are measured in one go, each run is one copy
+        mut runs = List<int>()
+        mut from = 0
+        mut to = 0
+        for place in places {
+            PutShort(mut b, at)
+            size = Leaf ? 4 + ShortAt(Held, place) + InLeaf(ShortAt(Held, place + 2)) : 2 + ShortAt(Held, place) + RefBytes()
+            if place != to {
+                runs.Add(from)
+                runs.Add(to)
+                from = place
+            }
+
+            to = place + size
+            at = at + size
+        }
+
+        runs.Add(from)
+        runs.Add(to)
+        for r in 0..<runs.Count / 2 {
+            b.AddRange(Held[runs[2 * r]..<runs[2 * r + 1]])
+        }
+
+        return b
+    }
+}
+
+// The node a page holds, for a change or a walk. It is as `Content` writes one, whoever wrote it: its entries stand one behind the other and
+// no key and no value in it is longer than a leaf takes, so that a node cut once after a change fits in two pages, and a branch has two children, so
+// that no delete leaves one without any.
+Node | Damaged NodeOf(Bytes page, long number) {
+    HoldToNode(page, number)
+    return KnownNode(page, number)
+}
+
+// what `NodeOf` asks of a page
+void | Damaged HoldToNode(Bytes page, long number) {
+    leaf = page[0] == 1
+    count = ShortAt(page, 1)
+    if !leaf && page[0] != 2 {
+        return Damaged(number, "a page that is no node")
+    }
+
+    if !leaf && count < 2 {
+        return Damaged(number, "a branch without two children")
+    }
+
+    most = MostBytes(page.Count)
+    head = leaf ? 4 : 2
+    mut next = NodeHead() + 2 * count
+    mut key = 0
+    mut keySize = 0
+    for i in 0..<count {
+        start = next
+        if start + head > page.Count || ShortAt(page, NodeHead() + 2 * i) != start {
+            return Damaged(number, "an entry that no change writes")
+        }
+
+        size = ShortAt(page, start)
+        rest = leaf ? InLeaf(ShortAt(page, start + 2)) : RefBytes()
+        next = start + head + size + rest
+        if next > page.Count || size > most || (leaf && rest > most) || (!leaf && page[start + head + size + 7] == 255) {
+            return Damaged(number, "an entry that no change writes")
+        }
+
+        if i > 0 && OrderOfParts(page, key, keySize, page, start + head, size) >= 0 {
+            return Damaged(number, "keys out of order")
+        }
+
+        key = start + head
+        keySize = size
+    }
+}
+
+// the node of a page that is as `HoldToNode` found it before, or as `Content` wrote it
+Node KnownNode(Bytes page, long number) {
+    count = ShortAt(page, 1)
+    node = Node(page[0] == 1, number)
+    node.Held = page
+    node.AsPage = true
+    if count > 0 {
+        node.Size = ShortAt(page, NodeHead() + 2 * (count - 1)) + node.EntrySize(count - 1) - 2
+    }
+
+    return node
+}
+
+// Where the entry `i` of a node's page starts. The checksum of the page held, so it is what was written; a page that is no node, or whose entry
+// leaves it, was written wrong or stands where another belongs, and is damage and no crash.
+int | Damaged EntryAt(Bytes page, int i, bool leaf, long number) {
+    head = leaf ? 4 : 2
+    if (page[0] != 1 && page[0] != 2) || i >= ShortAt(page, 1) || NodeHead() + 2 * i + 2 > page.Count {
+        return Damaged(number, "no such entry")
+    }
+
+    at = ShortAt(page, NodeHead() + 2 * i)
+    if at + head > page.Count || at + head + ShortAt(page, at) + (leaf ? InLeaf(ShortAt(page, at + 2)) : RefBytes()) > page.Count {
+        return Damaged(number, "an entry outside the page")
+    }
+
+    return at
+}
+
+// the same of a page that is known to be a node, in which each entry stands
+int KnownPlace(Bytes page, int i) => ShortAt(page, NodeHead() + 2 * i)
+
+// The entry of a leaf with this key, or -1; of a branch the last whose key is not after it, or -1. Each entry is held to the
+// page as it is met, but for a page `known` to be a node.
+int | Damaged Search(Bytes page, Bytes key, bool leaf, long number, bool known) {
+    mut low = 0
+    mut high = ShortAt(page, 1)
+    while low < high {
+        middle = (low + high) / 2
+        at = known ? KnownPlace(page, middle) : EntryAt(page, middle, leaf, number)
+        order = OrderAt(page, at + (leaf ? 4 : 2), ShortAt(page, at), key)
+        if order == 0 {
+            return middle
+        }
+
+        if order < 0 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+
+    return leaf ? -1 : low - 1
+}
+
+// as `KeyOrder`, of the `count` bytes from `at` on
+int OrderAt(Bytes page, int at, int count, Bytes key) => OrderOfParts(page, at, count, key, 0, key.Count)
+
+data Row(Bytes Key, Bytes Value)
+
+// a row as a leaf holds it
+data LeafRow(Bytes Key, LeafValue Value)
+
+data Missing
+
+// More levels than a tree of any file can have: a page that names one above it would never end.
+int MostDepth() => 40
+
+// Where a node hangs: its page or its place in memory, and the keys it may hold, from `Low` on and before `High`, which says nothing where it is empty.
+// A branch, and a page under another, holds a key, and none that the page over it does not send there. So a page that hangs in two places, or one
+// without a key, is found out, and a walk meets a new key in each leaf and ends.
+data Spot(Child At, Bytes Low, Bytes High, bool Top)
+
+Spot OnTop(Child c) => Spot(c, Bytes(), Bytes(), true)
+
+// the child `i` of the node that hangs at `p`
+Spot ChildOf(Node node, int i, Spot p) =>
+    Spot(node.ChildAt(i), i == 0 ? p.Low : node.Key(i), i + 1 < node.Count ? node.Key(i + 1) : p.High, false)
+
+bool Within(Node node, Bytes low, Bytes high) {
+    if node.Count == 0 {
+        return false
+    }
+
+    // the first key of a branch is the one its parent names it by, the empty one at the left edge
+    first = node.OrderOf(0, low)
+    return (node.Leaf ? first >= 0 : first == 0) && (high.Count == 0 || node.OrderOf(node.Count - 1, high) < 0)
+}
+
+// Nothing is left of a node.
+data NothingLeft
+
+// How many nodes a cut may look at still, and the key it goes on from, the empty one where it came to its end.
+class Cutting(int Most) {
+    pub mut int Left = Most
+    pub mut Bytes Next = Bytes()
+}
+
+// The rows of a state that is held, up to its release.
+Tree ReadOnly(Pages on, View v) requires on.Holds(v) => Tree(on, v.At.Root, true)
+
+// The tree whose root stands at `Start`, for the state that `On` is making, one tree for a state. Where that state is given up, by `Undo` or by a commit that
+// gave no state, the tree is made anew from the root that stands. A change that met an error changed nothing, since all it reads is read before.
+// One with `Fixed` set is only read: a change of an older state would let go of pages that the current one has too.
+class Tree(Pages On, PageRef Start, bool Fixed = false) {
+    mut Child top = OnPage(Start)
+    mut List<Node> changed = []
+    // How often a row was put or deleted, by which a walk knows that the nodes on its way are not those of the tree any more. `Save` leaves each node
+    // with the same rows and children.
+    mut long changes = 0L
+    // Where the leaf of the last change hangs, for the next one: a block's rows come in the order of their keys, so many stand in the same leaf, which needs
+    // no way down from the top then. `null` where that change cut or evened out nodes, where rows were dropped, and where the nodes were written.
+    mut Spot? near = null
+
+    pub long Changes => changes
+
+    pub Child Top => top
+
+    // the node for a read
+    pub Node | IoError | Damaged Open(Spot p) {
+        node = At(p.At, p.Top)
+        // the tree of a table without a row is no page, and one leaf where it is small
+        if p.At.Changed < 0 && !(p.Top && node.Leaf) && !Within(node, p.Low, p.High) {
+            return Outside(p.At)
+        }
+
+        return node
+    }
+
+    // the same with no look at its keys, which who asks holds to the page over it
+    pub Node | IoError | Damaged At(Child at, bool isTop) {
+        if at.Changed >= 0 {
+            return changed[at.Changed]
+        }
+
+        page = at.Ref.Page
+        if page == 0L && isTop {
+            return Node(true)
+        }
+
+        held = On.Look(at.Ref)
+        if held.IsNode {
+            return KnownNode(held.Content, page)
+        }
+
+        node = NodeOf(held.Content, page)
+        On.IsNode(at.Ref, held.Content)
+        return node
+    }
+
+    pub Damaged Outside(Child at) => Damaged(at.Ref.Page, "keys outside what the page over it says")
+
+    // the place of the node for a change: the page it stood on is of no use to the state being made
+    int | IoError | Damaged Take(Spot p) {
+        if p.At.Changed >= 0 {
+            return p.At.Changed
+        }
+
+        node = Open(p)
+        On.Drop(p.At.Ref)
+        return Kept(node)
+    }
+
+    int Kept(Node node) {
+        changed.Add(node)
+        return changed.Count - 1
+    }
+
+    pub Bytes | Missing | IoError | Damaged Get(Bytes key) {
+        found = Find(key)
+        return Whole(found)
+    }
+
+    // the bytes of a value, read from its own pages where it has some
+    pub Bytes | IoError | Damaged Whole(LeafValue value) {
+        if value.Apart {
+            return On.ReadApart(value.Raw)
+        }
+
+        return value.Raw
+    }
+
+    // the value of this key, which `Whole` reads where it stands on pages of its own
+    pub LeafValue | Missing | IoError | Damaged Find(Bytes key) {
+        mut at = top
+        for depth in 0..<MostDepth() {
+            if at.Changed >= 0 {
+                node = changed[at.Changed]
+                if node.Leaf {
+                    i = node.From(key)
+                    if i < node.Count && node.OrderOf(i, key) == 0 {
+                        return node.Value(i)
+                    }
+
+                    return Missing
+                }
+
+                at = node.ChildAt(node.Under(key))
+            } else if at.Ref.Page == 0L && depth == 0 {
+                return Missing
+            } else {
+                number = at.Ref.Page
+                held = On.Look(at.Ref)
+                page = held.Content
+                // A page that memory had is one that many ask, so it is held to the form of a node as a whole, once, and no entry of it from then on. To do so
+                // with each page that is read for one row would cost that row more than it saves.
+                known = !held.FromDisk
+                if known && !held.IsNode {
+                    HoldToNode(page, number)
+                    On.IsNode(at.Ref, page)
+                }
+
+                leaf = page[0] == 1
+                i = Search(page, key, leaf, number, known)
+                if leaf && i < 0 {
+                    return Missing
+                }
+
+                first = i < 0 ? 0 : i
+                e = known ? KnownPlace(page, first) : EntryAt(page, first, leaf, number)
+                if leaf {
+                    from = e + 4 + ShortAt(page, e)
+                    bytes = ShortAt(page, e + 2)
+                    return LeafValue(page[from..<from + InLeaf(bytes)], bytes == ApartMark())
+                }
+
+                at = OnPage(RefAt(page, e + 2 + ShortAt(page, e)))
+            }
+        }
+
+        return Damaged(at.Ref.Page, "a tree without an end")
+    }
+
+    // The leaf in which `key` would stand, of a tree that is only read: one search down as in `Find`, with no way kept. Each page is held to the two keys that the
+    // pages over it give, as `Within` holds a node, and both are compared where they stand in those pages. `null` where the tree has no row, and where a page
+    // does not hold to them: a walk that goes all the way says what is damaged there.
+    pub Node? | IoError | Damaged LeafOf(Bytes key) requires Fixed {
+        mut at = top
+        mut low = Bytes()
+        mut lowAt = 0
+        mut lowSize = 0
+        mut high = Bytes()
+        mut highAt = 0
+        mut highSize = -1
+        for depth in 0..<MostDepth() {
+            number = at.Ref.Page
+            if number == 0L {
+                return null
+            }
+
+            held = On.Look(at.Ref)
+            page = held.Content
+            if !held.IsNode {
+                HoldToNode(page, number)
+                On.IsNode(at.Ref, page)
+            }
+
+            leaf = page[0] == 1
+            count = ShortAt(page, 1)
+            if count == 0 {
+                return null
+            }
+
+            // the first key of a branch is the one its parent names it by, the empty one at the left edge
+            head = leaf ? 4 : 2
+            least = KnownPlace(page, 0)
+            order = OrderOfParts(page, least + head, ShortAt(page, least), low, lowAt, lowSize)
+            most = KnownPlace(page, count - 1)
+            if (leaf ? order < 0 : order != 0) || highSize >= 0 && OrderOfParts(page, most + head, ShortAt(page, most), high, highAt, highSize) >= 0 {
+                return null
+            }
+
+            if leaf {
+                return KnownNode(page, number)
+            }
+
+            found = Search(page, key, false, number, true)
+            i = found < 0 ? 0 : found
+            e = KnownPlace(page, i)
+            if i > 0 {
+                low = page
+                lowAt = e + 2
+                lowSize = ShortAt(page, e)
+            }
+
+            if i + 1 < count {
+                behind = KnownPlace(page, i + 1)
+                high = page
+                highAt = behind + 2
+                highSize = ShortAt(page, behind)
+            }
+
+            at = OnPage(RefAt(page, e + 2 + ShortAt(page, e)))
+        }
+
+        return null
+    }
+
+    bool Fits(Bytes b) => b.Count <= MostBytes(On.PageBytes)
+
+    // A value too long for a leaf goes to pages of its own at once, so that no change has to be held in memory with it up to the commit.
+    pub void | Stopped | IoError | Damaged Put(Bytes key, Bytes value) requires !Fixed && Fits(key) {
+        if Fits(value) {
+            Change(key, LeafValue(value, false), false)
+            return
+        }
+
+        own = On.WriteApart(value)
+        Change(key, LeafValue(own.Named, true), false) else {
+            IoError e => {
+                Drop(own.Pages)
+                return e
+            }
+            Damaged d => {
+                Drop(own.Pages)
+                return d
+            }
+        }
+    }
+
+    void Drop(List<PageRef> pages) {
+        for r in pages {
+            On.Drop(r)
+        }
+    }
+
+    // whether there was one
+    pub bool | IoError | Damaged Delete(Bytes key) requires !Fixed {
+        Find(key) else {
+            Missing => return false
+        }
+
+        Change(key, LeafValue(Bytes(), false), true)
+        return true
+    }
+
+    void | IoError | Damaged Change(Bytes key, LeafValue value, bool gone) {
+        changes = changes + 1L
+        if ChangedNear(key, value, gone) {
+            return
+        }
+
+        root = Take(OnTop(top))
+        top = InMemory(root)
+        right = ChangeIn(OnTop(top), key, value, gone, 0)
+        if right >= 0 {
+            Raise(root, right)
+            return
+        }
+
+        // a branch with one child is no level, and that child became one of two just now, so it is in memory
+        mut now = changed[root]
+        while !now.Leaf && now.Count == 1 {
+            top = now.ChildAt(0)
+            now = changed[top.Changed]
+        }
+    }
+
+    // Makes the change in the leaf of the last one, where the key stands there and the leaf needs no other node for it, before or after.
+    bool | IoError | Damaged ChangedNear(Bytes key, LeafValue value, bool gone) {
+        p = near
+        if p == null || KeyOrder(key, p.Low) < 0 || (p.High.Count > 0 && KeyOrder(key, p.High) >= 0) {
+            return false
+        }
+
+        node = changed[p.At.Changed]
+        // the last leaf can be small as long as rows come behind it, as `ChangeIn` has it
+        if node.Size + 6 + key.Count + value.Raw.Count > On.PageBytes || ((gone || p.High.Count > 0) && node.CanFall(On.PageBytes, key, value, gone)) {
+            return false
+        }
+
+        ChangeLeaf(node, key, value, gone)
+        return true
+    }
+
+    // whether a new entry stands behind all others of the leaf
+    bool | IoError | Damaged ChangeLeaf(Node node, Bytes key, LeafValue value, bool gone) {
+        i = node.From(key)
+        there = i < node.Count && node.OrderOf(i, key) == 0
+        // the own pages of the value that goes, whose list is read before the change as all else
+        if there && node.IsApart(i) {
+            own = On.PagesOf(node.Value(i).Raw)
+            Drop(own.Names)
+            Drop(own.Pages)
+        }
+
+        if gone && there {
+            node.RemoveAt(i)
+        } else if there {
+            node.SetValue(i, value)
+        } else if !gone {
+            node.Insert(i, key, value)
+            return i == node.Count - 1
+        }
+
+        return false
+    }
+
+    // Puts a root over the two nodes into which the one before it was cut.
+    void Raise(int left, int right) {
+        above = Node(false)
+        above.InsertChild(0, Bytes(), InMemory(left))
+        above.InsertChild(1, changed[right].Key(0), InMemory(right))
+        top = InMemory(Kept(above))
+    }
+
+    // puts or deletes the entry under this node, and gives the node to its right where it had to be cut, or -1
+    int | IoError | Damaged ChangeIn(Spot p, Bytes key, LeafValue value, bool gone, int depth) {
+        node = changed[p.At.Changed]
+        // whether a new entry stands behind all others of its level
+        mut behind = false
+        if node.Leaf {
+            behind = ChangeLeaf(node, key, value, gone) && p.High.Count == 0
+            near = p
+        } else {
+            i = node.Under(key)
+            if depth + 1 >= MostDepth() {
+                return Damaged(node.ChildAt(i).Ref.Page, "a tree without an end")
+            }
+
+            // the last node of a level can be small, since rows that come in the order of their keys fill it, but no branch has one child
+            fills = !gone && p.High.Count == 0 && i + 1 == node.Count
+            mut under = ChildOf(node, i, p)
+            if under.At.Changed < 0 {
+                under = under with { At = InMemory(Take(under)) }
+                node.SetChild(i, under.At)
+            }
+
+            child = changed[under.At.Changed]
+            // the one it is evened out with, read before the change
+            beside = i == 0 ? 1 : i - 1
+            mut Node? other = null
+            if fills ? !child.Leaf && child.Count == 2 : child.CanFall(On.PageBytes, key, value, gone) {
+                other = Open(ChildOf(node, beside, p))
+                if other.Leaf != child.Leaf {
+                    return Damaged(other.Page, "a leaf beside a branch")
+                }
+            }
+
+            right = ChangeIn(under, key, value, gone, depth + 1)
+            if right >= 0 {
+                behind = fills
+                node.InsertChild(i + 1, changed[right].Key(0), InMemory(right))
+            } else if other != null && (fills ? child.Count < 2 : child.Size < On.PageBytes / 4) {
+                at = node.ChildAt(beside)
+                if at.Changed < 0 {
+                    On.Drop(at.Ref)
+                    node.SetChild(beside, InMemory(Kept(other)))
+                }
+
+                Even(node, i == 0 ? 0 : beside)
+            }
+        }
+
+        // a delete can ask for it too: evening two children out puts another key between them, which can be longer
+        if node.Size <= On.PageBytes {
+            return -1
+        }
+
+        // Behind the last entry of a level the full node stays as it is, and the new one begins with that entry, or as a branch with two. Cut in the middle,
+        // each node would stay half empty where the keys rise.
+        near = null
+        return Kept(node.Cut(behind ? node.Count - (node.Leaf ? 1 : 2) : node.Middle()))
+    }
+
+    // Takes away the rows from the key `from` on and before `to`, whole nodes at a time, the pages of long values with them, up to where the nodes it looked
+    // at and the pages of long values are about `most`, and gives the key to go on from, or the empty one where all of them are gone. It takes them in their order, so what is left of them stands
+    // behind what is gone. Where it meets an error the state being made has to be given up.
+    pub Bytes | IoError | Damaged DropRows(Bytes from, Bytes to, int most) requires !Fixed && most > 0 && KeyOrder(from, to) <= 0 {
+        if top.Changed < 0 && top.Ref.Page == 0L {
+            return Bytes()
+        }
+
+        changes = changes + 1L
+        near = null
+        cutting = Cutting(most)
+        now = Without(OnTop(top), from, to, cutting, 0) else {
+            NothingLeft => {
+                top = OnPage(NoPage())
+                return Bytes()
+            }
+        }
+
+        top = now
+        if now.Changed >= 0 {
+            // a call that stopped left the rows from `Next` on, and the node it stopped in can have lost most of its entries
+            Mend(changed[now.Changed], OnTop(now), from, cutting.Next.Count > 0 ? cutting.Next : to)
+        }
+
+        // a branch with one child is no level
+        while top.Changed >= 0 && !changed[top.Changed].Leaf && changed[top.Changed].Count == 1 {
+            top = changed[top.Changed].ChildAt(0)
+        }
+
+        if top.Changed >= 0 && changed[top.Changed].Size > On.PageBytes {
+            root = changed[top.Changed]
+            Raise(top.Changed, Kept(root.Cut(root.Middle())))
+        }
+
+        return cutting.Next
+    }
+
+    // Where the node stands after its rows from `from` on and before `to` are gone, or that nothing is left of it. It can be small, or a branch with one child.
+    Child | NothingLeft | IoError | Damaged Without(Spot p, Bytes from, Bytes to, Cutting c, int depth) {
+        if depth >= MostDepth() {
+            return Damaged(p.At.Ref.Page, "a tree without an end")
+        }
+
+        node = Open(p)
+        c.Left = c.Left - 1
+        mut lost = false
+        first = node.Leaf ? node.From(from) : node.Under(from)
+        mut i = first
+        if node.Leaf {
+            while i < node.Count && node.OrderOf(i, to) < 0 {
+                // the long values of one leaf can have many pages
+                if i > first && c.Left <= 0 {
+                    c.Next = node.Key(i)
+                    break
+                }
+
+                if node.IsApart(i) {
+                    was = On.PagesOf(node.Value(i).Raw)
+                    Drop(was.Names)
+                    Drop(was.Pages)
+                    c.Left = c.Left - was.Names.Count - was.Pages.Count
+                }
+
+                lost = true
+                i = i + 1
+            }
+
+            node.Lose(first, i)
+        } else {
+            mut empty = List<int>()
+            while i < node.Count && (i == first || node.OrderOf(i, to) < 0) {
+                // the first one goes on in any case, so that each call comes further
+                if i > first && c.Left <= 0 {
+                    c.Next = c.Next.Count == 0 ? node.Key(i) : c.Next
+                    break
+                }
+
+                was = node.ChildAt(i)
+                mut left = true
+                now = Without(ChildOf(node, i, p), from, to, c, depth + 1) else {
+                    NothingLeft => {
+                        left = false
+                        was
+                    }
+                }
+
+                lost = lost || !left || now != was
+                if !left {
+                    empty.Add(i)
+                } else if now != was {
+                    node.SetChild(i, now)
+                }
+
+                i = i + 1
+            }
+
+            // behind the walk, in which the key of an entry says what may stand under it
+            for n in 0..<empty.Count {
+                node.RemoveAt(empty[empty.Count - 1 - n])
+            }
+        }
+
+        if !lost {
+            return p.At
+        }
+
+        if p.At.Changed < 0 {
+            On.Drop(p.At.Ref)
+        }
+
+        if node.Count == 0 {
+            return NothingLeft
+        }
+
+        if !node.Leaf {
+            Rename(node, p.Low, p.High)
+        }
+
+        return p.At.Changed >= 0 ? p.At : InMemory(Kept(node))
+    }
+
+    // Gives the first child of a branch, and the first one of that, the name that the parent has for the branch, which one that is gone had. The branch has the
+    // rows before `high`, or all where that is empty. It ends in a forged file too: a branch that is read has two children at least, and the first one has
+    // the rows before the second one alone, so no page stands under itself.
+    void | IoError | Damaged Rename(Node branch, Bytes low, Bytes high) {
+        mut node = branch
+        mut end = high
+        while !node.Leaf && node.OrderOf(0, low) != 0 {
+            at = node.ChildAt(0)
+            end = node.Count > 1 ? node.Key(1) : end
+            child = Open(Spot(at, node.Key(0), end, false))
+            node.SetKey(0, low)
+            // a leaf has the name in the branch alone
+            if at.Changed < 0 && !child.Leaf {
+                On.Drop(at.Ref)
+                node.SetChild(0, InMemory(Kept(child)))
+            }
+
+            node = child
+        }
+    }
+
+    // Evens out the nodes at the place where rows were taken away, those with the last row before it and with the first one after it, up to where none of them
+    // is small or longer than a page and no branch has one child, but for the one that hangs at `p`.
+    void | IoError | Damaged Mend(Node node, Spot p, Bytes from, Bytes to) {
+        mut again = !node.Leaf
+        while again {
+            again = false
+            for key in [from, to] {
+                i = node.Under(key)
+                if node.IsChanged(i) {
+                    child = changed[node.ChildAt(i).Changed]
+                    Mend(child, ChildOf(node, i, p), from, to)
+                    // the name that came into it, from the branch over it or for one of two that were evened out, can be longer than the one that went
+                    if child.Size > On.PageBytes {
+                        right = Kept(child.Cut(child.Middle()))
+                        node.InsertChild(i + 1, changed[right].Key(0), InMemory(right))
+                        again = true
+                        continue
+                    }
+
+                    small = (!child.Leaf && child.Count < 2) || child.Size < On.PageBytes / 4
+                    if small && node.Count > 1 {
+                        beside = i == 0 ? 1 : i - 1
+                        taken = Take(ChildOf(node, beside, p))
+                        node.SetChild(beside, InMemory(taken))
+                        if changed[taken].Leaf != child.Leaf {
+                            return Damaged(p.At.Ref.Page, "a leaf beside a branch")
+                        }
+
+                        Even(node, i == 0 ? 0 : beside)
+                        again = true
+                    }
+                }
+            }
+        }
+    }
+
+    // the child `left` and the one after it, both in memory, become one node, or two even ones where they do not fit in one
+    void Even(Node node, int left) {
+        near = null
+        a = changed[node.ChildAt(left).Changed]
+        a.Append(changed[node.ChildAt(left + 1).Changed], 0)
+        node.RemoveAt(left + 1)
+        if a.Size > On.PageBytes {
+            right = a.Cut(a.Middle())
+            node.InsertChild(left + 1, right.Key(0), InMemory(Kept(right)))
+        }
+    }
+
+    // Takes what stands on the page `m.Goal` or behind it for `Save` to write anew, the nodes of the rows from the key `from` on and the long values in them,
+    // of the one at that key what stands behind its first `behind` pages, up to where `m` has enough. The rows stay the same. Where it meets an error the state
+    // being made has to be given up.
+    pub void | Stopped | IoError | Damaged Move(Moving m, Bytes from, int behind = 0) requires !Fixed {
+        if top.Changed >= 0 || top.Ref.Page != 0L {
+            top = MovedAt(OnTop(top), m, from, behind, 0)
+        }
+    }
+
+    // where the node stands after it
+    Child | Stopped | IoError | Damaged MovedAt(Spot p, Moving m, Bytes from, int behind, int depth) {
+        if depth >= MostDepth() {
+            return Damaged(p.At.Ref.Page, "a tree without an end")
+        }
+
+        node = Open(p)
+        m.Left = m.Left - 1
+        mut moves = p.At.Ref.Page >= m.Goal
+        if node.Leaf {
+            first = node.From(from)
+            for i in first..<node.Count {
+                // a leaf can name many times what a round takes
+                if i > first && m.Left <= 0 {
+                    m.Next = node.Key(i)
+                    break
+                }
+
+                if node.IsApart(i) {
+                    named = node.Value(i).Raw
+                    was = On.PagesOf(named)
+                    // to look at it took a read of each page of its list
+                    m.Left = m.Left - was.Pages.Count
+                    // it can be another value than the one the round before was in, with fewer pages
+                    begun = node.Key(i) != from ? 0 : behind < was.Names.Count ? behind : was.Names.Count
+                    to = m.PartOf(was, begun)
+                    if (from r in was.Names[begun..<to] any r.Page >= m.Goal) || (from r in was.Pages any r.Page >= m.Goal) {
+                        now = On.MoveApart(named, was, m.Goal, begun, to)
+                        node.SetValue(i, LeafValue(now.Named, true))
+                        m.Left = m.Left - now.Pages.Count
+                        moves = true
+                    }
+
+                    if to < was.Names.Count {
+                        m.Next = node.Key(i)
+                        m.Behind = to
+                        break
+                    }
+                }
+            }
+        } else {
+            first = node.Under(from)
+            for i in first..<node.Count {
+                // the first one goes on in any case, so that each round comes further
+                if i > first && m.Left <= 0 {
+                    m.Next = m.Next ?? node.Key(i)
+                    break
+                }
+
+                now = MovedAt(ChildOf(node, i, p), m, from, behind, depth + 1)
+                if now != node.ChildAt(i) {
+                    moves = true
+                    node.SetChild(i, now)
+                }
+            }
+        }
+
+        if p.At.Changed >= 0 || !moves {
+            return p.At
+        }
+
+        On.Drop(p.At.Ref)
+        return InMemory(Kept(node))
+    }
+
+    // up to `count` rows from the first key on that is not before `from`, in order
+    pub List<Row> | IoError | Damaged From(Bytes from, int count) {
+        walk = Walk(this, from, Bytes())
+        mut found = List<Row>()
+        while found.Count < count {
+            row = walk.Next() else {
+                Missing => return found
+            }
+
+            found.Add(row)
+        }
+
+        return found
+    }
+
+    // Writes every node that was changed, its children before it, and gives the page of the root, which a commit takes. Where a write is refused the rest is
+    // written when it is asked for again.
+    pub PageRef | Stopped | IoError Save() requires !Fixed {
+        // before the first page is written: where the disk refuses one, the nodes written by then hang in the tree by their pages alone
+        near = null
+        root = Saved(top)
+        top = OnPage(root)
+        changed.Clear()
+        return root
+    }
+
+    PageRef | Stopped | IoError Saved(Child c) {
+        if c.Changed < 0 {
+            return c.Ref
+        }
+
+        node = changed[c.Changed]
+        // the one on top alone, since a leaf under a branch is evened out before
+        if node.Leaf && node.Count == 0 {
+            return NoPage()
+        }
+
+        if !node.Leaf {
+            for i in node.ChangedFrom..<node.ChangedEnd {
+                if node.IsChanged(i) {
+                    node.SetChild(i, OnPage(Saved(node.ChildAt(i))))
+                }
+            }
+        }
+
+        return On.Write(node.Content(), true)
+    }
+}

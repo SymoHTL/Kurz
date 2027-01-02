@@ -1,0 +1,5 @@
+// expect: error type-mismatch at 5
+// rules: Q2
+
+// a query reads a list, a range, a map or a parallel view, and a `string` is none of them
+print(from c in "abc" select c)

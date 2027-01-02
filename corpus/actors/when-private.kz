@@ -1,0 +1,10 @@
+// expect: error syntax at 7
+// rules: U67
+
+actor Store {
+    mut int held = 0
+
+    int Get() when held > 0 => held
+
+    pub int Twice() => Get() * 2
+}

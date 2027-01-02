@@ -1,0 +1,6 @@
+// expect: error cache-value-type at 5
+// rules: J16
+
+// the table holds a copy of each value, and a function value crosses into no other heap
+cache handlers<int, () => int> for 5min
+print(1)

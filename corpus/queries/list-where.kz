@@ -1,0 +1,6 @@
+// expect: error unknown-name at 6
+// rules: Q1
+
+xs = [1, 2, 3]
+// a list has no `Where` and no other of C#'s query calls: the error writes the query, `from x in xs where x > 1`
+print(xs.Where(x => x > 1))

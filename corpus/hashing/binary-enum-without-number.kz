@@ -1,0 +1,8 @@
+// expect: error enum-number at 8
+// rules: H15
+
+enum Plan { Free, Pro }
+
+data Order([DataId(Number: 1)] Plan Plan)
+
+print(Binary.Write(Order(Plan.Pro)))

@@ -1,0 +1,22 @@
+// expect: output
+// | 1 false
+// | 4 false
+// | gone
+// rules: U12
+
+class Box(mut int N)
+
+string Seen(weak Box? w, Box from) {
+    held = w
+    if held != null {
+        return "{held.N} {held == from}"
+    }
+
+    return "gone"
+}
+
+box = Box(1)
+print(Seen(copy box, box))
+print(Seen(copy Box(4), box))
+mut Box? none = null
+print(Seen(copy none, box))

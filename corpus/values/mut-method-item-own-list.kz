@@ -1,0 +1,40 @@
+// expect: output
+// | 6 [Unit { Name = aw, N = 6 }, Unit { Name = bv, N = 3 }]
+// | Lot { One = Unit { Name = cx, N = 2 }, Units = [Unit { Name = d, N = 9 }] }
+// | Yard { Units = [Unit { Name = aw, N = 6 }, Unit { Name = bv, N = 3 }], Of = Lot { One = Unit { Name = cx, N = 2 }, Units = [Unit { Name = d, N = 9 }] } }
+// | Yard { Units = [Unit { Name = a, N = 1 }, Unit { Name = b, N = 2 }], Of = Lot { One = Unit { Name = c, N = 1 }, Units = [Unit { Name = d, N = 1 }] } }
+// rules: M5
+
+// a `mut` method of a `data` type calls a `mut` method on an item of a list of its own, which it names alone: the item stands in the value the
+// method was called on, and a copy of that value stays as it was
+data Unit(string Name, int N) {
+    pub mut void Hit(string word) {
+        Name = "{Name}{word}"
+        N = N + 1
+    }
+
+    pub mut int Add(int n) {
+        N = N + n
+        return N
+    }
+}
+
+data Lot(Unit One, List<Unit> Units)
+
+data Yard(List<Unit> Units, Lot Of) {
+    pub mut void Go() {
+        Units[0].Hit("w")
+        Units[1].Hit("v")
+        n = Units[0].Add(4)
+        print("{n} {Units}")
+        Of.One.Hit("x")
+        Of.Units[0].Add(8)
+        print(Of)
+    }
+}
+
+mut yard = Yard([Unit("a", 1), Unit("b", 2)], Lot(Unit("c", 1), [Unit("d", 1)]))
+old = yard
+yard.Go()
+print(yard)
+print(old)

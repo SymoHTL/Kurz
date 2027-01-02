@@ -1,0 +1,11 @@
+// expect: error redeclared at 7
+// rules: F20
+
+int Twice(int n) => n * 2
+
+int Run() {
+    int Twice() => 2
+    return Twice()
+}
+
+print(Run())

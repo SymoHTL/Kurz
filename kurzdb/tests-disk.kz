@@ -1,0 +1,159 @@
+// What a disk was asked to do, in order: a write, a cut at `At` where `Cut` is set, or a force where `Bytes` is empty. A force that others wrote beside stands
+// where it ended, and began after the first `Since` requests: what was asked for in between it does not have for certain.
+data Asked(long At, Bytes Bytes, bool Cut = false, int Since = -1)
+
+bool IsForce(Asked a) => a.Bytes.Count == 0 && !a.Cut
+
+// A write as the store asked for it: where, and how many bytes.
+data Called(long At, int Bytes)
+
+class Recorded {
+    // every request, a write of pages that stand side by side as one of each of them, since the power can take any of them alone
+    pub mut List<Asked> All = []
+    // the writes as they were asked for
+    pub mut List<Called> Calls = []
+}
+
+// A disk in memory that keeps every write and force it was asked for.
+class TestDisk(Bytes Start, Recorded Log) : Disk {
+    mut Bytes held = Start
+
+    pub Bytes | IoError Read(long at, int count) {
+        from = int(at) < held.Count ? int(at) : held.Count
+        to = from + count < held.Count ? from + count : held.Count
+        return held[from..<to]
+    }
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Log.Calls.Add(Called(at, bytes.Count))
+        Log.All.AddRange(Each(at, bytes))
+        Put(mut held, at, bytes, 0, bytes.Count)
+    }
+
+    pub void | IoError Force() {
+        Log.All.Add(Asked(0L, Bytes()))
+    }
+
+    pub long | IoError Size() => long(held.Count)
+
+    pub void | IoError Cut(long at) {
+        Log.All.Add(Asked(at, Bytes(), true))
+        CutAt(mut held, at)
+    }
+
+    pub Bytes Held => held
+
+    // what was written since the disk was so is gone
+    pub void Back(Bytes to) {
+        held = to
+    }
+
+    // A write as one of each page that it stands in, whose size the file says, and as it is where it does not say one, as where a store is made.
+    pub List<Asked> Each(long at, Bytes bytes) {
+        if Foreign(held) != "" {
+            return [Asked(at, bytes)]
+        }
+
+        page = PageOf(held)
+        mut each = List<Asked>()
+        mut from = 0
+        while from < bytes.Count {
+            rest = page - int((at + long(from)) % long(page))
+            to = from + rest < bytes.Count ? from + rest : bytes.Count
+            each.Add(Asked(at + long(from), bytes[from..<to]))
+            from = to
+        }
+
+        return each
+    }
+}
+
+// The bytes `from` to `to` of a write at `at` put into `disk`, which grows where the write ends past its end.
+void Put(mut Bytes disk, long at, Bytes bytes, int from, int to) {
+    while disk.Count < int(at) + to {
+        disk.Add(0)
+    }
+
+    for i in from..<to {
+        disk[int(at) + i] = bytes[i]
+    }
+}
+
+// The disk with nothing from `at` on.
+void CutAt(mut Bytes disk, long at) {
+    if long(disk.Count) > at {
+        disk = disk[0..<int(at)]
+    }
+}
+
+// What the power leaves of the first `count` requests where it took the sectors of 4 KiB that the write `lost` stands in, with all they held, or where
+// `lost` is `count` those of each write since the last force.
+Bytes Wiped(Bytes base, List<Asked> asked, int count, int forced, int lost) {
+    mut disk = Left(base, asked, count, forced, -1, false, Draws(0U))
+    for i in (lost == count ? forced : lost)..<(lost == count ? count : lost + 1) {
+        w = asked[i]
+        end = (int(w.At) + w.Bytes.Count + 4095) / 4096 * 4096
+        for at in int(w.At) / 4096 * 4096..<(w.Bytes.Count == 0 ? 0 : end < disk.Count ? end : disk.Count) {
+            disk[at] = 165
+        }
+    }
+
+    return disk
+}
+
+// The disks that a failure of the power can leave of the first `count` requests, as `Left` and `Wiped` have them.
+List<Bytes> Lefts(Bytes base, List<Asked> asked, int count, int forced, int lost, Draws draws) {
+    mut disks = [Left(base, asked, count, forced, lost, false, draws), Left(base, asked, count, forced, lost, true, draws)]
+    if lost >= forced {
+        disks.Add(Wiped(base, asked, count, forced, lost))
+    }
+
+    return disks
+}
+
+// draws by a seed: xorshift
+class Draws(uint Seed) {
+    mut uint state = Seed * 2U + 1U
+
+    pub int Below(int limit) {
+        state = state ^ (state << 13)
+        state = state ^ (state >> 17)
+        state = state ^ (state << 5)
+        return int(state % uint(limit))
+    }
+}
+
+// What the power leaves of the first `count` requests: `base`, which is all before `forced`, the place after the last force, and all after it but
+// the write `lost`, which is gone or, `torn`, there in some of its sectors of 512 bytes alone; where `lost` is `count`, a draw says it of each.
+Bytes Left(Bytes base, List<Asked> asked, int count, int forced, int lost, bool torn, Draws draws) {
+    mut disk = base
+    for i in forced..<count {
+        w = asked[i]
+        hit = i == lost || (lost == count && draws.Below(3) == 0)
+        if w.Cut && !hit {
+            CutAt(mut disk, w.At)
+        }
+
+        mut from = 0
+        while from < w.Bytes.Count {
+            to = from + 512 < w.Bytes.Count ? from + 512 : w.Bytes.Count
+            if !hit || (torn && draws.Below(2) == 0) {
+                Put(mut disk, w.At, w.Bytes, from, to)
+            }
+
+            from = to
+        }
+    }
+
+    return disk
+}
+
+
+test "a write to a file that says no size of a page is one request" {
+    log = Recorded()
+    bytes = Filled(Bytes(), 100)
+    TestDisk(Bytes(), log).Write(4096L, bytes) else {
+        IoError e => throw "{e}"
+    }
+    check(log.All == [Asked(4096L, bytes)])
+}

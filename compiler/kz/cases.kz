@@ -1,0 +1,430 @@
+// ---- the header of a case file, and what is wrong with a run of it (chapter 0, Y13) ---------------------------------------------------------
+//
+// The C# compiler's `CaseHeader.Parse` and `CaseRunner` hold a case so; the words of a failure are theirs.
+
+// What a case's header says: `Expects` is `output`, `throws` or `error`, the last two with the id and the line of the error; the lines the program
+// prints; the kind of build it asks for, "" for either; `Tests` where it runs the program's tests, `// command: test`; the grants its `// allow:` line
+// names; the one system it runs on, "" for each; `One` where it runs on one thread, `// threads: 1`; and its rules.
+data CaseHeader(string Expects, string Id, int At, List<string> Lines, string Build, bool Tests, List<string> Grants, string System, bool One, List<string> Rules)
+
+// The first line of a header, read.
+data CaseExpected(string Kind, string Id, int At)
+
+CaseExpected? ExpectedBy(string line) {
+    if line == "// expect: output" {
+        return CaseExpected("output", "", 0)
+    }
+
+    words = line.Split(" ")
+    if words.Count != 6 || words[0] != "//" || words[1] != "expect:" || (words[2] != "throws" && words[2] != "error") || words[4] != "at" || !IsErrorWord(words[3]) || words[5].Bytes.Count > 9 {
+        return null
+    }
+
+    number = AskedNumber(words[5]) else {
+        Fail => return null
+    }
+    return CaseExpected(words[2], words[3], int(number))
+}
+
+// An error's id as a header writes it: a small letter, then small letters and `-`.
+bool IsErrorWord(string word) {
+    bytes = word.Bytes
+    for b in bytes {
+        if !IsLower(b) && b != 45 {
+            return false
+        }
+    }
+
+    return bytes.Count > 0 && bytes[0] != 45
+}
+
+// `// rules: A1, B2`.
+bool IsRulesLine(string line) {
+    if !line.StartsWith("// rules: ") {
+        return false
+    }
+
+    for rule in After(line, 10).Split(", ") {
+        bytes = rule.Bytes
+        if bytes.Count < 2 || bytes[0] < 65 || bytes[0] > 90 {
+            return false
+        }
+
+        for i in 1..<bytes.Count {
+            if !IsDigit(bytes[i]) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+// The header of a case file's text, or as the failure's text what is wrong with it. Its lines stand in one order, each at most once, and the `// rules:`
+// line may be left out, since a user's case shows no rule of the reference.
+CaseHeader | Fail HeaderOf(string text) {
+    lines = text.Replace("\r\n", "\n").Split("\n")
+    expected = ExpectedBy(lines[0])
+    if expected == null {
+        return Fail(0, "", "the first line is not `// expect: output`, `// expect: throws <id> at <line>` or `// expect: error <id> at <line>`")
+    }
+
+    mut at = 1
+    mut printed = List<string>()
+    while expected.Kind != "error" && at < lines.Count && lines[at].StartsWith("// | ") {
+        printed.Add(After(lines[at], 5))
+        at = at + 1
+    }
+
+    mut build = ""
+    if at < lines.Count && (lines[at] == "// build: test" || lines[at] == "// build: release") {
+        build = After(lines[at], 10)
+        at = at + 1
+    }
+
+    mut tests = false
+    if at < lines.Count && lines[at].StartsWith("// command:") {
+        if lines[at] != "// command: test" {
+            return Fail(0, "", "the `// command:` line is not `// command: test`")
+        }
+
+        tests = true
+        at = at + 1
+    }
+
+    mut grants = List<string>()
+    if at < lines.Count && lines[at].StartsWith("// allow:") {
+        given = lines[at].StartsWith("// allow: ") ? After(lines[at], 10) : ""
+        if !Has(["raw", "raw native", "raw keywords", "raw native keywords", "native", "native keywords", "keywords"], given) {
+            return Fail(0, "", "the `// allow:` line is not `// allow:` and one or more of `raw`, `native` and `keywords`, in that order")
+        }
+
+        grants = given.Split(" ")
+        at = at + 1
+    }
+
+    mut system = ""
+    if at < lines.Count && lines[at].StartsWith("// system:") {
+        if lines[at] != "// system: linux" && lines[at] != "// system: windows" {
+            return Fail(0, "", "the `// system:` line is not `// system: linux` or `// system: windows`")
+        }
+
+        system = After(lines[at], 11)
+        at = at + 1
+    }
+
+    mut one = false
+    if at < lines.Count && lines[at].StartsWith("// threads:") {
+        if lines[at] != "// threads: 1" {
+            return Fail(0, "", "the `// threads:` line is not `// threads: 1`")
+        }
+
+        one = true
+        at = at + 1
+    }
+
+    mut rules = List<string>()
+    if at < lines.Count && lines[at].StartsWith("// rules:") {
+        if !IsRulesLine(lines[at]) {
+            return Fail(0, "", "the header does not end in one `// rules: A1, B2` line")
+        }
+
+        rules = After(lines[at], 10).Split(", ")
+        at = at + 1
+    }
+
+    if at >= lines.Count || lines[at] != "" {
+        return Fail(0, "", "an empty line separates the header from the program")
+    }
+
+    if string.Join("\n", lines[at + 1..<lines.Count]).Trim() == "" {
+        return Fail(0, "", "the case has no body")
+    }
+
+    return CaseHeader(expected.Kind, expected.Id, expected.At, printed, build, tests, grants, system, one, rules)
+}
+
+// The name a case's file goes by in its program, as the lines of its header name a place: the longest end of its path, on whole names, that one of the
+// header's lines holds before a colon, since a case of the corpus names its path from the corpus wherever the command names a folder inside it; else `name`.
+string NamedBy(CaseHeader header, List<string> path, string name) {
+    for i in 0..<path.Count {
+        end = string.Join("/", path[i..<path.Count])
+        for line in header.Lines {
+            if line.Contains(" {end}:") || line.StartsWith("{end}:") {
+                return end
+            }
+        }
+    }
+
+    return name
+}
+
+// ---- what a run wrote, as a header compares it ----
+
+// U63, U64: whether the case expects a `deadlock` whose text names its loop, whose chain IDs its header writes as `<chain>`: one of U63, or of U64 but
+// for one that names U22 too, whose error names the place of a call and no loop.
+bool NamesALoop(CaseHeader header) => header.Id == "deadlock" && (Has(header.Rules, "U63") || (Has(header.Rules, "U64") && !Has(header.Rules, "U22")))
+
+// Whether `count` hexadecimal digits, small letters among them alone, stand at the place.
+bool HexAt(Bytes text, int at, int count) {
+    if at + count > text.Count {
+        return false
+    }
+
+    for i in at..<at + count {
+        if !IsDigit(text[i]) && !(text[i] >= 97 && text[i] <= 102) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// U63, U17: the text with each chain ID at the end of a line, which differs on every run, as `<chain>`, and a branch behind it as `<branch>`; the end of a
+// line that stands quoted in the text is `\n` there, or the quote.
+string Chains(string text) {
+    pieces = text.Split(" in chain ")
+    mut out = [pieces[0]]
+    for i in 1..<pieces.Count {
+        piece = pieces[i]
+        bytes = piece.Bytes
+        branch = Starts(bytes, 32, " branch ".Bytes) && HexAt(bytes, 40, 16) && EndsLine(bytes, 56, i == pieces.Count - 1)
+        if !HexAt(bytes, 0, 32) || !(branch || EndsLine(bytes, 32, i == pieces.Count - 1)) {
+            out.Add(piece)
+        } else {
+            out.Add("<chain>{(branch ? " branch <branch>" : "")}{After(piece, branch ? 56 : 32)}")
+        }
+    }
+
+    return string.Join(" in chain ", out)
+}
+
+bool EndsLine(Bytes text, int at, bool last) => at == text.Count ? last : text[at] == 10 || text[at] == 34 || Starts(text, at, "\\n".Bytes)
+
+// E3: what the case wrote on standard error, without the log line of each crash where its `// rules:` line names a rule of a crash (U19 to U34), of
+// `attempt` (U46 to U50, U71, U72) or of a statement of a `parallel` block (Z7, Z15). A case that expects `call-timeout` and names none of these has the line
+// of a crash by `call-timeout` left out, and no other crash's: its deadline ends the callee's wait too (U37), whose thread can be the faster one. Every other case has the
+// whole text, where such a line is a crash the case does not show.
+string LeftOut(string written, CaseHeader header) {
+    mut leaves = false
+    for rule in header.Rules {
+        mut number = 0UL
+        if rule.StartsWith("U") {
+            number = AskedNumber(After(rule, 1)) else {
+                Fail => 0UL
+            }
+        }
+
+        leaves = leaves || rule == "Z7" || rule == "Z15" || (number >= 19 && number <= 34) || (number >= 46 && number <= 50) || number == 71 || number == 72
+    }
+
+    return leaves || header.Id == "call-timeout" ? CrashLines(written, leaves) : written
+}
+
+// The text without the log line of each crash, P7's layout at `Error` with the category `Kurz.Actor`, or of each by `call-timeout` alone, wherever it
+// starts, since another thread's line can land before the end of one.
+string CrashLines(string written, bool all) {
+    text = written.Bytes
+    mut kept = Bytes()
+    mut from = 0
+    mut at = 0
+    while at < text.Count {
+        end = CrashLineEnd(text, at)
+        if end > 0 && (all || ByDeadline(string.FromUtf8Lossy(text[at..<end]))) {
+            kept.AddRange(text[from..<at])
+            from = end
+        }
+
+        at = end > 0 ? end : at + 1
+    }
+
+    if from == 0 {
+        return written
+    }
+
+    kept.AddRange(text[from..<text.Count])
+    return string.FromUtf8Lossy(kept)
+}
+
+// U24: whether the log line of a crash names `call-timeout`: the id stands behind the first ` crashed: ` of what follows the category, so that a thrown text
+// with the same words names another.
+bool ByDeadline(string line) {
+    said = line.Split(": Kurz.Actor: ")[1].Split(" crashed: ")
+    return said.Count > 1 && said[1].StartsWith("call-timeout at ")
+}
+
+// Where the log line of a crash that starts at the place ends, after its line feed; 0 where none starts there.
+int CrashLineEnd(Bytes text, int start) {
+    if start + 24 > text.Count || text[start + 4] != 45 || text[start + 10] != 84 || text[start + 23] != 90 {
+        return 0
+    }
+
+    stamp = "0000-00-00T00:00:00.000Z Error ".Bytes
+    if start + stamp.Count > text.Count {
+        return 0
+    }
+
+    for i in 0..<stamp.Count {
+        if stamp[i] == 48 ? !IsDigit(text[start + i]) : text[start + i] != stamp[i] {
+            return 0
+        }
+    }
+
+    mut at = start + stamp.Count
+    while at < text.Count && text[at] != 123 && text[at] != 58 && text[at] != 32 && !(text[at] >= 9 && text[at] <= 13) {
+        at = at + 1
+    }
+
+    if at == start + stamp.Count {
+        return 0
+    }
+
+    if Starts(text, at, "\{chain=".Bytes) && HexAt(text, at + 7, 32) {
+        at = at + 39
+        if Starts(text, at, " branch=".Bytes) && HexAt(text, at + 8, 16) {
+            at = at + 24
+        }
+
+        if at >= text.Count || text[at] != 125 {
+            return 0
+        }
+
+        at = at + 1
+    }
+
+    if !Starts(text, at, ": Kurz.Actor: ".Bytes) {
+        return 0
+    }
+
+    while at < text.Count && text[at] != 10 {
+        at = at + 1
+    }
+
+    return at < text.Count ? at + 1 : 0
+}
+
+// ---- the verdict ----
+
+// The first line of the output that is not the header's, in the words of a failure; "" where every line is.
+string Unlike(CaseHeader header, string output) {
+    got = LinesOf(NamesALoop(header) ? Chains(output) : output)
+    for i in 0..<(got.Count > header.Lines.Count ? got.Count : header.Lines.Count) {
+        expected = i < header.Lines.Count ? "\"{header.Lines[i]}\"" : "the end of the output"
+        written = i < got.Count ? "\"{got[i]}\"" : "the end of the output"
+        if expected != written {
+            return "output line {i + 1}: expected {expected}, got {written}"
+        }
+    }
+
+    return ""
+}
+
+// What is wrong with a run of a case that expects an output or a run-time error, the list empty where it did what its header says: the output; for an output
+// the exit code 0 and nothing on standard error; for `throws` the exit code 1 and the error of its id at its line of `file` first on standard error, what follows the
+// place held by no header.
+List<string> EndedWrong(CaseHeader header, string file, int code, string output, string error) {
+    mut words = List<string>()
+    unlike = Unlike(header, output)
+    if unlike != "" {
+        words.Add(unlike)
+    }
+
+    if header.Expects == "output" {
+        if code != 0 {
+            words.Add("expected exit code 0, got {code}")
+        }
+
+        if error != "" {
+            words.Add("expected nothing on standard error, got:")
+            words.AddRange(Under(LinesOf(error)))
+        }
+
+        return words
+    }
+
+    place = "{header.Id} at {file}:{header.At}"
+    lines = LinesOf(error)
+    first = lines.Count == 0 ? "" : lines[0]
+    rest = first.StartsWith("error: {place}") ? After(first, 7 + place.Bytes.Count) : "0"
+    if rest != "" && !rest.StartsWith(":") && !rest.StartsWith(" ") {
+        words.Add("expected {place}, got {(first == "" ? "nothing on standard error" : first)}")
+    }
+
+    if code != 1 {
+        words.Add("expected exit code 1, got {code}")
+    }
+
+    return words
+}
+
+// What is wrong with a run of a case marked `// command: test`: the lines the run wrote; where the header says `throws`, the words under the first failed test, which
+// name the error's id and place; and the exit code, 1 where the case throws or its lines hold a skipped test's (Y3), else 0.
+List<string> TestedWrong(CaseHeader header, string file, int code, string written) {
+    mut words = List<string>()
+    unlike = Unlike(header, written)
+    if unlike != "" {
+        words.Add(unlike)
+    }
+
+    if header.Expects == "throws" {
+        mut under = ""
+        mut failed = false
+        for line in LinesOf(written) {
+            if failed && under == "" {
+                under = line
+            }
+
+            failed = failed || line.EndsWith(" ... FAILED (seed 0)")
+        }
+
+        place = "at {file}:{header.At}"
+        if !under.StartsWith("    {header.Id} ") || !under.EndsWith(" {place}") {
+            words.Add("expected {header.Id} {place} under a failed test, got {(under == "" ? "no failed test" : under.Trim())}")
+        }
+    }
+
+    mut expected = header.Expects == "throws" ? 1 : 0
+    for line in header.Lines {
+        if line.StartsWith("test ") && line.Contains(" ... skipped (") {
+            expected = 1
+        }
+    }
+
+    if code != expected {
+        words.Add("expected exit code {expected}, got {code}")
+    }
+
+    return words
+}
+
+// An error that keeps a program from its build: its line in its file, its id, "" for what is not supported, and its line as the command writes it.
+data Refusal(int Own, string Id, string Line)
+
+// What is wrong with a case that expects a compile error, the list empty where it is the one error the build gives; `given` is what the build says where
+// it gives none.
+List<string> RefusedWrong(CaseHeader header, List<Refusal> refused, string given) {
+    if refused.Count == 1 && refused[0].Id == header.Id && refused[0].Own == header.At {
+        return List<string>()
+    }
+
+    mut words = ["expected: error {header.Id} at {header.At}"]
+    for r in refused {
+        words.Add("got: {r.Line}")
+    }
+
+    if refused.Count == 0 {
+        words.Add("got: {given}")
+    }
+
+    return words
+}
+
+// The lines, each four spaces in.
+List<string> Under(List<string> lines) {
+    mut under = List<string>()
+    for line in lines {
+        under.Add("    {line}")
+    }
+
+    return under
+}

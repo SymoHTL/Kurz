@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 5
+// rules: M9
+
+// the room of a map is a count of entries, an `int`
+ages = Map<string, int>("a")
+print(ages)

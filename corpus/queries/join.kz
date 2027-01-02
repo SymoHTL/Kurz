@@ -1,0 +1,25 @@
+// expect: output
+// | [Ann 10, Ann 12, Cid 11]
+// | [Ann 10, Ann 12, Bob 0, Cid 11]
+// | [1 0, 2 2]
+// | 3
+// rules: Q3
+
+data User(int Id, string Name)
+
+data Order(int Id, int Buyer)
+
+users = [User(1, "Ann"), User(2, "Bob"), User(3, "Cid")]
+orders = [Order(10, 1), Order(11, 3), Order(12, 1), Order(13, 9)]
+
+// the pairs whose two values are equal, in the order of the first source and for one of its rows in the order of the second
+print(from u in users join o in orders on o.Buyer == u.Id select "{u.Name} {o.Id}")
+
+// `join o?` keeps a row with no partner too, its `o` null
+print(from u in users join o? in orders on o.Buyer == u.Id select "{u.Name} {o?.Id ?? 0}")
+
+// a source of numbers stands where a source of rows does
+print(from a in [1, 2] join b? in [2, 3] on a == b select "{a} {b ?? 0}")
+
+// the two sides of `==` stand in either order
+print(from u in users join o in orders on u.Id == o.Buyer count)

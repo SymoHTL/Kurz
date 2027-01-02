@@ -1,0 +1,26 @@
+// expect: output
+// | ce546ef63c9cc60765923609b33a9a1974e96e52daf2fcf7075e2271
+// | 986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769d
+// | XAES-256-GCM
+// rules: H10
+
+// the bytes `value` repeated `count` times
+Bytes Repeated(byte value, int count) {
+    mut b = Bytes()
+    while b.Count < count {
+        b.Add(value)
+    }
+
+    return b
+}
+
+// the two vectors of the specification, whose second takes the other way through the multiplication by x
+nonce = "ABCDEFGHIJKLMNOPQRSTUVWX".Bytes
+plain = "XAES-256-GCM".Bytes
+print(Hex.Encode(XAesGcm.Encrypt(Repeated(1, 32), nonce, plain, Bytes())))
+encrypted = XAesGcm.Encrypt(Repeated(3, 32), nonce, plain, "c2sp.org/XAES-256-GCM".Bytes)
+print(Hex.Encode(encrypted))
+match XAesGcm.Decrypt(Repeated(3, 32), nonce, encrypted, "c2sp.org/XAES-256-GCM".Bytes) {
+    Bytes b => print(string.FromUtf8Lossy(b))
+    Tampered => print("tampered")
+}

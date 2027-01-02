@@ -1,0 +1,40 @@
+// expect: output
+// | 3
+// | 5
+// | 4 0 9 17
+// rules: K7
+
+// A field that has the name of its own type is the field where its name stands alone, and the type before a `(` and before a member that
+// the type has and no value of it, in a field's default, in a method and in a `static` one.
+data Price(int Cents) {
+    pub static Price Zero() => Price(0)
+}
+
+class Order(int cents) {
+    pub mut Price Price = Price(cents)
+
+    pub void Raise() {
+        Price = Price(Price.Cents + 2)
+    }
+
+    // an `attempt` and a lambda take the field's value with them, under its name
+    pub int Tried() {
+        n = attempt {
+            Price(5).Cents + Price.Cents + Price.Zero().Cents
+        } else {
+            else => 0
+        }
+        f = (int k) => Price(k).Cents + Price.Cents + Price.Zero().Cents
+        return n + f(4)
+    }
+
+    pub static Price Free() => Price.Zero()
+
+    pub static Price Last() => Price(9)
+}
+
+o = Order(3)
+print(o.Price.Cents)
+o.Raise()
+print(o.Price.Cents)
+print("{Order(4).Price.Cents} {Order.Free().Cents} {Order.Last().Cents} {Order(4).Tried()}")

@@ -1,0 +1,9 @@
+// expect: error redeclared at 5
+// rules: Y28
+
+// `Bench` is a name every file sees
+class Bench {
+    pub static int Runs() => 1
+}
+
+print(1)

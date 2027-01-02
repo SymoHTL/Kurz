@@ -1,0 +1,54 @@
+// expect: output
+// | at 0, 1, at 1, 4, at 2
+// | [2 and 3]
+// | a<b6c>d
+// | 0x000a
+// | x 2
+// | y 3 3
+// | 1,2,3,
+// | 1 10
+// allow: keywords
+// rules: J11
+
+// a use of a keyword is an expression in a hole of a string too, evaluated in the order of the holes
+keyword inc <int a> {
+    a + 1
+}
+
+keyword both <int a> plus <int b> {
+    "{inc a} and {inc b}"
+}
+
+class Counter {
+    mut int n = 0
+
+    pub int Up() {
+        n = n + 1
+        return n
+    }
+
+    pub string Text() => "at {n}"
+}
+
+data Missing
+
+int | Missing Find(int n) => n > 1 ? n : Missing
+
+c = Counter()
+print("{c}, {inc c.Up() - 1}, {c}, {inc c.Up() + 1}, {c}")
+print("[{both 1 plus 2}]")
+print("a<{"b{inc 5}c"}>d")
+print("0x{inc 9:x4}")
+print("""
+    x {inc 1}
+    y {inc 2} {3}
+    """)
+
+mut s = ""
+for i in 0..<3 {
+    s = "{s}{inc i},"
+}
+
+print(s)
+found = Find(1) else { Missing m => inc 0 }
+print("{found} {Find(0) else { Missing m => inc 9 }}")

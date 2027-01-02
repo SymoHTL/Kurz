@@ -1,0 +1,63 @@
+// expect: output
+// | 7 7
+// | 1 0
+// | 008 007
+// | 77
+// | 7
+// | 10
+// | 14
+// | 8
+// | 7
+// | P { N = 7 }
+// | 7
+// | 56
+// | 7
+// allow: keywords
+// rules: J11
+
+// a keyword with no slots stands wherever a value does: after `?`, in a `match`, a range, an index, a `with`, a query and a hole
+keyword seven {
+    7
+}
+
+data P(int N)
+
+int Plain() => seven
+
+int Named(int n = 3) {
+    return n
+}
+
+int Filled(int? n) {
+    return n ?? seven
+}
+
+yes = Plain() == seven
+print("{(yes ? seven : 0)} {(yes ? seven : 1)}")
+print("{(seven > 2 ? 1 : 0)} {(seven < 2 ? 1 : 0)}")
+print("{seven + 1:D3} {seven:D3}")
+print("{seven}{seven}")
+items = [seven, 2]
+print(items[seven - 7])
+print(Named() + Named(n: seven))
+mut found = Map<int, int>()
+found[seven] = seven
+print((found[seven] ?? 0) + seven)
+print(match Plain() {
+    7 => seven + 1
+    else => seven
+})
+for i in 0..seven {
+    if i == seven {
+        print(i)
+    }
+}
+while seven < 3 {
+    print("never")
+}
+print(P(1) with { N = seven })
+f = (int x) => seven
+print(f(1))
+print(Filled(null) + seven * seven)
+chosen = from x in [1, seven] where x == seven select seven
+print(chosen[0])

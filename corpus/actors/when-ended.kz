@@ -1,0 +1,26 @@
+// expect: throws actor-gone at 26
+// rules: U20, U68
+
+// the actor ends while the top-level code waits for the condition of its method, whose call ends with `actor-gone`
+actor Gate {
+    mut bool open = false
+
+    pub void Pass() when open { }
+
+    pub void Fail() {
+        throw "the gate fails"
+    }
+}
+
+actor Breaker(Gate gate) {
+    pub void Break() {
+        // time for the call of the top-level code to reach the gate
+        Environment.Sleep(50ms)
+        send gate.Fail()
+    }
+}
+
+gate = spawn Gate() on crash stop
+breaker = spawn Breaker(gate)
+send breaker.Break()
+gate.Pass()

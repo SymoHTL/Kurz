@@ -1,0 +1,45 @@
+// ---- the programs of the `mock`s in a run of the tests (Y9) ------------------------------------------------------------------------
+
+// The program that a test runs in: that of its swaps, beside the one with the real types.
+string ProgramOf(string executable, TestEntry test, bool windows) => test.Program == 0 ? executable : MockPath(executable, test.Program, windows)
+
+string MockPath(string executable, int program, bool windows) {
+    if windows {
+        return "{executable.Substring(0, executable.Bytes.Count - 4)}-mock{program}.exe"
+    }
+
+    return "{executable}-mock{program}"
+}
+
+// The program with the real types and those of the sets of swaps that a picked test writes, in the place of the run, 0 or the exit code of a failure, written: clang makes them side by side,
+// `jobs` calls of it at once, as the C# command has it. Where one fails, no program runs, and one failure is written.
+int ProgramsLinked(Module made, Runtime runtime, Place place, TestChoice choice, int jobs) {
+    mut picked = List<int>()
+    for i in 0..<made.Tests.Count {
+        if Picks(choice, made.Tests[i]) {
+            picked.Add(i)
+        }
+    }
+
+    return Executables(ProgramsWanted(made, picked, ExecutableIn(place, runtime.Windows), runtime.Windows), runtime, place.Folder, jobs, null)
+}
+
+// The program with the real types, and one for each set of swaps that a test the run picked writes.
+List<ToLink> ProgramsWanted(Module made, List<int> picked, string executable, bool windows) {
+    programs = made.Swapped ?? List<SwappedModule>()
+    mut wanted = Map<int, int>()
+    for i in picked {
+        if made.Tests[i].Program > 0 && made.Tests[i].Skip == null {
+            wanted[made.Tests[i].Program] = 1
+        }
+    }
+
+    mut each = [ToLink(made.Ir, made.Libraries, made.Whole, executable, made.Files)]
+    for i in 0..<programs.Count {
+        if wanted.ContainsKey(i + 1) {
+            each.Add(ToLink(programs[i].Ir, programs[i].Libraries, programs[i].Whole, MockPath(executable, i + 1, windows), made.Files))
+        }
+    }
+
+    return each
+}

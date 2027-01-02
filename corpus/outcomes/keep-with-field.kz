@@ -1,0 +1,30 @@
+// expect: output
+// | too long
+// | cut
+// | too long
+// rules: O4, D5
+
+data TooLong
+
+data Page(int Number, string | TooLong Title)
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+void Show(Page page) {
+    match page.Title {
+        string s => print(s)
+        TooLong => print("too long")
+    }
+}
+
+first = Page(1, "whole")
+
+// a field after `with` keeps the cases, as an assignment to that field does
+Show(first with { Title = Cut("longer") })
+Show(first with { Title = first.Number == 1 ? Cut("cut") : "none" })
+Show(first with {
+    Title = match first.Number {
+        1 => Cut("longer")
+        else => "none"
+    }
+})

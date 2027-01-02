@@ -1,0 +1,226 @@
+// ---- a call that goes on in the value it was called on (D16, N5, issue K1203) ------------------------------------------------------------
+
+// D16, N5: a `mut` method that runs on a value of a nullable place, `w.One?.Gone(w)`, keeps the value it was called on to its end where code it runs sets the
+// place to `null`, and what it writes from then on is lost (section 4). The call writes down the nullable places its place lies in (LiesIn), one record for
+// each in the list its heap keeps of the open handles (StepsHeld, the runtime's `HandleListed`), and an assignment that can put `null` into a place of such a
+// type asks that list (StoreReached, std's `PlaceKept`): where a call works in the place, the assignment writes the tag alone, so that the value stays in the
+// room of the `null` and the last of the calls lets go of it, as the C# emitter's `Emitter.Steps.cs` writes it. As with the marks of issue K891 the first
+// reading of a program writes neither: it finds the types of the places calls lie in and of those that an assignment can set to `null`, and a program in which
+// the two meet (MarksMet) is read again with both (Generate).
+
+// Whether a place of the type can hold `null` or a `data` value that a `mut` method works in where it stands.
+bool TakesStep(Emit e, Type type) => IsNullable(e, type) && IsData(NonNull(e, type)) && !IsClass(e, NonNull(e, type))
+
+// Whether the calls of this reading write down the places of the type, which then hold a tag of their own beside the value (Niche).
+bool IsStepped(Emit e, Type type) => e.CountAt.ContainsKey("steps told") && e.CountAt.ContainsKey("stepped {TypeName(type)}")
+
+// A nullable place in which the place of a call lies with no block between the two, and which other code reaches: written down by the call
+// where the code it runs leads to an instance; none on the way to the list or the map a place stands in, which the call holds.
+void LiesIn(Emit e, Grounds within, Type type, string place) {
+    if !within.Leads || within.Around || !TakesStep(e, type) {
+        return
+    }
+
+    e.CountAt["steps {TypeName(type)}"] = 1
+    if IsStepped(e, type) {
+        within.Steps.Add(Value(type, place, false))
+    }
+}
+
+// The records of the nullable places a call works in, made once the call has its last place, and taken off the list at every way out of
+// the statement (Released), where the last call that works in a place set to `null` lets go of the value it left there: the place's
+// address, -2 where a handle has its descriptor, 0 while no value is left there, and 1 so that no walk of the list closes it.
+void StepsHeld(Emit e, Grounds within) {
+    for step in within.Steps {
+        entry = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {HandleSize()})")
+        Line(e, "  store ptr {step.Ir}, ptr {entry}")
+        Line(e, "  store i32 -2, ptr {HandlePart(e, entry, 8)}")
+        Line(e, "  store i32 0, ptr {HandlePart(e, entry, 12)}")
+        Line(e, "  store i32 1, ptr {HandlePart(e, entry, 52)}")
+        Line(e, "  call void {Fn(e, "rt.common.HandleListed.")}(ptr {entry})")
+        e.Held.Add(Value(step.Type, "step {entry}", false))
+    }
+}
+
+// Whether a held value stands for a record of a place a call works in (StepsHeld).
+bool IsStep(Value v) => v.Ir.StartsWith("step ")
+
+// The end of a call's record `%a0`: the value left in the room of its place let go of, where no other call works in the place.
+void StepEndedBody(Emit e, Type type) {
+    place = Got(e, "call ptr {Fn(e, "std.PlaceLeft.")}(ptr %a0)")
+    left = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {place}, null")}, label %{done}, label %{left}")
+    Open(e, left)
+    inner = NonNull(e, type)
+    if Counted(e, inner) {
+        Released(e, Value(inner, Got(e, "load {Ir(inner)}, ptr {InnerPlace(e, type, place)}"), false))
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  ret void")
+}
+
+// The nullable types whose place an assignment of a value of the type `given` to a place of `type` can set to `null`, written down: of
+// `null` itself the place's own, and of another value each that stands in it with no block between them.
+void CanSetNull(Emit e, Type type, Type given) {
+    asked = given == NullType() ? type : given
+    known = "nulls of {TypeName(asked)}"
+    if e.CountAt.ContainsKey(known) {
+        return
+    }
+
+    e.CountAt[known] = 1
+    mut found = Map<string, int>()
+    NullablesIn(e, asked, mut found)
+    for name, _ in found {
+        e.CountAt["nulled {name}"] = 1
+    }
+}
+
+// Whether a value of the type has a nullable place in it, with no block between them, that a call writes down.
+bool HoldsStep(Emit e, Type type) {
+    if !e.CountAt.ContainsKey("steps told") {
+        return false
+    }
+
+    mut within = Map<string, int>()
+    NullablesIn(e, type, mut within)
+    mut found = false
+    for name, _ in within {
+        found = found || e.CountAt.ContainsKey("stepped {name}")
+    }
+
+    return found
+}
+
+// The names of the nullable types of `data` values that stand in a value of the type with no block between them, its own among them.
+void NullablesIn(Emit e, Type type, mut Map<string, int> found) {
+    if IsUnion(type) {
+        if TakesStep(e, type) {
+            found[TypeName(type)] = 1
+        }
+
+        for c in CasesOf(e, type) {
+            NullablesIn(e, c, mut found)
+        }
+    } else if IsData(type) && !IsBlock(e, type) {
+        for f in FieldsOf(e, type) {
+            NullablesIn(e, f.Type, mut found)
+        }
+    }
+}
+
+// A value stored into a place that held one of its type (StoreOver) and that other code reaches, a call that works in it among it: where
+// the heap keeps a record the value goes in part by part, so that each nullable place a call works in keeps its value under a `null`.
+void StoreReached(Emit e, Value v, string place) {
+    if HoldsStep(e, v.Type) {
+        Line(e, "  call void {OtherHelper(e, "store.reached", v.Type)}(ptr {place}, {Ir(v.Type)} {v.Ir})")
+    } else {
+        StoreOver(e, v, place)
+    }
+}
+
+// The function StoreReached calls for a type, the place `%a0` and the value `%a1`: whether the list of the heap holds anything first.
+void ReachedBody(Emit e, Type type) {
+    v = Value(type, "%a1", false)
+    held = Label(e)
+    plain = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.PlacesHeld.")}()")}, label %{held}, label %{plain}")
+    Open(e, held)
+    Line(e, "  call void {OtherHelper(e, "store.kept", type)}(ptr %a0, {Ir(type)} %a1)")
+    Line(e, "  ret void")
+    Open(e, plain)
+    StoreOver(e, v, "%a0")
+    Line(e, "  ret void")
+}
+
+// A part of a value stored part by part (KeptPlaceBody).
+void StorePart(Emit e, Value v, string place) {
+    if HoldsStep(e, v.Type) {
+        Line(e, "  call void {OtherHelper(e, "store.kept", v.Type)}(ptr {place}, {Ir(v.Type)} {v.Ir})")
+    } else {
+        StoreOver(e, v, place)
+    }
+}
+
+// The value `%a1` stored into the place `%a0`, which calls can work in: a `data` value field by field, and a nullable one by std's
+// `PlaceKept`, which says whether the value in the place's room stays, for the calls that work in it, under the tag alone.
+void KeptPlaceBody(Emit e, Type type) {
+    v = Value(type, "%a1", false)
+    if !IsUnion(type) {
+        fields = FieldsOf(e, type)
+        for i in 0..<fields.Count {
+            StorePart(e, Value(fields[i].Type, FieldOf(e, type, "%a1", i), false), Got(e, "getelementptr {Ir(type)}, ptr %a0, i32 0, i32 {i}"))
+        }
+
+        Line(e, "  ret void")
+        return
+    }
+
+    if TakesStep(e, type) {
+        inner = NonNull(e, type)
+        none = TagOf(e, NullType())
+        tag = Tag(e, v)
+        width = TagIr(e, type)
+        was = Got(e, "icmp ne {width} {Tag(e, Value(type, Got(e, "load {Ir(type)}, ptr %a0"), false))}, {none}")
+        becomes = Got(e, "icmp ne {width} {tag}, {none}")
+        into = Label(e)
+        plain = Label(e)
+        if IsStepped(e, type) {
+            kept = Label(e)
+            done = Label(e)
+            Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.PlaceKept.")}(ptr %a0, i1 {was}, i1 {becomes})")}, label %{kept}, label %{plain}")
+            Open(e, kept)
+            // the value in the room stays, for the calls that work in it
+            Line(e, "  store {width} {tag}, ptr %a0")
+            Line(e, "  br i1 {becomes}, label %{into}, label %{done}")
+            Open(e, done)
+            Line(e, "  ret void")
+        } else {
+            Line(e, "  br i1 {Got(e, "and i1 {was}, {becomes}")}, label %{into}, label %{plain}")
+        }
+
+        Open(e, into)
+        StorePart(e, Payload(e, v, inner), InnerPlace(e, type, "%a0"))
+        Line(e, "  ret void")
+        Open(e, plain)
+    }
+
+    StoreOver(e, v, "%a0")
+    Line(e, "  ret void")
+}
+
+// ---- a change made in the block a running call stands in (M3, M5, D16, issue K1202) ------------------------------------------------------
+
+// Whether a change that keeps the length of a list or a map, the write of an item, of an entry that is there already or of a part of one,
+// and one of a part of a value in a block of its own, tells the calls that run on a place in the block from its other holders, so that it is
+// made in the block itself where one value alone holds it beside them (section 4): where a call marks blocks of the type. The first reading
+// writes the type down (MarksMet).
+bool ChangesInPlace(Emit e, Type type) {
+    name = TypeName(Family(e, type))
+    if !e.CountAt.ContainsKey("marks") {
+        e.CountAt["changes {name}"] = 1
+        return false
+    }
+
+    return e.CountAt.ContainsKey("stands in {name}")
+}
+
+// Whether a value beside the one that is changed holds the block, the calls that run on a place in it left out: each holds it once, with its mark.
+string HeldByOthers(Emit e, string block) {
+    count = Got(e, "load i64, ptr {block}")
+    all = Got(e, "and i64 {count}, 1099511627775")
+    return Got(e, "icmp ne i64 {Got(e, "sub i64 {all}, {Got(e, "ashr i64 {count}, 40")}")}, 1")
+}
+
+// M3: the block of the list in the slot, copied where other values hold it (Copied), before a change that keeps its length.
+void CopiedForItem(Emit e, string slot, Type item) {
+    list = ItemList(item)
+    if ChangesInPlace(e, list) {
+        Line(e, "  call void {OtherHelper(e, "list.alone", list)}(ptr {slot})")
+    } else {
+        Copied(e, slot, item)
+    }
+}

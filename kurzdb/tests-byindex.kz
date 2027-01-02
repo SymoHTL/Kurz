@@ -1,0 +1,179 @@
+// What the code of a query sees of a table that it goes over by the index of a field. Each query is written here as the compiler would write it.
+
+data Trader([Key] int Id, string Name)
+allow unused-index data Deal([Key] int Id, [Index] string? City, [Unique] long? Number, [Index] int Cents, Ref<Trader> By, string Note)
+data Fair(Table<int, Trader> Traders, Table<int, Deal> Sales)
+
+// Each row of the range in one text, which has the key alone, the field and the key, a field that the index does not have, or all of the row.
+vouch pure List<string> | StoreFailed SaidIn<P, Q>(Inside t, TableWays ways, string field, Bounds<Q> between, Nulls nulls, int reads) {
+    c = t.RowsBy<int, Deal, P, Q>("Sales", field, ways, between, nulls)
+    mut all = List<string>()
+    while c.Move() {
+        match reads {
+            0 => all.Add("{c.Key()}")
+            1 => all.Add("{c.Value()} {c.Key()}")
+            2 => all.Add("{c.Field<string>(5)} {c.Key()} {c.Value()}")
+            else => {
+                named = "{c.Is<string>(5, "note 7")} {c.Is<string?>(1, "Graz")} {c.Is<string?>(1, "Gra")} {c.Is<string?>(1, "")} {c.Is<string?>(1, null)}"
+                all.Add("{c.Row()} {named} {c.Is<long?>(2, 951L)} {c.Is<long?>(2, null)} {c.Is<int>(3, 255)}")
+            }
+        }
+    }
+
+    return all
+}
+
+string SaidOf(Deal s, string value, int reads) => match reads {
+    0 => "{s.Id}"
+    1 => "{value} {s.Id}"
+    2 => "{s.Note} {s.Id} {value}"
+    else => "{s} {JudgedOf(s)}"
+}
+
+// which of its fields are equal to a value, as the cursor is asked for it
+string JudgedOf(Deal s) {
+    named = "{s.Note == "note 7"} {s.City == "Graz"} {s.City == "Gra"} {s.City == ""} {s.City == null}"
+    return "{named} {s.Number == 951L} {s.Number == null} {s.Cents == 255}"
+}
+
+vouch pure List<string> | StoreFailed SaidBy<P: Crosses, Q: Crosses>(Fair m, string field, Bounds<Q> between, Nulls nulls, int reads) {
+    here = m.Sales.On.Here()
+    known = m.Sales.On.Known()
+    if here != null && known != null {
+        return SaidIn<P, Q>(here, known, field, between, nulls, reads)
+    }
+
+    mut tried = 0
+    while true {
+        return m.Sales.On.Asked(tried).Ask<List<string>>((inside, ways) => SaidIn<P, Q>(inside, ways, field, between, nulls, reads)) within (Patience()) else {
+            Waits => {
+                tried = tried + 1
+                continue
+            }
+            StoreFailed f => return f
+        }
+    }
+}
+
+Deal DealAt(int i, Draws draws) {
+    cities = ["", "Graz", "Graz an der Mur", "Wien", "a\0b", "a", "Öblarn"]
+    n = draws.Below(9)
+    // the last byte of 255 is as large as it can be, and what stands behind it is 256
+    cents = [-200, 0, 255, 256, 511]
+    return Deal(i, n < 7 ? cities[n] : null, draws.Below(3) == 0 ? null : long(1000 - i * 7), cents[draws.Below(5)], Ref.To<Trader>(draws.Below(3)),
+        i % 11 == 0 ? LongText(i) : "note {i}")
+}
+
+void AllDealt(Store<Fair> store, List<Deal> rows) {
+    store.Begin().Write(tx => {
+        for i in 0..<3 {
+            tx.Traders.Put(Trader(i, "trader {i}"))
+        }
+
+        for r in rows {
+            check(PutIn(tx.Sales, r.Id, r) == "in")
+        }
+
+        return 0
+    }, wait: false) else {
+        else => throw "no commit"
+    }
+}
+
+bool Within<Q>(Q? value, Bounds<Q> b, Nulls nulls, (Q, Q) => int order) {
+    low = b.From
+    high = b.To
+    if value == null {
+        return nulls == Nulls.Alone || nulls == Nulls.Among && low == null && high == null
+    }
+
+    if nulls == Nulls.Alone {
+        return false
+    }
+
+    return (low == null || order(value, low) > 0 || !b.After && order(value, low) == 0) && (high == null || order(value, high) < 0 || b.With && order(value, high) == 0)
+}
+
+// What a list of the rows gives: those of the range, ordered by the field, `null` first, and by their keys where they have the same value there.
+List<string> WantedOf<Q>(List<Deal> rows, Bounds<Q> b, Nulls nulls, int reads, (Deal) => string value, (Deal) => Q? plain, (Q, Q) => int order) {
+    mut all = List<Deal>()
+    for s in rows {
+        if !Within(plain(s), b, nulls, order) {
+            continue
+        }
+
+        mut at = 0
+        while at < all.Count && Compared(plain(all[at]), plain(s), all[at].Id - s.Id, order) < 0 {
+            at = at + 1
+        }
+
+        all.Insert(at, s)
+    }
+
+    mut said = List<string>()
+    for k in 0..<all.Count {
+        s = all[b.Back ? all.Count - 1 - k : k]
+        said.Add(SaidOf(s, value(s), reads))
+    }
+
+    return said
+}
+
+int Compared<Q>(Q? a, Q? b, int ids, (Q, Q) => int order) {
+    if a == null || b == null {
+        return a == null && b == null ? ids : (a == null ? -1 : 1)
+    }
+
+    first = order(a, b)
+    return first == 0 ? ids : first
+}
+
+// Asks for each range that two of these ends make, and says how many rows came.
+int HoldBy<P: Crosses, Q: Crosses>(Fair m, List<Deal> rows, string field, List<Q?> ends, (Deal) => string value, (Deal) => Q? plain, (Q, Q) => int order) {
+    mut came = 0
+    mut asked = 0
+    for from in ends {
+        for to in ends {
+            for how in 0..<8 {
+                b = Bounds<Q>(from, how % 2 == 1, to, how / 2 % 2 == 1, how / 4 == 1)
+                each = [Nulls.Among, Nulls.Alone, Nulls.Not]
+                nulls = from == null && to == null ? each[how % 3] : Nulls.Among
+                reads = (asked + came) % 4
+                want = WantedOf(rows, b, nulls, reads, value, plain, order)
+                got = SaidBy<P, Q>(m, field, b, nulls, reads) else {
+                    StoreFailed f => throw ToldBy(f)
+                }
+                check(got == want)
+                asked = asked + 1
+                came = came + want.Count
+            }
+        }
+    }
+
+    return came
+}
+
+int HoldAll(Fair m, List<Deal> rows) {
+    texts = (string a, string b) => KeyOrder(a.Bytes, b.Bytes)
+    numbers = (long a, long b) => a < b ? -1 : (a > b ? 1 : 0)
+    mut seen = HoldBy<string?, string>(m, rows, "City", [null, "", "Graz", "a", "zz"], s => "{s.City}", s => s.City, texts)
+    seen = seen + HoldBy<long?, long>(m, rows, "Number", [null, 1000L, 650L, 651L, -5000L], s => "{s.Number}", s => s.Number, numbers)
+    seen = seen + HoldBy<int, int>(m, rows, "Cents", [null, -200, 1, 255, 256, int.MaxValue], s => "{s.Cents}", s => s.Cents, (a, b) => numbers(long(a), long(b)))
+    return seen + HoldBy<Ref<Trader>, Ref<Trader>>(m, rows, "By", [null, Ref.To<Trader>(1), Ref.To<Trader>(5)], s => "{s.By}", s => s.By, (a, b) => a.Key - b.Key)
+}
+
+test "a query by an index sees the rows of its range as a list has them that is sorted by the field, outside of a block and in one that reads" within 60s {
+    Gone("byindex-a.db")
+    store = OpenedAs<Fair>("byindex-a.db")
+    m = store.Tables()
+    draws = Draws(3U)
+    mut rows = List<Deal>()
+    for i in 0..<90 {
+        rows.Add(DealAt(i, draws))
+    }
+    AllDealt(store, rows)
+    check(HoldAll(m, rows) > 3000)
+    all = rows
+    check((store.Begin().Read(s => long(HoldAll(s, all))) else { StoreFailed f => throw ToldBy(f) }) > 3000L)
+    Gone("byindex-a.db")
+}

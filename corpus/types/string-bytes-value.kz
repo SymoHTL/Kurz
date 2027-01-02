@@ -1,0 +1,25 @@
+// expect: output
+// | [104, 195, 169]
+// | [104, 195, 169, 33]
+// | 5
+// | hé!
+// | [97, 46, 107, 122]
+// | [97]
+// | [46, 107, 122]
+// | [46]
+// rules: T15
+
+s = "hé"
+print(s.Bytes)
+t = "{s}!"
+mut b = t.Bytes
+print(b)
+b.Add(33)
+print(b.Count)
+print(t)
+
+// the parts of a path are texts as any other (issue K1418)
+print(Path.GetFileName("ab/a.kz").Bytes)
+print(Path.GetDirectoryName(Path.Combine("a", "b")).Bytes)
+print(Path.GetExtension("a.kz").Bytes)
+print(Path.GetDirectoryName("a").Bytes)

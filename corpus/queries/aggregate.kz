@@ -1,0 +1,16 @@
+// expect: output
+// | 1234
+// | 5
+// | 1234
+// | 80
+// rules: Q8
+
+xs = [1, 2, 3, 4]
+
+// from the first row on, so that one row is given back with no call
+print(from x in xs aggregate (a, b) => a * 10 + b)
+print(from x in [5] aggregate (a, b) => a * 10 + b)
+
+// from a start value, whose type the result has
+print(from x in xs aggregate "", (text, n) => "{text}{n}")
+print(from x in xs select x * 2 aggregate 100, (a, b) => a - b)

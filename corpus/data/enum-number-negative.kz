@@ -1,0 +1,7 @@
+// expect: output
+// | -1
+// rules: D20
+
+enum Level { High = 1, Low = -1 }
+
+print(Level.Low.Number)

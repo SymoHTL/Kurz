@@ -1,0 +1,48 @@
+// expect: output
+// | 25
+// | third
+// | 4
+// | 7
+// | 2
+// rules: C11
+
+mut n = 1
+square = loop {
+    if n * n > 20 {
+        break n * n
+    }
+    n = n + 1
+}
+print(square)
+
+mut i = 0
+third = loop {
+    i = i + 1
+    if i < 3 {
+        continue
+    }
+    match i {
+        3 => break "third"
+        else => print(i)
+    }
+}
+print(third)
+
+print(loop {
+    break 4
+})
+
+mut k = 0
+loop {
+    k = k + 1
+    while true {
+        break
+    }
+    if k == 7 {
+        break
+    }
+}
+print(k)
+
+loop = 2
+print(loop)

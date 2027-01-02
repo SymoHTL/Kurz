@@ -1,0 +1,213 @@
+// a program whose `raw` block holds the statement, after a variable of each kind an operand takes
+string Asked(string statement) => "mut long n = 1\nmut int i = 2\nmut sbyte b = 3\nmut double x = 1.5\nraw \{\n    {statement}\n    print(n + long(i))\n    print(x)\n    print(b)\n}\n"
+
+test "an operand is an output, an input or both, with its constraint, its value and its store (R11)" {
+    check(Writes(Asked("asm(\"add \{r}, 1\", r = inout(reg) n)"), "asm sideeffect alignstack inteldialect \"add $\{0:q}, 1\", \"=&r,0,~\{dirflag},~\{fpsr},~\{flags},~\{memory}\"(i64 %"))
+    check(Writes(Asked("asm(\"mov \{r:e}, \{v:e}\", r = lateout(reg) n, v = in(reg) i)"), "\"mov $\{0:k}, $\{1:k}\", \"=r,r,~"))
+    check(Writes(Asked("asm(\"mul \{f}\", f = in(reg) n, inlateout(\"rax\") 4L => n, lateout(\"rdx\") _)"), "\"mul $\{2:q}\", \"=\{ax},=\{dx},r,0,~"))
+    check(Writes(Asked("asm(\"mov \{r}, \{v}\", r = out(reg_byte) b, v = in(reg_byte) b)"), "\"mov $\{0}, $\{1}\", \"=&q,q,~"))
+    check(Writes(Asked("asm(\"addsd \{a}, \{b}\", a = inout(xmm_reg) x, b = in(xmm_reg) 2.5)"), "\"addsd $\{0:x}, $\{2:x}\", \"=&x,0,x,~"))
+    check(Writes(Asked("asm(\"movq \{a}, \{b}\", a = out(xmm_reg) x, b = in(reg) x)"), "\"=&x,r,~") && Writes(Asked("asm(\"movq \{a}, \{b}\", a = out(xmm_reg) x, b = in(reg) x)"), "bitcast double %"))
+    check(Writes(Asked("asm(\"xor \{}, \{}\", out(reg) n, out(reg) _)"), "call \{ i64, i64 } asm ") && Writes(Asked("asm(\"xor \{0}, \{1}\", out(reg) n, out(reg) _)"), "extractvalue \{ i64, i64 } %"))
+    check(Writes(Asked("asm(\"mov \{r}, \{k}\", r = out(reg) n, k = const 40 + 2)"), "\"mov $\{0:q}, 42\""))
+}
+
+test "the options say what an `asm` keeps, and its templates are joined by line ends (R11)" {
+    check(Writes(Asked("asm(\"lea \{o}, [\{i} + \{i}]\", i = in(reg) 21, o = out(reg) n, options(pure, nomem, nostack))"), "asm inteldialect \"lea $\{0:q}, [$\{1:q} + $\{1:q}]\", \"=&r,r,~\{dirflag},~\{fpsr},~\{flags}\"(i32 21) nounwind willreturn memory(none), !srcloc !\{i64 6}"))
+    check(Writes(Asked("asm(\"nop\", options(nomem, preserves_flags))"), "asm sideeffect alignstack inteldialect \"nop\", \"\"() nounwind memory(inaccessiblemem: readwrite)"))
+    check(Writes(Asked("asm(\"movq $7, \{r}\", r = out(reg) n, options(att_syntax))"), "asm sideeffect alignstack \"movq $$7, $\{0:q}\""))
+    check(Writes(Asked("asm(\"nop\",\n        \"nop\")"), "\"nop\\0Anop\"") && Writes(Asked("asm(\"# \{\{}}\")"), "\"# \{}\""))
+    check(Writes(Asked("asm(\"ud2\", options(noreturn))"), "!srcloc !\{i64 6}\n  unreachable\n"))
+    check(Writes(Asked("asm(\"mov ecx, 3\", clobber_abi(\"sysv64\"))"), "\"=\{ax},=\{cx},=\{dx},=\{si},=\{di},=\{r8},"))
+    check(!Writes(Asked("asm(\"mov ecx, 3\", clobber_abi(\"win64\"))"), "=\{si}") && Writes(Asked("asm(\"mov ecx, 3\", clobber_abi(\"win64\"))"), "~\{xmm16}"))
+}
+
+test "an `asm` stands in raw code, and its operands are Rust's (R11)" {
+    check(Verdict("asm(\"nop\")\n") == "1 raw-required")
+    for refused in [
+        "asm(\"mov \{r}, 1\", r = out(vreg) n)",
+        "asm(\"mov \{r}, 1\", r = inner(reg) n)",
+        "asm(\"mov \{r}, 1\", r = out(reg) n => n)",
+        "asm(\"mov \{r}, 1\", r = in(reg) _)",
+        "asm(\"mov \{r}, 1\", r = out(reg_byte) n)",
+        "asm(\"mov \{q}, 1\")",
+        "asm(\"mov \{, 1\")",
+        "asm(\"mov }, 1\")",
+        "asm(\"nop\", in(reg) n)",
+        "asm(\"mov \{r:q}, 1\", r = out(reg) n)",
+        "asm(\"mov \{r} \{}, 1\", r = out(reg) n, out(reg) n)",
+        "asm(\"nop\", out(\"rax\") n, out(\"eax\") i)",
+        "asm(\"nop\", in(\"rax\") n, out(\"al\") b)",
+        "asm(\"nop\", out(\"rsp\") n)",
+        "asm(\"nop\", out(\"rqx\") n)",
+        "asm(\"mov \{r}, 1\", r = out(reg) n, options(pure))",
+        "asm(\"nop\", options(nomem, readonly))",
+        "asm(\"mov \{r}, 1\", r = out(reg) n, options(noreturn))",
+        "asm(\"nop\", options(quick))",
+        "asm(\"mov \{r}, 1\", r = out(reg) n, clobber_abi(\"C\"))",
+        "asm(\"nop\", clobber_abi(\"rust\"))",
+        "asm(\"mov \{r}, \{k}\", r = out(reg) n, k = const n)",
+        "asm(\"mov \{r}, 1\", r = inout(reg) n => i)",
+        "asm(\"mov \{r}, 1\", r = out(reg) n + 1)",
+    ] {
+        check("{refused} {Verdict(Asked(refused))}" == "{refused} 6 asm-operand")
+    }
+
+    check(Verdict(Asked("asm(\"nop\", options(pure))")) == "6 asm-operand")
+    // the C# checker gives `unused-variable` for both variables beside it
+    check(Verdict("n = 1L\nm = 2L\nraw \{\n    asm(\"nop\", out(\"rax\") n, out(\"rcx\") m)\n}\n") == "4 assign-immutable")
+    check(Verdict("n = 1L\nmut long m = 2\nraw \{\n    asm(\"nop\", out(\"rax\") n, out(\"rcx\") m)\n}\n") == "4 assign-immutable")
+    check(Verdict(Asked("asm(\"nop\tnop\")")) == "ok true")
+    check(Verdict(Asked("asm(\"nop\", in(\"rax\") n, lateout(\"rax\") n)")) == "ok true")
+    check(Verdict("n = 1\nraw \{\n    asm(\"mov \{r}, 1\", r = out(reg) n)\n}\nprint(n)\n") == "3 assign-immutable")
+    check(Verdict(Asked("asm(n)")) == "6 syntax" && Verdict(Asked("asm(\"vaddps \{r}\", r = in(ymm_reg) x)")) == "6 not supported" && Verdict(Asked("asm(\"nop\", out(\"k1\") _)")) == "6 not supported")
+}
+
+test "a label in a template is a local one of digits other than 0 and 1 (R11)" {
+    for named in ["loop:", "nop; .Lend:", "_x$1 : nop"] {
+        check("{named} {Verdict(Asked("asm(\"{named}\")"))}" == "{named} 6 named-asm-label")
+    }
+
+    check(Verdict(Asked("asm(\"\{r}:\", r = out(reg) n)")) == "6 named-asm-label")
+    check(Verdict(Asked("asm(\"0:\")")) == "6 binary-asm-label" && Verdict(Asked("asm(\"10: nop\")")) == "6 binary-asm-label")
+    for clean in ["2: jmp 2b", "2: again:", "nop // loop:", "mov rax, fs:0", "mov rax, qword ptr [rax]"] {
+        check("{clean} {Verdict(Asked("asm(\"{clean}\")"))}" == "{clean} ok true")
+    }
+
+    check(Verdict(Asked("asm(\"0: nop\", options(att_syntax))")) == "ok true")
+}
+
+test "a `naked` function is assembly at the module's level, called in the C calling convention (R12)" {
+    seven = "naked long Seven() \{\n    asm(\"mov eax, 7\", \"ret\")\n}\nprint(Seven())\n"
+    check(Writes(seven, "module asm \"\\22f.Seven.1\\22:\"\n") && Writes(seven, "module asm \"mov eax, 7\"\n") && Writes(seven, "module asm \".type \\22f.Seven.1\\22,@function\"\n") && Writes(seven, "declare dso_local i64 @\"f.Seven.1\"()"))
+    check(!Writes(seven, "define internal i64 @\"f.Seven.1\""))
+    jump = "long Eight() => 8\nnaked long Seven(long a) \{\n    asm(\"jmp \{f}\", f = sym Eight)\n}\nprint(Seven(1))\n"
+    check(Writes(jump, "module asm \"jmp \\22f.Eight.1\\22\"\n") && Writes(jump, "@llvm.compiler.used = appending global [1 x ptr] [ptr @\"f.Eight.1\"], section \"llvm.metadata\""))
+    check(Verdict("naked long Seven() \{\n    asm(\"mov eax, \{r}\", r = out(reg) _)\n}\nprint(Seven())\n") == "2 naked-body")
+    check(Verdict("naked long Seven() \{\n    return 7\n}\nprint(Seven())\n") == "2 naked-body" && Verdict("naked void Nothing() \{\n}\nNothing()\n") == "1 naked-body")
+    check(Verdict("naked void Twice() \{\n    asm(\"ret\")\n    asm(\"ret\")\n}\nTwice()\n") == "3 naked-body")
+    check(Verdict("naked void F() \{ x = 1\n    asm(\"ret\")\n}\nF()\n") == "1 naked-body")
+    // I4: a contract on one is not read, whose body is its every instruction
+    check(Verdict("naked void F(int n) requires n > 0 \{\n    asm(\"ret\")\n}\nF(1)\n") == "1 not supported")
+    check(Verdict("naked void F(int n) \{\n    asm(\"ret\")\n}\nF(1)\n") == "ok true")
+    check(VerdictWith(seven, List<string>()) == "1 naked-not-allowed" && VerdictWith("{seven}x = 1\nx = 2\nprint(x)\n", List<string>()) == "1 naked-not-allowed")
+    check(VerdictWith("{seven}{seven.Replace("Seven", "Eight")}", List<string>()) == "1 naked-not-allowed")
+    check(Verdict("data P(int X) \{\n    naked int Seven() \{\n        asm(\"ret\")\n    }\n}\nprint(P(1))\n") == "2 syntax")
+    check(Verdict("class P(int X) \{\n    naked int Seven() \{\n        asm(\"ret\")\n    }\n}\nprint(P(1).X)\n") == "2 syntax")
+    check(Verdict("naked = 1\nprint(1)\n") == "1 reserved-word" && Verdict("asm = 1\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("naked long Seven(string s) \{\n    asm(\"ret\")\n}\nprint(1)\n") == "1 not supported")
+    // R12, R15: one in the C calling convention, whose two grants are asked for, the one of `naked` first
+    c = "naked extern \"C\" long Seven() \{\n    asm(\"mov eax, 7\", \"ret\")\n}\nprint(Seven())\n"
+    check(Verdict(c) == "ok true" && VerdictWith(c, ["raw"]) == "1 native-not-allowed")
+    check(VerdictWith(c, ["native"]) == "1 naked-not-allowed" && VerdictWith(c, List<string>()) == "1 naked-not-allowed")
+    check(Verdict(c.Replace("\"C\"", "\"D\"")) == "1 syntax" && Verdict(c.Replace(" \"C\"", "")) == "1 not supported")
+}
+
+test "white space stands around a placeholder and a tab in a template, whose text is any but a name's (R11, L13)" {
+    check(Verdict(Asked("asm(\"inc \{n }\", n = inout(reg) n)")) == "ok true")
+    check(Verdict(Asked("asm(\"inc \{n}\t\", n = inout(reg) n)")) == "ok true" && Verdict(Asked("asm(\"inc\t\{n}\", n = inout(reg) n)")) == "ok true")
+    check(Verdict(Asked("asm(\"# ü\", \"inc \{n}\", n = inout(reg) n)")) == "ok true")
+    check(Verdict(Asked("asm(\"inc \{ü}\", ü = inout(reg) n)")) == "6 syntax")
+}
+
+test "a module holds the `asm`s its program reaches, in the order of their functions' first uses, a guarded block's before its function's (R11, R12, R18)" {
+    marked = "  call void asm sideeffect \"nop\", \"\"() nounwind, !srcloc !\{i64 "
+    bare = "module asm \".pushsection .text\"{NakedMark()}2 f.Bare\nmodule asm \".popsection\"\nmodule asm \".pushsection .text\"{NakedMark()}5 f.Last\nmodule asm \".popsection\"\nmodule asm \".pushsection .text\"{NakedMark()}8 f.Gone\nmodule asm \".popsection\"\n"
+    text = "%t = type \{ i32 }\n{bare}@table = private constant ptr @\"f.Tabled\"\ndeclare dso_local void @\"f.Bare\"()\ndeclare dso_local void @\"f.Last\"()\ndeclare dso_local void @\"f.Gone\"()\n"
+    one = "define internal void @\"f.One\"() \{\n{marked}11}\n  ret void\n}\n"
+    block = "define internal void @\"f.Two.guarded.4.1\"() \{\n{marked}21}\n  ret void\n}\n"
+    two = "define internal void @\"f.Two\"() \{\n{marked}22}\n  call void @\"f.Two.guarded.4.1\"()\n  call void @\"f.Bare\"()\n  ret void\n}\n"
+    gone = "define internal void @\"f.Unused\"() \{\n{marked}31}\n  call void @\"f.Gone\"()\n  ret void\n}\n"
+    plain = "define internal void @\"f.Plain\"() \{\n  ret void\n}\n"
+    tabled = "define internal void @\"f.Tabled\"() \{\n  ret void\n}\n"
+    start = "define void @kz.main() \{\n  call void @\"f.Last\"()\n  call void @\"f.Two\"()\n  call void @\"f.One\"()\n  ret void\n}\n"
+    read = ReachedAsms("{text}{one}{block}{two}{gone}{plain}{tabled}{start}\n!0 = !\{i32 1}\n".Bytes)
+    kept = string.FromUtf8Lossy(read.Ir)
+    check(read.Line == 21)
+    // `kz.main` names `Last` before `Two`, which names `Bare`; what nothing names leaves, and what a table names stays
+    first = kept.IndexOf("{NakedMark()}5 f.Last") ?? 9999
+    check(first < (kept.IndexOf("{NakedMark()}2 f.Bare") ?? 0) && !kept.Contains("f.Gone\nmodule"))
+    check(kept.EndsWith("{block}{two}{one}{tabled}{start}\n!0 = !\{i32 1}\n"))
+    check(string.FromUtf8Lossy(ReachedAsms("{text}{plain}{start}".Bytes).Ir).Contains("{NakedMark()}5 f.Last") && ReachedAsms("{text}{start}".Bytes).Line == 0)
+    // the module that is joined to the text of a runtime with no object defines `kz.main` as its own
+    own = ReachedAsms("{text}{one}{block}{two}{gone}{plain}{tabled}{start}\n!0 = !\{i32 1}\n".Replace("define void @kz.main", "define internal void @kz.main").Bytes)
+    check(own.Line == 21 && string.FromUtf8Lossy(own.Ir) == kept.Replace("define void @kz.main", "define internal void @kz.main"))
+}
+
+test "each `asm` of a module is taken out of its IR, a statement by its mark and a `naked` function's by the line behind its first (R11, R12)" {
+    line = "  %t1 = call i64 asm sideeffect inteldialect \"add $0, 1\", \"=r,0,s\"(i64 %t0, ptr @\"f.a, b\") nounwind, !srcloc !\{i64 7}"
+    one = AsmStatement(line) ?? AsmAlone(0, "", [], "")
+    check(one.Line == 7 && one.Rule == "R11")
+    check(one.Declared == ["declare void @\"f.a, b\"()"])
+    check(one.Ir == "  call i64 asm sideeffect inteldialect \"add $0, 1\", \"=r,0,s\"(i64 poison, ptr @\"f.a, b\") nounwind")
+    check(AsmStatement("  call void asm sideeffect \"nop\", \"\"() nounwind") == null) // the runtime's own has no mark
+    check(AsmStatement("  store i64 1, ptr %t0") == null)
+    check(NakedAt("module asm \".text\"{NakedMark()}12") == 12 && NakedAt("module asm \".text\"") == 0)
+    check(AsmInputs("i64 %t0, ptr @\"f.a, b\", i32 4") == ["i64 %t0", "ptr @\"f.a, b\"", "i32 4"])
+    check(AsmInputs("") == List<string>())
+}
+
+test "an `asm` is assembled behind the labels of the symbols the module defines, and what clang says of it is its first error (R11, R12)" {
+    labels = AsmLabels(["define internal i32 @\"f.One\"(i32 %a) \{", "define i32 @main() \{", "@kept = private constant i32 1", "@far = external global i32", "declare void @puts()", "  ret void"])
+    check(labels == [AsmLabel("f.One", "module asm \"\\22f.One\\22:\""), AsmLabel("main", "module asm \"\\22main\\22:\""), AsmLabel("kept", "module asm \"\\22.Lkept\\22:\"")])
+    calls = AsmTogether(labels, [AsmAlone(3, "R11", ["declare void @far()"], "  call void asm \"nop\", \"\"() nounwind")])
+    check(calls == "declare void @far()\nmodule asm \"\\22f.One\\22:\"\nmodule asm \"\\22.Lkept\\22:\"\ndefine void @main() \{\n  call void asm \"nop\", \"\"() nounwind\n  ret void\n}\n")
+    bare = AsmTogether(labels, [AsmAlone(3, "R12", [], "module asm \"ret\"")])
+    check(bare.EndsWith("module asm \"\\22main\\22:\"\nmodule asm \"\\22.Lkept\\22:\"\nmodule asm \"ret\"\n"))
+    check(AsmSaid("x.ll:1:1: note: a\n<inline asm>:1:2: error: invalid instruction mnemonic 'frob'\n") == "invalid instruction mnemonic 'frob'")
+}
+
+test "a release build's `asm`s are those its machine IR holds, one for each copy (R11)" {
+    first = AsmAlone(7, "R11", [], "  call void asm sideeffect \"nop\", \"\"() nounwind")
+    last = AsmAlone(9, "R11", [], "  call void asm sideeffect \"mov eax, 1\", \"\"() nounwind")
+    code = ["!4 = !\{i64 7}", "!5 = !\{i64 9}", "    INLINEASM &\"mov eax, 1\", 1 /* sideeffect */, !5", "    INLINEASM &nop, 1, !4", "    INLINEASM &nop, 1, !4 ", "    INLINEASM &pause, 1", "    RET64"]
+    check(AsmCopies(code, [first, last]) == [last, first, first])
+}
+
+test "`sym` names a function or state, and a name before `=` in an `asm` is no variable (R11, V5)" {
+    counted = "static mut long total = 0\nraw \{\n    asm(\"inc qword ptr [rip + \{t}]\", t = sym total)\n}\nprint(1)\n"
+    check(Writes(counted, "$\{0:c}") && Writes(counted, "\"s,~\{dirflag}"))
+    check(Verdict(Asked("asm(\"call \{f}\", f = sym n)")) == "6 asm-operand" && Verdict(Asked("asm(\"call \{f}\", f = sym 3)")) == "6 asm-operand")
+    check(Verdict(Asked("asm(\"mov \{r}, 1\",\n        r = out(vreg) n)")) == "7 asm-operand")
+}
+
+test "an `asm` is read on every processor and built for x86-64 alone, a `naked` function for each (R11, R12)" {
+    x86 = "module asm \".pushsection .text\"\nmodule asm \".type \\22rt.sys.Switch.1\\22,@function\"\nmodule asm \".intel_syntax noprefix\"\n"
+    arm = "module asm \".pushsection .text\"\nmodule asm \".type \\22rt.sys.Switch.1\\22,%function\"\n"
+    windows = "module asm \".pushsection .text,\\22xr\\22\"\nmodule asm \".def \\22rt.sys.Switch.1\\22\"\nmodule asm \".intel_syntax noprefix\"\n"
+    seven = "naked long Seven() \{\n    asm(\"ret\")\n}\nprint(Seven())\n"
+    check(OnProcessor(x86, "raw \{\n    asm(\"nop\")\n}\n") == "built" && OnProcessor(arm, "raw \{\n    asm(\"nop\")\n}\n") == "2 not supported")
+    check(OnProcessor(arm, "test \"one\" \{\n    raw \{\n        asm(\"nop\")\n    }\n}\nprint(1)\n") == "built") // Y7: no build holds a test
+    check(OnProcessor(arm, seven) == "built, %function, ret" && OnProcessor(windows, seven) == "built, .def, .intel_syntax, ret, .att_syntax")
+    check(RefusesAsm("<inline asm>:2:1: error: invalid instruction") && !RefusesAsm("error: no such file"))
+}
+
+// What a build of the source gives with a runtime whose `naked` functions are the assembly given, and the lines of its own that differ from
+// one processor or system to another. The runtime's object, which starts the program, is linked beside the module.
+string OnProcessor(string assembly, string source) {
+    mut said = ""
+    match ReadRuntime("{LinkedRuntime()}{assembly}".Bytes) {
+        Runtime rt => {
+            match Targeted([Source("a.kz", source.Bytes, "")], false, ["raw"], rt) {
+                Module made => {
+                    said = "built"
+                    for line in string.FromUtf8Lossy(made.Ir).Split("\n") {
+                        for word in ["%function", ".def", ".intel_syntax", "ret", ".att_syntax"] {
+                            if line.StartsWith("module asm") && line.Contains(word) {
+                                said = "{said}, {word}"
+                            }
+                        }
+                    }
+                }
+                Fail f => said = "{f.Line} {f.Id}"
+            }
+        }
+        Fail f => said = f.Text
+    }
+
+    if said.EndsWith(" ") {
+        return "{said}not supported"
+    }
+
+    return said
+}

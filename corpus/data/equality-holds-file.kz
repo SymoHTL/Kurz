@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 7
+// rules: D3
+
+data Journal(File Out)
+
+void Same(Journal a, Journal b) {
+    print(a == b)
+}
+
+print(1)

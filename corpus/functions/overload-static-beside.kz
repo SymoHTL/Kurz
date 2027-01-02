@@ -1,0 +1,28 @@
+// expect: output
+// | 3 4
+// | 5 9
+// | 7 b
+// rules: F12
+
+data Money(int Cents) {
+    pub int More(int cents) => Cents + cents
+
+    // a value of the type is one parameter more
+    pub static int More(Money first, int cents) => first.Cents + cents + 1
+}
+
+class Shop(int N) {
+    pub int Open(int n) => N + n
+
+    pub static int Open(Shop shop, int n) => shop.N * n
+}
+
+data Pair<V>(V First) {
+    pub int Count() => 7
+
+    pub static V Count(Pair<V> pair) => pair.First
+}
+
+print("{Money(1).More(2)} {Money.More(Money(1), 2)}")
+print("{Shop(3).Open(2)} {Shop.Open(Shop(3), 3)}")
+print("{Pair("a").Count()} {Pair.Count(Pair("b"))}")

@@ -1,0 +1,5 @@
+// expect: error unknown-name at 5
+// rules: V10
+
+// a core type's name is no value, and what it has no member for is named with it
+print(Bytes.Missing())

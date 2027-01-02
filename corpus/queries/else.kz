@@ -1,0 +1,23 @@
+// expect: output
+// | [1, 0]
+// | [1]
+// | none
+// | end
+// rules: Q1
+
+// an error case that a call in a clause gives goes to the `else` of that call, or it ends the query and leaves the function
+print(from t in ["1", "x"] select (int.Parse(t) else { ParseError => 0 }))
+
+List<int> | ParseError Read(List<string> texts) => from t in texts select int.Parse(t)
+
+print(Read(["1"]) else { ParseError => [0] })
+outer: for t in ["y"] {
+    ys = from u in [t] select int.Parse(u) else {
+        ParseError => {
+            print("none")
+            break outer
+        }
+    }
+    print(ys)
+}
+print("end")

@@ -1,0 +1,28 @@
+// expect: output
+// | 3
+// | refused
+// | bc
+// rules: S30
+
+// a `Write` on a file opened to read is refused by the system and takes nothing of what the buffer read ahead, so that a `Consume`
+// after it finds the bytes the `Fill` before it gave
+void | IoError Run() {
+    File.WriteAll("write-refused-keeps-buffer.txt", "abc".Bytes)
+    f = File.Open("write-refused-keeps-buffer.txt")
+    mut looked = Bytes()
+    print(f.Fill(mut looked))
+    f.Write("x".Bytes) else {
+        IoError => print("refused")
+    }
+
+    f.Consume(1)
+    mut rest = Bytes()
+    f.Read(mut rest, 9)
+    print(string.FromUtf8Lossy(rest))
+    f.Close()
+    File.Delete("write-refused-keeps-buffer.txt")
+}
+
+Run() else {
+    IoError e => print(e)
+}

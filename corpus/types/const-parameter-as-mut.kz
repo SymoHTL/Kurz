@@ -1,0 +1,12 @@
+// expect: error mut-required at 9
+// rules: T35
+
+void Add(mut int x) {
+    x = x + 1
+}
+
+void Count<const int N>() {
+    Add(mut N)
+}
+
+Count<1>()

@@ -1,0 +1,51 @@
+// expect: output
+// | CallTimeout
+// | 33
+// | 1
+// | true
+// threads: 1
+// rules: Z15
+
+// on one thread: the read parks its statement, the other statement runs and ends, and the read, whose own bound would end it after
+// 300 ms, ends at the deadline of the `within` block around its block, so that its statement stops there, with no `read:` line, and
+// the code that runs the block raises `call-timeout` at the block's line; a read its own bound ended would print that line, and the
+// block, with no statement stopped, would give its values and raise nothing
+void | IoError Waiting() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(300ms)
+    mut buffer = Bytes()
+    n = server.Read(mut buffer, 1)
+    print("read {n}")
+    client.Write("x".Bytes)
+}
+
+void Read() {
+    Waiting() else {
+        IoError e => print("read: {e.Kind} {e.Code}")
+    }
+}
+
+start = instant.Now
+v = attempt {
+    within 20ms {
+        parallel {
+            Read()
+            b = 2
+        }
+
+        print(b)
+    }
+
+    return 0
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        print(c.Place.Line)
+        1
+    }
+}
+
+print(v)
+print(start.Elapsed >= 20ms)

@@ -1,0 +1,32 @@
+// expect: output
+// | 10
+// | none
+// | 20
+// rules: I4
+
+data NotFound
+
+int | NotFound Find(int id) ensures result > 0 {
+    if id == 1 {
+        return 10
+    }
+
+    return NotFound
+}
+
+int | NotFound Twice(int id) ensures result % 2 == 0 => Find(id) * 2
+
+match Find(1) {
+    int n => print(n)
+    NotFound => print("none")
+}
+
+match Find(2) {
+    int n => print(n)
+    NotFound => print("none")
+}
+
+match Twice(1) {
+    int n => print(n)
+    NotFound => print("none")
+}

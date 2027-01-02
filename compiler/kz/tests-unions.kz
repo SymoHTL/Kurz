@@ -1,0 +1,413 @@
+test "an integer literal past a long is a ulong where it fits one, else constant-overflow, and a count of a time is read whole (L10, T38)" {
+    check(Verdict("ulong most = 18446744073709551615\nprint(most)\n") == "ok true")
+    check(Writes("print(9223372036854775808)\n", "9223372036854775808"))
+    check(Writes("print(0xFFFF_FFFF_FFFF_FFFF)\n", "18446744073709551615"))
+    check(Verdict("print(18446744073709551616)\n") == "1 constant-overflow")
+    check(Verdict("long big = 9223372036854775808\nprint(big)\n") == "1 constant-overflow")
+    check(Verdict("print(9223372036854775808L)\n") == "ok true")
+    check(Verdict("print(18446744073709551616UL)\n") == "1 constant-overflow")
+    check(Verdict("print(-9223372036854775809)\n") == "1 constant-overflow")
+    check(Verdict("print(9223372036854775808 + 1)\n") == "1 sign-mix")
+    check(Verdict("double d = 18446744073709551616\nprint(d)\n") == "ok true")
+    check(Writes("double d = 18446744073709551616\nprint(d)\n", "0x43F0000000000000"))
+    check(Verdict("enum E \{ A = 9223372036854775808 }\nprint(E.A)\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775295UL))\n") == "ok true")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775807UL))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775807))\n") == "ok true")
+    check(Verdict("print(duration.FromMicroseconds(9223372036854775807))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(-9223372036854775808))\n") == "ok true")
+}
+
+test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {
+    sizes = "print(Size(1))\nprint(Size(1, 2))\nprint(Size(\"ab\"))\nint Size(int n) => n\nint Size(int n, int m) => n + m\nint Size(string s) => s.Bytes.Count\n"
+    check(Verdict(sizes) == "ok true")
+    check(Writes(sizes, "call i32 @\"f.Size.6\"(%kz.str"))
+    check(Writes(sizes, "call i32 @\"f.Size.5\"(i32 1, i32 2)"))
+    check(Writes("print(Pick(1))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i32 1)"))
+    check(Writes("mut long w = 1\nprint(Pick(w))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i64 %"))
+    check(Writes("x = 1\nprint(Pick(x + 1))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.4\"(i32 %"))
+    check(Writes("x = 1\nprint(Pick(long(x)))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i64 %"))
+    check(Verdict("int Twice(int n) => n\nint Twice(int m) => m\nprint(Twice(1))\n") == "2 duplicate-function")
+    // a generic function whose parameters name no type parameter
+    check(Verdict("int F(int a) => a\nint F<T>(int b) => b\nprint(F(1))\n") == "2 duplicate-function" && Verdict("int F<T>(int b) => b\nint F(int a) => a\nprint(F(1))\n") == "2 duplicate-function")
+    check(Verdict("int F(int a) => a\nint F<T>(T b) => 2\nprint(F(1) + F(\"a\"))\n") == "ok true" && Verdict("int F(int a, string b) => a\nint F<T>(int b, int c) => b\nprint(F(1, \"a\") + F<int>(1, 2))\n") == "ok true")
+    check(Verdict("print(Two(true))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\n") == "1 argument-mismatch")
+    check(Verdict("x = 1\nprint(Both(x, x))\nlong Both(long a, int b) => a + b\nlong Both(int a, long b) => a + b\n") == "2 ambiguous-call")
+    check(Verdict("print(Two(nothing))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\n") == "1 unknown-name")
+    check(Verdict("print(Two(Flag(nothing)))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\nbool Flag(int n) => n > 0\n") == "1 unknown-name")
+    check(Verdict("print(Two(Flag(3)))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\nbool Flag(int n) => n > 0\n") == "1 argument-mismatch")
+    // E1: the first argument with an error of its own is the one said
+    check(Verdict("print(Two(\n    Flag(1, 2),\n    nothing))\nint Two(int n, int m) => n\nint Two(string s, int m) => s.Bytes.Count\nbool Flag(int n) => n > 0\n") == "2 argument-mismatch")
+}
+
+test "a range of literals whose end lies before its start is reversed-range" {
+    check(Verdict("for i in 5..1 \{\n    print(i)\n}\n") == "1 reversed-range")
+    check(Verdict("for i in 1..5 \{\n    print(i)\n}\n") == "ok true")
+}
+
+test "the ends of a range are integers of any type, in their common type, and two that have none are sign-mix (C8, T9, L17)" {
+    // an unsigned range is compared without a sign, so that `0U..3000000000U` is not reversed
+    check(Writes("for i in 0U..<3000000000U \{\n    print(i)\n}\n", " = icmp ult i32 ") && !Writes("for i in 0U..<3000000000U \{\n    print(i)\n}\n", " = icmp slt i32 "))
+    check(Writes("ulong n = 5\nfor i in 1..n \{\n    print(i)\n}\n", " = icmp ult i64 ") && Writes("byte n = 5\nfor i in 1..<n \{\n    int k = i\n    print(k)\n}\n", " = icmp slt i32 "))
+    check(Verdict("for i in 0..5L \{\n    print(i)\n}\n") == "ok true" && Verdict("for i in 0..5UL \{\n    print(i)\n}\n") == "1 sign-mix")
+    check(Verdict("int a = 0\nuint n = 3\nfor i in a..<n \{\n    print(i)\n}\n") == "3 sign-mix" && Verdict("xs = [1, 2]\nint a = 0\nuint n = 1\nprint(xs[a..<n])\n") == "4 sign-mix")
+    check(Writes("xs = [1, 2]\nulong n = 1\nprint(xs[0..<n])\n", " = icmp ult i64 "))
+    check(Verdict("for i in 0..<\"a\" \{\n    print(i)\n}\n") == "1 type-mismatch" && Verdict("int? n = null\nfor i in 0..<n \{\n    print(i)\n}\n") == "2 type-mismatch" && Verdict("for i in 0.5..<3 \{\n    print(i)\n}\n") == "1 type-mismatch")
+}
+
+test "a union is written, given a value of a case, compared and printed" {
+    check(Verdict("int | string a = 1\nint | string b = \"x\"\nprint(a == b)\nprint(a)\nprint(b)\n") == "ok true")
+    check(Verdict("long | string a = 1\nprint(a)\n") == "ok true")
+    check(Verdict("int | string a = true\nprint(a)\n") == "1 type-mismatch")
+    check(Verdict("int | string a = 1\nprint(a == 1)\n") == "2 type-mismatch")
+    check(Verdict("int | string a = 1\nstring | int b = \"x\"\nprint(a == b)\n") == "3 type-mismatch")
+    check(Verdict("int | bool | string a = 1\nint | string b = \"x\"\nprint(a == b)\n") == "ok true")
+    check(Verdict("int | string a = 3000000000\nprint(a)\n") == "1 constant-overflow")
+}
+
+// How many places of its result's type the function `Made` of a program has in its frame.
+int PlacesOfResult(string text, bool release) {
+    ir = match Linkable([Source("t.kz", text.Bytes, "")], release, Granted(), Unbuilt()) {
+        Module m => string.FromUtf8Lossy(m.Ir)
+        Fail f => "error {f.Line} {f.Id} {f.Text}"
+    }
+    for part in ir.Split("\ndefine internal ") {
+        if part.Contains(" @\"f.Made.") && part.Split("(")[0].Contains(" @\"f.Made.") {
+            result = part.Split(" @\"f.Made.")[0]
+            return part.Split("\n}\n")[0].Split(" = alloca {result}\n").Count - 1
+        }
+    }
+
+    return -1
+}
+
+test "a function of a test build has one place for the outcomes that leave it, and one of a release build a place for each (O3, issue K1439)" {
+    wrong = "data Wrong(int N)\ndata Wide(string A, string B, string C)\nint | Wrong One(int n) => n > 0 ? n : Wrong(n)\n"
+    made = "{wrong}Wide | Wrong Made(int a) \{\n    x1 = One(a)\n    x2 = One(a)\n    x3 = One(a)\n    return Wide(\"\{x1 + x2 + x3}\", \"b\", \"c\")\n}\nprint(Made(1) else \{ Wrong => Wide(\"\", \"\", \"\") })\n"
+    check(PlacesOfResult(made, false) == 1)
+    check(PlacesOfResult(made, true) == 4)
+}
+
+test "an item of a list is the union it is, no call's outcome, so that no case of it leaves the function (O2)" {
+    wrong = "data Wrong(int N)\nList<int | Wrong> xs = [1, 1]\n"
+    check(Verdict("{wrong}print(xs[0])\none = xs[0]\nprint(one)\n") == "ok true")
+    check(Verdict("{wrong}print(xs[0] == xs[1])\n") == "ok true")
+    check(Verdict("{wrong}int one = xs[0]\nprint(one)\n") == "3 type-mismatch")
+    check(Verdict("{wrong}print(xs[0] + 1)\n") == "3 type-mismatch")
+    check(Verdict("{wrong}int | Wrong Get() => 1\none = Get()\nprint(one)\nprint(xs)\n") == "4 unlisted-case")
+}
+
+test "a union's room is its largest case in words of its largest alignment, after its tag" {
+    check(Writes("int | string a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+    check(Writes("int | bool a = 1\nprint(a)\n", " = type \{ i8, [1 x i32] }"))
+    check(Writes("data P(int X, long Y)\nint | P a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+}
+
+// Whether a union with a case whose type has the number `number`, as the runtime's line `; types:` gives it, holds its tag in `width`.
+bool Tagged(int number, string width) {
+    program = "data P(int N)\nP | bool a = P(1)\nprint(a)\n"
+    return match ReadRuntime(TestRuntime("List").Replace("; types: Unused=200\n", "; types: bool={number} Unused=200\n").Bytes) {
+        Runtime r => WritesOn(program, r, " = type \{ {width}, [1 x i32] }\n") && WritesOn(program, r, "  switch {width} ") && WritesOn(program, r, "  store {width} ")
+        Fail f => false
+    }
+}
+
+test "a union's tag is as wide as the largest number among its cases needs, one byte up to 255, two up to 65535 and four past it (issue K1265)" {
+    check(Tagged(255, "i8") && !Tagged(255, "i16"))
+    check(Tagged(256, "i16") && !Tagged(256, "i8"))
+    check(Tagged(65535, "i16") && !Tagged(65535, "i32"))
+    check(Tagged(65536, "i32") && !Tagged(65536, "i16"))
+}
+
+test "a data type and a union are sized once for the build, so 40 data types in a chain, each holding two of the one after it, and a union of the first are read at once" {
+    // issue K838: 40 types, each with two fields of the type after it, and a union of the first, checked within 10 s: with the sizes
+    // kept for the build it took 1.9 to 5.5 ms in `kurz test` on Linux (2026-12-17); a walk that keeps none sizes the last type 2^39
+    // times, and stage 1's check took 13.7 s at 27 types and 27.3 s at 28, twice as long for each type more, about 31 hours at 40,
+    // where it did not end within 300 s, and `kurz test` ends it at the 60 s it gives a test with no `within` of its own
+    mut tree = ""
+    for i in 0..<39 {
+        tree = "{tree}data T{i}(T{i + 1} Left, T{i + 1} Right)\n"
+    }
+
+    tree = "{tree}data T39(int X)\nunion U(T0, int)\nprint(1)\n"
+    read = TimedVerdict(tree, 10s)
+    check(read.Took < 10s)
+    check(read.Verdict == "ok true")
+    // the room of `U`: the first type's 2^39 values of `T39`, 4 bytes each, in words of 4 bytes
+    check(Writes(tree, "%\"stage1.u.U\" = type \{ i8, [549755813888 x i32] }\n"))
+}
+
+// `first`, then `levels` types of the form, `#` the number of each and `@` the number of the one before it.
+string Levels(int levels, string first, string form) {
+    mut text = first
+    for i in 0..<levels {
+        text = "{text}{form.Replace("#", "{i + 1}").Replace("@", "{i}")}"
+    }
+
+    return text
+}
+
+test "what a type holds is asked once for the build, so 20 types that each hold the one before twice are held, let go of, passed and pointed to at once (R1, R10, M7)" {
+    // issue K1122: each program checked within 10 s; a walk that keeps nothing read a union of 17 such types for 3.0 s in a program that holds a
+    // value of it and for 5.8 s in one that passes it beside itself (stage 1 on Linux, 2026-12-29), twice as long for each type more
+    unions = Levels(20, "data Z(int N)\nunion L0(Z, bool)\n", "data A#(int N, L@ V)\ndata B#(int N, L@ V)\nunion L#(A#, B#)\n")
+    cases = Levels(20, "union L0(int, bool)\n", "union L#(List<L@>, Map<int, L@>)\n")
+    lists = Levels(20, "data L0(int N)\n", "data L#(int N, List<L@> A, Map<int, L@> B)\n")
+    held = "L20 Same(L20 x) => x\nint Count(L20 x) \{\n    ys = [x, Same(x)]\n    return ys.Count\n}\n"
+    beside = "int Take(mut L20 a, L20 b) => 1\nint Both(L20 given) \{\n    mut own = given\n    return Take(mut own, own)\n}\n"
+    for program in ["{unions}{held}{beside}", "{unions.Replace("Z(int N)", "Z(string N)")}{held}", "{unions}A20* p = null\nprint(p == null)\n", "{cases}{held}", "{lists}{held}"] {
+        read = TimedVerdict("{program}print(1)\n", 10s)
+        check(read.Took < 10s)
+        check(read.Verdict == "ok true")
+    }
+}
+
+test "a test's function is written into an empty text, so 3000 test blocks after a module of 40 MB are read at once" {
+    // issue K866: a data type of a name of 8001 letters, 2500 assignments of its value, whose IR names the type twice each, and
+    // 3000 test blocks, checked within 100 times the time of the same program without them: 11 times on Linux (2026-12-31), and where
+    // each test's `Close` copies the module's text, 40 MB once for each test, stage 1's check took 43.1 s (2026-12-17), 1000 times. A
+    // bound of 5 s did not hold on a busy Windows machine, which took 5.69 s with no such copy (run 52867988807)
+    mut name = "D"
+    for i in 0..<8000 {
+        name = "{name}x"
+    }
+
+    mut program = "data {name}(int A)\nd = {name}(1)\nmut x = d\n"
+    for i in 0..<2500 {
+        program = "{program}x = d\n"
+    }
+
+    program = "{program}print(x)\n"
+    mut blocks = ""
+    for i in 0..<3000 {
+        blocks = "{blocks}test \"t{i}\" \{\n    check(true)\n}\n"
+    }
+
+    instant start = instant.Now
+    bare = Verdict(program)
+    duration alone = start.Elapsed
+    instant again = instant.Now
+    verdict = Verdict("{program}{blocks}")
+    duration whole = again.Elapsed
+    check(whole.TotalMilliseconds < alone.TotalMilliseconds * 100.0)
+    check(bare == "ok true")
+    check(verdict == "ok true")
+}
+
+test "a named union holds its cases, and a case of a union of unions widens to it" {
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nPet p = Cat(\"Tom\")\nprint(p)\nint | Pet q = Dog(3)\nprint(q)\n") == "ok true")
+    // issue K1308: a secret is a built-in type, and so a case
+    check(Verdict("union Key(int, Secret<int>)\nKey k = Secret(1)\nmatch k \{\n    int n => print(n)\n    Secret<int> s => print(s.Declassify())\n}\n") == "ok true")
+    check(Verdict("union Key(int, Secret<Cat>)\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("union Key(int, Secret)\nprint(1)\n") == "1 cannot-infer")
+    check(Verdict("union Key(int, Secret<void>)\nprint(1)\n") == "1 void-type-argument")
+    check(Verdict("union Key(Secret<int>, int, Secret<int>)\nprint(1)\n") == "1 union-case-twice")
+    check(Verdict("union Key(int, Secret<int>)\nKey k = 1\nprint(k == k)\n") == "3 type-mismatch")
+    check(Verdict("data Cat(string Name)\nunion Pet(Cat, Dog)\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog, Cat)\nprint(1)\n") == "3 union-case-twice")
+    check(Verdict("data Cat(string Name)\nunion Pet(Cat)\nprint(1)\n") == "2 union-one-case")
+    check(Verdict("union Pet(Cat, Dog)\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nCat | Dog p = Cat(\"Tom\")\nPet q = p\nprint(q)\n") == "5 type-mismatch")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nPet p = Dog(3)\nstring | Pet q = Dog(3)\nprint(p == q)\n") == "6 type-mismatch")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nCat | Dog p = Dog(3)\nCat | Dog | string q = Dog(3)\nprint(p == q)\n") == "ok true")
+    check(Verdict("union U(V, bool)\nunion V(W, int)\nunion W(V, string)\nprint(1)\n") == "3 union-cycle")
+    check(Verdict("union U(V, bool)\nunion V(List<W>, int)\nunion W(V, string)\nprint(1)\n") == "ok true")
+}
+
+test "a named union holds itself through a list or a map, and its text, and its == where it holds no map, are functions that call themselves (D22, D9, A7)" {
+    json = "union Json(int, string, List<Json>)\nJson j = [1, \"a\", [2]]\n"
+    check(Verdict("{json}print(j)\nprint(j == j)\nprint([j] == [j])\n") == "ok true")
+    check(Writes("{json}print(j)\n", "define internal %kz.str @\"stage1.text.Json\"(") && !Writes("{json}print(j == j)\n", "define internal %kz.str @\"stage1.text.Json\"("))
+    check(Verdict("union A(int, List<B>)\nunion B(string, List<A>)\nA a = [\"b\", [1]]\nB b = [1, a]\nprint(a)\nprint(b == b)\n") == "ok true")
+    check(Verdict("union Json(int, Map<string, Json>)\nmut m = Map<string, Json>()\nm[\"a\"] = 1\nJson j = m\nprint(j)\n") == "ok true")
+    check(Verdict("union Json(int, Map<string, Json>)\nJson j = 1\nprint(j == j)\n") == "3 type-mismatch" && Verdict("union Json(int, Map<Json, int>)\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("class Leaf(int N)\nunion Tree(Leaf, List<Tree>)\nTree t = Leaf(1)\nprint(t)\n") == "4 no-text")
+    // through a case of a list whose item has two cases
+    check(Verdict("union Json(int, List<Json | string>)\nprint(1)\n") == "ok true")
+    // through the type argument of a generic `data` type, whose field is a list of the union or the union itself (T19)
+    check(Verdict("data Node<T>(List<T> Kids)\nunion Tree(int, Node<Tree>)\nTree t = Node<Tree>([1, 2])\nprint(t)\n") == "ok true")
+    check(Verdict("data Node<T>(List<T> Kids)\nunion A(int, Node<B>)\nunion B(string, Node<A>)\nA a = 1\nB b = Node<A>([a, 2])\nprint(b)\n") == "ok true")
+    check(Verdict("data Box<T>(T Item)\nunion Tree(int, Box<Tree>)\nTree t = Box<Tree>(Box<Tree>(1))\nprint(t)\n") == "ok true")
+    check(Verdict("data Box<T>(T Item)\nunion Some(int, Box)\nprint(1)\n") == "2 cannot-infer")
+}
+
+test "a union without a name is a type argument, written or inferred, and a map's value (T19, T27, M9)" {
+    same = "T Same<T>(T x) => x\nT First<T>(List<T> xs) => xs[0]\nint | string v = 1\nint | string w = "
+    check(Verdict("{same}Same<int | string>(v)\nprint(w)\n") == "ok true" && Verdict("{same}Same(v)\nprint(w)\n") == "ok true" && Verdict("{same}First([v, 2])\nprint(w)\n") == "ok true")
+    check(Verdict("data Pair<A, B>(A X, B Y)\nprint(Pair<int | string, int>(\"a\", 1))\nprint(Pair<int, bool | string>(1, true) == Pair<int, bool | string>(1, \"a\"))\n") == "ok true")
+    check(Verdict("class Box<T>(T Item)\nb = Box<int | string>(1)\nprint(b.Item)\n") == "ok true" && Verdict("class Box<T>(T Item)\nb = Box<int | string>(true)\nprint(b.Item)\n") == "2 type-mismatch")
+    check(Verdict("mut m = Map<string, int | string>()\nm[\"a\"] = 1\nmatch m[\"a\"] \{\n    int n => print(n)\n    string s => print(s)\n    null => print(0)\n}\n") == "ok true")
+    check(Verdict("mut m = Map<string, int | string>()\nm[\"a\"] = true\nprint(m)\n") == "2 type-mismatch")
+}
+
+test "a case named twice is one case, and an arm that a copy's type arguments leave nothing is not written (D9, T19, T34)" {
+    check(Verdict("string | string s = \"a\"\nprint(s.Bytes.Count)\n") == "ok true" && Verdict("int | string | int s = 1\nprint(s)\n") == "ok true")
+    say = "void Say<T>(T x) \{\n    T | string y = x\n    match y \{\n        string s => print(s)\n        else => print(\"no text\")\n    }\n}\n"
+    check(Verdict("{say}Say(1)\nSay(\"a\")\n") == "ok true")
+    check(Writes("{say}Say(1)\n", "no text") && !Writes("{say}Say(\"a\")\n", "no text"))
+    check(Verdict("void Say<T>(T x) \{\n    T | string y = x\n    a = match y \{\n        string s => 1\n        else => 2\n    }\n    print(a)\n}\nSay(1)\nSay(\"a\")\n") == "ok true")
+    check(Verdict("void Say<T>(T x) \{\n    T | string y = x\n    match y \{\n        string s => print(s)\n        string => print(1)\n        else => print(2)\n    }\n}\nSay(1)\n") == "5 unreachable-arm")
+    check(Verdict("void Grow<T>(T x, int n) \{\n    if n > 0 \{\n        T | string y = x\n        Grow(y, n - 1)\n    }\n}\nGrow(1, 3)\n") == "ok true")
+}
+
+test "a lambda without types and `null` where no type takes them (F7, N6)" {
+    // F7, N6: a lambda without types where a type stands that is no function's, and `null` beside literals of several types
+    check(Verdict("union Fn((int) => int, List<Fn>)\nFn f = [n => n + 1]\nmatch f \{\n    List<Fn> xs => print(xs.Count)\n    else => print(0)\n}\n") == "2 type-mismatch")
+    check(Verdict("void Take(int n) \{\n    print(n)\n}\nTake(n => n + 1)\n") == "4 type-mismatch")
+    check(Verdict("mut xs = List<int>()\nxs.Add(n => n + 1)\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("mut xs = List<int>()\nxs.Insert(0, n => n + 1)\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("int | string f = n => n + 1\nprint(f)\n") == "1 cannot-infer")
+    check(Verdict("x = [1,\n    \"a\",\n    null]\nprint(x)\n") == "3 type-mismatch")
+    check(Verdict("x = [1, \"a\",\n    [],\n    null]\nprint(x)\n") == "2 cannot-infer")
+}
+
+test "`void` is no type argument (T17)" {
+    for text in ["xs = List<void>()", "xs = Map<int, void>()", "xs = Map<void, int>()", "xs = Same<void>(1)", "xs = Box<void>(1)"] {
+        check(Verdict("T Same<T>(T x) => x\nclass Box<T>(T Item)\n{text}\nprint(xs)\n") == "3 void-type-argument")
+    }
+
+    check(Verdict("void Use(Entry<string, void> e) \{\n    print(e.Key)\n}\nprint(1)\n") == "1 void-type-argument" && Verdict("void Use(Entry<void, int> e) \{\n    print(e.Value)\n}\nprint(1)\n") == "1 void-type-argument")
+    check(Verdict("void Use(Entry<string, int> e) \{\n    print(e.Key)\n}\nprint(1)\n") == "ok true")
+}
+
+test "`null` in a list takes the nullable type of an item beside it, else it is type-mismatch, and an argument is held to its parameter's type (N6, M11, T1)" {
+    check(Verdict("string? s = null\nprint([null, s, \"a\"])\nprint([s, null])\n") == "ok true")
+    for text in ["[1, null]", "[null]", "[null, 1]", "[[1], null]", "[[null]]"] {
+        check(Verdict("x = {text}\nprint(x)\n") == "1 type-mismatch")
+    }
+
+    take = "void Take(int n) \{\n    print(n)\n}\n"
+    check(Verdict("{take}Take(\"a\")\n") == "4 type-mismatch" && Verdict("{take}Take(5L)\n") == "4 narrowing-conversion")
+    check(Verdict("{take}uint u = 5\nTake(u)\n") == "5 sign-mix" && Verdict("{take}int? u = null\nTake(u)\n") == "5 nullable-unchecked")
+    check(Verdict("{take}int | string u = 3\nTake(u)\n") == "5 type-mismatch" && Verdict("class A(int X)\na = A(\"x\")\nprint(a.X)\n") == "2 type-mismatch")
+}
+
+test "`null` among the items of a list stands beside a pointer and in a list of `null` alone, and the first item with no type of its own is named (N6, M11, T27)" {
+    pointer = "mut n = 1\np = &n\n"
+    for text in ["[p, null]", "[null, p]", "[[p], [null], []]"] {
+        check(Verdict("{pointer}xs = {text}\nprint(xs.Count)\n") == "ok true")
+    }
+
+    check(Verdict("int? a = null\nprint([[a], [null], []])\n") == "ok true")
+    for text in ["[[null, 1], [a], []]", "[[a], [null, 1], [], [2]]", "[[a], null]"] {
+        check(Verdict("int? a = 4\nprint({text})\n") == "2 type-mismatch")
+    }
+
+    for text in ["[[], null]", "[1, [], null]", "[[], 1, null]", "[[1], [], null]", "[[\"a\", 1], null]"] {
+        check(Verdict("print({text})\n") == "1 cannot-infer")
+    }
+
+    for text in ["[1, null, []]", "[null, [1], []]", "[[null], []]", "[[null], [1]]", "[[1], [\"a\"], null]"] {
+        check(Verdict("print({text})\n") == "1 type-mismatch")
+    }
+
+    check(Verdict("x = [\n    [1],\n    [\"a\"],\n    null,\n]\nprint(x)\n") == "4 type-mismatch" && Verdict("x = [\n    [1],\n    [null],\n    [\"a\"],\n]\nprint(x)\n") == "1 cannot-infer")
+
+    check(Verdict("int | string u = 4\nprint([[], null, u])\n") == "2 cannot-infer" && Verdict("int | List<int> u = 4\nprint([[], null, u])\n") == "2 type-mismatch")
+    check(Verdict("n = 1\nprint([n, [], null])\n") == "2 cannot-infer" && Verdict("ys = [1]\nprint([ys, [], null])\n") == "2 type-mismatch")
+}
+
+test "a union that holds itself through a map is no key, and one held by a nullable field or a generic type is read as itself (D22, M9, T18)" {
+    check(Verdict("union Json(int, Map<string, Json>)\nmut m = Map<Json, int>()\nprint(m.Count)\n") == "2 type-mismatch")
+    held = "union J(int, List<J>)\n"
+    check(Verdict("{held}data Doc(J? Root)\nJ j = [1]\nprint(Doc(null))\nprint(Doc(j) == Doc(null))\n") == "ok true")
+    check(Verdict("{held}data Pair<T>(T A)\nmut m = Map<Pair<J>, int>()\nm[Pair<J>([1, [2]])] = 1\nprint(m)\n") == "ok true")
+}
+
+test "the word `union` declares a named union before a capitalised name, and is a name elsewhere (L18, D22)" {
+    check(Verdict("mut union = 2\nunion = union + 1\nprint(\"\{union}\")\n") == "ok true")
+    check(Verdict("int Twice(int union) => union * 2\nprint(Twice(union: 5))\n") == "ok true")
+    check(Verdict("data P(int union)\np = P(3)\nprint(p.union)\nfor union in [1, 2] \{\n    print(union)\n}\n") == "ok true")
+    check(Verdict("int union(int a) => a + 1\nprint(union(3))\n") == "ok true")
+    check(Verdict("union = 1\nunion = 2\nprint(union)\n") == "2 assign-immutable")
+    check(Verdict("data Cat(string Name)\nunion Pet(Cat, int)\nPet union = 4\nprint(union)\n") == "ok true")
+    // E5: after a mark a statement that starts with the name, and a declaration of a union, before which no mark is read
+    check(Verdict("allow md5-insecure union = 2\nprint(union)\n") == "ok true")
+    check(Verdict("mut union = 2\nallow md5-insecure union = 3\nprint(union)\n") == "ok true")
+    check(Verdict("data Cat(string Name)\nallow md5-insecure union Pet(Cat, int)\nprint(1)\n") == "2 not supported")
+}
+
+test "a method of a named union takes its value as this, which a match reads, and another method by its name alone, before a function of the file (D24, K7)" {
+    pets = "data Cat(string Name)\ndata Dog(string Name)\n"
+    named = "{pets}string Say() => \"outer\"\nunion Pet(Cat, Dog) \{\n    pub string Say() => match this \{\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    pub string Both() => Say()\n}\nPet pet = Cat(\"Tom\")\nprint(pet.Both())\nprint(Say())\n"
+    check(Verdict(named) == "ok true")
+    check(WritesWithin(named, "define internal %kz.str @\"f.Pet.Both.10\"(", "@\"f.Pet.Say.5\"("))
+    check(!WritesWithin(named, "define internal %kz.str @\"f.Pet.Both.10\"(", "@\"f.Say.3\"("))
+    check(Verdict("{pets}union Pet(Cat, Dog) \{\n    pub int Count(int n) => n\n    pub int Count(string s) => 2\n}\nPet pet = Cat(\"Tom\")\nprint(pet.Count(1) + pet.Count(\"s\"))\n") == "ok true")
+    check(Verdict("{pets}union Pet(Cat, Dog) \{\n    pub int Count(int n) => n\n    pub int Count(int m) => 2\n}\nprint(1)\n") == "5 duplicate-function")
+    check(Verdict("{pets}union Pet(Cat, Dog) \{\n    pub string Say() => match this \{\n        Cat c => c.Name\n    }\n}\nprint(1)\n") == "4 match-not-exhaustive")
+    check(Verdict("{pets}union Pet(Cat, Dog) \{\n    pub void Reset() \{\n        this = Cat(\"Tom\")\n    }\n}\nprint(1)\n") == "5 reserved-word")
+}
+
+test "a member the body of a named union does not declare is type-mismatch, a private method outside it not-visible, a field in it syntax, and its other members are not supported (D24)" {
+    pets = "data Cat(string Name)\ndata Dog(string Name)\n"
+    check(Verdict("{pets}union Pet(Cat, Dog)\nPet pet = Cat(\"Tom\")\nprint(pet.Name)\n") == "5 type-mismatch")
+    check(Verdict("{pets}union Pet(Cat, Dog)\nPet pet = Cat(\"Tom\")\nprint(pet.Say())\n") == "5 type-mismatch")
+    check(Verdict("{pets}union Pet(Cat, Dog) \{\n    string Say() => \"s\"\n}\nPet pet = Cat(\"Tom\")\nprint(pet.Say())\n") == "7 not-visible")
+    check(Verdict("{pets}union Pet(Cat, Dog) \{\n    string Say() => \"s\"\n}\nPet pet = Cat(\"Tom\")\nf = pet.Say\nprint(1)\n") == "7 not supported")
+    for field in ["int Legs = 4", "int Legs", "pub mut int Legs = 4"] {
+        check(Verdict("{pets}union Pet(Cat, Dog) \{\n    {field}\n}\nprint(1)\n") == "4 syntax")
+    }
+
+    for member in ["pub mut void Reset() \{ }", "pub static int Legs() => 4", "pub string Name => \"x\"", "pub string Text() => \"x\"", "Pet(int n) \{ }", "pub T Same<T>(T x) => x"] {
+        check(Verdict("{pets}union Pet(Cat, Dog) \{\n    {member}\n}\nprint(1)\n") == "4 not supported")
+    }
+}
+
+test "a literal arm past an int is one of the long case of a union of int and long, and one an int holds of the int case (L10, C9)" {
+    literals = "string Say(int | long n) => match n \{\n    5000000000 => \"big\"\n    3 => \"three\"\n    int i => \"int \{i}\"\n    long l => \"long \{l}\"\n}\nprint(Say(5000000000))\n"
+    check(Verdict(literals) == "ok true")
+    check(Writes(literals, "icmp eq i64 %t9, 5000000000"))
+    check(Writes(literals, "icmp eq i32 %t13, 3"))
+    check(Verdict("string Say(int | string n) => match n \{\n    5000000000 => \"big\"\n    int i => \"int \{i}\"\n    string s => s\n}\nprint(Say(3))\n") == "2 constant-overflow")
+}
+
+test "a match takes type arms with a name or none, literal arms, else and else with a name, and block arms" {
+    check(Verdict("int | string v = 1\nmatch v \{\n    int n => print(n)\n    string => \{\n        print(2)\n    }\n}\n") == "ok true")
+    check(Verdict("n = 2\nmatch n \{\n    1 => print(1)\n    else m => print(m)\n}\n") == "ok true")
+    // N11: `null` is no case of a type parameter, and one of its nullable type
+    show = "x) \{\n    match x \{\n        null => print(0)\n        else => print(1)\n    }\n}\nShow(1)\n"
+    check(Verdict("void Show<T>(T {show}") == "3 type-mismatch" && Verdict("void Show<T>(T? {show}") == "ok true")
+    check(Verdict("int | bool | string v = 1\nmatch v \{\n    true => print(1)\n    else w => print(w)\n}\n") == "ok true")
+    check(Verdict("enum Plan \{ Free, Pro }\np = Plan.Pro\nmatch p \{\n    Plan.Free => print(1)\n    Plan.Pro => print(2)\n}\n") == "ok true")
+}
+
+test "a match whose arms leave a case is match-not-exhaustive, an arm the arms before it cover unreachable-arm" {
+    check(Verdict("int | string v = 1\nmatch v \{\n    int n => print(n)\n}\n") == "2 match-not-exhaustive")
+    check(Verdict("b = true\nmatch b \{\n    true => print(1)\n}\n") == "2 match-not-exhaustive")
+    check(Verdict("b = true\nmatch b \{\n    true => print(1)\n    false => print(2)\n}\n") == "ok true")
+    check(Verdict("int | string v = 1\nmatch v \{\n    int => print(1)\n    string => print(2)\n    else => print(3)\n}\n") == "5 unreachable-arm")
+    check(Verdict("int | string v = 1\nmatch v \{\n    int => print(1)\n    1 => print(2)\n    else => print(3)\n}\n") == "4 unreachable-arm")
+    check(Verdict("n = 1\nmatch n \{\n    1 => print(1)\n    1 => print(2)\n    else => print(3)\n}\n") == "4 unreachable-arm")
+    check(Verdict("int | string v = 1\nmatch v \{\n    bool => print(1)\n    else => print(3)\n}\n") == "3 type-mismatch")
+    check(Verdict("int | string v = 1\nmatch v \{\n    else => print(3)\n    int => print(1)\n}\n") == "4 syntax")
+    check(Verdict("enum Never \{}\nvoid Show(Never n) \{\n    match n \{\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("enum Never \{}\nvoid Show(Never n) \{\n    match n \{\n        else => print(1)\n    }\n}\nprint(1)\n") == "4 unreachable-arm")
+}
+
+test "a match gives a value, of the type that stands there or of its first arm" {
+    check(Verdict("enum Never \{}\n\nint Pick(Never n) => match n \{\n}\n\nprint(1)\n") == "3 syntax")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \"one\"\n    else => \"more\"\n}\nprint(x)\n") == "ok true")
+    check(Verdict("n = 1\nlong x = match n \{\n    1 => 1\n    else => n\n}\nprint(x)\n") == "ok true")
+    check(Verdict("n = 1\nx = match n \{\n    1 => 1\n    else => \"a\"\n}\nprint(x)\n") == "4 type-mismatch")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \{\n        print(1)\n    }\n    else => 2\n}\nprint(x)\n") == "3 syntax")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \{\n        print(1)\n    }\n    else => \{\n        print(2)\n    }\n}\nprint(x)\n") == "3 syntax")
+}
+
+// A union with the case of a function's type written, and a `match` over it with the arm written on its third line.
+string StepArm(string given, string arm) => "union Step({given}, string)\nint Of(Step s) => match s \{\n    {arm}\n    string t => t.Bytes.Count\n}\nprint(Of(\"a\"))\n"
+
+test "a `match` arm writes the type of a function as a case of a union, with a name or none (D9, F7, C4)" {
+    check(Verdict(StepArm("(int) => int", "(int) => int f => f(1)")) == "ok true")
+    check(Verdict(StepArm("(int) => int", "(int) => int => 1")) == "ok true")
+    check(Verdict(StepArm("() => int", "() => int f => f()")) == "ok true")
+    check(Verdict(StepArm("(int, string) => int", "(int, string) => int f => f(3, \"ab\")")) == "ok true")
+    check(Verdict(StepArm("(int) => (int) => int", "(int) => (int) => int f => f(1)(2)")) == "ok true")
+    check(Verdict("union Step(() => void, int)\nvoid Run(Step step) \{\n    match step \{\n        () => void f => f()\n        int n => print(n)\n    }\n}\nRun(() => print(\"ran\"))\nRun(3)\n") == "ok true")
+}
+
+test "an arm with the type of a function that the union does not hold, or holds in an arm before it, is an error (C4, C9, T1)" {
+    check(Verdict(StepArm("(int) => int", "(int) => long f => 3")) == "3 type-mismatch")
+    check(Verdict(StepArm("(int) => int", "(int) => int f => f(1)\n    (int) => int g => g(1)")) == "4 unreachable-arm")
+    check(Verdict("union Step((int) => int, string)\nint Of(Step s) => match s \{\n    string t => 1\n}\nprint(Of(\"a\"))\n") == "2 match-not-exhaustive")
+}

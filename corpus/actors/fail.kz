@@ -1,0 +1,49 @@
+// expect: output
+// | 25
+// | CalleeCrashed: the code that ran for this call crashed, and the actor that ran it goes on
+// | CalleeCrashed: the code that ran for this call crashed, and the actor that ran it goes on
+// | 3 calls, 1 crash of a throw
+// rules: U72, U20
+
+// the actor runs its callers' code: a crash of it reaches the caller at its call, and the actor keeps its state; its own block of
+// `on crash` does not run, since the actor did not crash
+actor Runner {
+    mut int calls = 0
+    mut int thrown = 0
+
+    pub int Run((int) => int code, int n) {
+        calls = calls + 1
+        return attempt { code(n) } else {
+            Crashed c => {
+                match c.Reason {
+                    string s => thrown = thrown + 1
+                    RuntimeError => {
+                    }
+                }
+
+                fail c
+            }
+        }
+    }
+
+    pub string Text() => "{calls} calls, {thrown} crash of a throw"
+}
+
+int Bad(int n) {
+    throw "no {n}"
+}
+
+runner = spawn Runner() on crash (c) {
+    print("the actor crashed: {c.Reason.Detail}")
+    restart
+}
+print(runner.Run(n => 100 / n, 4))
+first = attempt { "{runner.Run(n => 100 / n, 0)}" } else {
+    Crashed c => "{c.Reason.Kind}: {c.Reason.Detail}"
+}
+print(first)
+second = attempt { "{runner.Run(n => Bad(n), 1)}" } else {
+    Crashed c => "{c.Reason.Kind}: {c.Reason.Detail}"
+}
+print(second)
+print(runner.Text())

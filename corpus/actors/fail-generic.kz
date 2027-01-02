@@ -1,0 +1,65 @@
+// expect: output
+// | 6 6
+// | crashed
+// | crashed
+// | crashed
+// | 3
+// rules: U72
+
+data Refused(string Why)
+
+// a method with type parameters of its own ends its call with `fail` as any other does, whether its result is a union or not
+actor Runner {
+    mut int crashes = 0
+
+    pub R | Refused Run<R: Crosses>(R value, pure (R) => R work) {
+        return attempt { work(value) } else {
+            Crashed c => {
+                crashes = crashes + 1
+                fail c
+            }
+        }
+    }
+
+    pub R Alone<R: Crosses>(R value, pure (R) => R work) {
+        return attempt { work(value) } else {
+            Crashed c => {
+                crashes = crashes + 1
+                fail c
+            }
+        }
+    }
+
+    pub int Crashes() => crashes
+}
+
+int Twice(int n) {
+    if n < 0 {
+        throw "no {n}"
+    }
+
+    return n * 2
+}
+
+string Said(string text) {
+    if text == "" {
+        throw "no text"
+    }
+
+    return text
+}
+
+int Ran(Runner on, int n) => on.Run(n, x => Twice(x)) else {
+    Refused => -1
+}
+
+string Told(Runner on, string text) => on.Run(text, x => Said(x)) else {
+    Refused => "refused"
+}
+
+runner = spawn Runner()
+print("{Ran(runner, 3)} {runner.Alone(3, x => Twice(x))}")
+print(attempt { "{Ran(runner, -3)}" } else { Crashed => "crashed" })
+print(attempt { "{runner.Alone(-3, x => Twice(x))}" } else { Crashed => "crashed" })
+print(attempt { Told(runner, "") } else { Crashed => "crashed" })
+print(runner.Crashes())

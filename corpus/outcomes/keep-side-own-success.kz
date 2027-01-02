@@ -1,0 +1,18 @@
+// expect: error type-mismatch at 13
+// rules: O4, T40
+
+data Small(int N)
+
+data Name(string Text)
+
+data Fault
+
+Name | Fault Named(int k) => k == 1 ? Fault : Name("name")
+
+// the call's success is a `Name`, and the success of the type written is a `Small`: the call alone does not fit there, and so no side does
+Small | Name | Fault x = 1 == 2 ? Small(7) : Named(3)
+match x {
+    Small s => print(s.N)
+    Name n => print(n.Text)
+    Fault => print("fault")
+}

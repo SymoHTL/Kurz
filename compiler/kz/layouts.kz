@@ -1,0 +1,713 @@
+// ---- a value as bytes of the same build (H13, H14) ------------------------------------------------------------------------------
+
+// H13: a call of `SameBuild.Write(value)` or `SameBuild.Read<T>(bytes)`, as the C# checker's `CheckSameBuildFunction` reads it and the C#
+// emitter's `EmitLayoutWrite` and `EmitLayoutRead` write it: the runtime's one writer or reader, given the value's place and the description of
+// its type (Described).
+Value | Fail SameBuildCall(Emit e, Call m) {
+    id = MemberCalled(m.Callee)
+    write = id == "Write"
+    if !write && id != "Read" {
+        return Fail(m.Line, "unknown-name", "`SameBuild` has no function `{id}`: its functions are `SameBuild.Write(value)` and `SameBuild.Read<T>(bytes)` (H13, V10)")
+    }
+
+    written = m.Callee.Contains("<") ? WrittenTypes(m.Callee) : List<string>()
+    if written.Count > 1 {
+        return Fail(m.Line, "syntax", "`SameBuild.{id}` takes one type argument (T19; E4 for another count)")
+    }
+
+    mut given = List<Expr>()
+    for k in 1..<m.Args.Count {
+        given.Add(m.Args[k])
+    }
+
+    mut parameters = List<Param>()
+    parameters.Add(Param(m.Line, write ? WordType("T") : BytesType(), write ? "value" : "bytes", false))
+    bare = Matched(m.Line, given, parameters, 0).Args[0]
+    mut type = NoType()
+    if written.Count == 1 {
+        type = Resolve(e, WordType(written[0]), m.Line)
+        if type == VoidType() {
+            return VoidArgument(m.Line, "`SameBuild.{id}`")
+        }
+    } else if !write {
+        return Fail(m.Line, "cannot-infer", "the type arguments are neither written nor inferable from the arguments (T27)")
+    }
+
+    if write && written.Count == 0 {
+        if IsNull(bare) {
+            return Fail(m.Line, "type-mismatch", NoTypeOfNull())
+        }
+
+        if IsLambda(bare) {
+            return Fail(m.Line, "cannot-infer", "a lambda gives `T` of `SameBuild.Write` no type (F7, T27)")
+        }
+    }
+
+    want = write ? type : BytesType()
+    mut value = Given(e, bare, want)
+    if value.Type == VoidType() {
+        return Fail(m.Line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if want != NoType() {
+        value = Coerce(e, value, want, StartOf(bare))
+    }
+
+    if write {
+        type = value.Type
+    }
+
+    if !write && NamesFault(e, type) {
+        // T33: in a copy of a generic function at the call that made it, as `HoldsBytes` has it
+        copied = Copying(e)
+        whose = copied ? "`{CopiedName(e)}`: " : ""
+        return Fail(copied ? ThisCopy(e).Line : m.Line, "no-bytes", "{whose}`SameBuild.Read` of `{Written(type)}`, whose own `OtherBuild` or `Invalid` the outcome would not tell from the one of the read (H14)")
+    }
+
+    if e.Drafting != "" {
+        // T33: the text of a generic function, whose copies alone are held to H14
+        result = write ? BytesType() : ReadOutcome(e, type)
+        return Value(result, write ? "null" : "zeroinitializer", false)
+    }
+
+    HoldsBytes(e, type, "`SameBuild.{id}`", m.Line)
+    Described(e, type)
+    about = "@\"stage1.layout.{TypeName(type)}\""
+    if write {
+        place = NewSlot(e, Ir(type))
+        Line(e, "  store {Ir(type)} {value.Ir}, ptr {place}")
+        return Value(BytesType(), Got(e, "call ptr {Fn(e, "rt.common.LayoutWritten.")}(ptr {place}, ptr {about})"), false)
+    }
+
+    union = ReadOutcome(e, type)
+    into = NewSlot(e, Ir(type))
+    slot = NewSlot(e, Ir(union))
+    maps = e.CountAt["layout.maps {TypeName(type)}"] ?? 0
+    table = maps == 0 ? "null" : "@\"stage1.layout.maps.{TypeName(type)}\""
+    said = Got(e, "call i32 {Fn(e, "rt.common.LayoutRead.")}(ptr {value.Ir}, ptr {about}, ptr {table}, ptr {into})")
+    good = Label(e)
+    other = Label(e)
+    invalid = Label(e)
+    done = Label(e)
+    Line(e, "  switch i32 {said}, label %{invalid} [ i32 0, label %{good} i32 1, label %{other} ]")
+    Open(e, good)
+    made = Convert(e, Value(type, Got(e, "load {Ir(type)}, ptr {into}"), false), union)
+    Line(e, "  store {Ir(union)} {made.Ir}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, other)
+    Line(e, "  store {Ir(union)} {MakeUnion(e, union, RecordType("OtherBuild"), "zeroinitializer")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, invalid)
+    Line(e, "  store {Ir(union)} {MakeUnion(e, union, RecordType("Invalid"), "zeroinitializer")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(union, Got(e, "load {Ir(union)}, ptr {slot}"), false)
+}
+
+// H13: what a read gives, `T | OtherBuild | Invalid`.
+Type ReadOutcome(Emit e, Type type) => UnionType(e, [type, RecordType("OtherBuild"), RecordType("Invalid")])
+
+// H14: whether a read of the type has the case `OtherBuild` or `Invalid` of its own beside the one of the read.
+bool NamesFault(Emit e, Type type) {
+    if IsUnnamed(e, type) {
+        for c in CasesOf(e, type) {
+            if NamesFault(e, c) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    return type == RecordType("OtherBuild") || type == RecordType("Invalid")
+}
+
+// H14: a part of a type that has no bytes: the path of fields that leads to it, "" where the value itself is one, what it is, and whether the
+// reference refuses it (`no-bytes`) or stage 1 alone does.
+data Byteless(string Path, string What, bool Written)
+
+// H14: the error of a type a part of which has no bytes, as the C# checker's `LacksBytes` gives it: in a copy of a generic function at the call
+// that made the outermost one, since the text of the function is right for other types (T33).
+void | Fail HoldsBytes(Emit e, Type type, string callee, int line) {
+    mut walked = Map<string, int>()
+    part = WithoutBytes(e, type, "", false, mut walked)
+    if part == null {
+        return
+    }
+
+    copied = Copying(e)
+    at = copied ? ThisCopy(e).Line : line
+    held = HeldWithout(type, part)
+    if !part.Written {
+        return Unsupported(at, "{callee} of `{Written(type)}`, where {held} (H14)")
+    }
+
+    whose = copied ? "`{CopiedName(e)}`: {callee}" : callee
+    return Fail(at, "no-bytes", "{whose} has no bytes for `{Written(type)}`: {held} (H14)")
+}
+
+// Where in a value of the type the part without bytes stands, and what it is.
+string HeldWithout(Type type, Byteless part) {
+    deep = IsList(type) || IsMap(type) || IsUnion(type)
+    return part.Path != "" ? "`{part.Path}` holds {part.What}" : deep ? "a part of the value is {part.What}" : "the value is {part.What}"
+}
+
+// H15: the error of a copy of `Binary.Write` or `Binary.Read` for a type that has no numbered form, at the call that made the outermost copy, as the C#
+// checker's `LacksForm` gives it; no id where the copy is another function's, or the type has one.
+Fail LacksForm(Emit e, Copy copy) {
+    name = Unnumbered(copy.Of.Id)
+    if !InStd(e.Files, copy.Of.Line) || !(name.StartsWith("Binary.Write<") || name.StartsWith("Binary.Read<")) {
+        return Fail(0, "", "")
+    }
+
+    type = KeyType(e, copy.Bound[e.Generics[TemplateOf(e, copy.Of)].Types[0]] ?? "")
+    mut walked = Map<string, int>()
+    part = WithoutBytes(e, type, "", true, mut walked)
+    if part == null {
+        return Fail(0, "", "")
+    }
+
+    return Fail(copy.Line, "no-bytes", OutOfFolder("`{WrittenCopy(Outermost(e, copy).Of.Id)}`: {HeldWithout(type, part)}, so that `{Written(type)}` has no numbered form (H15)"))
+}
+
+// H14: the first part of the type that has no bytes, null where every part has some, each `data` type and named union read once (D22), a type
+// that derives from a field's among them (D6), as the C# checker's `WithoutBytes` finds it. For the numbered form (H15) an `instant` and a field of a
+// type's body have none, and a derived type is left to the error of the type it derives from (NoHeirs).
+Byteless? WithoutBytes(Emit e, Type type, string path, bool numbered, mut Map<string, int> walked) {
+    name = TypeName(type)
+    if IsUnion(type) || IsData(type) {
+        if walked.ContainsKey(name) {
+            return null
+        }
+
+        walked[name] = 1
+    }
+
+    if IsSecret(type) {
+        return Byteless(path, "{Article(type)}, which the bytes would show", true)
+    }
+
+    if IsData(type) && IsFace(e, name) {
+        return Byteless(path, "a value of the interface `{name}`, which may hold a mutable class instance whatever the program puts there", true)
+    }
+
+    if IsWeak(type) || (IsData(type) && ClassNamed(e, type)) {
+        return InstanceWithout(e, type, path)
+    }
+
+    if !numbered && IsKin(e, type) {
+        for k in Kinds(e, type) {
+            found = FieldWithout(e, k, k == type ? path : "", false, mut walked)
+            if found != null {
+                return found
+            }
+        }
+
+        return null
+    }
+
+    if IsData(type) {
+        return FieldWithout(e, type, path, numbered, mut walked)
+    }
+
+    if numbered && TypeName(type) == "instant" {
+        return Byteless(path, "{Article(type)}, which means nothing in another process", true)
+    }
+
+    if IsUnion(type) || IsList(type) || IsMap(type) {
+        for part in HeldTypes(e, type) {
+            found = WithoutBytes(e, part, path, numbered, mut walked)
+            if found != null {
+                return found
+            }
+        }
+
+        return null
+    }
+
+    return BarePart(type, path)
+}
+
+// H14, U12: an instance of a class: one that crosses between two actors with a word alone, or never, has no bytes, and another is not written by
+// this build.
+Byteless InstanceWithout(Emit e, Type type, string path) {
+    mut met = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, type, mut met, mut found)
+    for f in found {
+        if f.StartsWith("never ") {
+            return Byteless(path, "{Article(type)}, which reaches a function value or a value of an interface", true)
+        }
+    }
+
+    for f in found {
+        if f.StartsWith("word ") {
+            return Byteless(path, "an instance of {f.Substring(5, f.Bytes.Count - 5)}", true)
+        }
+    }
+
+    return Byteless(path, Article(type), false)
+}
+
+// H14: the first field of the `data` type with a part that has no bytes, named after the path to the value.
+Byteless? FieldWithout(Emit e, Type type, string path, bool numbered, mut Map<string, int> walked) {
+    walked[TypeName(type)] = 1
+    owner = path == "" ? Stem(TypeName(type)) : path
+    for f in FieldsOf(e, type) {
+        if numbered && f.Body {
+            return Byteless("{owner}.{f.Id}", "{Article(f.Type)} of the type's body, which a read could not give back (D16)", true)
+        }
+    }
+
+    for f in FieldsOf(e, type) {
+        found = WithoutBytes(e, f.Type, "{owner}.{f.Id}", numbered, mut walked)
+        if found != null {
+            return found
+        }
+    }
+
+    return null
+}
+
+// H14: a type that holds no other one, null where it has bytes: a number, a `bool`, a `char`, a string, a time, an enum, a flags set and `null`.
+Byteless? BarePart(Type type, string path) {
+    mut found = 0
+    match type {
+        ActorOf => found = 1
+        FunOf => found = 2
+        CFunOf => found = 2
+        PtrOf => found = 3
+        AtomOf => found = 3
+        VectorOf => found = 4
+        else => found = 0
+    }
+
+    name = TypeName(type)
+    if found == 0 && (IsHandleWord(name) || name == "ChildProcess") {
+        return Byteless(path, "{Article(type)}, which the system gave this process", true)
+    }
+
+    if found == 0 && (IsHasherWord(name) || name == "Command") {
+        return Byteless(path, "{Article(type)}, whose state lives in this process", true)
+    }
+
+    if found == 1 {
+        return Byteless(path, "{Article(type)}, whose actor lives in this process", true)
+    }
+
+    if found == 2 {
+        return Byteless(path, "a function value, `{Written(type)}`, whose code lives in this process", true)
+    }
+
+    if found == 3 {
+        return Byteless(path, "{Article(type)}, whose memory is this process's", true)
+    }
+
+    return found == 4 || name == "TextBuilder" ? Byteless(path, Article(type), false) : null
+}
+
+// H13: the words that describe a type to the runtime (`runtime/common/runtime.kz`, `LayoutWritten`), as the C# emitter's `LayoutWords` writes them:
+// `Lists`, `Maps` and `Blocks` hold the types of the blocks a value reaches, whose labels stand in that order after the one of a string's bytes, and
+// `Shapes` and `Tables` where the shape of a type and the table of a union stand in the words.
+class LayoutWords(mut List<int> Words, mut List<string> Lists, mut List<string> Maps, mut List<string> Blocks, mut Map<string, int> Shapes, mut Map<string, int> Tables)
+
+// H13: a run of bytes of a value: its kind, where it starts and what it takes, and the two numbers its kind needs.
+data LayoutPart(int Kind, long At, long Size, long A, long B)
+
+// H13: the description of a type, a constant of the module: the 32 bytes that name the build and the 16 that name the type, then its words; and the
+// functions of the maps a value reaches (`map.put`), a constant beside it, whose count is kept in `CountAt`. The name of the type is made of its text and of
+// those words, so that a compiler that lays the type out in another way gives it another name.
+void Described(Emit e, Type type) {
+    name = TypeName(type)
+    if e.CountAt.ContainsKey("layout {name}") {
+        return
+    }
+
+    e.CountAt["layout {name}"] = 1
+    d = LayoutWords(List<int>(), List<string>(), List<string>(), List<string>(), Map<string, int>(), Map<string, int>())
+    ReachedBlocks(e, d, type)
+    labels = 1 + d.Lists.Count + d.Maps.Count + d.Blocks.Count
+    for i in 0..<2 + labels * 4 {
+        d.Words.Add(0)
+    }
+
+    d.Words[1] = labels
+    d.Words[0] = ShapeIn(e, d, type)
+    Labelled(d, 0, 0, AppendedShape(d, [LayoutPart(1, 0, 1, 0, 0)], 0, 1), 0, 0) // a string's bytes
+    mut label = 1
+    for l in d.Lists {
+        Labelled(d, label, 1, ShapeIn(e, d, ItemType(e, KeyType(e, l))), 0, 0)
+        label = label + 1
+    }
+
+    for i in 0..<d.Maps.Count {
+        Labelled(d, label, 2, EntryShape(e, d, KeyType(e, d.Maps[i])), 0, i)
+        label = label + 1
+    }
+
+    for b in d.Blocks {
+        Labelled(d, label, 3, BlockShape(e, d, RecordType(b)), TagOf(e, RecordType(b)), 0)
+        label = label + 1
+    }
+
+    mut named = name.Bytes
+    for w in d.Words {
+        named.AddLittleEndian(w)
+    }
+
+    mut front = Sha256.Hash(e.Rt.Identity.Bytes)
+    front.AddRange(Sha256.Hash(named)[0..<16])
+    mut words = List<string>()
+    for i in 0..<12 {
+        words.Add("i32 {int.FromLittleEndian(front, i * 4)}")
+    }
+
+    for w in d.Words {
+        words.Add("i32 {w}")
+    }
+
+    Global(e, "@\"stage1.layout.{name}\" = private unnamed_addr constant [{words.Count} x i32] [{string.Join(", ", words)}], align 16\n")
+    e.CountAt["layout.maps {name}"] = d.Maps.Count
+    if d.Maps.Count > 0 {
+        mut puts = List<string>()
+        for m in d.Maps {
+            puts.Add("ptr {OtherHelper(e, "map.put", KeyType(e, m))}")
+        }
+
+        Global(e, "@\"stage1.layout.maps.{name}\" = private unnamed_addr constant [{puts.Count} x ptr] [{string.Join(", ", puts)}]\n")
+    }
+}
+
+// The four words of a label: what its block is (0 a string's bytes, 1 a list, 2 a map, 3 a `data` value), the shape of an item, the number of the
+// type a `data` value's block holds, and the place of the map's function.
+void Labelled(LayoutWords d, int label, int kind, int shape, int number, int map) {
+    at = 2 + label * 4
+    d.Words[at] = kind
+    d.Words[at + 1] = shape
+    d.Words[at + 2] = number
+    d.Words[at + 3] = map
+}
+
+// The lists, the maps and the types with a block a value of the type reaches, each once, in the order they are met, with no walk deeper than one type; the types
+// of a relation stand one after another, a type before those that derive from it, so that the labels of a type and of all below it are one run.
+void ReachedBlocks(Emit e, LayoutWords d, Type type) {
+    mut seen = Map<string, int>()
+    mut held = List<string>()
+    mut next = [type]
+    mut at = 0
+    while at < next.Count {
+        t = next[at]
+        at = at + 1
+        name = TypeName(t)
+        if seen.ContainsKey(name) {
+            continue
+        }
+
+        seen[name] = 1
+        if IsList(t) {
+            d.Lists.Add(name)
+        } else if IsMap(t) {
+            d.Maps.Add(name)
+        } else if IsKin(e, t) {
+            for k in Kinds(e, t) {
+                AddOnce(mut held, TypeName(k))
+            }
+        } else if IsBlock(e, t) {
+            AddOnce(mut held, name)
+        }
+
+        next.AddRange(HeldTypes(e, t))
+    }
+
+    for h in held {
+        if !Has(held, TheRecord(e, h).Kin.Base) {
+            Lineaged(e, d, h)
+        }
+    }
+}
+
+void AddOnce(mut List<string> names, string name) {
+    if !Has(names, name) {
+        names.Add(name)
+    }
+}
+
+void Lineaged(Emit e, LayoutWords d, string id) {
+    d.Blocks.Add(id)
+    for x in Heirs(e, id) {
+        Lineaged(e, d, TypeName(x))
+    }
+}
+
+int ShapeIn(Emit e, LayoutWords d, Type type) {
+    name = TypeName(type)
+    if !d.Shapes.ContainsKey(name) {
+        mut parts = List<LayoutPart>()
+        AddParts(e, d, mut parts, type, 0)
+        d.Shapes[name] = AppendedShape(d, parts, 0, Measure(e, type).Bytes)
+    }
+
+    return d.Shapes[name] ?? 0
+}
+
+// The shape of an entry of a map as its slot holds it, the hash in front of the key left out where the map keeps one (KeepsHash).
+int EntryShape(Emit e, LayoutWords d, Type type) {
+    mut parts = List<LayoutPart>()
+    hashed = KeepsHash(e, KeyOfMap(e, type))
+    size = AddFields(e, d, mut parts, HeldTypes(e, type), 0, hashed ? 8 : 0, hashed ? 8 : 1)
+    return AppendedShape(d, parts, 0, size)
+}
+
+// The shape of a block of a `data` type: the number of the type after the count of its holders, which the bytes hold too, and the fields.
+int BlockShape(Emit e, LayoutWords d, Type type) {
+    mut parts = [LayoutPart(1, 8, 4, 0, 0)]
+    size = AddFields(e, d, mut parts, LayoutFields(e, type), 0, 12, 8)
+    return AppendedShape(d, parts, 8, size)
+}
+
+List<Type> LayoutFields(Emit e, Type type) {
+    mut types = List<Type>()
+    for f in FieldsOf(e, type) {
+        types.Add(f.Type)
+    }
+
+    return types
+}
+
+// The fields as LLVM lays out a structure of them that starts at `at` and holds `before` bytes of the alignment `least` in front of them: its size.
+long AddFields(Emit e, LayoutWords d, mut List<LayoutPart> parts, List<Type> fields, long at, long before, long least) {
+    mut used = before
+    mut align = least
+    for f in fields {
+        own = Measure(e, f)
+        used = Round(used, own.Align)
+        AddParts(e, d, mut parts, f, at + used)
+        used = used + own.Bytes
+        if own.Align > align {
+            align = own.Align
+        }
+    }
+
+    return Round(used, align)
+}
+
+void AddParts(Emit e, LayoutWords d, mut List<LayoutPart> parts, Type type, long at) {
+    size = Measure(e, type).Bytes
+    if IsEmpty(type) {
+        return
+    }
+
+    if type == BoolType() {
+        parts.Add(LayoutPart(3, at, size, 0, 0))
+    } else if type == CharType() {
+        parts.Add(LayoutPart(4, at, size, 0, 0))
+    } else if type == DecimalType() {
+        parts.Add(LayoutPart(8, at, size, 0, 0))
+    } else if type == StringType() {
+        parts.Add(LayoutPart(9, at, size, 0, 0))
+    } else if IsFlags(e, type) {
+        parts.Add(LayoutPart(7, at, size, -1 - AllBits(TheEnum(e, TypeName(type))), 0))
+    } else if IsEnum(type) {
+        parts.Add(NumbersPart(e, d, type, at, size))
+    } else if IsList(type) {
+        parts.Add(LayoutPart(10, at, size, 1 + PlaceIn(d.Lists, TypeName(type)), 0))
+    } else if IsMap(type) {
+        parts.Add(LayoutPart(11, at, size, 1 + d.Lists.Count + PlaceIn(d.Maps, TypeName(type)), 0))
+    } else if IsBlock(e, type) {
+        parts.Add(BlockPart(e, d, 12, at, size, type))
+    } else if IsData(type) {
+        AddFields(e, d, mut parts, LayoutFields(e, type), at, 0, 1)
+    } else if IsUnion(type) && Niche(e, type) != "" {
+        inner = NonNull(e, type)
+        parts.Add(IsList(inner) ? LayoutPart(10, at, size, 1 + PlaceIn(d.Lists, TypeName(inner)), 1) : BlockPart(e, d, 13, at, size, inner))
+    } else if IsUnion(type) {
+        parts.Add(LayoutPart(14, at, size, TableIn(e, d, type), 0))
+    } else {
+        parts.Add(LayoutPart(1, at, size, 0, 0)) // a number and a time, of which every pattern is a value
+    }
+}
+
+int PlaceIn(List<string> names, string name) {
+    for i in 0..<names.Count {
+        if names[i] == name {
+            return i
+        }
+    }
+
+    return 0
+}
+
+LayoutPart BlockPart(Emit e, LayoutWords d, int kind, long at, long size, Type type) {
+    first = 1 + d.Lists.Count + d.Maps.Count + PlaceIn(d.Blocks, TypeName(type))
+    return LayoutPart(kind, at, size, first, first + (IsKin(e, type) ? Kinds(e, type).Count : 1))
+}
+
+// An enum's part: a number under a bound where its numbers are those from 0 on, else one of a set, which the words hold sorted as numbers without a sign.
+LayoutPart NumbersPart(Emit e, LayoutWords d, Type type, long at, long size) {
+    x = TheEnum(e, TypeName(type))
+    mut numbers = List<long>()
+    for i in 0..<x.Values.Count {
+        n = Stored(x, i) & 4294967295
+        if !numbers.Contains(n) {
+            numbers.Add(n)
+        }
+    }
+
+    numbers.Sort()
+    if numbers.Count > 0 && numbers[numbers.Count - 1] == numbers.Count - 1 {
+        return LayoutPart(5, at, size, numbers.Count, size)
+    }
+
+    set = d.Words.Count
+    d.Words.Add(numbers.Count)
+    for n in numbers {
+        d.Words.Add(AsWord(n))
+    }
+
+    return LayoutPart(6, at, size, set, size)
+}
+
+// The 32 lowest bits of a number as an `int`.
+int AsWord(long n) {
+    low = n & 4294967295
+    return int(low > 2147483647 ? low - 4294967296 : low)
+}
+
+// A union's table: the bytes of its tag, where its room starts and what it takes, and for each case the number of its type and its shape.
+int TableIn(Emit e, LayoutWords d, Type type) {
+    name = TypeName(type)
+    if !d.Tables.ContainsKey(name) {
+        room = Room(e, type)
+        mut cases = List<int>()
+        for c in CasesOf(e, type) {
+            cases.Add(TagOf(e, c))
+            cases.Add(ShapeIn(e, d, c))
+        }
+
+        d.Tables[name] = d.Words.Count
+        d.Words.AddRange([int(TagBytes(e, type)), int(room.Align), int(room.Bytes), cases.Count / 2])
+        d.Words.AddRange(cases)
+    }
+
+    return d.Tables[name] ?? 0
+}
+
+// The shape of these parts, the bytes between them and up to `size` as bytes that are 0, and two parts of any bytes beside each other as one, so that a
+// list of plain values is one run: its size, whether every pattern of its bytes is a value, whether it names a block, and its parts.
+int AppendedShape(LayoutWords d, List<LayoutPart> parts, long from, long size) {
+    mut all = List<LayoutPart>()
+    mut at = from
+    for p in parts {
+        if p.At > at {
+            JoinPart(mut all, LayoutPart(2, at, p.At - at, 0, 0))
+        }
+
+        JoinPart(mut all, p)
+        at = p.At + p.Size
+    }
+
+    if size > at {
+        JoinPart(mut all, LayoutPart(2, at, size - at, 0, 0))
+    }
+
+    mut names = false
+    for p in all {
+        names = names || (p.Kind >= 9 && p.Kind < 14) || (p.Kind == 14 && CaseNames(d, int(p.A)))
+    }
+
+    plain = all.Count == 0 || (all.Count == 1 && all[0].Kind == 1)
+    shape = d.Words.Count
+    d.Words.AddRange([AsWord(size), plain ? 1 : 0, names ? 1 : 0, all.Count])
+    for p in all {
+        d.Words.AddRange([p.Kind, AsWord(p.At), AsWord(p.A), AsWord(p.B)])
+    }
+
+    return shape
+}
+
+// Whether a case of the union whose table stands at the place names a block.
+bool CaseNames(LayoutWords d, int table) {
+    for i in 0..<d.Words[table + 3] {
+        if d.Words[d.Words[table + 5 + i * 2] + 2] == 1 {
+            return true
+        }
+    }
+
+    return false
+}
+
+void JoinPart(mut List<LayoutPart> all, LayoutPart part) {
+    if part.Kind > 2 {
+        all.Add(part)
+        return
+    }
+
+    if all.Count > 0 && all[all.Count - 1].Kind == part.Kind {
+        size = all[all.Count - 1].Size + part.Size
+        all[all.Count - 1] = all[all.Count - 1] with { Size = size, A = size }
+        return
+    }
+
+    all.Add(part with { A = part.Size })
+}
+
+// H13: the body of `map.put`: an entry a reader checked put into the map it makes, 1, or 0 with the map and the entry as they were where the map has the
+// key, since a written map holds each key once. The hash of the key is made here, whatever the bytes held.
+void PutBody(Emit e, Type type) {
+    key = Got(e, "load {Ir(KeyOfMap(e, type))}, ptr {EntryAt(e, type, "%a1", 0)}")
+    item = Got(e, "load {Ir(ValueOfMap(e, type))}, ptr {EntryAt(e, type, "%a1", 1)}")
+    added = Got(e, "call i1 {OtherHelper(e, "map.once", type)}(ptr %a0, {Ir(KeyOfMap(e, type))} {key}, {Ir(ValueOfMap(e, type))} {item})")
+    Line(e, "  ret i32 {Got(e, "zext i1 {added} to i32")}")
+}
+
+// H13: whether the program writes or reads a value for the same build, in the hole of a string too.
+bool | Fail NamesSameBuild(List<Token> program) {
+    for t in program {
+        if IsWord(t, "SameBuild") || (t.Kind == Tk.Template && Has(HoleWords(t), "SameBuild")) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// H13: the text whose SHA-256 names a build of the program, a digest of what follows: this compiler and its version, whether the build is one
+// for release, the text of the runtime, without the lines that name files of this machine, and each source by its name in its folder and its
+// bytes, these two with their counts in front.
+// No path and no time goes in, so that the same sources built in two folders are one build; a program of one file is one build under any name.
+string BuildName(List<Source> sources, Runtime rt, bool release) {
+    mut all = "stage1 {CompilerVersion()}".Bytes
+    all.Add(release ? 1 : 0)
+    mut start = 0
+    text = rt.Ir
+    mut ownFiles = 0
+    for s in sources {
+        ownFiles = s.Folder == "" ? ownFiles + 1 : ownFiles
+    }
+
+    while start < text.Count {
+        mut end = start
+        while end < text.Count && text[end] != 10 {
+            end = end + 1
+        }
+
+        line = text[start..<end]
+        if !Starts(line, 0, "; object:".Bytes) && !Starts(line, 0, "; clang:".Bytes) {
+            all.AddRange(line)
+            all.Add(10)
+        }
+
+        start = end + 1
+    }
+
+    for s in sources {
+        parts = s.Path.Replace("\\", "/").Split("/")
+        name = s.Folder == "" && ownFiles == 1 ? "" : "{s.Folder}={parts[parts.Count - 1]}"
+        all.AddLittleEndian(name.Bytes.Count)
+        all.AddRange(name.Bytes)
+        all.AddLittleEndian(s.Text.Count)
+        all.AddRange(s.Text)
+    }
+
+    return Hex.Encode(Sha256.Hash(all))
+}

@@ -1,0 +1,33 @@
+// expect: throws contract-failed at 8
+// | 3
+// | none
+// rules: I4
+
+data NotFound
+
+int | NotFound Find(int id) ensures result > 0 {
+    if id == 1 {
+        return 3
+    }
+
+    if id == 2 {
+        return NotFound
+    }
+
+    return 0
+}
+
+match Find(1) {
+    int n => print(n)
+    NotFound => print("none")
+}
+
+match Find(2) {
+    int n => print(n)
+    NotFound => print("none")
+}
+
+match Find(3) {
+    int n => print(n)
+    NotFound => print("none")
+}

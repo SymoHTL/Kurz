@@ -1,0 +1,9 @@
+// expect: output
+// | 5
+// | five
+// rules: A4
+
+int | string v = 5
+int | string w = "five"
+print(v)
+print(w)

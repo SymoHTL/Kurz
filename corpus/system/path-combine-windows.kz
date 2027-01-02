@@ -1,0 +1,26 @@
+// expect: output
+// | data\shop.db
+// | data/shop.db
+// | \\server\share\logs
+// | \\server\share\, old
+// | data, old
+// | \\?\name\data\shop.db
+// | \\?\name\data\old\shop.db
+// system: windows
+// rules: S35
+
+print(Path.Combine("data", "shop.db"))
+print(Path.Combine("data/", "shop.db"))
+
+// a path that starts with a separator goes to the root of the drive or the share before it
+print(Path.Combine("\\\\server\\share\\data", "\\logs"))
+
+root = "\\\\server\\share\\old"
+print("{Path.GetDirectoryName(root)}, {Path.GetFileName(root)}")
+print("{Path.GetDirectoryName("data\\old")}, {Path.GetFileName("data\\old")}")
+
+// behind `\\?\` the system takes each character as it stands, so that a `/` and a `..` go in as what they mean
+print(Path.Combine("\\\\?\\name\\data\\old", "../shop.db"))
+
+// and the names before keep one `\` between two of them, and none behind the last
+print(Path.Combine("\\\\?\\name\\data\\\\old\\\\", "shop.db"))

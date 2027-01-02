@@ -1,0 +1,36 @@
+// expect: output
+// | 1 11
+// | 3 13
+// | 2 a! a-?
+// rules: T33
+
+data Unit(string Name)
+
+int Sort<T>(T x, int more = 0) {
+    match T.Kind {
+        TypeKind.Int => return 1 + more
+        else => return 3 + more
+    }
+}
+
+class Desk {
+    pub int Sort<T>(T x, int more = 0) {
+        match T.Kind {
+            TypeKind.Int => return 1 + more
+            else => return 3 + more
+        }
+    }
+}
+
+data Pair<A>(A Left) {
+    pub string Shown(string after = "", Unit unit = Unit("!")) => match A.Kind {
+        TypeKind.Int => "{Left}{after}"
+        else => "{Left}{after}{unit.Name}"
+    }
+}
+
+// a call that leaves an argument out takes the default of the copy it calls
+print("{Sort(1)} {Sort(1, 10)}")
+desk = Desk()
+print("{desk.Sort("a")} {desk.Sort("a", 10)}")
+print("{Pair(2).Shown()} {Pair("a").Shown()} {Pair("a").Shown("-", Unit("?"))}")

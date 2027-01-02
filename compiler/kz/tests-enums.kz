@@ -1,0 +1,137 @@
+test "an enum's values are read, compared, numbered, ordered and printed" {
+    check(Verdict("enum Plan \{ Free, Pro }\np = Plan.Pro\nprint(p == Plan.Free)\nprint(p)\n") == "ok true")
+    check(Verdict("enum Level \{ High = 1, Low = -1 }\nprint(Level.Low < Level.High)\nprint(Level.Low.Number)\n") == "ok true")
+    check(Verdict("enum Plan \{ Free, Pro }\nvoid Show(Plan p) => print(p)\nShow(Plan.Free)\n") == "ok true")
+}
+
+test "an enum's value named twice is redeclared, and numbers some, twice or of none are enum-number" {
+    check(Verdict("enum Plan \{ Free, Pro, Free }\nprint(Plan.Pro)\n") == "1 redeclared")
+    check(Verdict("print(1)\nenum Plan \{ Free = 1, Pro }\n") == "2 enum-number")
+    check(Verdict("print(1)\nenum Plan \{ Free = 1, Pro = 1 }\n") == "2 enum-number")
+    check(Verdict("enum Plan \{ Free, Pro }\n\nprint(Plan.Pro.Number)\n") == "3 enum-number")
+    check(Verdict("enum Plan \{ Free, Pro }\n\nprint(Plan.Free < Plan.Pro)\n") == "3 enum-number")
+    check(Verdict("print(1)\nenum Big \{ A = 2147483648 }\n") == "2 constant-overflow")
+    check(Verdict("print(1)\nenum Big \{ A = -2147483648 }\n") == "ok true")
+}
+
+test "a set of flags is the bits of its names, combined, turned, tested by Has, compared, numbered, keyed and printed, and None holds nothing (D13, D17, D19, A13)" {
+    program = "flags Access \{ Read, Write, Run }\np = Access.Read | Access.Write\nprint(p.Has(Access.Read))\nprint(p == Access.Read)\nprint(p)\nprint(Access.None)\nprint(p & ~Access.Write)\nprint(p ^ Access.Read)\nprint(p.Number)\nmut m = Map<Access, int>()\nm[p] = 1\nprint(m)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = or i32 1, 2\n"))
+    check(Writes("flags F \{ A, B }\nprint(F.B.Has(F.A | F.B))\n", "  %t2 = and i32 2, %t1\n  %t3 = icmp eq i32 %t2, %t1\n"))
+    bits = "flags F \{ A, B, C }\nprint(F.A & F.B)\nprint(F.A ^ F.C)\nprint(~F.B)\n"
+    check(Writes(bits, " = and i32 1, 2\n"))
+    check(Writes(bits, " = xor i32 1, 4\n"))
+    check(Writes(bits, " = xor i32 2, -1\n  %t"))
+    check(Writes(bits, ", 7\n"))
+    check(Writes(program, "c\" | \""))
+    check(Writes(program, "c\"None\""))
+    check(Writes(program, "c\"Run\""))
+    check(Writes("flags Access \{\n    Read = 4,\n    Write = 1,\n}\nprint(Access.Read | Access.Write)\n", " = or i32 4, 1\n"))
+    check(Verdict("flags Empty \{ }\nprint(Empty.None)\n") == "ok true")
+    check(Verdict("flags Empty \{ }\nprint(Empty.None.Number)\n") == "ok true")
+    check(!Writes("flags Empty \{ }\nprint(Empty.None)\n", "icmp eq i32 0, 0"))
+}
+
+test "sets of flags have no order, a match cannot list one, and a call on the type by another name than From is unknown-name (D13, D19)" {
+    check(Verdict("flags Access \{ Read, Write }\n\nprint(Access.Read < Access.Write)\n") == "3 type-mismatch")
+    check(Verdict("flags Access \{ Read, Write }\nflags Mode \{ Fast }\nprint(Access.Read == Mode.Fast)\n") == "3 type-mismatch")
+    check(Verdict("flags Access \{ Read, Write }\np = Access.Read\n\nmatch p \{\n    Access.Read => print(1)\n    else => print(2)\n}\n") == "4 syntax")
+    check(Verdict("flags Access \{ Read, Has }\n\nprint(Access.Has(Access.Read))\n") == "3 unknown-name")
+    check(Verdict("flags Access \{ Read }\n\nprint(Access.Read.Has())\n") == "3 argument-mismatch")
+    check(Verdict("flags Access \{ Read }\nenum Level \{ Low }\nprint(Access.Read.Has(Level.Low))\n") == "3 type-mismatch" && Verdict("flags Access \{ Read }\nprint(Access.Read.Has(1))\n") == "2 type-mismatch")
+    check(Verdict("flags Access \{ Read }\nint | string x = 1\nprint(Access.Read.Has(x))\n") == "3 type-mismatch" && Verdict("flags Access \{ Read }\nAccess? x = Access.Read\nprint(Access.Read.Has(x))\n") == "ok true")
+}
+
+test "an arm of a value an enum does not have, or of a name nothing declares, is unknown-name (D12, V10)" {
+    check(Verdict("enum Plan \{ Free, Paid }\nint Of(Plan p) => match p \{\n    Plan.Free => 0\n    Plan.Payed => 9\n}\nprint(Of(Plan.Free))\n") == "4 unknown-name")
+    check(Verdict("int Of(bool b) => match b \{\n    true => 1\n    flase => 2\n}\nprint(Of(true))\n") == "3 unknown-name")
+    check(Verdict("void Say(int | bool b) \{\n    match b \{\n        int n => print(n)\n        truth t => print(t)\n    }\n}\nSay(true)\n") == "4 unknown-name")
+    // a type whose name starts with a small letter is declared, before the arm or after it
+    check(Verdict("int Of(node | int x) => match x \{\n    node n => n.X\n    int i => i\n}\ndata node(int X)\nprint(Of(node(3)))\n") == "ok true")
+    check(Verdict("int Of<T>(T x) => match T.Kind \{\n    TypeKind.Int => 1\n    TypeKind.Strng => 2\n}\nprint(Of(3))\n") == "3 unknown-name")
+}
+
+test "From of an enum and of a flags type is the value of a number or Invalid, compared with the numbers the declaration writes and with the bits of the names (D18, D19)" {
+    plan = "enum Plan \{ Free = 3, Pro = -5 }\nvoid Show(int n) \{\n    match Plan.From(n) \{\n        Plan p => print(p)\n        Invalid => print(n)\n    }\n}\nShow(3)\n"
+    check(Verdict(plan) == "ok true")
+    check(WritesWithin(plan, "define internal void @\"f.Show.2\"(", "  switch i32 %t1, label %L2 [ i32 3, label %L1 i32 -5, label %L1 ]"))
+    access = "flags Access \{ Read = 1, Run = 4 }\nvoid Show(int n) \{\n    match Access.From(n) \{\n        Access a => print(a)\n        Invalid => print(n)\n    }\n}\nShow(3)\n"
+    check(Verdict(access) == "ok true")
+    check(WritesWithin(access, "define internal void @\"f.Show.2\"(", " = and i32 %t1, -6"))
+    check(Verdict("flags None1 \{ }\nvoid Show(int n) \{\n    match None1.From(n) \{\n        None1 a => print(a)\n        Invalid => print(n)\n    }\n}\nShow(0)\n") == "ok true")
+}
+
+test "From of an enum without numbers is enum-number, another function unknown-name, and no argument or one of another type its own error (D18, D20)" {
+    check(Verdict("flags Access \{ Read }\nprint(Access.From(1))\n") == "2 unlisted-case")
+    check(Verdict("enum Plan \{ Free, Pro }\nprint(Plan.From(1))\n") == "2 enum-number")
+    check(Verdict("enum Plan \{ }\nprint(Plan.From(1))\n") == "2 enum-number")
+    check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.Parse(1))\n") == "2 unknown-name")
+    check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.From())\n") == "2 argument-mismatch")
+    check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.From(\"x\"))\n") == "2 type-mismatch")
+    check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.From(1L))\n") == "2 narrowing-conversion")
+}
+
+test "a `match` that misses cases names up to three of them as an arm writes them, and counts the others (O8, C9)" {
+    tier = "enum Tier \{ Free, Pro, Team, Max, Trial }\nvoid Of((Tier | string)? t) \{\n    match t \{\n        string s => print(s)\n"
+    check(ErrorText("{tier}        null => print(0)\n    }\n}\nOf(Tier.Pro)\n") == "the `match` has no arm for `Tier`: write one, or `else` (O8, C9)")
+    check(ErrorText("{tier}        null => print(0)\n        Tier.Pro => print(1)\n    }\n}\nOf(Tier.Pro)\n") == "the `match` has no arm for `Tier.Free`, `Tier.Team`, `Tier.Max` and 1 more: write them, or `else` (O8, C9)")
+    check(ErrorText("{tier}        Tier.Max => print(0)\n        Tier.Pro => print(1)\n        Tier.Team => print(2)\n        Tier.Trial => print(3)\n    }\n}\nOf(Tier.Pro)\n") == "the `match` has no arm for `Tier.Free` and `null`: write them, or `else` (O8, C9)")
+    check(ErrorText("mut b = true\nb = false\nmatch b \{\n    true => print(1)\n}\n") == "the `match` has no arm for `false`: write one, or `else` (O8, C9)")
+    check(ErrorText("match 3 \{\n    1 => print(1)\n}\n") == "the arms name some values of `int`, and none takes the others: end the `match` in `else` (O8, C9)")
+    shape = "closed class Shape() \{ }\nclass Dot(int N) : Shape() \{ }\nclosed class Round() : Shape() \{ }\nclass Ring(int R) : Round() \{ }\nclass Disc(int R) : Round() \{ }\nvoid Of(Shape s) \{\n    match s \{\n"
+    check(ErrorText("{shape}        Ring r => print(r.R)\n    }\n}\nOf(Disc(1))\n") == "the `match` has no arm for `Dot` and `Disc`: write them, or `else` (O8, C9)")
+    check(ErrorText("{shape}        Dot d => print(d.N)\n    }\n}\nOf(Disc(1))\n") == "the `match` has no arm for `Round`: write one, or `else` (O8, C9)")
+    // an arm for a type two levels under the closed one takes something of it too, where the subject has another case
+    check(ErrorText(shape.Replace("Shape s)", "Shape? s)").Replace("match s \{\n", "match s \{\n        null => print(0)\n        Ring r => print(r.R)\n    }\n}\nOf(Disc(1))\n")) == "the `match` has no arm for `Dot` and `Disc`: write them, or `else` (O8, C9)")
+    many = "closed data Shape\ndata Dot(int N) : Shape\ndata Many<T>(T R) : Shape\ndata Ring(int R) : Shape\nvoid Of(Shape s) \{\n    match s \{\n        Dot d => print(d.N)\n        Many<int> m => print(m.R)\n    }\n}\nOf(Many(1))\n"
+    check(ErrorText(many) == "the `match` has no arm for `Many<T>` and `Ring`, and no arm takes every `Many<T>`: write `else` (O8, C9)")
+    // the interfaces that extend a `closed` one and the classes that name it, in the order of the file
+    faces = "closed interface Shape \{}\ninterface Curved : Shape \{}\nclass Dot() : Shape \{}\nclass Box() : Shape \{}\nint Of(Shape s) => match s \{\n    Box b => 1\n}\nprint(Of(Box()))\n"
+    check(ErrorText(faces) == "the `match` has no arm for `Curved` and `Dot`: write them, or `else` (O8, C9)")
+}
+
+test "an arm names no name of a set of flags that is a case of a union, and a type arm takes the set (D13)" {
+    perm = "flags Perm \{ Read, Write }\nstring Say(Perm | string p) => match p \{\n"
+    check(Verdict("{perm}    Perm.Read => \"read\"\n    else => \"other\"\n}\nprint(Say(Perm.Read))\n") == "3 syntax")
+    // a `match` as a value has one error here, where the C# checker gives one for each arm and `match-not-exhaustive`
+    check(Verdict("{perm}    Perm.Read => \"read\"\n    Perm.Write => \"write\"\n    string s => s\n}\nprint(Say(Perm.Read))\n") == "3 syntax")
+    check(Verdict("{perm}    Perm set => \"\{set}\"\n    string s => s\n}\nprint(Say(Perm.Read | Perm.Write))\n") == "ok true")
+}
+
+test "a flags type of more than 31 names is flags-number at the 32nd, before its numbers, and a number missing, no constant, not one bit or given twice is flags-number, of another type or past an int the error of a value there (D19)" {
+    mut names = ""
+    for i in 1..32 {
+        names = "{names}    F{i} = 3L,\n"
+    }
+
+    check(Verdict("flags Many \{\n{names}}\nprint(Many.F1)\n") == "33 flags-number")
+    check(Verdict("flags Many \{\n{names}    F33,\n}\nprint(Many.F1)\n") == "33 flags-number")
+    check(Verdict("flags Access \{ Read = 1,\n    Write }\nprint(Access.Read)\n") == "2 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = 3 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = 0 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = -4 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 2, Write = 2 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("long Two() => 2L\nflags Access \{ Read = 1, Write = Two() }\nprint(Access.Read)\n") == "2 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = Two() }\nprint(Access.Read)\n") == "1 unknown-name")
+    check(Verdict("flags Access \{ Read = 1, Write = 2L }\nprint(Access.Read)\n") == "1 narrowing-conversion")
+    check(Verdict("flags Access \{ Read = 1, Write = 2u }\nprint(Access.Read)\n") == "1 sign-mix")
+    check(Verdict("flags Access \{ Read = 1, Write = \"two\" }\nprint(Access.Read)\n") == "1 type-mismatch")
+    check(Verdict("flags Access \{ Read = 1, Write = 1.5 }\nprint(Access.Read)\n") == "1 type-mismatch")
+    check(Verdict("flags Access \{ Read = 1, Write = 2, Both = Access.Read | Access.Write }\nprint(Access.Read)\n") == "1 type-mismatch")
+    check(Verdict("flags Q \{ A, B }\nflags Access \{ Read = 1, Write = ~(Q.A ^ Q.B) }\nprint(Access.Read)\n") == "2 type-mismatch")
+    check(Verdict("flags Q \{ A, B }\nenum E \{ A = Q.A | Q.B, B = 2 }\nprint(E.A)\n") == "2 type-mismatch")
+    check(Verdict("flags Q \{ A, B }\nQ Of() => Q.A\nflags Access \{ Read = 1, Write = Of() | Q.B }\nprint(Access.Read)\n") == "3 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = 2147483648 }\nprint(Access.Read)\n") == "1 constant-overflow")
+    check(Verdict("flags Access \{ Read = 1, Write = 1 << 1 }\nprint(Access.Read)\n") == "ok true")
+    check(Verdict("flags Access \{ Read, None }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read,\n    Read }\nprint(Access.Read)\n") == "2 redeclared")
+}
+
+test "a call of an enum is syntax" {
+    check(Verdict("enum Plan \{ Free = 1, Pro = 2 }\n\nprint(Plan(2))\n") == "3 syntax")
+}
+
+test "an enum's number that is no constant is enum-number" {
+    check(Verdict("enum Plan \{ Free = Two() }\nprint(1)\nint Two() => 2\n") == "1 enum-number")
+}

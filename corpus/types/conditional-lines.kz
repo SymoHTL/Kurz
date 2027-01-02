@@ -1,0 +1,15 @@
+// expect: output
+// | big
+// | small
+// rules: T40
+
+// the line goes on after the `?` and after the `:`
+n = 7
+size = n > 5 ?
+    "big" :
+    "small"
+print(size)
+other = n > 10 ?
+    "big" :
+    "small"
+print(other)

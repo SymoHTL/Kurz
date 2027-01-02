@@ -1,0 +1,11 @@
+// expect: error no-text at 11
+// rules: O7
+
+data NotFound
+
+void | NotFound Remove(int id) {
+    return NotFound
+}
+
+void | NotFound done = Remove(1)
+throw done

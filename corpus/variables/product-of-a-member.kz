@@ -1,0 +1,34 @@
+// expect: output
+// | 12
+// | 1
+// | 9
+// | 21
+// rules: V3
+
+data Basket(int Count)
+
+data Line(Basket Goods, int Rows)
+
+int Twice(int k) => k * 2
+
+int Pick(string op, Basket b, Line line, int n) => match op {
+    "call" => b.Count * Twice(n)
+    "less" => b.Count * n < 7 ? 1 : 0
+    "far" => line.Goods.Count * line.Rows
+    else => 0
+}
+
+// a line whose first name starts with a small letter is a product where names of members follow it, the value of an `attempt` too
+print(Pick("call", Basket(3), Line(Basket(3), 3), 2))
+print(Pick("less", Basket(3), Line(Basket(3), 3), 2))
+print(Pick("far", Basket(3), Line(Basket(3), 3), 2))
+
+goods = Basket(7)
+rows = 3
+total = attempt {
+    goods.Count * rows
+} else {
+    Crashed => 0
+}
+
+print(total)

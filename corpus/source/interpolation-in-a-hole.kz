@@ -1,0 +1,9 @@
+// expect: output
+// | it}s
+// | <true 'b'>
+// rules: L6
+
+// a string in a hole has holes of its own, and a quote or a brace in a literal of theirs closes nothing around it
+name = "it's"
+print("{"{name.Replace("'", "}")}"}")
+print("{"<{"{name == "it's"} {'"'}b\"".Replace("\"", "'")}>"}")

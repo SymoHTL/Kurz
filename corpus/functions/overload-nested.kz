@@ -1,0 +1,25 @@
+// expect: output
+// | text number
+// | number text
+// | 3 text
+// rules: F13
+
+string Kind(int n) => "number"
+string Kind(string s) => "text"
+
+int Next(int n) => n + 1
+string Next(string s) => "{s}."
+
+class Scale(int By) {
+    pub int Of(int n) => n * By
+    pub string Of(string s) => "{s}{By}"
+
+    pub static int Down(int n) => n - 1
+    pub static string Down(string s) => s
+
+    pub string Both() => "{Kind(Of(1))} {Kind(Down("a"))}"
+}
+
+print("{Kind(Next("a"))} {Kind(Next(Next(1)))}")
+print(Scale(2).Both())
+print("{Next(Next(Scale.Down(2)))} {Kind(Scale(3).Of("a"))}")

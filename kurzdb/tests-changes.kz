@@ -1,0 +1,316 @@
+// Queries that change the rows they find, `delete` and `update`: each beside the same statement over a list of the same rows, which is held to the marks of
+// the fields here.
+
+data Nomad([Key] int Id, [Unique] string Tent, [Index] int Camels, Ref<Nomad>? Chief, [Unique] int? Seal)
+data Well([Key] int Id, Ref<Nomad> Digger)
+data Desert(Table<int, Nomad> Nomads, Table<int, Well> Wells)
+
+// one statement, by its number
+string | StoreFailed | Unsure StepOf(Desert d, int kind, int a, int b, string one, string other) {
+    mut n = 0
+    if kind == 0 {
+        n = (from x in d.Nomads where x.Camels == a delete) else {
+            StillUsed => return "used"
+        }
+    } else if kind == 1 {
+        n = (from x in d.Nomads where x.Id >= a && x.Id < b delete) else {
+            StillUsed => return "used"
+        }
+    } else if kind == 2 {
+        n = (from x in d.Nomads where x.Id >= a take 2 delete) else {
+            StillUsed => return "used"
+        }
+    } else if kind == 3 {
+        // the rows that it changes come behind each other again in the index that it goes by
+        n = (from x in d.Nomads where x.Camels >= a let more = x.Camels + 1 update x with { Camels = more }) else {
+            Taken => return "taken"
+            NoSuchRow => return "nobody"
+        }
+    } else if kind == 4 {
+        n = (from x in d.Nomads where x.Id < b update x with { Tent = "t{(x.Id + a) % 8}" }) else {
+            Taken => return "taken"
+            NoSuchRow => return "nobody"
+        }
+    } else if kind == 5 {
+        n = (from x in d.Nomads.Scan() where x.Id % 2 == 0 update x with { Seal = x.Id > b ? null : (x.Id + a) % 11 }) else {
+            Taken => return "taken"
+            NoSuchRow => return "nobody"
+        }
+    } else if kind == 6 {
+        n = (from x in d.Nomads where x.Id >= a && x.Id < b update x with { Chief = Ref.To<Nomad>(a + b - 2) }) else {
+            Taken => return "taken"
+            NoSuchRow => return "nobody"
+        }
+    } else {
+        n = (from x in d.Nomads where x.Tent == one || x.Tent == other update x with { Tent = x.Tent == one ? other : one }) else {
+            Taken => return "taken"
+            NoSuchRow => return "nobody"
+        }
+    }
+
+    return "{n}"
+}
+
+// the same over a list, which stays as it was where a mark stands against it
+string StepIn(mut List<Nomad> all, List<Well> wells, int kind, int a, int b, string one, string other) {
+    mut now = all
+    mut n = 0
+    if kind == 0 {
+        n = from x in now where x.Camels == a delete
+    } else if kind == 1 {
+        n = from x in now where x.Id >= a && x.Id < b delete
+    } else if kind == 2 {
+        n = from x in now where x.Id >= a take 2 delete
+    } else if kind == 3 {
+        n = from x in now where x.Camels >= a update x with { Camels = x.Camels + 1 }
+    } else if kind == 4 {
+        n = from x in now where x.Id < b update x with { Tent = "t{(x.Id + a) % 8}" }
+    } else if kind == 5 {
+        n = from x in now where x.Id % 2 == 0 update x with { Seal = x.Id > b ? null : (x.Id + a) % 11 }
+    } else if kind == 6 {
+        n = from x in now where x.Id >= a && x.Id < b update x with { Chief = Ref.To<Nomad>(a + b - 2) }
+    } else {
+        n = from x in now where x.Tent == one || x.Tent == other update x with { Tent = x.Tent == one ? other : one }
+    }
+
+    lost = from x in now where x.Chief != null && !(from y in now any y.Id == x.Chief?.Key) any
+    dry = from w in wells where !(from y in now any y.Id == w.Digger.Key) any
+    if lost || dry {
+        return kind < 3 ? "used" : "nobody"
+    }
+
+    if (from x in now join y in now on x.Tent == y.Tent count) > now.Count || (from x in now join y in now on x.Seal == y.Seal where x.Id != y.Id any) {
+        return "taken"
+    }
+
+    all = now
+    return "{n}"
+}
+
+// The rows by the key and by each index, so that an entry too many or too few shows.
+List<string> | StoreFailed NomadsOf(Desert d) {
+    return [
+        InTurn(from x in d.Nomads.Scan() order by x.Id select x),
+        AnyTurn(from x in d.Nomads where x.Camels >= 0 select "{x.Camels} {x.Id}"),
+        AnyTurn(from x in d.Nomads where x.Tent > "" select "{x.Tent} {x.Id}"),
+        AnyTurn(from x in d.Nomads where x.Seal != null select "{x.Seal} {x.Id}"),
+        AnyTurn(from x in d.Nomads where x.Seal == null select x.Id),
+        AnyTurn(from x in d.Nomads.Scan() join y in d.Nomads on y.Chief?.Key == x.Id select "{x.Id} {y.Id}"),
+        AnyTurn(from w in d.Wells.Scan() select "{w.Digger.Key} {w.Id}"),
+    ]
+}
+
+List<string> NomadsIn(List<Nomad> all, List<Well> wells) {
+    return [
+        InTurn(from x in all order by x.Id select x),
+        AnyTurn(from x in all select "{x.Camels} {x.Id}"),
+        AnyTurn(from x in all select "{x.Tent} {x.Id}"),
+        AnyTurn(from x in all where x.Seal != null select "{x.Seal} {x.Id}"),
+        AnyTurn(from x in all where x.Seal == null select x.Id),
+        AnyTurn(from x in all join y in all on y.Chief?.Key == x.Id select "{x.Id} {y.Id}"),
+        AnyTurn(from w in wells select "{w.Digger.Key} {w.Id}"),
+    ]
+}
+
+// a number from 0 to `most`, less that one, and the seed behind it
+data Roll(int Is, long Seed)
+
+Roll RollOf(long seed, int most) {
+    now = (seed * 48271L) % 2147483647L
+    return Roll(int(now % long(most)), now)
+}
+
+test "a query changes the rows it finds as one statement, or none where a mark stands against one of them" within 60s {
+    Gone("changes-a.db")
+    store = OpenedAs<Desert>("changes-a.db")
+    d = store.Tables()
+    wells = [Well(1, Ref.To<Nomad>(2)), Well(2, Ref.To<Nomad>(5))]
+    mut all = List<Nomad>()
+    mut seed = 77L
+    mut met = Map<string, int>()
+    for round in 0..<260 {
+        // the rows that are gone come again in each sixth round
+        for i in 0..<12 {
+            if round % 6 != 0 || (from x in all any x.Id == i) {
+                continue
+            }
+
+            row = Nomad(i, "new {round} {i}", i % 5, null, null)
+            d.Nomads.Put(row, wait: false) else {
+                else => throw "a row does not go in"
+            }
+            all.Add(row)
+        }
+        all = from x in all order by x.Id select x
+        if round == 0 {
+            for w in wells {
+                d.Wells.Put(w, wait: false) else {
+                    else => throw "a well does not go in"
+                }
+            }
+        }
+
+        kind = RollOf(seed, 8)
+        a = RollOf(kind.Seed, 9)
+        b = RollOf(a.Seed, 12)
+        seed = b.Seed
+        one = all.Count > 0 ? all[a.Is % all.Count].Tent : ""
+        other = all.Count > 0 ? all[b.Is % all.Count].Tent : ""
+        want = StepIn(mut all, wells, kind.Is, a.Is, b.Is, one, other)
+        // every third in a block, which sees what it changed itself, and the others as blocks of their own
+        mut said = ""
+        if round % 3 == 0 {
+            both = store.Begin().Write(tx => {
+                mut heard = [StepOf(tx, kind.Is, a.Is, b.Is, one, other)]
+                heard.AddRange(NomadsOf(tx))
+                return heard
+            }) else {
+                else => throw "a block fails"
+            }
+            said = both[0]
+            check(both[1..<both.Count] == NomadsIn(all, wells))
+        } else {
+            said = StepOf(d, kind.Is, a.Is, b.Is, one, other) else {
+                StoreFailed f => throw f.Why
+                Unsure => throw "unsure"
+            }
+        }
+
+        check(said == want)
+        check((NomadsOf(d) else { StoreFailed f => throw f.Why }) == NomadsIn(all, wells))
+        sort = want == "used" || want == "taken" || want == "nobody" ? want : want == "0" ? "none" : "some"
+        met[sort] = (met[sort] ?? 0) + 1
+    }
+
+    // each way that a statement can end was met more than once
+    for sort in ["used", "taken", "nobody", "none", "some"] {
+        check((met[sort] ?? 0) > 1)
+    }
+    Gone("changes-a.db")
+}
+
+// a row with another key, which no `with` in the query shows
+Nomad Moved(Nomad x) => x with { Id = x.Id + 100 }
+
+int MovedOf(Store<Desert> store) {
+    d = store.Tables()
+    return (from x in d.Nomads where x.Id == 1 update Moved(x)) else {
+        else => -1
+    }
+}
+
+int GoneInRead(Store<Desert> store) => store.Begin().Read(s => (from x in s.Nomads where x.Id == 1 delete) else {
+    else => -1
+}) else {
+    StoreFailed => -1
+}
+
+test "an update that gives a row another key, and a change in a block that reads alone, are crashes that change nothing" within 60s {
+    Gone("changes-b.db")
+    store = OpenedAs<Desert>("changes-b.db")
+    d = store.Tables()
+    for i in 0..<3 {
+        d.Nomads.Put(Nomad(i, "tent {i}", i, null, null)) else {
+            else => throw "a row does not go in"
+        }
+    }
+
+    moved = attempt { "{MovedOf(store)}" } else {
+        Crashed => "crashed"
+    }
+    check(moved == "crashed")
+    inRead = attempt { "{GoneInRead(store)}" } else {
+        Crashed => "crashed"
+    }
+    check(inRead == "crashed")
+    check(((from x in d.Nomads.Scan() count) else { else => -1 }) == 3)
+
+    // what a block that is given up deleted is there
+    left = store.Begin().Write(tx => {
+        n = (from x in tx.Nomads.Scan() delete) else {
+            else => throw "a delete fails"
+        }
+        if n == 3 {
+            return GivenUp
+        }
+
+        return n
+    }) else {
+        GivenUp => (from x in d.Nomads.Scan() count) else {
+            else => -1
+        }
+        else => -1
+    }
+    check(left == 3)
+    Gone("changes-b.db")
+}
+
+test "rows that name each other go together and not one by one" within 60s {
+    Gone("changes-d.db")
+    store = OpenedAs<Desert>("changes-d.db")
+    d = store.Tables()
+    for i in 0..<4 {
+        d.Nomads.Put(Nomad(i, "tent {i}", i, null, null)) else {
+            else => throw "a row does not go in"
+        }
+    }
+
+    // each names the one behind it, and the last of them the first
+    circle = (from x in d.Nomads where x.Id > 0 update x with { Chief = Ref.To<Nomad>(x.Id % 3 + 1) }) else {
+        else => -1
+    }
+    check(circle == 3)
+    some = (from x in d.Nomads where x.Id == 1 || x.Id == 2 delete) else {
+        StillUsed s => s.Table == "Nomads" && s.Field == "Chief" ? -2 : -3
+        else => -1
+    }
+    check(some == -2)
+    together = (from x in d.Nomads where x.Chief != null delete) else {
+        else => -1
+    }
+    check(together == 3)
+    check(((from x in d.Nomads.Scan() select x.Id) else { else => [] }) == [0])
+    check(((from x in d.Nomads where x.Chief != null count) else { else => -1 }) == 0)
+    Gone("changes-d.db")
+}
+
+// one of several that change the same rows at the same time
+actor Herder(Store<Desert> Of) {
+    pub int Drive(int rounds) {
+        d = Of.Tables()
+        mut n = 0
+        for i in 0..<rounds {
+            n = n + ((from x in d.Nomads where x.Id >= 0 update x with { Camels = x.Camels + 1 }) else {
+                else => throw "an update fails"
+            })
+        }
+
+        return n
+    }
+}
+
+test "statements of several actors that change the same rows count each of them once" within 60s {
+    Gone("changes-c.db")
+    store = OpenedAs<Desert>("changes-c.db")
+    d = store.Tables()
+    for i in 0..<5 {
+        d.Nomads.Put(Nomad(i, "tent {i}", 0, null, null)) else {
+            else => throw "a row does not go in"
+        }
+    }
+
+    mut counts = List<int>()
+    one = spawn Herder(store)
+    other = spawn Herder(store)
+    third = spawn Herder(store)
+    parallel {
+        a = one.Drive(12) within 60s
+        b = other.Drive(12) within 60s
+        c = third.Drive(12) within 60s
+    }
+    counts.AddRange([a, b, c])
+    check(counts == [60, 60, 60])
+    check(((from x in d.Nomads.Scan() select x.Camels) else { else => [] }) == [36, 36, 36, 36, 36])
+    check(((from x in d.Nomads where x.Camels == 36 count) else { else => -1 }) == 5)
+    Gone("changes-c.db")
+}

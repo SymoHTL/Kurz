@@ -1,0 +1,9 @@
+// expect: error mutable-key at 9
+// rules: Q3
+
+class Tag(string Name) equal by Name, Weight {
+    pub mut int Weight = 0
+}
+
+// a `join` holds the rows of its source by the hash of their values
+print(from a in [Tag("a")] join b in [Tag("a")] on a == b count)

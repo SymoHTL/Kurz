@@ -1,0 +1,186 @@
+// The folder that the tests of places work in, one of their own under the system's for temporary files.
+string PlacesFolder(string named) {
+    kept = EnvironmentText("TEMP")
+    return "{(kept == "" ? "/tmp" : kept)}/kurz-{named}-{(timestamp.Now - timestamp.FromUnixSeconds(0)).WholeNanoseconds}"
+}
+
+string NamesIn(string folder) {
+    mut names = Directory.List(folder) else {
+        IoError x => return "{x}"
+    }
+    names.Sort()
+    return string.Join(" ", names)
+}
+
+// A folder as a command leaves it: a program in it, and a lock file that holds the text, none where that is "".
+void | IoError LeftFolder(string folder, string mark) {
+    Directory.Create(folder)
+    File.WriteAll("{folder}/program", "x".Bytes)
+    if mark != "" {
+        File.WriteAll("{folder}/{PlaceLock()}", mark.Bytes)
+    }
+}
+
+// What stays of the folders under one for all runs after a command removed the left ones, its own place by the name `own`.
+string | IoError PlacesKept(string root, bool windows) {
+    place = PlaceIn(root, windows)
+    LeftFolder("{root}/place-left", PlaceMark())
+    Directory.Create("{root}/place-left/passed/deep")
+    File.WriteAll("{root}/place-left/passed/deep/a", "x".Bytes)
+    LeftFolder("{root}/place-unmarked", "another")
+    LeftFolder("{root}/place-longer", "{PlaceMark()}x")
+    LeftFolder("{root}/place-made", "")
+    LeftFolder("{root}/another", PlaceMark())
+    LeftPlacesGone(root, windows)
+    kept = NamesIn(root).Replace(place.Folder.Substring(root.Bytes.Count + 1, 38), "own")
+    there = "{NamesIn(place.Folder)} {File.ReadAll("{place.Folder}/{PlaceLock()}").Count}"
+    PlaceGone(place, windows)
+    return "{kept}; {there}; {IsFolderPath(place.Folder)}"
+}
+
+test "a place that a command left goes, one whose lock is held, missing or without the mark stays, and its own goes at its end (S13)" {
+    root = PlacesFolder("places")
+    match PlacesKept(root, HostIsWindows()) {
+        string kept => check(kept == "another own place-longer place-made place-unmarked; lock 13; false")
+        IoError x => check("{x}" == "")
+    }
+    Removed(root, HostIsWindows())
+}
+
+// What a removal leaves of a place that holds a link to a folder, and of that folder.
+string | IoError PastLinks(string root) {
+    Directory.Create("{root}/outside")
+    File.WriteAll("{root}/outside/kept", "x".Bytes)
+    LeftFolder("{root}/all/place-linked", PlaceMark())
+    Directory.CreateSymbolicLink("{root}/all/place-linked/out", "{root}/outside")
+    Directory.CreateSymbolicLink("{root}/all/place-link", "{root}/outside")
+    LeftPlacesGone("{root}/all", false)
+    return "{NamesIn("{root}/all")}; {NamesIn("{root}/outside")}"
+}
+
+// Which places a run finds around a folder whose watch ended: its own by the name `own`, each other by its name, and `-` for none.
+string | IoError PlacesAround(string root, bool windows) {
+    place = PlaceIn(root, windows)
+    LeftFolder("{root}/place-left", PlaceMark())
+    LeftFolder("{root}/place-unmarked", "another")
+    LeftFolder("{root}/place-made", "")
+    LeftFolder("{root}/another", PlaceMark())
+    found = from f in [place.Folder, "{root}/place-left", "{root}/place-unmarked", "{root}/place-made", "{root}/another"] select PlaceLeftAround("{f}/run-1")
+    PlaceGone(place, windows)
+    return string.Join(" ", from f in found select f == "" ? "-" : Path.GetFileName(f))
+}
+
+test "the run of a watch that was killed finds the place around its folder where the lock is free and the mark stands, and no other folder (S13, Y23)" {
+    root = PlacesFolder("around")
+    match PlacesAround(root, HostIsWindows()) {
+        string found => check(found == "- place-left - - -")
+        IoError x => check("{x}" == "")
+    }
+    Removed(root, HostIsWindows())
+}
+
+test "the removal of a left place follows no link (S13, S39)" {
+    if !HostIsWindows() { // where a link takes a right of its own
+        root = PlacesFolder("linked-places")
+        match PastLinks(root) {
+            string kept => check(kept == "place-link; kept")
+            IoError x => check("{x}" == "")
+        }
+        Removed(root, false)
+    }
+}
+
+// What removals leave of a folder and of a left place, each with a name in it that is no UTF-8, beside a link to a folder, and of that folder.
+string | IoError PastOddNames(string root) {
+    Directory.Create("{root}/outside")
+    File.WriteAll("{root}/outside/kept", "x".Bytes)
+    Directory.Create("{root}/one/deep")
+    LeftFolder("{root}/all/place-odd", PlaceMark())
+    Directory.Create("{root}/all/place-odd/0")
+    for folder in ["one/deep", "all/place-odd", "all/place-odd/0"] {
+        Directory.CreateSymbolicLink("{root}/{folder}/out", "{root}/outside")
+        Command.New("sh").Args(["-c", "mkdir \"$1/$(printf 'd\\377')\" && printf x > \"$1/$(printf 'x\\377')\"", "sh", "{root}/{folder}"]).Status() else {
+            ExitError => return "no name that is no UTF-8 is made"
+            IoError x => return x
+        }
+    }
+    Removed("{root}/one", false)
+    LeftPlacesGone("{root}/all", false)
+    return "{NamesIn(root)}; {NamesIn("{root}/all")}; {NamesIn("{root}/outside")}"
+}
+
+test "a folder and a left place go with a name in them that is no UTF-8, and no link is followed (S13, issue 77)" {
+    if !HostIsWindows() { // whose names are UTF-16
+        root = PlacesFolder("odd-names")
+        match PastOddNames(root) {
+            string kept => check(kept == "all outside; ; kept")
+            IoError x => check("{x}" == "")
+        }
+        Removed(root, false)
+    }
+}
+
+test "a place has a name no other has, and a lock that one command alone holds (S13)" {
+    root = PlacesFolder("two-places")
+    one = PlaceTaken(root, HostIsWindows())
+    two = PlaceTaken(root, HostIsWindows())
+    check(one != null && two != null && one.Folder != two.Folder && one.Folder.Bytes.Count == root.Bytes.Count + 39)
+    check(one != null && !IsLeft(one.Folder) && IsFolderPath(one.Folder))
+    if one != null && two != null {
+        PlaceGone(one, HostIsWindows())
+        check(NamesIn(root).Bytes.Count == 38)
+        PlaceGone(two, HostIsWindows())
+    }
+
+    check(NamesIn(root) == "")
+    Removed(root, HostIsWindows())
+}
+
+// Whether a file that a link leads to gives way to a new one with the link and the permissions kept, and nothing left beside it.
+bool | IoError WritesPastALink(string folder) {
+    Directory.Create(folder)
+    File.WriteAll("{folder}/kept.kz", "old".Bytes)
+    File.SetUnixFileMode("{folder}/kept.kz", UnixFileMode.UserRead | UnixFileMode.UserWrite)
+    File.CreateSymbolicLink("{folder}/link.kz", "kept.kz")
+    // a second name of the same file, which a write into that file would change too
+    Command.New("ln").Args(["{folder}/kept.kz", "{folder}/other.kz"]).Output() else {
+        else => return false
+    }
+    why = WrittenSafely("{folder}/link.kz", "new".Bytes)
+    old = string.FromUtf8Lossy(File.ReadAll("{folder}/other.kz")) == "old"
+    text = string.FromUtf8Lossy(File.ReadAll("{folder}/kept.kz"))
+    mode = File.GetUnixFileMode("{folder}/kept.kz")
+    target = File.LinkTarget("{folder}/link.kz")
+    return why == "" && old && text == "new" && mode == (UnixFileMode.UserRead | UnixFileMode.UserWrite) && target == "kept.kz" && Directory.List(folder).Count == 3
+}
+
+test "an accepted text goes past a link and stands in the place of its file whole, whose permissions stay (Y20, S38, S39)" {
+    if EnvironmentText("TEMP") == "" { // on Windows a link takes a right of its own, and a file has no such permissions
+        folder = PlacesFolder("linked")
+        match WritesPastALink(folder) {
+            bool written => check(written)
+            IoError x => check("{x}" == "")
+        }
+        Removed(folder, false)
+    }
+}
+
+test "the place of a run is open to its account alone (S39)" {
+    if !HostIsWindows() {
+        root = PlacesFolder("own-place")
+        place = PlaceTaken(root, false)
+        for folder in [root, place?.Folder ?? ""] {
+            match File.GetUnixFileMode(folder) {
+                UnixFileMode mode => check(mode == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
+                IoError x => check("{x}" == "")
+            }
+        }
+
+        Removed(root, false)
+    }
+}
+
+test "a clang stands in a folder of the path under its name, on Windows with its extension (section 2)" {
+    check(ClangAt("/usr/bin", "clang-23", false) == "/usr/bin/clang-23")
+    check(ClangAt("L\\bin", "clang", true) == "L\\bin\\clang.exe" && ClangAt("L\\bin\\", "clang", true) == "L\\bin\\clang.exe" && ClangAt("L/bin/", "clang", true) == "L/bin/clang.exe")
+}

@@ -1,0 +1,24 @@
+// expect: output
+// | false
+// | 5
+// | false
+// | 5
+// rules: M7
+
+// an `int?` is a copied type, so the expression holds the value from before the call, alone and in a `data` value
+data Line(int? Width)
+
+int Widened(mut int? value) {
+    value = 5
+    return 5
+}
+
+bool IsWide(Line one, int value) => one.Width == value
+
+mut int? width = null
+print(width == Widened(mut width))
+print(width ?? 0)
+
+mut line = Line(3)
+print(IsWide(line, Widened(mut line.Width)))
+print(line.Width ?? 0)

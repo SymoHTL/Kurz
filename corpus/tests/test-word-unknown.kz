@@ -1,0 +1,7 @@
+// expect: error braces-required at 5
+// rules: Y27
+
+// a word after a tag's name with no comma ends the list, and a word that is no word of a test stands where the block's `{` opens
+test "adds" tags fast slow {
+    check 1 + 1 == 2
+}

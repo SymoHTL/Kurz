@@ -1,0 +1,144 @@
+// `Add` on a field of a row: a number that goes on top of the one that stands there when the block goes in. So blocks that add to one row do not make each
+// other lose, as long as each gets the answer there that it was given.
+
+// Where the field stands in a row of this layout, behind so many ends of varying fields and `At` bytes, and what happens to its number.
+data Adding(int Layout, int Ends, int At, Form Is, long By, long? Least, long? Most)
+
+Bytes AddingBytes(Adding a) {
+    mut b = Bytes()
+    AddNumber(mut b, ulong(a.Layout), 2)
+    AddNumber(mut b, ulong(a.Ends), 2)
+    AddNumber(mut b, ulong(a.At), 4)
+    AddForm(mut b, a.Is)
+    AddKey(mut b, a.By)
+    AddBound(mut b, a.Least)
+    AddBound(mut b, a.Most)
+    return b
+}
+
+void AddBound(mut Bytes b, long? bound) {
+    b.Add(bound == null ? byte(0) : byte(1))
+    AddKey(mut b, bound ?? 0L)
+}
+
+Adding | NoKey AddingFrom(Bytes bytes) {
+    r = KeyReader(bytes)
+    layout = int(r.Number(2))
+    ends = int(r.Number(2))
+    at = int(r.Number(4))
+    form = Form.From(int(r.Number(1))) else {
+        Invalid => return NoKey("a form that is none")
+    }
+    return Adding(layout, ends, at, form, NextKey<long>(r), BoundFrom(r), BoundFrom(r))
+}
+
+long? | NoKey BoundFrom(KeyReader r) {
+    there = r.Number(1) == 1UL
+    bound = NextKey<long>(r)
+    return there ? bound : null
+}
+
+// What to add to the one field of `V` that has the attribute `A`, in the layout that the program writes its rows in.
+Adding AddingIn<V, A>(RowWays rows, long amount, long? least, long? most) {
+    const assert(V.Fields.Count(f => f.Has<A>()) > 0, "{V} has no field with {A}: write it before the field that `Add` changes")
+    const assert(V.Fields.Count(f => f.Has<A>()) < 2, "{V} has more than one field with {A}: `Add` changes one")
+    const assert(V.Fields.Count(f => f.Has<A>() && f.Has<KeyAttribute>()) == 0, "the field of {V} with {A} is its key, which does not change")
+    const assert(V.Fields.Count(f => f.Has<A>() && (f.Has<UniqueAttribute>() || f.Has<IndexAttribute>())) == 0, "the field of {V} with {A} has an index, which `Add` does not change: read the row and put it")
+    way = rows.Ways[rows.Own]
+    mut i = -1
+    for f in V.Fields {
+        inner = way.Inner[After(mut i)]
+        match f.Has<A>() {
+            true => {
+                HoldWhole<f.Type, V, A>()
+                return Adding(rows.Own, way.Varying > 1 ? way.Varying - 1 : 0, way.Places[i], inner.Is, amount, least, most)
+            }
+            false => { }
+        }
+    }
+
+    throw "a row without the field"
+}
+
+// Holds that this type of the field is a whole number, whose bytes `FieldAdder` knows.
+void HoldWhole<F, V, A>() {
+    match F.Kind {
+        TypeKind.Byte => { }
+        TypeKind.SByte => { }
+        TypeKind.Short => { }
+        TypeKind.UShort => { }
+        TypeKind.Int => { }
+        TypeKind.UInt => { }
+        TypeKind.Long => { }
+        TypeKind.ULong => { }
+        else => const assert(false, "the field of {V} with {A} is of the type {F}: `Add` changes a whole number")
+    }
+}
+
+// Makes these changes, for the block and at its end. It knows no type of the program.
+class FieldAdder : Adder {
+    pub Bytes | TooFar | OlderRow | Damaged After(Bytes change, Bytes row) {
+        a = AddingFrom(change) else {
+            NoKey n => throw n.Why
+        }
+        if row.Count < 2 {
+            return Damaged(-1L, "a row without the number of its layout")
+        }
+
+        number = int(row[0]) << 8 | int(row[1])
+        if number % Large() != a.Layout {
+            return OlderRow
+        }
+
+        // an end takes 2 bytes, or 4 in a large row
+        at = 2 + a.Ends * (number >= Large() ? 4 : 2) + a.At
+        size = WidthOf(Layout(a.Is, []))
+        if at + size > row.Count {
+            return Damaged(-1L, "a row that ends before a number of it")
+        }
+
+        mut now = 0UL
+        for i in 0..<size {
+            now = now << 8 | ulong(row[at + i])
+        }
+
+        sum = HasSign(a.Is) ? Raised(SignedSum(Lowered(now, size), a), size) : Sum(now, a)
+        mut next = row
+        for i in 0..<size {
+            next[at + i] = byte(sum >> (8 * (size - 1 - i)) & 255UL)
+        }
+
+        return next
+    }
+
+    long | TooFar SignedSum(long now, Adding a) {
+        if a.By > 0L ? now > long.MaxValue - a.By : now < long.MinValue - a.By {
+            return TooFar
+        }
+
+        sum = now + a.By
+        most = long(ulong.MaxValue >> (64 - BitsOfMost(a.Is)))
+        if sum > most || sum < -most - 1L || sum < (a.Least ?? long.MinValue) || sum > (a.Most ?? long.MaxValue) {
+            return TooFar
+        }
+
+        return sum
+    }
+
+    ulong | TooFar Sum(ulong now, Adding a) {
+        // as much as goes on top or away: the least `long` has no positive one
+        much = a.By < 0L ? ulong(-(a.By + 1L)) + 1UL : ulong(a.By)
+        if a.By < 0L ? now < much : now > ulong.MaxValue - much {
+            return TooFar
+        }
+
+        sum = a.By < 0L ? now - much : now + much
+        least = a.Least ?? 0L
+        most = a.Most ?? long.MaxValue
+        if sum > ulong.MaxValue >> (64 - BitsOfMost(a.Is)) || (least > 0L && sum < ulong(least)) || (a.Most != null && (most < 0L || sum > ulong(most))) {
+            return TooFar
+        }
+
+        return sum
+    }
+}

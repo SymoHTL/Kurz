@@ -1,0 +1,147 @@
+// ---- texts of values that hold instances, matches that open an arm of `else`, and `void` cases of a value (A5, A7, A9, O5, O10) ---------
+
+// A function with the cases `N` and `M` beside its success on the first five lines, whose program goes on with `body` on the sixth.
+string Armed(string body) => "data N(int V)\ndata M\nint | N | M F(int n) \{\n    return n > 0 ? n : N(3)\n}\n{body}"
+
+// A function with a `void` success on the first six lines, whose program goes on with `body` on the seventh.
+string Voided(string body) => "data N\nvoid | N F(int n) \{\n    if n > 0 \{\n        return N\n    }\n}\n{body}"
+
+test "the text of a value that holds an instance runs the instance's Text(), in a list, a field, a map, a union and through weak (A5, A7)" {
+    tag = "class Tag(string Name) \{\n    pub string Text() => Name\n}\n"
+    check(Verdict("{tag}print([Tag(\"a\")])\n") == "ok true")
+    check(Verdict("{tag}data Q(Tag At, int N)\nprint(Q(Tag(\"a\"), 1))\n") == "ok true")
+    check(Verdict("{tag}mut m = Map<string, Tag>()\nm[\"a\"] = Tag(\"b\")\nprint(m)\n") == "ok true")
+    check(Verdict("{tag}int | Tag v = Tag(\"a\")\nprint(v)\n") == "ok true")
+    check(Verdict("{tag}data W(weak Tag? At)\nt = Tag(\"a\")\nprint(W(t))\n") == "ok true")
+    check(Verdict("{tag}t = Tag(\"a\")\nprint(\"\{[t]}\")\n") == "ok true")
+    check(Writes("{tag}print([Tag(\"a\")])\n", "call %kz.str @\"f.Tag.Text.2\"(") && !Writes("{tag}print([1])\n", "call %kz.str @\"f.Tag.Text.2\"("))
+}
+
+test "a value that holds an instance whose class has no Text() has no text, and one whose Text() has no pub is not-visible (A7, A9)" {
+    check(Verdict("class C(int N)\nprint([C(1)])\n") == "2 no-text")
+    check(Verdict("class C(int N)\ndata Q(C At)\nprint(Q(C(1)))\n") == "3 no-text")
+    check(Verdict("class C(int N)\nm = Map<C, int>()\nprint(m)\n") == "3 no-text")
+    check(Verdict("class C(int N) \{\n    string Text() => \"c\"\n}\nprint([C(1)])\n") == "4 not-visible")
+    check(Verdict("class C(int N) \{\n    pub string Text(int n) => \"c\"\n}\nprint([C(1)])\n") == "4 no-text")
+    // a class without a text beside one whose text has no `pub`: the first of the C# checker's order
+    both = "class C(int N) \{\n    string Text() => \"c\"\n}\nclass D(int N)\ndata Q(C A, D B)\n"
+    check(Verdict("{both}print(Q(C(1), D(1)))\n") == "6 no-text")
+}
+
+test "the fields of a value whose type declares Text() count for nothing in the text of what holds it (A5, D16)" {
+    check(Verdict("class C(int N)\ndata P(C At) \{\n    pub string Text() => \"p\"\n}\nprint([P(C(1))])\n") == "ok true")
+    check(Verdict("data P(File At) \{\n    pub string Text() => \"p\"\n}\nvoid Show(List<P> ps) \{\n    print(ps)\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data P(File At)\nvoid Show(List<P> ps) \{\n    print(ps)\n}\nprint(1)\n") == "3 no-text")
+}
+
+test "a type from which one without a text derives has none, whatever holds it (A4, S5, A9, D16)" {
+    heir = "class Mute(int N)\ndata Base(File F)\ndata Sub(Mute M) : Base\n"
+    check(Verdict("{heir}void Show(Base b) \{\n    print(b)\n}\nprint(1)\n") == "5 no-text")
+    field = "class Mute(int N)\ndata Base(int N)\ndata Sub(Mute M) : Base\n"
+    check(Verdict("{field}data Doc(Base B, File F)\nvoid Show(Doc d) \{\n    print(d)\n}\nprint(1)\n") == "6 no-text")
+    check(Verdict("{field}void Show(Base b) \{\n    print(b)\n}\nprint(1)\n") == "5 no-text")
+    check(Verdict("{field}data Doc(Base B)\nvoid Show(Doc d) \{\n    print(d)\n}\nprint(1)\n") == "6 no-text")
+    check(Verdict("{field}void Show(List<Base> bs) \{\n    print(bs)\n}\nprint(1)\n") == "5 no-text")
+    // of the types that stand there, one without a text counts before one whose text has no `pub`
+    hidden = "class Mute(int N)\nclass Shy(int N) \{\n    string Text() => \"s\"\n}\ndata Base(Shy S)\ndata Sub(Mute M) : Base\n"
+    check(Verdict("{hidden}print(Base(Shy(1)))\n") == "7 no-text")
+    check(Verdict("{hidden}data Doc(Base B)\nprint(Doc(Base(Shy(1))))\n") == "8 no-text")
+}
+
+test "a thrown value that holds an instance shows its class's `string Text()`, with `pub` or not, and the class's name where it has none (O7)" {
+    check(Verdict("class C(int N) \{\n    pub string Text() => \"c\"\n}\nthrow [C(1)]\n") == "ok true")
+    check(Verdict("class C(int N)\nthrow [C(1)]\n") == "ok true")
+    check(Verdict("class C(int N) \{\n    string Text() => \"c\"\n}\ndata Q(C At, int K)\nthrow Q(C(1), 2)\n") == "ok true")
+    check(Verdict("class C(int N) \{\n    pub int Text => N\n}\nthrow [C(1)]\n") == "4 not supported")
+    check(Verdict("data P(int N) \{\n    pub string Text() => \"p\"\n}\nthrow P(1)\n") == "ok true")
+}
+
+test "a match that opens an arm of else gives the arm's value where one of its arms gives one (O5, C9)" {
+    check(Verdict(Armed("x = F(0) else \{\n    N e => match e.V \{\n        3 => 1\n        else => 2\n    }\n    M => 0\n}\nprint(x)\n")) == "ok true")
+    check(Verdict(Armed("x = F(0) else \{\n    N e => match e.V \{\n        3 => match F(1) \{\n            int n => n\n            N => 4\n            M => 5\n        }\n        else => 2\n    }\n    M => 0\n}\nprint(x)\n")) == "ok true")
+    check(Verdict(Armed("x = F(0) else \{\n    N e => match e.V \{\n        3 => \"a\"\n        else => \"b\"\n    }\n    M => 0\n}\nprint(x)\n")) == "8 type-mismatch")
+    check(Verdict(Armed("x = F(0) else \{\n    N e => match e.V \{\n        3 => throw e\n        else => 2\n    }\n    M => 0\n}\nprint(x)\n")) == "ok true")
+    check(Verdict(Armed("x = F(0) else \{\n    N e => match e.V \{\n        3 => throw\n        else => 2\n    }\n    M => 0\n}\nprint(x)\n")) == "8 syntax")
+    // S23, J11: the use of a keyword whose statements end the program gives no value, and a call that ends it alone counts as one that gives `void`
+    halt = "keyword halt <int code> \{\n    print(\"halt\")\n    Environment.Exit(code)\n}\nkeyword twice <int code> \{\n    halt code\n}\n"
+    armed = Armed("x = F(1) else \{\n    N e => match e.V \{\n        3 => FIRST\n        else => SECOND\n    }\n    M => 0\n}\nprint(x)\n")
+    firsts = ["halt 3", "twice 3", "throw \"a\""]
+    seconds = ["halt 4", "throw e", "twice 4"]
+    for i in 0..<firsts.Count {
+        check(Verdict("{halt}{armed.Replace("FIRST", firsts[i]).Replace("SECOND", seconds[i])}") == "ok true")
+    }
+
+    check(Verdict("{halt}{armed.Replace("FIRST", "7").Replace("SECOND", "halt 4")}") == "16 syntax")
+    check(Verdict("{halt}{armed.Replace("FIRST", "Environment.Exit(3)").Replace("SECOND", "halt 4")}") == "15 syntax")
+}
+
+test "an arm of a match that gives a value is a value, a block or a statement there being syntax at its line (C9)" {
+    check(Verdict(Armed("x = F(0) else \{\n    N e => match e.V \{\n        3 => 1\n        else => \{\n            print(1)\n        }\n    }\n    M => 0\n}\nprint(x)\n")) == "9 syntax")
+    check(Verdict(Armed("x = F(0) else \{\n    N e => match e.V \{\n        3 => \{\n            print(1)\n        }\n        4 => \{\n            print(2)\n        }\n        else => 1\n    }\n    M => 0\n}\nprint(x)\n")) == "8 syntax")
+}
+
+test "a match that opens an arm after a void success is a statement, and a value alone there is syntax (O5, F5, O10)" {
+    check(Verdict(Voided("k = 1\nF(1) else \{\n    N => match k \{\n        0 => print(\"a\")\n        else => print(\"b\")\n    }\n}\n")) == "ok true")
+    check(Verdict(Voided("void G() \{\n    print(1)\n}\nk = 1\nF(1) else \{\n    N => match k \{\n        0 => G()\n        else => match k \{\n            1 => G()\n            else => print(\"b\")\n        }\n    }\n}\n")) == "ok true")
+    check(Verdict(Voided("F(1) else \{\n    N => 5\n}\n")) == "8 syntax")
+    // every arm ends the program, which one does by a call
+    check(Verdict(Voided("k = 1\nF(1) else \{\n    N => match k \{\n        0 => throw \"a\"\n        else => Environment.Exit(4)\n    }\n}\n")) == "9 not supported")
+    check(Verdict(Voided("k = 1\nF(1) else \{\n    N => match k \{\n        0 => throw \"a\"\n        else => throw \"b\"\n    }\n}\n")) == "ok true")
+}
+
+test "a variable and a parameter hold a union with a void case, and neither is void alone (F4, O10)" {
+    check(Verdict(Voided("void | N kept = F(1)\nmatch kept \{\n    void => print(\"v\")\n    N => print(\"n\")\n}\n")) == "ok true")
+    check(Verdict(Voided("void Show(void | N v) \{\n    match v \{\n        void => print(\"v\")\n        N => print(\"n\")\n    }\n}\nvoid | N kept = F(1)\nShow(kept)\n")) == "ok true")
+    check(Verdict("void Show(void v) \{\n    print(1)\n}\nprint(1)\n") == "1 syntax")
+    check(Verdict("void G() \{\n    print(1)\n}\nvoid x = G()\n") == "4 syntax")
+}
+
+test "a field, an item, a map's value and a type argument hold a union with a void case, which has no text and compares by its case in a field alone (D9, A7, D3)" {
+    held = "data Q(void | N At, int K)\nq = Q(F(1), 2)\n"
+    check(Verdict(Voided("{held}print(q.K)\nmatch q.At \{\n    void => print(\"v\")\n    N => print(\"n\")\n}\n")) == "ok true")
+    check(Verdict(Voided("mut xs = List<void | N>()\nxs.Add(F(0))\nprint(xs.Count)\nmut m = Map<int, void | N>()\nm[1] = F(1)\nprint(m.Count)\n")) == "ok true")
+    check(Verdict(Voided("{held}print(q)\n")) == "9 no-text")
+    check(Verdict(Voided("{held}print(q == q)\n")) == "ok true")
+    check(Verdict(Voided("xs = List<void | N>()\nprint(xs == xs)\n")) == "8 type-mismatch")
+    check(Verdict(Voided("data Box(void | N Item)\nmut a = Box(F(1))\nb = Box(F(0))\nprint(a == b)\nmut xs = List<Box>()\nprint(xs.Contains(a))\n")) == "ok true")
+    check(Verdict(Voided("{held}throw [q]\n")) == "9 no-text")
+}
+
+test "a value of a union with a void case has no text and takes no ==, and a call with a void success is no argument (A7, T18, O10)" {
+    check(Verdict(Voided("void | N a = F(1)\nprint(a)\n")) == "8 no-text")
+    check(Verdict(Voided("void | N a = F(1)\nprint(\"\{a}\")\n")) == "8 no-text")
+    check(Verdict(Voided("void | N a = F(1)\nvoid | N b = F(0)\nprint(a == b)\n")) == "9 type-mismatch")
+    check(Verdict("data N\nvoid G() \{\n    print(1)\n}\nvoid Show(int n) \{\n    print(n)\n}\nShow(G())\n") == "8 syntax")
+    check(Verdict("x = print(1)\nprint(x)\n") == "1 syntax" && Verdict("x = eprint(1)\nprint(x)\n") == "1 syntax")
+}
+
+test "a thrown value whose text would show a void case is no-text, and an instance shows none of its fields (O7, A7)" {
+    check(Verdict(Voided("void | N a = F(1)\nthrow a\n")) == "8 no-text")
+    check(Verdict(Voided("void | N a = F(1)\nmatch a \{\n    void => print(1)\n    N n => throw n\n}\n")) == "ok true")
+    check(Verdict("void G() \{\n    print(1)\n}\nthrow G()\n") == "4 syntax")
+    check(Verdict("class Cart(int A) \{\n    int B = 1\n}\nthrow Cart(1)\n") == "ok true")
+}
+
+test "an argument keeps the cases of a call with a void success where its parameter does, and is syntax elsewhere (O4, O10)" {
+    show = "void Show(void | N v) \{\n    match v \{\n        void => print(1)\n        N => print(2)\n    }\n}\n"
+    check(Verdict(Voided("{show}Show(F(1))\nShow(v: F(0))\n")) == "ok true")
+    check(Verdict(Voided("{show}void Show(int n) => print(n)\nShow(F(1))\nShow(3)\n")) == "ok true")
+    check(Verdict(Voided("void Show(string s) => print(s)\nvoid Show(int n) => print(n)\nShow(F(1))\n")) == "9 syntax")
+    check(Verdict(Voided("void Show(N n) => print(n)\nvoid | N Run() \{\n    Show(F(1))\n}\nprint(1)\n")) == "9 syntax")
+    check(Verdict(Voided("void Show(N n) => print(n)\nShow(F(1))\n")) == "8 unlisted-case")
+    check(Verdict(Voided("void Show(string | N s) \{\n    print(1)\n}\nShow(F(1))\n")) == "10 type-mismatch")
+    // T17: no type parameter is `void`, one that another argument gives a type too either
+    for parameters in ["T | N v", "T v"] {
+        check(Verdict(Voided("void Show<T>({parameters}) \{\n    print(1)\n}\nvoid | N Run() \{\n    Show(F(1))\n}\nprint(1)\n")) == "11 syntax")
+    }
+
+    check(Verdict(Voided("void Show<T>(T | N v, T w) \{\n    print(1)\n}\nvoid | N Run() \{\n    Show(F(1), 3)\n}\nprint(1)\n")) == "11 syntax")
+    // T27: an argument of another type parameter gives this one nothing, and a written `void` keeps the call's cases
+    check(Verdict(Voided("void Pair<A, B>(A a, B b) \{\n    print(1)\n}\nvoid | N Run() \{\n    Pair(F(1), 3)\n}\nprint(1)\n")) == "11 syntax")
+    check(Verdict(Voided("void Show<T>(void | N | T v) \{\n    print(1)\n}\nvoid | N Run() \{\n    Show(F(1))\n}\nprint(1)\n")) == "11 cannot-infer")
+}
+
+test "a lambda takes a variable that holds a file or a socket (F15, S5, R1)" {
+    check(Verdict("(() => int) | IoError G() \{\n    l = TcpListener.Bind(\"127.0.0.1:0\")\n    return () => l.Port\n}\nprint(1)\n") == "ok true")
+    check(Verdict("(() => int) | IoError G() \{\n    ls = [TcpListener.Bind(\"127.0.0.1:0\")]\n    words = [\"a\"]\n    return () => ls.Count + words.Count\n}\nprint(1)\n") == "ok true")
+}

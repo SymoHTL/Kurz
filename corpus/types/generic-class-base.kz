@@ -1,0 +1,32 @@
+// expect: output
+// | rex
+// | tom
+// | woof
+// | 3
+// | kim
+// rules: T27
+
+// one argument's class is the base of the other's, so the parameter takes the base, in either order, from the items of a list and from
+// what two lambdas give
+class Animal(string Name) {
+    pub virtual string Sound() => "quiet"
+}
+
+class Dog(string Name, int Legs) : Animal(Name) {
+    pub override string Sound() => "woof"
+}
+
+class Cat(string Name) : Animal(Name)
+
+T First<T>(T a, T b) => a
+
+U Either<U>(bool left, () => U a, () => U b) => left ? a() : b()
+
+print(First(Dog("rex", 4), Animal("tom")).Name)
+print(First(Animal("tom"), Dog("rex", 4)).Name)
+
+pets = [Dog("rex", 4), Animal("tom"), Cat("kim")]
+print(pets[0].Sound())
+print(pets.Count)
+
+print(Either(false, () => Animal("tom"), () => Cat("kim")).Name)

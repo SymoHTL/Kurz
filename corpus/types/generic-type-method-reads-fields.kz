@@ -1,0 +1,32 @@
+// expect: output
+// | 4
+// | 2
+// rules: T33
+
+data User(string Id, int Age)
+
+int Width<T>(T row) {
+    mut width = 0
+    for f in T.Fields {
+        width = width + "{f.Get(row)}".Bytes.Count
+    }
+
+    return width
+}
+
+data Table<K, T>(string Name) {
+    pub int Put(K key, T row) => "{key}".Bytes.Count + Width<T>(row)
+
+    pub int Fields() {
+        mut n = 0
+        for f in T.Fields {
+            n = n + 1
+        }
+
+        return n
+    }
+}
+
+users = Table<string, User>("users")
+print(users.Put("a", User("a", 41)))
+print(users.Fields())

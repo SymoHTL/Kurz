@@ -1,0 +1,38 @@
+// expect: output
+// | 2
+// rules: Z1, U17
+
+// two statements of a block in an actor's message call one counter, which waits between its read and its write: each statement runs in
+// a branch of the message's chain, so that the second call waits for the first one's end
+actor Counter {
+    mut int count = 0
+
+    pub void Add() {
+        before = count
+        Environment.Sleep(20ms)
+        count = before + 1
+    }
+
+    pub int Count() => count
+}
+
+actor Adder(Counter To) {
+    pub void Go(duration after) {
+        Environment.Sleep(after)
+        To.Add()
+    }
+}
+
+actor Root(Counter To) {
+    pub int Both(Adder one, Adder two) {
+        parallel {
+            one.Go(0ms)
+            two.Go(5ms)
+        }
+        return To.Count()
+    }
+}
+
+counter = spawn Counter()
+root = spawn Root(counter)
+print(root.Both(spawn Adder(counter), spawn Adder(counter)))

@@ -1,0 +1,48 @@
+// expect: output
+// | run 1 reads 2
+// | run 2 reads 2
+// | 300
+// | run 1 reads 4
+// | run 2 reads 4
+// | 501
+// rules: U47, J14
+
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    if run < 2 {
+        throw "run {run} fails"
+    }
+
+    return c.Items * 100
+}
+
+// `move` in the body of a `retry` inside the block of an `attempt`, of a variable from around the block: the block takes
+// `cart` where it starts, and each run copies from the instance the block took; the build warns `move-copies` at the `move`
+cart = Cart(2)
+v = attempt {
+    w = retry 2 as k {
+        Grow(move cart, k)
+    } else {
+        -1
+    }
+
+    return w
+} else {
+    Crashed c => 0
+}
+print(v)
+
+// so too in a statement of a `parallel` block
+other = Cart(4)
+parallel {
+    n = retry 2 as k {
+        Grow(move other, k)
+    } else {
+        -1
+    }
+    m = 1
+}
+print(n + m)

@@ -1,0 +1,12 @@
+// expect: error syntax at 7
+// allow: keywords
+// rules: J7
+
+// the template reads `c` and does not declare it, so `c` stands for the use's name, and `Add` would change the use's list: the use shows it, and the error stands at the template's line
+keyword push <name c> {
+    c.Add(1)
+}
+
+mut xs = [7]
+push xs
+print(xs)

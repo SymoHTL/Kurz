@@ -1,0 +1,11 @@
+// expect: error ambiguous-call at 11
+// rules: F13
+
+class Shelf<T>(T First) {
+    pub int Find(T item) => 1
+    pub int Find(int place) => 2
+}
+
+print(Shelf("a").Find("b") + Shelf("a").Find(0))
+print(Shelf(4).Find(place: 0) + Shelf(4).Find(item: 0))
+print(Shelf(4).Find(0))

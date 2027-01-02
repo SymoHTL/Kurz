@@ -1,0 +1,22 @@
+// expect: error nullable-unchecked at 21
+// rules: N9
+
+// a hole that shows a `data` value whose type declares `Text()` calls that method, so it ends what the test shows, while one whose
+// type declares none runs no code of the program
+data Plain(int N)
+
+data Marked(int N) {
+    pub string Text() => "marked"
+}
+
+class Account(mut string? Email)
+
+plain = Plain(1)
+marked = Marked(1)
+acc = Account("a")
+if acc.Email != null {
+    print("{plain}")
+    print(acc.Email.Bytes.Count)
+    print("{marked}")
+    print(acc.Email.Bytes.Count)
+}

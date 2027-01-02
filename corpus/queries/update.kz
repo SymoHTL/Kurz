@@ -1,0 +1,23 @@
+// expect: output
+// | 1
+// | [Item { Name = pen, Price = 2 }, Item { Name = ink, Price = 8 }]
+// | 2
+// | [4, 10]
+// rules: Q9
+
+data Item(string Name, int Price)
+
+class Shop(mut List<int> Prices) {
+    pub int Double() => from p in Prices update p * 2
+}
+
+mut items = [Item("pen", 2), Item("ink", 9)]
+
+// `update` puts the value after it in the row's place and gives the number of rows it changed
+print(from i in items where i.Price > 5 update i with { Price = i.Price - 1 })
+print(items)
+
+// a method changes a `mut` field of its instance so, as it changes it by an assignment
+shop = Shop([2, 5])
+print(shop.Double())
+print(shop.Prices)

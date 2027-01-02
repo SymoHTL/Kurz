@@ -1,0 +1,20 @@
+// expect: output
+// | data/shop.db
+// | /etc/hosts
+// | shop.db
+// | data/
+// | [data] [shop.db]
+// | [logs] [old] []
+// rules: S35
+
+print(Path.Combine("data/", "shop.db"))
+print(Path.Combine("data", "/etc/hosts")) // a second path from the root stands alone
+print(Path.Combine("", "shop.db"))
+print(Path.Combine("data/", ""))
+
+// where the first path ends in no separator, the system's own goes between: `/` on Linux and `\` on Windows
+path = Path.Combine("data", "shop.db")
+print("[{Path.GetDirectoryName(path)}] [{Path.GetFileName(path)}]")
+
+old = Path.Combine(path2: "old", path1: "logs")
+print("[{Path.GetDirectoryName(old)}] [{Path.GetFileName(old)}] [{Path.GetExtension(old)}]")

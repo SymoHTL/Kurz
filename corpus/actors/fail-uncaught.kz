@@ -1,0 +1,19 @@
+// expect: throws callee-crashed at 19
+// rules: U72, U20
+
+// a caller that asks for no crash gets it at its call, as from an actor that crashed itself
+actor Runner {
+    pub void Run(int n) {
+        attempt {
+            if n < 0 {
+                throw "no {n}"
+            }
+        } else {
+            Crashed c => fail c
+        }
+    }
+}
+
+runner = spawn Runner()
+runner.Run(1)
+runner.Run(-1)

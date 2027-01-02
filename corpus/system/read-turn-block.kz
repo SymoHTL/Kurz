@@ -1,0 +1,46 @@
+// expect: throws deadlock at 32
+// | open
+// system: linux
+// rules: S3, S22, U33
+
+// `cat` writes nothing before its input ends, so that the top-level code waits for a line with the lock of the reader of its output
+// held. The block of the crashed child runs in that wait and reads the same output: the lock is given back only once the block ended,
+// so that the block's read is `deadlock` at once, at its line
+actor Child {
+    pub void Fall() {
+        throw "fall"
+    }
+}
+
+string Next(File from) {
+    for line in from.Lines() {
+        return line
+    } else {
+        else => return "failed"
+    }
+
+    return "ended"
+}
+
+cat = Command.New("cat").Stdin(Stdio.Piped).Stdout(Stdio.Piped).Spawn() else {
+    else => throw "no cat"
+}
+print(cat.Stdin == null ? "no input" : "open")
+match cat.Stdout {
+    File f => {
+        child = spawn Child() on crash (e) {
+            for line in f.Lines() { // the read that is refused
+                print("not read: {line}")
+            } else {
+                else => print("failed")
+            }
+
+            restart
+        }
+        send child.Fall()
+        within 60s {
+            print("not reached: {Next(f)}")
+        }
+    }
+    null => print("no output")
+}

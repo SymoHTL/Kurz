@@ -1,0 +1,30 @@
+// expect: output
+// | 7
+// | Graz
+// | true
+// rules: D16, T19
+
+data KeyAttribute : Attribute
+
+data User([Key] int Id, string Name)
+data Town([Key] string Name)
+
+data Ref<V>(V.FieldType<KeyAttribute> Key) {
+    pub static Ref<V> To(V row) {
+        for f in V.Fields {
+            match f.Has<KeyAttribute>() {
+                true => return Ref<V>(f.Get(row))
+                false => { }
+            }
+        }
+
+        throw "a row without a key"
+    }
+
+    pub static Ref<V> To(V.FieldType<KeyAttribute> id) => Ref<V>(id)
+}
+
+ann = Ref.To(User(7, "Ann"))
+print(ann.Key)
+print(Ref.To<Town>("Graz").Key)
+print(ann == Ref.To<User>(7))

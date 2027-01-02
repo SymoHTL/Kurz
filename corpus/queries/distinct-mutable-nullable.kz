@@ -1,0 +1,9 @@
+// expect: error mutable-key at 9
+// rules: Q5
+
+class Tag(mut int N) equal by N
+
+List<Tag?> tags = [Tag(1), null, Tag(1)]
+
+// a value that may be null is held by its hash too, which a change of `N` would change
+print((from t in tags distinct).Count)

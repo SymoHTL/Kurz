@@ -1,0 +1,312 @@
+// What a program calls beside its rows: a journal and its cut, the call that makes the file shorter, and the settings of an opening.
+
+data Sale(string Item, int Count)
+data Sold(Table<int, Thing> Things, Journal<Sale> Sales)
+data SaleNow(string Item, long Count, string? Note)
+data SoldNow(Table<int, Thing> Things, Journal<SaleNow> Sales)
+data SaleOther(bool Item)
+data SoldOther(Journal<SaleOther> Sales)
+data SoldTurned(Journal<Thing> Things)
+data SoldRows(Table<int, Thing> Sales)
+
+string InShort(List<Numbered<Sale>> sales) => string.Join(" ", from s in sales select "{s.Number}:{s.Value.Item}{s.Value.Count}")
+
+test "a journal numbers what is added to it, gives it back from a number on and is cut at the front" within 60s {
+    Fine(() => InJournal(New<Sold>("journal-a.db")))
+    Gone("journal-a.db")
+    Gone("journal-b.db")
+}
+
+void | StoreFailed | Unsure InJournal(Store<Sold> store) {
+    sales = store.Tables().Sales
+    check(sales.Last() == 0UL && sales.From(0).Count == 0)
+    sales.CutBefore(5)
+    for i in 1..5 {
+        sales.Add(Sale("nail", i), i % 2 == 0)
+    }
+
+    check(InShort(sales.From(0)) == "1:nail1 2:nail2 3:nail3 4:nail4 5:nail5")
+    check(InShort(sales.From(2, most: 2)) == "2:nail2 3:nail3")
+    check(sales.From(6).Count == 0 && sales.From(1, most: 0).Count == 0)
+
+    // the first journal of a block, with rows beside it: the block sees neither its own values nor their numbers
+    seen = store.Begin().Write(tx => {
+        tx.Sales.Add(Sale("screw", 1))
+        tx.Things.Put(Thing(1, "Ann"))
+        tx.Sales.Add(Sale("screw", 2))
+        return "{tx.Sales.Last()} {tx.Sales.From(5).Count}"
+    }) else {
+        GivenUp => "given up"
+    }
+    check(seen == "5 1")
+    store.Begin().Write(tx => {
+        tx.Sales.Add(Sale("screw", 3))
+        if tx.Sales.Last() == 7UL {
+            return GivenUp
+        }
+
+        return 0
+    }) else {
+        GivenUp => 0
+    }
+    check(InShort(sales.From(5)) == "5:nail5 6:screw1 7:screw2" && store.Tables().Things.Get(1) == Thing(1, "Ann"))
+    check(store.Begin().Read(s => InShort(s.Sales.From(6))) == "6:screw1 7:screw2")
+
+    sales.CutBefore(6)
+    check(InShort(sales.From(0)) == "6:screw1 7:screw2")
+    sales.CutBefore(100)
+    check(sales.From(0).Count == 0 && sales.Last() == 7UL)
+    sales.Add(Sale("nail", 8))
+    check(InShort(sales.From(0)) == "8:nail8")
+
+    // another type of the program reads what the first one added
+    second = KurzDb.Open<SoldNow>(Copied("journal-a.db", "journal-b.db"), Plain) else {
+        StoreFailed f => return f
+        else => throw "the second type does not fit"
+    }
+    now = second.Tables().Sales
+    now.Add(SaleNow("nail", 9L, "blue"))
+    check(now.From(0) == [Numbered<SaleNow>(8UL, SaleNow("nail", 8L, null)), Numbered<SaleNow>(9UL, SaleNow("nail", 9L, "blue"))])
+}
+
+test "a name is a journal's or a table's, and an opening says where the file has the other one" within 60s {
+    check(Opening<Sold>("journal-c.db", Plain) == "open")
+    check(Opening<SoldTurned>(Copied("journal-c.db", "journal-d.db"), Plain)
+        == "Things.Id: the file has a table of this name, and the type a journal, which takes another name")
+    check(Opening<SoldRows>(Copied("journal-c.db", "journal-e.db"), Plain)
+        == "Sales.: the file has a journal of this name, and the type a table, which takes another name")
+    check(Opening<SoldOther>(Copied("journal-c.db", "journal-f.db"), Plain) == "Sales.Item: the rows hold string, and the type bool")
+    for path in ["journal-c.db", "journal-d.db", "journal-e.db", "journal-f.db"] {
+        Gone(path)
+    }
+}
+
+test "a `Read` adds nothing to a journal" within 60s {
+    store = New<Sold>("journal-g.db")
+    said = attempt { AddedInRead(store) } else {
+        Crashed c => "crashed"
+    }
+    check(said == "crashed")
+    Fine(() => {
+        check(store.Tables().Sales.Last() == 0UL)
+    })
+    Gone("journal-g.db")
+}
+
+string AddedInRead(Store<Sold> store) => store.Begin().Read(s => {
+    s.Sales.Add(Sale("nail", 1)) else {
+        else => return "refused"
+    }
+    return "added"
+}) else {
+    StoreFailed f => throw ToldBy(f)
+}
+
+// the store of these tests on a disk that counts, as `OnPlatter` has one of `Hall`
+data SoldOn(Platter Disk, Store<Sold> Store)
+
+SoldOn SoldOnPlatter() {
+    bare = BareOne()
+    kept = RegisteredBy(bare.One, WantedBy<Sold>()) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    disk = bare.Disk
+    layouts = kept.Tables
+    return SoldOn(disk, Store<Sold>(bare.Keeper, [spawn Single(bare.Keeper, 3, () => ReadOn(disk), () => IndexesOf<Sold>(TableWays(layouts)), layouts)], [], spawn FreeWorkers(0), layouts))
+}
+
+test "a cut is on the disk when its call returns, unless it says that it does not wait" within 60s {
+    Fine(() => {
+        on = SoldOnPlatter()
+        sales = on.Store.Tables().Sales
+        for i in 1..9 {
+            sales.Add(Sale("nail", i), i == 9)
+        }
+
+        before = on.Disk.Asked().Forces
+        sales.CutBefore(3, wait: false)
+        check(on.Disk.Asked().Forces == before)
+        sales.CutBefore(5)
+        check(on.Disk.Asked().Forces == before + 1)
+        // what another call cut and did not wait for is there with this one
+        sales.CutBefore(7, wait: false)
+        check(on.Disk.Asked().Forces == before + 1)
+        sales.CutBefore(7)
+        check(on.Disk.Asked().Forces == before + 2)
+        // and there is nothing to wait for
+        sales.CutBefore(7)
+        check(on.Disk.Asked().Forces == before + 2)
+        check(InShort(sales.From(0)) == "7:nail7 8:nail8 9:nail9")
+    })
+}
+
+// what a call says that changes something
+string SaidOf(() => void | StoreFailed | Unsure body) {
+    body() else {
+        StoreFailed f => return "{f.Fault}"
+        Unsure => return "unsure"
+    }
+    return "in"
+}
+
+test "each call that changes a journal and `Compact` tell what the disk refused" within 60s {
+    on = SoldOnPlatter()
+    Fine(() => {
+        on.Store.Tables().Sales.Add(Sale("nail", 1))
+        // something that a shorter file does not need
+        for i in 1..600 {
+            on.Store.Tables().Things.Put(Thing(i, "a name of a thing that takes some room in the file"), false)
+        }
+
+        for i in 1..600 {
+            on.Store.Tables().Things.Delete(i, i == 600)
+        }
+    })
+    on.Disk.Break(true)
+    sales = on.Store.Tables().Sales
+    check(SaidOf(() => sales.Add(Sale("nail", 2))) == "Disk")
+    check(SaidOf(() => {
+        sales.CutBefore(2)
+    }) == "Disk")
+    Fine(() => {
+        // nothing of either went in
+        check(sales.Last() == 1UL && sales.From(0).Count == 1)
+    })
+    shrunk = on.Store.Compact() else {
+        StoreFailed f => Shrunk(-1L, f.Fault == StoreFault.Disk ? -1L : -2L)
+    }
+    check(shrunk == Shrunk(-1L, -1L))
+    on.Disk.Break(false)
+    Fine(() => {
+        shorter = on.Store.Compact()
+        check(shorter.To < shorter.From)
+    })
+    Fine(() => sales.CutBefore(2) else {
+        StoreFailed f => return f
+    })
+}
+
+test "the file gets as short as what stands in it where a program asks for that" within 60s {
+    Fine(() => Shorter(New<Sold>("journal-h.db")))
+    Gone("journal-h.db")
+}
+
+void | StoreFailed | Unsure Shorter(Store<Sold> store) {
+    sold = store.Tables()
+    for part in 0..<10 {
+        store.Begin().Write(tx => {
+            for i in 0..<200 {
+                tx.Things.Put(Thing(part * 200 + i, "a name of a thing that takes some room in the file"))
+                tx.Sales.Add(Sale("a name of a thing that takes some room in the file", i))
+            }
+
+            return 0
+        }, false) else {
+            GivenUp => 0
+        }
+    }
+
+    sold.Sales.CutBefore(1901)
+    store.Begin().Write(tx => {
+        for id in 100..<2000 {
+            tx.Things.Delete(id)
+        }
+
+        return 0
+    }) else {
+        GivenUp => 0
+    }
+    long2 = Length("journal-h.db")
+    said = store.Compact()
+    check(said.From == long2 && said.To == Length("journal-h.db") && said.To * 4L < said.From)
+    check(sold.Things.Range(0, 9999).Count == 100 && sold.Sales.From(0).Count == 100 && sold.Sales.Last() == 2000UL)
+    again = store.Compact()
+    check(again.To <= said.To)
+}
+
+long Length(string path) {
+    all = File.ReadAll(path) else {
+        IoError e => throw "{e}"
+    }
+    return long(all.Count)
+}
+
+// whether the file says of its newest state that the disk has it
+bool OnTheDisk(string path) {
+    all = File.ReadAll(path) else {
+        IoError e => throw "{e}"
+    }
+    mut newest = -1L
+    mut noted = -1L
+    for slot in 1..Heads() {
+        at = slot * UsualPage()
+        commit = HeadOf(all[at..<at + HeadBytes()])?.Commit ?? -1L
+        mark = MarkOf(all[at + MarkAt(UsualPage())..<at + MarkAt(UsualPage()) + MarkBytes()]).Commit
+        newest = commit > newest ? commit : newest
+        noted = mark > noted ? mark : noted
+    }
+
+    return newest > 0L && noted == newest
+}
+
+test "what does not wait for the disk is there after the time that the opening says" within 60s {
+    quick = KurzDb.Open<Sold>("journal-i.db", Plain, mostUnforced: 100ms) else {
+        else => throw "it does not open"
+    }
+    slow = KurzDb.Open<Sold>("journal-j.db", Plain, mostUnforced: 60s) else {
+        else => throw "it does not open"
+    }
+    Fine(() => {
+        quick.Tables().Things.Put(Thing(1, "Ann"), false)
+        slow.Tables().Things.Put(Thing(1, "Ann"), false)
+    })
+    check(!OnTheDisk("journal-j.db"))
+    mut times = 0
+    while !OnTheDisk("journal-i.db") && times < 400 {
+        times = times + 1
+        Environment.Sleep(5ms)
+    }
+
+    check(times < 400)
+    // longer than the second that a store has where nothing is said
+    Environment.Sleep(2500ms)
+    check(!OnTheDisk("journal-j.db"))
+    Gone("journal-i.db")
+    Gone("journal-j.db")
+}
+
+string OpenedWith(duration mostUnforced, long mostMemory) => attempt { SaidOf(mostUnforced, mostMemory) } else {
+    Crashed c => "crashed"
+}
+
+string SaidOf(duration mostUnforced, long mostMemory) {
+    KurzDb.Open<Sold>("journal-m.db", Plain, mostUnforced: mostUnforced, mostMemory: mostMemory) else {
+        else => return "closed"
+    }
+    return "open"
+}
+
+test "an opening takes a time from 10 ms to 1 minute and no memory below 0" within 60s {
+    for time in [9ms, 60001ms, -1s] {
+        check(OpenedWith(time, 0L) == "crashed")
+    }
+
+    check(OpenedWith(1s, -1L) == "crashed")
+    check(OpenedWith(60s, 1L) == "open")
+    Gone("journal-m.db")
+    // a store with no memory for pages reads each of them from the file
+    store = KurzDb.Open<Sold>("journal-k.db", Plain, mostUnforced: 10ms, mostMemory: 0L) else {
+        else => throw "it does not open"
+    }
+    Fine(() => {
+        store.Tables().Things.Put(Thing(1, "Ann"))
+        check(store.Tables().Things.Get(1) == Thing(1, "Ann"))
+    })
+    check(store.Singles[0].Kept() == 0L)
+    few = KurzDb.Open<Sold>("journal-l.db", Plain, mostMemory: 8L * long(UsualPage())) else {
+        else => throw "it does not open"
+    }
+    check(few.Singles[0].Kept() == InPages(4L * long(UsualPage())))
+    Gone("journal-k.db")
+    Gone("journal-l.db")
+}

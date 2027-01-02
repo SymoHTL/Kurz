@@ -1,0 +1,7 @@
+// expect: error syntax at 5
+// rules: Y17
+
+// a row gives each parameter a value, and empty parentheses list none
+test "the clock runs" () rows (), () {
+    check 1 + 1 == 2
+}

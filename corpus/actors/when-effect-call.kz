@@ -1,0 +1,12 @@
+// expect: error when-effect at 9
+// rules: U69
+
+actor Lamp {
+    pub bool Lit() => true
+}
+
+actor Room(Lamp lamp) {
+    pub void Enter() when lamp.Lit() {
+        print("in")
+    }
+}

@@ -1,0 +1,502 @@
+// The bytes of a row: the number of its layout, and its fields. A `data` value starts with the ends of its varying fields, all but that of the last one,
+// which ends where the value does. Behind them stand the fields with a fixed number of bytes, and then the varying ones, each part in the order of the
+// layout, so that a field is read without a look at the others. A list starts with the count of its items, and has the ends of varying ones as a value
+// does. A nullable value starts with a 0 for `null` or a 1. An end counts from the first byte of its value, and it and a count take 2 bytes, or 4 in a
+// row of more than 65,535, whose layout's number has its highest bit set.
+
+// bytes that are no row of the table, and why
+data NoRow(string Why)
+
+// the bit of a layout's number that says the ends have 4 bytes, and so the count of the layouts a table may have
+int Large() => 32768
+
+// The bytes of a row for its table, which has its layout from then on.
+Bytes | Stopped | IoError | Damaged BytesFor<T>(TypedRows<T> rows, T row) {
+    if rows.Number < 0 {
+        rows.Keep()
+    }
+
+    return RowBytes(row, rows.Number, rows.Ways[rows.Number])
+}
+
+// The row of the bytes that stand in its table.
+T | NoRow RowOf<T>(TypedRows<T> rows, Bytes bytes) => RowFrom<T>(bytes, rows.Ways)
+
+// The bytes of a row whose type has the layout with this number, and the way to itself.
+Bytes RowBytes<T>(T row, int number, Way own) {
+    mut b = Bytes()
+    AddNumber(mut b, ulong(number), 2)
+    AddValue(mut b, row, own, 2)
+    if b.Count <= 65537 {
+        return b
+    }
+
+    // an end in it did not fit
+    mut large = Bytes()
+    AddNumber(mut large, ulong(number + Large()), 2)
+    AddValue(mut large, row, own, 4)
+    return large
+}
+
+// The row of these bytes, by the ways from each layout of its table.
+T | NoRow RowFrom<T>(Bytes bytes, List<Way> ways) {
+    if bytes.Count < 2 {
+        return NoRow("no number of a layout")
+    }
+
+    number = int(bytes[0]) << 8 | int(bytes[1])
+    if number % Large() >= ways.Count {
+        return NoRow("a layout that its table does not have")
+    }
+
+    read = ValueOf<T>(KeyReader(bytes), 2, bytes.Count, ways[number % Large()], number >= Large() ? 4 : 2) else {
+        NoKey n => return NoRow(n.Why)
+    }
+
+    return read.Value
+}
+
+// The field `i` of the row's type, from these bytes of a row, without a look at its other fields.
+Read<P> | NoKey FieldIn<P>(Bytes row, List<Way> ways, int i) {
+    if row.Count < 2 {
+        return NoKey("no number of a layout")
+    }
+
+    number = int(row[0]) << 8 | int(row[1])
+    if number % Large() >= ways.Count {
+        return NoKey("a layout that its table does not have")
+    }
+
+    way = ways[number % Large()]
+    size = number >= Large() ? 4 : 2
+    fields = 2 + (way.Varying > 1 ? (way.Varying - 1) * size : 0)
+    if fields + way.Fixed > row.Count {
+        return NoKey("a value cut short")
+    }
+
+    return FieldOf<P>(KeyReader(row), 2, fields, row.Count, way, i, size)
+}
+
+// Whether the field `i` has the same bytes in the row that stood there and in `row`, one that was written just now, and so the same value. `false` says nothing
+// where the one before is in an older layout or cut short.
+bool SameField(Bytes before, Bytes row, List<Way> ways, int i) {
+    if before.Count < 2 || before[0] != row[0] || before[1] != row[1] {
+        return false
+    }
+
+    number = int(row[0]) << 8 | int(row[1])
+    way = ways[number % Large()]
+    size = number >= Large() ? 4 : 2
+    fields = 2 + (way.Varying > 1 ? (way.Varying - 1) * size : 0)
+    if fields + way.Fixed > before.Count {
+        return false
+    }
+
+    at = fields + way.Places[i]
+    width = way.Inner[i].Width
+    if width >= 0 {
+        return SameBytes(before, row, Stands(at, at + width), Stands(at, at + width))
+    }
+
+    was = VaryingPart(KeyReader(before), 2, fields, before.Count, way, way.Places[i], size) else {
+        NoKey => return false
+    }
+    now = VaryingPart(KeyReader(row), 2, fields, row.Count, way, way.Places[i], size) else {
+        NoKey => return false
+    }
+    return SameBytes(before, row, was, now)
+}
+
+bool SameBytes(Bytes a, Bytes b, Stands inA, Stands inB) {
+    if inA.To - inA.From != inB.To - inB.From {
+        return false
+    }
+
+    for n in 0..<inA.To - inA.From {
+        if a[inA.From + n] != b[inB.From + n] {
+            return false
+        }
+    }
+
+    return true
+}
+
+void AddValue<T>(mut Bytes b, T value, Way way, int size) {
+    match T.Kind {
+        TypeKind.Bool => AddKey(mut b, value)
+        TypeKind.Byte => AddKey(mut b, value)
+        TypeKind.SByte => AddKey(mut b, value)
+        TypeKind.Short => AddKey(mut b, value)
+        TypeKind.UShort => AddKey(mut b, value)
+        TypeKind.Int => AddKey(mut b, value)
+        TypeKind.UInt => AddKey(mut b, value)
+        TypeKind.Long => AddKey(mut b, value)
+        TypeKind.ULong => AddKey(mut b, value)
+        TypeKind.Timestamp => AddKey(mut b, value)
+        TypeKind.Duration => AddKey(mut b, value)
+        TypeKind.Float => AddNumber(mut b, BitsOf(value, Floats()), 4)
+        TypeKind.Double => AddNumber(mut b, BitsOf(value, Doubles()), 8)
+        TypeKind.Decimal => b.AddRange("{value}".Bytes)
+        TypeKind.String => b.AddRange(value.Bytes)
+        TypeKind.Nullable => {
+            v = value
+            if v != null {
+                b.Add(1)
+                AddValue(mut b, v, way.Inner[0], size)
+                return
+            }
+
+            // as many bytes as any other one, where they have a fixed number
+            for i in 0..<(way.Width < 0 ? 1 : way.Width) {
+                b.Add(0)
+            }
+        }
+        TypeKind.List => AddItems(mut b, value, way.Inner[0], size)
+        TypeKind.Data => AddFields(mut b, value, way, size)
+        // the layout stops the build
+        else => {}
+    }
+}
+
+void AddFields<T>(mut Bytes b, T value, Way way, int size) {
+    start = b.Count
+    if way.Varying > 1 {
+        AddZeros(mut b, (way.Varying - 1) * size)
+    }
+
+    mut i = -1
+    made = T.Make(f => FixedAdded(mut b, f.Get(value), way.Inner[After(mut i)], size))
+    if i + 1 < way.Inner.Count {
+        throw "no row: its type has a `pub` field in its body"
+    }
+
+    // a value of a type derived from the row's has more than its bytes would say
+    if made != value {
+        throw "no row: its type makes another value of its fields"
+    }
+
+    if way.Inner.Count == 0 {
+        b.Add(0)
+    }
+
+    i = -1
+    mut met = 0
+    for f in T.Fields {
+        inner = way.Inner[After(mut i)]
+        if inner.Width < 0 {
+            if met > 0 {
+                PutEnd(mut b, start, start + (met - 1) * size, size)
+            }
+
+            AddValue(mut b, f.Get(value), inner, size)
+            met = met + 1
+        }
+    }
+}
+
+P FixedAdded<P>(mut Bytes b, P part, Way way, int size) {
+    if way.Width >= 0 {
+        AddValue(mut b, part, way, size)
+    }
+
+    return part
+}
+
+int After(mut int i) {
+    i = i + 1
+    return i
+}
+
+void AddItems<U>(mut Bytes b, List<U> items, Way way, int size) {
+    start = b.Count
+    AddNumber(mut b, ulong(items.Count), size)
+    match U.Kind {
+        TypeKind.Byte => {
+            b.AddRange(items)
+            return
+        }
+        else => {}
+    }
+
+    ends = b.Count
+    if way.Width < 0 && items.Count > 1 {
+        AddZeros(mut b, (items.Count - 1) * size)
+    }
+
+    for i in 0..<items.Count {
+        if way.Width < 0 && i > 0 {
+            PutEnd(mut b, start, ends + (i - 1) * size, size)
+        }
+
+        AddValue(mut b, items[i], way, size)
+    }
+}
+
+void AddZeros(mut Bytes b, int count) {
+    for i in 0..<count {
+        b.Add(0)
+    }
+}
+
+// Writes at `at` that a part of the value from `start` on ends here.
+void PutEnd(mut Bytes b, int start, int at, int size) {
+    end = b.Count - start
+    for i in 0..<size {
+        b[at + i] = byte(end >> (8 * (size - 1 - i)) & 255)
+    }
+}
+
+// What was read, which may be a `null` of its own: a union of a nullable type and another case is not built.
+data Read<T>(T Value)
+
+// The value that stands from `from` to `to`, as many bytes as the way says where it says a number.
+Read<T> | NoKey ValueOf<T>(KeyReader r, int from, int to, Way way, int size) {
+    if way.Width >= 0 && to - from != way.Width {
+        return NoKey(to - from < way.Width ? "a value cut short" : "bytes behind a value")
+    }
+
+    r.At = from
+    match T.Kind {
+        TypeKind.Bool => return Read<T>(NextKey<T>(r))
+        TypeKind.Byte => return Read<T>(NextKey<T>(r))
+        TypeKind.SByte => return Read<T>(NextKey<T>(r))
+        TypeKind.Short => return Read<T>(way.Is == Form.Short ? NextKey<T>(r) : short(WholeOf(r, way.Is)))
+        TypeKind.UShort => return Read<T>(way.Is == Form.UShort ? NextKey<T>(r) : ushort(WholeOf(r, way.Is)))
+        TypeKind.Int => return Read<T>(way.Is == Form.Int ? NextKey<T>(r) : int(WholeOf(r, way.Is)))
+        TypeKind.UInt => return Read<T>(way.Is == Form.UInt ? NextKey<T>(r) : uint(WholeOf(r, way.Is)))
+        TypeKind.Long => return Read<T>(way.Is == Form.Long ? NextKey<T>(r) : WholeOf(r, way.Is))
+        TypeKind.ULong => return Read<T>(way.Is == Form.ULong ? NextKey<T>(r) : ulong(WholeOf(r, way.Is)))
+        TypeKind.Timestamp => return Read<T>(NextKey<T>(r))
+        TypeKind.Duration => return Read<T>(NextKey<T>(r))
+        TypeKind.Float => return Read<T>(way.Is == Form.Float ? float(NumberOf(r.Number(4), Floats())) : float(WholeOf(r, way.Is)))
+        TypeKind.Double => {
+            if way.Is == Form.Double {
+                return Read<T>(NumberOf(r.Number(8), Doubles()))
+            }
+
+            return Read<T>(way.Is == Form.Float ? NumberOf(r.Number(4), Floats()) : double(WholeOf(r, way.Is)))
+        }
+        TypeKind.Decimal => {
+            if way.Is != Form.Decimal {
+                return Read<T>(way.Is == Form.ULong ? decimal(NextKey<ulong>(r)) : decimal(WholeOf(r, way.Is)))
+            }
+
+            n = decimal.Parse(TextOf(r.From[from..<to])) else {
+                ParseError => return NoKey("a decimal that is none")
+            }
+
+            return Read<T>(n)
+        }
+        TypeKind.String => return Read<T>(TextOf(r.From[from..<to]))
+        TypeKind.Nullable => {
+            T none = null
+            if way.Is != Form.Nullable {
+                return Read<T>(ValueIn(none, r, from, to, way.Inner[0], size))
+            }
+
+            part = BehindMark(r, from, to, way.Width < 0)
+            return Read<T>(part.From < 0 ? none : ValueIn(none, r, part.From, part.To, way.Inner[0], size))
+        }
+        TypeKind.List => {
+            mut T items = []
+            TakeItems(mut items, r, from, to, way.Inner[0], size)
+            return Read<T>(items)
+        }
+        TypeKind.Data => {
+            fields = from + (way.Varying > 1 ? (way.Varying - 1) * size : 0)
+            if fields + way.Fixed > to {
+                return NoKey("a value cut short")
+            }
+
+            mut i = -1
+            made = T.Make(f => FieldOf<f.Type>(r, from, fields, to, way, After(mut i), size).Value)
+            if i + 1 < way.Inner.Count {
+                throw "no row: its type has a `pub` field in its body"
+            }
+
+            return Read<T>(made)
+        }
+        // the layout stops the build
+        else => throw "no row"
+    }
+}
+
+// The whole number that stands next, written as one of this type, which is none that a `long` does not hold.
+long | NoKey WholeOf(KeyReader r, Form form) {
+    match form {
+        Form.Byte => return long(NextKey<byte>(r))
+        Form.SByte => return long(NextKey<sbyte>(r))
+        Form.Short => return long(NextKey<short>(r))
+        Form.UShort => return long(NextKey<ushort>(r))
+        Form.Int => return long(NextKey<int>(r))
+        Form.UInt => return long(NextKey<uint>(r))
+        Form.Long => return NextKey<long>(r)
+        // no way leads here
+        else => throw "no whole number that a long holds"
+    }
+}
+
+// `of` says which type stands in the nullable one, and is not read
+U | NoKey ValueIn<U>(U? of, KeyReader r, int from, int to, Way way, int size) => ValueOf<U>(r, from, to, way, size).Value
+
+// The field `i` of a value that stands from `from` to `to` and whose fixed fields start at `fields`.
+Read<P> | NoKey FieldOf<P>(KeyReader r, int from, int fields, int to, Way way, int i, int size) {
+    place = way.Places[i]
+    if place < 0 {
+        return Read<P>(Absent<P>())
+    }
+
+    inner = way.Inner[i]
+    if inner.Width >= 0 {
+        return ValueOf<P>(r, fields + place, fields + place + inner.Width, inner, size)
+    }
+
+    part = VaryingPart(r, from, fields, to, way, place, size)
+    return ValueOf<P>(r, part.From, part.To, inner, size)
+}
+
+// where a field stands that has no fixed width
+data Stands(int From, int To)
+
+Stands | NoKey VaryingPart(KeyReader r, int from, int fields, int to, Way way, int place, int size) {
+    start = place == 0 ? fields + way.Fixed : EndAt(r, from, from + (place - 1) * size, to, size)
+    end = place == way.Varying - 1 ? to : EndAt(r, from, from + place * size, to, size)
+    if start < fields + way.Fixed || end < start {
+        return NoKey("a field that stands outside of its value")
+    }
+
+    return Stands(start, end)
+}
+
+// Whether the field `i`, which is of the type `P`, is equal to this value. A text, or one that may be `null`, is compared by its bytes, where it stands.
+bool | NoKey FieldIs<P>(KeyReader r, int from, int fields, int to, Way way, int i, int size, P value) {
+    match P.Kind {
+        TypeKind.String => {
+            // no way leads from a type of a fixed width to a text
+            part = VaryingPart(r, from, fields, to, way, way.Places[i], size)
+            return PartIs(r, part.From, part.To, way.Inner[i], size, value)
+        }
+        TypeKind.Nullable => {
+            part = FilledPart(r, from, fields, to, way, i, size)
+            v = value
+            if v == null || part.From < 0 {
+                return v == null && part.From < 0
+            }
+
+            return PartIs(r, part.From, part.To, way.Inner[i].Inner[0], size, v)
+        }
+        else => return FieldOf<P>(r, from, fields, to, way, i, size).Value == value
+    }
+}
+
+bool | NoKey PartIs<U>(KeyReader r, int from, int to, Way way, int size, U value) {
+    match U.Kind {
+        TypeKind.String => return HasBytes(r.From, from, to, value.Bytes)
+        else => return ValueOf<U>(r, from, to, way, size).Value == value
+    }
+}
+
+// Where the value of the field `i` stands, whose type can be `null`, and from -1 on where it is `null` or the rows do not have it.
+Stands | NoKey FilledPart(KeyReader r, int from, int fields, int to, Way way, int i, int size) {
+    place = way.Places[i]
+    if place < 0 {
+        return Stands(-1, -1)
+    }
+
+    inner = way.Inner[i]
+    mut part = Stands(fields + place, fields + place + inner.Width)
+    if inner.Width < 0 {
+        part = VaryingPart(r, from, fields, to, way, place, size)
+    }
+
+    return inner.Is == Form.Nullable ? BehindMark(r, part.From, part.To, inner.Width < 0) : part
+}
+
+// The bytes from `from` to `to` without the first one, which says whether a value that can be `null` is there: from -1 on where none is.
+Stands | NoKey BehindMark(KeyReader r, int from, int to, bool varying) {
+    if from == to || r.From[from] > 1 {
+        return NoKey("a value without the mark that says whether it is null")
+    }
+
+    if r.From[from] == 1 {
+        return Stands(from + 1, to)
+    }
+
+    // one of a fixed width has as many bytes there as the value would take, which nothing reads
+    if varying && to != from + 1 {
+        return NoKey("bytes behind a value")
+    }
+
+    return Stands(-1, -1)
+}
+
+bool HasBytes(Bytes all, int from, int to, Bytes text) {
+    if to - from != text.Count {
+        return false
+    }
+
+    for i in 0..<text.Count {
+        if all[from + i] != text[i] {
+            return false
+        }
+    }
+
+    return true
+}
+
+// a field that the rows do not have
+P Absent<P>() {
+    match P.Kind {
+        TypeKind.Nullable => return null
+        // no way leads here
+        else => throw "a field without a value"
+    }
+}
+
+// where the part ends whose end stands at `at`, in a value from `from` to `to`, or -1 where that is behind it
+int EndAt(KeyReader r, int from, int at, int to, int size) {
+    r.At = at
+    n = r.Number(size) else {
+        NoKey => return -1
+    }
+
+    return n <= ulong(to - from) ? from + int(n) : -1
+}
+
+void | NoKey TakeItems<U>(mut List<U> items, KeyReader r, int from, int to, Way way, int size) {
+    first = from + size
+    if first > to {
+        return NoKey("a list without its count")
+    }
+
+    // the bytes of all items, or of the ends of all but the last one
+    count = r.Number(size)
+    room = ulong(to - first)
+    if way.Width >= 0 ? count * ulong(way.Width) != room : count > 1UL && (count - 1UL) * ulong(size) > room {
+        return NoKey("a list that has not as many items as it says")
+    }
+
+    match U.Kind {
+        TypeKind.Byte => {
+            items.AddRange(r.From[first..<to])
+            return
+        }
+        else => {}
+    }
+
+    n = int(count)
+    mut start = first + (way.Width < 0 && n > 1 ? (n - 1) * size : 0)
+    for i in 0..<n {
+        end = way.Width >= 0 ? start + way.Width : (i == n - 1 ? to : EndAt(r, from, first + i * size, to, size))
+        if end < start || end > to {
+            return NoKey("an item that stands outside of its list")
+        }
+
+        items.Add(ValueOf<U>(r, start, end, way, size).Value)
+        start = end
+    }
+
+    if start != to {
+        return NoKey("bytes behind the items of a list")
+    }
+}

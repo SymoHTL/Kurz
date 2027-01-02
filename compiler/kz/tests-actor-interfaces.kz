@@ -1,0 +1,117 @@
+// ---- tests: an actor that implements interfaces (U1) ------------------------------------------------------------------------
+
+// An interface, an actor that names it and the code after them, whose first line is the seventh.
+string Fronting(string after) => "interface Pinger \{\n    int Ping()\n}\nactor A(int N) : Pinger \{\n    pub int Ping() => N\n}\n{after}"
+
+// An interface with the method and an actor that names it, on the fourth line, and implements it so.
+string Meeting(string before, string method, string body) => "{before}interface I \{\n    {method}\n}\nactor A : I \{\n    pub {method} {body}\n}\n"
+
+test "a value of an interface holds the reference in a block of its own, and a call through it is a message (U1, U4)" {
+    program = Fronting("Pinger p = spawn A(1)\nprint(p.Ping())\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"stage1.face.Pinger.A\" = internal constant [4 x ptr] [ptr @\"stage1.box.end.long\", ptr @\"stage1.box.same.long\", ptr null, ptr @\"stage1.via.Ping.A\"]\n"))
+    check(WritesWithin(program, "define internal i64 @\"stage1.via.Ping.A\"(ptr %a0)", "@\"rt.common.Wait.\"(ptr ") || WritesWithin(program, "define internal i32 @\"stage1.via.Ping.A\"(ptr %a0)", "@\"rt.common.Wait.\"(ptr "))
+    check(WritesWithin(program, "define internal void @\"stage1.box.end.long\"(ptr %a0)", "@\"std.Free.\"(ptr %a0, i64 "))
+    // the place of the call is what the message carries, in a program with such a call alone
+    check(Writes(program, "@\"stage1.face.site\" = internal thread_local(localexec) global "))
+    check(!Writes(Fronting("print((spawn A(1)).Ping())\n"), "stage1.face.site"))
+}
+
+test "the function of a type's text stores the place of the statement that calls it before each call it makes (U20, A4)" {
+    shown = "interface Shown \{\n    string Text()\n}\nactor A(int N) : Shown \{\n    pub string Text() => \"a \{N}\"\n}\ndata P(Shown X)\ndata Q(P X, P Y)\ndata C(Shown X, C? Next)\n"
+    for made in ["q = Q(P(spawn A(1)), P(spawn A(2)))\n", "q = C(spawn A(1), null)\n", "mut q = Map<int, Shown>()\nq[1] = spawn A(1)\n"] {
+        program = "{shown}{made}print(q)\n"
+        check(Verdict(program) == "ok true")
+        head = made.Contains("Map") ? "define internal %kz.str @\"stage1.map.text." : "define internal %kz.str @\"stage1.text."
+        check(WritesWithin(program, head, "  %place = load \{ %kz.str, i32 }, ptr @\"stage1.face.site\"\n"))
+        check(WritesWithin(program, head, "  store \{ %kz.str, i32 } %place, ptr @\"stage1.face.site\""))
+        check(!WritesWithin(program, head, "getelementptr \{ %kz.str, i32 }, ptr @\"stage1.face.site\"")) // no place of its own
+    }
+
+    // a program without an actor behind an interface stores no place
+    plain = "interface Shown \{\n    string Text()\n}\nclass A(int N) : Shown \{\n    pub string Text() => \"a \{N}\"\n}\ndata P(Shown X)\ndata Q(P X, P Y)\nprint(Q(P(A(1)), P(A(2))))\n"
+    check(WritesWithin(plain, "define internal %kz.str @\"stage1.text.", "call %kz.str ") && !Writes(plain, "stage1.face.site"))
+}
+
+test "the reference goes where the interface stands, and the block hashes under a map's keys (U1, U2, M9)" {
+    for body in ["xs = [spawn A(1), spawn A(2)]\nList<Pinger> ps = [xs[0], xs[1]]\nprint(ps.Count)", "Pinger F(int n) => n > 1 ? spawn A(1) : spawn A(2)\nprint(F(1).Ping())", "Pinger F(A? a) => a ?? spawn A(2)\nprint(F(null).Ping())", "mut Pinger? p = null\np = spawn A(1)\nprint(p?.Ping() ?? 0)", "data D(Pinger P)\nprint(D(spawn A(1)).P.Ping())", "(int) => Pinger f = n => spawn A(n)\nprint(f(1).Ping())", "T Id<T>(T x) => x\nprint(Id<Pinger>(spawn A(1)).Ping())"] {
+        check(Verdict(Fronting("{body}\n")) == "ok true")
+    }
+
+    keyed = Fronting("mut Map<Pinger, int> m = Map<Pinger, int>()\nm[spawn A(1)] = 1\nprint(m.Count)\n")
+    check(Verdict(keyed) == "ok true" && Writes(keyed, "ptr @\"stage1.box.hash.long\", ptr @\"stage1.via.Ping.A\"]\n"))
+    // a union with the reference among its cases, and a place with no type of its own, are not read
+    check(Verdict(Fronting("A? F() => null\nPinger? p = F()\nprint(p == null)\n")) == "8 not supported")
+    check(Verdict(Fronting("Pinger p = spawn A(1)\nA a = spawn A(2)\nb = p.Ping() > 0 ? p : a\nprint(b.Ping())\n")).EndsWith(" not supported"))
+}
+
+test "an actor names interfaces alone (U1, K10, V10)" {
+    check(Verdict("class C(int N)\nactor A : C \{\n    pub int Ping() => 1\n}\n") == "2 syntax")
+    check(Verdict("actor B \{\n    pub int One() => 1\n}\nactor A : B \{\n    pub int Ping() => 1\n}\n") == "4 syntax")
+    check(Verdict("enum E \{ One, Two }\nactor A : E \{\n    pub int Ping() => 1\n}\n") == "2 syntax")
+    check(Verdict("actor A : Missing \{\n    pub int Ping() => 1\n}\n") == "1 unknown-name")
+    // a type with type arguments is named as it is written
+    bodied = "\{\n    pub int Ping() => 1\n}\n"
+    faced = "after the name of the actor `A`, which names interfaces alone and has no base, is text no rule gives a meaning (U1, E4)"
+    for type in ["List<int>", "Map<string, int>", "Box<int>", "Box<List<int>>"] {
+        check("{type}: {ErrorText("data Box<T>(T V)\nactor A : {type} {bodied}")}" == "{type}: `{type}` {faced}")
+    }
+
+    check(Verdict("interface I \{\n    int Ping()\n}\nactor A : I, List<int> {bodied}") == "4 syntax" && Verdict("actor A<T> : List<T> {bodied}") == "1 syntax")
+    check(Verdict("actor A : Missing<int> {bodied}") == "1 unknown-name")
+    check(Verdict("interface I \{\n    int Ping()\n}\nactor A : I(1) \{\n    pub int Ping() => 1\n}\n") == "4 syntax")
+    check(Verdict("interface I \{\n    int Ping()\n}\nactor A : I, I \{\n    pub int Ping() => 1\n}\n") == "4 not supported")
+    // the control, with two of them
+    check(Verdict("interface I \{\n    int Ping()\n}\ninterface J \{\n    int Pong()\n}\nactor A : I, J \{\n    pub int Ping() => 1\n    pub int Pong() => 2\n}\nJ j = spawn A()\nprint(j.Pong())\n") == "ok true")
+}
+
+test "each method of an actor's interface has parameters and a result that cross with no word (U1, U12, U9)" {
+    cart = "class Cart(mut int N)\n"
+    check(Verdict(Meeting(cart, "int Take(Cart c)", "=> c.N")) == "5 send-needs-word")
+    check(ErrorText(Meeting(cart, "int Take(Cart c)", "=> c.N")) == "`A` implements `I`, whose method `Take` takes `Cart`, which crosses into an actor only with `copy` or `move` (U12)")
+    check(Verdict(Meeting(cart, "Cart Give()", "=> Cart(1)")) == "5 send-needs-word")
+    check(Verdict(Meeting("", "int Meet(I other)", "=> 1")) == "4 send-needs-word")
+    check(Verdict(Meeting("", "int Take(mut int n)", "=> n")) == "4 mut-in-message")
+    check(Verdict(Meeting("", "int Take(long* p)", "=> 1")) == "4 pointer-crosses")
+    // the control: a parameter written `move`
+    check(Verdict(Meeting(cart, "int Take(move Cart c)", "=> c.N")) == "ok true")
+}
+
+test "a reference is no value of a type parameter's limit and is compared with no value of an interface (T19, T18, U2)" {
+    check(Verdict(Fronting("int F<T : Pinger>(T x) => x.Ping()\nprint(F(spawn A(1)))\n")) == "8 type-mismatch")
+    check(Verdict(Fronting("int F<T : Pinger>(T x) => x.Ping()\nPinger p = spawn A(1)\nprint(F(p))\n")) == "ok true")
+    check(Verdict(Fronting("a = spawn A(1)\nPinger p = a\nprint(p == a)\n")) == "9 type-mismatch" && Verdict(Fronting("a = spawn A(1)\nPinger p = a\nprint(a == p)\n")) == "9 type-mismatch")
+    check(Verdict(Fronting("Pinger p = spawn A(1)\nprint(p == p)\n")) == "ok true")
+}
+
+test "a call through an interface waits on every actor that names it, and takes `vouch` but no `send` and no `within` (U56, U58, U6, U41)" {
+    looped = "interface I \{\n    int Ping()\n}\nactor A : I \{\n    pub int Ping() => 1\n\n    pub int Own() \{\n        I me = this\n        return me.Ping()\n    }\n}\nprint((spawn A()).Own())\n"
+    check(Verdict(looped) == "9 call-loop" && ErrorText(looped).StartsWith("`A.Own` waits on `A.Ping` through `I.Ping` (line 9), "))
+    check(Verdict(looped.Replace("return me", "return vouch me")) == "ok true")
+    check(Verdict(Fronting("Pinger p = spawn A(1)\nprint(vouch p.Ping())\n")) == "ok true")
+    check(Verdict(Fronting("Pinger p = spawn A(1)\nsend p.Ping()\n")) == "8 syntax" && Verdict(Fronting("Pinger p = spawn A(1)\nprint(p.Ping() within 1s)\n")) == "8 syntax")
+    // an interface that no actor names has calls that wait for nothing
+    check(Verdict("interface I \{\n    int Ping()\n}\nclass C : I \{\n    pub int Ping() => 1\n}\nI i = C()\nprint(vouch i.Ping())\n") == "8 syntax")
+}
+
+test "an arm of the actor takes its reference out of the value of an interface (C4, U1)" {
+    arms = Fronting("Pinger p = spawn A(1)\nprint(match p \{\n    A a => a.Ping()\n    else => 0\n})\n")
+    check(Verdict(arms) == "ok true")
+    closes = "closed interface I \{\n    int Ping()\n}\nactor A : I \{\n    pub int Ping() => 1\n}\nclass C : I \{\n    pub int Ping() => 2\n}\nint F(I i) => match i \{\n    A a => a.Ping()\n    C c => c.Ping()\n}\nprint(F(C()))\n"
+    check(Verdict(closes) == "ok true")
+    check(Verdict(closes.Replace("    A a => a.Ping()\n", "")) == "10 match-not-exhaustive")
+}
+
+test "a ring through an interface an actor names is found (R8)" {
+    check(Verdict("interface I \{\n    int Ping()\n}\nactor A(mut I? Held) : I \{\n    pub int Ping() => 1\n}\n") == "4 reference-cycle")
+    check(Verdict("interface I \{\n    int Ping()\n}\nactor A(int N) : I \{\n    pub int Ping() => N\n}\nclass H(mut I? Held)\nprint(H(null).Held == null)\n") == "ok true")
+}
+
+test "a `spawn` alone is the value of an arm of a postfix `else` and of the block of an `attempt`, and no statement (O5, U46, F5)" {
+    lead = "data Bad(int N)\nactor A(int N) \{\n    pub int Ping() => N\n}\nA | Bad Make(int n) \{\n    if n > 3 \{\n        return Bad(n)\n    }\n    return spawn A(n)\n}\n"
+    check(Verdict("{lead}p = Make(9) else \{\n    Bad => spawn A((1 + 2) * 3)\n}\nprint(p.Ping())\n") == "ok true")
+    check(Verdict("{lead}p = Make(9) else \{\n    Bad b => \{\n        print(b.N)\n        spawn A(1)\n    }\n}\nprint(p.Ping())\n") == "ok true")
+    check(Verdict("{lead}p = Make(9) else \{\n    Bad => \{\n        spawn A(1)\n        return\n    }\n}\nprint(p.Ping())\n") == "13 syntax")
+    made = "actor A(int N) \{\n    pub int Ping() => N\n}\nx = attempt \{ spawn A(1) } else \{\n    Crashed => spawn A(2)\n}\nprint(x.Ping())\n"
+    check(Attempting(made) == "ok" && Attempting(made.Replace("\{ spawn A(1) }", "\{\n    spawn A(1)\n    print(2)\n}")) == "a.kz 5 syntax")
+}

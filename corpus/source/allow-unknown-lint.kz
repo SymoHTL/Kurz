@@ -1,0 +1,5 @@
+// expect: error unknown-lint at 5
+// rules: E7
+
+// `md5-unsafe` names no lint: the build stops at the mark, and the error's text names the lints there are
+allow md5-unsafe print(Md5.Hash("a".Bytes).Count)

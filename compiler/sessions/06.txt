@@ -1,0 +1,2933 @@
+//// A sample declares at the top level and sees what a test of its file sees but no value for the run (DocSampleTests)
+-- sees.kz
+/// ```
+/// data Pair(int A, int B)
+/// int Both(Pair p) => p.A + p.B
+/// p = Pair(One(), 2)
+/// check Both(p) == 3
+/// ```
+/// ```error unknown-name
+/// check config.Port == 1
+/// ```
+int One() => 1
+
+data Config(int Port)
+
+per run Config config = Config(One())
+
+test "reads" {
+    check config.Port == 1
+}
+
+\//// ```
+\//// check One() == 2
+\//// ```
+string Text() => """
+    /// ```
+    /// check One() == 2
+    /// ```
+    """
+
+print(Text()) /// ```
+$ kurz test --seed 5 <root>/sees.kz
+| test "reads" ... ok
+| test "One (line 1)" ... ok
+| test "One (line 7)" ... ok
+| 3 tests: 3 passed, 0 failed, 0 not run
+$ kurz test --seed 5 --allocator fenced --filter "line 1" <root>/sees.kz
+| test "One (line 1)" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
+//// A sample that does not compile says what a sample cannot hold (DocSampleTests)
+-- help.kz
+data Config(int Port)
+
+per run Config config = Config(1)
+
+/// ```
+/// check config.Port == 1
+/// ```
+///
+/// ```
+/// if true {
+/// ```
+///
+/// ```error syntax
+/// per run Config other = Config(2)
+/// ```
+class Box
+
+test "adds" tags fast {
+    check config.Port == 1
+}
+$ kurz test --seed 5 <root>/help.kz
+| test "adds" ... ok
+| test "Box (line 5)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/help.kz:6: unknown-name: no `config` is visible here (V10)
+|     help: `config` is a value for the run (`per run`), which the tests read and a sample does not
+| test "Box (line 9)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/help.kz:10: syntax: expected `}`, found end of file
+|     help: a block that is no Kurz carries the name of its language after the fence, as in ```text
+| test "Box (line 13)" ... ok
+| 4 tests: 2 passed, 2 failed, 0 not run
+? 1
+$ kurz test --seed 5 --only fast <root>/help.kz
+| test "adds" ... ok
+| 4 tests: 1 passed, 0 failed, 3 not run
+$ kurz test --seed 5 --exclude fast <root>/help.kz
+| test "Box (line 5)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/help.kz:6: unknown-name: no `config` is visible here (V10)
+|     help: `config` is a value for the run (`per run`), which the tests read and a sample does not
+| test "Box (line 9)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/help.kz:10: syntax: expected `}`, found end of file
+|     help: a block that is no Kurz carries the name of its language after the fence, as in ```text
+| test "Box (line 13)" ... ok
+| 4 tests: 1 passed, 2 failed, 1 not run
+? 1
+//// Each block is a test after the tests of its file named after what it documents (DocSampleTests)
+-- math.kz
+/// Adds two numbers.
+///
+/// ```
+/// check Add(1, 2) == 3
+/// ```
+///
+/// ```kurz
+/// print("wrong")
+/// check Add(1, 2) == 4
+/// ```
+///
+/// ```text
+/// no Kurz (
+/// ```
+int Add(int a, int b) => a + b
+
+test "adds" {
+    check Add(2, 2) == 4
+}
+
+data Point(int X, int Y) {
+    /// ```
+    /// check Point(1, 2).Sum() == 3
+    /// ```
+    pub int Sum() => X + Y
+}
+$ kurz test --seed 5 <root>/math.kz
+| test "adds" ... ok
+| test "Add (line 3)" ... ok
+| test "Add (line 7)" ... FAILED (seed 5)
+|     check-failed "Add(1, 2) == 4 (3 == 4)" at <root>/math.kz:9
+|     wrong
+| test "Point.Sum (line 22)" ... ok
+| 4 tests: 3 passed, 1 failed, 0 not run
+? 1
+$ kurz test --seed 5 --filter Point <root>/math.kz
+| test "Point.Sum (line 22)" ... ok
+| 4 tests: 1 passed, 0 failed, 3 not run
+$ kurz test --seed 5 --format json --filter "line 3" <root>/math.kz
+| {"type":"test","name":"Add (line 3)","result":"passed","ms":<n>,"seed":"5","output":""}
+| {"type":"summary","name":"<root>/math.kz","result":"passed","ms":<n>,"seed":"5","output":"4 tests: 1 passed, 0 failed, 3 not run"}
+//// No check of a block is passed over where its comment ends before its fence or its fence stands deep (DocSampleTests)
+-- gap.kz
+/// ```
+/// check 1 == 1
+
+/// check 1 == 2
+/// ```
+int One() => 1
+
+/// -   deep:
+///
+///     ```
+///     check One() == 2
+///     ```
+int Two() => 2
+$ kurz test --seed 5 <root>/gap.kz
+| test "One (line 1)" ... FAILED (seed 5)
+|     no line of the comment closes the fence of this sample: each line of a sample starts with `///`, an empty one too
+| test "One (line 5)" ... FAILED (seed 5)
+|     no line of the comment closes the fence of this sample: each line of a sample starts with `///`, an empty one too
+| test "Two (line 10)" ... FAILED (seed 5)
+|     check-failed "One() == 2 (1 == 2)" at <root>/gap.kz:11
+| 3 tests: 0 passed, 3 failed, 0 not run
+? 1
+//// Other commands read the blocks as comments (DocSampleTests)
+-- math.kz
+/// Adds two numbers.
+///
+/// ```
+/// check Add(1, 2) == 3
+/// ```
+///
+/// ```kurz
+/// print("wrong")
+/// check Add(1, 2) == 4
+/// ```
+///
+/// ```text
+/// no Kurz (
+/// ```
+int Add(int a, int b) => a + b
+
+test "adds" {
+    check Add(2, 2) == 4
+}
+
+data Point(int X, int Y) {
+    /// ```
+    /// check Point(1, 2).Sum() == 3
+    /// ```
+    pub int Sum() => X + Y
+}
+print(Add(1, 1))
+$ kurz run <root>/math.kz
+| 2
+//// A folder outside that project kz names is read by every file of the program (EmbedTests)
+-- bad.txt
+
+\
+-- pages/a.html
+page
+\
+-- pages/css/b.css
+b {}
+\
+-- shop/inner/a.kz
+pub string Told() => File.EmbedText("web/css/b.css")
+-- shop/main.kz
+use inner
+print(inner.Told())
+print(File.EmbedText("web/a.html"))
+for name, bytes in Directory.Embed("web") {
+    print("{name} {bytes.Count}")
+}
+-- shop/project.kz
+embed "../pages" as "web" // the site
+$ kurz run shop
+| b {}
+| page
+| a.html 4
+| css/b.css 4
+//// A path counts from the file that writes the call and from the current folder in a text (EmbedTests)
+-- shop/inner/a.kz
+pub string Told() => File.EmbedText("told.txt")
+-- shop/inner/told.txt
+inner
+\
+-- shop/main.kz
+use inner
+print(inner.Told())
+print(File.EmbedText("told.txt"))
+-- shop/project.kz
+-- shop/told.txt
+outer
+\
+$ @elsewhere kurz run <root>/shop
+| inner
+| outer
+$ @shop kurz exec "print(File.EmbedText(\"told.txt\"))"
+| outer
+//// A call of the senders own chain does not start while the sender made way (ExplorationTests)
+-- a.kz
+actor Pinger {
+    mut int inside = 0
+    mut bool met = false
+
+    pub void Go(Ponger ponger) {
+        inside = 1
+        send ponger.Back(this)
+        send ponger.Nothing()
+        inside = 0
+    }
+
+    pub void Seen() {
+        met = met || inside == 1
+    }
+
+    pub bool Met() => met
+}
+
+actor Ponger {
+    pub void Back(Pinger pinger) {
+        pinger.Seen()
+    }
+
+    pub void Nothing() {
+    }
+}
+
+test "no message starts in the middle" {
+    ponger = spawn Ponger()
+    pinger = spawn Pinger()
+    send pinger.Go(ponger)
+    advance 1s
+    check !pinger.Met()
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 3 a.kz
+| test "no message starts in the middle" ... ok (435 schedules)
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 0 a.kz
+| test "no message starts in the middle" ... ok (25 schedules)
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A deadlock of one order is found and the plain order passes (ExplorationTests)
+-- a.kz
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+actor Breaker {
+    pub void Go(Worker worker) {
+        send worker.Fail()
+    }
+}
+
+test "asks a worker" {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    breaker = spawn Breaker()
+    send breaker.Go(worker)
+    check worker.Get() == 1
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 a.kz
+| test "asks a worker" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --explore 1 a.kz
+| test "asks a worker" ... FAILED (seed 7)
+|     deadlock "test#1 waits at a.kz:22 on Worker#2 in chain bd615ef92b903feb7c1538e1178052ab\nWorker#2 waits for the decision of test#1 on its crash in chain bd615ef92b903feb7c1538e1178052ab branch dc396febbaf8dc6a" at a.kz:22
+|     help: `kurz test --seed 7 --schedule 10b329d0-1.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A message that overtakes its sender is found with one preemption and its text repeats the run (ExplorationTests)
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+test "overtaken" {
+    journal = spawn Journal()
+    echo = spawn Echo(journal)
+    sender = spawn Sender(echo, journal)
+    send sender.Go()
+    advance 1s
+    advance 1s
+    advance 1s
+    advance 1s
+    check journal.All() == "sender echo "
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 a.kz
+| test "overtaken" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --explore 0 a.kz
+| test "overtaken" ... ok (24 schedules)
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --explore --jobs 1 a.kz
+| test "overtaken" ... FAILED (seed 7)
+|     check-failed "journal.All() == \"sender echo \" (echo sender  == sender echo )" at a.kz:33
+|     help: `kurz test --seed 7 --schedule 14979093-2.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --explore --jobs 7 a.kz
+| test "overtaken" ... FAILED (seed 7)
+|     check-failed "journal.All() == \"sender echo \" (echo sender  == sender echo )" at a.kz:33
+|     help: `kurz test --seed 7 --schedule 14979093-2.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --schedule 14979093-2.1 a.kz
+| test "overtaken" ... FAILED (seed 7)
+|     check-failed "journal.All() == \"sender echo \" (echo sender  == sender echo )" at a.kz:33
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --explore --format json a.kz
+| {"type":"test","name":"overtaken","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"journal.All() == \\\"sender echo \\\" (echo sender  == sender echo )\" at a.kz:33\nhelp: `kurz test --seed 7 --schedule 14979093-2.1 a.kz` repeats this run\n","runs":26,"schedule":"14979093-2.1"}
+| {"type":"summary","name":"a.kz","result":"failed","ms":<n>,"seed":"7","output":"1 test: 0 passed, 1 failed, 0 not run"}
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 14979093 a.kz
+| test "overtaken" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 14979093-1.90 a.kz
+| test "overtaken" ... FAILED (seed <seed>)
+|     this program does not have the order of `--schedule`: at choice 1 it takes 90, and this run had 0 to 1
+|     help: a change of the program can change its orders; run `--explore` again
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 14979093-9000.1 a.kz
+| test "overtaken" ... FAILED (seed <seed>)
+|     this program does not have the order of `--schedule`: it names choice 9000, and this run made 7
+|     help: a change of the program can change its orders; run `--explore` again
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A snapshot of another order names no command that stores it (ExplorationTests)
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+test "said" {
+    journal = spawn Journal()
+    a = spawn Echo(journal)
+    b = spawn Echo(journal)
+    send a.Say("a")
+    send b.Say("b")
+    advance 1s
+    check snapshot(journal.All(), "ab")
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 a.kz
+| test "said" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --explore 0 a.kz
+| test "said" ... FAILED (seed 7)
+|     check-failed "snapshot(journal.All()): the text differs" at a.kz:31
+|     stored: "ab"
+|     new:    "ba"
+|     help: the text came in an order of `--explore` or `--schedule`, and `--accept` stores that of a run without them; `kurz test --seed 7 a.kz` compares that one
+|     help: `kurz test --seed 7 --schedule 096e4d18-3.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --schedule 096e4d18-3.1 a.kz
+| test "said" ... FAILED (seed 7)
+|     check-failed "snapshot(journal.All()): the text differs" at a.kz:31
+|     stored: "ab"
+|     new:    "ba"
+|     help: the text came in an order of `--explore` or `--schedule`, and `--accept` stores that of a run without them; `kurz test --seed 7 a.kz` compares that one
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A walk cut at its limit fails and a test of no actors has one order (ExplorationTests)
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+test "overtaken" {
+    journal = spawn Journal()
+    echo = spawn Echo(journal)
+    sender = spawn Sender(echo, journal)
+    send sender.Go()
+    advance 1s
+    advance 1s
+    advance 1s
+    advance 1s
+    check journal.All() != ""
+}
+test "alone" {
+    check 1 + 1 == 2
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore --max-schedules 2 a.kz
+| test "overtaken" ... FAILED (seed <seed>)
+|     exploration cut after 2 schedules, none of them failed
+|     help: `--max-schedules <N>` raises the limit, and `--explore <N>` with fewer preemptions has fewer schedules
+| test "alone" ... ok (1 schedule)
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore --max-schedules 2 --format json a.kz
+| {"type":"test","name":"overtaken","result":"failed","ms":<n>,"seed":"<seed>","output":"exploration cut after 2 schedules, none of them failed\nhelp: `--max-schedules <N>` raises the limit, and `--explore <N>` with fewer preemptions has fewer schedules\n","runs":2}
+| {"type":"test","name":"alone","result":"passed","ms":<n>,"seed":"<seed>","output":"","runs":1}
+| {"type":"summary","name":"a.kz","result":"failed","ms":<n>,"seed":"<seed>","output":"2 tests: 1 passed, 1 failed, 0 not run"}
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 0 a.kz
+| test "overtaken" ... ok (24 schedules)
+| test "alone" ... ok (1 schedule)
+| 2 tests: 2 passed, 0 failed, 0 not run
+//// An actor woken behind the tests own goes before those ready before it before the test and after it (ExplorationTests)
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+actor Sleeper(Echo echo, Journal journal) {
+    pub void Go() {
+        Environment.Sleep(1h)
+        send echo.Say("echo ")
+        send journal.Say("sleeper ")
+    }
+}
+
+actor Other(Journal journal) {
+    pub void Go() {
+        Environment.Sleep(1h)
+        journal.Say("other ")
+    }
+}
+
+test "behind" {
+    journal = spawn Journal()
+    echo = spawn Echo(journal)
+    sleeper = spawn Sleeper(echo, journal)
+    other = spawn Other(journal)
+    send sleeper.Go()
+    send other.Go()
+    advance 1s
+    advance 1h
+    send journal.Say("test ")
+    check journal.All() != "sleeper echo other test "
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 0 a.kz
+| test "behind" ... FAILED (seed <seed>)
+|     check-failed "journal.All() != \"sleeper echo other test \" (sleeper echo other test  != sleeper echo other test )" at a.kz:49
+|     help: `kurz test --seed <seed> --schedule fd7bbb6e-7.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// An actor woken behind the tests own goes before those ready before it before the test and after it (ExplorationTests) 2
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+actor Sleeper(Echo echo, Journal journal) {
+    pub void Go() {
+        Environment.Sleep(1h)
+        send echo.Say("echo ")
+        send journal.Say("sleeper ")
+    }
+}
+
+actor Other(Journal journal) {
+    pub void Go() {
+        Environment.Sleep(1h)
+        journal.Say("other ")
+    }
+}
+
+test "behind" {
+    journal = spawn Journal()
+    echo = spawn Echo(journal)
+    sleeper = spawn Sleeper(echo, journal)
+    other = spawn Other(journal)
+    send sleeper.Go()
+    send other.Go()
+    advance 1s
+    advance 1h
+    send journal.Say("test ")
+    check journal.All() != "sleeper other echo test "
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 0 a.kz
+| test "behind" ... FAILED (seed <seed>)
+|     check-failed "journal.All() != \"sleeper other echo test \" (sleeper other echo test  != sleeper other echo test )" at a.kz:49
+|     help: `kurz test --seed <seed> --schedule fd7bbb6e-8.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// An actor woken behind the tests own goes before those ready before it before the test and after it (ExplorationTests) 3
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+actor Sleeper(Echo echo, Journal journal) {
+    pub void Go() {
+        Environment.Sleep(1h)
+        send echo.Say("echo ")
+        send journal.Say("sleeper ")
+    }
+}
+
+actor Other(Journal journal) {
+    pub void Go() {
+        Environment.Sleep(1h)
+        journal.Say("other ")
+    }
+}
+
+test "behind" {
+    journal = spawn Journal()
+    echo = spawn Echo(journal)
+    sleeper = spawn Sleeper(echo, journal)
+    other = spawn Other(journal)
+    send sleeper.Go()
+    send other.Go()
+    advance 1s
+    advance 1h
+    send journal.Say("test ")
+    advance 1s
+    advance 1s
+    check journal.All() != "other sleeper test echo "
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 0 a.kz
+| test "behind" ... FAILED (seed <seed>)
+|     check-failed "journal.All() != \"other sleeper test echo \" (other sleeper test echo  != other sleeper test echo )" at a.kz:51
+|     help: `kurz test --seed <seed> --schedule fd7bbb6e-3.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// Each row and each sample of documentation has a walk of its own and rows written alike share their text (ExplorationTests)
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+/// ```
+/// check Twice(2) == 4
+/// ```
+int Twice(int n) => n * 2
+
+test "said" (string never) rows ("x"), ("x"), ("ba") {
+    journal = spawn Journal()
+    a = spawn Echo(journal)
+    b = spawn Echo(journal)
+    send a.Say("a")
+    send b.Say("b")
+    advance 1s
+    check journal.All() != never
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --explore 0 a.kz
+| test "said" ("x") ... ok (202 schedules)
+| test "said" ("x") ... ok (202 schedules)
+| test "said" ("ba") ... FAILED (seed 7)
+|     check-failed "journal.All() != never (ba != ba)" at a.kz:36
+|     help: `kurz test --seed 7 --schedule 4e197b92-3.1 a.kz` repeats this run
+| test "said" ... ok (100 inputs)
+|     note: `--explore` runs the generated inputs in the plain order alone
+| test "Twice (line 24)" ... ok (1 schedule)
+| 5 tests: 4 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 7 --schedule 4e197b92-3.1 a.kz
+| test "said" ("ba") ... FAILED (seed 7)
+|     check-failed "journal.All() != never (ba != ba)" at a.kz:36
+| 5 tests: 0 passed, 1 failed, 4 not run
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule f1bb949d a.kz
+| test "said" ("x") ... ok
+| test "said" ("x") ... ok
+| 5 tests: 2 passed, 0 failed, 3 not run
+//// The actors ready before the tests own end their messages before it goes on from an advance in every order (ExplorationTests)
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+actor Twice(Journal journal) {
+    pub void Go() {
+        send journal.Say("a")
+        send journal.Say("b")
+    }
+}
+
+actor Sleeper(Journal journal) {
+    pub void Go() {
+        Environment.Sleep(1h)
+        send journal.Say("a")
+        send journal.Say("b")
+    }
+}
+
+test "ready" {
+    journal = spawn Journal()
+    twice = spawn Twice(journal)
+    other = spawn Journal()
+    send other.Say("o")
+    send twice.Go()
+    advance 1s
+    check journal.All() == "ab"
+}
+
+test "woken by the clock" {
+    journal = spawn Journal()
+    sleeper = spawn Sleeper(journal)
+    send sleeper.Go()
+    advance 1s
+    advance 1h
+    check journal.All() == "ab"
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 1 a.kz
+| test "ready" ... ok (63 schedules)
+| test "woken by the clock" ... ok (11 schedules)
+| 2 tests: 2 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 0 a.kz
+| test "ready" ... ok (9 schedules)
+| test "woken by the clock" ... ok (3 schedules)
+| 2 tests: 2 passed, 0 failed, 0 not run
+//// What does not go together is refused before the build (ExplorationTests)
+-- a.kz
+not a program
+\
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore --schedule 7f3a9c21 a.kz
+! error: explore (not with --schedule)
+!   note: --schedule repeats one order, and --explore walks them all
+!   help: give the one you mean
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seeds 2 --explore a.kz
+! error: explore (not with --seeds)
+!   note: --explore holds a test to each order of its actors under one seed
+!   help: run the two one after the other
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 7f3a9c21 --seeds 2 a.kz
+! error: schedule (not with --seeds)
+!   note: --schedule repeats one order under one seed
+!   help: give the seed with --seed
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --mutate --explore 1 a.kz
+! error: explore (not with --mutate)
+!   note: --explore holds the program as it is to many orders, and --mutate holds changed programs to one
+!   help: run the two one after the other
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --mutate --schedule 7f3a9c21 a.kz
+! error: schedule (not with --mutate)
+!   note: the text names an order of the program as it is
+!   help: run the two one after the other
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --accept --explore a.kz
+! error: accept (not with --explore)
+!   note: a snapshot stores one text, and a test can give another in each order
+!   help: store the texts with --accept alone, and run --explore against them
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 7f3a9c21 --accept a.kz
+! error: accept (not with --schedule)
+!   note: a snapshot stores one text, and a test can give another in each order
+!   help: store the texts with --accept alone, and run --schedule against them
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --max-schedules 3 a.kz
+! error: max-schedules (only with --explore)
+!   note: it limits the orders --explore runs
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore 2147483648 a.kz
+! error: explore (2147483648)
+!   help: give the most preemptions of an order, 0 to 2147483647, or none for 2
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore --max-schedules 0 a.kz
+! error: max-schedules (0)
+!   help: give the most orders of a test to run, 1 to 2147483647
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 4.1 a.kz
+! error: schedule (4.1)
+!   note: the text is one that a failure of --explore printed, as 7f3a9c21-4.1-9.2
+? 1
+-- cases/a.kz
+test "a" {
+    check true
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --explore cases
+! error: --explore takes a program, not case files
+!   help: name one file with `test` blocks, or a folder that holds project.kz
+? 1
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 7f3a9c21 cases
+! error: --schedule takes a program, not case files
+!   help: name one file with `test` blocks, or a folder that holds project.kz
+? 1
+-- a.kz
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Echo(Journal journal) {
+    pub void Say(string word) {
+        journal.Say(word)
+    }
+}
+
+actor Sender(Echo echo, Journal journal) {
+    pub void Go() {
+        send echo.Say("echo ")
+        send journal.Say("sender ")
+    }
+}
+
+test "overtaken" {
+    journal = spawn Journal()
+    echo = spawn Echo(journal)
+    sender = spawn Sender(echo, journal)
+    send sender.Go()
+    advance 1s
+    advance 1s
+    advance 1s
+    advance 1s
+    check journal.All() == "sender echo "
+}
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --schedule 00000000-1.1 a.kz
+! error: schedule (00000000-1.1)
+!   note: no test this run picks has the name the text stands for
+!   help: a text of `--schedule` names its test by the first eight digits, so a renamed test has another
+? 1
+//// A file uses the keywords of the other files of its program (FolderTests)
+-- shop/a.kz
+// uses before the files of the declarations, a list filled here, names like those an expansion makes
+void Early() {
+    m_1 = 1
+    m_2 = 2
+    m_3 = 3
+    m_4 = 4
+    doubled 5
+    twice {
+        print("early {m_1 + m_2 + m_3 + m_4}")
+    }
+}
+
+route "/a" to n => n + 1
+
+int Half(int n) => n / 2
+-- shop/b.kz
+keyword twice <block body> {
+    body
+    body
+}
+
+keyword doubled <int n> {
+    m = n * 2
+    print("doubled {m} {Half(m)}")
+}
+
+// J8: a keyword of its own file and one of a file behind it
+keyword fourfold <block body> {
+    twice {
+        pair {
+            body
+        }
+    }
+}
+
+keyword half <int n> {
+    Half(n)
+}
+
+keyword unless <bool ok> <block body> [else <block other>] {
+    if !ok {
+        body
+    } [else {
+        other
+    }]
+}
+-- shop/k.kz
+keyword pair <block body> {
+    body
+    body
+}
+
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+keyword show <int n> [note <name c>] {
+    print(n)
+    [note(c)]
+}
+
+keyword start <name c> {
+    c = 41
+}
+-- shop/list.kz
+List<Route> routes
+-- shop/low/x.kz
+pub int Told() {
+    unless 1 > 2 {
+        print("low")
+    }
+    unless 2 > 1 {
+        print("none")
+    } else {
+        print("other")
+    }
+    return 9
+}
+-- shop/main.kz
+use low
+
+Early()
+Late()
+fourfold {
+    print("four")
+}
+
+start a
+show 2
+print(a)
+print(half 6)
+print(low.Told())
+for r in routes {
+    h = r.Handler
+    print("{r.Path} {h(10)}")
+}
+
+test "a keyword of another file" {
+    twice {
+        check Half(4) == 2
+    }
+}
+-- shop/project.kz
+allow keywords
+-- shop/z.kz
+route "/z" to n => n * 2
+
+void note(int n) {
+    print("note {n}")
+}
+
+void Late() {
+    b = 4
+    show 3 note b
+}
+
+route "/y" to n => -n
+$ kurz run <root>/shop
+| doubled 10 5
+| early 10
+| early 10
+| 3
+| note 4
+| four
+| four
+| four
+| four
+| 2
+| 41
+| 3
+| low
+| other
+| 9
+| /a 11
+| /z 20
+| /y -10
+$ kurz test <root>/shop
+| test "a keyword of another file" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A file uses the keywords of the other files of its program (FolderTests) 2
+-- shop/low/x.kz
+pub data User(int Id)
+
+pub string Show(int n) => "low {n}"
+\
+-- shop/main.kz
+use mid
+
+print(mid.Told())
+kind 1
+around 2 {
+    print(Show(9))
+}
+\
+-- shop/mid/y.kz
+data User(string Name)
+
+data Tag(string Word)
+
+string Show(int n) => "mid {n}"
+
+pub string Told() {
+    around 3 {
+        print(Show(4))
+    }
+    kind 5
+    return "{User("mine").Name} {Tag("own").Word}"
+}
+\
+-- shop/project.kz
+allow keywords
+-- shop/words.kz
+use low
+
+data Tag(int N)
+
+enum Tone { Loud, Soft }
+
+string Show(int n) => "root {n}"
+
+User | int Made(int n) {
+    if n > 2 {
+        return User(n)
+    }
+    return n
+}
+
+keyword shown <int n> {
+    print(Show(n))
+}
+
+keyword around <int n> <block run> {
+    shown n
+    run
+    print(low.Show(n))
+}
+
+keyword kind <int n> {
+    match Made(n) {
+        User u => print("user {u.Id}")
+        int k => print("none {k}")
+    }
+    List<Tag> tags = [Tag(n), Tag(n + 1)]
+    tone = Tone.Soft
+    print("{tags.Count} {tags[1].N} {tone == Tone.Soft}")
+}
+
+test "a use in a test" {
+    shown 1
+    check Show(1) == "root 1"
+}
+\
+$ kurz run <root>/shop
+| root 3
+| mid 4
+| low 3
+| user 5
+| 2 6 true
+| mine own
+| none 1
+| 2 2 true
+| root 2
+| root 9
+| low 2
+$ kurz test <root>/shop
+| test "a use in a test" ... ok
+|     root 1
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests)
+-- shop/main.kz
+use text
+
+b = Box(4)
+b.Touch()
+print(text.Of(b))
+print(text.Held(Cup(3)))
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+pub class Box(int N) {
+    internal mut int Seen = 0
+
+    internal static int Limit = 9
+
+    internal static int Two() => 2
+
+    internal int Half => N / 2
+
+    internal int Twice() => N * 2
+
+    pub void Touch() {
+        Seen = Seen + 1
+    }
+}
+
+pub class Cup<T>(T One) {
+    internal T Kept() => One
+
+    internal int Many => [One].Count
+}
+-- shop/text/b.kz
+pub string Of(Box b) {
+    b.Seen = b.Seen + 1
+    f = (int n) => n + b.Twice()
+    return "{b.Seen} {Box.Limit} {Box.Two()} {b.Half} {b.Twice()} {f(1)}"
+}
+
+pub string Held(Cup<int> c) => "{c.Kept() + 1} {c.Many}"
+
+test "in the folder" {
+    check Box(6).Half == 3
+}
+$ kurz run <root>/shop
+| 2 9 2 2 8 9
+| 4 1
+$ kurz test <root>/shop
+| test "in the folder" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 2
+-- shop/main.kz
+use text
+use other
+
+print(text.Name(1))
+print(other.Name(1))
+print(text.Name(1))
+text.Forget()
+print(text.Name(1))
+-- shop/other/a.kz
+cache names<int, string> for 5min
+
+pub string Name(int n) => cached names[n] {
+    "other {n}"
+}
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+cache names<int, string> for 5min
+
+pub string Name(int n) => cached names[n] {
+    print("made {n}")
+    "name {n}"
+}
+
+pub void Forget() {
+    names.Remove(1)
+    names.Clear()
+}
+$ kurz run <root>/shop
+| made 1
+| name 1
+| other 1
+| name 1
+| made 1
+| name 1
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 3
+-- shop/main.kz
+use text
+
+Total = 3
+print(Total)
+print(text.Total(Total))
+Hidden = 4
+print(Hidden + text.Total(1))
+n = 5
+count = n + 1
+T = 7
+print(count + T + text.Sum([1, 2]) + text.Same(2))
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+data Hidden(int N)
+
+pub int Total(int n) => Hidden(n).N + 1
+
+pub int Sum(List<int> xs) {
+    mut count = 0
+    for n in xs {
+        count = count + n
+    }
+    f = (int n) => n + count
+    return f(1)
+}
+
+pub T Same<T>(T n) => n
+$ kurz run <root>/shop
+| 3
+| 4
+| 6
+| 19
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 4
+-- shop/main.kz
+use text
+
+print(text.Twice(4))
+print(text.Both())
+print(text.Told(4))
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+pub int Twice(int n) => n * 2
+
+string Twice(string s) => "{s}{s}"
+
+pub string Both() => "{Twice(2)} {Twice("a")} {Told(1)} {Told("b")}"
+
+string Told(string s) => "text {s}"
+
+pub string Told<T>(T x) => "any {[x].Count}"
+$ kurz run <root>/shop
+| 8
+| 4 aa any 1 text b
+| any 1
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 5
+-- shop/main.kz
+use text
+
+data Desk(int N)
+
+per run Desk made = Desk(text.Of(1))
+
+print(text.Of(2))
+
+test "in the project's own folder" {
+    check made.N == 2
+}
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+data Shelf(string Name)
+
+per run Shelf made = Shelf("a")
+
+per run Shelf second = Shelf("{made.Name}{Of(2)}")
+
+pub int Of(int n) => n + 1
+
+test "in the folder" {
+    check made.Name == "a"
+    check second.Name == "a3"
+}
+$ kurz run <root>/shop
+| 3
+$ kurz test <root>/shop
+| test "in the project's own folder" ... ok
+| test "in the folder" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 6
+-- shop/main.kz
+use text
+use other
+
+data Mine(int A)
+
+print(text.Out())
+print(text.Same(Mine(3)).A)
+print(text.Count([Mine(1), Mine(2)]))
+print(other.Through())
+print(Holds(2).Seen())
+match text.Either(0) {
+    string s => print(s)
+    else => print("another")
+}
+-- shop/other/a.kz
+use text
+
+data Own(int B)
+
+pub int Through() => text.Same(Own(5)).B + text.Count([Own(1)])
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+data Kept(int N)
+
+pub Kept Made(int n) => Kept(n)
+
+pub int Out() => Made(3).N
+
+pub interface Gives {
+    Kept Get()
+    int Count()
+}
+
+pub class Holds(int N) : Gives {
+    prot Kept Under() => Kept(N)
+
+    pub Kept Get() => Under()
+
+    pub int Count() => 1
+
+    pub int Seen() => Get().N
+}
+
+pub Kept | string Either(int n) => n > 0 ? Kept(n) : "none"
+
+pub T Same<T>(T x) => x
+
+pub int Count<T>(List<T> xs) {
+    mut n = 0
+    for x in xs {
+        y = [Same(x)]
+        n = n + y.Count
+    }
+    return n
+}
+$ kurz run <root>/shop
+| 3
+| 3
+| 2
+| 6
+| 2
+| none
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 7
+-- shop/main.kz
+use text
+
+s = """
+    a {text.Up("b")} \{x} \u00011_b
+      {Word("c")}
+
+    {1 + 1} {text.Line():D4}
+    """
+print(s)
+print(text.Line())
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+pub data Word(string Text)
+
+pub string Up(string s) => "up {s}"
+
+pub int Line() {
+    t = """
+        {Up("é")} {Word("w").Text}
+        """
+    return t.Bytes.Count
+}
+$ kurz run <root>/shop
+| a up b {x} 1_b
+|   Word { Text = c }
+|
+| 2 0007
+| 7
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 8
+-- shop/main.kz
+use text
+use other
+
+data User([text.Key] int Id, [other.Key, Loud] string Name)
+
+data Row([Big] int A, [Loud] int B)
+
+print(text.Keys<User>())
+print(other.Keys<User>())
+print(text.Keys<Kept>())
+print(text.Big<Row>())
+-- shop/other/a.kz
+pub data KeyAttribute : Attribute
+
+pub data LoudAttribute : Attribute
+
+pub string Keys<T>() {
+    mut found = "o "
+    for f in T.Fields {
+        if f.Has<KeyAttribute>() {
+            found = "{found}{f.Name} "
+        }
+    }
+    return found
+}
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+pub data KeyAttribute : Attribute
+
+pub data BigAttribute : Attribute
+
+data SmallAttribute : Attribute
+
+pub data Kept([Key] [Small] int Id, string Name, [Small, Key] int Last)
+
+pub string Keys<T>() {
+    mut found = ""
+    for f in T.Fields {
+        if f.Has<KeyAttribute>() {
+            found = "{found}{f.Name} "
+        }
+    }
+    return found
+}
+
+pub string Big<T>() {
+    mut found = ""
+    for f in T.Fields {
+        if f.Has<BigAttribute>() {
+            found = "{found}{f.Name} "
+        }
+    }
+    return found
+}
+$ kurz run <root>/shop
+| Id 
+| o Name 
+| Id Last 
+| A 
+//// A folder inside the project declares what the project s own does and shows what has pub (FolderTests) 9
+-- shop/main.kz
+use text
+
+raw {
+    print(abs(-4))
+}
+print(text.Size(-3))
+print(text.Half(9))
+print(text.Through(7))
+-- shop/project.kz
+allow raw
+allow native
+-- shop/text/a.kz
+extern "C" {
+    int abs(int n)
+    int atoi(byte* text)
+}
+
+pub int Size(int n) {
+    raw {
+        return abs(n)
+    }
+}
+
+pub extern "C" int Half(int n) => n / 2
+
+extern "C" int Third(int n) => n / 3
+
+pub int Through(int n) => Half(n) + Third(n)
+$ kurz run <root>/shop
+| 4
+| 3
+| 4
+| 5
+//// A folder inside the project is a namespace whose names a file reaches by its use lines (FolderTests)
+-- shop/a/util/trim.kz
+use text
+
+pub string Trim(string s) => "a {text.Trim(s)}"
+-- shop/b/util/more.kz
+string Mark() => "mark of b"
+-- shop/b/util/trim.kz
+pub string Trim(string s) => "b {Mark()}"
+-- shop/main.kz
+use text
+use a/util
+use b/util as other
+
+data Row(Word Of, int Count)
+
+string Trim(string s) => "own {s}"
+
+Word w = text.Word("one")
+print(Row(w, 2))
+print(Trim(" x "))
+print(text.Trim(" x "))
+print("{util.Trim(" x ")} {other.Trim(" x ")}")
+print(text.Word("a") == Word("a"))
+\
+-- shop/project.kz
+-- shop/text/words.kz
+pub data Word(string Text)
+
+// the folder's own, beside the other's
+string Mark() => "!"
+
+pub string Trim(string s) => "{s.Trim()}{Mark()}"
+\
+$ kurz run <root>/shop
+| Row { Of = Word { Text = one }, Count = 2 }
+| own  x 
+| x!
+| a x! b mark of b
+| true
+$ kurz run --release <root>/shop
+| Row { Of = Word { Text = one }, Count = 2 }
+| own  x 
+| x!
+| a x! b mark of b
+| true
+//// A folder s name before a type is the folder beside a member of that name and the member in a value (FolderTests)
+-- shop/main.kz
+use text
+
+data Line(text.Word text) {
+    pub string Told() => text.Text
+}
+
+l = Line(text.Word("a"))
+print("{l} {l.Told()}")
+-- shop/project.kz
+-- shop/text/words.kz
+pub data Word(string Text)
+
+// the folder's own, beside the other's
+string Mark() => "!"
+
+pub string Trim(string s) => "{s.Trim()}{Mark()}"
+\
+$ kurz run <root>/shop
+| Line { text = Word { Text = a } } a
+//// A folder sees its own names and none of the program that uses it (FolderTests)
+-- shop/main.kz
+use text
+
+data Own(int N)
+
+print("{text.Twice(Own(1))} {text.Count()}")
+-- shop/project.kz
+-- shop/text/words.kz
+data Kept(int N)
+
+List<Kept> All() => [Kept(3)]
+
+pub int Count() => All()[0].N
+
+pub List<T> Twice<T>(T one) => [one]
+$ kurz run <root>/shop
+| [Own { N = 1 }] 3
+-- shop/main.kz
+use text
+
+data Own(int N)
+
+data Row(Own Of, int Count)
+
+print(text.Shown(Row(Own(1), 2)))
+-- shop/text/shown.kz
+pub string Shown<T>(T row) {
+    mut s = "Row"
+    for f in T.Fields {
+        held = f.Get(row)
+        s = "{s} {f.Name}: {held}"
+    }
+    return s
+}
+$ kurz run <root>/shop
+| Row Of: Own { N = 1 } Count: 2
+-- shop/main.kz
+use text
+
+int Done(int which) => match which {
+    0 => text.Tears()
+    1 => text.Long("a::b")
+    2 => text.Fails()
+    else => 1
+}
+
+string Reason(int which) {
+    v = attempt { Done(which) } else {
+        Crashed c => return "{c.Reason} at {c.Place.Line}"
+    }
+    return "{v}"
+}
+
+for i in 0..3 {
+    print(Reason(i))
+}
+\
+-- shop/text/words.kz
+data Worn(int Page)
+
+pub int Long(string s) requires s != "a::b" {
+    return s.Bytes.Count
+}
+
+pub int Tears() {
+    if Long("a") == 1 {
+        throw Worn(3)
+    }
+
+    return 0
+}
+
+actor Counter {
+    pub int Next() {
+        if Long("ab") == 3 {
+            return 1
+        }
+        throw "no number"
+    }
+}
+
+pub int Fails() => (spawn Counter()).Next()
+\
+$ kurz run <root>/shop
+| Worn { Page = 3 } at 9
+| RuntimeError { Kind = ContractFailed, Detail = requires of Long: s != "a::b" (a::b != a::b) } at 3
+| RuntimeError { Kind = CalleeCrashed, Detail =  } at 24
+| 1
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#1 crashed: thrown "Worn { Page = 3 }" at <root>/shop/text/words.kz:9
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: contract-failed "requires of Long: s != \"a::b\" (a::b != a::b)" at <root>/shop/text/words.kz:3
+! <time> Error Counter{chain=<id>}: Kurz.Actor: Counter#4 crashed: thrown "no number" at <root>/shop/text/words.kz:20
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#3 crashed: callee-crashed at <root>/shop/text/words.kz:24
+-- shop/books/book.kz
+use pages
+
+pub data Book(int Pages) {
+    pub Page Front() => Page(this)
+}
+
+pub string Down(int n) => n == 0 ? "0" : "{n} {pages.Down(n)}"
+-- shop/main.kz
+use books
+use pages
+
+print("{pages.First(Book(2))} {books.Down(3)}")
+-- shop/pages/page.kz
+use books
+
+pub data Page(Book Of)
+
+pub Page First(Book b) => b.Front()
+
+pub string Down(int n) => books.Down(n - 1)
+$ kurz run <root>/shop
+| Page { Of = Book { Pages = 2 } } 3 2 1 0
+//// A folder with a project of its own and one whose name starts with a dot are none of the program (FolderTests)
+-- shop/.git/x.kz
+no source
+\
+-- shop/empty/notes.txt
+no source
+\
+-- shop/main.kz
+use text
+
+print(text.One())
+-- shop/other/deep/x.kz
+no source
+\
+-- shop/other/project.kz
+-- shop/other/x.kz
+no source
+\
+-- shop/project.kz
+-- shop/text/.kept/x.kz
+no source
+\
+-- shop/text/one.kz
+pub int One() => 1
+$ kurz run <root>/shop
+| 1
+-- shop/main.kz
+use other
+
+print(1)
+$ kurz run <root>/shop
+! <root>/shop/main.kz:1: unknown-name: the project has no folder `other` with a file of its own: a `use` names one by its path from the folder of `project.kz` (F10, V10)
+? 1
+-- shop/main.kz
+use empty
+
+print(1)
+$ kurz run <root>/shop
+! <root>/shop/main.kz:1: unknown-name: the project has no folder `empty` with a file of its own: a `use` names one by its path from the folder of `project.kz` (F10, V10)
+? 1
+-- shop/main.kz
+use nowhere
+
+print(1)
+$ kurz run <root>/shop
+! <root>/shop/main.kz:1: unknown-name: the project has no folder `nowhere` with a file of its own: a `use` names one by its path from the folder of `project.kz` (F10, V10)
+? 1
+$ kurz run <root>/shop/main.kz
+! <root>/shop/main.kz:1: unknown-name: a file built alone has no folder `nowhere`: a folder that holds `project.kz` is a program with folders inside it (F10, V10)
+? 1
+//// A name alone in a derived class means in a folder what it means in one file (FolderTests)
+-- shop/main.kz
+pub class B() {
+    pub int F(int n) => n + 1
+}
+pub class A() : B {
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+class K() : A {
+    pub int Call() => F(1)
+}
+print(K().Call())
+-- shop/project.kz
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+pub class B() {
+    pub int F(int n) => n + 1
+}
+pub class A() : B {
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+pub class K() : A {
+    pub int Call() => F(1)
+}
+-- shop/main.kz
+use a
+print(a.K().Call())
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.A {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class B() {
+    pub int F(int n) => n + 1
+}
+pub class A() : B {
+    int F(string s) => 5
+}
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+pub class B() {
+    pub int F(int n) => n + 1
+}
+pub class A() : B {
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+use a
+pub class M() : a.A { }
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class B() {
+    pub int F(int n) => n + 1
+}
+pub class A() : B {
+    int F(string s) => 5
+}
+pub class M() : A { }
+$ kurz run <root>/shop
+| 2
+//// A name alone in a derived class means in a folder what it means in one file (FolderTests) 2
+-- shop/main.kz
+pub class A() {
+    prot int F(int n) => n + 1
+}
+int F(int n) => n + 100
+class K() : A {
+    pub int Call() => F(1)
+}
+print(K().Call())
+-- shop/project.kz
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+pub class A() {
+    prot int F(int n) => n + 1
+}
+int F(int n) => n + 100
+pub class K() : A {
+    pub int Call() => F(1)
+}
+-- shop/main.kz
+use a
+print(a.K().Call())
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.A {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    prot int F(int n) => n + 1
+}
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+pub class A() {
+    prot int F(int n) => n + 1
+}
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+use a
+pub class M() : a.A { }
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    prot int F(int n) => n + 1
+}
+pub class M() : A { }
+$ kurz run <root>/shop
+| 2
+//// A name alone in a derived class means in a folder what it means in one file (FolderTests) 3
+-- shop/main.kz
+pub class A() {
+    pub int F(int n) => n + 1
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+class K() : A {
+    pub int Call() => F(1)
+}
+print(K().Call())
+-- shop/project.kz
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+pub class A() {
+    pub int F(int n) => n + 1
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+pub class K() : A {
+    pub int Call() => F(1)
+}
+-- shop/main.kz
+use a
+print(a.K().Call())
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.A {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    pub int F(int n) => n + 1
+    int F(string s) => 5
+}
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+pub class A() {
+    pub int F(int n) => n + 1
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+use a
+pub class M() : a.A { }
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    pub int F(int n) => n + 1
+    int F(string s) => 5
+}
+pub class M() : A { }
+$ kurz run <root>/shop
+| 2
+//// A name alone in a derived class means in a folder what it means in one file (FolderTests) 4
+-- shop/main.kz
+pub class A() {
+    internal int F(int n) => n + 1
+}
+int F(int n) => n + 100
+class K() : A {
+    pub int Call() => F(1)
+}
+print(K().Call())
+-- shop/project.kz
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+pub class A() {
+    internal int F(int n) => n + 1
+}
+int F(int n) => n + 100
+pub class K() : A {
+    pub int Call() => F(1)
+}
+-- shop/main.kz
+use a
+print(a.K().Call())
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.A {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    internal int F(int n) => n + 1
+}
+$ kurz run <root>/shop
+| 101
+-- shop/a/x.kz
+use c
+pub class A() {
+    internal int F(int n) => n + 1
+}
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+use a
+pub class M() : a.A { }
+$ kurz run <root>/shop
+| 2
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    internal int F(int n) => n + 1
+}
+pub class M() : A { }
+$ kurz run <root>/shop
+| 101
+//// A name alone in a derived class means in a folder what it means in one file (FolderTests) 5
+-- shop/main.kz
+pub class A() {
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+class K() : A {
+    pub int Call() => F(1)
+}
+print(K().Call())
+-- shop/project.kz
+$ kurz run <root>/shop
+! <root>/shop/main.kz:6: not-visible: `F` of `A` is private to its class: a method is visible outside it with `pub` (F9)
+? 1
+-- shop/a/x.kz
+pub class A() {
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+pub class K() : A {
+    pub int Call() => F(1)
+}
+-- shop/main.kz
+use a
+print(a.K().Call())
+$ kurz run <root>/shop
+! <root>/shop/a/x.kz:6: not-visible: `F` of `A` is private to its class: a method is visible outside it with `pub` (F9)
+? 1
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.A {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    int F(string s) => 5
+}
+$ kurz run <root>/shop
+| 101
+-- shop/a/x.kz
+use c
+pub class A() {
+    int F(string s) => 5
+}
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+use a
+pub class M() : a.A { }
+$ kurz run <root>/shop
+! <root>/shop/a/x.kz:7: not-visible: `F` of `A` is private to its class: a method is visible outside it with `pub` (F9)
+? 1
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    int F(string s) => 5
+}
+pub class M() : A { }
+$ kurz run <root>/shop
+| 101
+//// A name alone in a derived class means in a folder what it means in one file (FolderTests) 6
+-- shop/main.kz
+pub class A() {
+    int G() => 5
+}
+int F(int n) => n + 100
+class K() : A {
+    pub int Call() => F(1)
+}
+print(K().Call())
+-- shop/project.kz
+$ kurz run <root>/shop
+| 101
+-- shop/a/x.kz
+pub class A() {
+    int G() => 5
+}
+int F(int n) => n + 100
+pub class K() : A {
+    pub int Call() => F(1)
+}
+-- shop/main.kz
+use a
+print(a.K().Call())
+$ kurz run <root>/shop
+| 101
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.A {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    int G() => 5
+}
+$ kurz run <root>/shop
+| 101
+-- shop/a/x.kz
+use c
+pub class A() {
+    int G() => 5
+}
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+use a
+pub class M() : a.A { }
+$ kurz run <root>/shop
+| 101
+-- shop/a/x.kz
+use c
+int F(int n) => n + 100
+pub class K() : c.M {
+    pub int Call() => F(1)
+}
+-- shop/c/x.kz
+pub class A() {
+    int G() => 5
+}
+pub class M() : A { }
+$ kurz run <root>/shop
+| 101
+//// A name behind a folder stands wherever a name can (FolderTests)
+-- shop/main.kz
+use shapes as s
+
+data Row([s.Tag] int Id, [Tag] int Of, int Count)
+
+double Area(s.Any a) => match a {
+    s.Circle c => c.R
+    s.Square => 1.0
+}
+
+string Said(s.Colour c) => match c {
+    s.Colour.Red => "red"
+    s.Colour.Green => "green"
+}
+
+string Found(int n) {
+    c = s.Find(n) else {
+        s.NotThere e => return "nothing: {e}"
+    }
+    return "{c.R}"
+}
+
+class Round(double r) : s.Base {
+    pub override double Area() => r * 2.0
+}
+
+int Tagged<T>() {
+    mut n = 0
+    for f in T.Fields {
+        if f.Has<s.TagAttribute>() {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+print(Area(s.Circle(3.0)) + Area(s.Square(3.0)))
+print("{Said(s.Colour.Red)} {Found(0)} {Found(1)}")
+print(s.Box.Of<int>(4).Held)
+print(s.Box<List<s.Circle>>([s.Circle(1.0)]))
+print(Round(2.0).Told())
+print(Tagged<Row>())
+many = List<s.Colour>()
+print(many.Count)
+
+// an actor, with its type arguments, under the policy of its crash
+counter = spawn s.Counter(3)
+print(counter.Next())
+kept = spawn s.Shelf<int>(5) on crash stop
+print(kept.Top())
+
+// a variable with the name of a function of the folder is the variable, in every statement after it
+area = 7
+if area > 6 {
+    print("{area} {s.area(2)}")
+}
+each = (int n) => n + area
+print(each(1))
+\
+-- shop/project.kz
+-- shop/shapes/shapes.kz
+pub actor Counter(mut int N) {
+    pub int Next() {
+        N = N + 1
+        return N
+    }
+}
+
+pub actor Shelf<T: Crosses>(T Held) {
+    pub T Top() => Held
+}
+
+pub int area(int side) => side * side
+
+pub data TagAttribute : Attribute
+
+pub union Any(Circle, Square)
+
+pub data Circle(double R)
+
+pub data Square(double A)
+
+pub enum Colour { Red, Green }
+
+pub data NotThere
+
+pub Circle | NotThere Find(int n) {
+    if n == 0 {
+        return NotThere
+    }
+
+    return Circle(2.0)
+}
+
+pub data Box<T>(T Held) {
+    pub static Box<T> Of(T one) => Box<T>(one)
+}
+
+string Named() => "of the folder"
+
+pub class Base() {
+    pub virtual double Area() => 1.0
+
+    pub string Told() => "{Named()} {Area()}"
+
+    // hides the folder's function in the class (K7)
+    string Named() => "of the class"
+}
+\
+$ kurz run <root>/shop
+| 4
+| red nothing: NotThere 2
+| 4
+| Box { Held = [Circle { R = 1 }] }
+| of the class 4
+| 2
+| 0
+| 4
+| 5
+| 7 4
+| 8
+//// A project whose own folder has no file is read and its tests run (FolderTests)
+-- shop/project.kz
+-- shop/text/words.kz
+pub int Two(int n) => n * 2
+
+test "two" {
+    check Two(2) == 4
+}
+$ kurz test --seed 1 <root>/shop
+| test "two" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A use in another folder hands no value of a type without pub to its block (FolderTests)
+-- shop/b.kz
+pub data Box(int N)
+
+keyword having <name b> <int n> <block run> {
+    b = Box(n)
+    run
+}
+-- shop/main.kz
+use mid
+
+print(mid.Told())
+-- shop/mid/y.kz
+pub int Told() {
+    having x 3 {
+        print(x.N)
+    }
+    return 2
+}
+-- shop/project.kz
+allow keywords
+$ kurz run <root>/shop
+| 3
+| 2
+//// A value for the run of a folder that fails is named without the folder (FolderTests)
+-- shop/main.kz
+print(1)
+-- shop/project.kz
+-- shop/text/a.kz
+data Port(int N)
+
+int Fall(int n) => 10 / n
+
+per run Port shared = Port(Fall(0))
+
+test "never run" {
+    check shared.N == 3
+}
+$ kurz test --seed 7 <root>/shop
+| 1 test: 0 passed, 0 failed, 1 not run
+! error: divide-by-zero at <root>/shop/text/a.kz:3
+!   at Fall in <root>/shop/text/a.kz:3
+!   at main in <root>/shop/text/a.kz:5
+!   note: the value for the run `shared` failed, so no test ran (seed 7)
+!   help: `kurz test --seed 7 <root>/shop` computes it with the same seed
+? 1
+//// Kurz test runs the tests of every file in the order of their names and names each in its file (FolderTests)
+-- shop/a.kz
+int Two() => 2
+
+test "a" {
+    check Two() == 2
+}
+-- shop/b.kz
+test "b" {
+    check Two() == 3
+}
+-- shop/project.kz
+$ kurz test --seed 1 <root>/shop
+| test "a" ... ok
+| test "b" ... FAILED (seed 1)
+|     check-failed "Two() == 3 (2 == 3)" at <root>/shop/b.kz:2
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+-- shop/b.kz
+
+test "b" within 1s {
+    while true {
+    }
+}
+$ kurz test <root>/shop
+| test "a" ... ok
+| test "b" ... FAILED (seed <seed>)
+|     call-timeout "timed out after 1s" at <root>/shop/b.kz:2
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+//// The file that makes a folder a program is found as the file system finds it (FolderTests)
+-- shop/Project.kz
+-- shop/main.kz
+print(2)
+$ kurz build <root>/shop
+! error: no project.kz in the folder
+!   note: <root>/shop holds no project.kz
+!   help: name a .kz file, or put a project.kz in the folder, whose .kz files are then one program
+? 1
+-- shop/Project.kz
+int Three() => 3
+-- shop/main.kz
+print(Three())
+-- shop/project.kz
+$ kurz run <root>/shop
+| 3
+//// The files of a folder are one program whose errors name the file and its line (FolderTests)
+-- shop/.users.kz
+an editor's copy
+\
+-- shop/inner/other.kz
+another project
+\
+-- shop/inner/project.kz
+-- shop/main.kz
+print(Greeting(User("Ada")))
+print(Greeting(User("")))
+-- shop/notes.txt
+no source
+\
+-- shop/project.kz
+// nothing the build reads
+-- shop/users.kz
+data User(string Name)
+
+string Greeting(User user) {
+    if user.Name == "" {
+        throw "no name"
+    }
+
+    return "hello {user.Name}"
+}
+\
+$ kurz run <root>/shop
+| hello Ada
+! error: thrown at <root>/shop/users.kz:5:
+! no name
+!   at Greeting in <root>/shop/users.kz:5
+!   at main in <root>/shop/main.kz:2
+? 1
+$ kurz run <root>/shop/project.kz
+| hello Ada
+! error: thrown at <root>/shop/users.kz:5:
+! no name
+!   at Greeting in <root>/shop/users.kz:5
+!   at main in <root>/shop/main.kz:2
+? 1
+$ kurz run <root>//shop/project.kz
+| hello Ada
+! error: thrown at <root>//shop/users.kz:5:
+! no name
+!   at Greeting in <root>//shop/users.kz:5
+!   at main in <root>//shop/main.kz:2
+? 1
+$ @shop kurz run
+| hello Ada
+! error: thrown at users.kz:5:
+! no name
+!   at Greeting in users.kz:5
+!   at main in main.kz:2
+? 1
+//// The line allow raw of the project file is the grant of the folder s files (FolderTests)
+-- shop/doc.kz
+/// Gives `n`.
+/// ```
+/// check Asked(2) == 2
+/// ```
+int Asked(int n) => n
+-- shop/low/word.kz
+pub int First(string s) {
+    raw {
+        return int(*s.Pointer)
+    }
+}
+
+test "first" {
+    check First("a") == 97
+}
+-- shop/main.kz
+raw {
+    print(Told(3))
+}
+-- shop/project.kz
+// what this program does is unchecked
+allow raw // the grant
+-- shop/told.kz
+vouch pure int Told(int n) {
+    print("told")
+    return n
+}
+
+test "told" {
+    check Told(2) == 2
+}
+$ kurz run <root>/shop
+| told
+| 3
+$ kurz run --release <root>/shop
+| told
+| 3
+$ kurz test <root>/shop
+| test "first" ... ok
+| test "told" ... ok
+|     told
+| test <root>/shop/doc.kz: "Asked (line 2)" ... ok
+| 3 tests: 3 passed, 0 failed, 0 not run
+-- shop/project.kz
+// allow: raw
+$ kurz run <root>/shop
+! <root>/shop/low/word.kz:2: raw-not-allowed: a `raw` block needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (R7)
+! <root>/shop/main.kz:1: raw-not-allowed: a `raw` block needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (R7)
+! <root>/shop/told.kz:1: raw-not-allowed: `vouch pure`, a promise that nobody checks, needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (F19, R7)
+? 1
+$ kurz run <root>/shop/told.kz
+! <root>/shop/told.kz:1: raw-not-allowed: `vouch pure`, a promise that nobody checks, needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (F19, R7)
+? 1
+//// The lines allow native and allow keywords of the project file are grants of the folder s files (FolderTests)
+-- shop/c.kz
+extern "C" {
+    int abs(int n)
+}
+
+/// The distance of `n` from 0.
+/// ```
+/// check Far(-1) == 1
+/// ```
+int Far(int n) {
+    raw {
+        return abs(n)
+    }
+}
+
+test "far" {
+    twice {
+        check Far(-2) == 2
+    }
+}
+-- shop/main.kz
+twice {
+    print(Far(-3))
+}
+-- shop/project.kz
+allow keywords
+allow native // the C library
+
+allow raw
+allow native
+-- shop/words.kz
+keyword twice <block body> {
+    body
+    body
+}
+$ kurz run <root>/shop
+| 3
+| 3
+$ kurz test <root>/shop
+| test "far" ... ok
+| test <root>/shop/c.kz: "Far (line 6)" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+-- shop/project.kz
+allow raw
+$ kurz run <root>/shop
+! <root>/shop/c.kz:1: native-not-allowed: a block of C functions needs the grant `allow native`, a line of `project.kz` in a folder built as one program (R16)
+! <root>/shop/words.kz:1: keyword-grant: a `keyword` needs the grant `allow keywords`, a line of `project.kz` in a folder built as one program (J10)
+? 1
+-- shop/project.kz
+allow native
+allow keywords
+$ kurz run <root>/shop
+! <root>/shop/c.kz:10: raw-not-allowed: a `raw` block needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (R7)
+? 1
+-- shop/c.kz
+extern "C" {
+    int abs(int n)
+}
+
+int Far(int n) => abs(n)
+$ kurz run <root>/shop
+! <root>/shop/c.kz:5: raw-required: a call of the C function `abs` stands inside a `raw` block (R16)
+? 1
+$ kurz run <root>/shop/c.kz
+! <root>/shop/c.kz:1: native-not-allowed: a block of C functions needs the grant `allow native`, a line of `project.kz` in a folder built as one program (R16)
+? 1
+$ kurz run <root>/shop/words.kz
+! <root>/shop/words.kz:1: keyword-grant: a `keyword` needs the grant `allow keywords`, a line of `project.kz` in a folder built as one program (J10)
+? 1
+//// The tests the samples and the mocks of a folder inside the project run (FolderTests)
+-- shop/mail/clock.kz
+use mail/zone
+
+pub class Clock() {
+    pub int Hour() => 23
+
+    internal string Zone() => zone.Name()
+}
+
+/// Says the hour.
+/// ```
+/// check Told() == "23 {zone.Name()}"
+/// ```
+pub string Told() => "{Clock().Hour()} {Clock().Zone()}"
+
+test "told" {
+    check Told() == "23 utc"
+}
+-- shop/mail/zone/zone.kz
+pub string Name() => "utc"
+-- shop/main.kz
+use mail
+
+print(1)
+
+class Morning() {
+    pub int Hour() => 8
+
+    internal string Zone() => "cet"
+}
+
+test "a::b" {
+    mock Clock with Morning
+    check mail.Told() == "8 cet"
+}
+-- shop/my-notes/n.kz
+test "in a folder that no `use` can name" {
+    check One() == 1
+}
+
+int One() => 1
+-- shop/project.kz
+$ kurz test --seed 1 <root>/shop
+| test "told" ... ok
+| test "a::b" ... ok
+| test "in a folder that no `use` can name" ... ok
+| test <root>/shop/mail/clock.kz: "Told (line 10)" ... ok
+| 4 tests: 4 passed, 0 failed, 0 not run
+//// What a running program says of a name has no folder and a text with two colons stays whole (FolderTests)
+-- shop/a/util/word.kz
+pub data Word(string Text)
+
+data Pair<T>(T First)
+
+pub string Of(Word w) => "{Pair(w)} {First(Pair(w), w.Text)}"
+
+string First<T>(Pair<T> p, string text) {
+    if text == "" {
+        throw "a::b"
+    }
+
+    return text
+}
+-- shop/main.kz
+use a/util
+
+print(util.Of(util.Word("x")))
+print("a::b")
+print(util.Of(util.Word("")))
+-- shop/project.kz
+$ kurz run <root>/shop
+| Pair { First = Word { Text = x } } x
+| a::b
+! error: thrown at <root>/shop/a/util/word.kz:9:
+! a::b
+!   at First<Word> in <root>/shop/a/util/word.kz:9
+!   at Of in <root>/shop/a/util/word.kz:5
+!   at main in <root>/shop/main.kz:5
+? 1
+//// A time that is none and case files are refused before the build (FuzzTests)
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 5 mixed.kz
+! error: fuzz (5)
+!   help: give the time for each test with parameters, as `30s` or `5min`
+? 1
+$ KURZ_TRACE=0 kurz test --fuzz 1s --fuzz 1s mixed.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+-- case.kz
+// expect: runs
+// | 1
+
+print(1)
+$ KURZ_TRACE=0 kurz test --fuzz 1s case.kz
+! error: --fuzz takes a program, not case files
+!   help: name one file with `test` blocks, or a folder that holds project.kz
+? 1
+//// An input whose smaller ones hang is shown and of what the inputs print the lines of the one that failed (FuzzTests)
+-- shrinks.kz
+test "shrinks" (int x) within 1s {
+    mut long i = 0
+    while x > 1 && x < 50000 {
+        i = i +% 1
+    }
+
+    check x < 50000
+}
+
+test "prints" (int x) {
+    print("an input ran")
+    if x == 1000003 {
+        for i in 0..<20000 {
+            print("line {i}")
+        }
+
+        check false
+    }
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --fuzz 2min --filter shrinks shrinks.kz
+| test "shrinks" ... FAILED (seed 1)
+|     check-failed "x < 50000 (65536 < 50000)" at shrinks.kz:7
+|     input: (65536), the smallest found, at input <n>
+|     help: add `rows (65536)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "shrinks" shrinks.kz` searches again with this seed
+| 2 tests: 0 passed, 1 failed, 1 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 1 --fuzz 2min --filter prints shrinks.kz
+| test "prints" ... FAILED (seed 1)
+|     check-failed "false" at shrinks.kz:17
+|     input: (1000003), the smallest found, at input <n>
+|     help: add `rows (1000003)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "prints" shrinks.kz` searches again with this seed
+|     an input ran
+|     line 0
+|     line 1
+|     line 2
+|     line 3
+|     line 4
+|     line 5
+|     line 6
+|     line 7
+|     line 8
+|     line 9
+|     line 10
+|     line 11
+|     line 12
+|     line 13
+|     line 14
+|     line 15
+|     line 16
+|     line 17
+|     line 18
+|     line 19
+|     line 20
+|     line 21
+|     line 22
+|     line 23
+|     line 24
+|     line 25
+|     line 26
+|     line 27
+|     line 28
+|     line 29
+|     line 30
+|     line 31
+|     line 32
+|     line 33
+|     line 34
+|     line 35
+|     line 36
+|     line 37
+|     line 38
+|     line 39
+|     line 40
+|     line 41
+|     line 42
+|     line 43
+|     line 44
+|     line 45
+|     line 46
+|     line 47
+|     line 48
+|     line 49
+|     line 50
+|     line 51
+|     line 52
+|     line 53
+|     line 54
+|     line 55
+|     line 56
+|     line 57
+|     line 58
+|     line 59
+|     line 60
+|     line 61
+|     line 62
+|     line 63
+|     line 64
+|     line 65
+|     line 66
+|     line 67
+|     line 68
+|     line 69
+|     line 70
+|     line 71
+|     line 72
+|     line 73
+|     line 74
+|     line 75
+|     line 76
+|     line 77
+|     line 78
+|     line 79
+|     line 80
+|     line 81
+|     line 82
+|     line 83
+|     line 84
+|     line 85
+|     line 86
+|     line 87
+|     line 88
+|     line 89
+|     line 90
+|     line 91
+|     line 92
+|     line 93
+|     line 94
+|     line 95
+|     line 96
+|     line 97
+|     line 98
+|     line 99
+|     line 100
+|     line 101
+|     line 102
+|     line 103
+|     line 104
+|     line 105
+|     line 106
+|     line 107
+|     line 108
+|     line 109
+|     line 110
+|     line 111
+|     line 112
+|     line 113
+|     line 114
+|     line 115
+|     line 116
+|     line 117
+|     line 118
+|     line 119
+|     line 120
+|     line 121
+|     line 122
+|     line 123
+|     line 124
+|     line 125
+|     line 126
+|     line 127
+|     line 128
+|     line 129
+|     line 130
+|     line 131
+|     line 132
+|     line 133
+|     line 134
+|     line 135
+|     line 136
+|     line 137
+|     line 138
+|     line 139
+|     line 140
+|     line 141
+|     line 142
+|     line 143
+|     line 144
+|     line 145
+|     line 146
+|     line 147
+|     line 148
+|     line 149
+|     line 150
+|     line 151
+|     line 152
+|     line 153
+|     line 154
+|     line 155
+|     line 156
+|     line 157
+|     line 158
+|     line 159
+|     line 160
+|     line 161
+|     line 162
+|     line 163
+|     line 164
+|     line 165
+|     line 166
+|     line 167
+|     line 168
+|     line 169
+|     line 170
+|     line 171
+|     line 172
+|     line 173
+|     line 174
+|     line 175
+|     line 176
+|     line 177
+|     line 178
+|     line 179
+|     line 180
+|     line 181
+|     line 182
+|     line 183
+|     line 184
+|     line 185
+|     line 186
+|     line 187
+|     line 188
+|     line 189
+|     line 190
+|     line 191
+|     line 192
+|     line 193
+|\ and 19807 lines more
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests)
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --coverage mixed.kz
+! error: fuzz (not with --coverage)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 2
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --changed mixed.kz
+! error: fuzz (not with --changed)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 3
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --seeds 5 mixed.kz
+! error: fuzz (not with --seeds)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1

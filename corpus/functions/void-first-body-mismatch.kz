@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 8
+// rules: F2
+
+data Bad(int N)
+
+int Take(int n) => n
+
+void | Bad Send(int n) => Take(n)
+
+Send(1) else { Bad b => print("bad {b.N}") }

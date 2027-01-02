@@ -1,0 +1,31 @@
+// expect: output
+// | test "the port" ... ok
+// | test "a copy" ... ok
+// | 2 tests: 2 passed, 0 failed, 0 not run
+// command: test
+// rules: Y15, Y27
+
+// one start of the program computes the values before the first test, a value reads those declared before it, and each test reads a copy of its own
+data Config(string Host, List<int> Ports)
+
+Config Load(int first) {
+    mut ports = List<int>()
+    for i in 0..<2 {
+        ports.Add(first + i)
+    }
+
+    return Config("host-{first}", ports)
+}
+
+per run Config config = Load(7010)
+per run next = Config("next to {config.Host}", [config.Ports[1] + 1])
+
+test "the port" {
+    check next == Config("next to host-7010", [7012])
+}
+
+test "a copy" {
+    mut ports = config.Ports
+    ports.Add(1)
+    check ports.Count == 3 && config.Ports.Count == 2
+}

@@ -1,0 +1,9 @@
+// expect: error unknown-name at 6
+// allow: keywords
+// rules: J2, J5
+
+keyword show <int a> [gap <int g>] {
+    print(a + g)
+}
+
+show 1

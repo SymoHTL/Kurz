@@ -1,0 +1,26 @@
+// expect: output
+// | [1, 2]
+// | [1, 2, 10, 20]
+// | [1, 2, 3]
+// | []
+// rules: Q1
+
+class Bag(mut List<int> Items) {
+    pub int Push(int x) {
+        Items.Add(x * 10)
+        return x
+    }
+
+    pub int Drop(int x) {
+        Items.RemoveAt(0)
+        return x
+    }
+}
+
+// a query reads its source as it was when the query began, and a change its own functions make stands in the list
+a = Bag([1, 2])
+print(from x in a.Items select a.Push(x))
+print(a.Items)
+b = Bag([1, 2, 3])
+print(from x in b.Items select b.Drop(x))
+print(b.Items)

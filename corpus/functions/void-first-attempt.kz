@@ -1,0 +1,22 @@
+// expect: output
+// | 3
+// | bad 3
+// | bad 7
+// | end
+// rules: F2, U46
+
+data Bad(int N)
+
+void | Bad Show(int n) => attempt { print(9 / n) } else { Crashed c => Bad(7) }
+
+void | Bad Make(int n) => attempt { Bad(9 / n) } else { Crashed c => Bad(7) }
+
+void Drop(int n) => attempt { 9 / n } else { Crashed c => 7 }
+
+Show(3) else { Bad b => print("bad {b.N}") }
+// the crash is handled, and the arm's value is dropped
+Show(0) else { Bad b => print("bad {b.N}") }
+Make(3) else { Bad b => print("bad {b.N}") }
+Make(0) else { Bad b => print("bad {b.N}") }
+Drop(0)
+print("end")

@@ -1,0 +1,25 @@
+// expect: output
+// | [2, 3, 4]
+// | [20, 3, 4]
+// | [20, 30, 4]
+// rules: M3
+
+class Store(mut List<int> Items)
+
+store = Store([1, 2, 3])
+for i in 0..<store.Items.Count {
+    store.Items[i] = store.Items[i] + 1
+}
+print(store.Items)
+
+match store.Items[0] {
+    2 => store.Items[0] = 20
+    else => print("not reached")
+}
+print(store.Items)
+
+match store.Items.Contains(3) {
+    true => store.Items[1] = 30
+    false => print("not reached")
+}
+print(store.Items)

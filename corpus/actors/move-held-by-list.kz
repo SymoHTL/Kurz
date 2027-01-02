@@ -1,0 +1,40 @@
+// expect: output
+// | 3
+// | 12
+// | 1
+// rules: U12, U47
+
+class Cart(mut int Items)
+
+data Order(string Name, Cart Of)
+
+int Tripled(move Cart cart) {
+    cart.Items = cart.Items * 3
+    return cart.Items
+}
+
+actor Till {
+    pub int Filled(move Cart cart) {
+        cart.Items = cart.Items + 1
+        return cart.Items
+    }
+}
+
+// a value that another variable holds is copied where it goes into another actor with `move`, and the build warns `move-copies` there: the
+// first by a list, the second by a `data` value inside one, in the block of an `attempt`. The third is held by nothing else, and moves. A line
+// that reads the list behind the `move` is `used-after-move`, so that it is the run with the fenced allocator that sees an instance given away
+till = spawn Till()
+first = Cart(2)
+mut all = List<Cart>()
+all.Add(first)
+print(till.Filled(move first))
+
+second = Cart(4)
+mut more = List<Order>()
+more.Insert(0, Order("ann", second))
+print(attempt { Tripled(move second) } else {
+    Crashed c => 0
+})
+
+third = Cart(0)
+print(till.Filled(move third))

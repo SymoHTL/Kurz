@@ -1,0 +1,34 @@
+// expect: output
+// | true
+// | true
+// | 10000
+// rules: H13
+
+data Tree(Tree? Left, Tree? Right)
+
+// each tree holds the one before twice, a trillion ways down through forty blocks
+mut Tree tree = Tree(null, null)
+for i in 0..<40 {
+    tree = Tree(tree, tree)
+}
+
+bytes = SameBuild.Write(tree)
+print(bytes.Count < 4096)
+match SameBuild.Read<Tree>(bytes) {
+    Tree read => print(SameBuild.Write(read) == bytes)
+    OtherBuild => print("another build")
+    Invalid => print("damaged")
+}
+
+// as deep as a value is, no stack bounds it
+data Chain(int Value, Chain? Next)
+mut Chain chain = Chain(0, null)
+for i in 1..10000 {
+    chain = Chain(i, chain)
+}
+
+match SameBuild.Read<Chain>(SameBuild.Write(chain)) {
+    Chain read => print(read.Value)
+    OtherBuild => print("another build")
+    Invalid => print("damaged")
+}

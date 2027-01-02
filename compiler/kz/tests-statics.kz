@@ -1,0 +1,112 @@
+// The tests of statics.kz: the `static` fields computed at their first read (K18, K20). The programs of the C# compiler's `StaticsTests` go through this
+// compiler too, in `SelfHostTests`; both give each case `static-first-read-*` of the corpus the verdict of its header.
+
+test "a `static` field whose initial value is no constant is computed by a function of its own at its first read, and a constant stays one (K20)" {
+    program = "class T \{\n    pub static List<string> A = [\"a\{1}\"]\n    pub static int B = 3\n    static int C = Two()\n    static int Two() => 2\n}\nprint(T.A)\nprint(T.B)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = load atomic i32, ptr @\"static.entry.0\" acquire, align 8\n") && Writes(program, "  call void @\"stage1.static.first.0\"("))
+    check(Writes(program, "define internal void @\"stage1.static.first.0\"(%kz.str %a0, i32 %a1) noinline cold \{\n"))
+    check(Writes(program, "@\"static.value.0\" = internal global ptr zeroinitializer\n"))
+    check(!Writes(program, "static.entry.1") && !Writes(program, "static.entry.2"))
+    // the copy that no actor owns is made with the marks of constants, by functions beside those of a message's copies
+    check(Writes(program, "define internal void @\"stage1.keep.into.List<string>\"(ptr %a0, ptr %a1) \{\n") && Writes(program, "  store i64 -9223372036854775808, ptr "))
+    // a number needs no copy
+    number = "int Two() => 2\nclass T \{\n    pub static int A = Two()\n}\nprint(T.A)\n"
+    check(Verdict(number) == "ok true" && Writes(number, "@\"static.value.0\" = internal global i32 zeroinitializer\n") && !Writes(number, "stage1.keep."))
+    // a program with none has no test before a wait
+    check(!Writes("Environment.Sleep(1ms)\n", "StaticWaits") && Writes("{number}Environment.Sleep(1ms)\n", "StaticWaits"))
+}
+
+test "what folds to a constant of the field's type is one, and each other form is computed (K18, K20)" {
+    for value in ["1 < 2", "!true", "\"a\" == \"b\"", "1.5 > 1.0 && int(3) > 2", "Yes()"] {
+        computed = "bool Yes() => true\nclass T \{\n    pub static bool A = {value}\n}\nprint(T.A)\n"
+        check("{value}: {Verdict(computed)} {Writes(computed, "@\"static.entry.0\"")}" == "{value}: ok true {value == "Yes()"}")
+    }
+
+    check(!Writes("class T \{\n    pub static int A = (1 + 2) * 3\n}\nprint(T.A)\n", "static.entry"))
+    check(!Writes("class T \{\n    pub static int? A = 5\n    pub static string? B = null\n}\nprint(T.A)\nprint(T.B)\n", "static.entry"))
+    check(Writes("class T \{\n    pub static double A = 0.5 * 3.0\n    pub static int B = int(2.5)\n}\nprint(T.A + T.B)\n", "static.entry.0") == Writes("class T \{\n    pub static double A = 0.5 * 3.0\n}\nprint(T.A)\n", "static.entry.0"))
+    // one that reads a field computed at its first read is computed at its own
+    reads = "class T \{\n    pub static List<int> N = [1]\n    pub static int A = N.Count + 1\n    pub static int B = A + 1\n}\nprint(T.B)\n"
+    check(Verdict(reads) == "ok true" && Writes(reads, "static.entry.2"))
+    // state outside a function takes a constant alone, and none is computed at a read of it (R13)
+    check(Verdict("static mut int s = loop \{ break 1 }\nprint(1)\n") == "1 static-state")
+    // the errors of a value stand where they stood
+    check(Verdict("class T \{\n    static int A = Missing()\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("string Name() => \"x\"\nclass T \{\n    static int A = Name()\n}\nprint(1)\n") == "3 type-mismatch")
+    check(Verdict("class T \{\n    static int A = 2147483647 + 1\n}\nprint(1)\n") == "2 constant-overflow")
+    // T19: a generic class has a field for each type argument, which only a constant fills
+    check(Said("class Box<T>(T Value) \{\n    pub static List<int> A = [1]\n}\nprint(1)\n") == "the initial value of the `static` field `A` of the generic class `Box`, which is no constant (K18, T19)")
+}
+
+test "a `static` field holds an immutable value no actor owns: no instance, no handle, no secret and no union without a name but a nullable one (K18, O2)" {
+    of = "class C(int N)\ndata D(List<int> Ns, Map<string, int> Ages)\nenum E \{ P, Q }\nclass T \{\n    static "
+    for good in ["List<List<int>> A = [[1]]", "D A = D([1], Map<string, int>())", "E A = E.Q", "Map<string, D> A = Map<string, D>()", "List<int>? A = null", "Bytes A = \"a\".Bytes", "decimal A = 1.5m", "char? A = 'c'"] {
+        check(Verdict("{of}{good}\n}\nprint(1)\n") == "ok true")
+    }
+
+    for owned in ["C A = C(1)", "List<C> A = []", "Map<string, C?> A = Map<string, C?>()"] {
+        check(Verdict("{of}{owned}\n}\nprint(1)\n") == "5 static-state")
+    }
+
+    check(ErrorText("{of}List<C> A = []\n}\nprint(1)\n") == "the `static` field `A` would hold an instance of `C`, which lives in one actor's heap: a `static` field holds an immutable value no actor owns (K18)")
+    for held in ["File? A = null", "Secret<string> A = Secret(\"a\")", "TextBuilder A = TextBuilder()", "List<TextBuilder> A = []", "int | string A = 1"] {
+        check(Verdict("{of}{held}\n}\nprint(1)\n") == "5 not supported")
+    }
+
+    check(Verdict("actor Desk \{\n    static List<int> A = [1]\n\n    pub int Get() => A.Count\n}\nprint(1)\n") == "2 not supported") // U1
+}
+
+test "a read of a `static` field is narrowed by a check for `null`, which no call ends, since nothing assigns the field (K18, N3, N9)" {
+    find = "int? Find(int n) => n > 3 ? n : null\nvoid Go() => print(1)\nclass T \{\n    pub static int? A = Find(4)\n    pub static string? B = \"x\"\n}\n"
+    check(Verdict("{find}if T.A != null \{\n    Go()\n    print(T.A + 1)\n}\nif T.B != null \{\n    print(T.B.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{find}print(T.A + 1)\n") == "7 nullable-unchecked")
+}
+
+test "nothing changes what a `static` field holds: no write of an item, an entry or a field, no call that changes it, no `mut` argument and no `move` (K18, M5, M7, U12)" {
+    held = "data P(int X, List<int> Ns) \{\n    pub mut void Up() \{\n        X = X + 1\n    }\n}\nvoid Grow(mut List<int> xs) => xs.Add(1)\nclass T \{\n    pub static List<int> A = [1]\n    pub static P B = P(1, [2])\n    pub static Map<string, int> M = Map<string, int>()\n    pub static List<P> Ps = [P(1, [2])]\n    static void In() \{\n        A[0] = 2\n    }\n}\n"
+    check(Verdict("{held}print(1)\n") == "13 assign-immutable")
+    whole = held.Replace("        A[0] = 2\n", "        print(A[0])\n")
+    for write in ["T.A[0] = 4", "T.B.X = 2", "T.B.Ns[0] = 3", "T.M[\"a\"] = 1", "T.Ps[0].X = 5", "T.Ps[0].Ns[0] = 5"] {
+        check(Verdict("{whole}{write}\n") == "16 assign-immutable")
+    }
+
+    for call in ["T.A.Add(3)", "T.B.Up()", "T.B.Ns.Add(3)", "T.M.Remove(\"a\")", "T.M.Clear()", "T.Ps[0].Up()", "T.A.Sort()", "Grow(mut T.A)"] {
+        check(Verdict("{whole}{call}\n") == "16 mut-required")
+    }
+
+    check(Verdict("void Take(move List<int> xs) => print(xs.Count)\nclass T \{\n    pub static List<int> A = [1]\n}\nTake(move T.A)\n") == "5 move-reachable")
+    // after `?.` as well, on the field and on an item of it
+    asked = "data P(int X, List<int> Ns) \{\n    pub mut void Up() \{\n        X = X + 1\n    }\n}\nclass T \{\n    pub static List<int>? A = [1]\n    pub static P? B = P(1, [2])\n    pub static List<P?> Ps = [P(1, [2])]\n}\n"
+    for call in ["T.A?.Add(3)", "T.B?.Up()", "T.B?.Ns.Clear()", "T.Ps[0]?.Up()"] {
+        check(Verdict("{asked}{call}\n") == "11 mut-required")
+    }
+
+    check(Verdict("{asked}print(T.A?.Count ?? 0)\nprint(T.B?.Ns.Count ?? 0)\nprint(T.Ps[0]?.Ns.Count ?? 0)\n") == "ok true")
+    check(ErrorText("{whole}T.B.Up()\n") == "`Up` changes the value it is called on, and `B` is a `static` field, which holds one immutable value for the program (M5, K18)")
+    // a variable that takes the value has a copy of its own to change
+    check(Verdict("{whole}mut own = T.A\nown.Add(3)\nGrow(mut own)\nmut b = T.B\nb.Up()\nprint(own.Count + b.X)\n") == "ok true")
+}
+
+test "a cycle is one static-cycle at its first field, two that share a field among them, and a wait on the way of an initial value static-wait at the field, through a construction too (K20)" {
+    round = "int F() => T.B\nint G() => T.A\nclass T \{\n    pub static int C = A\n    pub static int A = F()\n    pub static int B = G()\n}\nprint(1)\n"
+    check(AllErrors(round) == "5 static-cycle")
+    check(ErrorText(round) == "`T.A` calls `F`, which reads `T.B`, which calls `G`, which reads `T.A`: the initial value of a `static` field leads back to the field through the calls it makes (K20)")
+    waits = "int Load() \{\n    Environment.Sleep(1ms)\n    return 1\n}\nclass T \{\n    pub static int B = A + 1\n    pub static int A = Load()\n}\nprint(1)\n"
+    check(AllErrors(waits) == "7 static-wait")
+    check(ErrorText(waits) == "`T.A` calls `Load`, which calls `Environment.Sleep` at line 2: the initial value of a `static` field only computes, and waits for nothing (K20)")
+    shared = "class T \{\n    pub static int A = Go()\n    pub static int B = One()\n    pub static int C = One()\n}\nint Go() => T.B + T.C\nint One() => T.A\nprint(1)\n"
+    check(AllErrors(shared) == "2 static-cycle")
+    built = "int Load() \{\n    Environment.Sleep(1ms)\n    return 1\n}\nactor Slow \{\n    int size = Load()\n    pub void Touch() => print(size)\n}\nint Start() \{\n    s = spawn Slow()\n    send s.Touch()\n    return 1\n}\nclass T \{\n    pub static int A = Start()\n}\nprint(1)\n"
+    check(AllErrors(built) == "15 static-wait")
+    check(ErrorText(built) == "`T.A` calls `Start`, which runs the construction of `Slow`, which calls `Load`, which calls `Environment.Sleep` at line 2: the initial value of a `static` field only computes, and waits for nothing (K20)")
+    check(AllErrors(built.Replace("actor Slow \{", "actor Slow per node \{").Replace("    s = spawn Slow()\n    send s.Touch()\n", "    send Slow.Touch()\n")) == "14 static-wait")
+    // the construction that leads back to the field is a cycle
+    back = "actor Slow \{\n    int size = T.A\n    pub void Touch() => print(size)\n}\nint Start() \{\n    s = spawn Slow()\n    send s.Touch()\n    return 1\n}\nclass T \{\n    pub static int A = Start()\n}\nprint(1)\n"
+    check(AllErrors(back) == "11 static-cycle")
+    check(ErrorText(back) == "`T.A` calls `Start`, which runs the construction of `Slow`, which reads `T.A`: the initial value of a `static` field leads back to the field through the calls it makes (K20)")
+    check(AllErrors(back.Replace("actor Slow \{", "actor Slow per node \{").Replace("    s = spawn Slow()\n    send s.Touch()\n", "    send Slow.Touch()\n")) == "10 static-cycle")
+    // a call that the value picks at run time is on no way, and the runtime's test meets what it waits for
+    check(Verdict("int Run((int) => int f) => f(1)\nclass T \{\n    pub static int A = Run((int n) => \{\n        Environment.Sleep(1ms)\n        return n\n    })\n}\nprint(T.A)\n") == "ok true")
+    check(Verdict("interface S \{\n    int Area()\n}\nclass Q : S \{\n    pub int Area() => T.A\n}\nint Of(S s) => s.Area()\nclass T \{\n    pub static int A = Of(Q())\n}\nprint(1)\n") == "ok true")
+}

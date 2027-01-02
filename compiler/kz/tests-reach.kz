@@ -1,0 +1,356 @@
+// The tests of what a test of a program reaches (reach.kz) and of the paths of a run of `--changed` (changed-run.kz), Y23: programs that differ in one
+// place, where a test that a change can reach gets another text and one that none can keeps its own.
+
+string ReachProgram() => """
+    closed interface Shape \{
+        int Area()
+    }
+
+    class Square(int Side) : Shape \{
+        pub int Area() => Side * Side
+    }
+
+    class Disc(int R)
+
+    impl Shape for Disc \{
+        pub int Area() => 12
+    }
+
+    data Money(int Cents) \{
+        pub string Text() => "\{Cents} cents"
+    }
+
+    enum Plan \{ Free, Pro }
+
+    int Price(Plan p) => match p \{
+        Plan.Free => 0
+        Plan.Pro => 7
+    }
+
+    int Size(Shape s) => s.Area()
+
+    int Pass<T: Shape>(T item) => Size(item)
+
+    int Twice(int n) => n * 2
+
+    int Thrice(int n) => n * 3
+
+    int Apply((int) => int f, int n) => f(n)
+
+    string Shown(int n) => "is \{Thrice(n)}"
+
+    actor Counter \{
+        mut int count = 0
+
+        pub void Add(int n) \{
+            count = count + Twice(n)
+        }
+
+        pub int Count() => count
+    }
+
+    int Typed() \{
+        for line in Stdin.Lines() \{
+            return 1
+        } else \{
+            IoError => \{ return Failed(1) }
+            InvalidUtf8 => \{ return Failed(2) }
+        }
+
+        return 0
+    }
+
+    int Failed(int n) => 0 - n
+
+    void Failing(int n) \{
+        if n > 1 \{
+            throw "too many"
+        }
+    }
+
+    test "plain" \{
+        check 1 + 1 == 2
+    }
+
+    test "call" \{
+        check Twice(2) == 4
+    }
+
+    test "value" \{
+        check Apply(x => Twice(x), 2) == 4
+    }
+
+    test "hole" \{
+        check Shown(2) == "is 6"
+    }
+
+    test "interface" \{
+        check Size(Disc(2)) == 12
+    }
+
+    test "generic" \{
+        check Pass(Square(2)) == 4
+    }
+
+    test "text" \{
+        check "\{Money(3)}" == "3 cents"
+    }
+
+    test "enum" \{
+        check Price(Plan.Pro) == 7
+    }
+
+    test "message" \{
+        c = spawn Counter()
+        send c.Add(2)
+        check c.Count() == 4
+    }
+
+    test "arm" \{
+        check Typed() == 0
+    }
+
+    test "crash" \{
+        attempt \{ Failing(2) } else \{
+            Crashed c => check c.Place.Line > 0
+        }
+    }
+
+    """
+
+// The text of each test of the program of the files, by its name; the entries are the parser's, so that a program no build takes gets them too.
+Map<string, string> ReachTexts(List<Source> sources) {
+    mut texts = Map<string, string>()
+    reach = ReachRead(sources, Bytes()) else {
+        Fail f => {
+            texts["the error {f.Line} {f.Id} {f.Text}"] = "" // which ReachesOf names, so that no program is refused in both versions unseen
+            return texts
+        }
+    }
+    parts = Parts(sources)
+    inner = FoldersOf(sources, List<string>())
+    mut said = Map<string, int>()
+    ReadFolders(inner, sources, parts, List<string>(), mut said)
+    mut tokens = List<List<Token>>()
+    mut tables = List<Keywords>()
+    for i in 0..<sources.Count {
+        tokens.Add(InFolder(inner, i) else {
+            Fail => List<Token>()
+        })
+        tables.Add(NoKeywords())
+    }
+
+    FindInFiles(tables, tokens, sources, parts) else {
+        Fail => return Map<string, string>()
+    }
+    mut numbered = 0
+    for i in 0..<sources.Count {
+        if i > 0 {
+            HandOn(tables[i - 1], tables[i])
+        }
+
+        read = ParseProgram(FileReader(tokens[i], parts[i].First, tables[i]), mut numbered) else {
+            Fail => return Map<string, string>()
+        }
+        for t in read.Entries {
+            texts[t.Name] = ReachText(reach, t with { File = sources[i].Path, Own = OwnLine(parts, t.Line) })
+        }
+    }
+
+    for t in SamplesOf(sources, false) {
+        texts[t.Name] = ReachText(reach, t)
+    }
+
+    return texts
+}
+
+// The names of the tests of the second program whose texts the first one's tests of these names do not have, in the order of their names; "nothing" where the
+// second holds no test.
+string ReachesOf(List<Source> before, List<Source> after) {
+    old = ReachTexts(before)
+    mut names = List<string>()
+    mut met = 0
+    for name, text in ReachTexts(after) {
+        met = met + 1
+        if (old[name] ?? "") != text || text == "" {
+            names.Add(name)
+        }
+    }
+
+    names.Sort()
+    return met == 0 ? "nothing" : string.Join(" ", names)
+}
+
+// The same for programs of one file, and "nothing" where the two are one.
+string ReachesIn(string before, string after) => before == after ? "nothing" : ReachesOf([Source("a.kz", before.Bytes, "")], [Source("a.kz", after.Bytes, "")])
+
+// The same for the program with its one `old` written as `text`.
+string ReachesWith(string program, string old, string text) => program.Split(old).Count == 2 ? ReachesIn(program, program.Replace(old, text)) : "nothing"
+
+test "a change runs the tests that reach it and no other (Y23)" {
+    program = ReachProgram()
+    check(ReachesWith(program, "n * 2", "n * 2 + 0") == "call message value") // a call, a function made a value, and a message's handler
+    check(ReachesWith(program, "n * 3", "n + n + n") == "hole") // a call in a string's hole
+    check(ReachesWith(program, "Side * Side", "Side + Side") == "generic interface") // each type of an interface, wherever a call goes through it
+    check(ReachesWith(program, "=> 12", "=> 13") == "generic interface") // the same of an `impl` block
+    check(ReachesWith(program, "\{Cents} cents", "\{Cents} ct") == "text") // `Text()`, which no code calls by its name
+    check(ReachesWith(program, "enum Plan \{ Free, Pro }", "enum Plan \{ Free, Team, Pro }") == "enum")
+    check(ReachesWith(program, "0 - n", "0 - n * 1") == "arm") // a call in an arm after the block of a loop
+    check(ReachesWith(program, "n > 1", "n > 2") == "crash")
+    check(ReachesWith(program, "check 1 + 1 == 2", "check 1 + 1 == 3") == "plain") // the test itself
+    check(ReachesWith(program, "test \"plain\" \{", "test \"plain\" within 5s \{") == "plain")
+    check(ReachesWith(program, "\"plain\"", "\"simple\"") == "simple")
+}
+
+test "a comment, a space and a moved line run the tests alone that can read a line (Y23, U30, U46)" {
+    program = ReachProgram()
+    alone = program.Substring(0, program.IndexOf("test \"crash\"") ?? 0)
+    // "crash" takes a crash as a value, and with it the place that raised it
+    check(ReachesWith(program, "int Twice(int n)", "// Thrice and Size\n\nint Twice(int n)") == "crash" && ReachesWith(alone, "int Twice(int n)", "// Thrice and Size\n\nint Twice(int n)") == "")
+    check(ReachesWith(program, "n * 2", "n  *  2 // doubled") == "" && ReachesWith(program, "Plan.Pro => 7\n", "Plan.Pro => 7\n\n\n") == "crash")
+    check(ReachesWith(alone, "test \"call\" \{\n", "\n\ntest \"call\" \{\n\n    // two\n\n") == "")
+    check(ReachesIn("test \"t\" \{\n    a = 1\n    check a == 1\n}\n", "test \"t\" \{\n    a = 1 // one\n    check a == 1\n}\n") == "")
+    check(ReachesIn("test \"t\" \{\n    check 1 == 1\n}\n", "test \"t\" \{\n    check 1==1\n}\n") == "t") // the text of a failed `check` has the space (Y6)
+    check(ReachesIn("test \"t\" \{\n    check true\n}\n", "test \"t\" \{\r\n    check true\r\n}\r\n") == "") // L1
+}
+
+test "a declaration added or taken away runs the tests that hold its name or its interface's (Y23)" {
+    program = ReachProgram()
+    added = "{program}string Twice(string s) => s + s\n" // at the end, so that no line moves
+    check(ReachesIn(program, added) == "call message value" && ReachesIn(added, program) == "call message value")
+    check(ReachesIn(program, "{program}int Unused(int n) => Twice(n)\n") == "")
+    check(ReachesIn(program, "{program}class Dot : Shape \{\n    pub int Area() => 1\n}\n") == "generic interface")
+    check(ReachesIn(program, "{program}interface Sized \{ int Size() }\n\nclass Dots<T>(List<T> Items) : Sized,\n    Shape \{\n    pub int Size() => 1\n    pub int Area() => 1\n}\n") == "generic interface")
+    check(ReachesIn(program, "{program}test \"new\" \{\n    check true\n}\n") == "new")
+    // a keyword that another file declares (J1, F10)
+    words = "keyword twice <block body> \{\n    body\n    body\n}\n\nkeyword once <block body> \{\n    body\n}\n"
+    used = Source("a.kz", "test \"used\" \{\n    twice \{\n        check true\n    }\n}\n\ntest \"other\" \{\n    check true\n}\n".Bytes, "")
+    check(ReachesOf([used, Source("b.kz", words.Bytes, "")], [used, Source("b.kz", words.Replace("    body\n    body\n", "    body\n").Bytes, "")]) == "used")
+    check(ReachesOf([used, Source("b.kz", words.Bytes, "")], [used, Source("b.kz", words.Replace("once <block body> \{\n    body\n", "once <block body> \{\n    body\n    body\n").Bytes, "")]) == "")
+    // the file of a test is in the name of the file that stores its snapshots
+    one = "int One() => 1\n"
+    t = "test \"t\" \{\n    check One() == 1\n}\n"
+    check(ReachesOf([Source("a.kz", "{t}{one}".Bytes, ""), Source("b.kz", Bytes(), "")], [Source("a.kz", one.Bytes, ""), Source("b.kz", t.Bytes, "")]) == "t")
+    check(ReachesOf([Source("a.kz", "{t}{one}".Bytes, ""), Source("b.kz", Bytes(), "")], [Source("a.kz", t.Bytes, ""), Source("b.kz", one.Bytes, "")]) == "")
+    check(ReachesOf([Source("a.kz", t.Bytes, ""), Source("b.kz", one.Bytes, "")], [Source("a.kz", t.Bytes, ""), Source("b.kz", "int One() => 2\n".Bytes, "")]) == "t")
+}
+
+// As ReachesWith for the declarations before two tests that use none.
+string ReachesHeld(string declared, string old, string text) => ReachesWith("{declared}\ntest \"a\" \{\n    check true\n}\n\ntest \"b\" \{\n    check true\n}\n", old, text)
+
+test "what the start of every test computes runs every test (Y23, Y15, J12, J16, J17, R13, R16, T37)" {
+    check(ReachesHeld("per run Base b = Load()\n\nint Load() => 1\n", "=> 1", "=> 2") == "a b")
+    check(ReachesHeld("cache users<int, string> for 5min max Most()\n\nint Most() => 1\n", "=> 1", "=> 2") == "a b") // the start computes a cache's bounds
+    check(ReachesHeld("static mut long total = 0\n", "= 0", "= 1") == "a b" && ReachesHeld("extern \"C\" \{\n    int abs(int n)\n}\n", "abs", "labs") == "a b")
+    filled = "keyword top into xs \{\n    1\n}\n\nList<int> xs\n\ntop\n"
+    check(ReachesHeld(filled, "    1", "    2") == "a b" && ReachesHeld(filled, "\ntop\n", "\ntop\ntop\n") == "a b" && ReachesHeld(filled, "List<int> xs", "List<long> xs") == "a b")
+    // the keyword, its list and its uses stand in three files (F10)
+    into = Source("a.kz", "keyword top into xs \{\n    1\n}\n".Bytes, "")
+    list = Source("b.kz", "List<int> xs\n\ntest \"a\" \{\n    check true\n}\n".Bytes, "")
+    check(ReachesOf([into, list, Source("c.kz", "top\n".Bytes, "")], [into, list, Source("c.kz", "top\ntop\n".Bytes, "")]) == "a")
+    check(ReachesOf([into, list, Source("c.kz", "top\n".Bytes, "")], [Source("a.kz", "keyword top into xs \{\n    2\n}\n".Bytes, ""), list, Source("c.kz", "top\n".Bytes, "")]) == "a")
+    check(ReachesHeld("const assert(1 + 1 == 2, \"one\")\n", "one", "two") == "a b")
+    // a use that declares a name
+    check(ReachesHeld("keyword table <name n> from <int start> \{\n    int n = start\n}\n\ntable users from 2\n", "users from 2", "users from 3") == "a b")
+    check(ReachesHeld("print(5)\n", "print(5)", "print(6)") == "") // no test runs it (Y2)
+    check(ReachesHeld("per run int x = 1\nper run int y = 2\n", "per run int x = 1\nper run int y = 2\n", "per run int y = 2\nper run int x = 1\n") == "a b")
+}
+
+// As ReachesWith for the declarations before a test that uses them by the condition and one that does not.
+string ReachesUsed(string declared, string condition, string old, string text) => ReachesWith("{declared}\ntest \"uses\" \{\n    check {condition}\n}\n\ntest \"other\" \{\n    check true\n}\n", old, text)
+
+test "an override, a union, flags, a field, a mock and a keyword's word lead to the code behind them (Y23, Y9)" {
+    animals = "class Animal \{\n    pub virtual string Sound() => \"quiet\"\n}\n\nclass Dog : Animal \{\n    pub override string Sound() => \"woof\"\n}\n\nstring Heard(Animal a) => a.Sound()\n"
+    check(ReachesUsed(animals, "Heard(Animal()) != \"\"", "woof", "waf") == "uses")
+    pets = "data Cat(int Lives)\n\ndata Dog(int Age)\n\nunion Pet(Cat, Dog)\n\nint Of(Pet p) => match p \{\n    Cat c => c.Lives\n    Dog d => d.Age\n}\n"
+    check(ReachesUsed(pets, "Of(Cat(9)) == 9", "(Cat, Dog)", "(Dog, Cat)") == "uses")
+    check(ReachesUsed("flags Access \{ Read, Write }\n", "\"\{Access.Read}\" != \"\"", "Read, Write }", "Read, Write, Run }") == "uses")
+    check(ReachesUsed("class Unit \{\n    pub static int Cents = 100\n}\n", "Unit.Cents > 0", "100", "200") == "uses")
+    check(ReachesUsed("int | ParseError Read(string s) => int.Parse(s)\n\nint Got() => Read(\"1\") else \{\n    ParseError => 0\n}\n", "Got() == 1", "int.Parse(s)", "int.Parse(\"\{s}\")") == "uses")
+    clocks = "class Clock() \{ pub int Now() => 1 }\nclass Fake() \{ pub int Now() => 2 }\nclass Other() \{ pub int Now() => 4 }\nint Tick() => Clock().Now()\n"
+    mocked = "{clocks}test \"real\" \{\n    check Tick() == 1\n}\ntest \"swapped\" \{\n    mock Clock with Fake\n    check Tick() == 2\n}\n"
+    check(ReachesWith(mocked, "Now() => 1", "Now() => 3") == "real swapped" && ReachesWith(mocked, "Now() => 2", "Now() => 3") == "swapped")
+    check(ReachesWith(mocked, "mock Clock with Fake", "mock Clock with Other") == "swapped" && ReachesWith(mocked, "Now() => 4", "Now() => 5") == "")
+    twice = "keyword twice <block body> \{\n    body\n    body\n}\n\ntest \"used\" \{\n    twice \{\n        print(1)\n    }\n}\n\ntest \"other\" \{\n    check true\n}\n"
+    check(ReachesWith(twice, "    body\n    body\n", "    body\n") == "used")
+}
+
+test "a test that can read the program's files or run a program runs at any change of them (Y23)" {
+    reads = "int One() => 1\n\ntest \"reads\" \{\n    check File.Exists(\"a.kz\")\n}\n\ntest \"lists\" \{\n    check Directory.Exists(\".\")\n}\n\ntest \"names\" \{\n    check \"A.KZ\" != \"\"\n}\n\ntest \"not\" \{\n    check true\n}\n"
+    check(ReachesWith(reads, "One() => 1", "One() => 1 // one") == "lists names reads")
+    runs = "int One() => 1\n\ntest \"runs\" \{\n    Command.New(\"ls\").Status() else \{\n        IoError e => return\n        ExitError e => return\n    }\n}\n\ntest \"other\" \{\n    check true\n}\n"
+    check(ReachesWith(runs, "=> 1", "=> 1 // one") == "runs")
+    mut named = Map<string, int>()
+    NamesWithin("a\{Thrice(n)}\\nTwice _x1-b", mut named)
+    mut names = List<string>()
+    for name, one in named {
+        names.Add(name)
+    }
+
+    names.Sort()
+    check(string.Join(" ", names) == "Thrice Twice _x1 a b n nTwice")
+}
+
+test "the folder of a declaration and a `use` line say what a name means (Y23, F10)" {
+    main = "use a\nuse b\n\ntest \"thing\" \{\n    check Thing(1).Sum() < 100\n}\n\ntest \"other\" \{\n    check b.Other() == 1\n}\n"
+    thing = "pub data Thing(int N) \{\n    pub int Sum() => N + Base()\n}\n".Bytes
+    base = Source("b/base.kz", "int Base() => 20\n".Bytes, "", "b")
+    other = Source("b/other.kz", "pub int Other() => 1\n".Bytes, "", "b")
+    all = [Source("main.kz", main.Bytes, ""), Source("a/a.kz", "int Base() => 10\n".Bytes, "", "a"), Source("a/thing.kz", thing, "", "a"), base, other]
+    moved = [all[0], all[1], Source("b/a.kz", thing, "", "b"), base, other]
+    check(ReachesOf(all, all) == "" && ReachesOf(all, moved) == "thing") // `Base` is the one of the folder `Thing` stands in
+    check(ReachesOf(moved, [Source("main.kz", main.Replace("use a\n", "").Bytes, ""), all[1], moved[2], base, other]) == "other thing")
+    check(ReachesOf(all, [all[0], all[1], all[2], base, Source("b/other.kz", "pub int Other() => 2 - 1\n".Bytes, "", "b")]) == "other")
+    // a name alone counts for every function of that name, whichever folder it stands in
+    check(ReachesOf(all, [all[0], all[1], all[2], Source("b/base.kz", "int Base() => 21\n".Bytes, "", "b"), other]) == "thing")
+}
+
+test "the files beside a program's own are those a test can read (Y23)" {
+    file = ProgramPath("shop/a.kz", false)
+    files = Map<string, int>()
+    mut all = files
+    for name in ["a.kz", "b.kz", "a", "a.pdb", "a.exe", "x.kz~", ".git/x", "d/.x/y", "d/in.txt", "d/a.kz", "A.kz"] {
+        all[name] = 1
+    }
+
+    check(string.Join(" ", BesideProgram(file, all, false)) == "A.kz a.exe b.kz d/a.kz d/in.txt")
+    check(string.Join(" ", BesideProgram(file, all, true)) == "a b.kz d/a.kz d/in.txt")
+    check(HomeOf(file, false) == "shop/" && HomeOf(ProgramPath("a.kz", false), false) == "." && HomeOf(ProgramPath("", true), false) == ".")
+    check(WatchedHome(file) == "shop" && WatchedHome(ProgramPath("shop//a.kz", false)) == "shop" && WatchedHome(ProgramPath("a.kz", false)) == "." && WatchedHome(ProgramPath("/a.kz", false)) == "/")
+    check(WatchedHome(ProgramPath("shop/", true)) == "shop/" && WatchedHome(ProgramPath("", true)) == ".")
+    folder = ProgramPath("shop", true)
+    check(ReadsFile(folder, "a.kz", false) && ReadsFile(folder, "project.kz", false) && ReadsFile(folder, "d/a.kz", false) && !ReadsFile(folder, ".a.kz", false))
+    check(!ReadsFile(folder, "d/.e/a.kz", false) && !ReadsFile(folder, "d/a.txt", false) && !ReadsFile(file, "d/a.kz", false))
+    listed = ["n.txt", "c/y.kz", "a/x.kz", "a/project.kz", "a/b/z.kz", "project.kz", "c/.d/x.kz", ".z.kz", "b.kz", "ab/x.kz"]
+    check(string.Join(" ", SourcesAmong(listed, false)) == "ab/x.kz b.kz c/y.kz") // F10: `a` is another project
+    check(ReadsFile(folder, "Project.kz", true) && ReadsFile(file, "A.kz", true) && !ReadsFile(file, "A.kz", false))
+    drive = "C:"
+    check(IsFromRoot("/usr/bin", false) && !IsFromRoot("bin", false) && !IsFromRoot("", false) && !IsFromRoot("{drive}\\bin", false))
+    check(IsFromRoot("{drive}\\bin", true) && IsFromRoot("{drive}/bin", true) && IsFromRoot("\\\\host\\bin", true) && !IsFromRoot("C:bin", true) && !IsFromRoot("\\bin", true) && !IsFromRoot("bin", true))
+}
+
+test "a run of `--changed` says why every test runs (Y23)" {
+    head = HeadState(true, [Source("a.kz", Bytes(), "")], Bytes(), [], [])
+    check(AllRun(head) == "" && AllRun(head with { Commit = false }) == "HEAD holds no commit" && AllRun(head with { Program = null }) == "HEAD does not hold the program")
+    check(AllRun(head with { Others = ["b"], Untold = ["c"] }) == "b differs from HEAD, and a test can read any file of the folder")
+    check(AllRun(head with { Others = ["b", "c", "d"] }) == "b and 2 more differ from HEAD, and a test can read any file of the folder")
+    check(AllRun(head with { Untold = ["c"] }) == "Git was told not to compare c, and a test can read any file of the folder")
+    check(AllRun(head with { Untold = ["c", "d"] }) == "Git was told not to compare c and 1 more, and a test can read any file of the folder")
+    left = Tested("left", []) with { Left = true }
+    check(!Picks(TestChoice(null, [], [], false, false), left) && Picks(TestChoice(null, [], [], false, false), left with { Left = false }))
+}
+
+test "a change runs the samples of documentation that reach it, and one that expects an error at each (Y19, Y23)" {
+    program = "/// ```\n/// check One() == 1\n/// ```\nint One() => 1\n\n/// ```error unknown-name\n/// Three()\n/// ```\nint Two() => 2\n"
+    check(ReachesIn(program, "{program}int Four() => 4\n") == "Two (line 6)")
+    check(ReachesWith(program, "=> 1", "=> 0 + 1") == "One (line 1) Two (line 6)" && ReachesWith(program, "== 1", "== 2") == "One (line 1) Two (line 6)")
+    check(ReachesWith(program, "```error unknown-name", "```error not-visible") == "Two (line 6)")
+    value = "per run int n = One()\n\nint One() => 1\n\n/// ```\n/// check 1 == 1\n/// ```\nint Two() => 2\n"
+    check(ReachesWith(value, "=> 1", "=> 3") == "Two (line 5)") // the start of a run computes it, as for a test
+    // the `use` lines of its file hold in a sample
+    folder = Source("util/a.kz", "pub int One() => 1\n".Bytes, "", "util")
+    file = "use util\n\n/// ```\n/// check util.One() == 1\n/// ```\nint Two() => 2\n"
+    main = Source("main.kz", file.Bytes, "")
+    check(ReachesOf([main, folder], [main, folder with { Text = "pub int One() => 1 + 0\n".Bytes }]) == "Two (line 3)")
+    check(ReachesOf([main, folder], [main with { Text = file.Replace("use util\n", "use util as u\n").Bytes }, folder]) == "Two (line 3)")
+}

@@ -1,0 +1,16 @@
+// expect: error static-state at 14
+// allow: keywords
+// rules: J17
+
+class Box {
+    pub int V = 1
+}
+
+keyword boxed <name n> {
+    n = Box()
+}
+
+// a class instance lives in one actor's heap, and a declared name holds a value no actor owns
+boxed shared
+
+print(shared.V)

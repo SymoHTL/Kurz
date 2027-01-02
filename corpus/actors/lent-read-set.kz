@@ -1,0 +1,16 @@
+// expect: error lent-read at 14
+// rules: U71
+
+// a value made in the actor's own heap, which no crash of the block frees
+actor Desk {
+    mut List<int>? kept = null
+
+    pub int Lend() => attempt lend kept { 1 } else {
+        Crashed => 0
+    }
+
+    pub void Start() {
+        kept = null
+        kept = [1]
+    }
+}

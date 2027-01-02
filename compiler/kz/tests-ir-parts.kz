@@ -1,0 +1,215 @@
+// The checks of ir-parts.kz: what each part of a module holds. The C# compiler's tests hold its `IrParts` to the same module and the same parts.
+
+// A module with one of each kind of line: the quote and the `@` of its text and the `!3` of its file's name are no names, and `@bare.other`, which `First.1` and `main` call, is not
+// the `@bare` its name starts with.
+Bytes PartedModule() => string.Join("\n", [
+    "target triple = \"x86_64-unknown-linux-gnu\"",
+    "%\"Pair\" = type \{ i64, ptr }",
+    "@\"text\" = private unnamed_addr constant [4 x i8] c\"a\\22@b\", align 1",
+    "@\"table\" = private unnamed_addr constant \{ i64, ptr } \{ i64 1, ptr @\"text\" }",
+    "@\"count\" = internal global i64 0",
+    "@\"held\" = internal thread_local(localexec) global i64 0",
+    "@\"unread\" = internal global ptr @\"Second.2\"",
+    "module asm \".type bare, @function\"",
+    "module asm \".symver puts, puts@GLIBC_2.2.5\"",
+    "declare dso_local void @bare()",
+    "declare i32 @puts(ptr)",
+    "declare void @bare.other()",
+    "define internal i64 @\"First.1\"(ptr %a0) uwtable !dbg !5 \{",
+    "  %t0 = load i64, ptr @\"count\", !dbg !7",
+    "  %t1 = call i64 @\"Small.3\"(ptr @\"table\"), !dbg !7",
+    "  call void @bare.other()",
+    "  ret i64 %t1",
+    "}",
+    "define internal i64 @\"Second.2\"(ptr byval(\{ i64 }) %a0, i64 %a1) uwtable \{",
+    "  %t0 = load i64, ptr @\"count\"",
+    "  store i64 %t0, ptr @\"held\"",
+    "  %t1 = call i64 @\"Small.3\"(ptr @\"text\")",
+    "  ret i64 %t1",
+    "}",
+    "define internal i64 @\"Small.3\"(ptr %a0) alwaysinline \{",
+    "  %t0 = call i32 @puts(ptr %a0)",
+    "  ret i64 0",
+    "}",
+    "define internal void @\"Bare.4\"() uwtable \{",
+    "  call void @bare()",
+    "  ret void",
+    "}",
+    "define i32 @main(i32 %a0, ptr %a1) uwtable \{",
+    "  %t0 = call i64 @\"First.1\"(ptr @\"held\")",
+    "  call void @bare.other()",
+    "  call void @\"Bare.4\"()",
+    "  ret i32 0",
+    "}",
+    "!llvm.dbg.cu = !\{!0}",
+    "!llvm.module.flags = !\{!2}",
+    "!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1)",
+    "!1 = !DIFile(filename: \"a@b!3.kz\", directory: \".\")",
+    "!2 = !\{i32 2, !\"Debug Info Version\", i32 3}",
+    "!3 = !DIFile(filename: \"unread.kz\", directory: \".\")",
+    "!5 = distinct !DISubprogram(name: \"First\", file: !6, type: !8, unit: !0)",
+    "!6 = !DIFile(filename: \"first.kz\", directory: \".\")",
+    "!7 = !DILocation(line: 1, column: 0, scope: !5)",
+    "!8 = !DISubroutineType(types: !\{null})",
+    ""
+]).Bytes
+
+// The texts of the parts of at most `size` bytes of functions, on average.
+List<string> PartTexts(Bytes ir, long size) {
+    all = PiecesOf(ir, size)
+    mut texts = List<string>()
+    for part in 0..<PartCount(all) {
+        texts.Add(string.FromUtf8Lossy(PartCount(all) == 1 ? ir : PartText(all, part)))
+    }
+
+    return texts
+}
+
+// Which of the texts hold the line, as a digit for each, 1 where it does.
+string HoldLine(List<string> texts, string line) {
+    mut held = ""
+    for text in texts {
+        held = "{held}{(text.Contains("{line}\n") ? 1 : 0)}"
+    }
+
+    return held
+}
+
+test "the first part holds the first functions and each that calls what the assembly defines, with the globals they name and those none names (section 2, issue K1233)" {
+    check(PartTexts(PartedModule(), 500)[0] == string.Join("\n", [
+        "target triple = \"x86_64-unknown-linux-gnu\"",
+        "%\"Pair\" = type \{ i64, ptr }",
+        "@\"text\" = private unnamed_addr constant [4 x i8] c\"a\\22@b\", align 1",
+        "@\"table\" = private unnamed_addr constant \{ i64, ptr } \{ i64 1, ptr @\"text\" }",
+        "@\"count\" = internal global i64 0",
+        "@\"held\" = hidden thread_local(localexec) global i64 0",
+        "@\"unread\" = internal global ptr @\"Second.2\"",
+        "module asm \".type bare, @function\"",
+        "module asm \".symver puts, puts@GLIBC_2.2.5\"",
+        "declare dso_local void @bare()",
+        "declare i32 @puts(ptr)",
+        "declare void @bare.other()",
+        "define hidden i64 @\"First.1\"(ptr %a0) uwtable !dbg !5 \{",
+        "  %t0 = load i64, ptr @\"count\", !dbg !7",
+        "  %t1 = call i64 @\"Small.3\"(ptr @\"table\"), !dbg !7",
+        "  call void @bare.other()",
+        "  ret i64 %t1",
+        "}",
+        "define internal i64 @\"Second.2\"(ptr byval(\{ i64 }) %a0, i64 %a1) uwtable \{",
+        "  %t0 = load i64, ptr @\"count\"",
+        "  store i64 %t0, ptr @\"held\"",
+        "  %t1 = call i64 @\"Small.3\"(ptr @\"text\")",
+        "  ret i64 %t1",
+        "}",
+        "define internal i64 @\"Small.3\"(ptr %a0) alwaysinline \{",
+        "  %t0 = call i32 @puts(ptr %a0)",
+        "  ret i64 0",
+        "}",
+        "define hidden void @\"Bare.4\"() uwtable \{",
+        "  call void @bare()",
+        "  ret void",
+        "}",
+        "!llvm.dbg.cu = !\{!0}",
+        "!llvm.module.flags = !\{!2}",
+        "!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1)",
+        "!1 = !DIFile(filename: \"a@b!3.kz\", directory: \".\")",
+        "!2 = !\{i32 2, !\"Debug Info Version\", i32 3}",
+        "!5 = distinct !DISubprogram(name: \"First\", file: !6, type: !8, unit: !0)",
+        "!6 = !DIFile(filename: \"first.kz\", directory: \".\")",
+        "!7 = !DILocation(line: 1, column: 0, scope: !5)",
+        "!8 = !DISubroutineType(types: !\{null})",
+        ""
+    ]))
+}
+
+test "another part declares what it names of the first, whose own name is hidden there (section 2, issue K1233)" {
+    texts = PartTexts(PartedModule(), 500)
+    check(texts.Count == 2)
+    check(texts[1] == string.Join("\n", [
+        "target triple = \"x86_64-unknown-linux-gnu\"",
+        "%\"Pair\" = type \{ i64, ptr }",
+        "@\"held\" = external dso_local thread_local(localexec) global i8",
+        "module asm \".symver puts, puts@GLIBC_2.2.5\"",
+        "declare void @bare.other()",
+        "declare dso_local i64 @\"First.1\"(ptr %a0)",
+        "declare dso_local void @\"Bare.4\"()",
+        "define i32 @main(i32 %a0, ptr %a1) uwtable \{",
+        "  %t0 = call i64 @\"First.1\"(ptr @\"held\")",
+        "  call void @bare.other()",
+        "  call void @\"Bare.4\"()",
+        "  ret i32 0",
+        "}",
+        "!llvm.dbg.cu = !\{!0}",
+        "!llvm.module.flags = !\{!2}",
+        "!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1)",
+        "!1 = !DIFile(filename: \"a@b!3.kz\", directory: \".\")",
+        "!2 = !\{i32 2, !\"Debug Info Version\", i32 3}",
+        ""
+    ]))
+}
+
+test "a function LLVM puts into each caller and a string's bytes stand in each part that names them alone (section 2, issue K1233)" {
+    texts = PartTexts(PartedModule(), 200)
+    check(texts.Count == 4)
+    check(HoldLine(texts, "define internal i64 @\"Small.3\"(ptr %a0) alwaysinline \{") == "1100")
+    check(HoldLine(texts, "@\"text\" = private unnamed_addr constant [4 x i8] c\"a\\22@b\", align 1") == "1100")
+    check(HoldLine(texts, "%\"Pair\" = type \{ i64, ptr }") == "1111")
+}
+
+test "a text of more than `CopiedText` bytes stands in one part (section 2, S43)" {
+    before = "@\"text\" = private unnamed_addr constant [4 x i8] c\"a\\22@b"
+    after = "\", align 1"
+    mut pad = "x"
+    while pad.Bytes.Count < CopiedText() {
+        pad = "{pad}{pad}"
+    }
+
+    for more in 0..<2 {
+        line = "{before}{pad.Substring(0, CopiedText() - "{before}{after}\n".Bytes.Count + more)}{after}"
+        module = string.FromUtf8Lossy(PartedModule()).Replace("{before}{after}", line)
+        texts = PartTexts(module.Bytes, 200)
+        check(line.Bytes.Count + 1 == CopiedText() + more && HoldLine(texts, line) == (more == 0 ? "1100" : "0000"))
+        check(HoldLine(texts, line.Replace("private", "hidden")) == (more == 0 ? "0000" : "1000"))
+    }
+}
+
+test "each part that counts for a function holds the name it counts under (section 2, issue K1358)" {
+    name = "@__profn_7 = private constant [4 x i8] c\"Same\""
+    counts = "  call void @llvm.instrprof.increment(ptr @__profn_7, i64 1, i32 1, i32 0)"
+    mut lines = [name]
+    for line in string.FromUtf8Lossy(PartedModule()).Split("\n") {
+        lines.Add(line == "  call void @bare.other()" ? counts : line)
+    }
+
+    texts = PartTexts(string.Join("\n", lines).Bytes, 200)
+    check(HoldLine(texts, counts) == "10010")
+    check(HoldLine(texts, name) == "10010")
+}
+
+test "a module whose functions fit into one part stays the text it was (section 2, issue K1233)" {
+    ir = PartedModule()
+    check(PartCount(PiecesOf(ir, 1000)) == 1)
+    check(PartCount(PiecesOf(ir, ir.Count)) == 1)
+    check(PartCount(PiecesOf(ir, 500)) == 2)
+}
+
+test "a test build of this machine alone goes in parts (section 2, issues K1233 and K1256)" {
+    check(LargestPart(Unbuilt(), false) == PartSize())
+    check(LargestPart(Unbuilt(), true) == long.MaxValue)
+    check(LargestPart(Unbuilt() with { Build = "release" }, false) == long.MaxValue)
+    check(LargestPart(Unbuilt() with { Options = "--target=aarch64-unknown-linux-gnu -O0 -g" }, false) == long.MaxValue)
+}
+
+// Whether the module of a program stays one part whatever its size.
+bool StaysWhole(string text) {
+    match Linkable([Source("t.kz", text.Bytes, "")], false, Granted(), Unbuilt()) {
+        Module m => return m.Whole
+        Fail => return false
+    }
+}
+
+test "a program with an `asm` or a `naked` function stays one part, since its labels and names reach across the module (section 2, issue K1233)" {
+    check(StaysWhole("mut long n = 1\nraw \{\n    asm(\"add \{r}, 1\", r = inout(reg) n)\n}\nprint(n)\n"))
+    check(StaysWhole("naked long Seven() \{\n    asm(\"mov eax, 7\", \"ret\")\n}\nprint(Seven())\n"))
+    check(!StaysWhole("print(7)\n"))
+}

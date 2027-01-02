@@ -1,0 +1,1723 @@
+void | Fail EmitFunction(Emit e, Function f) {
+    SitesIn(e)
+    mut debug = ""
+    if MakesActor(e, f) {
+        e.Traced = TraceName(e, f)
+        e.Scope = -1
+    } else {
+        debug = Subprogram(e, TraceName(e, f), "{OwnKey(e, f)}{SetsSuffix(e)}", f.Line)
+    }
+
+    e.InFunction = true
+    Settle(e)
+    e.Moved = List<string>() // the counts of it that TestPaths compares are taken within one function
+    e.CountAt["in function"] = f.Line // U13
+    if IsTemplate(f) {
+        e.CountAt["template {f.Line}"] = 1
+        e.Unread = UnreadNames(e, f)
+    } else {
+        e.Unread = null
+    }
+
+    e.CountAt["in body"] = f.Line // J17
+    e.Class = ""
+    e.Initializing = -1
+    // K21: a method of an `impl` block stands outside its class, whose private members it does not see
+    if f.Id.Contains(".") && !OfBlock(f) {
+        e.Class = f.Id.Split(".")[0]
+        member = f.Id.Split(".")[1]
+        if member.EndsWith("=") {
+            // D16: the initializer of a field of the body (DataBody)
+            e.Initializing = FieldIndex(TheRecord(e, e.Class), member.Substring(0, member.Bytes.Count - 1))
+        }
+    }
+
+    e.Amid = f.Place
+    if f.Place != null {
+        e.Class = ClassOfBlock(e, f.Place)
+    }
+
+    EntersFunction(e, f)
+    e.Returns = f.Type
+    e.Depth = 0
+    StatesInSight(e)
+    if e.InTest {
+        RunsInSight(e)
+    }
+
+    if IsTemplate(f) || InStd(e.Files, f.Line) {
+        NamesHidden(e)
+    }
+
+    e.Known = Map<string, int>()
+    e.Gone = 0
+    e.TestIr = ""
+    Push(e)
+    mut parameters = List<string>()
+    for k in 0..<f.Params.Count {
+        p = f.Params[k]
+        for j in 0..<k {
+            if f.Params[j].Id == p.Id {
+                return Unsupported(p.Line, "two parameters of one name")
+            }
+        }
+
+        if !IsPrimary(f) {
+            // K10: the parameters of the constructor of a class with a base are its fields (Maker)
+            FreshParameter(e, p.Id, p.Line)
+        }
+
+        if p.Mut {
+            // M7: the place of the caller's variable, which the function changes in place
+            e.VarAt[p.Id] = e.Vars.Count
+            e.Vars.Add(Var(p.Id, p.Type, true, 1, p.Line, e.Depth, "%p{k}", false, true))
+            parameters.Add("ptr %p{k}")
+        } else if p.Id == "this" && IsClass(e, p.Type) && Related(e, e.Class) {
+            // K6: the pair of an instance's address and its class's table, which a method of a class no other derives from takes apart
+            slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
+            mut self = "%p{k}"
+            if !Fat(e, p.Type) {
+                self = Got(e, "extractvalue %stage1.obj %p{k}, 0")
+            }
+
+            Line(e, "  store {Ir(p.Type)} {self}, ptr {slot}")
+            parameters.Add("%stage1.obj %p{k}")
+        } else {
+            slot = Declared(e, p.Id, p.Type, false, ParameterKind(e, f, p), p.Line)
+            if p.Moves {
+                BindNamed(e, p.Id, List<string>(), p.Line)
+            }
+
+            Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
+            parameters.Add("{Ir(p.Type)} %p{k}")
+        }
+    }
+
+    PureParameters(e, f)
+    e.Building = false
+    e.Making = IsConstructor(f) && e.Derived.ContainsKey(e.Class)
+    Waited(e, f)
+    Undertaken(e, f)
+    if IsConstructor(f) {
+        Construction(e, f)
+    }
+
+    StoresFirst(e, f)
+    if CountsZeros(e, f) {
+        ZerosCounted(e)
+    }
+
+    Counts(e, f.Declared)
+    EmitBlock(e, f.Body, "", "")
+    if e.Building {
+        Built(e, f)
+    }
+
+    ends = e.Owed.Count > 0 && Flow(f.Body) != 1
+    if f.Type == VoidType() {
+        if ends {
+            Answered(e, "")
+        }
+
+        Pop(e)
+        Line(e, "  ret void")
+    } else if SuccessIsVoid(e, f.Type) {
+        made = MakeUnion(e, f.Type, VoidType(), "")
+        if ends {
+            Answered(e, made)
+        }
+
+        Pop(e)
+        Line(e, "  ret {Ir(f.Type)} {made}")
+    } else {
+        // V5 before F3: an unread variable of the function's scope fails first
+        Pop(e)
+        flow = FlowHere(e, f.Body)
+        if flow == 0 {
+            return Fail(f.Line, "missing-return", "the end of `{NameAlone(f.Id)}` can be reached without a `return` (F3)")
+        }
+
+        if flow == 2 {
+            return Unsupported(f.Line, "a function whose end this compiler does not know to be reached or not, which missing-return may refuse")
+        }
+
+        Line(e, "  unreachable")
+    }
+
+    e.Owed = List<Duty>()
+    Enters(e, "")
+    SitesEnd(e, WithSets(e, Symbol(e, f)))
+    Close(e, "define internal {ResultIr(e, f)} {WithSets(e, Symbol(e, f))}({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{Attributed(e)}{debug} \{")
+}
+
+// R16: the IR type of the result in the definition of a function of the file, extended (Extension) for one of the C calling convention.
+string ResultIr(Emit e, Function f) {
+    if IsOwnC(e, f) {
+        return CResult(f.Type)
+    }
+
+    return Ir(f.Type)
+}
+
+// R16: the IR type of an argument given to a function of the file, extended (Extension) for one of the C calling convention.
+string Passed(Emit e, Function f, Type type) {
+    if IsOwnC(e, f) {
+        return CType(type)
+    }
+
+    return Ir(type)
+}
+
+// K14: the call a constructor of a class's body starts with (ParseConstructor), `: this` or `: base`, or another callee where it writes
+// none.
+string ChainOf(Function f) {
+    mut chain = ""
+    if f.Body.Items.Count > 0 {
+        match f.Body.Items[0] {
+            Run s => chain = s.Target.Callee
+            else => chain = ""
+        }
+    }
+
+    return chain
+}
+
+Fail MustChain(Function f, Record r) => Fail(f.Line, "constructor-must-chain", "a further constructor of `{r.Id}`, which has a primary constructor, calls it first, with `: this(...)` (K14)")
+
+// K14: what a constructor of a class's body runs before its block: the call of another, its first statement (Chain), which a class with a
+// primary constructor needs, else `constructor-must-chain`; or, with none, the values of the fields of the body in their order
+// (BodyFields), after which the block assigns the fields without one. What the flow of the block shows of each such field stands in
+// `Known` as two marks, `-Name` where no path so far assigned it and `+Name` where every path did, as the C# checker's `Building`
+// keeps them, so that a join and a loop read them as they read what is known not null (Meet, Looped).
+void | Fail Construction(Emit e, Function f) {
+    r = TheRecord(e, e.Class)
+    chain = ChainOf(f)
+    if chain == ": this" || IsPrimary(f) {
+        return
+    }
+
+    if HasPrimary(r) {
+        return MustChain(f, r)
+    }
+
+    if chain == ": base" && r.Kin.Base != "" {
+        return
+    }
+
+    if r.Kin.Base != "" {
+        // K14: C#'s implied `base()`, which runs before the block
+        if !TakesNothing(e, TheRecord(e, r.Kin.Base)) {
+            return NothingFits(f.Line, r.Id, r.Kin.Base)
+        }
+
+        BaseCall(e, Call(f.Line, ": base", List<Expr>()))
+        return
+    }
+
+    if chain == ": base" {
+        return Fail(f.Line, "syntax", "`: base(...)` in a constructor of `{r.Id}`, which has no base class (K14)")
+    }
+
+    e.Building = true
+    e.Leaves = List<Jump>()
+    for x in r.Fields {
+        if ByConstructor(e, r.Id, x) {
+            e.Known["-{x.Id}"] = 1
+        }
+    }
+
+    self = This(e)
+    BodyFields(e, r, self.Ir, f.Line, false)
+}
+
+// K14: after the block of a constructor that calls no other: a field without a value of its own that a path to an end of it, or to a
+// `return`, leaves unassigned is `field-unassigned` at the constructor's line; where stage 1 does not decide whether a path reaches that
+// end, it is not read.
+void | Fail Built(Emit e, Function f) {
+    e.Building = false
+    mut ends = e.Leaves
+    end = Flow(f.Body)
+    if end != 1 {
+        ends.Add(Jump(e.Known, end))
+    }
+
+    for x in TheRecord(e, e.Class).Fields {
+        for at in ends {
+            if ByConstructor(e, e.Class, x) && !at.Known.ContainsKey("+{x.Id}") {
+                if at.Way != 0 {
+                    return Unsupported(f.Line, "a constructor with an end that leaves a field unassigned, which stage 1 does not know to be reached or not")
+                }
+
+                return Fail(f.Line, "field-unassigned", "a path through this constructor of `{e.Class}` ends with `{x.Id}` unassigned: a field without `=` takes its value from every constructor that calls no other (K14)")
+            }
+        }
+    }
+}
+
+// K14: a read of a field of the instance by its name alone: in the block of a constructor `field-unassigned` before every path to it
+// assigned the field; and in the value of a field, which runs before that block, a field a constructor assigns is not read.
+void | Fail Readable(Emit e, string id, int line) {
+    r = TheRecord(e, e.Class)
+    at = FieldIndex(r, id)
+    if at >= 0 && (e.CountAt["requiring"] ?? 0) == 2 {
+        return Unsupported(line, "a lambda in a `requires` of a constructor that reads a field, while no field holds its value (I4, K14)")
+    }
+
+    if at >= 0 && e.CountAt.ContainsKey("requiring") {
+        return Fail(line, "field-unassigned", "`{id}` is read by a `requires` of this constructor, which is checked before the constructor assigns any field (I4, K14)")
+    }
+
+    if at < 0 || !r.Class || !(e.Building || e.Initializing >= 0 || InConstructor(e)) || !ByConstructor(e, r.Id, r.Fields[at]) {
+        return
+    }
+
+    if e.Initializing >= 0 {
+        return Unsupported(line, "a value of a field that reads a field a constructor assigns")
+    }
+
+    if !e.Known.ContainsKey("+{id}") {
+        if InConstructor(e) {
+            return Unsupported(line, "a lambda that reads `{id}` before the constructor assigns it on every path (K14, F15)")
+        }
+
+        return Fail(line, "field-unassigned", "`{id}` is read before this constructor assigns it on every path (K14)")
+    }
+}
+
+// K14: `this` and a method of the instance in the block of a constructor, which is not read before every field is assigned, since it
+// would reach a field with no value.
+void | Fail Whole(Emit e, int line) {
+    if e.CountAt.ContainsKey("requiring") {
+        return Unsupported(line, "`this` or a method of the instance in a `requires` of a constructor, which runs before the constructor assigns a field (I4)")
+    }
+
+    if e.Making {
+        // K6, K14: an override could read a field of the derived class, which its constructor has not given yet; the C# checker says `not
+        // supported` to it too
+        return Unsupported(line, "`this` or a method of the instance in a constructor of a class another one derives from (K14)")
+    }
+
+    if !e.Building && !InConstructor(e) {
+        return
+    }
+
+    for x in TheRecord(e, e.Class).Fields {
+        if ByConstructor(e, e.Class, x) && !e.Known.ContainsKey("+{x.Id}") {
+            return Unsupported(line, "a use of the instance before its constructor assigns every field on every path")
+        }
+    }
+}
+
+// K14, F13: the constructor a construction picks: the primary one, or the empty one of a class with none in its body, or with
+// `body` one of the body, by the arguments' types where they are more than one (Fitting).
+Function | Fail Constructed(Emit e, Call c, Record r, bool body) {
+    mut among = List<Function>()
+    if body {
+        for f in FunctionsUnder(e, r.Id) {
+            if f.Id.StartsWith("{r.Id}.new ") {
+                among.Add(f)
+            }
+        }
+    } else if r.Kin.Base != "" {
+        among.Add(e.Functions[PrimaryOf(e, r.Id)])
+    }
+
+    if r.Kin.Base == "" && (HasPrimary(r) || among.Count == 0) {
+        among.Insert(0, Primary(e, r))
+    }
+
+    if among.Count == 1 {
+        return among[0]
+    }
+
+    return Fitting(e, c, among, 1)
+}
+
+// K14: the first statement of a constructor written `: this(...)`: a construction into the instance's own block by the primary
+// constructor, in a class that has one, else by another of the body (Constructed), its arguments read as a `static` member's code is,
+// since no instance exists where they stand (K7, K19). Calls that come back to the constructor they start from are not read.
+Value | Fail Chain(Emit e, Call c) {
+    r = TheRecord(e, e.Class)
+    self = This(e)
+    at = Find(e, "this")
+    line = c.Line
+    e.VarAt.Remove("this")
+    f = Constructed(e, c, r, !HasPrimary(r))
+    if f.Id.EndsWith(".new 0") {
+        Filled(e, c, r, Placement(e, self.Type, self.Ir))
+    } else {
+        from = "{r.Id}.new {line}"
+        e.Chains[from] = f.Id
+        mut to = f.Id
+        while to != "" && to != from {
+            to = e.Chains[to] ?? ""
+        }
+
+        if to == from {
+            return Unsupported(line, "`: this(...)` calls that come back to the constructor they start from")
+        }
+
+        Called(e, c, f, c.Args, Viewed(e, self))
+    }
+
+    e.VarAt["this"] = at
+    return Value(VoidType(), "", false)
+}
+
+// O1, O10: whether a function's success is `void`: its result, or the first case of its union.
+bool SuccessIsVoid(Emit e, Type type) => type == VoidType() || (IsUnion(type) && CasesOf(e, type)[0] == VoidType())
+
+// F3, as the C# checker's flow reads a block: whether its end can be reached (0), cannot (1), or this compiler does not decide it
+// (2). A statement that ends ends the block: `return`, `throw` (O6), `break` and `continue`; an `if` whose branches both end, or,
+// where its condition is `true` or `false`, the branch it takes; a `while true` with no `break` of its own; a `match` whose arms all
+// end. A condition is read as the constant it folds to (Settled).
+int Flow(Block b) => FlowOf(b, true)
+
+// F3, T37: the flow of a block, where no path goes on after a `const assert` that is false or, without `stops`, where one goes on: code that this
+// compiler reads only where its end is reached is read with such an assert too, since the assert's own error is what stops the build.
+int FlowOf(Block b, bool stops) {
+    mut flow = 0
+    for s in b.Items {
+        f = FlowAfter(s, stops, b.Uses)
+        if f == 1 {
+            return 1
+        }
+
+        if f == 2 {
+            flow = 2
+        }
+    }
+
+    return flow
+}
+
+// The flow after one statement of a block, whose `Uses` says whether an expression of it can hold a use of a keyword.
+int StatementFlow(Stmt s, bool uses) => FlowAfter(s, true, uses)
+
+int FlowAfter(Stmt s, bool stops, bool uses) {
+    mut flow = 0
+    match s {
+        Return => flow = 1
+        Throw => flow = 1
+        Run r => {
+            // S23: no path goes on after `Environment.Exit`, and T37: none after a `const assert` that is false, which stops the build
+            if IsExit(r.Target) || (stops && r.Target.Callee == "const assert" && Settled(r.Target.Args[0]) == 0) {
+                flow = 1
+            }
+        }
+        Break => flow = 1
+        Continue => flow = 1
+        RawBlock r => flow = FlowOf(r.Body, stops)
+        Deadline d => flow = FlowOf(d.Body, stops)
+        Together t => flow = TogetherFlow(t, stops)
+        Expansion x => flow = FlowOf(x.Body, stops)
+        If x => flow = Branches(x.Condition, FlowOf(x.Then, stops), FlowOf(x.Else, stops))
+        While w => {
+            if Dynamic(w.Condition) {
+                flow = 0
+            } else {
+                flow = Settled(w.Condition)
+                if flow == 1 {
+                    breaks = Breaks(w.Body, w.Label, false)
+                    if breaks == 1 {
+                        flow = 0
+                    } else if breaks == 2 {
+                        flow = 2
+                    }
+                }
+            }
+        }
+        MatchStmt m => {
+            mut all = 1
+            for arm in m.Arms {
+                f = FlowOf(arm.Body, stops)
+                if f == 0 {
+                    all = 0
+                } else if f == 2 && all == 1 {
+                    all = 2
+                }
+            }
+
+            flow = all
+        }
+        else => flow = 0
+    }
+
+    return flow == 1 || !uses ? flow : Unreached(flow, RunFlow(s, stops))
+}
+
+// J11, F3: the flow after what a statement runs on every path before it does anything itself: its expression, the value it gives a variable or a
+// field, or its condition, which end the statement where they run a use of a keyword whose statements end (EndsInUse), as the C#
+// checker's `Runs` reads them.
+int RunFlow(Stmt s, bool stops) {
+    mut flow = 0
+    match s {
+        Run r => flow = CallEnds(r.Target, stops)
+        Print p => flow = EndsInUse(p.Value, stops)
+        Declare d => flow = EndsInUse(d.Value, stops)
+        Assign a => flow = EndsInUse(a.Value, stops)
+        SetField f => flow = EndsInUse(f.Value, stops)
+        If x => flow = EndsInUse(x.Condition, stops)
+        While w => flow = EndsInUse(w.Condition, stops)
+        else => flow = 0
+    }
+
+    return flow
+}
+
+// J11, F3: whether every path through an expression runs a use of a keyword as an expression whose statements end (1), none does (0), or this
+// compiler does not decide it (2), through the forms alone that the C# checker's `EndsAlways` reads: the operands of an operator but
+// for the right side of `&&`, `||` and `??`, a conditional's condition, a member's target and what a call is given (CallEnds).
+int EndsInUse(Expr x, bool stops) {
+    mut ends = 0
+    match x {
+        KeywordValue v => ends = Unreached(FlowOf(v.Use.Body, stops), EndsInUse(v.Last, stops))
+        Unary u => ends = EndsInUse(u.Operand, stops)
+        Infix b => {
+            ends = EndsInUse(b.Left, stops)
+            if ends != 1 && b.Op != "&&" && b.Op != "||" && b.Op != "??" {
+                ends = Unreached(ends, EndsInUse(b.Right, stops))
+            }
+        }
+        Either c => ends = EndsInUse(c.Condition, stops)
+        Member m => ends = EndsInUse(m.Target, stops)
+        Call c => ends = CallEnds(c, stops)
+        else => ends = 0
+    }
+
+    return ends
+}
+
+// J11, F3: what a call runs on every path, for EndsInUse: what it is called on and its arguments, in a chain what it is called on alone, and what stands after a mark
+// or in parentheses; a list literal's items, and the forms this compiler reads as calls and the C# compiler as forms of their own, are not read.
+int CallEnds(Call c, bool stops) {
+    if c.Args.Count == 0 || c.Callee == "[" || c.Callee == "send" || c.Callee == "duration" {
+        return 0
+    }
+
+    first = EndsInUse(c.Args[0], stops)
+    if first == 1 || c.Callee.StartsWith("?") || (c.Callee.StartsWith(".") && InChain(c.Args[0])) {
+        return first
+    }
+
+    if c.Callee.Contains(" ") {
+        return c.Callee == "vouch " || c.Callee == "( " || IsMoving(c.Callee) || c.Callee.StartsWith("copy ") ? first : 0
+    }
+
+    mut ends = first
+    for i in 1..<c.Args.Count {
+        ends = Unreached(ends, EndsInUse(c.Args[i], stops))
+    }
+
+    return ends
+}
+
+// F3: the flow of the body of a function or a lambda, in a copy of generic code as the copy runs it.
+int | Fail FlowHere(Emit e, Block b) => Flow(e.Bound.Count > 0 || Flow(b) == 2 ? Decided(e, b) : b)
+
+// F3, T33, T37: the block as the copy read here runs it, for its flow (Flow): a `match` on the kind of a type parameter as the arm the copy takes
+// (KindArm), a condition that the copy settles as its value (KnownOf), one that reads a member of the type around it as a variable's, since none is
+// a constant (K7), and a `const assert` that it finds false as one of `false`.
+Block | Fail Decided(Emit e, Block b) {
+    mut items = List<Stmt>()
+    for s in b.Items {
+        match s {
+            MatchStmt m => {
+                name = KindRead(e, m.Subject)
+                if name != "" {
+                    arm = KindArm(e, name, m.Line, m.Arms)
+                    items.Add(If(m.Line, 0, Truth(m.Line, true), Decided(e, arm.Body), Block(List<Stmt>())))
+                } else {
+                    mut arms = List<MatchArm>()
+                    for arm in m.Arms {
+                        arms.Add(arm with { Body = Decided(e, arm.Body) })
+                    }
+
+                    items.Add(m with { Arms = arms })
+                }
+            }
+            If x => items.Add(x with { Condition = DecidedCondition(e, x.Condition), Then = Decided(e, x.Then), Else = Decided(e, x.Else) })
+            While w => items.Add(w with { Condition = DecidedCondition(e, w.Condition), Body = Decided(e, w.Body) })
+            RawBlock r => items.Add(r with { Body = Decided(e, r.Body) })
+            Deadline d => items.Add(d with { Body = Decided(e, d.Body) })
+            Expansion x => items.Add(x with { Body = Decided(e, x.Body) })
+            Run r => {
+                if r.Target.Callee == "const assert" {
+                    items.Add(Run(r.Line, r.Target with { Args = [DecidedCondition(e, r.Target.Args[0]), r.Target.Args[1]] }))
+                } else {
+                    items.Add(s)
+                }
+            }
+            else => items.Add(s)
+        }
+    }
+
+    return Block(items)
+}
+
+// The type parameter whose kind an expression reads, `T.Kind`, the empty string for any other.
+string KindRead(Emit e, Expr x) {
+    mut name = ""
+    match x {
+        Member m => name = m.Id == "Kind" && Lowers(e, x) ? Root(m.Target) : ""
+        else => name = ""
+    }
+
+    return name
+}
+
+// A condition as `true` or `false` where the copy settles it, as `this` where it reads a member of the type around it, else as it stands.
+Expr | Fail DecidedCondition(Emit e, Expr x) {
+    if NamesMember(e, x) {
+        return Name(LineOf(x), "this")
+    }
+
+    known = KnownOf(e, x)
+    return known.Type == BoolType() ? Truth(LineOf(x), known.Ir == "true") : x
+}
+
+// The flow after an `if` of these branches: where the condition is a constant (Settled), the branch it takes; else the end is reached
+// where a branch reaches it.
+int Branches(Expr condition, int then, int other) {
+    mut flow = 0
+    if Dynamic(condition) || then == other {
+        if then == 0 || other == 0 {
+            flow = 0
+        } else if then == 1 && other == 1 {
+            flow = 1
+        } else {
+            flow = 2
+        }
+    } else {
+        way = Settled(condition)
+        if way == 1 {
+            flow = then
+        } else if way == 0 {
+            flow = other
+        } else {
+            flow = 2
+        }
+    }
+
+    return flow
+}
+
+// Whether a `while true` has a `break` of its own: none (0), one that is reached (1), or one in an `if` whose condition this compiler
+// does not judge (2); one that no path reaches, after a statement that ends or in a branch a constant condition never takes, is none; a `break` of a loop inside it is that loop's. A `break` in an arm of a postfix `else` of a call a statement
+// holds, in its value, its condition, its subject or a `for`'s range, is the loop's too (O5, HeldBreaks), as the C# checker's flow
+// reads it. In a loop inside it (`inner`), a `break` is its own by its label alone (C12).
+int Breaks(Block b, string label, bool inner) {
+    if inner && label == "" {
+        return 0
+    }
+
+    mut found = 0
+    mut open = 0
+    for i in 0..<b.Items.Count {
+        s = b.Items[i]
+        mut f = 0
+        match s {
+            Break k => {
+                f = HeldBreaks(k.Value, label, inner)
+                if (k.Label == "" && !inner) || (k.Label != "" && k.Label == label) {
+                    f = Broken(f, 1)
+                }
+            }
+            RawBlock r => f = Breaks(r.Body, label, inner)
+            Deadline d => f = Broken(Breaks(d.Body, label, inner), HeldBreaks(d.Bound, label, inner))
+            Expansion x => f = Breaks(x.Body, label, inner)
+            If x => {
+                then = Breaks(x.Then, label, inner)
+                other = Breaks(x.Else, label, inner)
+                f = Broken(then, other)
+                if f > 0 && !Dynamic(x.Condition) {
+                    way = Settled(x.Condition)
+                    if way == 1 {
+                        f = then
+                    } else if way == 0 {
+                        f = other
+                    } else {
+                        f = 2
+                    }
+                }
+
+                f = Broken(f, HeldBreaks(x.Condition, label, inner))
+            }
+            MatchStmt m => {
+                f = HeldBreaks(m.Subject, label, inner)
+                for arm in m.Arms {
+                    f = Broken(f, Breaks(arm.Body, label, inner))
+                }
+            }
+            Handle h => f = HeldBreaks(h.Value, label, inner)
+            Print p => f = HeldBreaks(p.Value, label, inner)
+            Run r => f = HeldBreaks(r.Target, label, inner)
+            Assign a => f = HeldBreaks(a.Value, label, inner)
+            SetField t => f = HeldBreaks(t.Value, label, inner)
+            Declare d => f = HeldBreaks(d.Value, label, inner)
+            Return r => f = HeldBreaks(r.Value, label, inner)
+            Throw t => f = HeldBreaks(t.Value, label, inner)
+            While w => {
+                f = Breaks(w.Body, label, true)
+                if f > 0 && !Dynamic(w.Condition) {
+                    way = Settled(w.Condition)
+                    if way == 0 {
+                        f = 0
+                    } else if way == 2 {
+                        f = 2
+                    }
+                }
+
+                f = Broken(f, HeldBreaks(w.Condition, label, true))
+            }
+            For l => {
+                f = Broken(Breaks(l.Body, label, true), Broken(HeldBreaks(l.From, label, inner), HeldBreaks(l.To, label, inner)))
+                // S16: an arm of its `else` stands after the loop
+                for arm in l.Arms {
+                    f = Broken(f, Broken(Breaks(arm.Body, label, inner), HeldBreaks(arm.Result, label, inner)))
+                }
+            }
+            else => f = 0
+        }
+
+        if f > 0 && open == 2 {
+            f = 2
+        }
+
+        found = Broken(found, f)
+        if i < b.Items.Count - 1 {
+            ended = StatementFlow(s, b.Uses)
+            if ended == 1 {
+                return found
+            }
+
+            open = Max(open, ended)
+        }
+    }
+
+    return found
+}
+
+// O5: the `Breaks`, joined (Broken), of the blocks of the arms of a postfix `else` inside an expression, and of their values, so that a `break`
+// of such an arm counts as one the loop around the call takes, reached (1) as one in an `if` of a condition read when the program
+// runs is; a call's arguments, an operand, a member's target, a conditional's condition and sides, the body of a `loop` that gives a
+// value, a valued `match`'s subject and values and a string's holes are walked, 0 for the rest.
+int HeldBreaks(Expr x, string label, bool inner) {
+    mut found = 0
+    match x {
+        Rescue r => {
+            found = HeldBreaks(r.Target, label, inner)
+            for arm in r.Arms {
+                found = Broken(found, Broken(Breaks(arm.Body, label, inner), HeldBreaks(arm.Result, label, inner)))
+            }
+        }
+        Call c => {
+            for a in c.Args {
+                found = Broken(found, HeldBreaks(a, label, inner))
+            }
+        }
+        Unary u => found = HeldBreaks(u.Operand, label, inner)
+        Infix b => found = Broken(HeldBreaks(b.Left, label, inner), HeldBreaks(b.Right, label, inner))
+        Member m => found = HeldBreaks(m.Target, label, inner)
+        Either c => found = Broken(HeldBreaks(c.Condition, label, inner), Broken(HeldBreaks(c.Then, label, inner), HeldBreaks(c.Else, label, inner)))
+        Endless l => found = Breaks(Block(l.Body), label, true)
+        MatchExpr m => {
+            found = HeldBreaks(m.Subject, label, inner)
+            for arm in m.Arms {
+                found = Broken(found, HeldBreaks(arm.Result, label, inner))
+            }
+        }
+        Interp s => {
+            for p in s.Parts {
+                if p.Hole {
+                    found = Broken(found, HoleBreaks(p, label, inner))
+                }
+            }
+        }
+        else => found = 0
+    }
+
+    return found
+}
+
+// C11: whether a `break` of the loop, reached or not, gives a value, as the C# checker's `BreaksGiveValues` asks it of a loop a template ends
+// in; in a loop inside it (`inner`), a `break` is its own by its label alone (C12).
+bool GivesBreaks(Block b, string label, bool inner) {
+    mut found = false
+    for s in b.Items {
+        mut gives = false
+        match s {
+            Break k => gives = (k.Valued && (k.Label == "" ? !inner : k.Label == label)) || HoldsGivenBreak(k.Value, label, inner)
+            If x => gives = HoldsGivenBreak(x.Condition, label, inner) || GivesBreaks(x.Then, label, inner) || GivesBreaks(x.Else, label, inner)
+            While w => gives = HoldsGivenBreak(w.Condition, label, true) || GivesBreaks(w.Body, label, true)
+            For l => gives = HoldsGivenBreak(l.From, label, inner) || HoldsGivenBreak(l.To, label, inner) || GivesBreaks(l.Body, label, true) || ArmsGiveBreaks(l.Arms, label, inner)
+            MatchStmt m => gives = HoldsGivenBreak(m.Subject, label, inner) || ArmsGiveBreaks(m.Arms, label, inner)
+            Handle h => gives = HoldsGivenBreak(h.Value, label, inner)
+            SetField t => gives = HoldsGivenBreak(t.Value, label, inner)
+            Return r => gives = HoldsGivenBreak(r.Value, label, inner)
+            Throw t => gives = HoldsGivenBreak(t.Value, label, inner)
+            RawBlock r => gives = GivesBreaks(r.Body, label, inner)
+            Deadline d => gives = HoldsGivenBreak(d.Bound, label, inner) || GivesBreaks(d.Body, label, inner)
+            Expansion x => gives = GivesBreaks(x.Body, label, inner)
+            Assign a => gives = HoldsGivenBreak(a.Value, label, inner)
+            Declare d => gives = HoldsGivenBreak(d.Value, label, inner)
+            Run r => gives = HoldsGivenBreak(r.Target, label, inner)
+            Print p => gives = HoldsGivenBreak(p.Value, label, inner)
+            else => gives = false
+        }
+
+        found = found || gives
+    }
+
+    return found
+}
+
+bool ArmsGiveBreaks(List<MatchArm> arms, string label, bool inner) {
+    mut found = false
+    for arm in arms {
+        found = found || GivesBreaks(arm.Body, label, inner)
+    }
+
+    return found
+}
+
+// O5: whether such a `break` stands in an arm of a postfix `else` inside an expression, in a hole of a string (L6) or in a `loop` that is one (C11)
+// among them.
+bool HoldsGivenBreak(Expr x, string label, bool inner) {
+    mut found = false
+    match x {
+        Rescue r => found = ArmsGiveBreaks(r.Arms, label, inner)
+        Endless l => found = GivesBreaks(Block(l.Body), label, true)
+        Interp s => {
+            for p in s.Parts {
+                found = found || (p.Hole && HoleGivesBreak(p, label, inner))
+            }
+        }
+        else => found = false
+    }
+
+    for part in InnerParts(x) {
+        found = found || HoldsGivenBreak(part, label, inner)
+    }
+
+    return found
+}
+
+bool HoleGivesBreak(Part p, string label, bool inner) {
+    hole = ParseHole(p) else {
+        Fail => return false
+    }
+
+    return HoldsGivenBreak(hole, label, inner)
+}
+
+// O5, L6: the `HeldBreaks` of a hole's expression, parsed again as the emitter parses it (`ParseHole`); `ParseTemplate` parsed every
+// hole before, so none fails here, and one that did would give 2.
+int HoleBreaks(Part p, string label, bool inner) {
+    hole = ParseHole(p) else {
+        Fail => return 2
+    }
+
+    return HeldBreaks(hole, label, inner)
+}
+
+// F3, N3, T6: the value of a condition that is a constant, `true` (1) or `false` (0), as the C# checker's `ConstantCondition` folds it; 2
+// for one of a value of an enum, of a real number, of a limit or a conversion, of an order of strings, of a sum of times or of a constant type
+// parameter, which this compiler does not fold.
+int Settled(Expr x) {
+    v = AsConstant(x)
+    if v.Type != BoolType() {
+        return 2
+    }
+
+    return v.Ir == "true" ? 1 : 0
+}
+
+// C5, F3: what two parts of a loop's body say of its `break` (Breaks): one that is reached settles that the loop ends, whatever the other is.
+int Broken(int a, int b) => a == 1 || b == 1 ? 1 : Max(a, b)
+
+int Max(int a, int b) {
+    if a > b {
+        return a
+    }
+
+    return b
+}
+
+// Whether an expression's value depends on a variable or a call, and so is no constant the C# checker folds: a name but one of a constant
+// type parameter, whose value a copy folds (T35), a member but one of a constant (IsConstant) and `T.Kind`, which a copy folds too (T33), a
+// call that is no time literal and no conversion of a constant, a `match`, a postfix `else`, a lambda, a conditional, a `loop`, a use of a keyword, or
+// a test of a class of instructions. Of an operator, a side that is one (Varies).
+bool Dynamic(Expr x) {
+    mut dynamic = false
+    match x {
+        Name n => dynamic = !n.Constant
+        Call c => dynamic = c.Callee != "duration" && !IsConstant(x)
+        MatchExpr => dynamic = true
+        Rescue => dynamic = true
+        Lambda => dynamic = true
+        Either => dynamic = true
+        Endless => dynamic = true
+        KeywordValue => dynamic = true
+        Unary u => dynamic = Dynamic(u.Operand)
+        Infix b => dynamic = Varies(b.Left, b.Right) || Varies(b.Right, b.Left)
+        Member m => dynamic = !IsConstant(x) && (IsClassTest(m) || (Dynamic(m.Target) && !ReadsKind(x)))
+        else => dynamic = false
+    }
+
+    return dynamic
+}
+
+// D18, T33, T35: whether a side of an operator depends on a variable or a call (Dynamic). A member of a name with a capital can be a value of an
+// `enum`, which is none: the other side is one of the same `enum` then, with the same name before its `.`, or `T.Kind`, or a constant type
+// parameter, whose value a copy folds.
+bool Varies(Expr side, Expr other) {
+    owner = CaseOwner(side)
+    return Dynamic(side) && (owner == "" || !(ReadsKind(other) || IsTypeConstant(other) || CaseOwner(other) == owner))
+}
+
+// T35: whether an expression is the name of a constant type parameter.
+bool IsTypeConstant(Expr x) => match x {
+    Name n => n.Constant
+    else => false
+}
+
+// The name with a capital before the `.` of a member, `Color` of `Color.Red`, or that of both sides of an operator, `Color.Red | Color.Blue`
+// (D20); the empty string for every other expression.
+string CaseOwner(Expr x) {
+    mut owner = ""
+    match x {
+        Member m => owner = Capital(m.Target)
+        Unary u => owner = CaseOwner(u.Operand)
+        Infix b => {
+            left = CaseOwner(b.Left)
+            owner = left != "" && left == CaseOwner(b.Right) ? left : ""
+        }
+        else => owner = ""
+    }
+
+    return owner
+}
+
+// The name an expression is, where it starts with a capital, else the empty string.
+string Capital(Expr x) => match x {
+    Name n => IsCapitalWord(n.Id) ? n.Id : ""
+    else => ""
+}
+
+// T33: whether an expression reads the kind of a type, `T.Kind`, or a member of that name of a variable whose name starts with a capital.
+bool ReadsKind(Expr x) => match x {
+    Member m => m.Id == "Kind" && Capital(m.Target) != ""
+    else => false
+}
+
+// The statements of a block that is no arm of `else` (Statements).
+void | Fail EmitBlock(Emit e, Block b, string exit, string again) {
+    Statements(e, b, exit, again, false)
+}
+
+// F3, N3: the statements after one whose end no path reaches (StatementFlow), a `return` among them, are read as code no path reaches
+// (`Gone`), to the end of the block, and written into a block of the IR that nothing jumps to (Ended), as the C# checker's `CheckStatements` reads them. In the block of an arm of `else` (`arm`), the statements before the
+// last read no case a bare `throw` throws, as the C# checker's `CheckElseArmBody` reads them (O7).
+void | Fail Statements(Emit e, Block b, string exit, string again, bool arm) {
+    StatementsFrom(e, InPass(e, b), 0, exit, again, arm)
+}
+
+// The statements of a block from the place `from` on (Statements); from the first that a test guards for sets the function being emitted
+// lacks, the rest as a guarded block's function (R18, EmitGuarded).
+void | Fail StatementsFrom(Emit e, Block b, int from, string exit, string again, bool arm) {
+    gone = e.Gone
+    bare = e.Bare
+    clean = UpperClean(e)
+    last = b.Items.Count - 1
+    mut whole = true
+    for i in from..<b.Items.Count {
+        if NewGuards(e).Count > 0 {
+            e.Bare = bare
+            EmitGuarded(e, NewGuards(e), b, i, exit, again, arm)
+            whole = false
+            break
+        }
+
+        if arm && i < last {
+            e.Bare = NoBare()
+        } else {
+            e.Bare = bare
+        }
+
+        StatementAt(e, b, i, exit, again)
+    }
+
+    if whole {
+        CountsBlock(e, b.Counted, b.Items.Count)
+    }
+
+    UpperLeft(e, clean)
+    e.Gone = gone
+}
+
+// One statement of a block, and whether a path goes on behind it. One around which nothing is noted is EmitStatement without its frame, of which
+// each statement inside another would take one more of the stack (issue K958).
+void | Fail StatementAt(Emit e, Block b, int at, string exit, string again) {
+    CountsBlock(e, b.Counted, at)
+    CleanUpperHalves(e)
+    if e.Recovers >= 2 {
+        Recovered(e, b.Items[at], exit, again)
+    } else if HasMoves(e) || Purely(e) {
+        EmitStatement(e, b.Items[at], exit, again)
+    } else {
+        taken = e.Takes.Count
+        StatementAlone(e, b.Items[at], exit, again)
+        Dropped(e, taken)
+    }
+
+    LeftAt(e, b, at)
+}
+
+void LeftAt(Emit e, Block b, int at) {
+    e.Gone = Unreached(e.Gone, StatementFlow(b.Items[at], b.Uses))
+}
+
+// O7: what a bare `throw` throws outside every arm of `else`: nothing, `throw-needs-value`.
+BareCase NoBare() => BareCase(0, Value(NoType(), "", false), List<Type>())
+
+// N3: whether the C# checker reads a point as one no path reaches (1), one a path reaches (0) or one this compiler does not decide
+// (2), where the code around it is read as `outer` and the way to it as `way`, of the same three.
+int Unreached(int outer, int way) {
+    if outer == 1 || way == 1 {
+        return 1
+    }
+
+    return Max(outer, way)
+}
+
+void | Fail Scoped(Emit e, Block b, string exit, string again) {
+    Push(e)
+    EmitBlock(e, b, exit, again)
+    Pop(e)
+}
+
+// R7: a `raw` block, a block whose code may read and write raw memory, `raw-not-allowed` at its line without the grant `raw`, which
+// `std/` holds for itself (W1); a reading that goes on past errors reads the block all the same, as the C# checker does (E1).
+void | Fail EmitRaw(Emit e, RawBlock r, string exit, string again) {
+    if !Has(e.Allow, "raw") && !InStd(e.Files, r.Line) {
+        lacking = Fail(r.Line, "raw-not-allowed", NeedsGrant("a `raw` block", "raw", "R7"))
+        if e.Recovers < 2 {
+            return lacking
+        }
+
+        Noted(e, lacking)
+    }
+
+    if !InStd(e.Files, r.Line) {
+        ReachesOut(e) // E9: nobody looks into raw code
+    }
+
+    e.Raw = e.Raw + 1
+    Scoped(e, r.Body, exit, again)
+    e.Raw = e.Raw - 1
+}
+
+// R10, R15: what reads or writes raw memory, `raw-required` at its line outside every `raw` block.
+void | Fail NeedsRaw(Emit e, int line, string what, string rule) {
+    if e.Raw == 0 {
+        return Fail(line, "raw-required", "{what} stands inside a `raw` block ({rule})")
+    }
+}
+
+// A statement, whose end ends what its lambdas hold of the variables they read (M7, Takes).
+void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
+    taken = e.Takes.Count
+    if HasMoves(e) || Purely(e) {
+        NotedStatement(e, s, exit, again)
+    } else {
+        StatementAlone(e, s, exit, again)
+    }
+
+    Dropped(e, taken)
+}
+
+// A statement around which its moves are noted (M7) or what it does in a function that is read for being pure (PureStates). Apart from
+// EmitStatement, which a statement inside another enters anew, so that one without either keeps no local of this on the stack (issue K958).
+void | Fail NotedStatement(Emit e, Stmt s, string exit, string again) {
+    opened = PureStates(e, s)
+    if HasMoves(e) {
+        MovedStatement(e, s, exit, again)
+    } else {
+        StatementAlone(e, s, exit, again)
+    }
+
+    if opened >= 0 {
+        PureStated(e, s, opened)
+    }
+}
+
+void | Fail MovedStatement(Emit e, Stmt s, string exit, string again) {
+    made = BeforeMoves(e, s)
+    StatementAlone(e, s, exit, again)
+    AfterMoves(e, s, made)
+}
+
+// A statement, a region of its own (R1), whose loose values its end lets go of. This function and what it calls for a statement that holds others
+// are entered anew for each one inside another, so it keeps the locals of those alone (issue K958): the rest is LeafStatement's.
+void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
+    if e.Unread != null && OnUnread(e, s) {
+        return UnreadStatement(e, s, exit, again)
+    }
+
+    around = StatementOpened(e, s, exit, again)
+    match s {
+        If x => EmitIf(e, x, exit, again)
+        Expansion x => EmitUse(e, x, exit, again)
+        else => OtherAlone(e, s, exit, again)
+    }
+
+    StatementClosed(e, around, exit, again)
+}
+
+// What a statement keeps while the ones inside it are emitted, in a block of the heap (IfWays): what the statement around it stated, and the
+// variable it declares in a slot that outlives its region, "" for none.
+class StatementAround(Expr Stated, string Slot)
+
+// The way into a statement (StatementAlone), behind the counter of its text (Y26).
+StatementAround StatementOpened(Emit e, Stmt s, string exit, string again) {
+    At(e, StatementLine(s))
+    Counts(e, StatementNumber(s))
+    e.Exit = exit
+    e.Again = again
+    around = StatementAround(e.Stated, SlottedBy(s))
+    e.Stated = StatedBy(s)
+    Enter(e)
+    return around
+}
+
+// The end of a statement (StatementAlone). O5: the labels it was given are put back, so that a loop inside it, in the block of an arm of a
+// postfix `else`, leaves its own labels to no `else` after it in the same statement, whose arms read them (EmitRescue).
+void StatementClosed(Emit e, StatementAround around, string exit, string again) {
+    e.Exit = exit
+    e.Again = again
+    e.Stated = around.Stated
+    LeaveStatement(e, around.Slot)
+}
+
+string SlottedBy(Stmt s) => match s {
+    Declare d => d.Slot ? d.Id : ""
+    else => ""
+}
+
+// A statement that is no `if` and no use of a keyword, inside its region (StatementAlone): one that holds others, or any other (LeafStatement).
+void | Fail OtherAlone(Emit e, Stmt s, string exit, string again) {
+    match s {
+        While => Looped(e, s, exit, again)
+        For => Looped(e, s, exit, again)
+        MatchStmt m => {
+            EmitMatch(e, m.Line, m.Subject, m.Arms, false, NoType(), false, SideCases.Leave, exit, again)
+        }
+        RawBlock r => EmitRaw(e, r, exit, again)
+        Deadline d => EmitDeadline(e, d, exit, again)
+        Together t => EmitTogether(e, t)
+        else => LeafStatement(e, s, exit, again)
+    }
+}
+
+// A use of a keyword as a statement, or a block of rows (Q1, Q6), which hold statements.
+void | Fail EmitUse(Emit e, Expansion x, string exit, string again) {
+    if x.Given < 0 {
+        EmitRows(e, x, exit, again)
+        return
+    }
+
+    NamesFree(e, x)
+    ReadsNoVariable(e, x)
+    Counts(e, x.Template)
+    types = e.Bound
+    BindTypes(e, x)
+    if x.Reads.Count > 0 {
+        SlotsKept(e, x)
+        Scoped(e, x.Body, exit, again) else {
+            Fail f => return ErrorOfUse(e, x, f)
+        }
+    } else {
+        Scoped(e, x.Body, exit, again)
+    }
+
+    e.Bound = types
+}
+
+// A statement that holds no other one but in an expression, inside its region (StatementAlone).
+void | Fail LeafStatement(Emit e, Stmt s, string exit, string again) {
+    match s {
+        Print p => EmitPrint(e, p)
+        Run r => EmitRun(e, r, StatementLine(s))
+        Assign a => EmitAssign(e, a)
+        SetField f => EmitSetField(e, f)
+        Declare d => {
+            e.Whole = WholeCall(e, d.Value)
+            EmitDeclare(e, d)
+            e.Whole = false
+        }
+        Break b => EmitBreak(e, b, exit)
+        Continue k => EmitContinue(e, k, again)
+        Return r => EmitReturn(e, r)
+        Handle h => {
+            lone = LoneOpened(e, StatementLine(s), h.Value, h.Value.Target.Callee, h.Body)
+            rescued = EmitRescue(e, h.Value, true)
+            LoneClosed(e, lone)
+            Loose(e, rescued)
+        }
+        Throw t => EmitThrow(e, t)
+        Gives g => EmitGives(e, g)
+        Asm a => EmitAsm(e, a, exit, again)
+        else => return Unsupported(StatementLine(s), "a statement that holds others, as one that holds none")
+    }
+}
+
+// A call as a statement.
+void | Fail EmitRun(Emit e, Run r, int line) {
+    if IsSignatureWord(r.Target.Callee) {
+        return // I2, U67: read where the function starts (Waited, Undertaken) and at its returns (Answered)
+    }
+
+    if r.Target.Callee == "check" {
+        EmitCheck(e, r)
+        return
+    }
+
+    if r.Target.Callee == "advance " {
+        EmitAdvance(e, r)
+        return
+    }
+
+    if r.Target.Callee == MockWord() {
+        EmitMock(e, r)
+        return
+    }
+
+    if r.Target.Callee == SnapshotWord() {
+        EmitSnapshot(e, r)
+        return
+    }
+
+    if r.Target.Callee == "const assert" {
+        return EmitConstAssert(e, r)
+    }
+
+    if r.Target.Callee == "query$" || r.Target.Callee.StartsWith("written$ ") {
+        QueryAlone(e, r)
+        return
+    }
+
+    lone = LoneOpened(e, line, r.Target, r.Target.Callee, r.Body)
+    e.Whole = WholeCall(e, r.Target)
+    whole = EmitCall(e, r.Target)
+    e.Whole = false
+    LoneGives(e, whole.Type)
+    v = Unwrap(e, whole, r.Target.Line)
+    if v.Type == NoType() {
+        return Unsupported(r.Line, "a call with no type")
+    }
+
+    LoneClosed(e, lone)
+    Loose(e, v)
+}
+
+// The end of a statement's region. What an address that a keyword's slot takes leads into goes on to the region around the slot's variable, the use's
+// statement or, of a use that is an expression, the statement around it, as an argument's is held to the end of its statement (J5, R15, issue K1287).
+void LeaveStatement(Emit e, string slot) {
+    if slot != "" {
+        Alloca(e, LeaveBranch(e, e.Vars[Find(e, slot)].Type, false))
+        return
+    }
+
+    Leave(e)
+}
+
+// M7: the expression a statement evaluates, in which NothingHeld looks for what is held while a call changes a variable: a call that is
+// the statement, with its postfix `else` where it has one, the value it prints, declares a variable with, assigns, beside the variable
+// it assigns, or returns, the condition of an `if` or a `while`, and the bound of a `within`. The value a statement gives a field, the header of a `for`, the subject of a `match`, what a `throw`
+// throws and the operands of an `asm`, whose registers hold a copy of what each read (R11), stand after a mark, `<-`, so that a change in them is held to M7 (NothingHeld) and nothing else reads them as the statement's
+// own; a literal, which names nothing, where the statement is another.
+Expr StatedBy(Stmt s) {
+    mut Expr stated = Truth(0, false)
+    match s {
+        Run r => stated = r.Target
+        Print p => stated = p.Value
+        Assign a => stated = Infix(a.Line, "=", Name(a.Line, a.Id), a.Value)
+        Declare d => stated = d.Value
+        Return r => stated = r.Value
+        If x => stated = ClauseTest(x.Condition)
+        While w => stated = w.Condition
+        Deadline d => stated = d.Bound
+        Break b => stated = b.Value
+        Gives g => stated = g.Value
+        Handle h => stated = h.Value
+        SetField f => stated = Infix(f.Line, "<-", Truth(0, false), f.Value)
+        For f => stated = Infix(f.Line, "<-", Truth(0, false), Infix(f.Line, "<-", f.From, f.To))
+        MatchStmt m => stated = Infix(m.Line, "<-", Truth(0, false), m.Subject)
+        Throw t => stated = Infix(t.Line, "<-", Truth(0, false), t.Value)
+        Asm a => {
+            for o in a.Operands {
+                for x in o.Values {
+                    stated = Infix(o.Line, "<-", stated, x)
+                }
+            }
+        }
+        else => stated = Truth(0, false)
+    }
+
+    return stated
+}
+
+// C2, N3: each branch is read with what the condition shows there (Showing), and after the `if` holds what every branch whose end a
+// path reaches keeps (Meet), as the C# checker's `CheckStatementCore` reads an `if`; the branch a condition of `true` or `false` never
+// takes is read as code no path reaches (Taken), and joins nothing. A condition of other literals, which the C# checker folds too,
+// and a branch whose end this compiler does not know to be reached (Flow), are not read where what is known after the `if` rests on
+// them.
+// Y14: in the runtime's own files a branch that `false` never takes is not written, so that the runtime declares no function of the system that
+// such a branch alone calls (GuardsFolded).
+void | Fail EmitIf(Emit e, If x, string exit, string again) {
+    if Has(e.Allow, Folds()) && NeverHolds(x.Condition) {
+        Scoped(e, x.Else, exit, again)
+        return
+    }
+
+    ways = IfOpened(e, x)
+    Scoped(e, x.Then, exit, again)
+    IfElse(e, ways)
+    Scoped(e, x.Else, exit, again)
+    IfClosed(e, x, ways)
+}
+
+// What an `if` keeps while its blocks are emitted, in a block of the heap, so that each `if` inside another takes one word of the stack for it (issue K958).
+class IfWays(string Other, string Done, Map<string, int> Tested, Map<string, int> WhenFalse, int Gone, int ThenWay, int OtherWay, int Answer, mut Map<string, int> ThenKnown)
+
+// The condition of an `if`, and the way into its first block.
+IfWays | Fail IfOpened(Emit e, If x) {
+    Enter(e)
+    ran = e.Ran
+    condition = IfHolds(e, x.Condition)
+    Leave(e)
+    tested = e.Known
+    whenTrue = Unweakened(e, Showing(e, condition, true), ran)
+    whenFalse = Unweakened(e, Showing(e, condition, false), ran)
+    asked = ClauseTest(x.Condition)
+    then = Label(e)
+    ways = IfWays(Label(e), Label(e), tested, whenFalse, e.Gone, Taken(asked, 0), Taken(asked, 1), TestAnswer(e, x.Condition), tested)
+    Line(e, "  br i1 {condition.Ir}, label %{then}, label %{ways.Other}")
+    Open(e, then)
+    e.Known = Both(tested, whenTrue)
+    e.Gone = Unreached(ways.Gone, ways.ThenWay)
+    UntakenFrom(e, ways.Answer == 2)
+    return ways
+}
+
+// The end of the first block of an `if`, and the way into its `else`.
+void IfElse(Emit e, IfWays ways) {
+    ways.ThenKnown = e.Known
+    UntakenEnds(e, ways.Answer == 2)
+    Line(e, "  br label %{ways.Done}")
+    Open(e, ways.Other)
+    e.Known = Both(ways.Tested, ways.WhenFalse)
+    e.Gone = Unreached(ways.Gone, ways.OtherWay)
+    UntakenFrom(e, ways.Answer == 1)
+}
+
+// The end of an `if`, with what both of its ways know.
+void | Fail IfClosed(Emit e, If x, IfWays ways) {
+    UntakenEnds(e, ways.Answer == 1)
+    Line(e, "  br label %{ways.Done}")
+    Open(e, ways.Done)
+    e.Gone = ways.Gone
+    met = Meet([ways.ThenKnown, e.Known], [Unreached(Flow(x.Then), ways.ThenWay), Unreached(Flow(x.Else), ways.OtherWay)], ways.Tested)
+    if !met.Sure {
+        return Unsupported(x.Line, Undecided())
+    }
+
+    e.Known = met.Known
+}
+
+// Y14: whether a condition is `false`, or an `&&` whose left side is.
+bool NeverHolds(Expr condition) => match condition {
+    Truth t => !t.Value
+    Infix b => b.Op == "&&" && NeverHolds(b.Left)
+    else => false
+}
+
+// N3: the way into a branch that a condition takes where it is true (`never` 0) or where it is false (`never` 1): none where the
+// condition is the constant that never takes it (1), one this compiler does not decide where it is a constant it does not fold (2,
+// Settled), else one a path takes (0).
+int Taken(Expr condition, int never) {
+    if Dynamic(condition) {
+        return 0
+    }
+
+    settled = Settled(condition)
+    if settled == 2 {
+        return 2
+    }
+
+    return settled == never ? 1 : 0
+}
+
+// The text of `not supported` where what is known of a value that may be `null` rests on a constant condition it does not fold
+// (Settled), or on a way whose end this compiler does not know to be reached or not.
+string Undecided() => "a way this compiler does not know to be reached or not, on which what is known of a value that may be `null` rests"
+
+// N3: what holds where ways meet (`Met`): what every way of `flows` 0 keeps, and `otherwise` where no way is of 0; a way of 2, which
+// this compiler does not know to reach the point, leaves the result sure only where what it keeps equals the result (Same).
+data Met(Map<string, int> Known, bool Sure)
+
+Met Meet(List<Map<string, int>> ways, List<int> flows, Map<string, int> otherwise) {
+    mut met = otherwise
+    mut first = true
+    for i in 0..<ways.Count {
+        if flows[i] == 0 {
+            if first {
+                met = ways[i]
+                first = false
+            } else {
+                met = Common(met, ways[i])
+            }
+        }
+    }
+
+    mut sure = true
+    for i in 0..<ways.Count {
+        if flows[i] == 2 && !Same(ways[i], met) {
+            sure = false
+        }
+    }
+
+    return Met(met, sure)
+}
+
+// N3: the paths either set holds.
+Map<string, int> Both(Map<string, int> a, Map<string, int> b) {
+    if b.Count == 0 {
+        return a
+    }
+
+    mut both = a
+    for k, v in b {
+        both[k] = v
+    }
+
+    return both
+}
+
+// N3: the paths both sets hold, each of one kind in both (PathKind); U12: a mark of what a `move` ends, which starts with `>`, where
+// either holds it (HasMoves).
+Map<string, int> Common(Map<string, int> a, Map<string, int> b) {
+    if a.Count == 0 && b.Count == 0 {
+        return a
+    }
+
+    mut common = Map<string, int>()
+    for k, v in a {
+        if b.ContainsKey(k) || k.StartsWith(">") {
+            common[k] = v
+        }
+    }
+
+    for k, v in b {
+        if k.StartsWith(">") {
+            common[k] = v
+        }
+    }
+
+    return common
+}
+
+// Whether two sets hold the same paths.
+bool Same(Map<string, int> a, Map<string, int> b) {
+    if a.Count != b.Count {
+        return false
+    }
+
+    for k, v in a {
+        if !b.ContainsKey(k) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// C5, N3: a `while`, read from its head (Rounds): its condition before each round, its body with what the condition shows where it
+// is true, and after it what the condition shows where it is false, joined with what held at each `break` a path reaches (LoopEnded);
+// a `while true` ends only through such a `break`, and no path reaches the body of a `while false`.
+void | Fail EmitWhile(Emit e, While w, string exit, string again) {
+    round = Rounds(e, w.Line)
+    head = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{head}")
+    Open(e, head)
+    Enter(e)
+    // O5, C7: a `break` or a `continue` in an arm of a postfix `else` in the condition, which each round reads, is
+    // `break-outside-loop` at the jump, as Rust refuses one with no label in a `while`'s condition (E0590)
+    e.Exit = "while-condition"
+    e.Again = "while-condition"
+    ran = e.Ran
+    condition = Condition(e, w.Condition)
+    e.Exit = exit
+    e.Again = again
+    Leave(e)
+    tested = e.Known
+    whenFalse = Unweakened(e, Showing(e, condition, false), ran)
+    e.Known = Both(tested, Unweakened(e, Showing(e, condition, true), ran))
+    gone = e.Gone
+    way = Taken(w.Condition, 0)
+    e.Gone = Unreached(gone, way)
+    Line(e, "  br i1 {condition.Ir}, label %{body}, label %{done}")
+    Open(e, body)
+    turn = TurnLabel(e, head)
+    Into(e, w.Label, w.Kind, done, turn)
+    Scoped(e, w.Body, done, turn)
+    Turned(e, turn, head, w.Line)
+    Line(e, "  br label %{head}")
+    Open(e, done)
+    e.Gone = gone
+    LoopEnded(e, round, tested, Both(tested, whenFalse), Taken(w.Condition, 1), Unreached(Flow(w.Body), way), w.Line)
+}
+
+// N3: what held at a `break` or a `continue`, and the way to it, one a path reaches (0) or one this compiler does not decide (2).
+data Jump(Map<string, int> Known, int Way)
+
+// N3: a loop's reading as it starts at its head: what held before it, or the head `Looped` gave the loop of this line.
+Map<string, int> Rounds(Emit e, int line) {
+    if e.HeadAt == line {
+        e.Known = e.Head
+        e.HeadAt = 0
+    }
+
+    return e.Known
+}
+
+// C5, C6, C8, N3: a loop's reading as it ends, as the C# checker's `CheckLoop` reads it: `LoopNext`, its head less what a round leaves
+// nullable at a `continue` or at the end of its body, whose way is `end`; and after the loop `leaving`, what holds where its condition
+// ends it, which a way `ends` reaches, joined with what held at each `break`; each `break` and `continue` joins by its own way (Meet).
+// The loop is the last of those around the code, and leaves them.
+void | Fail LoopEnded(Emit e, Map<string, int> round, Map<string, int> tested, Map<string, int> leaving, int ends, int end, int line) {
+    mut rounds = List<Map<string, int>>()
+    mut flows = List<int>()
+    left = e.Loops[e.Loops.Count - 1]
+    e.Loops.RemoveAt(e.Loops.Count - 1)
+    Gave(e, left, line)
+    for k in left.Continues {
+        rounds.Add(k.Known)
+        flows.Add(k.Way)
+    }
+
+    rounds.Add(e.Known)
+    flows.Add(end)
+    next = Meet(rounds, flows, round)
+    mut leaves = [leaving]
+    mut ways = [ends]
+    for b in left.Breaks {
+        leaves.Add(b.Known)
+        ways.Add(b.Way)
+    }
+
+    after = Meet(leaves, ways, tested)
+    if !next.Sure || !after.Sure {
+        return Unsupported(line, Undecided())
+    }
+
+    e.Head = round
+    e.LoopNext = Common(round, next.Known)
+    e.Known = after.Known
+}
+
+// C5, C6, C8, N3: a loop, read again from what its reading leaves at its head (`LoopNext`) while that is less than the reading
+// started from; the first reading that keeps its head is the reading that stands, as the C# checker's `CheckLoop` reads it; each reading
+// starts from the state before the loop (Saved). Where nothing is known before it, its head holds nothing and one reading stands;
+// where something is, an error of a reading stands that comes from a head that holds nothing, that is a use after a `move` of a round before
+// it, which every reading after it finds too, since a head only gains what a `move` ends (U12), or that the least head gives too (FromLeast),
+// since the C# checker reads on past it, from a head that may hold less.
+void | Fail Looped(Emit e, Stmt s, string exit, string again) {
+    line = StatementLine(s)
+    LabelAllowed(e, s)
+    if e.Known.Count == 0 {
+        Looping(e, s, exit, again)
+        return
+    }
+
+    mut saved = Saved(e)
+    mut empty = false
+    mut reread = false
+    while true {
+        read = Looping(e, s, exit, again) else {
+            Fail f => return f.Id == "" || empty || (reread && f.Id == "used-after-move") ? f : FromLeast(e, saved, s, f, exit, again)
+        }
+
+        if read && Same(e.LoopNext, e.Head) {
+            // the state before the loop is let go of, so that the module's text has one holder again
+            saved = e
+            return
+        }
+
+        next = e.LoopNext
+        Restored(e, saved)
+        saved = Saved(e)
+        e.Head = next
+        e.HeadAt = line
+        empty = next.Count == 0
+        reread = true
+    }
+}
+
+
+// The reading of a loop statement.
+bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
+    match s {
+        While w => EmitWhile(e, w, exit, again)
+        For f => EmitFor(e, f)
+        else => return Unsupported(StatementLine(s), "a loop of another statement")
+    }
+
+    return true
+}
+
+// What the function being emitted noted joins the notes of the program, which grow with it: between two functions, outside every loop, and
+// before a walk of those notes. A loop's reading holds the state before it (Saved), so that the first write after it copies the map written, a
+// small one where it holds what one function noted alone.
+void Settle(Emit e) {
+    texts = e.TextsNow
+    e.TextsNow = Map<string, string>()
+    for text, operand in texts {
+        e.Literals[text] = operand
+    }
+
+    runs = e.RunsNow
+    e.RunsNow = Map<string, int>()
+    for key, line in runs {
+        e.CountAt[key] = line
+    }
+}
+
+// N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Sites, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.LastTag, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, Map<string, string>(), e.Vars, e.VarAt, e.FunctionAt, e.PlacesAt, e.Indexed, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.TextsNow, e.RunsNow, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.Loops, e.Gift, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming, e.Moved, e.Names, e.Graph, e.Bodies, e.Answers, e.Owed, e.Sided, e.Sides, e.Impls, e.Within, e.Entries, e.Lints, e.Reported, e.Gives, e.SetCopies, 0, e.Wrongs, e.Doubt, e.Query, e.Asides, e.Instances, e.Wrote, Amid: e.Amid)
+
+// The same for a reading whose text goes nowhere. It begins with no text of the module: `e` holds that too, so that the first function the reading writes
+// would copy all of it (Close; X16).
+Emit Drafted(Emit e) {
+    draft = Saved(e)
+    draft.Code = ""
+    return draft
+}
+
+// N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop, or of a statement or a function with an error, can
+// change; a variable of the code before the loop that the reading read stays read, as the reading that stands reads it too.
+void Restored(Emit e, Emit s) {
+    e.Functions = s.Functions
+    e.Records = s.Records
+    e.Enums = s.Enums
+    e.Unions = s.Unions
+    e.UnionAt = s.UnionAt
+    e.Tags = s.Tags
+    e.LastTag = s.LastTag
+    e.Exit = s.Exit
+    e.Again = s.Again
+    e.Globals = s.Globals
+    e.Code = s.Code
+    e.Allocas = s.Allocas
+    e.Body = s.Body
+    e.Used = s.Used
+    e.Declarations = s.Declarations
+    e.UsedAt = s.UsedAt
+    e.Vars = s.Vars
+    e.VarAt = s.VarAt
+    e.FunctionAt = s.FunctionAt
+    e.PlacesAt = s.PlacesAt
+    e.Indexed = s.Indexed
+    e.RecordAt = s.RecordAt
+    e.EnumAt = s.EnumAt
+    e.Sees = s.Sees
+    e.Outside = s.Outside
+    e.TopNames = s.TopNames
+    e.Literals = s.Literals
+    e.TextsNow = s.TextsNow
+    e.RunsNow = s.RunsNow
+    e.Depth = s.Depth
+    e.Temps = s.Temps
+    e.Labels = s.Labels
+    e.Slots = s.Slots
+    e.Strings = s.Strings
+    e.InFunction = s.InFunction
+    e.Returns = s.Returns
+    e.FileText = s.FileText
+    e.TrueText = s.TrueText
+    e.FalseText = s.FalseText
+    e.Metadata = s.Metadata
+    e.Meta = s.Meta
+    e.Scope = s.Scope
+    e.Here = s.Here
+    e.Located = s.Located
+    e.FileMeta = s.FileMeta
+    e.FileNodes = s.FileNodes
+    e.ScopeFile = s.ScopeFile
+    e.TypeMeta = s.TypeMeta
+    e.Held = s.Held
+    e.Regions = s.Regions
+    e.Loops = s.Loops
+    e.Gift = s.Gift
+    e.Kept = s.Kept
+    e.Counts = s.Counts
+    e.CountAt = s.CountAt
+    e.Blocks = s.Blocks
+    e.Others = s.Others
+    e.Seen = s.Seen
+    e.Unit = s.Unit
+    e.InTest = s.InTest
+    e.Class = s.Class
+    e.Amid = s.Amid
+    e.Whole = s.Whole
+    e.Overloaded = s.Overloaded
+    e.Sizes = s.Sizes
+    e.Known = s.Known
+    e.Gone = s.Gone
+    e.Ended = s.Ended
+    e.Weakened = s.Weakened
+    e.Moved = s.Moved
+    e.Ran = s.Ran
+    e.Quiet = s.Quiet
+    e.Sets = s.Sets
+    e.Outlined = s.Outlined
+    e.GuardedCount = s.GuardedCount
+    e.Traced = s.Traced
+    e.Stated = s.Stated
+    e.Within = s.Within
+    e.Gives = s.Gives
+    e.Copies = s.Copies
+    e.CopyAt = s.CopyAt
+    e.SetCopies = s.SetCopies
+    e.Passed = s.Passed
+    e.Lints = s.Lints
+    e.Sites = s.Sites
+    e.TestIr = s.TestIr
+    e.WhenTrue = s.WhenTrue
+    e.WhenFalse = s.WhenFalse
+    e.Head = s.Head
+    e.HeadAt = s.HeadAt
+    e.LoopNext = s.LoopNext
+    e.Bare = s.Bare
+    e.Leaves = s.Leaves
+    e.Raw = s.Raw
+    e.Takes = s.Takes
+    e.Bound = s.Bound
+    e.Sided = s.Sided
+    e.Sides = s.Sides
+    e.Making = s.Making
+    e.Building = s.Building
+    e.Drafting = s.Drafting
+    e.Reading = s.Reading
+    e.Initializing = s.Initializing
+    e.Owed = s.Owed
+    e.Forming = s.Forming
+    e.Chains = s.Chains
+    e.Wrongs = s.Wrongs
+    e.Doubt = s.Doubt
+    e.Query = s.Query
+    e.Instances = s.Instances
+}

@@ -1,0 +1,49 @@
+// expect: output
+// | locked, twice
+// | would block: lock-try.txt
+// | read beside it: abc
+// | locked after the close
+// | closed: Other
+// | locked after the last holder went
+// rules: S32
+
+// two openings of one file: the lock of the first, which a second call through it keeps, refuses the `TryLock` of the other at once,
+// stops no read of it, and goes with the first's `Close`, or with its last holder where nothing closes it
+void | IoError Holding() {
+    f = File.OpenOrCreate("lock-try.txt")
+    f.TryLock()
+}
+
+void | IoError Run() {
+    File.WriteAll("lock-try.txt", "abc".Bytes)
+    first = File.OpenOrCreate("lock-try.txt")
+    second = File.Open("lock-try.txt")
+    first.TryLock()
+    first.Lock()
+    print("locked, twice")
+    second.TryLock() else {
+        IoError e => print(e)
+    }
+
+    mut beside = Bytes()
+    second.Read(mut beside, 100)
+    print("read beside it: {string.FromUtf8Lossy(beside)}")
+    first.Close()
+    second.TryLock()
+    print("locked after the close")
+    first.TryLock() else {
+        IoError e => print("closed: {e.Kind}")
+    }
+
+    second.Close()
+    Holding()
+    third = File.OpenOrCreate("lock-try.txt")
+    third.TryLock()
+    print("locked after the last holder went")
+    third.Close()
+    File.Delete("lock-try.txt")
+}
+
+Run() else {
+    IoError e => print(e)
+}

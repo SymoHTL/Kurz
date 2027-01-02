@@ -1,0 +1,149 @@
+// ---- `parallel` in generic code, an `attempt` that names the fields of its type, block slots of a template, and cases of a union that hold one ----
+test "`parallel` stands in a function and in a type with type parameters (Z1, T19)" {
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = 2\n    }\n    return a + b\n}\n\nprint(Twice(\"a\"))\n") == "ok true")
+    check(Verdict("List<T> Both<T: Crosses>(T x, T y) \{\n    parallel \{\n        a = [x]\n        b = [y]\n    }\n    return [a[0], b[0]]\n}\n\nprint(Both(\"a\", \"b\").Count)\nprint(Both(1, 2)[1])\n") == "ok true")
+    check(Verdict("class Box<T>(T Held) \{\n    pub int Work(int n) \{\n        parallel \{\n            a = n + 1\n            b = n + 2\n        }\n        return a * b\n    }\n}\n\nprint(Box(\"x\").Work(3))\n") == "ok true")
+    check(Verdict("class Holder \{\n    pub int Run<T>(T x) \{\n        parallel \{\n            a = 1\n            b = 2\n        }\n        return a + b\n    }\n}\n\nprint(Holder().Run(\"a\"))\n") == "ok true")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = 2\n    }\n    return a + b\n}\n\nprint(Twice(\"a\"))\nprint(Twice(4))\n") == "ok true")
+    check(Verdict("List<T> Both<T: Crosses>(T x, T y) \{\n    parallel \{\n        a = [x]\n        b = [y]\n    }\n    return [a[0], b[0]]\n}\n\ndata Point(int X)\nclass Holds(mut int N)\n\nprint(Both(Point(1), Point(2)))\nprint(Both(1.5, 2.5)[1])\n") == "ok true")
+    check(Verdict("int Name<T>(T x) \{\n    parallel \{\n        a = match T.Kind \{\n            TypeKind.Int => 1\n            else => 2\n        }\n        b = 5\n    }\n    return a * b\n}\n\nprint(Name(1))\nprint(Name(\"a\"))\n") == "ok true")
+    check(Verdict("data Missing\n\nint | Missing Half(int n) => n % 2 == 0 ? n / 2 : Missing\n\nint | Missing Sum<T>(T x, int n) \{\n    parallel \{\n        a = Half(n)\n        b = Half(n + 2)\n    }\n    return a + b\n}\n\nprint(Sum(\"a\", 4) else \{\n    Missing => 0\n})\nprint(Sum(\"a\", 3) else \{\n    Missing => 0\n})\n") == "ok true")
+    check(Verdict("actor Adder \{\n    mut int n = 0\n\n    pub int Add(int by1) \{\n        n = n + by1\n        return n\n    }\n}\n\nint Ask<T>(T x) \{\n    one = spawn Adder()\n    two = spawn Adder()\n    parallel \{\n        a = one.Add(1)\n        b = two.Add(2)\n    }\n    return a + b\n}\n\nprint(Ask(\"x\"))\n") == "ok true")
+    check(Verdict("int Nest<T>(T x, int n) \{\n    parallel \{\n        parallel \{\n            a = n + 1\n            b = n + 2\n        }\n        c = n + 3\n    }\n    return a + b + c\n}\n\nprint(Nest(\"x\", 1))\n") == "ok true")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = 2\n    }\n    return a + b\n}\n\nprint(Twice(\"a\") + Twice(3))\n") == "ok true")
+    check(Verdict("List<T> Both<T: Crosses>(T x, T y) \{\n    parallel \{\n        a = [x]\n        b = [y]\n    }\n    return [a[0], b[0]]\n}\n\nprint(Both(\"a\", \"b\"))\nprint(Both(1, 2))\nprint(Both([1], [2]))\n") == "ok true")
+    check(Verdict("string Name<T>(T x) \{\n    parallel \{\n        a = match T.Kind \{\n            TypeKind.Int => \"int\"\n            else => \"other\"\n        }\n        b = \"!\"\n    }\n    return \"\{a}\{b}\"\n}\n\nprint(Name(1))\nprint(Name(\"a\"))\n") == "ok true")
+    check(Verdict("class Box<T>(T Held) \{\n    pub int Work(int n) \{\n        parallel \{\n            a = n + 1\n            b = n + 2\n        }\n        return a * b\n    }\n    pub int Own<U>(U x, int n) \{\n        parallel \{\n            a = n + 1\n            b = n + 3\n        }\n        return a * b\n    }\n}\n\nprint(Box(\"x\").Work(3))\nprint(Box(\"x\").Own(true, 3))\n") == "ok true")
+    check(Attempting("int Twice<T>(T x, int n) \{\n    parallel \{\n        a = 1 / n\n        b = 2\n    }\n    return a + b\n}\n\nprint(attempt \{ Twice(\"a\", 0) } else \{\n    Crashed c => -1\n})\nprint(Twice(2, 1))\n") == "ok")
+    check(Verdict("void Each<T: Crosses>(List<T> xs) \{\n    for x in xs \{\n        parallel \{\n            print(1)\n            a = [x]\n        }\n        print(a.Count)\n    }\n}\n\nEach([1, 2])\n") == "ok true")
+}
+
+test "the errors of a `parallel` in generic code are those of any other (Z2, Z3, Z5, T19)" {
+    check(Verdict("data Missing\n\nT | Missing Find<T: Crosses>(List<T> xs, int at) \{\n    parallel \{\n        T one = at < xs.Count ? xs[at] : return Missing\n        n = xs.Count\n    }\n    print(n)\n    return one\n}\n\nprint(Find([1, 2], 1) else \{ Missing => 0 })\n") == "5 syntax")
+    check(Verdict("data Missing\n\nint | Missing Half(int n) => n % 2 == 0 ? n / 2 : Missing\n\nint | Missing Sum<T>(T v, int n) \{\n    parallel \{\n        a = Half(n)\n        b = Half(n + 2)\n    }\n    return a + b\n}\n\nx = Sum(\"a\", 4) else \{\n    Missing => 0\n}\nprint(x)\n") == "ok true")
+    check(Verdict("data Missing\n\nint | Missing Half(int n) => n % 2 == 0 ? n / 2 : Missing\n\nint Sum<T>(T v, int n) \{\n    parallel \{\n        a = Half(n)\n        b = 3\n    }\n    return a + b\n}\n\nprint(Sum(\"a\", 4))\n") == "7 unlisted-case")
+    check(Verdict("List<T> Both<T: Crosses>(T x, T y) \{\n    parallel \{\n        a = [x]\n        b = [y]\n    }\n    return [a[0], b[0]]\n}\n\nclass Holds(mut int N)\n\nprint(Both(Holds(1), Holds(2)).Count)\n") == "11 type-mismatch")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = a + 2\n    }\n    return a + b\n}\n\nprint(1)\n") == "4 sibling-read")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = \"s\"\n    }\n    return a + b\n}\n\nprint(1)\n") == "6 type-mismatch")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = \"s\"\n    }\n    return a\n}\n\nprint(1)\n") == "4 unused-variable")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = a\n    }\n    return a + b\n}\n\nprint(Twice(\"a\"))\n") == "4 sibling-read")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        int a = \"s\"\n        b = 2\n    }\n    return a + b\n}\n\nprint(Twice(\"a\"))\n") == "3 type-mismatch")
+    check(Verdict("int Twice<T>(T x) \{\n    parallel \{\n        a = 1\n        b = 2\n    }\n    return a\n}\n\nprint(Twice(\"a\"))\n") == "4 unused-variable")
+    check(Verdict("class Counter(mut int N)\n\nint Work<T>(T x, Counter c) \{\n    parallel \{\n        a = c.N\n        b = 2\n    }\n    return a + b\n}\n\nprint(Work(\"a\", Counter(1)))\n") == "5 capture-needs-word")
+}
+
+test "`parallel` in a method names the fields of the value around it (Z5)" {
+    check(Verdict("data Rows(List<int> Xs) \{\n    pub int Total() \{\n        parallel \{\n            a = Xs.Count\n            b = 2\n        }\n        return a + b\n    }\n}\n\nprint(Rows([5]).Total())\n") == "ok true")
+    check(Verdict("data Rows(List<int> Xs, int N) \{\n    pub int Sum() \{\n        parallel \{\n            a = Xs[0] + N\n            b = this.Xs[1]\n        }\n        return a + b\n    }\n}\n\nprint(Rows([1, 2], 3).Sum())\n") == "ok true")
+    check(Verdict("class Holds(mut int N)\n\ndata Rows(Holds H, int N) \{\n    pub int Sum() \{\n        parallel \{\n            a = 1 +\n                N\n            b = 2\n        }\n        return a + b\n    }\n}\n\nprint(Rows(Holds(1), 3).Sum())\n") == "7 capture-needs-word")
+    check(Verdict("data Rows(int N) \{\n    pub static int Two() => 2\n    pub static int Sum() \{\n        parallel \{\n            a = Two()\n            b = 2\n        }\n        return a + b\n    }\n}\n\nprint(Rows.Sum())\n") == "ok true")
+}
+
+test "an `attempt` in a method names the fields of the `data` type around it (U47)" {
+    check(Attempting("data Rows(List<int> Xs) \{\n    pub int At(int i) => attempt \{ Xs[i] } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows([5]).At(0))\nprint(Rows([5]).At(3))\n") == "ok")
+    check(Attempting("data Rows(List<int> Xs, int N) \{\n    pub int At(int i) => attempt \{ Xs[i] + this.N } else \{\n        Crashed c => N\n    }\n}\n\nprint(Rows([5], 2).At(0))\nprint(Rows([5], 2).At(3))\n") == "ok")
+    check(Attempting("data Rows(string Name) \{\n    pub int Size() => attempt \{ Name.Bytes.Count } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(\"abc\").Size())\n") == "ok")
+    check(Attempting("data Rows(string? Name) \{\n    pub int Size() => attempt \{ (Name ?? \"\").Bytes.Count } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(\"abc\").Size())\nprint(Rows(null).Size())\n") == "ok")
+    check(Attempting("data Rows(string? Name) \{\n    pub int Size() \{\n        if Name == null \{\n            return 0\n        }\n        return attempt \{ Name.Bytes.Count } else \{\n            Crashed c => -1\n        }\n    }\n}\n\nprint(Rows(\"abc\").Size())\nprint(Rows(null).Size())\n") == "ok")
+    check(Attempting("data Rows(string? Name) \{\n    pub int Size() => attempt \{ Name.Bytes.Count } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(\"abc\").Size())\n") == "a.kz 2 nullable-unchecked")
+    check(Attempting("data Rows(string? Name) \{\n    pub string? Same() => attempt \{ Name } else \{\n        Crashed c => null\n    }\n}\n\nprint(Rows(\"abc\").Same() ?? \"none\")\nprint(Rows(null).Same() ?? \"none\")\n") == "ok")
+    check(Attempting("data Rows(List<int> Xs) \{\n    pub int Total() => attempt \{ Own() } else \{\n        Crashed c => -1\n    }\n\n    pub int Own() => Xs.Count\n}\n\nprint(Rows([5]).Total())\n") == "ok")
+    check(Attempting("data Rows(List<int> Xs) \{\n    pub int Total(int i) => attempt \{ this.Xs[i] } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows([5]).Total(0))\nprint(Rows([5]).Total(1))\n") == "ok")
+    check(Attempting("data Rows(List<int> Xs) \{\n    pub Rows Total() => attempt \{ this } else \{\n        Crashed c => Rows([])\n    }\n}\n\nprint(Rows([5]).Total())\n") == "ok")
+    check(Attempting("data Rows<T: Crosses>(List<T> Xs) \{\n    pub int Total() => attempt \{ Xs.Count } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows([5, 6]).Total())\n") == "ok")
+    check(Attempting("data Rows(int A, int B) \{\n    pub int Total() => attempt \{ A + B } else \{\n        Crashed c => A - B\n    }\n}\n\nprint(Rows(5, 6).Total())\n") == "ok")
+    check(Attempting("data Rows(int A, int B) \{\n    pub int Total() \{\n        f = () => attempt \{ A + B } else \{\n            Crashed c => A - B\n        }\n        return f()\n    }\n}\n\nprint(Rows(5, 6).Total())\n") == "ok")
+    check(Attempting("data Rows(int A, int B) \{\n    pub int Total() \{\n        a = attempt \{\n            b = attempt \{ A + B } else \{\n                Crashed c => 1\n            }\n            b + A\n        } else \{\n            Crashed c => 2\n        }\n        return a\n    }\n}\n\nprint(Rows(5, 6).Total())\n") == "a.kz 7 syntax")
+    check(Attempting("data Rows(int A) \{\n    pub int Total() \{\n        C = 4\n        return attempt \{ A + C } else \{\n            Crashed c => 2\n        }\n    }\n}\n\nprint(Rows(5).Total())\n") == "ok")
+    check(Attempting("class Holds(mut int N)\n\ndata Rows(Holds H, int K) \{\n    pub int Own() => K\n    pub int At() => attempt \{ Own() } else \{\n        Crashed c => 0\n    }\n}\n\nprint(Rows(Holds(1), 5).At())\n") == "a.kz 5 capture-needs-word")
+    check(Attempting("data Rows(List<int> Xs, int K) \{\n    pub mut int At() \{\n        n = attempt \{ Xs.Count + K } else \{\n            Crashed c => 0\n        }\n        Xs.Add(n)\n        return attempt \{ Xs[2] } else \{\n            Crashed c => -1\n        }\n    }\n}\n\nmut r = Rows([1], 5)\nprint(r.At())\nprint(r.At())\nprint(r.Xs)\n") == "ok")
+    check(Attempting("data Rows(List<int> Xs) \{\n    pub int Own(int i) => Xs[i]\n    pub int At(int i) => attempt \{ Own(i) } else \{\n        Crashed c => -1\n    }\n    pub int All() => attempt \{ this.Xs[0] + Xs[1] + Own(2) } else \{\n        Crashed c => -2\n    }\n}\n\nr = Rows([1, 2, 3])\nprint(\"\{r.At(1)} \{r.At(7)} \{r.All()} \{Rows([1]).All()}\")\n") == "ok")
+    check(Attempting("data Rows(string? Name) \{\n    pub int Size() \{\n        if Name == null \{\n            return 0\n        }\n\n        return attempt \{ Name.Bytes.Count } else \{\n            Crashed c => -1\n        }\n    }\n}\n\nprint(Rows(\"abc\").Size())\nprint(Rows(null).Size())\n") == "ok")
+    check(Attempting("data Cat(int A)\ndata Dog(string B)\n\nunion Pet(Cat, Dog) \{\n    pub int Size() => match this \{\n        Cat c => c.A\n        Dog d => d.B.Bytes.Count\n    }\n    pub int Tried() => attempt \{ Size() } else \{\n        Crashed c => -1\n    }\n    pub int This() => attempt \{ this.Size() + 1 } else \{\n        Crashed c => -1\n    }\n}\n\nPet p = Cat(5)\nPet q = Dog(\"abc\")\nprint(\"\{p.Tried()} \{q.This()}\")\n") == "ok")
+}
+
+test "an `attempt` in a class and in an actor names a field that may be null (U47, N2)" {
+    check(Attempting("class Rows(string? Name) \{\n    pub int Size() => attempt \{ (Name ?? \"\").Bytes.Count } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(\"abc\").Size())\nprint(Rows(null).Size())\n") == "ok")
+    check(Attempting("class Rows(string? Name) \{\n    pub int Size() \{\n        if Name == null \{\n            return 0\n        }\n        return attempt \{ Name.Bytes.Count } else \{\n            Crashed c => -1\n        }\n    }\n}\n\nprint(Rows(\"abc\").Size())\nprint(Rows(null).Size())\n") == "a.kz 6 nullable-unchecked")
+    check(Attempting("class Rows(mut string? Name) \{\n    pub int Size() \{\n        if Name == null \{\n            return 0\n        }\n        return attempt \{ Name.Bytes.Count } else \{\n            Crashed c => -1\n        }\n    }\n}\n\nprint(Rows(\"abc\").Size())\n") == "a.kz 6 nullable-unchecked")
+    check(Attempting("actor Rows(string? Name) \{\n    pub int Size() => attempt \{ (Name ?? \"\").Bytes.Count } else \{\n        Crashed c => -1\n    }\n}\n\nr = spawn Rows(\"abc\")\nprint(r.Size())\n") == "ok")
+    check(Attempting("class Rows<T: Crosses>(List<T> Xs) \{\n    pub int Total() => attempt \{ Xs.Count } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows([5, 6]).Total())\n") == "ok")
+    check(Attempting("class Rows(string? Name) \{\n    pub int Size() \{\n        if Name == null \{\n            return 0\n        }\n\n        return attempt \{ Name.Bytes.Count } else \{\n            Crashed c => -1\n        }\n    }\n}\n\nprint(Rows(\"abc\").Size())\n") == "a.kz 7 nullable-unchecked")
+    check(Attempting("class Rows(string? Name, int? N) \{\n    pub int Size() => attempt \{ (Name ?? \"ab\").Bytes.Count + (N ?? 100) } else \{\n        Crashed c => -1\n    }\n    pub int Within() => attempt \{ Name != null ? Name.Bytes.Count : 0 } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(\"abc\", null).Size())\nprint(Rows(null, 3).Size())\nprint(Rows(\"abcd\", 3).Within())\n") == "ok")
+    check(Attempting("actor Rows(string? Name) \{\n    pub int Size() => attempt \{ (Name ?? \"ab\").Bytes.Count } else \{\n        Crashed c => -1\n    }\n}\n\nr = spawn Rows(null)\nprint(r.Size())\n") == "ok")
+    check(Attempting("class Rows(string? Name) \{\n    pub string? Same() => attempt \{ Name } else \{\n        Crashed c => \"x\"\n    }\n}\n\nprint(Rows(\"abc\").Same() ?? \"none\")\nprint(Rows(null).Same() ?? \"none\")\n") == "ok")
+}
+
+test "an `attempt` in a method of a union (U47)" {
+    check(Attempting("data Item(int A)\n\nunion Kind(Item, string) \{\n    pub int Size() => attempt \{\n        match this \{\n            Item i => i.A\n            string s => s.Bytes.Count\n        }\n    } else \{\n        Crashed c => -1\n    }\n}\n\nKind k = Item(4)\nprint(k.Size())\n") == "a.kz 6 syntax")
+    check(Attempting("union Pet(int, string) \{\n    pub int Size() \{\n        return attempt \{ 3 } else \{\n            Crashed c => 2\n        }\n    }\n}\n\nPet p = 4\nprint(p.Size())\n") == "ok")
+    check(Attempting("union Pet(int, string) \{\n    pub int Size() \{\n        n = match this \{\n            int i => i\n            string s => s.Bytes.Count\n        }\n        return attempt \{ n + 1 } else \{\n            Crashed c => 2\n        }\n    }\n\n    pub int Same() \{\n        return attempt \{ Size() } else \{\n            Crashed c => 2\n        }\n    }\n}\n\nPet p = 4\nprint(p.Size())\nprint(p.Same())\n") == "ok")
+}
+
+test "an `attempt` that would write a field or take one that cannot cross is refused (U47)" {
+    check(Attempting("data Rows(List<int> Xs) \{\n    pub int First() \{\n        got = attempt \{ Xs[0] } else \{\n            Crashed c => -1\n        }\n        return got\n    }\n}\n\nprint(Rows([5]).First())\n") == "ok")
+    check(Attempting("data Rows(List<int> Xs) \{\n    pub mut void Grow(int i) \{\n        attempt \{\n            Xs.Add(i)\n        } else \{\n            Crashed c => print(\"no\")\n        }\n    }\n}\n\nmut r = Rows([5])\nr.Grow(1)\nprint(r.Xs.Count)\n") == "a.kz 4 capture-assign")
+    check(Attempting("class Holds(mut int N)\n\ndata Rows(Holds H) \{\n    pub int Total() => attempt \{ H.N } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(Holds(4)).Total())\n") == "a.kz 4 capture-needs-word")
+    check(Attempting("class Holds(mut int N)\n\ndata Rows(Holds H) \{\n    pub int Total() => attempt \{ this.H.N } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(Holds(4)).Total())\n") == "a.kz 4 capture-needs-word")
+    check(Attempting("class Holds(mut int N)\n\ndata Rows(Holds H, int K) \{\n    pub int Total() => attempt \{ K } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(Holds(4), 3).Total())\n") == "a.kz 4 capture-needs-word")
+    check(Attempting("data Rows(int N) \{\n    pub int Total() => attempt \{ N } else \{\n        Crashed c => -1\n    }\n}\n\nprint(Rows(4).Total())\n") == "ok")
+    check(Attempting("class Holds(mut int N)\n\ndata Rows(Holds H, int K) \{\n    pub int At() \{\n        return attempt \{\n            2 +\n                K\n        } else \{\n            Crashed c => -1\n        }\n    }\n}\n\nprint(Rows(Holds(1), 5).At())\n") == "a.kz 7 capture-needs-word")
+}
+
+test "`copy` stands before a name that is handed on, and not before `this` in parentheses or as the value of an `attempt` (U12, E4)" {
+    check(Attempting("class Holds(mut int N)\n\ndata Rows(Holds H, int K) \{\n    pub int At() => attempt \{ copy H } else \{\n        Crashed c => H\n    }.N\n}\n\nprint(Rows(Holds(1), 5).At())\n") == "a.kz 4 syntax")
+    check(Attempting("class Holds(mut int N)\n\ndata Rows(Holds H, int K) \{\n    pub int At() => attempt \{ (copy this).K } else \{\n        Crashed c => 0\n    }\n}\n\nprint(Rows(Holds(1), 5).At())\n") == "a.kz 4 syntax")
+}
+
+test "the block that a use hands a template stands as an arm of a `match` (J4)" {
+    check(Verdict("keyword pick <int n> <block body> \{\n    match n \{\n        1 => body\n        else => print(\"none\")\n    }\n}\n\npick 1 \{\n    print(\"one\")\n}\npick 2 \{\n    print(\"one\")\n}\n") == "ok true")
+    check(Verdict("keyword pick <int n> <block body> \{\n    match n \{\n        1 => \{\n            body\n        }\n        else => print(\"none\")\n    }\n}\n\npick 1 \{\n    print(\"one\")\n}\n") == "ok true")
+    check(Verdict("keyword pick <int n> <block body> \{\n    x = match n \{\n        1 => 3\n        else => \{\n            body\n        }\n    }\n    print(x)\n}\n\npick 1 \{\n    print(\"one\")\n}\n") == "4 syntax")
+    check(Verdict("keyword pick <int n> <block body> \{\n    match n \{\n        1 => body\n        2 => \{\n            print(\"two\")\n            body\n        }\n        else => print(\"none\")\n    }\n}\n\nint F(int k) \{\n    pick k \{\n        return 9\n    }\n    return 0\n}\n\nprint(F(1))\nprint(F(2))\nprint(F(3))\n") == "ok true")
+    check(Verdict("keyword pick <int n> <block body> \{\n    x = match n \{\n        1 => 3\n        else => body\n    }\n    print(x)\n}\n\npick 1 \{\n    print(\"one\")\n}\n") == "4 syntax")
+    check(Verdict("keyword pick <int n> <block body> \{\n    x = match n \{\n        1 => 3\n        else => body\n    }\n    print(x)\n}\n\nprint(1)\n") == "4 syntax")
+    check(Verdict("keyword given <int | string v> <name c> <block body> \{\n    match v \{\n        int c => body\n        else => print(\"none\")\n    }\n}\n\nint | string Get(int k) => k > 1 ? \"s\" : k\n\ngiven Get(1) n \{\n    print(n + 1)\n}\ngiven Get(2) n \{\n    print(n + 1)\n}\n") == "ok true")
+    check(Verdict("keyword given <int? v> <name c> <block body> \{\n    match v \{\n        null => print(\"none\")\n        int c => \{\n            body\n        }\n    }\n}\n\nint? Get(int k) => k > 1 ? null : k\n\ngiven Get(1) n \{\n    print(n + 1)\n}\ngiven Get(2) n \{\n    print(n + 1)\n}\n") == "ok true")
+    check(Verdict("data Missing\n\nint | Missing Find(int k) => k > 1 ? Missing : k\n\nkeyword found <int k> <block body> \{\n    n = Find(k) else \{\n        Missing => body\n    }\n    print(n)\n}\n\nint F(int k) \{\n    found k \{\n        return 7\n    }\n    return 1\n}\n\nprint(F(1))\nprint(F(2))\n") == "7 syntax")
+    check(Verdict("data Missing\n\nint | Missing Find(int k) => k > 1 ? Missing : k\n\nkeyword found <int k> <block body> \{\n    n = Find(k) else \{\n        Missing => \{\n            body\n        }\n    }\n    print(n)\n}\n\nint F(int k) \{\n    found k \{\n        return 7\n    }\n    return 1\n}\n\nprint(F(1))\nprint(F(2))\n") == "8 syntax")
+    check(Verdict("data Missing\n\nint | Missing Find(int k) => k > 1 ? Missing : k\n\nkeyword found <int k> <block body> \{\n    n = Find(k) else \{\n        Missing => body\n    }\n    print(n)\n}\n\nint F(int k) \{\n    found k \{\n        print(\"no\")\n    }\n    return 1\n}\n\nprint(F(1))\n") == "7 syntax")
+    check(Verdict("keyword each <int n> <block body> \{\n    for i in 0..<n \{\n        match i \{\n            0 => print(\"first\")\n            else => body\n        }\n    }\n}\n\neach 3 \{\n    print(\"x\")\n}\n") == "ok true")
+    check(Verdict("keyword both <int n> <block a> <block b> \{\n    match n \{\n        1 => a\n        else => b\n    }\n}\n\nboth 1 \{\n    print(\"a\")\n} \{\n    print(\"b\")\n}\nboth 2 \{\n    print(\"a\")\n} \{\n    print(\"b\")\n}\n") == "ok true")
+    check(Verdict("keyword both <int n> <block a> otherwise <block b> \{\n    match n \{\n        1 => a\n        else => b\n    }\n}\n\nint Pick(int n) \{\n    both n \{\n        return 1\n    } otherwise \{\n        return 2\n    }\n}\n\nprint(Pick(1))\nprint(Pick(2))\n") == "ok true")
+    check(Verdict("keyword pick <int n> <block body> \{\n    match n \{\n        1 => print(\"a\")\n        else => \{\n            if n > 3 \{\n                body\n            }\n        }\n    }\n}\n\nmut total = 0\npick 5 \{\n    total = total + 5\n}\npick 2 \{\n    total = total + 5\n}\nprint(total)\n") == "ok true")
+    check(Verdict("keyword pick <int n> <block body> \{\n    match n \{\n        1 => body\n        else => body\n    }\n}\n\npick 5 \{\n    x = 3\n    print(x)\n}\n") == "ok true")
+}
+
+test "a template's `>>` is one sign, and two `>` are two (J2)" {
+    check(Verdict("keyword pair <int a> then \">>\" <int b> \{\n    print(a + b)\n}\n\npair 1 then >> 2\n") == "ok true")
+    check(Verdict("keyword pair \">>\" <int b> \{\n    print(b)\n}\n\npair >> 2\n") == "ok true")
+    check(Verdict("keyword shifts <name a> \">>\" <name b> \{\n    print(a >> b)\n}\n\nx = 16\ny = 2\nshifts x >> y\n") == "ok true")
+    check(Verdict("keyword shifts <int a> \">>\" <int b> \{\n    print(a + b)\n}\n\nshifts 1 >> 2\n") == "1 syntax")
+    check(Verdict("keyword shifts \">>\" <int b> \{\n    print(b)\n}\n\nshifts > > 2\n") == "5 keyword-no-match")
+    check(Verdict("keyword shifts \">>\" <int b> \{\n    print(b)\n}\n\nshifts > 2\n") == "5 keyword-no-match")
+    check(Verdict("keyword shifts \">\" \">\" <int b> \{\n    print(b)\n}\n\nshifts >> 2\n") == "5 keyword-no-match")
+    check(Verdict("keyword shifts \">\" \">\" <int b> \{\n    print(b)\n}\n\nshifts > > 2\n") == "ok true")
+    check(Verdict("keyword shifts \">>\" <block body> \{\n    body\n}\n\nshifts >> \{\n    print(\"in\")\n}\n") == "ok true")
+}
+
+test "a case of a union holds a function or a list whose parts are a union (T8, F7)" {
+    check(Verdict("union Step((int) => int | string, bool)\n\nStep s = true\nmatch s \{\n    bool b => print(b)\n    else => print(\"other\")\n}\n") == "ok true")
+    check(Verdict("union Step((int) => int | string, bool)\n\nint | string Do(int n) => n > 1 ? \"big\" : n\n\nStep s = (int n) => Do(n)\nmatch s \{\n    bool b => print(b)\n    (int) => int | string f => \{\n        x = f(1)\n        match x \{\n            int i => print(i)\n            string t => print(t)\n        }\n    }\n}\n") == "5 unlisted-case")
+    check(Verdict("union Take((int | string) => int, bool)\n\nTake t = (int | string x) => match x \{\n    int i => i\n    string s => s.Bytes.Count\n}\nmatch t \{\n    bool b => print(b)\n    (int | string) => int f => print(f(\"abc\"))\n}\n") == "ok true")
+    check(Verdict("union X(List<int | string>, bool)\n\nX x = [1, \"a\"]\nmatch x \{\n    bool b => print(b)\n    List<int | string> xs => print(xs.Count)\n}\n") == "ok true")
+    check(Verdict("union A((int) => A, int)\n\nA a = 3\nmatch a \{\n    int i => print(i)\n    (int) => A f => print(\"f\")\n}\n") == "ok true")
+    check(Verdict("union A((int) => A | string, int)\n\nA a = 3\nmatch a \{\n    int i => print(i)\n    (int) => A | string f => print(\"f\")\n}\n") == "ok true")
+    check(Verdict("union X(List<int | string>, bool)\n\nvoid Say(X x) \{\n    match x \{\n        bool b => print(b)\n        List<int | string> xs => print(xs.Count)\n    }\n}\n\nSay(true)\nSay([1, \"a\"])\nList<int | string> ys = [3]\nSay(ys)\n") == "ok true")
+    check(Verdict("union X(Map<string, int | string>, bool)\n\nvoid Say(X x) \{\n    match x \{\n        bool b => print(b)\n        Map<string, int | string> xs => print(xs.Count)\n    }\n}\n\nmut m = Map<string, int | string>()\nm[\"a\"] = 1\nm[\"b\"] = \"c\"\nSay(m)\nSay(false)\n") == "ok true")
+    check(Verdict("data Small(int N)\ndata Big(string S)\nunion Two(List<Small | Big>, Small)\nunion Tree(List<Tree>, int)\n\nTwo t = Small(3)\nTwo u = [Small(1), Big(\"x\")]\nTree r = [1, [2, 3]]\nprint(\"\{t} \{u} \{r}\")\nprint(t == u)\n") == "ok true")
+    check(Verdict("union X(List<int?>, bool)\n\nX x = [1, null]\nprint(x)\n") == "ok true")
+}
+
+test "a call through `?.` keeps its cases, which a `match` takes and a postfix `else` has none of (N5, O4)" {
+    bag = "data Failed(string Why)\n\nclass Bag \{\n    pub int | Failed Keep(int n) => n > 1 ? Failed(\"big\") : n\n}\n\nBag? Find() => Bag()\n\n"
+    check(Verdict("{bag}match Find()?.Keep(3) \{\n    int n => print(n)\n    Failed f => print(f.Why)\n    null => print(\"none\")\n}\n") == "ok true")
+    check(Verdict("data Failed(string Why)\n\nclass Bag \{\n    pub int | Failed Keep(int n) => n > 1 ? Failed(\"big\") : n\n}\n\nBag? Find() => Bag()\n\nx = Find()?.Keep(3)\nprint(1)\n") == "9 unlisted-case")
+    check(Verdict("data Failed(string Why)\n\nclass Bag \{\n    pub int | Failed Keep(int n) => n > 1 ? Failed(\"big\") : n\n}\n\nBag? Find() => Bag()\n\nint | Failed Take() \{\n    x = Find()?.Keep(3) else \{\n        return 5\n    }\n    return x\n}\n\nmatch Take() \{\n    int n => print(n)\n    Failed f => print(f.Why)\n}\n") == "11 syntax")
+    check(Verdict("data Failed(string Why)\n\nclass Bag \{\n    pub int | Failed Keep(int n) => n > 1 ? Failed(\"big\") : n\n}\n\nBag? Find() => Bag()\n\nx = Find()?.Keep(3) else \{ }\nprint(x)\n") == "9 unreachable-arm")
+    check(Verdict("data Failed(string Why)\n\nclass Bag \{\n    pub int | Failed Keep(int n) => n > 1 ? Failed(\"big\") : n\n}\n\nBag? Find() => Bag()\n\nint | Failed Take() \{\n    x = Find()?.Keep(3) else \{\n        Failed f => 0\n    }\n    return 1\n}\n\nprint(1)\n") == "11 type-mismatch")
+}

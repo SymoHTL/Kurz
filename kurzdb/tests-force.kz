@@ -1,0 +1,857 @@
+// The forces that a store makes by itself. The clock of a test goes on by itself too, beside what the test adds to it, so the bound of time is an hour here,
+// and the seconds that a run takes stay far from it.
+
+// The forces that the disk was asked for from the request `from` on.
+int ForcesFrom(Recorded log, int from) => from a in log.All[from..<log.All.Count] where IsForce(a) count
+
+// The pages that it was asked to write from there on, those with fixed places aside.
+int PagesFrom(Recorded log, int from) => from a in log.All[from..<log.All.Count] where a.At >= FixedPages(false) * long(UsualPage()) count
+
+Pages OpenedFor(Disk disk, int mostPages, duration mostWait, int beside = 0) {
+    pages = Pages(disk, UsualPage(), MostPages: mostPages, MostWait: mostWait, MostBeside: beside)
+    pages.Open() else {
+        else => throw "a store that does not open"
+    }
+
+    return pages
+}
+
+// What a commit of the row 1 says, which writes three pages: that of the row, one of the map and one of the list.
+string SaidByOne(Pages pages, int value, bool force) {
+    One(pages, value, force) else {
+        Stopped => return "stopped"
+        IoError e => return "refused {e.Code}"
+        Damaged d => return d.Why
+    }
+
+    return "ok"
+}
+
+// How often such a commit forces, or -1 where it fails.
+int ForcesOfOne(Pages pages, Recorded log, bool force) {
+    from = log.All.Count
+    return SaidByOne(pages, from % 200, force) == "ok" ? ForcesFrom(log, from) : -1
+}
+
+// The minutes that the store has before it has to be forced, a part of one for a whole one, or -1 where nothing waits.
+int MinutesLeft(Pages pages) {
+    left = pages.ForceIn()
+    return left == null ? -1 : int((left.WholeNanoseconds + 59999999999L) / 60000000000L)
+}
+
+// The pages that the commits since the last force wrote, those of this one among them, and whether it forced.
+data Counting(int Pages, bool Forced)
+
+// Eight commits that do not wait, each with rows that take the place of others, and with a content on three pages of its own and their list.
+List<Counting> CountingsFor(int mostPages) {
+    log = Recorded()
+    pages = OpenedFor(TestDisk(Bytes(), log), mostPages, 1days)
+    draws = Draws(7U)
+    mut counts = List<Counting>()
+    mut waits = 0
+    for n in 0..<8 {
+        from = log.All.Count
+        CommitWithLong(pages, draws, long(n) + 1L, 3, false) else {
+            else => throw "a commit that fails"
+        }
+
+        waits = waits + PagesFrom(log, from)
+        forced = ForcesFrom(log, from) > 0
+        counts.Add(Counting(waits, forced))
+        waits = forced ? 0 : waits
+    }
+
+    return counts
+}
+
+// Writes some rows anew, and a content of so many pages where it is one or more, and commits them.
+void | Stopped | IoError | Damaged CommitWithLong(Pages pages, Draws draws, long value, int longPages, bool force) {
+    root = Rewritten(pages, draws, value)
+    if longPages > 0 {
+        pages.WriteApart(Filled(Bytes(), longPages * UsualPage()))
+    }
+
+    pages.Commit(root, force)
+}
+
+test "a commit forces with which as many pages wait as may, and with one page fewer it does not" {
+    free = CountingsFor(1000000)
+    // six rows and the page that names them, three pages and their list, the map, and the list of the commit
+    check(free[0].Pages == 13)
+    check(from c in free all !c.Forced)
+    for i in 0..<free.Count {
+        reached = CountingsFor(free[i].Pages)
+        check((from c in reached[0..i] select c.Pages) == (from c in free[0..i] select c.Pages))
+        check(from c in reached[0..<i] all !c.Forced)
+        check(reached[i].Forced)
+        check(from c in CountingsFor(free[i].Pages + 1)[0..i] all !c.Forced)
+    }
+}
+
+test "a commit forces where the oldest one that the disk does not have is as old as it may be" {
+    log = Recorded()
+    pages = OpenedFor(TestDisk(Bytes(), log), 1000, 1h)
+    for turn in 0..2 {
+        // nothing waits, however long that is
+        advance 2h
+        check(ForcesOfOne(pages, log, false) == 0)
+        advance 30min
+        check(ForcesOfOne(pages, log, false) == 0)
+        advance 29min
+        check(ForcesOfOne(pages, log, false) == 0)
+        // the first is an hour old here, and the last a minute
+        advance 1min
+        check(ForcesOfOne(pages, log, false) == 1)
+    }
+}
+
+// Has the disk take all: by a commit that waits, by the call, or by another opening. Gives how often it was forced, or -1.
+int ForcedBy(int way, Pages pages, Recorded log) {
+    from = log.All.Count
+    if way == 0 {
+        return ForcesOfOne(pages, log, true)
+    }
+
+    if way == 1 {
+        pages.Force() else {
+            else => return -1
+        }
+    } else {
+        pages.Open() else {
+            else => return -1
+        }
+    }
+
+    return ForcesFrom(log, from)
+}
+
+test "nothing waits after a force or an opening, and both bounds count anew" {
+    for way in 0..2 {
+        log = Recorded()
+        pages = OpenedFor(TestDisk(Bytes(), log), 10, 1h)
+        check(ForcesOfOne(pages, log, false) == 0)
+        check(ForcesOfOne(pages, log, false) == 0)
+        advance 59min
+        check(ForcedBy(way, pages, log) == 1)
+        check(pages.ForceIn() == null)
+        check(ForcesOfOne(pages, log, false) == 0)
+        advance 59min
+        // three, six and nine pages, and the fourth commit makes them twelve
+        check(ForcesOfOne(pages, log, false) == 0)
+        check(ForcesOfOne(pages, log, false) == 0)
+        check(ForcesOfOne(pages, log, false) == 1)
+    }
+}
+
+test "a store says how long it has before it has to be forced" {
+    log = Recorded()
+    pages = OpenedFor(TestDisk(Bytes(), log), 1000, 1h)
+    check(pages.ForceIn() == null)
+    check(ForcesOfOne(pages, log, false) == 0)
+    check(MinutesLeft(pages) == 60)
+    advance 20min
+    check(MinutesLeft(pages) == 40)
+    check(ForcesOfOne(pages, log, false) == 0)
+    check(MinutesLeft(pages) == 40)
+    from = log.All.Count
+    advance 39min
+    check(MinutesLeft(pages) == 1)
+    advance 1min
+    check(pages.ForceIn() == 0s)
+    advance 5min
+    check(pages.ForceIn() == 0s)
+    // it only says so
+    check(ForcesFrom(log, from) == 0)
+    check(ForcedBy(1, pages, log) == 1)
+    check(pages.ForceIn() == null)
+    check(ForcesOfOne(pages, log, false) == 0)
+    check(MinutesLeft(pages) == 60)
+}
+
+test "where a bound is 0 every commit forces" {
+    for byTime in [false, true] {
+        log = Recorded()
+        pages = OpenedFor(TestDisk(Bytes(), log), byTime ? 1000 : 0, byTime ? 0s : 1h)
+        for n in 0..<3 {
+            check(ForcesOfOne(pages, log, false) == 1)
+            check(pages.ForceIn() == null)
+        }
+    }
+}
+
+// How often a commit of so many pages forces, beside one of the map and three of the list, where the count is the usual one.
+int ForcesOfMany(int count) {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage(), MostWait: 1h)
+    CommitMany(pages, count) else {
+        else => return -1
+    }
+
+    // two are those of the making and of the opening
+    return ForcesFrom(log, 0) - 2
+}
+
+void | Stopped | IoError | Damaged CommitMany(Pages pages, int count) {
+    pages.Open()
+    for i in 0..<count {
+        pages.Write([byte(i % 200)])
+    }
+
+    pages.Commit(NoPage(), false)
+}
+
+test "where nobody says a bound, it is 1,000 pages and one second" {
+    check(ForcesOfMany(995) == 0)
+    check(ForcesOfMany(996) == 1)
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage())
+    pages.Open() else {
+        else => throw "a store that does not open"
+    }
+
+    before = instant.Now
+    check(ForcesOfOne(pages, log, false) == 0)
+    left = pages.ForceIn()
+    check(left != null && left <= 1s && left >= 1s - before.Elapsed)
+    advance 1s
+    check(ForcesOfOne(pages, log, false) == 1)
+}
+
+// The disk as its last force left it, and the place after that force.
+data LastForced(Bytes Disk, int Place)
+
+// It goes on from `before`, an earlier force of the same disk.
+LastForced ForcedAfter(LastForced before, Recorded log) {
+    mut place = before.Place
+    for i in before.Place..<log.All.Count {
+        place = IsForce(log.All[i]) ? i + 1 : place
+    }
+
+    return LastForced(Left(before.Disk, log.All, place, before.Place, -1, false, Draws(0U)), place)
+}
+
+// The row 1 that an opening finds after the power took some of what was written since the last force, or what is wrong.
+string RowAfterCut(Recorded log, Draws draws, Secret<Bytes> | Plain key = Plain) {
+    last = ForcedAfter(LastForced(Bytes(), 0), log)
+    disk = Left(last.Disk, log.All, log.All.Count, last.Place, log.All.Count, true, draws)
+    after = Pages(TestDisk(disk, Recorded()), UsualPage())
+    after.OpenAs(key) else {
+        else => return "no store"
+    }
+
+    row = OneOf(after, after.Hold()) else {
+        else => return "no row"
+    }
+
+    return "{row}"
+}
+
+// A commit that waits, where the disk refuses the write that comes after so many others: "ok" and the time that the store has after it, where that was no more
+// than the mark which says that the disk has the commit, and "" where it refused none.
+string AfterRefusedMark(int at) {
+    disk = RefusingDisk(TestDisk(Bytes(), Recorded()), at, false, false)
+    pages = Pages(disk, UsualPage(), MostWait: 1h)
+    pages.Open() else {
+        else => return "no store"
+    }
+    if disk.Refused {
+        return "the opening's"
+    }
+
+    said = "{SaidByOne(pages, 1, false)} {SaidByOne(pages, 2, true)}"
+    return disk.Refused ? "{said} {MinutesLeft(pages)}" : ""
+}
+
+test "a mark that the disk refuses changes nothing of what waits" {
+    mut marks = 0
+    mut at = 0
+    mut said = AfterRefusedMark(at)
+    while said != "" {
+        check(!said.StartsWith("ok ok") || said == "ok ok -1")
+        marks = marks + (said == "ok ok -1" ? 1 : 0)
+        at = at + 1
+        said = AfterRefusedMark(at)
+    }
+
+    check(marks == 1)
+}
+
+// The minutes that an encrypted store has after a commit that does not wait, and after another key was given to it, which the disk is asked to keep.
+string | IoError | Damaged AfterAKey() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage(), MostWait: 1h)
+    OpenKeyed(pages, KeyOfTests())
+    said = "{SaidByOne(pages, 1, false)} {MinutesLeft(pages)}"
+    pages.AddKey(KeyOfTests(2)) else {
+        else => return "{said}, no key"
+    }
+    return "{said}, {MinutesLeft(pages)}, {SaidByOne(pages, 2, false)} {MinutesLeft(pages)}"
+}
+
+test "a key that is added takes what waited to the disk" {
+    said = AfterAKey() else {
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "ok 60, -1, ok 60")
+}
+
+// The rows 1 that openings find where the power took a part of what was written since a key was added between commits that do not wait, from least to most.
+string | Stopped | IoError | Damaged KeyBetween() {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage(), MostWait: 1h)
+    OpenKeyed(pages, KeyOfTests())
+    One(pages, 1, true)
+    for n in 2..4 {
+        One(pages, n, false)
+    }
+
+    pages.AddKey(KeyOfTests(2)) else {
+        else => return "no key"
+    }
+    for n in 5..8 {
+        One(pages, n, false)
+    }
+
+    mut rows = List<string>()
+    for seed in 1..60 {
+        row = RowAfterCut(log, Draws(uint(seed)), KeyOfTests(2))
+        if !rows.Contains(row) {
+            rows.Add(row)
+        }
+    }
+
+    rows.Sort()
+    return string.Join(" ", rows)
+}
+
+test "a failure of the power after a key was added leaves what was there when it was" {
+    said = KeyBetween() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    // the fourth commit, which the key took to the disk, or one of the last two where the power left all of it
+    check(said == "4 7 8")
+}
+
+// The pages that the file has after 1, 2 and 60 commits of the row 1 that do not wait, and what a state says that was held over 20 more.
+string | Stopped | IoError | Missing | Damaged SamePlaces(int beside) {
+    pages = OpenedFor(TestDisk(Bytes(), Recorded()), 1000, 1h, beside)
+    One(pages, 0, true)
+    mut said = ""
+    for n in 1..60 {
+        One(pages, n, false)
+        if n < 3 || n == 60 {
+            said = "{said}{pages.Length() / long(UsualPage())} "
+        }
+    }
+
+    v = pages.Hold()
+    for n in 61..80 {
+        One(pages, n, false)
+    }
+
+    held = OneOf(pages, v)
+    pages.Release(v)
+    return "{said}held {held}, now {OneOf(pages, pages.Hold())}, {pages.Forced == pages.Current.Root}"
+}
+
+string SaidOfPlaces(int beside) => SamePlaces(beside) else {
+    else => "no store"
+}
+
+test "commits that do not wait write where a commit among them stood, and not where a state stands that is held" {
+    // four fixed pages and the three of the commit that the disk has; those of the first and of the second commit after it, which take turns from there on
+    check(SaidOfPlaces(0) == "10 13 13 held 60, now 80, false")
+    // each commit has the page of its row alone, where the map and the list stand beside the head
+    check(SaidOfPlaces(2048) == "6 7 7 held 60, now 80, false")
+}
+
+// The rows 1 that openings find where the power took a part of what was written since a force that came in the middle of a change, from least to most.
+string | Stopped | IoError | Damaged ForcedInside(int beside) {
+    log = Recorded()
+    pages = OpenedFor(TestDisk(Bytes(), log), 1000, 1h, beside)
+    One(pages, 1, true)
+    One(pages, 2, false)
+    tree = Tree(pages, pages.Current.Root)
+    tree.Put([byte(1)], [3])
+    // lets go of the pages of the second commit, which the disk is asked to keep now
+    root = tree.Save()
+    pages.Force()
+    pages.Commit(root, false)
+    for n in 4..9 {
+        One(pages, n, false)
+    }
+
+    mut rows = List<string>()
+    for seed in 1..60 {
+        row = RowAfterCut(log, Draws(uint(seed)))
+        if !rows.Contains(row) {
+            rows.Add(row)
+        }
+    }
+
+    rows.Sort()
+    return string.Join(" ", rows)
+}
+
+string SaidInside(int beside) => ForcedInside(beside) else {
+    else => "no store"
+}
+
+test "a force in the middle of a change keeps the pages that the change lets go of" {
+    // the one that the disk has, the last one, and the one before it, whose places none has taken so far
+    check(SaidInside(0) == "2 8 9")
+    check(SaidInside(2048) == "2 8 9")
+}
+
+// Two blocks that end together without a force of their own, with which the store reaches its bound, and the disk refuses that one.
+string | Stopped | IoError | Damaged BlocksAtTheBound() {
+    pages = Pages(RefusingDisk(TestDisk(Bytes(), Recorded()), 2, true, false), 512, MostPages: 1)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    a = writers.Begin()
+    b = writers.Begin()
+    a.In("t").Put(KeyAt(1), [1])
+    b.In("t").Put(KeyAt(2), [2])
+    writers.End([a, b], false) else {
+        IoError e => return "refused {e.Code}, {a.Ended} {b.Ended} {pages.IsStopped}"
+    }
+    return "nothing was refused"
+}
+
+test "blocks whose commit reaches the bound end with the force that the disk refuses" {
+    said = BlocksAtTheBound() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "refused 5, true true true")
+}
+
+test "a store whose own force the disk refuses stops, and the next opening finds a whole state" within 20s {
+    for byTime in [false, true] {
+        log = Recorded()
+        // the forces of the making, of the opening and of the first commit come before the refused one
+        disk = RefusingDisk(TestDisk(Bytes(), log), 3, true, false)
+        pages = OpenedFor(disk, byTime ? 1000 : 6, 1h)
+        check(SaidByOne(pages, 1, true) == "ok")
+        check(SaidByOne(pages, 2, false) == "ok")
+        if byTime {
+            advance 1h
+        }
+
+        check(SaidByOne(pages, 3, false) == "refused 5")
+        check(SaidByOne(pages, 4, false) == "stopped")
+        check(ForcedBy(1, pages, log) == -1)
+        // what waits is not on the disk, and the store does not say that it is
+        check(MinutesLeft(pages) == (byTime ? 0 : 60))
+        mut found = List<string>()
+        for seed in 1..40 {
+            found.Add(RowAfterCut(log, Draws(uint(seed))))
+        }
+
+        check(from f in found all f == "1" || f == "2" || f == "3")
+        check(found.Contains("1") && found.Contains("3"))
+
+        pages.Open() else {
+            else => throw "a store that does not open"
+        }
+
+        check(pages.ForceIn() == null)
+        check(SaidByOne(pages, 5, false) == "ok")
+        check(MinutesLeft(pages) == 60)
+    }
+}
+
+test "a commit that the disk refused does not wait for a force" {
+    mut heads = 0
+    mut others = 0
+    for at in 0..30 {
+        log = Recorded()
+        disk = RefusingDisk(TestDisk(Bytes(), log), at, false, false)
+        pages = Pages(disk, UsualPage(), MostPages: 6, MostWait: 1h, MostBeside: 0)
+        mut open = true
+        pages.Open() else {
+            else => open = false
+        }
+
+        if !open || SaidByOne(pages, 1, true) != "ok" || SaidByOne(pages, 2, false) != "refused 28" {
+            continue
+        }
+
+        check(pages.ForceIn() == null)
+        if disk.RefusedHead {
+            heads = heads + 1
+            continue
+        }
+
+        others = others + 1
+        // three pages, and then the six that may wait
+        check(ForcesOfOne(pages, log, false) == 0)
+        check(ForcesOfOne(pages, log, false) == 1)
+    }
+
+    check(heads == 1)
+    check(others == 3)
+}
+
+// A commit of a run: the minute it was made in, and the pages it wrote. Its rows have the number of its place among them, from 1 on.
+data Waited(int Minute, int Pages)
+
+// A store against a model of what waits, in minutes: commits, changes that are given up, forces and openings by a draw, and waits between them. Where
+// `Asks` is set, it is run by a program that asks how long it has and forces at that time, and else by one that does not.
+class WaitRun(uint Seed, bool Asks) {
+    Draws draws = Draws(Seed * 7919U + 1U)
+    Recorded log = Recorded()
+    int most = 25 + int(Seed % 5U) * 10
+    TestDisk disk = TestDisk(Bytes(), log)
+    mut Pages pages = OpenedFor(disk, most, 1h)
+    mut List<Waited> commits = []
+    // how many of them the disk has
+    mut int safe = 0
+    mut LastForced last = LastForced(Bytes(), 0)
+    mut int minute = 0
+    pub mut string Wrong = ""
+    // how often a commit forced by the one bound and by the other, and the program that asks
+    pub mut int ByPages = 0
+    pub mut int ByTime = 0
+    pub mut int ByAsking = 0
+    // the most commits that a cut took
+    pub mut int MostLost = 0
+
+    // One thing that a program does. Gives the minutes that go by after it.
+    pub int Step() {
+        if Wrong == "" {
+            Wrong = Did() else {
+                Stopped => "stopped"
+                IoError e => "{e}"
+                Damaged d => "{d.Why} at page {d.Page}"
+            }
+        }
+
+        draw = draws.Below(3) == 0 ? 0 : draws.Below(30)
+        left = MinutesLeft(pages)
+        return Asks && left >= 0 && left < draw ? left : draw
+    }
+
+    string | Stopped | IoError | Damaged Did() {
+        from = log.All.Count
+        what = draws.Below(16)
+        mut due = false
+        if what == 0 {
+            // the program ended, and another one opens the store, which forces whatever it finds
+            due = true
+            pages = OpenedFor(disk, most, 1h)
+        } else if what == 1 {
+            due = safe < commits.Count
+            pages.Force()
+        } else if what < 4 {
+            Rewritten(pages, draws, 1L)
+            pages.Undo()
+        } else {
+            force = draws.Below(6) == 0
+            CommitWithLong(pages, draws, long(commits.Count) + 1L, draws.Below(3), force)
+            commits.Add(Waited(minute, PagesFrom(log, from)))
+            byPages = PagesOf(safe) >= most
+            byTime = minute - commits[safe].Minute >= 60
+            due = force || byPages || byTime
+            ByPages = ByPages + (byPages && !force ? 1 : 0)
+            ByTime = ByTime + (byTime && !force ? 1 : 0)
+        }
+
+        safe = due ? commits.Count : safe
+        return ForcesFrom(log, from) == (due ? 1 : 0) ? Told() : "{ForcesFrom(log, from)} forces, and due: {due}"
+    }
+
+    // the pages that the commits from this one on wrote
+    int PagesOf(int first) {
+        mut n = 0
+        for c in commits[first..<commits.Count] {
+            n = n + c.Pages
+        }
+
+        return n
+    }
+
+    // what is wrong with the time that the store says it has
+    string Told() {
+        age = safe == commits.Count ? 0 : minute - commits[safe].Minute
+        left = safe == commits.Count ? -1 : age > 60 ? 0 : 60 - age
+        return MinutesLeft(pages) == left ? "" : "{MinutesLeft(pages)} minutes left, and {left} should be"
+    }
+
+    // So many minutes went by. The power goes here for a copy of the disk, and the run goes on.
+    pub void Went(int minutes) {
+        minute = minute + minutes
+        if Wrong != "" {
+            return
+        }
+
+        Wrong = Told()
+        last = ForcedAfter(last, log)
+        // all that was written since the last force, and some of it by a draw
+        for left in [last.Disk, Left(last.Disk, log.All, log.All.Count, last.Place, log.All.Count, true, draws)] {
+            if Wrong == "" {
+                Wrong = Taken(left)
+            }
+        }
+
+        if Asks && Wrong == "" && pages.ForceIn() == 0s {
+            ByAsking = ByAsking + 1
+            safe = commits.Count
+            Wrong = ForcedBy(1, pages, log) == 1 ? Told() : "the program that asks did not force"
+        }
+    }
+
+    // what is wrong with what the power took, where it left this
+    string Taken(Bytes left) {
+        values = Values(OpenedFor(TestDisk(left, Recorded()), most, 1h)) else {
+            else => return "a state that is not whole"
+        }
+
+        mut found = 0
+        for v in values {
+            found = int(v / 10L) > found ? int(v / 10L) : found
+        }
+
+        if found == commits.Count {
+            return ""
+        }
+
+        if found < safe {
+            return "a cut took the commit {found + 1}, and the disk had {safe}"
+        }
+
+        MostLost = commits.Count - found > MostLost ? commits.Count - found : MostLost
+        if PagesOf(found) >= most {
+            return "a cut took {PagesOf(found)} pages, and {most} may not wait"
+        }
+
+        age = minute - commits[found].Minute
+        return Asks && age > 60 ? "a cut took a commit of {age} minutes" : ""
+    }
+}
+
+test "what the power takes of commits that did not wait is within both bounds" within 240s { // as the file made shorter in tests-compact.kz
+    mut byPages = 0
+    mut byTime = 0
+    mut byAsking = 0
+    mut mostLost = 0
+    for seed in 1..40 {
+        run = WaitRun(uint(seed), seed % 2 == 0)
+        for n in 0..<60 {
+            minutes = run.Step()
+            advance duration.FromMinutes(minutes)
+            run.Went(minutes)
+        }
+
+        check(run.Wrong == "")
+        byPages = byPages + run.ByPages
+        byTime = byTime + run.ByTime
+        byAsking = byAsking + run.ByAsking
+        mostLost = run.MostLost > mostLost ? run.MostLost : mostLost
+    }
+
+    check(byPages >= 40)
+    check(byTime >= 10)
+    check(byAsking >= 30)
+    check(mostLost >= 6)
+}
+
+// The disk has the state of this commit, and refuses nothing.
+void Ends(Pages pages, long commit) {
+    pages.EndForce(commit) else {
+        else => throw "the disk refuses the end of a force"
+    }
+}
+
+test "what is written while a force is under way counts for the one after it" {
+    log = Recorded()
+    pages = OpenedFor(TestDisk(Bytes(), log), 10, 1h)
+    check(ForcesOfOne(pages, log, false) == 0)
+    advance 30min
+    commit = pages.BeginForce() else {
+        Stopped => throw "stopped"
+    }
+    check(commit == pages.Current.Commit && MinutesLeft(pages) == 30)
+    check(ForcesOfOne(pages, log, false) == 0)
+    advance 20min
+    // one that is not under way ends nothing
+    Ends(pages, commit + 1L)
+    check(!pages.IsForced(commit) && MinutesLeft(pages) == 10)
+    Ends(pages, commit)
+    check(pages.IsForced(commit) && !pages.IsForced(commit + 1L))
+    // the second one is 20 minutes old, and its three pages wait: six, nine, and the fourth one makes them twelve
+    check(MinutesLeft(pages) == 40)
+    check(ForcesOfOne(pages, log, false) == 0)
+    check(ForcesOfOne(pages, log, false) == 0)
+    check(ForcesOfOne(pages, log, false) == 1)
+    none = pages.BeginForce() else {
+        Stopped => throw "stopped"
+    }
+    check(none == -1L)
+}
+
+// How many pages the list names in a commit beside the force of twenty pages that stay in use, or in one before that force, and in the first commit after its end.
+List<long> | Stopped | IoError | Damaged NamedAround(bool beside) {
+    pages = OpenedFor(TestDisk(Bytes(), Recorded()), 1000, 1h)
+    for i in 0..<20 {
+        pages.Write([byte(i)])
+    }
+
+    pages.Commit(pages.Write([1]), false)
+    commit = beside ? pages.BeginForce() : -1L
+    pages.Commit(pages.Write([2]), false)
+    during = pages.Current.WrittenCount
+    if beside {
+        pages.EndForce(commit)
+    } else {
+        pages.Force()
+    }
+
+    pages.Commit(pages.Write([3]), false)
+    return [during, pages.Current.WrittenCount]
+}
+
+test "the list names what the disk may not have, and nothing that a force took" {
+    for beside in [true, false] {
+        named = NamedAround(beside) else {
+            else => throw "a commit that fails"
+        }
+
+        check(named[0] >= 21L && named[1] >= 1L && named[1] < 10L)
+    }
+}
+
+// How often an opening writes the root of the newest state once more, a commit that did not wait behind two that did: with the state before it whole, or with
+// that one damaged, which the disk had, so that the one before both is whole alone.
+int WrittenAnew(bool hurt) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = OpenedFor(disk, 1000, 1h)
+    check(SaidByOne(pages, 1, true) == "ok" && SaidByOne(pages, 2, true) == "ok")
+    before = pages.Current.Root.Page
+    check(SaidByOne(pages, 3, false) == "ok")
+    newest = pages.Current
+    mut file = disk.Held
+    if hurt {
+        at = int(before) * UsualPage()
+        file[at] = byte(int(file[at]) ^ 1)
+    }
+
+    log = Recorded()
+    again = Pages(TestDisk(file, log), UsualPage())
+    again.Open() else {
+        else => throw "it does not open"
+    }
+    check(again.Current == newest)
+    root = newest.Root.Page * long(UsualPage())
+    return from w in log.All where w.At == root count
+}
+
+test "an opening writes nothing of the newest state where the one that the disk had is damaged" {
+    check(WrittenAnew(false) == 1 && WrittenAnew(true) == 0)
+}
+
+// What an opening says where a force ended after the disk had refused the head of a commit beside it, and what the row 1 is then: whether a page of the state
+// that this force was for is damaged by that time, or not. "" where the disk refused no head there.
+string EndedAfterStop(int at, bool damaged) {
+    under = TestDisk(Bytes(), Recorded())
+    disk = RefusingDisk(under, at, false, false)
+    pages = Pages(disk, UsualPage(), MostPages: 1000, MostWait: 1h, MostBeside: 0)
+    mut open = true
+    pages.Open() else {
+        else => open = false
+    }
+
+    if !open || SaidByOne(pages, 1, true) != "ok" || SaidByOne(pages, 2, false) != "ok" {
+        return ""
+    }
+
+    commit = pages.BeginForce() else {
+        Stopped => return ""
+    }
+    root = pages.Current.Root.Page
+    if SaidByOne(pages, 3, false) != "refused 28" || !pages.IsStopped {
+        return ""
+    }
+
+    Ends(pages, commit)
+    check(pages.IsForced(commit))
+    if damaged {
+        under.Write(root * long(UsualPage()), [1, 2, 3]) else {
+            IoError => throw "a disk of the tests that refuses"
+        }
+    }
+
+    pages.Open() else {
+        IoError => return "refused"
+        Damaged d => return d.Why
+    }
+
+    v = pages.Hold()
+    value = OneOf(pages, v) else {
+        else => return "no row"
+    }
+    return "{value}"
+}
+
+test "a state whose force ended after the store stopped is one that the disk had" {
+    mut heads = 0
+    for at in 0..40 {
+        whole = EndedAfterStop(at, false)
+        damaged = EndedAfterStop(at, true)
+        if whole == "" && damaged == "" {
+            continue
+        }
+
+        heads = heads + 1
+        check(whole == "2")
+        check(damaged.StartsWith("the last commit is damaged, and the disk had it"))
+    }
+
+    // the head alone stops the store
+    check(heads == 1)
+}
+
+// Tells of a write that did not reach it at the next force of each handle, as a system does: here at the one of the handle that wrote.
+class Owing(TestDisk Under) : Disk {
+    pub mut bool Owes = false
+
+    pub Bytes | IoError Read(long at, int count) => Under.Read(at, count)
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Under.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        if Owes {
+            Owes = false
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Under.Cut(at)
+    }
+}
+
+test "a store that another handle's force stopped opens again at once" {
+    disk = Owing(TestDisk(Bytes(), Recorded()))
+    pages = OpenedFor(disk, 1000, 1h)
+    check(SaidByOne(pages, 1, false) == "ok")
+    pages.BeginForce() else {
+        Stopped => throw "stopped"
+    }
+    disk.Owes = true
+    pages.Stop()
+    check(SaidByOne(pages, 2, true) == "stopped")
+    pages.OpenAgain() else {
+        else => throw "it does not open"
+    }
+    check(SaidByOne(pages, 2, true) == "ok")
+}

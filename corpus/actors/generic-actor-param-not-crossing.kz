@@ -1,0 +1,15 @@
+// expect: error param-not-crossing at 9
+// rules: U1
+
+actor Cell<T>(T start) {
+    mut T value = start
+
+    pub int Size() => 1
+
+    pub void Put(T v) {
+        value = v
+    }
+}
+
+a = spawn Cell(5)
+print(a.Size())

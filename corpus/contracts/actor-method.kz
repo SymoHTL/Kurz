@@ -1,0 +1,12 @@
+// expect: throws callee-crashed at 12
+// | 2
+// rules: I4, U20
+
+actor Halver {
+    pub int Half(int n) requires n % 2 == 0 => n / 2
+}
+
+h = spawn Halver()
+print(h.Half(4))
+x = 3
+print(h.Half(x))

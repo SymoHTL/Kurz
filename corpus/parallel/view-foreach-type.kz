@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: Z9
+
+xs = [1, 2]
+// the action takes an item of the list, an `int`
+xs.Parallel().ForEach((string s) => print(s))

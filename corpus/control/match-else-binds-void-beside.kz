@@ -1,0 +1,23 @@
+// expect: error syntax at 22
+// rules: O10
+
+// the cases `else v` takes are `void` and `Gone`: a name of them would hold the `void` one, so it is `syntax` as well
+data NotFound
+data Gone
+
+void | NotFound | Gone Remove(int id) {
+    if id == 1 {
+        return
+    }
+
+    if id == 2 {
+        return Gone
+    }
+
+    return NotFound
+}
+
+match Remove(1) {
+    NotFound => print("not found")
+    else v => print("other")
+}

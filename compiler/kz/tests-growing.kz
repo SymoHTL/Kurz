@@ -1,0 +1,260 @@
+// ---- generic code: chains of copies that grow, a type parameter read as a type, a generic function beside others --------------------------
+
+// A generic function with a loop over the fields of its type, whose body is `line`, after two `data` types.
+string Grown(string line) => "data Box<T>(T A)\ndata Pair<A, B>(A First, B Second)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        {line}\n    }\n}\nprint(1)\n"
+
+test "a call in a loop over the fields that gives its function a type larger than its own is growing-type-argument, whether or not it is called (T34)" {
+    for line in ["Deep(Box(x), n - 1)", "Deep([x], n)", "Deep<Box<T>>(Box(x), n)", "Deep(Pair(1, x), n)", "Deep(Pair<f.Type, T>(f.Get(x), x), n)"] {
+        check("{line}: {Verdict(Grown(line))}" == "{line}: 5 growing-type-argument")
+    }
+
+    check(Verdict(Grown("y = Box(x)\n        Deep(y, n)")) == "6 growing-type-argument")
+    // the same type, a field's, a list of a field's, the item of a list and a field of a value made, whose type is the one it was made with, and a
+    // list of numbers
+    for line in ["Deep(x, n - 1)", "Deep(f.Get(x), n)", "Deep([f.Get(x)], n)", "Deep(Box(x).A, n)", "Deep([x][0], n)", "Deep(Pair([x], n).Second, n)", "for k in 0..<n \{\n            Deep([k], n)\n        }"] {
+        check("{line}: {Verdict(Grown(line))}" == "{line}: ok true")
+    }
+
+    // a variable whose type holds no type parameter, though its text does not show that type whole: a number's, a string's and a field's
+    for line in ["xs = [1, 2]", "xs = [n]", "xs = [[1]]", "xs = [Pair(1, \"a\")]", "xs = [Pair(f.Get(x), 1)]"] {
+        check("{line}: {Verdict(Grown("{line}\n        Deep(xs, n - 1)"))}" == "{line}: ok true")
+    }
+
+    // what a `T.Make` gives, whose type the walk does not find
+    check(Verdict(Grown("y = T.Make(g => g.Get(x))\n        Deep([y], n)")) == "6 not supported")
+    // through a function between, and one whose result is the larger type
+    between = "data Box<T>(T A)\nvoid Other<U>(U y, int n) \{\n    for f in U.Fields \{\n        Deep([y], n)\n    }\n}\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        Other(x, n - 1)\n    }\n}\nprint(1)\n"
+    check(Verdict(between) == "4 growing-type-argument")
+    check(Verdict("data Box<T>(T A)\nBox<U> Wrap<U>(U x) => Box(x)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        Deep(Wrap(x), n)\n    }\n}\nprint(1)\n") == "5 growing-type-argument")
+}
+
+test "a call of a method in a loop over the fields gives it a type as the call of a function does, on a new value, a variable, a field and by its name alone (T34, D16)" {
+    head = "data Tool(int N) \{\n    pub void Deep<U>(U x, Shelf s) \{\n        for f in U.Fields \{\n"
+    tail = "\n        }\n    }\n}\ndata Shelf(Tool T, Tool? Other, List<Tool?> All, Map<string, Tool?> By)\nTool Made(int n) => Tool(n)\nprint(1)\n"
+    for line in ["Tool(2).Deep([x], s)", "Deep([x], s)", "this.Deep([x], s)", "Deep<List<U>>([x], s)", "s.T.Deep([x], s)", "Made(1).Deep([x], s)", "s.Other?.Deep([x], s)", "s.All[0]?.Deep([x], s)", "s.By[\"a\"]?.Deep([x], s)"] {
+        check("{line}: {Verdict("{head}            {line}{tail}")}" == "{line}: 4 growing-type-argument")
+    }
+
+    check(Verdict("{head}            t = Tool(2)\n            t.Deep([x], s)\n{tail}") == "5 growing-type-argument")
+    for line in ["Tool(2).Deep(x, s)", "Tool(2).Deep(f.Get(x), s)", "Deep([f.Get(x)], s)", "s.T.Deep([1], s)", "Made(1).Deep(1, s)", "Made(1).Deep(x, s)"] {
+        check("{line}: {Verdict("{head}            {line}{tail}")}" == "{line}: ok true")
+    }
+
+    // a field of the class by its name alone, by `this`, `weak`, and through a variable
+    node = "class Node(int N) \{\n    pub weak Node? Up = null\n    pub Node? Next = null\n    pub void Deep<U>(U x) \{\n        for f in U.Fields \{\n"
+    end = "\n        }\n    }\n}\nprint(1)\n"
+    for line in ["Next?.Deep([x])", "this.Next?.Deep([x])", "Up?.Deep([x])", "this.Up?.Deep([x])"] {
+        check("{line}: {Verdict("{node}            {line}{end}")}" == "{line}: 6 growing-type-argument")
+    }
+
+    check(Verdict("{node}            p = Next\n            if p != null \{\n                p.Deep([x])\n            }{end}") == "8 growing-type-argument")
+    check(Verdict("{node}            p = Next ?? this\n            p.Deep([x]){end}") == "7 growing-type-argument")
+    check(Verdict("{node}            (Next ?? this).Deep([x]){end}") == "6 growing-type-argument")
+    check(Verdict("{node}            p = Next ?? this\n            p.Deep(x){end}") == "ok true")
+    check(Verdict("{node}            Next?.Deep(x){end}") == "ok true")
+    // a field the method assigns keeps the type it is declared with
+    held = node.Replace("pub Node? Next", "pub mut weak Node? Next")
+    check(Verdict("{held}            Next = null\n            Next?.Deep([x]){end}") == "7 growing-type-argument")
+    check(Verdict("{held}            Next = null\n            Next?.Deep(x){end}") == "ok true")
+    // a method of a class above the value's, K7
+    above = "class A(int n) \{\n    pub void Deep<U>(U x, C c) \{\n        for f in U.Fields \{\n            LINE\n        }\n    }\n}\nclass B(int n) : A(n) \{\n}\nclass C(int n) : B(n) \{\n}\nprint(1)\n"
+    for line in ["B(1).Deep([x], c)", "c.Deep([x], c)"] {
+        check("{line}: {Verdict(above.Replace("LINE", line))}" == "{line}: 4 growing-type-argument")
+        check("{line}: {Verdict(above.Replace("LINE", line.Replace("[x]", "x")))}" == "{line}: ok true")
+    }
+
+    // what a method, a `static` one, one by its name alone and the function of a field and of a parameter give
+    given = "data Shelf(Tool T, (int) => Tool Make) \{\n    pub Tool Twin() => T\n}\ndata Tool(int N) \{\n    pub Tool Same() => this\n    pub static Tool Made() => Tool(3)\n    pub void Deep<U>(U x, Shelf s, (int) => Tool make) \{\n        for f in U.Fields \{\n            VALUE.Deep(GIVEN, s, make)\n        }\n    }\n}\nprint(1)\n"
+    for value in ["s.Twin()", "s.Make(1)", "Same()", "this.Same()", "Tool.Made()", "make(1)", "s.Twin().Same()"] {
+        check("{value}: {Verdict(given.Replace("VALUE", value).Replace("GIVEN", "[x]"))}" == "{value}: 9 growing-type-argument")
+        check("{value}: {Verdict(given.Replace("VALUE", value).Replace("GIVEN", "x"))}" == "{value}: ok true")
+    }
+
+    // a value whose type the walk does not find: a call of a name with two functions
+    check(Verdict("{head}            Made(1).Deep([x], s)\n{tail}Tool Made(string n) => Tool(2)\n") == "4 not supported")
+    // through a function between, and a method of a generic type that has no type parameter of its own
+    check(Verdict("data Tool(int N) \{\n    pub void Deep<U>(U x) \{\n        for f in U.Fields \{\n            Walk(x)\n        }\n    }\n}\nvoid Walk<T>(T x) \{\n    for f in T.Fields \{\n        Tool(1).Deep([x])\n    }\n}\nprint(1)\n") == "10 growing-type-argument")
+    check(Verdict("data Box<T>(T A) \{\n    pub void Deep(Box<List<T>>? b, int n) \{\n        for f in T.Fields \{\n            if b != null \{\n                b.Deep(null, n)\n            }\n        }\n    }\n}\nprint(1)\n") == "5 growing-type-argument")
+}
+
+test "a type larger than its own is found through the names a loop, an arm and a lambda bind, in the blocks of an expression, and through members (T34)" {
+    for line in ["for y in [x] \{\n            Deep([y], n)\n        }", "for y in Map<int, T>() \{\n            Deep([y.Value], n)\n        }", "for y, z in Map<int, T>() \{\n            Deep([z], y)\n        }", "within 1s \{\n            Deep([x], n)\n        }", "g = (int k) => \{\n            Deep([x], k)\n        }\n        g(n)"] {
+        check("{line}: {Verdict(Grown(line))}" == "{line}: 6 growing-type-argument")
+    }
+
+    check(Verdict(Grown("Deep(Pair(n, [x]).Second, n)")) == "5 growing-type-argument")
+    check(Verdict(Grown("Deep([x, x][0..<1], n)")) == "5 growing-type-argument")
+    check(Verdict(Grown("match Map<int, T>()[1] \{\n            null => print(0)\n            T s => Deep([s], n)\n        }")) == "7 growing-type-argument")
+    failing = "data Bad(int N)\nint | Bad Read(int n) => n > 0 ? n : Bad(1)\nclass Own<T>(T A) \{\n    pub T Get(int n) => A\n    pub List<T> All => [A]\n}\nvoid Deep<T>(T x, int n) \{\n"
+    check(Verdict("{failing}    for f in T.Fields \{\n        k = Read(n) else \{\n            Bad b => \{\n                Deep([x], n)\n                2\n            }\n        }\n        print(k)\n    }\n}\nprint(1)\n") == "11 growing-type-argument")
+    // the loop over the fields in such a block, and a call beside it, which no loop holds
+    check(Verdict("{failing}    k = Read(n) else \{\n        Bad b => \{\n            for f in T.Fields \{\n                Deep([x], n)\n            }\n            2\n        }\n    }\n    print(k)\n}\nprint(1)\n") == "11 growing-type-argument")
+    // a method named as the one that reads a field, and a property, of a class
+    check(Verdict("{failing}    for f in T.Fields \{\n        box = Own(x)\n        Deep([box.Get(0)], n)\n    }\n}\nprint(1)\n") == "10 growing-type-argument")
+    check(Verdict("{failing}    for f in T.Fields \{\n        Deep(Own(x).All, n)\n    }\n}\nprint(1)\n") == "9 growing-type-argument")
+    check(Verdict("{failing}    for f in T.Fields \{\n        Deep(Own(x).Get(0), n)\n    }\n}\nprint(1)\n") == "ok true")
+    // a method with a type parameter of its own gives the type its call finds
+    owned = "data Cup<T>(T A) \{\n    pub U Same<U>(U x) => x\n    pub List<U> Of<U>(U x) => [x]\n}\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n"
+    check(Verdict("{owned}        Deep(Cup(n).Of(x), n)\n    }\n}\nprint(1)\n") == "7 growing-type-argument")
+    check(Verdict("{owned}        Deep(Cup(n).Same(x), n)\n    }\n}\nprint(1)\n") == "ok true")
+}
+
+test "a value that a test shows not null gives the types of its items, its entries and its fields as one that is never null does (T34, N3)" {
+    list = "List<T>? ys = [x]\n        if ys != null \{\n            "
+    map = "mut ms = Map<int, T>()\n        ms[1] = x\n        Map<int, T>? ys = ms\n        if ys != null \{\n            "
+    for line in ["{list}Deep(ys[0], n)\n        }", "{list}for y in ys \{\n                Deep(y, n)\n            }\n        }", "{map}for k, y in ys \{\n                Deep(y, k)\n            }\n        }", "{map}for y in ys \{\n                Deep(y.Value, n)\n            }\n        }", "Box<T>? b = Box(x)\n        if b != null \{\n            Deep(b.A, n)\n        }"] {
+        check("{line}: {Verdict(Grown(line))}" == "{line}: ok true")
+    }
+
+    check(Verdict("void Many<T>(List<T> xs, int n) \{\n    for f in T.Fields \{\n        List<T>? ys = xs\n        if ys != null \{\n            Many(ys, n)\n        }\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict(Grown("{list}Deep([ys[0]], n)\n        }")) == "7 growing-type-argument")
+    check(Verdict(Grown("{list}Deep(ys[0..<1], n)\n        }")) == "7 growing-type-argument")
+    check(Verdict(Grown("Box<T>? b = Box(x)\n        if b != null \{\n            Deep([b.A], n)\n        }")) == "7 growing-type-argument")
+}
+
+test "a loop over a member `Fields` of a value is none over the fields of a type (T33, T34)" {
+    bag = "data Bag<T>(List<T> Fields)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        "
+    ends = "\n    }\n}\nprint(1)\n"
+    check(Verdict("{bag}b = Bag([x])\n        for y in b.Fields \{\n            Deep(y, n)\n        }{ends}") == "ok true")
+    check(Verdict("{bag}b = Bag([x])\n        for y in b.Fields \{\n            Deep([y], n)\n        }{ends}") == "6 growing-type-argument")
+    check(Verdict("{bag}g = (Bag<T> b) => \{\n            for y in b.Fields \{\n                Deep([y], n)\n            }\n        }\n        g(Bag([x])){ends}") == "6 growing-type-argument")
+}
+
+// A function that calls itself through a use of the keyword `deeper` for each field of its type, after the keyword, whose template is `body`.
+string Kept(string slot, string body, string given) => "data Box<T>(T A)\nkeyword deeper <type K> <{slot} v> \{\n    {body}\n}\nint Deep<T>(T x, int n) \{\n    match T.Kind \{\n        TypeKind.Data => \{\n            for f in T.Fields \{\n                k = deeper {given}\n                print(k)\n            }\n        }\n        else => print(0)\n    }\n    return n\n}\nprint(1)\n"
+
+test "a call in the template of a keyword gives the function the type that the use's value gives its type slot (T34, J5)" {
+    for body in ["Deep([v], 1)", "Deep(Box(v), 1)", "Deep<List<K>>([v], 1)"] {
+        check("{body}: {Verdict(Kept("K", body, "x"))}" == "{body}: 9 growing-type-argument")
+    }
+
+    check(Verdict(Kept("K", "ys = [v]\n    Deep(ys, 1)", "x")) == "10 growing-type-argument")
+    check(Verdict(Kept("K", "List<K> ys = [v]\n    Deep(ys, 1)", "x")) == "10 growing-type-argument")
+    check(Verdict(Kept("K", "Deep(v, 1)", "[x]")) == "9 growing-type-argument")
+    check(Verdict(Kept("List<K>", "Deep(v, 1)", "[x]")) == "9 growing-type-argument")
+    // the item of the list, the type itself, and a value of no type parameter
+    check(Verdict(Kept("List<K>", "Deep(v[0], 1)", "[x]")) == "ok true")
+    check(Verdict(Kept("K", "y = v\n    Deep(y, 1)", "x")) == "ok true")
+    check(Verdict(Kept("K", "Deep([v], 1)", "n")) == "ok true")
+    // a use as a statement
+    check(Verdict("keyword deeper <type K> <K v> \{\n    print(Deep([v], 1))\n}\nint Deep<T>(T x, int n) \{\n    match T.Kind \{\n        TypeKind.Data => \{\n            for f in T.Fields \{\n                deeper x\n            }\n        }\n        else => print(0)\n    }\n    return n\n}\nprint(1)\n") == "8 growing-type-argument")
+}
+
+test "a variable takes the type of the value a keyword's use gives (T34, J11)" {
+    same = "keyword same <type K> <K v> \{\n    v\n}\nkeyword boxed <type K> <K v> \{\n    [v]\n}\nint Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        "
+    ends = "\n    }\n    return n\n}\nprint(1)\n"
+    check(Verdict("{same}y = same x\n        print(Deep(y, n)){ends}") == "ok true")
+    check(Verdict("{same}y = same x\n        print(Deep([y], n)){ends}") == "10 growing-type-argument")
+    check(Verdict("{same}y = boxed x\n        print(Deep(y, n)){ends}") == "10 growing-type-argument")
+    check(Verdict("{same}y = boxed n\n        print(Deep(y, n)){ends}") == "ok true")
+}
+
+test "a call in the template of a keyword of a function that reads its type is checked for a type made of the type slot (T33, J8)" {
+    names = "int Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        print(f.Name)\n    }\n    return n\n}\nprint(1)\n"
+    check(Verdict("keyword deeper <type K> <K v> \{\n    Deep([v], 1)\n}\n{names}") == "2 kind-not-read")
+    check(Verdict("keyword deeper <type K> <K v> \{\n    print([v].Count)\n    Deep(\"a\", 1)\n}\n{names}") == "3 kind-not-read")
+    check(Verdict("keyword deeper <type K> <K v> \{\n    Between([v])\n}\nint Between<U>(U y) => Deep(y, 1)\n{names}") == "2 kind-not-read")
+    // the type slot itself is no type, and each use says what it stands for
+    check(Verdict("keyword deeper <type K> <K v> \{\n    Deep(v, 1)\n}\n{names}") == "ok true")
+    check(Verdict("data P(int A)\nkeyword deeper <type K> <K v> \{\n    Deep(v, 1)\n}\n{names}print(deeper P(1))\n") == "ok true")
+    check(Verdict("keyword deeper <type K> <K v> \{\n    Deep(v, 1)\n}\n{names}print(deeper 3)\n") == "11 kind-not-read")
+    // an arm that prints a value of the type, which no list of the type slot has a text for
+    check(Verdict("keyword deeper <type K> <K v> \{\n    Deep([v], 1)\n}\nint Deep<T>(T x, int n) \{\n    match T.Kind \{\n        TypeKind.List => print(x)\n        else => print(0)\n    }\n    return n\n}\nprint(1)\n") == "2 not supported")
+    // beside a call that grows, the first of the two
+    grows = "int Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        k = deeper x\n        print(k)\n    }\n    return n\n}\n"
+    check(Verdict("keyword deeper <type K> <K v> \{\n    Deep([v], 1)\n}\n{grows}print(1)\n") == "2 kind-not-read")
+    check(Verdict("{grows}keyword deeper <type K> <K v> \{\n    Deep([v], 1)\n}\nprint(1)\n") == "3 growing-type-argument")
+}
+
+test "a type parameter names no member but those of its limits, and makes no value, in a generic function (V10, T19, T33)" {
+    for used in ["T.Create()", "T.Count", "T.Create", "T.Name", "T.Text()", "T.MaxValue", "T(x)", "T()"] {
+        check("{used}: {Verdict("int Fresh<T>(T x) => {used}\nprint(1)\n")}" == "{used}: 1 unknown-name")
+    }
+
+    check(Verdict("interface Shape \{\n    int Area()\n}\nint Fresh<T: Shape>() => T.Area()\nprint(1)\n") == "4 unknown-name")
+    check(Verdict("string Two<T>(T a) => \"\{T.Create()}\"\nprint(1)\n") == "1 unknown-name")
+    // a class with type parameters
+    check(Verdict("class Box<T>(T A) \{\n    pub int Make() => T.Create()\n}\nprint(Box(1).A)\n") == "2 not supported")
+}
+
+test "a hole of a string reads the type of a type parameter, a member of it and a call of a copy (L6, T33)" {
+    check(Verdict("data P(int A, string B)\nstring Two<T>(T a) => \"\{T.Make(f => f.Get(a))}\"\nprint(Two(P(2, \"b\")))\n") == "ok true")
+    check(Writes("string Two<T>(T a) => \"kind \{T.Kind}\"\nprint(Two(3))\n", "c\"kind "))
+    check(Verdict("int One<T>(T a) => 4\nstring Two<T>(T a) => \"\{One<T>(a)}\"\nprint(Two(3))\n") == "ok true")
+    check(Verdict("int One<T>(T a) => 4\nclass Box<T>(T A) \{\n    pub string Say() => \"\{One<T>(A)}\"\n}\nprint(Box(3).Say())\n") == "ok true")
+    check(Verdict("string Two<T>(T a) => \"\{T}\"\nprint(Two(3))\n") == "1 unknown-name")
+}
+
+test "a generic function beside others of its name runs where the arguments fit it best, and one without type parameters wins a tie (F13, T27)" {
+    beside = "string F<T>(T a) => \"generic\"\nstring F(long n) => \"long\"\n"
+    check(WritesWithin("{beside}print(F(5L))\n", "@kz.main()", "@\"f.F.2\"("))
+    check(!WritesWithin("{beside}print(F(5))\n", "@kz.main()", "@\"f.F.2\"("))
+    check(Verdict("{beside}print(F(5))\nprint(F(\"a\"))\n") == "ok true")
+    // the declarations in the other order, and arguments that fit one alone
+    check(WritesWithin("string F(int n) => \"int\"\nstring F<T>(T a, int b) => \"generic\"\nprint(F(3))\n", "@kz.main()", "@\"f.F.1\"("))
+    check(Verdict("string F(int n) => \"int\"\nstring F<T>(T a, int b) => \"generic\"\nprint(F(\"a\", 2))\n") == "ok true")
+    limited = "interface Shape \{\n    int Area()\n}\nstring F<T: Shape>(T a) => \"generic\"\nstring F(string n) => \"string\"\n"
+    check(Verdict("{limited}print(F(\"a\"))\n") == "ok true")
+    check(Verdict("{limited}print(F(5))\n") == "6 argument-mismatch")
+    // generic code picks by its type parameter, where a copy would pick by the type that stands for it: `F(long n)` for a `long`
+    check(Writes("{beside}void G<T>(T x) \{\n    print(F(x))\n}\nG(3L)\n", "@\"f.F<long>.1\"("))
+    check(Verdict("string F<T>(T a) => \"generic\"\nvoid G<T>(T x) \{\n    print(F(x))\n}\nG(3)\n") == "ok true")
+    // a type of the name
+    check(Verdict("data F(int X)\nstring F<T>(T a) => \"generic\"\nprint(1)\n") == "2 redeclared")
+}
+
+test "in a loop over the fields the text picks among generic functions of one name where one of them alone can take the arguments (F13, T33)" {
+    row = "data Row(int A, List<int> B)\n"
+    all = "void All<V, P>(V row, P of) \{\n    for f in P.Fields \{\n        Hold(row, f.Get(of))\n    }\n}\nAll(3, Row(1, [2, 3]))\n"
+    check(Verdict("{row}void Hold<V>(V row, int item) => print(item)\nvoid Hold<V, I>(V row, List<I> items) => print(items.Count)\n{all}") == "ok true")
+    check(Verdict("{row}void Hold<V>(V row, int n, int item) => print(item)\nvoid Hold<V, I>(V row, I item) => print(\"one\")\n{all}") == "ok true")
+}
+
+test "in a loop over the fields a type argument is found in each type that holds the type parameter (T27, T34)" {
+    row = "data Row(int A, List<int> B)\ndata Box<T>(T Item)\n"
+    check(Verdict("{row}void Hold<V, P>(V? row, P? of, int depth) \{\n    match P.Kind \{\n        TypeKind.Data => HoldIn(row, of, depth)\n        else => \{ }\n    }\n}\nvoid HoldIn<V, P>(V? row, P? of, int depth) \{\n    for f in P.Fields \{\n        f.Type? field = null\n        Hold(row, field, depth + 1)\n    }\n}\nRow? none = null\nHold(none, none, 0)\n") == "ok true")
+    // each passes the type of a field on, and what holds the type parameter itself grows
+    for way in ["P? | f.Type? a = null", "Box<P> | a = Box(f.Get(x))", "Map<string, P> | mut a = Map<string, f.Type>()", "List<List<P>> | a = List<List<f.Type>>()"] {
+        taken = way.Split(" | ")[0]
+        made = way.Split(" | ")[1]
+        held = "{row}void Hold<P>({taken} of, int depth) \{\n    print(depth)\n}\nvoid All<P>(P x, int depth) \{\n    for f in P.Fields \{\n        {made}\n        Hold(a, depth)\n    }\n}\nAll(Row(1, [2]), 0)\n"
+        check("{way}: {Verdict(held)}" == "{way}: ok true")
+    }
+
+    grows = "data Row(int A, string B)\nvoid Hold<P>(P? of, int depth) \{\n    if depth > 1 \{\n        return\n    }\n    for f in P.Fields \{\n        List<P>? more = null\n        Hold(more, depth + 1)\n    }\n}\nRow? none = null\nHold(none, 0)\n"
+    check(Verdict(grows) == "8 growing-type-argument")
+}
+
+test "of generic functions of one name the call runs the one its arguments and its type arguments fit best (F12, F13)" {
+    two = "string F<T>(T a) => \"one\"\nstring F<T>(T a, T b) => \"two\"\n"
+    check(Verdict("{two}print(F(1))\nprint(F(1, 2))\nprint(F(\"x\"))\nprint(F<long>(4))\nprint(F<long>(4, 5))\n") == "ok true")
+    check(WritesWithin("{two}print(F(1))\n", "@kz.main()", "@\"f.F<int>.1\"(") && WritesWithin("{two}print(F(1, 2))\n", "@kz.main()", "@\"f.F<int>.2\"("))
+    check(Verdict("{two}string F(int a) => \"int\"\nprint(F(1))\nprint(F(2, 3))\n") == "ok true")
+    check(Verdict("{two}print(F(1, \"a\"))\n") == "3 argument-mismatch" && Verdict("{two}print(F())\n") == "3 argument-mismatch")
+    check(Verdict("{two}print(F<string, int>(\"a\"))\n") == "3 argument-mismatch")
+    check(Verdict("{two}print(F<Nothing>(\"a\"))\n") == "3 unknown-name" && Verdict("{two}print(F<void>(\"a\"))\n") == "3 void-type-argument")
+    // neither fits better, but for the type arguments the call writes
+    pair = "void Pair<A, B>(A x, B y) \{\n    print(\"general\")\n}\n\nvoid Pair<A>(A x, A y) \{\n    print(\"same\")\n}\n\n"
+    check(Verdict("{pair}Pair(1, \"a\")\nPair<int>(1, 2)\nPair<int, int>(1, 2)\n") == "ok true")
+    check(Verdict("{pair}Pair(1, 2)\n") == "9 ambiguous-call")
+    check(Verdict("string Of<T>(List<T> xs) => \"list\"\nstring Of<T>(T x) => \"one\"\nprint(Of(5))\n") == "ok true")
+    check(Verdict("string Of<T>(List<T> xs) => \"list\"\nstring Of<T>(T x) => \"one\"\nprint(Of([1, 2]))\n") == "3 ambiguous-call")
+    // a limit, and a constant in place of a type
+    shapes = "interface Shape \{\n    int Area()\n}\nclass Square(int S) : Shape \{\n    pub int Area() => S * S\n}\nstring F<T: Shape>(T a) => \"shape \{a.Area()}\"\nstring F<T>(T a, int k = 0) => \"any \{k}\"\n"
+    check(Verdict("{shapes}print(F(Square(3)))\nprint(F(3))\nprint(F(Square(3), 4))\n") == "ok true")
+    check(Verdict("void Pick<const int N>() \{\n    print(N)\n}\nvoid Pick<const int N>(int x) \{\n    print(N * x)\n}\nPick<4>()\nPick<5>(2)\n") == "ok true")
+    check(Verdict("enum Mode \{ Plain, Loud }\nvoid Pick<const Mode M>() \{\n    print(M)\n}\nvoid Pick<T>(T x) \{\n    print(\"any\")\n}\nPick<int>(1)\n") == "8 not supported")
+    // a generic function each copy of which calls itself for a larger type, beside one that ends, and a call in generic code
+    check(Verdict("void Loop<T>(T x, int n) \{\n    if n > 0 \{\n        Loop([x], n - 1)\n    }\n}\nvoid Loop<T>(T x) \{\n    print(\"end\")\n}\nLoop(1)\n") == "3 growing-type-argument")
+    check(Writes("{two}void G<T>(T x) \{\n    print(F(x))\n}\nG(3)\n", "@\"f.F<int>.1\"("))
+    // no message shows the number that tells the functions apart
+    check(!ErrorText("{two}T Same<T>(T a) \{\n    print(a)\n}\nT Same<T>(T a, T b) \{\n    print(\"b\")\n}\nSame(1, 2)\n").Contains("#"))
+}
+
+test "two generic functions of one name and the same parameters are duplicate-function, whatever their type parameters are named (F12)" {
+    check(Verdict("string F<T>(T a) => \"one\"\nstring F<U>(U b) => \"other\"\nprint(1)\n") == "2 duplicate-function")
+    check(Verdict("string F<T, U>(T a, U b) => \"one\"\nstring F<U, T>(U a, T b) => \"other\"\nprint(1)\n") == "2 duplicate-function")
+    check(Verdict("string F<T>(int a) => \"one\"\nstring F<T, U>(int b) => \"other\"\nprint(1)\n") == "2 duplicate-function")
+    check(Verdict("string F<T>((T) => int f) => \"f\"\nstring F<U>((U) => int g) => \"g\"\nprint(1)\n") == "2 duplicate-function")
+    check(Verdict("string F<T, U>(T a, U b) => \"one\"\nstring F<U, T>(T a, U b) => \"other\"\nprint(F(1, \"a\"))\n") == "3 ambiguous-call")
+}

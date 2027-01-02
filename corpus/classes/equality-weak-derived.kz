@@ -1,0 +1,19 @@
+// expect: output
+// | false
+// | true
+// | false
+// rules: K4
+
+// a field of a base type can hold a value of a derived type, so a `weak` field of the derived type makes the class compare by
+// identity, whichever value an instance holds
+class Owner(string Name)
+data Base(string Label)
+data Held(weak Owner? Keeper) : Base
+class Box(string Name, Base B)
+
+o = Owner("Ann")
+a = Box("x", Held("l", o))
+b = Box("x", Held("l", o))
+print(a == b)
+print(a == a)
+print(Box("x", Base("l")) == Box("x", Base("l")))

@@ -1,0 +1,34 @@
+// expect: output
+// | 1 t 3
+// | t
+// | 7
+// | 8
+// rules: U12, K4
+
+// a message copies an argument before a call that stands after it, where both reach an instance that holds no `mut` field: two copies of it are equal
+class Box(mut int N)
+
+class Tag(string Name)
+
+class Both(Box B, Tag T)
+
+class Many(List<Tag> All)
+
+int Up(int n) => n + 1
+
+actor Shop(int start) {
+    pub void Take(Both m, Tag t, int n) {
+        print("{m.B.N} {t.Name} {n}")
+    }
+
+    pub int Put(Both m, int n, Many y) => m.B.N + n + y.All.Count + start
+}
+
+tag = Tag("t")
+shop = spawn Shop(1)
+shop.Take(copy Both(Box(1), tag), tag, Up(2))
+print(tag.Name)
+both = Both(Box(2), tag)
+many = Many([tag, tag])
+print(shop.Put(copy both, Up(1), many))
+print(shop.Put(copy both, Up(2), copy many))

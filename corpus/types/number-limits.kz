@@ -1,0 +1,25 @@
+// expect: output
+// | 127
+// | -128
+// | 255
+// | 0
+// | 2147483647
+// | -2147483648
+// | 18446744073709551615
+// | -9223372036854775808
+// | 3.4028235E+38
+// | -1.7976931348623157E+308
+// | 79228162514264337593543950335
+// rules: T2
+
+print(sbyte.MaxValue)
+print(sbyte.MinValue)
+print(byte.MaxValue)
+print(byte.MinValue)
+print(int.MaxValue)
+print(int.MinValue)
+print(ulong.MaxValue)
+print(long.MinValue)
+print(float.MaxValue)
+print(double.MinValue)
+print(decimal.MaxValue)

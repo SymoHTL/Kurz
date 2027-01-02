@@ -1,0 +1,7 @@
+// expect: error redeclared at 5
+// rules: S40
+
+// what a wait of a watcher gives is a type every file sees
+enum DirectoryChange { Written, Deleted }
+
+print("index.md")

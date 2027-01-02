@@ -1,0 +1,10 @@
+// expect: error syntax at 7
+// allow: keywords
+// rules: J2
+
+// a use writes nothing for the type slot, so the expression slots `a` and `b` on its two sides follow each other with no
+// fixed word between them, `syntax` at the line of the pattern
+keyword show <K a> <type K> <K b> {
+    List<K> xs = [a, b]
+    print(xs.Count)
+}

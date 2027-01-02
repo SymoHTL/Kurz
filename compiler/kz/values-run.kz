@@ -1,0 +1,163 @@
+// ---- the start that computes the values for the run, in the run of the tests (Y15) ----------------------------------------------------------
+//
+// One start of the built program computes the values before the first test, all of them within the bound a test has where it names none (Y16), and
+// writes each as bytes into a file of the run's folder, which each test's process reads, as the C# compiler's `ValuesStart` has it.
+
+// A value as the words of a failure name it: its name, and its file and its line there.
+data RunEntry(string Id, string File, int Own)
+
+// What that start left: the file the processes of the tests read, what it wrote on its two streams with the error of its end where the process wrote
+// none, the value that failed, "" where every one stands in the file, and whether the file could not be written, which is no value's failure. `Printed` is what
+// the code of the values wrote itself, without the error of its end.
+data ValuesRan(string Path, string Said, string Failed = "", bool Unwritten = false, bool Late = false, string Printed = "")
+
+// The values of the program, in the order the run computes them.
+List<RunEntry> RunEntries(Emit e, Program program) {
+    mut entries = List<RunEntry>()
+    for r in program.Runs {
+        entries.Add(RunEntry(OutOfFolder(r.Id), e.Files[PartAt(e.Files, r.Line)].Path, OwnLine(e.Files, r.Line)))
+    }
+
+    return entries
+}
+
+// The values that stand whole in the file: each is the count of its bytes, eight bytes, the lowest first, and the bytes.
+int WholeValues(Bytes file) {
+    mut whole = 0
+    mut at = 0L
+    size = long(file.Count)
+    while size - at >= 8 {
+        count = WordIn(file, int(at))
+        if count < 0 || count > size - at - 8 {
+            return whole
+        }
+
+        at = at + 8 + count
+        whole = whole + 1
+    }
+
+    return whole
+}
+
+// The text of a stream with its last line ended, so that the line after it starts its own.
+string LineEnded(string text) => text == "" || text.EndsWith("\n") ? text : "{text}\n"
+
+// What the end of the start says of the values. One past its bound fails with `call-timeout`, and one that ended before every value stood in the
+// file, with no error of its own, with `callee-crashed`, each at the line of the value that was running, the first the file does not hold whole.
+ValuesRan ValuesEnded(TestChild run, List<RunEntry> values, int whole, string path, long bound) {
+    said = "{LineEnded(run.Output)}{LineEnded(run.Error)}{LineEnded(run.Refused)}"
+    if !run.Late && run.Refused == "" && run.Code == 0 && whole >= values.Count {
+        return ValuesRan(path, said)
+    }
+
+    running = values[whole < values.Count ? whole : values.Count - 1]
+    mut unwritten = false
+    mut told = false
+    for line in LinesOf(run.Error) {
+        unwritten = unwritten || line.StartsWith("error: test-values (")
+        told = told || line.StartsWith("error: ")
+    }
+
+    if !run.Late && run.Refused == "" && run.Code == 1 && told {
+        return ValuesRan(path, said, running.Id, unwritten) // the process said why
+    }
+
+    words = run.Late ? "call-timeout \"timed out after {duration.FromNanoseconds(bound)}\"" : "callee-crashed \"the process of the values for the run ended with exit code {(run.Refused == "" ? run.Code : -1)}\""
+    return ValuesRan(path, "{said}error: {words} at {running.File}:{running.Own}\n", running.Id, Late: run.Late, Printed: said)
+}
+
+// The start: `KURZ_TEST` at `values`, which is no test's index, and `KURZ_VALUES` the path of the file it writes, one for each seed (Y22).
+ValuesRan ValuesComputed(TestPlan plan, List<RunEntry> values, TestHands hands, long bound) {
+    path = "{plan.Folder}/values-{plan.Seed}"
+    run = hands.Run(plan.Executable, ChildAsked("values", plan.Seed, Values: path, Counts: CountsPath(plan.Counts, 0, 0)), bound, plan.Place)
+    file = File.ReadAll(path) else {
+        IoError => Bytes()
+    }
+    return ValuesEnded(run, values, WholeValues(file), path, bound)
+}
+
+// Y22: the result of a test under a seed of the sweep whose values for the run failed.
+TestRan ValueMissed(TestPlan plan, ValuesRan ran) {
+    mut words = [ran.Unwritten
+        ? "the values for the run could not be written to a file in {plan.Folder}, so the test did not run; free space there, or let this account write there:"
+        : "the value for the run `{ran.Failed}` failed under this seed, so the test did not run:"]
+    words.AddRange(LinesOf(ran.Said))
+    return TestRan(false, words, "", "")
+}
+
+// Y22: the values for the run under each seed after the first are computed once, by the first lane that comes to the seed: `Makers` knows whose `SeedValues`
+// that is, and `Own` is the one of the lane, so that the values of two seeds are computed beside one another and a lane that comes to a seed under way waits.
+data SeedsAsked(SeedMakers Makers, SeedValues Own)
+
+actor SeedValues(TestPlan Plan, List<RunEntry> Runs) {
+    mut Map<ulong, ValuesRan> made = Map<ulong, ValuesRan>()
+    mut TestHands hands = TestHands(Plan.Windows, Plan.Stops)
+
+    pub ValuesRan Of(ulong seed) within 87600h {
+        match made[seed] {
+            ValuesRan ran => return ran
+            null => {}
+        }
+
+        ran = ValuesComputed(Plan with { Seed = seed }, Runs, hands, PlainBound())
+        made[seed] = ran
+        return ran
+    }
+}
+
+actor SeedMakers {
+    mut Map<ulong, SeedValues> makers = Map<ulong, SeedValues>()
+
+    pub SeedValues First(ulong seed, SeedValues own) within 87600h {
+        maker = makers[seed] ?? own
+        makers[seed] = maker
+        return maker
+    }
+}
+
+// The lines under the error of a start that failed: which value it was and that no test ran, with the seed of the run, and the command that computes it
+// again with that seed; where the file could not be written, the folder it stands in, since no value failed.
+string ValuesNotes(TestPlan plan, ValuesRan ran, string unrun = "no test") {
+    if ran.Unwritten {
+        return "  note: the values for the run could not be written to a file in {plan.Folder}, so {unrun} ran\n  help: free space there, or let this account write there"
+    }
+
+    return "  note: the value for the run `{ran.Failed}` failed, so {unrun} ran (seed {plan.Seed})\n  help: `kurz test --seed {plan.Seed} {RunAgain(plan)}` computes it with the same seed"
+}
+
+// Whether a process runs the test where it is picked: it writes no `skip`, and has an input to run on.
+bool RunsAtAll(TestEntry test) => test.Skip == null && IdleLine(test) == ""
+
+// The plan of the run with the file of its values, or its exit code where one failed: no test runs then, and the counts have every one of them not run. A
+// run whose picked tests each write `skip`, have no input to run on or are samples of documentation computes none.
+TestPlan | int ValuesPlanned(TestPlan plan, List<TestEntry> tests, List<RunEntry> values) {
+    start = instant.Now
+    mut runs = false
+    for t in tests {
+        runs = runs || (t.Sample == null && RunsAtAll(t) && Picks(plan.Choice, t))
+    }
+
+    if values.Count == 0 || !runs {
+        return plan
+    }
+
+    ran = ValuesComputed(plan, values, TestHands(plan.Windows, plan.Stops), PlainBound()) // the first process of the run, so that no file of its counts stands there before it
+    StillWhereOver()
+    signal = ran.Failed == "" ? 0 : SignalOf(plan.Stops) // Y22: a signal ended the process of the values, and none of them is blamed (issue K1368)
+    told = signal == 0 ? ran.Said : ran.Printed
+    if told != "" {
+        eprint(told.Substring(0, told.Bytes.Count - 1))
+    }
+
+    if ran.Failed == "" {
+        return plan with { Values = ran.Path, Uncounted = plan.Counts != "" && CountsMark(plan.Counts, 0, 0) == "" }
+    }
+
+    if signal == 0 {
+        eprint(ValuesNotes(plan, ran))
+    }
+
+    counts = TestCounts(tests.Count, 0, 0)
+    print(plan.Choice.Json ? TestEvent("summary", plan.File, "failed", (instant.Now - start).WholeNanoseconds / 1000000, plan.Seed, counts) : counts)
+    return signal == 0 ? 1 : 128 + signal
+}

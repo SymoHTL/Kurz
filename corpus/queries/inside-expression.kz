@@ -1,0 +1,6 @@
+// expect: error syntax at 6
+// rules: Q1
+
+xs = [1, 2, 3]
+// inside a larger expression a query stands in parentheses
+print(1 + from x in xs count)

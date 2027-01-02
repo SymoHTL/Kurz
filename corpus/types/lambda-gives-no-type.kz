@@ -1,0 +1,7 @@
+// expect: error cannot-infer at 7
+// rules: T27
+
+// the lambda's `x` waits for a `T`, and nothing else gives it one: `Twice<int>(x => x)` or `Twice((int x) => x)`
+int Twice<T>((T) => T change) => 2
+
+print(Twice(x => x))

@@ -1,0 +1,147 @@
+test "a class's field holds a function, which a call by its name runs (F11, K7)" {
+    button = "class Button(string Name, mut () => void OnClick) \{\n    pub void Click() \{\n        OnClick()\n    }\n}\nb = Button(\"ok\", () => print(\"clicked\"))\n"
+    check(Verdict("{button}b.OnClick()\nb.Click()\nb.OnClick = () => print(\"again\")\nb.OnClick()\nprint(b.Name)\n") == "ok true")
+    check(Verdict("class Op((int, int) => int F)\no = Op((a, b) => a + b)\nprint(o.F(1, 2) + o.F(3, 4))\n") == "ok true")
+    // the field is read with a count of its own, which the statement lets go of after the call
+    released = "  call void @\"stage1.release.f(:void)\"(%kz.fn "
+    check(WritesWithin("{button}b.OnClick()\n", "define internal void @kz.main()", released))
+    check(!WritesWithin("{button}b.Click()\n", "define internal void @kz.main()", released))
+    check(Verdict("data Op((int) => int F, int N)\np = Op(x => x + 1, 2)\nprint(p.F(p.N))\n") == "ok true")
+}
+
+test "a method and a field have no name in common, and a field that is no function is not called (V9, F11, N2)" {
+    check(Verdict("class A(() => int F) \{\n    pub int F() => 2\n}\na = A(() => 1)\nprint(a.F())\n") == "2 redeclared")
+    check(Verdict("class A(int N)\na = A(1)\na.N()\n") == "3 type-mismatch")
+    check(Verdict("class A(List<() => int> Fs)\na = A([() => 1])\nprint(a.Fs())\n") == "3 type-mismatch")
+    check(Verdict("class A((() => int)? F)\na = A(null)\nprint(a.F())\n") == "3 nullable-unchecked")
+    check(Verdict("class A((() => int)? F)\na = A(() => 1)\nif a.F != null \{\n    print(a.F())\n}\n") == "ok true")
+    check(Verdict("class A(int N) \{\n    pub () => int f = One\n}\nint One() => 1\na = A(1)\nprint(a.f())\n") == "2 syntax")
+}
+
+test "a function a field holds closes a ring through what it takes (R9, R2)" {
+    button = "class Button(string Name, mut () => void OnClick)\nb = Button(\"ok\", () => print(\"clicked\"))\n"
+    check(Verdict("{button}b.OnClick = () => print(b.Name)\nb.OnClick()\n") == "1 reference-cycle")
+    // a lambda of another type is none the field holds, unless one the field holds takes it
+    check(Verdict("{button}(int) => void say = n => print(\"\{b.Name}\{n}\")\nsay(1)\nb.OnClick()\n") == "ok true")
+    check(Verdict("{button}(int) => void say = n => print(\"\{b.Name}\{n}\")\nb.OnClick = () => say(1)\nb.OnClick()\n") == "1 reference-cycle")
+    // a ring through a field without `mut` and another class's `mut` one names the class declared first
+    check(Verdict("class Holder(mut Button? B)\nclass Button(() => void OnClick)\nh = Holder(null)\nb = Button(() => print(h.B == null))\nh.B = b\nb.OnClick()\n") == "1 reference-cycle")
+    // no field of the ring is `mut`
+    check(Verdict("class Button(string Name, () => void OnClick)\nb = Button(\"a\", () => print(1))\nc = Button(\"b\", () => print(b.Name))\nc.OnClick()\n") == "ok true")
+}
+
+test "a lambda of generic code closes a ring by what its copies take, for every field where a type parameter stands in its type or in one it takes (R9)" {
+    button = "class Button(string Name, mut () => void OnClick)\nclass Panel(Button P)\n"
+    keep = "{button}() => T Keep<T>(T x) => () => x\nb = Button(\"ok\", () => print(1))\nb.OnClick()\n"
+    check(Verdict("{keep}k = Keep(1)\nprint(k())\n") == "ok true")
+    check(Verdict("{keep}k = Keep(b)\nprint(k().Name)\n") == "1 reference-cycle")
+    // its type names no type parameter, and the field cannot hold it
+    say = "{button}void Say<T>(T x, Button key) \{\n    f = (int n) => print(\"\{key.Name}\{n}\")\n    f(1)\n}\nb = Button(\"ok\", () => print(1))\nb.OnClick()\n"
+    check(Verdict("{say}Say(1, b)\n") == "ok true")
+    // its type names one, so that it counts for a field of another function type
+    check(Verdict("{button}(T) => void Show<T>(Panel p) => (T t) => print(p.P.Name)\nb = Button(\"ok\", () => print(1))\nb.OnClick()\nf = Show<int>(Panel(b))\nf(1)\n") == "1 reference-cycle")
+    // the field can hold it, and what it takes names one, so that every lambda counts
+    wire = "{button}void Wire<T>(Button key, T x) \{\n    key.OnClick = () => Drop(x)\n}\nvoid Drop<T>(T x) \{\n}\nb = Button(\"ok\", () => print(1))\n"
+    check(Verdict("{wire}f = (int n) => print(\"\{b.Name}\{n}\")\nf(1)\nWire(b, 1)\n") == "1 reference-cycle")
+    check(Verdict("{wire}f = (int n) => print(n)\nf(1)\nWire(b, 1)\n") == "ok true")
+}
+
+test "such a lambda is read beside generic code that can give it nothing, and a ring beside an interface is named (R9, K6)" {
+    button = "class Button(mut () => void OnClick)\n() => T Keep<T>(T x) => () => x\nb = Button(() => print(1))\nb.OnClick()\n"
+    kept = "{button}k = Keep(1)\nprint(k())\n"
+    check(Verdict(kept) == "ok true")
+    check(Verdict(button) == "ok true")
+    item = "class Box<T>(T Item)\nprint(Box(1).Item)\n"
+    check(Verdict("{kept}{item}") == "ok true" && Verdict("{button}k = Keep(b)\nk()\n{item}") == "1 reference-cycle")
+    count = "int Count<T>(T x) \{\n    mut n = 0\n    for f in T.Fields \{\n        n = n + 1\n    }\n\n    return n\n}\ndata P(int A, int B)\nprint(Count(P(1, 2)))\n"
+    check(Verdict("{kept}{count}") == "ok true" && Verdict("{button}k = Keep(b)\nk()\n{count}") == "1 reference-cycle")
+    // a method no code calls, one of a generic type and one with a type parameter of its own, which counts by its text
+    of = "class Kit(int N) \{\n    pub (T) => bool Of<T>("
+    check(Verdict("{kept}{of}int key) => (T t) => key == N\n}\nprint(Kit(1).N)\n") == "ok true")
+    check(Verdict("{kept}{of}Button key) => (T t) => key == key\n}\nprint(Kit(1).N)\n") == "1 reference-cycle")
+    check(Verdict("{kept}data Pair<A>(A First) \{\n    pub int Never() => 3\n}\nprint(Pair(1).First)\n") == "ok true")
+    check(Verdict("interface I \{\n    void Go()\n}\nclass A(mut () => void F) : I \{\n    pub void Go() \{\n        F()\n    }\n}\na = A(() => print(1))\na.F = () => a.Go()\na.F()\n") == "4 reference-cycle")
+}
+
+test "a lambda of generic code that takes a function alone is judged beside a generic class, one that such a class can give a value is not (R9, T19)" {
+    // what calls give `T` reaches no field through a function that gives a `T`, as `Run` takes one
+    run = "int Times((long) => int loop) => loop(2)\nint Run<T>(() => T body) => Times((long runs) => \{\n    body()\n    return int(runs)\n})\n"
+    holder = "class Holder(() => int F) \{\n    pub int Call() => F()\n}\nprint(Holder(() => 4).Call())\n"
+    ran = "class Box<T>(T Item) \{\n    pub int Ran() => Run(() => 5)\n}\nprint(Box(3).Ran())\nprint(Run(() => 2))\n"
+    check(Verdict("{run}{holder}{ran}") == "ok true")
+    // a field of its type counts every lambda of the program then, since the function it takes can be any
+    watch = "class Button(mut (long) => int OnClick)\nb = Button(n => 1)\nprint(Run(() => b.OnClick(1)))\n"
+    check(Verdict("{run}{ran}{watch}") == "11 reference-cycle")
+    // the class gives the lambda of `Keep` its item, or holds a lambda that takes one
+    keep = "class Button(mut () => void OnClick)\n() => T Keep<T>(T x) => () => x\nb = Button(() => print(1))\nb.OnClick()\nk = Keep(1)\nprint(k())\n"
+    check(Verdict("{keep}class Box<T>(T Item) \{\n    pub () => T Kept() => Keep(Item)\n}\nprint(Box(1).Item)\n") == "2 not supported")
+    check(Verdict("{keep}class Box<T>(T Item) \{\n    pub () => T Kept() => () => Item\n}\nprint(Box(1).Item)\n") == "2 not supported")
+    check(Verdict("{keep}data Pair<A>(A First) \{\n    pub () => A Never() => Keep(First)\n}\nprint(Pair(1).First)\n") == "2 not supported")
+    each = "    for f in T.Fields \{\n        n = n + 1\n    }\n\n    return n\n}\ndata P(int A, int B)\nprint(Count(P(1, 2)))\n"
+    check(Verdict("{keep}int Count<T>(T x) \{\n    mut n = 0\n    g = () => x\n    g()\n{each}") == "2 not supported")
+    // no draft checks the text of a function that reads its type, so that one of its lambdas counts whatever it takes
+    check(Verdict("{keep}int Count<T>(T x) \{\n    mut n = 0\n    g = () => 1\n    g()\n{each}") == "2 not supported")
+}
+
+test "a lambda of generic code beside a generic class closes no ring where none could close, whatever it takes (R9, R2)" {
+    pool = "class Pool(() => int Make) \{\n    pub int Get() => Make()\n}\n"
+    box = "class Box<T>(T Value) \{\n    pub int Run((T) => int f) \{\n        g = (int n) => f(Value) + n\n        return g(1)\n    }\n}\n"
+    run = "print(Box(2).Run(n => n * 3) + Pool(() => 4).Get())\n"
+    check(Verdict("{pool}{box}{run}") == "ok true")
+    // a field that can change could hold what closes one
+    check(Verdict("{pool}class Held(mut Pool? P)\n{box}{run}print(Held(null).P == null)\n") == "7 not supported")
+    // nothing makes an instance of the class, so that the text of its fields says whether one can hold what closes a ring
+    never = "class Never<T>(T Value, mut int N, mut List<Way> Ways, mut Map<string, Way?> Named)\nclass Way(Form Is, List<Way> Inner)\nenum Form \{ Left, Right }\n"
+    check(Verdict("{pool}{never}{box}{run}") == "ok true")
+    check(Verdict("{pool}class Never<T>(mut T Value)\n{box}{run}") == "ok true")
+    for field in ["Pool? P", "List<Pool> Ps", "(() => int)? F", "Box<int>? B", "Face? F"] {
+        check(Verdict("{pool}interface Face \{\n    int Sides()\n}\nclass Never<T>(T First, mut {field})\n{box}{run}") == "10 not supported")
+    }
+
+    // what holds an actor holds a reference to it, which ends the way
+    check(Verdict("{pool}actor Never<T>(T First) \{\n    mut Pool? p = null\n\n    pub bool Is() => p == null\n}\n{box}{run}") == "ok true")
+    kind = "string Kind<T>(T x) => match T.Kind \{\n    TypeKind.Int => \"int\"\n    else => \"other\"\n}\nstring Told<T>(T x, Pool p) \{\n    f = () => \"\{Kind(x)}\{p.Get()}\"\n    return f()\n}\nprint(Told(1, Pool(() => 4)))\n"
+    check(Verdict("{pool}{kind}") == "ok true")
+}
+
+test "a class with a function in a field stands below a base and an interface, and `==` reads the fields its clause names (K6, K8, D3)" {
+    below = "class Named(int N)\nclass Job(() => int Run) : Named(3)\nf = () => 1\nNamed one = Job(f)\nprint(one.N)\n"
+    check(Verdict(below) == "ok true" && !Writes(below, "icmp eq %kz.fn"))
+    check(Verdict("interface Named \{\n    string Name()\n}\nclass Job(() => int Run) : Named \{\n    pub string Name() => \"job\"\n}\nf = () => 1\nNamed one = Job(f)\nprint(one.Name())\n") == "ok true")
+    check(Verdict("class Job(() => int Run, int Id) equal by Id\nf = () => 1\nprint(Job(f, 3) == Job(f, 3))\n") == "ok true")
+    check(Verdict("class Job(() => int Run, int Id)\nf = () => 1\nprint(Job(f, 3) == Job(f, 3))\n") == "3 type-mismatch")
+}
+
+test "two lambdas of generic code on one line that differ are refused at their line, whatever another line holds (R9)" {
+    both = "class Button(mut () => void OnClick)\nvoid Drop<T>(T x) \{\n}\nvoid Both(() => void one, () => void two) \{\n    one()\n    two()\n}\nvoid Pair<T>(T x, int m) \{\n    Both(() => "
+    end = ", () => Drop(x))\n}\n() => T Keep<T>(T x) => () => x\nb = Button(() => print(1))\nb.OnClick()\nPair(1, 2)\nk = Keep(1)\nprint(k())\n"
+    check(Verdict("{both}print(m){end}") == "9 not supported")
+    check(Verdict("{both}print(x){end}") == "9 no-text")
+    check(Verdict("{both}Drop(x){end}") == "ok true")
+}
+
+test "a value that can hold a function through an instance keeps what a lambda in its arguments reads (M7, R9)" {
+    held = "class Box(() => int F)\nBox Wrap(() => int f) => Box(f)\nint Count(() => int f) => f()\nmut xs = [1]\n"
+    check(Verdict("{held}mut bs = List<Box>()\nmut fs = List<Box>()\nfs.Add(Wrap(() => fs.Count))\nprint(bs.Count + xs.Count)\n") == "7 changed-while-held")
+    check(Verdict("{held}xs.Add(Count(() => xs.Count))\nprint(xs.Count + Wrap(() => 1).F())\n") == "ok true")
+}
+
+test "a generic function no code calls closes a ring where one of its lambdas can hold the value a field takes, whatever types it is given (R9, T19)" {
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub Button Make() => Button(() => 1)\n\npub int Count(Button b) => 1\n\npub T Hold<T>(T x) \{\n    f = () => x\n    return f()\n}\n\npub U Wrap<U>(U y) => Hold(y)\n") == "ok true")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub Button Make() => Button(() => 1)\n\npub void Keep<T>(T x) \{\n}\n\npub int Touch<T>(T x) \{\n    g = (int k) => Keep(x)\n    g(1)\n    return 1\n}\n") == "ok true")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub T Hold<T>(T x) \{\n    f = () => x\n    return f()\n}\n\npub U Wrap<U>(U y, Button b) \{\n    print(Hold(b).OnClick())\n    return y\n}\n") == "4 not supported")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub T Hold<T>(T x, Button b) \{\n    f = () => b.OnClick()\n    print(f())\n    return x\n}\n") == "1 reference-cycle")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub T Hold<T>(T x, Button b) \{\n    f = (int n) => b.OnClick() + n\n    print(f(1))\n    return x\n}\n") == "ok true")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub T Hold<T>(T x, Button b) \{\n    f = (int n) => b.OnClick() + n\n    g = () => x\n    print(f(1))\n    return g()\n}\n") == "1 reference-cycle")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub T Hold<T>(T x) \{\n    f = () => x\n    return f()\n}\n\npub int Other(Button b) \{\n    f = (int n) => b.OnClick() + n\n    return f(1)\n}\n") == "1 reference-cycle")
+    check(Verdict("pub class Button(mut () => int OnClick)\npub class Plain(int N)\n\npub T Hold<T>(T x) \{\n    f = () => x\n    return f()\n}\n\npub U Wrap<U>(U y, Plain b) \{\n    print(Hold(b).N)\n    print(Hold([b]).Count)\n    print(Hold(3))\n    return y\n}\n") == "ok true")
+    check(Verdict("pub class Button(mut () => int OnClick)\ndata Pair<T>(T A, int B)\n\npub int Hold<T>(T x) \{\n    p = Pair(x, 1)\n    f = () => p.B\n    return f()\n}\n") == "6 not supported")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub int Hold<T>(T x) \{\n    xs = [x, x]\n    f = () => xs.Count\n    return f()\n}\n") == "ok true")
+    check(Verdict("pub class Button(mut () => int OnClick)\n\npub int Hold<T>(T? x) \{\n    f = () => x == null ? 1 : 2\n    return f()\n}\n") == "ok true")
+    method = "pub class Button(mut () => int OnClick) \{\n    pub T Hold<T>(T x) \{\n        f = () => x\n        return f()\n    }\n}\n"
+    check(Verdict(method) == "ok true")
+    check(Verdict("{method}b = Button(() => 1)\nprint(b.Hold(3))\n") == "ok true")
+    check(Verdict("{method}b = Button(() => 1)\nprint(b.Hold(b).OnClick())\n") == "1 reference-cycle")
+    check(Verdict("class Button(mut () => void OnClick)\n\n() => T Keep<T>(T x) => () => x\n\nb = Button(() => print(1))\nb.OnClick()\n") == "ok true")
+    check(Verdict("class Button(mut () => void OnClick)\n\n() => T Keep<T>(T x) => () => x\n\nb = Button(() => print(1))\nb.OnClick = () => print(b == b)\nb.OnClick()\n") == "1 reference-cycle")
+}

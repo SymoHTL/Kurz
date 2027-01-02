@@ -1,0 +1,23 @@
+// expect: output
+// | [3]
+// | [5]
+// | [7]
+// | []
+// | [4]
+// rules: Q1
+
+// a query gives a list of its own, which a write to its source does not reach, for a source of one item and of none
+mut xs = [3]
+ys = from x in xs order by x
+xs[0] = 5
+print(ys)
+print(xs)
+mut one = [7]
+two = from x in one select x
+one[0] = 8
+print(two)
+mut es = List<int>()
+fs = from x in es
+es.Add(4)
+print(fs)
+print(es)

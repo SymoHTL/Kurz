@@ -1,0 +1,241 @@
+// A copy of a store in a file of its own, made while the store goes on: each table of one state is read from its first row to its last, and written as a tree
+// whose nodes are full. So no page that the store has free is in the copy, and each one that was read was held to its checksum.
+
+// Something has the path of the copy already, and nothing was written over it.
+pub data FileExists
+
+// why the file of the copy could not be written
+data NotCopied(IoError Why)
+
+// how a program hears of it
+string WordsOf(NotCopied n) => n.Why.Kind == IoKind.WouldBlock ? "another copy to this path is under way: {n.Why}" : "{n.Why}"
+
+// How many pages of a copy the disk may lack before they are forced: 64 MiB in pages of 4 KiB.
+int MostBehind() => 16384
+
+// The pages of a copy that is made. Nobody opens it before it is whole, so it has commits, one for each `Most` pages, only to keep short what it knows of the
+// pages it wrote.
+class CopyPages(Pages On, int Most) {
+    mut int behind = 0
+
+    pub int PageBytes => On.PageBytes
+
+    pub PageRef | NotCopied Write(Bytes content) {
+        r = On.Write(content) else {
+            Stopped => throw "a copy that goes on after an error"
+            IoError e => return NotCopied(e)
+        }
+        Wrote(1)
+        return r
+    }
+
+    // a value of more bytes than a leaf takes
+    pub LeafValue | NotCopied WriteLong(Bytes value) {
+        own = On.WriteApart(value) else {
+            Stopped => throw "a copy that goes on after an error"
+            IoError e => return NotCopied(e)
+        }
+        Wrote(own.Pages.Count)
+        return LeafValue(own.Named, true)
+    }
+
+    void | NotCopied Wrote(int pages) {
+        behind = behind + pages
+        if behind >= Most {
+            Commit(NoPage())
+        }
+    }
+
+    // the disk has all of it by the end of this
+    pub void | NotCopied Commit(PageRef root) {
+        behind = 0
+        On.Commit(root, true) else {
+            Stopped => throw "a copy that goes on after an error"
+            IoError e => return NotCopied(e)
+            // A commit reads no page back, and names one damage alone, a head with the largest number. A copy begins in an empty file.
+            Damaged => throw "a copy with more commits than there are numbers"
+        }
+    }
+}
+
+// One level of a tree that is made: the node that is filled, and the full one before it, which is written once the one behind it is full too, since the last
+// two of a level are evened out where the last one has little.
+class Level(bool Leaf) {
+    pub mut Node Now = Node(Leaf)
+    pub mut Node? Full = null
+}
+
+// Makes a tree out of rows that come in the order of their keys, and holds two nodes of each level however many there are.
+class TreeMaker(CopyPages To) {
+    mut List<Level> levels = [Level(true)]
+    // no leaf has its place under a branch so far
+    mut bool first = true
+
+    // Both are as short as a leaf of these pages takes them.
+    pub void | NotCopied Add(Bytes key, LeafValue value) requires key.Count <= MostBytes(To.PageBytes) && (value.Apart || value.Raw.Count <= MostBytes(To.PageBytes)) {
+        now = levels[0].Now
+        now.Insert(now.Count, key, value)
+        Filled(0)
+    }
+
+    // A node that got one entry too many leaves that one to the node after it.
+    void | NotCopied Filled(int level) {
+        at = levels[level]
+        if at.Now.Size <= To.PageBytes {
+            return
+        }
+
+        next = at.Now.Cut(at.Now.Count - 1)
+        full = at.Full
+        at.Full = at.Now
+        at.Now = next
+        if full != null {
+            Up(level, full)
+        }
+    }
+
+    // Writes the node, and its place in the branch over it. What stands before all keys of a tree goes to its first leaf.
+    void | NotCopied Up(int level, Node node) {
+        key = node.Leaf && first ? Bytes() : node.Key(0)
+        first = first && !node.Leaf
+        r = To.Write(node.Content())
+        if level + 1 == levels.Count {
+            levels.Add(Level(false))
+        }
+
+        above = levels[level + 1].Now
+        above.InsertChild(above.Count, key, OnPage(r))
+        Filled(level + 1)
+    }
+
+    // The root of the tree, or no page where no row came.
+    pub PageRef | NotCopied End() {
+        mut level = 0
+        while true {
+            at = levels[level]
+            full = at.Full
+            if full == null {
+                // the only node of its level
+                return at.Now.Count == 0 ? NoPage() : To.Write(at.Now.Content())
+            }
+
+            // no branch has one child, and a small node would be read for a few rows
+            if at.Now.Size < To.PageBytes / 4 {
+                full.Append(at.Now, 0)
+                at.Now = full.Cut(full.Middle())
+            }
+
+            Up(level, full)
+            Up(level, at.Now)
+            level = level + 1
+        }
+    }
+}
+
+// The rows of this table as a tree of the copy.
+PageRef | NotCopied | IoError | Damaged TreeInto(Tree rows, CopyPages to) {
+    made = TreeMaker(to)
+    walk = Walk(rows, Bytes(), Bytes())
+    while walk.Move() {
+        row = walk.Leaf.RowAt(walk.Entry)
+        made.Add(row.Key, row.Value.Apart ? to.WriteLong(rows.Whole(row.Value)) : row.Value)
+    }
+
+    return made.End()
+}
+
+// All tables of the state, and their names: the root that a commit of the copy takes.
+PageRef | NotCopied | IoError | Damaged TablesInto(Tables from, CopyPages to) {
+    names = TreeMaker(to)
+    walk = from.Names()
+    while true {
+        row = walk.Next() else {
+            Missing => break
+        }
+        mut entry = Bytes()
+        PutRef(mut entry, TreeInto(from.Of(from.NameIn(row)), to))
+        names.Add(row.Key, LeafValue(entry, false))
+    }
+
+    return names.End()
+}
+
+bool | NotCopied IsThere(string path) {
+    return File.Exists(path) else {
+        IoError e => return NotCopied(e)
+    }
+}
+
+// The state as a store in a new file at `path`. It is made under another name, which it is held by, so that a copy which the power or an error cut is never
+// taken for a store; what a cut one left there is written over. Where a file comes to `path` in the moment after the second look, the copy takes its place.
+void | FileExists | NotCopied | IoError | Damaged CopyFile(Tables from, string path, Secret<Bytes> | Plain key) {
+    if IsThere(path) {
+        return FileExists
+    }
+
+    part = "{path}.part"
+    disk = FileAt(part, UsualPage()) else {
+        IoError e => return NotCopied(e)
+    }
+    Copied(from, disk, path, key) else {
+        FileExists => {
+            Without(part)
+            return FileExists
+        }
+        NotCopied n => {
+            Without(part)
+            return n
+        }
+        IoError e => {
+            Without(part)
+            return e
+        }
+        Damaged d => {
+            Without(part)
+            return d
+        }
+    }
+    File.Rename(part, path) else {
+        IoError e => {
+            Without(part)
+            return NotCopied(e)
+        }
+    }
+    ForceFolder(path, folder => Directory.FlushToDisk(folder)) else {
+        IoError e => {
+            // Nobody knows whether the disk has its name. What stands at `part` by now is of another copy. Where this one cannot be deleted it stays, and a
+            // copy to the same path finds a file there.
+            Without(path)
+            return NotCopied(e)
+        }
+    }
+}
+
+// all of it on the disk, but for its name
+void | FileExists | NotCopied | IoError | Damaged Copied(Tables from, FileDisk disk, string path, Secret<Bytes> | Plain key) {
+    disk.Cut(0L) else {
+        IoError e => return NotCopied(e)
+    }
+    CopyOn(from, disk, key)
+    if IsThere(path) {
+        return FileExists
+    }
+}
+
+// The state as a store on this disk, which has nothing.
+void | NotCopied | IoError | Damaged CopyOn(Tables from, Disk disk, Secret<Bytes> | Plain key) {
+    on = Pages(disk, UsualPage(), 0L, UsualRoom())
+    on.OpenAs(key) else {
+        IoError e => return NotCopied(e)
+        else => throw "a new store that does not open"
+    }
+    to = CopyPages(on, MostBehind())
+    to.Commit(TablesInto(from, to))
+}
+
+// Deletes the file where that goes. A `part` that stays is written over by the copy after it.
+void Without(string path) {
+    File.Delete(path) else {
+        IoError => return
+    }
+}

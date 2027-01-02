@@ -1,0 +1,19 @@
+// expect: throws contract-failed at 7
+// | 5 b
+// | 4
+// rules: I4, T19
+
+interface Halves {
+    int Half(int n) requires n % 2 == 0 ensures result * 2 == n
+}
+
+class Held<T>(T Item) : Halves {
+    pub int Half(int m) ensures result >= 0 => m / 2
+
+    pub T Checked(int least) requires least > 0 ensures least < 9 => Item
+}
+
+print("{Held(5).Checked(1)} {Held("b").Checked(8)}")
+Halves h = Held("a")
+print(h.Half(8))
+print(h.Half(3))

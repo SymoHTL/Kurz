@@ -1,0 +1,7 @@
+// expect: output
+// | 0.5
+// rules: T40
+
+// a space parts the `?` from the `.` of the fraction literal `.5`, so the `?` is the conditional's and not `?.`
+n = 7
+print(n > 5 ? .5 : 1.5)

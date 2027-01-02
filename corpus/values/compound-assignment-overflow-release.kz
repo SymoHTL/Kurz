@@ -1,0 +1,8 @@
+// expect: output
+// | 4
+// build: release
+// rules: M12
+
+mut byte b = 250
+b += 10
+print(b)

@@ -1,0 +1,24 @@
+// expect: output
+// | 1
+// | 2
+// | 3
+// | none
+// | Ann
+// rules: C6
+
+void Numbers(bool first, List<int> xs, List<int> ys) {
+    for x in first ? xs : ys {
+        print(x)
+    }
+}
+
+void Names(List<string>? names) {
+    for name in names ?? ["none"] {
+        print(name)
+    }
+}
+
+Numbers(true, [1, 2], [3])
+Numbers(false, [1, 2], [3])
+Names(null)
+Names(["Ann"])

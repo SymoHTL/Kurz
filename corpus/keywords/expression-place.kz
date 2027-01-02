@@ -1,0 +1,13 @@
+// expect: error keyword-place at 10
+// allow: keywords
+// rules: J11
+
+keyword twin <block body> {
+    body
+    body
+}
+
+x = twin {
+    print(1)
+}
+print(x)

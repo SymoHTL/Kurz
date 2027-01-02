@@ -1,0 +1,7 @@
+// expect: error redeclared at 5
+// rules: S38
+
+// what `File.Kind` gives is a type every file sees
+enum FileKind { Invoice, Offer }
+
+print("invoice")

@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 9
+// rules: T19
+
+data Box<T>(T Item) {
+    pub bool Holds(T other, bool same) => same
+}
+
+print(Box(1).Holds(2, true))
+print(Box(1).Holds("a", true))

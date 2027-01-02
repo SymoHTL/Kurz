@@ -1,0 +1,15 @@
+// expect: output
+// | 3
+// | 2
+// | 7
+// rules: T8
+
+// a list literal beside a list of another type of item is read with that type, and so is a lambda beside a function
+xs = [1.5]
+i = 3
+ys = [xs, [i]]
+print(ys[1][0])
+print(ys.Count)
+f = (int a) => a
+fs = [f, a => a + i]
+print(fs[1](4))

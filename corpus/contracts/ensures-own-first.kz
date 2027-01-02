@@ -1,0 +1,13 @@
+// expect: throws contract-failed at 10
+// rules: I4
+
+interface Wide {
+    int Get(int n) ensures result > 100
+}
+
+// both conditions are false at the call, and the method's own is checked first
+class Narrow : Wide {
+    pub int Get(int n) ensures result > 1000 => n
+}
+
+print(Narrow().Get(5))

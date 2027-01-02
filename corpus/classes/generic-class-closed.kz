@@ -1,0 +1,10 @@
+// expect: error closed-made at 10
+// rules: K21
+
+closed class Shelf<T>(T Kept) {
+    pub T Take() => Kept
+}
+
+string Told(Shelf<int> s) => "{s.Take()}"
+
+print(Told(Shelf(3)))

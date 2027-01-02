@@ -1,0 +1,5 @@
+// expect: throws invalid-input at 5
+// rules: T43
+
+// what is no number has no sign
+print(double.Sign(0.0 / 0.0))

@@ -1,0 +1,24 @@
+// expect: throws index-out-of-range at 13
+// rules: Z7
+
+// the crash of a statement in an actor's code is that actor's, at the statement's line, also where the block of its policy escalates it
+
+actor Reader {
+    pub void Read() {
+        mut xs = List<int>()
+        xs.Add(1)
+        ys = xs
+        parallel {
+            a = ys[0]
+            b = ys[1]
+        }
+        print(a + b)
+    }
+}
+
+r = spawn Reader() on crash (c) {
+    escalate
+}
+send r.Read()
+Environment.Sleep(5s)
+print("after")

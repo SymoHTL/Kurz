@@ -1,0 +1,37 @@
+// expect: output
+// | 100
+// | 50
+// | 6
+// rules: U46
+
+int Work(int n) {
+    if n < 3 {
+        throw "small {n}"
+    }
+
+    return n * 10
+}
+
+data Box(int N) {
+    // the block takes a variable of the method, and the arms the type its code throws
+    pub int Tried() {
+        k = N
+        return attempt { Work(k) } else {
+            Crashed c => match c.Reason {
+                string s => 100
+                RuntimeError r => 0
+            }
+        }
+    }
+
+    pub int Length() => attempt { Work(2) } else {
+        Crashed c => match c.Reason {
+            string s => s.Bytes.Count - 1
+            RuntimeError r => 0
+        }
+    }
+}
+
+print(Box(1).Tried())
+print(Box(5).Tried())
+print(Box(5).Length())

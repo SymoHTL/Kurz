@@ -1,0 +1,56 @@
+// expect: throws callee-crashed at 56
+// | 1
+// threads: 1
+// rules: U6, U17, U20, U62
+
+// a ring that goes through a `send` is no callback: `First` waits on `Third`, which waits on `Second`, whose message came by the `send`,
+// runs in a branch of its own and waits on `First`. The wait that closes the loop raises `deadlock`
+actor Gate {
+    mut bool open = false
+
+    pub void Open() {
+        open = true
+    }
+
+    pub bool IsOpen() => open
+}
+
+actor First {
+    pub int Start(Second other, Third last, Gate gate) {
+        send other.Go(this, gate)
+        return last.Ask(other, gate)
+    }
+
+    pub int Value() => 1
+}
+
+actor Second {
+    pub void Go(First back, Gate gate) {
+        gate.Open()
+        print(back.Value())
+    }
+
+    pub int Value() => 2
+}
+
+actor Third {
+    // once `Second` opened the gate, a pause in which it goes on to its wait
+    pub int Ask(Second other, Gate gate) {
+        while !gate.IsOpen() {
+            Environment.Sleep(1ms)
+        }
+
+        Environment.Sleep(20ms)
+        return other.Value()
+    }
+}
+
+second = spawn Second()
+third = spawn Third()
+first = spawn First()
+
+// `First` waits on nobody here, so that it answers the call that `Go` makes
+second.Go(first, spawn Gate())
+
+// and here it waits
+print(first.Start(second, third, spawn Gate()))

@@ -1,0 +1,27 @@
+// expect: output
+// | 1
+// | CalleeCrashed
+// | 1
+// rules: U67, U20
+
+// a condition that crashes ends its message as a crash of the body does: the caller gets `callee-crashed`, and the actor, restarted, serves the
+// call after it
+actor Shelf {
+    mut List<int> rows = [1]
+    mut int at = 0
+
+    pub int Take() when rows[at] > 0 => rows[at]
+
+    pub void Turn() {
+        at = at + 1
+    }
+}
+
+shelf = spawn Shelf()
+print(shelf.Take())
+shelf.Turn()
+said = attempt { "{shelf.Take()}" } else {
+    Crashed c => "{c.Reason.Kind}"
+}
+print(said)
+print(shelf.Take())

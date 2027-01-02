@@ -1,0 +1,47 @@
+// expect: output
+// | 0
+// | 0123456789
+// | 01abc56789
+// | 01abc56789..Z
+// | NotFound
+// rules: S30
+
+// the bytes as text, a byte of 0 as a dot
+string Text(Bytes bytes) {
+    mut shown = Bytes()
+    for b in bytes {
+        shown.Add(b == 0 ? byte(46) : b)
+    }
+
+    return string.FromUtf8Lossy(shown)
+}
+
+// a file that is not there is made, empty; one that is there keeps its bytes, which the one opening reads and writes, and a write past
+// its end extends it; a folder that is not there is not made
+void | IoError Run() {
+    first = File.OpenOrCreate("open-or-create.txt")
+    print(File.Size("open-or-create.txt"))
+    first.Write("0123456789".Bytes)
+    first.Close()
+
+    f = File.OpenOrCreate("open-or-create.txt")
+    mut before = Bytes()
+    f.Read(mut before, 100)
+    print(Text(before))
+    f.Seek(2)
+    f.Write("abc".Bytes)
+    f.Seek(0)
+    mut after = Bytes()
+    f.Read(mut after, 100)
+    print(Text(after))
+    f.Seek(12)
+    f.Write("Z".Bytes)
+    f.Close()
+    print(Text(File.ReadAll("open-or-create.txt")))
+    File.Delete("open-or-create.txt")
+    File.OpenOrCreate("open-or-create-none/a.txt")
+}
+
+Run() else {
+    IoError e => print(e.Kind)
+}

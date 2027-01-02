@@ -1,0 +1,7 @@
+// expect: error syntax at 7
+// rules: Q10
+
+data NotFound
+
+// a query over a list has no outcome, so there is nothing that an `else` could take
+print((from x in [1, 2] where x > 1 count) else { NotFound => 0 })

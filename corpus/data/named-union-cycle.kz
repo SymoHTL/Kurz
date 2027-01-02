@@ -1,0 +1,7 @@
+// expect: error union-cycle at 7
+// rules: D22
+
+data Cat(string Name)
+
+union Pet(Cat, Herd)
+union Herd(Pet, Cat)

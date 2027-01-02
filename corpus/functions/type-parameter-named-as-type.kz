@@ -1,0 +1,7 @@
+// expect: error redeclared at 6
+// rules: V9, T19
+
+data Row(int N)
+
+T First<T, Row>(T x, Row y) => x
+print(First(1, 2))

@@ -1,0 +1,14 @@
+// expect: throws index-out-of-range at 8
+// | made
+// rules: M4, M9
+
+data Point(int X, int Y)
+
+mut ps = [Point(1, 2)]
+ps[1].X = Made()
+print(ps)
+
+int Made() {
+    print("made")
+    return 7
+}

@@ -1,0 +1,1097 @@
+// ---- the clauses of a query over a table with their cursors (Q10 to Q14) ------------------------------------------------------------------
+
+// Q10: the query with every table read whole, which gives its type, its errors and the types that the plan rests on.
+List<Clause> | Fail WholeClauses(Emit e, TableQuery q) {
+    mut clauses = List<Clause>()
+    for p in q.Parts {
+        if p.Table < 0 {
+            clauses.AddRange(WithReads(e, q, p.Clause))
+            continue
+        }
+
+        r = q.Tables[p.Table]
+        if r.Of.Word == "join" {
+            clauses.AddRange(JoinedRows(e, q, r, EveryRow(), List<AskTest>()))
+        } else {
+            clauses.Add(CursorOver(e, q, r, EveryRow(), false, List<Bound>()))
+        }
+    }
+
+    return clauses
+}
+
+// Q10: the clauses by the plan, those that look a row up by its `Ref` first and the queries inside by their own plans, without the marks of ValuesMarked.
+List<Clause> | Fail PlannedClauses(Emit e, TableQuery q) {
+    mut clauses = q.Around.Count == 0 ? LooksUp(e, q) : List<Clause>()
+    clauses.AddRange(PlanMade(e, q))
+    r = NoRenames()
+    for i in q.Inner {
+        inner = e.Asides.Planned[i.Query]
+        r.Queries[i.Id] = WholeQuery(q.Plan.From, inner.Of.Line, PlannedClauses(e, inner))
+    }
+
+    mut made = List<Clause>()
+    for k in clauses {
+        made.Add(ClauseRenamed(k, r))
+    }
+
+    return made
+}
+
+// Q10: the type of the query's value with every table read whole, and so the errors of its clauses.
+Type | Fail TableProbed(Emit e, TableQuery q, Type want) {
+    s = q.Plan
+    mut clauses = LooksUp(e, q)
+    clauses.AddRange(WholeClauses(e, q))
+    mut names = [NamedType(s.Inside, s.Types.Inside), NamedType(s.Ways, s.Types.Ways)]
+    for n in s.Named {
+        names.Add(NamedType(n.Of, "string"))
+    }
+
+    return ReadQuietly(e, q.Of.Line, s.Types.Failed, names, s.Front, WholeQuery(s.From, q.Of.Line, clauses), q.Change == "" ? want : NoType(), false)
+}
+
+// Q10: what the plan puts into the clauses: a value that it declares, and one that is read where the clauses behind it need it (Need).
+Clause ValueClause(RowValued v) => Clause(v.Line, "value$", List<Expr>(), List<string>(), List<int>(), NamesInAll([v.Value]), Rows: TableRows("", "", "", [v]))
+
+Clause ReadsClause(int at, List<RowValued> reads) => Clause(at, "reads$", List<Expr>(), List<string>(), List<int>(), List<string>(), Rows: TableRows("", "", "", reads))
+
+Clause WhereClause(int at, Expr condition) => ClauseWith(Clause(at, "where", List<Expr>(), List<string>(), List<int>(), List<string>()), [condition], List<GroupCount>())
+
+Clause FromList(int at, string id, Expr source) => Clause(at, "from", [source], List<string>(), List<int>(), NamesInAll([source]), id, at)
+
+Expr NotOf(int at, Expr x) => Unary(at, "!", x)
+
+Expr IsNo(int at, Expr x) => Infix(at, "==", x, Null(at))
+
+Expr IsSome(int at, Expr x) => Infix(at, "!=", x, Null(at))
+
+// Q14: what looks a row up, one for each table, in front of the loops: it has the row that it found last.
+List<Clause> LooksUp(Emit e, TableQuery q) {
+    s = q.Plan
+    at = q.Of.Line
+    mut clauses = List<Clause>()
+    for row, look in s.Looks {
+        key = TypeName(KeyOfRef(e, "Ref<{row}>"))
+        value = CallTyped(at, Name(at, s.Inside), "Named", [key, row], [Name(at, s.NameOfLook[look] ?? ""), Name(at, s.Ways)])
+        clauses.Add(ValueClause(RowValued(at, look, NoType(), false, value)))
+    }
+
+    return clauses
+}
+
+// Q14: what the clauses behind these variables read of the rows that they name.
+List<RowValued> LookedBy(Emit e, TableQuery q, List<string> variables, int at) {
+    mut reads = List<RowValued>()
+    for l in q.LookedUps {
+        if !Has(variables, l.Ref) {
+            continue
+        }
+
+        to = q.Refs[l.Ref] ?? ""
+        key = Member(at, Name(at, l.Ref), "Key")
+        look = Name(at, q.Plan.Looks[to] ?? "")
+        r = TheRecord(e, to)
+        value = l.Field == "" ? CallTyped(at, look, "Row", List<string>(), [key]) : CallTyped(at, look, "Field", [TypeName(r.Fields[FieldIndex(r, l.Field)].Type)], [key, Whole(at, PlaceOfField(r.Fields, l.Field))])
+        reads.Add(RowValued(at, l.Of, NoType(), false, l.OrNull ? Either(at, IsNo(at, Name(at, l.Ref)), Null(at), value) : value))
+        reads.AddRange(LookedBy(e, q, [l.Of], at))
+    }
+
+    return reads
+}
+
+// The place of a field among those that make a row, as the package counts them.
+int PlaceOfField(List<Field> fields, string id) {
+    mut at = 0
+    for f in fields {
+        if f.Id == id {
+            return at
+        }
+
+        if !f.Body {
+            at = at + 1
+        }
+    }
+
+    return -1
+}
+
+List<string> NamesHeld(RowsOf r) {
+    mut names = List<string>()
+    for n in r.Names {
+        names.Add(n.Of)
+    }
+
+    return names
+}
+
+// The clause, and behind a `let` or a `group by` with a `Ref` what is read of the row that it names.
+List<Clause> WithReads(Emit e, TableQuery q, Clause k) {
+    mut clauses = [k]
+    if k.Word == "let" || k.Word == "group" {
+        reads = LookedBy(e, q, NamesOf(k), k.Line)
+        if reads.Count > 0 {
+            clauses.Add(ReadsClause(k.Line, reads))
+        }
+    }
+
+    return clauses
+}
+
+// ---- the values that a way asks for (Q11) ---------------------------------------------------------------------------------------------------
+
+// The variable that holds the value of an ask.
+data Bound(Ask Of, string Id)
+
+List<Bound> BoundsOf(TableQuery q, List<Ask> asks) {
+    mut bounds = List<Bound>()
+    for a in asks {
+        if a.Valued {
+            bounds.Add(Bound(a, HiddenName(q.Plan.From, "bound")))
+        }
+    }
+
+    return bounds
+}
+
+string BoundOf(List<Bound> bounds, Ask a) {
+    for b in bounds {
+        if b.Of.Id == a.Id {
+            return b.Id
+        }
+    }
+
+    return ""
+}
+
+// The variable of the other end of the texts that begin so.
+string EndOfText(string start) => "{start}$end"
+
+// Q12: whether the variable is one end of a range, which no way reads where another condition gives that end first.
+bool IsBound(string id) => id.StartsWith("bound$")
+
+// Q11: the clauses that give the value of an ask, in the type of the field. The value of a field's type that does not have it is in no row, and is no end of a
+// range where every row has a lesser or a greater one.
+List<Clause> | Fail ValueOf(Emit e, TableQuery q, Ask a, string of) {
+    at = a.Line
+    from = q.Plan.From
+    r = q.Tables[a.Table]
+    mut clauses = List<Clause>()
+    mut given = a.Value
+    type = FieldType(r, a.Field)
+    if a.OneOf != "" {
+        // a row comes once, so each value does
+        list = HiddenName(from, "values")
+        each = HiddenName(from, "value")
+        next = HiddenName(from, "value")
+        clauses.Add(ValueClause(RowValued(at, list, IsListLiteral(Bare(given)) ? Resolved(e, WordType("List<{a.OneOf}>")) : NoType(), false, given)))
+        once = Clause(at, "distinct", List<Expr>(), List<string>(), List<int>(), List<string>())
+        clauses.Add(FromList(at, next, WholeQuery(from, at, [FromList(at, each, Name(at, list)), once])))
+        given = Name(at, next)
+    }
+
+    nulls = AskCanBeNull(e, q, a)
+    mut beyond = List<Expr>()
+    if a.Wide != "" {
+        name = HiddenName(from, "wide")
+        orNull = nulls || a.Unless.Count > 0
+        clauses.Add(ValueClause(RowValued(at, name, Resolved(e, WordType(orNull ? OrNull(a.Wide) : a.Wide)), false, GuardedBy(a, given))))
+        field = WithoutNull(a.OfKey ? TypeName(KeyOfRef(e, type)) : type)
+        under = PastEnd(at, name, a.Wide, field, false)
+        over = PastEnd(at, name, a.Wide, field, true)
+        mut Expr narrow = Call(at, field, [Name(at, name)])
+        for x in under {
+            narrow = Either(at, x, Null(at), narrow)
+        }
+
+        for x in over {
+            narrow = Either(at, x, Null(at), narrow)
+        }
+
+        given = orNull ? Either(at, IsNo(at, Name(at, name)), Null(at), narrow) : narrow
+        if !r.Optional {
+            mut out = List<Expr>()
+            if IsHigh(a) || IsEqual(a) {
+                out.AddRange(under)
+            }
+
+            if IsLow(a) || IsEqual(a) {
+                out.AddRange(over)
+            }
+
+            for x in out {
+                beyond.Add(orNull ? Infix(at, "&&", IsSome(at, Name(at, name)), x) : x)
+            }
+        }
+    } else {
+        given = GuardedBy(a, given)
+    }
+
+    for x in beyond {
+        clauses.Add(WhereClause(at, NotOf(at, x)))
+    }
+
+    value = a.OfKey ? CallTyped(at, Name(at, q.Plan.Inside), "RefOf", [RefTo(type)], [given]) : given
+    clauses.Add(ValueClause(RowValued(at, of, Resolved(e, WordType(OrNull(WithoutNull(type)))), false, value)))
+    if a.Kind == "begins" {
+        start = a.Unless.Count == 0 ? a.Value : Infix(at, "??", Name(at, of), Str(at, ""))
+        clauses.Add(ValueClause(RowValued(at, EndOfText(of), Resolved(e, WordType(OrNull("string"))), false, CallTyped(at, Name(at, q.Plan.Inside), "EndOf", List<string>(), [start]))))
+    }
+
+    if (IsKeyOf(e, r, a.Field) || a.Pairs) && !r.Optional && IsEqual(a) && nulls {
+        there = IsSome(at, Name(at, of)) // no key is `null`, and no partner has it
+        clauses.Add(WhereClause(at, a.Unless.Count > 0 ? Infix(at, "||", a.Unless[0], there) : there))
+    }
+
+    return clauses
+}
+
+Expr GuardedBy(Ask a, Expr value) => a.Unless.Count > 0 ? Either(a.Line, a.Unless[0], Null(a.Line), value) : value
+
+// The condition that a value of the wider type lies under the least or over the greatest one of the field's, none where the wider type has no such value.
+List<Expr> PastEnd(int at, string name, string wide, string field, bool most) {
+    beyond = WideCompare(WideOf(Limit(WordType(wide), most)), WideOf(Limit(WordType(field), most)))
+    if most ? beyond <= 0 : beyond >= 0 {
+        return List<Expr>()
+    }
+
+    return [Infix(at, most ? ">" : "<", Name(at, name), NumberOf(at, Limit(WordType(field), most)))]
+}
+
+// An integer literal of any size, as the parser reads one.
+Expr NumberOf(int at, string digits) {
+    number = long.Parse(digits) else {
+        ParseError => return Num(at, 0, "", "", digits)
+    }
+
+    return Num(at, number, "", "", "")
+}
+
+// ---- the cursors (Q10, Q11) ------------------------------------------------------------------------------------------------------------------------
+
+// The cursor over the rows of the way, and what the clauses can read of the row under it.
+Clause | Fail CursorOver(Emit e, TableQuery q, RowsOf r, RowsWay way, bool back, List<Bound> bounds) {
+    at = r.Of.At
+    cursor = HiddenName(q.Plan.From, "cursor")
+    mut rows = RowsBy(e, q, r, way, back, bounds)
+    if r.Picks.Count > 0 {
+        // the first way whose condition asks for something, and a cursor that is the same for each
+        rows = CallTyped(at, rows, "Any", List<string>(), List<Expr>())
+        mut i = r.Picks.Count
+        while i > 0 {
+            i = i - 1
+            mut asks = List<Expr>()
+            for a in ChosenBy(r.Picks[i]) {
+                no = NotOf(at, a.Unless[0])
+                asks = asks.Count == 0 ? [no] : [Infix(at, "||", asks[0], no)]
+            }
+
+            rows = Either(at, asks[0], CallTyped(at, RowsBy(e, q, r, r.Picks[i], back, bounds), "Any", List<string>(), List<Expr>()), rows)
+        }
+    }
+
+    on = Name(at, cursor)
+    row = CallTyped(at, on, "Row", List<string>(), List<Expr>())
+    k = Clause(at, "table$", [rows], List<string>(), List<int>(), NamesInAll([rows]), r.Of.Id, at)
+    if r.Optional && !r.Listed && r.Goes != null {
+        // Q3: `join o?`, whose row is null in the one round of a row in front that has no partner
+        state = HiddenName(q.Plan.From, "state")
+        asked = way.By.Count > 0 && CanBeNull(e, q, way.By[0].Value) ? BoundOf(bounds, way.By[0]) : ""
+        mine = Either(at, Infix(at, "==", Name(at, state), Whole(at, 1)), row, Null(at))
+        return k with { Rows = TableRows(cursor, state, asked, [RowValued(at, r.Of.Id, NoType(), false, mine)]) }
+    }
+
+    indexed = r.Picks.Count == 0 && way.Indexed && !way.Index.Key
+    mut reads = List<RowValued>()
+    for n in r.Names {
+        mut value = CallTyped(at, on, "Field", [FieldType(r, n.Field)], [Whole(at, PlaceOfField(r.Fields, n.Field))])
+        if indexed && n.Field == FieldBy(way) {
+            value = CallTyped(at, on, "Value", List<string>(), List<Expr>())
+        } else if indexed && IsKeyOf(e, r, n.Field) {
+            value = CallTyped(at, on, "Key", List<string>(), List<Expr>())
+        }
+
+        reads.Add(RowValued(at, n.Of, NoType(), false, value))
+    }
+
+    reads.AddRange(LookedBy(e, q, NamesHeld(r), at))
+    reads.Add(RowValued(at, r.Of.Id, NoType(), false, row))
+    return k with { Rows = TableRows(cursor, "", "", reads) }
+}
+
+// The call that gives the rows of one way.
+Expr RowsBy(Emit e, TableQuery q, RowsOf r, RowsWay way, bool back, List<Bound> bounds) {
+    at = r.Of.At
+    s = q.Plan
+    mut low = LowOf(way)
+    mut high = HighOf(way)
+    one = EqualOf(way)
+    if one != null && one.Kind == "==" {
+        low = one
+        high = one
+    }
+
+    mut ends = List<Expr>()
+    if low == null {
+        ends.Add(Null(at))
+    } else {
+        ends.Add(Name(at, BoundOf(bounds, low)))
+    }
+
+    ends.Add(Truth(at, low != null && low.Kind == ">"))
+    if high == null {
+        ends.Add(Null(at))
+    } else {
+        of = BoundOf(bounds, high)
+        ends.Add(Name(at, high.Kind == "begins" ? EndOfText(of) : of))
+    }
+
+    ends.Add(Truth(at, high != null && (high.Kind == "<=" || high.Kind == "==")))
+    ends.Add(Truth(at, back))
+    mut values = List<Expr>()
+    values.Add(Name(at, r.Named))
+    if !way.Indexed || way.Index.Key {
+        values.Add(Name(at, s.Ways))
+        values.AddRange(ends)
+        return CallTyped(at, Name(at, s.Inside), "RowsFrom", [r.Table.Key, r.Table.Row], values)
+    }
+
+    asides = e.Asides
+    asides.Asked["{r.Table.Row} {way.Index.Field}"] = 1
+    mut nulls = Whole(at, way.By.Count > 0 ? 2 : 0)
+    if one != null && one.Kind == "null" {
+        nulls = Whole(at, 1)
+    } else if low != null && low.Kind == "==" && !low.Pairs && AskCanBeNull(e, q, low) {
+        nulls = Either(at, IsNo(at, Name(at, BoundOf(bounds, low))), Whole(at, 1), Whole(at, 2))
+    }
+
+    field = FieldType(r, FieldBy(way))
+    types = [r.Table.Key, r.Table.Row, field, WithoutNull(field)]
+    values.Add(Str(at, way.Index.Field))
+    values.Add(Name(at, s.Ways))
+    values.AddRange(ends)
+    values.Add(nulls)
+    return CallTyped(at, Name(at, s.Inside), "RowsFromBy", types, values)
+}
+
+// Q3: a `join` whose rows are read once, into a list in front of the loops, since nothing finds the partners of one row in the table: the rows of the way that
+// are known there, less those that the conditions `own` on them alone drop.
+List<Clause> | Fail JoinedRows(Emit e, TableQuery q, RowsOf r, RowsWay way, List<AskTest> own) {
+    at = r.Of.At
+    listed = r.Listed
+    r.Listed = true
+    bounds = BoundsOf(q, way.By)
+    mut clauses = q.Closed ? q.Ahead : List<Clause>()
+    for b in bounds {
+        clauses.AddRange(ValueOf(e, q, b.Of, b.Id))
+    }
+
+    clauses.Add(CursorOver(e, q, r, way, false, bounds))
+    for t in own {
+        clauses.Add(WhereClause(t.Line, t.Condition))
+    }
+
+    clauses.Add(ClauseWith(Clause(at, "select", List<Expr>(), List<string>(), List<int>(), List<string>()), [Name(at, r.Of.Id)], List<GroupCount>()))
+    list = WholeQuery(q.Plan.From, at, clauses)
+    r.Listed = listed
+    mut reads = List<RowValued>()
+    if !r.Optional {
+        for n in r.Names {
+            reads.Add(RowValued(at, n.Of, NoType(), false, Member(at, Name(at, r.Of.Id), n.Field)))
+        }
+
+        reads.AddRange(LookedBy(e, q, NamesHeld(r), at))
+    }
+
+    return [ClauseWith(r.Of, [list, r.Outer, r.InList], List<GroupCount>()), ReadsClause(at, reads)]
+}
+
+// ---- the plan (Q11 to Q13) ----------------------------------------------------------------------------------------------------------------------------
+
+// A part of the query as the plan orders it: a table, a condition or another clause.
+data PlanItem(RowsOf? Rows, AskTest? Test, Clause Clause)
+
+PlanItem RowsItem(RowsOf r) => PlanItem(r, null, r.Of)
+
+PlanItem TestItem(AskTest t) => PlanItem(null, t, Clause(t.Line, "where", [t.Condition], List<string>(), List<int>(), List<string>()))
+
+bool IsOfLoops(PlanPart p) => p.Table >= 0 || Has(["where", "let", "order", "from", "join"], p.Clause.Word)
+
+// The clauses with a cursor for each table. A condition reaches the tables up to the clause that counts, groups or drops rows in front of it, so each part between
+// two such clauses has a plan of its own.
+List<Clause> | Fail PlanMade(Emit e, TableQuery q) {
+    q.Ahead = List<Clause>()
+    q.Closed = false
+    q.Seen = List<string>()
+    mut rest = q.Parts
+    last = rest[rest.Count - 1]
+    selects = from p in rest any p.Table < 0 && p.Clause.Word == "select"
+    if last.Clause.Word == "any" && last.Table < 0 && last.Clause.Values.Count > 0 && !selects {
+        // `any c` is `where c any`, whose condition can go by an index
+        rest = rest[0..<rest.Count - 1]
+        rest.Add(PlanPart(WhereClause(last.Clause.Line, last.Clause.Values[0]), -1))
+        rest.Add(PlanPart(ClauseWith(last.Clause, List<Expr>(), List<GroupCount>()), -1))
+    }
+
+    mut planned = List<Clause>()
+    while rest.Count > 0 {
+        mut to = 0
+        while to < rest.Count && IsOfLoops(rest[to]) {
+            to = to + 1
+        }
+
+        mut tail = rest[to..<rest.Count]
+        if to > 0 {
+            LoopsPlanned(e, q, rest[0..<to], planned.Count == 0, mut planned, mut tail)
+        }
+
+        mut ends = 0
+        while ends < tail.Count && !IsOfLoops(tail[ends]) {
+            k = tail[ends].Clause
+            planned.AddRange(WithReads(e, q, k))
+            q.Seen.AddRange(NamesOf(k))
+            q.Closed = q.Closed || k.Word == "group"
+            ends = ends + 1
+        }
+
+        rest = tail[ends..<tail.Count]
+    }
+
+    return planned
+}
+
+// Q12: the order that a part of the query asks for, by `order by`, `min` or `max`, none with no keys, and the value whose least or greatest one it is.
+data OrderWanted(List<SortKey> Keys, List<Expr> Best)
+
+// The sources, conditions and names up to a clause that counts, groups or drops rows: their clauses go behind those that are `planned`, and `tail` is what
+// stands behind them, which the order of an index changes.
+void | Fail LoopsPlanned(Emit e, TableQuery q, List<PlanPart> head, bool first, mut List<Clause> planned, mut List<PlanPart> tail) {
+    mut asWritten = NamesInAll(ReadByParts(q, head))
+    asWritten.AddRange(NamesInAll(ReadByParts(q, tail)))
+    mut items = OrdersLast(ItemsOf(e, q, head, first))
+    mut tests = List<AskTest>()
+    mut tables = List<RowsOf>()
+    mut sources = 0
+    mut order = -1
+    mut orders = 0
+    for i in 0..<items.Count {
+        r = items[i].Rows
+        t = items[i].Test
+        if r != null {
+            tables.Add(r)
+        } else if t != null {
+            tests.Add(t)
+        }
+
+        if i > 0 && t == null && (r != null || HasSource(items[i].Clause)) {
+            sources = sources + 1
+        }
+
+        if r == null && t == null && items[i].Clause.Word == "order" {
+            order = order < 0 ? i : order
+            orders = orders + 1
+        }
+    }
+
+    main = first ? items[0].Rows : null
+    alone = sources == 0
+    mut end = tail.Count > 0 ? tail[tail.Count - 1].Clause : Clause(0, "", List<Expr>(), List<string>(), List<int>(), List<string>())
+    mut ends = true
+    for p in tail {
+        ends = ends && (p.Clause.Word == "select" || Ends(p.Clause))
+    }
+
+    asked = OrderOf(e, q, items, order, orders, end, tail, ends)
+    sorted = SortedBy(asked.Keys, tests, alone)
+    WaysChosen(e, q, items, tests)
+
+    // where the way has the order, the rows come so
+    mut back = false
+    if sorted.Keys.Count > 0 && main != null {
+        turned = OrderHad(e, q, main, sorted)
+        if turned >= 0 {
+            back = turned == 1
+            if asked.Best.Count == 0 {
+                items.RemoveAt(order)
+                orders = 0
+            } else {
+                select = Clause(end.Line, "select", List<Expr>(), List<string>(), List<int>(), List<string>())
+                tail = [PlanPart(ClauseWith(select, asked.Best, List<GroupCount>()), -1), PlanPart(FirstRow(end), -1)]
+            }
+        }
+    }
+
+    if orders == 0 && alone && main != null && ends && end.Word == "last" && tail[tail.Count - 1].Clause.Word == "last" && !BySeveral(main) {
+        back = !back
+        tail = tail[0..<tail.Count - 1]
+        tail.Add(PlanPart(FirstRow(end), -1))
+    }
+
+    mut kept = List<AskTest>()
+    for t in tests {
+        if first && t.Free {
+            continue
+        }
+
+        mut answered = false
+        mut joins = false
+        for r in tables {
+            on = r.On
+            answered = answered || Answers(r, t)
+            joins = joins || (on != null && on.At == t.At)
+        }
+
+        if !answered || (!joins && ChecksNull(e, q, t, items, tail)) {
+            kept.Add(t)
+        }
+    }
+
+    for r in tables {
+        way = r.Goes
+        if (way == null || way.By.Count == 0) && !r.Table.Scan && (r.Table.Named.Count == 0 || r.Picks.Count > 0) {
+            own = main != null && main.At == r.At
+            if !own || ReadsAll(items, kept, orders > 0, tail) {
+                return NoIndex(e, q, r, own, tests, tables, orders > 0)
+            }
+        }
+    }
+
+    items = WithoutAnswered(q, items, kept, tables, tail, asWritten)
+    loops = LoopClauses(e, q, items, tail, tables, kept, main, back, first)
+    if first {
+        planned.AddRange(q.Ahead)
+    }
+
+    planned.AddRange(loops)
+    for k in loops {
+        q.Seen.AddRange(NamesOf(k))
+    }
+
+    q.Closed = q.Closed || orders > 0
+}
+
+List<Expr> ReadByParts(TableQuery q, List<PlanPart> parts) {
+    mut read = List<Expr>()
+    for p in parts {
+        if p.Table < 0 {
+            read.AddRange(ReadBy(p.Clause))
+        } else if q.Tables[p.Table].Of.Word == "join" {
+            read.Add(q.Tables[p.Table].Outer)
+        }
+    }
+
+    return read
+}
+
+// The items without each `let` of a field that nothing reads but what the way of a table answers, a condition or an order: V5 is for a name that the query
+// itself never reads.
+List<PlanItem> WithoutAnswered(TableQuery q, List<PlanItem> items, List<AskTest> kept, List<RowsOf> tables, List<PlanPart> tail, List<string> asWritten) {
+    mut read = ReadByParts(q, tail)
+    for t in kept {
+        read.Add(t.Condition)
+    }
+
+    for r in tables {
+        if r.Of.Word == "join" {
+            read.Add(r.Outer)
+        }
+
+        for a in AsksBy(r) {
+            if a.Valued {
+                read.Add(a.Value)
+            }
+        }
+    }
+
+    mut left = List<PlanItem>()
+    mut i = items.Count
+    while i > 0 {
+        i = i - 1
+        item = items[i]
+        if item.Rows == null && item.Test == null {
+            id = item.Clause.Id
+            if item.Clause.Word == "let" && q.FieldOf.ContainsKey(id) && Has(asWritten, id) && !Has(NamesInAll(read), id) {
+                continue
+            }
+
+            read.AddRange(ReadBy(item.Clause))
+        }
+
+        left.Insert(0, item)
+    }
+
+    return left
+}
+
+Clause FirstRow(Clause end) => Clause(end.Line, "first", List<Expr>(), List<string>(), List<int>(), List<string>())
+
+// Each table, clause and part of a `where` of the loops, with the `on` of each `join` behind it.
+List<PlanItem> ItemsOf(Emit e, TableQuery q, List<PlanPart> head, bool first) {
+    mut items = List<PlanItem>()
+    for p in head {
+        if p.Table >= 0 {
+            r = q.Tables[p.Table]
+            r.Goes = null
+            r.Picks = List<RowsWay>()
+            items.Add(RowsItem(r))
+            if r.Of.Word == "join" {
+                on = OnOf(e, q, r)
+                r.On = on
+                if !r.Optional {
+                    items.Add(TestItem(on))
+                }
+            }
+
+            continue
+        }
+
+        k = p.Clause
+        if k.Word == "where" {
+            for part in PartsBetween(k.Values[0], "&&") {
+                items.Add(TestItem(TestOf(e, q, part, k.Line)))
+            }
+
+            continue
+        }
+
+        items.Add(PlanItem(null, null, k))
+        if k.Word == "let" && first && FieldFor(e, q, k.Values[0]) == null && !NamesRow(q, k.Values[0]) {
+            // the same for every row, so it stands in front of the loops
+            mut names = List<string>()
+            for n in q.RowNames {
+                if n != k.Id {
+                    names.Add(n)
+                }
+            }
+
+            q.RowNames = names
+        }
+    }
+
+    return items
+}
+
+// The rows of a table behind an `order by` keep the places of the row in front of them, so sorting them all is the same.
+List<PlanItem> OrdersLast(List<PlanItem> items) {
+    mut order = -1
+    mut table = -1
+    mut others = List<PlanItem>()
+    mut orders = List<PlanItem>()
+    for i in 0..<items.Count {
+        if items[i].Rows == null && items[i].Test == null && items[i].Clause.Word == "order" {
+            order = order < 0 ? i : order
+            orders.Add(items[i])
+        } else {
+            others.Add(items[i])
+        }
+
+        table = items[i].Rows == null ? table : i
+    }
+
+    if order < 0 || table < order {
+        return items
+    }
+
+    others.AddRange(orders)
+    return others
+}
+
+OrderWanted OrderOf(Emit e, TableQuery q, List<PlanItem> items, int order, int orders, Clause end, List<PlanPart> tail, bool ends) {
+    mut keys = List<SortKey>()
+    if orders == 1 {
+        k = items[order].Clause
+        for i in 0..<k.Values.Count {
+            keys.Add(SortKey(FieldFor(e, q, k.Values[i]), k.Texts[i] == "d"))
+        }
+
+        return OrderWanted(keys, List<Expr>())
+    }
+
+    if orders > 0 || !ends || (end.Word != "min" && end.Word != "max") {
+        return OrderWanted(keys, List<Expr>())
+    }
+
+    mut best = end.Values
+    for p in tail {
+        if best.Count == 0 && p.Clause.Word == "select" {
+            best = p.Clause.Values
+        }
+    }
+
+    if best.Count == 0 {
+        return OrderWanted(keys, List<Expr>())
+    }
+
+    at = FieldFor(e, q, best[0])
+    if at == null || MaybeNull(FieldType(q.Tables[at.Table], at.Field)) {
+        return OrderWanted(keys, List<Expr>())
+    }
+
+    return OrderWanted([SortKey(at, end.Word == "max")], best)
+}
+
+// Q11: the way of each table, by what the conditions ask of it that is known where its rows come.
+void | Fail WaysChosen(Emit e, TableQuery q, List<PlanItem> items, List<AskTest> tests) {
+    mut seen = q.Seen
+    for i in 0..<items.Count {
+        met = items[i].Rows
+        if met == null {
+            seen.AddRange(NamesOf(items[i].Clause))
+            continue
+        }
+
+        r = q.Tables[met.At]
+        mut asks = List<Ask>()
+        on = r.On
+        if r.Optional && on != null {
+            asks = on.Asks
+        } else {
+            for t in tests {
+                for a in t.Asks {
+                    if a.Table == r.At && IsUsable(q, a, items, i, seen) {
+                        asks.Add(a)
+                    }
+                }
+            }
+        }
+
+        named = r.Table.Named.Count > 0 ? IndexNamed(e, q, r) : null
+        r.Goes = WayOf(r, asks, named, null)
+        if r.Of.Word != "join" {
+            r.Picks = PicksOf(r, asks, r.Goes, named)
+        }
+
+        if named != null && r.Goes == null && r.Picks.Count == 0 {
+            return NoWay(r.Table.Named[0].Line, "no condition of this query goes by the index of `{named.Field}`, which `By` names (Q11)", "compare `{r.Of.Id}.{named.Field}` with a value, or leave `By` out")
+        }
+
+        r.Listed = r.Of.Word == "join" && IsListed(q, r)
+        seen.Add(r.Of.Id)
+        seen.AddRange(NamesHeld(r))
+    }
+}
+
+// Q3: whether the rows of a `join` are read once into a list: where its way asks for nothing that a row in front of it gives.
+bool IsListed(TableQuery q, RowsOf r) {
+    way = r.Goes
+    if way == null {
+        return true
+    }
+
+    for a in way.By {
+        if a.Valued && NamesRow(q, a.Value) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// Whether the rows of a table are found by several values of one field, which stand in no one order.
+bool BySeveral(RowsOf r) {
+    way = r.Goes
+    return (way != null && IsOfSeveral(way)) || (from p in r.Picks any IsOfSeveral(p))
+}
+
+bool IsOfSeveral(RowsWay way) {
+    one = EqualOf(way)
+    return one != null && one.OneOf != ""
+}
+
+// Q12: whether the rows of the first table come in the order asked for (Backward), by its way, or where it has none by the index of the first key, which becomes
+// its way.
+int OrderHad(Emit e, TableQuery q, RowsOf main, SortedBy sorted) {
+    way = main.Goes
+    if way != null {
+        return Backward(e, q, main, way, sorted)
+    }
+
+    at = sorted.Keys[0].At
+    for x in main.Indexes {
+        if at != null && at.Table == main.At && at.Field == x.Field {
+            whole = RowsWay(true, x, List<Ask>())
+            turned = Backward(e, q, main, whole, sorted)
+            if turned >= 0 {
+                main.Goes = whole
+                return turned
+            }
+        }
+    }
+
+    return -1
+}
+
+// What names no row stands in front of the cursors, in its order, and so does each value of that kind that a way asks for.
+List<Clause> | Fail LoopClauses(Emit e, TableQuery q, List<PlanItem> items, List<PlanPart> tail, List<RowsOf> tables, List<AskTest> tests, RowsOf? main, bool back, bool first) {
+    mut kept = tests
+    mut asks = List<Ask>()
+    for r in tables {
+        asks.AddRange(AsksBy(r))
+    }
+
+    bounds = BoundsOf(q, asks)
+    mut loops = List<Clause>()
+    for item in items {
+        r = item.Rows
+        t = item.Test
+        if r != null && r.Listed {
+            mut own = List<AskTest>()
+            mut left = List<AskTest>()
+            for x in kept {
+                names = RowNamesIn(q, x.Condition)
+                held = NamesHeld(r)
+                outside = from n in names any n != r.Of.Id && !Has(held, n)
+                mine = !r.Optional && IsPlain(x.Condition) && names.Count > 0 && !outside
+                if mine {
+                    own.Add(x)
+                }
+
+                if !mine || ChecksNull(e, q, x, items, tail) {
+                    left.Add(x)
+                }
+            }
+
+            loops.AddRange(JoinedRows(e, q, r, r.Goes ?? EveryRow(), own))
+            kept = left
+        } else if r != null {
+            for a in AsksBy(r) {
+                if a.Valued && (!first || a.OneOf != "" || NamesRow(q, a.Value)) {
+                    loops.AddRange(ValueOf(e, q, a, BoundOf(bounds, a)))
+                }
+            }
+
+            loops.Add(CursorOver(e, q, r, r.Goes ?? EveryRow(), back && main != null && main.At == r.At, bounds))
+        } else if t != null {
+            if t.Free && first {
+                q.Ahead.Add(WhereClause(t.Line, t.Condition))
+                continue
+            }
+
+            for o in tables {
+                for a in AsksBy(o) {
+                    if !o.Listed && a.Of == t.At && first && a.Valued && a.OneOf == "" && !NamesRow(q, a.Value) {
+                        q.Ahead.AddRange(ValueOf(e, q, a, BoundOf(bounds, a)))
+                    }
+                }
+            }
+
+            stays = from x in kept any x.At == t.At
+            if stays {
+                loops = PlacedLoops(e, q, loops, t)
+            }
+        } else if item.Clause.Word == "let" && first && !Has(q.RowNames, item.Clause.Id) {
+            q.Ahead.Add(item.Clause)
+        } else {
+            loops.AddRange(WithReads(e, q, item.Clause))
+        }
+    }
+
+    return loops
+}
+
+// What the ways of a table ask for, each once.
+List<Ask> AsksBy(RowsOf r) {
+    mut all = List<Ask>()
+    way = r.Goes
+    if way != null {
+        all = way.By
+    }
+
+    for p in r.Picks {
+        for a in p.By {
+            if !HasAsk(all, a) {
+                all.Add(a)
+            }
+        }
+    }
+
+    return all
+}
+
+// Q11: whether the value that a condition asks for is known where the rows of the table come: it names rows of the sources in front of it alone, and no
+// condition in between has to hold for it.
+bool IsUsable(TableQuery q, Ask a, List<PlanItem> items, int at, List<string> seen) {
+    if !a.Valued {
+        return true
+    }
+
+    names = RowNamesIn(q, a.Value)
+    for n in names {
+        if !Has(seen, n) {
+            return false
+        }
+    }
+
+    for item in items[at + 1..<items.Count] {
+        t = item.Test
+        if t == null {
+            continue
+        }
+
+        if t.At == a.Of {
+            return true
+        }
+
+        if names.Count > 0 && !IsPlain(t.Condition) && ShareName(names, RowNamesIn(q, t.Condition)) {
+            return false
+        }
+    }
+
+    return true
+}
+
+bool ShareName(List<string> a, List<string> b) {
+    for x in a {
+        if Has(b, x) {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool Answers(RowsOf r, AskTest t) {
+    on = r.On
+    if r.Listed && on != null && on.At == t.At {
+        return true
+    }
+
+    way = r.Goes
+    if r.Picks.Count > 0 || way == null {
+        return false
+    }
+
+    for a in way.By {
+        if a.Of == t.At && Holds(way, a) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a condition compares names and literals and nothing else, so that it ends in no crash and can stand in front of what the query has written before it.
+bool IsPlain(Expr x) => match Bare(x) {
+    Name => true
+    Num n => n.Digits == ""
+    Truth => true
+    Str => true
+    Unary u => (u.Op == "!" && IsPlain(u.Operand)) || (u.Op == "-" && IsPlainValue(u.Operand))
+    Infix b => Has(["==", "!=", "<", "<=", ">", ">=", "&&", "||"], b.Op) && IsPlain(b.Left) && IsPlain(b.Right)
+    else => false
+}
+
+// Puts a condition behind the last clause that it needs, so that a row is dropped before the loops inside run for it.
+List<Clause> PlacedLoops(Emit e, TableQuery q, List<Clause> loops, AskTest t) {
+    mut condition = t.Condition
+    if t.Asks.Count == 1 && t.Asks[0].Pairs && CanBeNull(e, q, t.Asks[0].Value) {
+        condition = Infix(t.Line, "&&", condition, IsSome(t.Line, t.Asks[0].Value))
+    }
+
+    names = RowNamesIn(q, condition)
+    mut at = loops.Count
+    if IsPlain(t.Condition) {
+        at = 0
+        for i in 0..<loops.Count {
+            k = loops[i]
+            if ShareName(NamesOf(k), names) || (k.Word == "where" && ShareName(names, RowNamesIn(q, k.Values[0]))) {
+                at = i + 1
+            }
+        }
+    }
+
+    mut placed = loops
+    placed.Insert(at, WhereClause(t.Line, condition))
+    return placed
+}
+
+// N3: whether a condition that a way answers stays a condition: where a field of it can be `null` and a clause behind reads it, which the check for it is needed for.
+bool ChecksNull(Emit e, TableQuery q, AskTest t, List<PlanItem> items, List<PlanPart> tail) {
+    for a in t.Asks {
+        if a.Kind == "null" {
+            return false
+        }
+    }
+
+    read = NamesInAll([t.Condition])
+    mut names = List<string>()
+    for of, at in q.FieldOf {
+        if MaybeNull(FieldType(q.Tables[at.Table], at.Field)) {
+            mut met = false
+            for n in read {
+                other = q.FieldOf[n]
+                met = met || (other != null && other.Table == at.Table && other.Field == at.Field)
+            }
+
+            if met {
+                names.Add(of)
+            }
+        }
+    }
+
+    for v in LookedBy(e, q, names, t.Line) {
+        names.Add(v.Id) // `p.Boss.Name` reads the row that `p.Boss` names
+    }
+
+    if names.Count == 0 {
+        return false
+    }
+
+    for item in items {
+        o = item.Test
+        r = item.Rows
+        if o != null && o.At == t.At {
+            continue
+        }
+
+        values = o != null ? [o.Condition] : r != null ? (r.Of.Word == "join" ? [r.Outer] : List<Expr>()) : ReadBy(item.Clause)
+        if ShareName(NamesInAll(values), names) {
+            return true
+        }
+    }
+
+    for p in tail {
+        if ShareName(NamesInAll(ReadBy(p.Clause)), names) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The expressions that a clause reads.
+List<Expr> ReadBy(Clause k) {
+    mut values = k.Values
+    for v in CountsOf(k) {
+        values.AddRange(v.Value)
+    }
+
+    return values
+}
+
+// Q13: whether the loop over the first table can go over every row of it: nothing ends it before a condition, another source, an order in memory or the end needs
+// them all.
+bool ReadsAll(List<PlanItem> items, List<AskTest> kept, bool sorts, List<PlanPart> tail) {
+    if kept.Count > 0 || sorts {
+        return true
+    }
+
+    for i in 1..<items.Count {
+        if items[i].Rows != null || (items[i].Test == null && HasSource(items[i].Clause)) {
+            return true
+        }
+    }
+
+    for p in tail {
+        k = p.Clause
+        if k.Word == "take" || k.Word == "first" || (k.Word == "any" && k.Values.Count == 0) {
+            return false
+        }
+
+        if k.Word != "select" && k.Word != "skip" {
+            return true
+        }
+    }
+
+    return true
+}

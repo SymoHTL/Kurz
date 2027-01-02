@@ -1,0 +1,589 @@
+// ---- the copies that cross between actors (U12) ----------------------------------------------------------------------------
+
+// U12: what a value that crosses between two actors is: a copy of its own in the heap of the one that takes it, every block it reaches
+// copied there, one two places hold once, in a session of the runtime (`CopyUse`), as the C# emitter's `Crossed` makes it; a value
+// that holds no block is itself. The session is eleven words of the function's stack: the count of the copies made in it at 6, 1 at 7
+// where there are two or more, which then share the blocks both reach, and the heap the copies are made in at 8.
+string Session(Emit e, string heap, int copies) {
+    session = NewSlot(e, "[11 x i64]")
+    Line(e, "  store [11 x i64] zeroinitializer, ptr {session}")
+    Line(e, "  store i64 {copies}, ptr {SessionWord(e, session, 6)}")
+    if copies > 1 {
+        Line(e, "  store i64 1, ptr {SessionWord(e, session, 7)}")
+    }
+
+    Line(e, "  store ptr {heap}, ptr {SessionWord(e, session, 8)}")
+    if copies > 1 {
+        Line(e, "  call void {Fn(e, "rt.common.CopyOpen.")}(ptr {session})")
+    }
+
+    return session
+}
+
+string SessionWord(Emit e, string session, int at) => Got(e, "getelementptr [11 x i64], ptr {session}, i32 0, i32 {at}")
+
+// U12: the value as it crosses, copied in the session, which this copy ends; one that holds no block as it stands.
+string Crossed(Emit e, Value v, string session) {
+    if !Counted(e, v.Type) {
+        return v.Ir
+    }
+
+    return Got(e, "load {Ir(v.Type)}, ptr {CrossedPlace(e, v, session)}")
+}
+
+// U12: the values as they cross in one session, each read after its last copy, which points the `weak` references they hold themselves, as
+// the C# emitter's `ReadLate` reads them.
+List<Value> CrossedAll(Emit e, List<Value> values, string session) {
+    mut places = List<string>()
+    for v in values {
+        if Counted(e, v.Type) {
+            places.Add(CrossedPlace(e, v, session))
+        } else {
+            places.Add("")
+        }
+    }
+
+    mut crossed = List<Value>()
+    for i in 0..<values.Count {
+        v = values[i]
+        if places[i] == "" {
+            crossed.Add(Value(v.Type, v.Ir, false))
+        } else {
+            crossed.Add(Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {places[i]}"), false))
+        }
+    }
+
+    return crossed
+}
+
+// U12: the place of a copy of the value, which holds a block, made in the session.
+string CrossedPlace(Emit e, Value v, string session) {
+    from = NewSlot(e, Ir(v.Type))
+    into = NewSlot(e, Ir(v.Type))
+    Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {from}")
+    CrossedInto(e, v.Type, into, from, session)
+    return into
+}
+
+// U12: the value at `from` crossed into the place `into`, the runtime's list of the blocks to fill worked off after it (`cross.run`).
+void CrossedInto(Emit e, Type type, string into, string from, string session) {
+    Line(e, "  call void {OtherHelper(e, "cross.run", StringType())}(ptr {into}, ptr {from}, ptr {OtherHelper(e, "cross.into", type)}, ptr {session})")
+}
+
+int CountedAmong(Emit e, List<Type> types) {
+    mut count = 0
+    for type in types {
+        if Counted(e, type) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// The functions of the module the copies are made of, by the kind the key starts with (OtherBody). Those of `keep` copy the value of a `static` field
+// into a heap no actor owns (K20, FirstBody): each block anew, but a list, a map or a Unit that is a constant already, its count the mark of a
+// constant, which no holder changes and which another heap's copy takes as it is, and a string with no mark of a block.
+void CrossBody(Emit e, string key) {
+    kept = key.StartsWith("keep.")
+    for suffix in ["run", "text", "into", "block", "fill", "let"] {
+        kind = "cross.{suffix}"
+        if After(key, kept ? 5 : 6).StartsWith("{suffix}.") {
+            type = KeyType(e, After(key, suffix.Bytes.Count + (kept ? 6 : 7)))
+            name = "@\"stage1.{key}\""
+            if kind == "cross.run" {
+                CrossRun(e)
+                Close(e, "define internal void {name}(ptr %a0, ptr %a1, ptr %a2, ptr %a3) \{")
+            } else if kind == "cross.text" {
+                CrossText(e, kept)
+                Close(e, "define internal %kz.str {name}(%kz.str %a0) \{")
+            } else if kind == "cross.block" {
+                CrossBlock(e, type, kept)
+                Close(e, "define internal ptr {name}(ptr %a0) \{")
+            } else {
+                if kind == "cross.into" {
+                    CrossInto(e, type, kept)
+                } else if kind == "cross.fill" {
+                    CrossFill(e, type, kept)
+                } else if IsWeakPair(e, type) {
+                    Released(e, Value(type, Joined(e, "%a0", "%a1"), false)) // R3, K6: the table the reference had (`CopyEnd`)
+                } else {
+                    Released(e, Value(type, Instance(e, type, "%a0"), false))
+                }
+
+                Line(e, "  ret void")
+                Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+            }
+
+            return
+        }
+    }
+}
+
+// U12: a copy in the session `%a3`: the value at `%a1` put at `%a0` by the function `%a2` of its type, then each block it made filled
+// from the one it is a copy of, a loop over the runtime's list, so that a chain of any length is copied with no stack as deep as it is
+// long, then what waits for every block's copy, as the C# emitter's `copy.run` does.
+void CrossRun(Emit e) {
+    Line(e, "  call void {Fn(e, "rt.common.CopyUse.")}(ptr %a3)")
+    Line(e, "  call void %a2(ptr %a0, ptr %a1)")
+    onward = Label(e)
+    fill = Label(e)
+    filled = Label(e)
+    place = Label(e)
+    placed = Label(e)
+    Line(e, "  br label %{onward}")
+    Open(e, onward)
+    n = Got(e, "call ptr {Fn(e, "rt.common.CopyNext.")}()")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {n}, null")}, label %{filled}, label %{fill}")
+    Open(e, fill)
+    source = Got(e, "load ptr, ptr {n}")
+    copy = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {n}, i64 8")}")
+    filler = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {n}, i64 16")}")
+    Line(e, "  call void {filler}(ptr {copy}, ptr {source})")
+    Line(e, "  br label %{onward}")
+    Open(e, filled)
+    last = Got(e, "call ptr {Fn(e, "rt.common.CopyAfterNext.")}()")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {last}, null")}, label %{placed}, label %{place}")
+    Open(e, place)
+    given = Got(e, "load ptr, ptr {last}")
+    placer = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {last}, i64 8")}")
+    Line(e, "  call void {placer}(ptr {given})")
+    Line(e, "  br label %{filled}")
+    Open(e, placed)
+    Line(e, "  call void {Fn(e, "rt.common.CopyLeft.")}(ptr %a3)")
+    Line(e, "  ret void")
+}
+
+// The kinds of the functions that copy, those of a `static` field's value (`kept`) apart (CrossBody).
+string Copier(string kind, bool kept) => kept ? "keep.{kind}" : "cross.{kind}"
+
+// K20: the count of a block that no holder changes, the mark of a constant, put on the copy of a `static` field's value.
+void HeldForEver(Emit e, string block) => Line(e, "  store i64 -9223372036854775808, ptr {block}")
+
+// U12, T15: a string's copy: a block's bytes, whose count has the mark of one, copied by the runtime, and a constant's as they are.
+void CrossText(Emit e, bool kept) {
+    whole = Got(e, "extractvalue %kz.str %a0, 1")
+    block = Label(e)
+    fixed = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {whole}, 0")}, label %{block}, label %{fixed}")
+    Open(e, block)
+    bytes = Got(e, "extractvalue %kz.str %a0, 0")
+    count = Got(e, "and i64 {whole}, 9223372036854775807")
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CopyBytes.")}(ptr {bytes}, i64 {count})")
+    given = Got(e, "insertvalue %kz.str %a0, ptr {copy}, 0")
+    Line(e, "  ret %kz.str {(kept ? Got(e, "insertvalue %kz.str {given}, i64 {count}, 1") : given)}")
+    Open(e, fixed)
+    Line(e, "  ret %kz.str %a0")
+}
+
+// One value of the type put from the place `from` into the place `into`: by the function of its type where it holds a block.
+void CrossPart(Emit e, Type type, string into, string from, bool kept) {
+    if Counted(e, type) {
+        Line(e, "  call void {OtherHelper(e, Copier("into", kept), type)}(ptr {into}, ptr {from})")
+        return
+    }
+
+    Line(e, "  store {Ir(type)} {Got(e, "load {Ir(type)}, ptr {from}")}, ptr {into}")
+}
+
+// U12: whether a value of the type reaches an instance of a class, or a `weak` reference to one, through a block a copy makes anew.
+bool Instanced(Emit e, Type type) {
+    mut walked = Map<string, int>()
+    found = ReachesInstance(e, type, mut walked, false)
+    return found
+}
+
+// U12: whether two values can reach one instance with an identity of its own (HasIdentity), of the types `one` and `other` hold as ReachesInstance noted them
+// with `all`: a class that both reach, or one that is kin to a class the other reaches; an interface and a `weak` reference can name an instance of any
+// class.
+bool SharesInstance(Emit e, Map<string, int> one, Map<string, int> other) {
+    for a, x in one {
+        for b, y in other {
+            first = KeyType(e, a)
+            second = KeyType(e, b)
+            if x != 2 || y != 2 {
+                continue
+            }
+
+            if IsWeak(first) || IsWeak(second) || IsFace(e, a) || IsFace(e, b) {
+                return true
+            }
+
+            if (a == b || Inherits(e, first, second)) && HasIdentity(e, first) {
+                return true
+            }
+
+            if a != b && Inherits(e, second, first) && HasIdentity(e, second) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// K4, K8: whether an instance of the class or of one derived from it can be told from a copy of it: one that compares by identity (ByIdentity). Every
+// other is its fields, so that two copies of it say nothing else than one that two places share.
+bool HasIdentity(Emit e, Type type) {
+    for r in e.Records {
+        if r.Class && (r.Id == TypeName(type) || Inherits(e, RecordType(r.Id), type)) && ByIdentity(e, r) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a value of the type reaches an instance (Instanced). `walked` holds each type it met, a class and a `weak` reference as 2; with
+// `all` the walk goes on through the fields of a class and past the first one.
+bool ReachesInstance(Emit e, Type type, mut Map<string, int> walked, bool all) {
+    name = TypeName(type)
+    instance = IsClass(e, type) || IsWeak(type)
+    if instance && !all {
+        return true
+    }
+
+    if walked.ContainsKey(name) {
+        return false
+    }
+
+    walked[name] = instance ? 2 : 1
+    mut reached = instance
+    mut parts = HeldTypes(e, type)
+    if all && IsClass(e, type) && e.RecordAt.ContainsKey(name) {
+        for f in e.Records[e.RecordAt[name] ?? 0].Fields {
+            parts.Add(f.Type)
+        }
+
+        // K16: the variable may hold an instance of a class that derives from it
+        if Extended(e, name) {
+            for r in e.Records {
+                if r.Class && Beneath(r, name) {
+                    parts.Add(OfRecord(e, r.Id))
+                }
+            }
+        }
+    }
+
+    for part in parts {
+        found = !IsEmpty(part) && ReachesInstance(e, part, mut walked, all)
+        reached = reached || found
+        if found && !all {
+            return true
+        }
+    }
+
+    return reached
+}
+
+// The types of the values a value of the type holds in itself or in its block: the cases of a union, the items of a list, the keys and the
+// values of a map, and the fields of a `data` value, those of the types that derive from it among them.
+List<Type> HeldTypes(Emit e, Type type) {
+    mut parts = List<Type>()
+    if IsUnion(type) {
+        parts = CasesOf(e, type)
+    } else if IsList(type) {
+        parts.Add(ItemType(e, type))
+    } else if IsMap(type) {
+        parts.Add(KeyOfMap(e, type))
+        parts.Add(ValueOfMap(e, type))
+    } else if IsKin(e, type) {
+        // D6: a block of the type may hold one of a type that derives from it
+        for held in Kinds(e, type) {
+            for f in FieldsOf(e, held) {
+                parts.Add(f.Type)
+            }
+        }
+    } else if IsData(type) {
+        for f in FieldsOf(e, type) {
+            parts.Add(f.Type)
+        }
+    }
+
+    return parts
+}
+
+// U12: the value at `%a1` put at `%a0`: one that reaches an instance copied, any other a copy where the session copies whole blocks
+// (`CopyWhole`), as a `static` field's does (`kept`), else held once more. A `weak` reference is kept for the session's end, which points it at the
+// copy of its target, where the copies hold one, else at `null` (`CopyWeak`).
+void CrossInto(Emit e, Type type, bool kept) {
+    if IsFunction(type) {
+        CrossFunction(e, type)
+        return
+    }
+
+    ir = Ir(type)
+    done = Label(e)
+    if !kept && !Instanced(e, type) {
+        whole = Label(e)
+        shared = Label(e)
+        Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.CopyWhole.")}()")}, label %{whole}, label %{shared}")
+        Open(e, shared)
+        held = Got(e, "load {ir}, ptr %a1")
+        Retained(e, Value(type, held, false))
+        Line(e, "  store {ir} {held}, ptr %a0")
+        Line(e, "  br label %{done}")
+        Open(e, whole)
+    }
+
+    if IsWeak(type) {
+        // K6: a pair's address stands first, and its table goes with it
+        whole = Got(e, "load {ir}, ptr %a1")
+        paired = IsWeakPair(e, type)
+        target = paired ? Got(e, "extractvalue {ir} {whole}, 0") : whole
+        some = Label(e)
+        Line(e, "  store {ir} {whole}, ptr %a0")
+        Line(e, "  br i1 {Got(e, "icmp eq ptr {target}, null")}, label %{done}, label %{some}")
+        Open(e, some)
+        Line(e, "  call void {Fn(e, "rt.common.CopyWeak.")}(ptr %a0, ptr {target}, i1 {paired}, ptr {OtherHelper(e, "cross.let", type)})")
+        Line(e, "  br label %{done}")
+    } else if Fat(e, type) {
+        CrossPair(e, Value(type, Got(e, "load {ir}, ptr %a1"), false), done)
+    } else if IsData(type) && !IsBlock(e, type) {
+        fields = FieldsOf(e, type)
+        for i in 0..<fields.Count {
+            into = Got(e, "getelementptr {ir}, ptr %a0, i32 0, i32 {i}")
+            from = Got(e, "getelementptr {ir}, ptr %a1, i32 0, i32 {i}")
+            CrossPart(e, fields[i].Type, into, from, kept)
+        }
+
+        Line(e, "  br label %{done}")
+    } else {
+        v = Value(type, Got(e, "load {ir}, ptr %a1"), false)
+        if IsUnion(type) {
+            CrossCases(e, v, done, kept)
+        } else if type == StringType() {
+            Line(e, "  store %kz.str {Got(e, "call %kz.str {OtherHelper(e, Copier("text", kept), type)}(%kz.str {v.Ir})")}, ptr %a0")
+            Line(e, "  br label %{done}")
+        } else {
+            // a list, a map and a builder with no block are the address 0
+            Line(e, "  store ptr {v.Ir}, ptr %a0")
+            some = Label(e)
+            Line(e, "  br i1 {Got(e, "icmp eq ptr {v.Ir}, null")}, label %{done}, label %{some}")
+            Open(e, some)
+            Line(e, "  store ptr {Got(e, "call ptr {OtherHelper(e, Copier("block", kept), LaidOut(type))}(ptr {v.Ir})")}, ptr %a0")
+            Line(e, "  br label %{done}")
+        }
+    }
+
+    Open(e, done)
+}
+
+// K6, U12: an instance of a class another derives from, copied into `%a0` as one of the class it was made of, which its table names, found as
+// an arm finds it (Narrowed), with that table. The C# emitter reads the copy's function from the table (`CopyThroughTable`).
+void CrossPair(Emit e, Value v, string done) {
+    table = Got(e, "extractvalue {Ir(v.Type)} {v.Ir}, 1")
+    place = Placement(e, v.Type, v.Ir)
+    for x in Shared(e, v.Type, v.Type) {
+        own = Label(e)
+        onward = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq ptr {table}, {TableAs(e, x, v.Type)}")}, label %{own}, label %{onward}")
+        Open(e, own)
+        copy = Got(e, "call ptr {OtherHelper(e, "cross.block", x)}(ptr {place})")
+        Line(e, "  store {Ir(v.Type)} {Joined(e, copy, table)}, ptr %a0")
+        Line(e, "  br label %{done}")
+        Open(e, onward)
+    }
+
+    Line(e, "  unreachable")
+}
+
+// U12: a union's copy: the value whole, then the value of a case that holds a block crossed into its place, where a `weak` reference it holds
+// is pointed at the session's end.
+void CrossCases(Emit e, Value v, string done, bool kept) {
+    ir = Ir(v.Type)
+    Line(e, "  store {ir} {v.Ir}, ptr %a0")
+    cases = CasesOf(e, v.Type)
+    labels = ByCase(e, v, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        if !IsEmpty(cases[i]) && Counted(e, cases[i]) {
+            mut into = "%a0"
+            mut from = "%a1"
+            if Niche(e, v.Type) == "" {
+                into = Got(e, "getelementptr {ir}, ptr %a0, i32 0, i32 1")
+                from = Got(e, "getelementptr {ir}, ptr %a1, i32 0, i32 1")
+            }
+
+            CrossPart(e, cases[i], into, from, kept)
+        }
+
+        Line(e, "  br label %{done}")
+    }
+}
+
+// U12: the copy of the block `%a0` of a list, a map, a `data` value or an instance, made with one count and put on the runtime's list of the blocks to
+// fill; one that more than one place holds is copied once in a session (`CopyKeep`, `CopyFind`), and a list the build laid out as constant
+// data, or the one value of a `data` type without fields (Unit), whose count is negative, crosses as it is, and so do a list and a map that a `static`
+// field holds (K20), whose block of a `data` value with fields is copied as any. A block of a relation is copied as the type it holds (D6).
+void CrossBlock(Emit e, Type type, bool kept) {
+    count = Got(e, "load i64, ptr %a0")
+    if IsList(type) || HoldsUnit(e, type) || (IsMap(type) && HasFirstReads(e)) {
+        fixed = Label(e)
+        counted = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp slt i64 {count}, 0")}, label %{fixed}, label %{counted}")
+        Open(e, fixed)
+        Line(e, "  ret ptr %a0")
+        Open(e, counted)
+    }
+
+    mut more = Got(e, "icmp sgt i64 {count}, 1")
+    if IsClass(e, type) && CountsWeak(e, TypeName(type)) {
+        // R3: a `weak` reference to the instance finds its copy too
+        weakly = Got(e, "load i64, ptr {Got(e, "getelementptr {BlockIr(TypeName(type))}, ptr %a0, i32 0, i32 1")}")
+        more = Got(e, "or i1 {more}, {Got(e, "icmp sgt i64 {weakly}, 1")}")
+    }
+
+    wholly = Got(e, "call i1 {Fn(e, "rt.common.CopyEvery.")}()")
+    memo = Got(e, "or i1 {more}, {wholly}")
+    look = Label(e)
+    fresh = Label(e)
+    found = Label(e)
+    Line(e, "  br i1 {memo}, label %{look}, label %{fresh}")
+    Open(e, look)
+    earlier = Got(e, "call ptr {Fn(e, "rt.common.CopyFind.")}(ptr %a0)")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {earlier}, null")}, label %{fresh}, label %{found}")
+    Open(e, found)
+    Retained(e, Value(type, Instance(e, type, earlier), false))
+    Line(e, "  ret ptr {earlier}")
+    Open(e, fresh)
+    if IsHandle(type) {
+        CrossHandle(e, type, memo)
+        return
+    }
+
+    if !IsKin(e, type) {
+        CrossMade(e, type, type, memo, kept)
+        return
+    }
+
+    kinds = Kinds(e, type)
+    labels = ByKind(e, "%a0", kinds)
+    for i in 0..<kinds.Count {
+        Open(e, labels[i])
+        CrossMade(e, type, kinds[i], memo, kept)
+    }
+}
+
+// U12: the copy of the block `%a0`, which holds a value of the type `held`, given back; where `memo` holds, it is what another place of the
+// session that holds the same block finds.
+void CrossMade(Emit e, Type type, Type held, string memo, bool kept) {
+    copy = CrossRoom(e, held)
+    if kept {
+        HeldForEver(e, copy)
+    }
+    keep = Label(e)
+    push = Label(e)
+    Line(e, "  br i1 {memo}, label %{keep}, label %{push}")
+    Open(e, keep)
+    Line(e, "  call void {Fn(e, "rt.common.CopyKeep.")}(ptr %a0, ptr {copy}, ptr {OtherHelper(e, "cross.let", type)})")
+    Line(e, "  br label %{push}")
+    Open(e, push)
+    Line(e, "  call void {Fn(e, "rt.common.CopyPush.")}(ptr %a0, ptr {copy}, ptr {OtherHelper(e, Copier("fill", kept), held)})")
+    Line(e, "  ret ptr {copy}")
+}
+
+// U12, S5: the handle that crosses for the one at `%a0`, which crosses with `move` alone: a new handle of the heap it crosses into, which takes
+// the descriptor and the bytes the buffer holds and leaves the old one closed (`HandleMoved`), so that it has no field to fill. `memo` is
+// CrossMade's.
+void CrossHandle(Emit e, Type type, string memo) {
+    moved = Got(e, "call ptr {Fn(e, "rt.common.HandleMoved.")}(ptr %a0)")
+    keep = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {memo}, label %{keep}, label %{done}")
+    Open(e, keep)
+    Line(e, "  call void {Fn(e, "rt.common.CopyKeep.")}(ptr %a0, ptr {moved}, ptr {OtherHelper(e, "cross.let", type)})")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  ret ptr {moved}")
+}
+
+// The block of a copy, its count 1, not filled: a list's with the count of its items as its count and its room, a map's as the standard
+// library copies one, with the entries of the block it is a copy of, a `data` value's with its type's number, and an instance's with the
+// first counts of one.
+string CrossRoom(Emit e, Type type) {
+    if IsMap(type) {
+        asked = Asked(e)
+        failed = Label(e)
+        made = Label(e)
+        // which lowers the count of the block it copies
+        Retained(e, Value(type, "%a0", false))
+        copy = Got(e, "call ptr {Fn(e, "std.MapCopy.")}(ptr %a0, i64 {EntrySize(e, type)}, ptr {asked})")
+        Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{failed}, label %{made}")
+        AllocationRefused(e, failed, asked)
+        Open(e, made)
+        return copy
+    }
+
+    if IsList(type) {
+        items = Got(e, "load i32, ptr {Got(e, "getelementptr i8, ptr %a0, i64 8")}")
+        bytes = Got(e, "mul i64 {Got(e, "sext i32 {items} to i64")}, {ItemSize(e, ItemType(e, type))}")
+        copy = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {Got(e, "add i64 {bytes}, 16")})")
+        Line(e, "  store i64 1, ptr {copy}")
+        Line(e, "  store i32 {items}, ptr {Got(e, "getelementptr i8, ptr {copy}, i64 8")}")
+        Line(e, "  store i32 {items}, ptr {Got(e, "getelementptr i8, ptr {copy}, i64 12")}")
+        return copy
+    }
+
+    return MakeBlock(e, type, List<string>())
+}
+
+// U12: the copy `%a0` filled from the block `%a1`: each item, each entry in its slot, whose bytes the copy of the block holds already, or
+// each field. A map whose keys reach an instance is placed again, each key under its copy's hash, once every block of the session is filled,
+// since that hash reads the instance or its address (K4, K5, `CopyAfter`).
+void CrossFill(Emit e, Type type, bool kept) {
+    if IsMap(type) {
+        k = KeyOfMap(e, type)
+        v = ValueOfMap(e, type)
+        if !Counted(e, k) && !Counted(e, v) {
+            return
+        }
+
+        each = OpenSlots(e, "%a0", type, false, Label(e))
+        if Counted(e, k) {
+            place = EntryAt(e, type, each.Slot, 0)
+            CrossPart(e, k, place, place, kept)
+        }
+
+        if Counted(e, v) {
+            place = EntryAt(e, type, each.Slot, 1)
+            CrossPart(e, v, place, place, kept)
+        }
+
+        CloseSlots(e, each)
+        if Instanced(e, k) {
+            Line(e, "  call void {Fn(e, "rt.common.CopyAfter.")}(ptr %a0, ptr {OtherHelper(e, "map.rehash", type)})")
+        }
+
+        return
+    }
+
+    if !IsList(type) {
+        fields = FieldsOf(e, type)
+        for i in 0..<fields.Count {
+            CrossPart(e, fields[i].Type, FieldAt(e, type, "%a0", i), FieldAt(e, type, "%a1", i), kept)
+        }
+
+        return
+    }
+
+    item = ItemType(e, type)
+    count = Got(e, "sext i32 {Got(e, "load i32, ptr {Got(e, "getelementptr i8, ptr %a1, i64 8")}")} to i64")
+    into = Got(e, "getelementptr i8, ptr %a0, i64 16")
+    from = Got(e, "getelementptr i8, ptr %a1, i64 16")
+    counter = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Got(e, "load i64, ptr {counter}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {i}, {count}")}, label %{body}, label %{done}")
+    Open(e, body)
+    place = Got(e, "getelementptr {Ir(item)}, ptr {into}, i64 {i}")
+    CrossPart(e, item, place, Got(e, "getelementptr {Ir(item)}, ptr {from}, i64 {i}"), kept)
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {counter}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+}

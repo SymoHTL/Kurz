@@ -1,0 +1,10 @@
+// expect: error const-assert-failed at 9
+// rules: H15
+
+data Animal([DataId(Number: 1)] string Name)
+data Dog([DataId(Number: 2)] int Age) : Animal
+data Farm([DataId(Number: 1)] List<Animal> Animals)
+
+// the bytes of an `Animal` would hold its name alone, whether it is a `Dog` or not
+bytes = Binary.Write(Farm([Dog("Rex", 7)]))
+print(bytes.Count)

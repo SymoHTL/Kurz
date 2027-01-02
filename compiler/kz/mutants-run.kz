@@ -1,0 +1,524 @@
+// ---- the run of the changed programs (Y21) -------------------------------------------------------------------------------------------------
+//
+// `stage1 test --mutate`, as the C# compiler's `MutationRun` runs it. The picked tests run with no change first, in a copy of the command's folder, and a run that
+// would end with 1 ends the command before any change. Then each lane takes one change at a time (mutants.kz): the program with it is read and checked whole,
+// clang builds it where nothing refuses it, and its tests run one after another in the copy of the lane up to the first that fails, each for at most five
+// times its time with no change, at least 20 s, and never more than its own bound; the samples of documentation run where every test passed.
+
+// What every lane of the run shares: the sources of the program, what its package grants, the plan of the run with no change, its tests and which of them run, the
+// tests before the samples, how long each of those took, and the values for the run and how long they took.
+data MutantWork(List<Source> Sources, List<string> Allow, Runtime Rt, TestPlan Plan, List<TestEntry> Tests, List<int> Order, List<long> Times, List<RunEntry> Values, long ValuesMs)
+
+// How the run of a changed program ended: `Late` is one that the bound of time caught, and `Broken` a failure that is not the tests', and `Left` one that a signal kept from an end; what its line says of it; and
+// whether a process of it ran in the copy.
+enum MutantEnd { Caught, Late, Survived, Refused, Broken, Left }
+
+data MutantRan(MutantEnd End, string Words, bool Used = false)
+
+data MutantTurn(int At, Mutant Change)
+
+// The time in nanoseconds a test with the bound, which took so many milliseconds with no change, has against a change.
+long MutantBound(long bound, long ms) {
+    wanted = 5000000 * ms
+    given = wanted > 20000000000 ? wanted : 20000000000
+    return given < bound ? given : bound
+}
+
+// What the lanes take the changes from and give what came of them to: the lines are written in the order of the source.
+actor MutantBoard(List<Mutant> Mutants, bool Json) {
+    mut int taking = 0
+    mut int shown = 0
+    mut Map<int, string> held = Map<int, string>()
+    mut List<int> counts = [0, 0, 0, 0, 0, 0]
+
+    pub MutantTurn? Take() within 87600h {
+        if taking == Mutants.Count {
+            return null
+        }
+
+        taking = taking + 1
+        return MutantTurn(taking - 1, Mutants[taking - 1])
+    }
+
+    pub void Put(int at, MutantEnd end, string said) within 87600h {
+        counts[EndPlace(end)] = counts[EndPlace(end)] + 1
+        held[at] = said
+        while held.ContainsKey(shown) {
+            line = held[shown] ?? ""
+            if line != "" {
+                print(line)
+            }
+
+            held.Remove(shown)
+            shown = shown + 1
+        }
+    }
+
+    // How many ended each way, in the order of `MutantEnd`.
+    pub List<int> Counts() within 87600h => counts
+}
+
+int EndPlace(MutantEnd end) => match end {
+    MutantEnd.Caught => 0
+    MutantEnd.Late => 1
+    MutantEnd.Survived => 2
+    MutantEnd.Refused => 3
+    MutantEnd.Broken => 4
+    MutantEnd.Left => 5
+}
+
+// One of the changes that go on at once, in a copy of the folder that is its own.
+actor MutantLane(FolderCopies Copies, int Place) {
+    mut JobCopy copy = JobCopy(Copies, Place)
+
+    // The copy as the first one is, made where it is not there.
+    pub void | IoError Ready() within 87600h => copy.Fresh()
+
+    pub void Work(MutantWork work, MutantBoard board) within 87600h {
+        mut used = true // by the run with no change
+        mut open = true
+        while open {
+            match board.Take() {
+                MutantTurn turn => used = Served(work, board, turn, used)
+                null => open = false
+            }
+        }
+    }
+
+    // One change; whether a process ran in the copy, which is put back before another one does.
+    bool Served(MutantWork work, MutantBoard board, MutantTurn turn, bool used) {
+        start = instant.Now
+        change = turn.Change
+        stops = work.Plan.Stops
+        if Stopped(stops) {
+            board.Put(turn.At, MutantEnd.Left, MutantSaid(work, change, MutantRan(MutantEnd.Left, ""), 0))
+            return used
+        }
+
+        folder = "{work.Plan.Folder}/mutant-{turn.At}"
+        room = copy.Path()
+        mut ran = MutantRan(MutantEnd.Broken, "")
+        mut stands = true
+        if used {
+            match copy.Fresh() {
+                void => {}
+                IoError x => {
+                    ran = MutantRan(MutantEnd.Broken, "{x}", true)
+                    stands = false
+                }
+            }
+        }
+
+        // a child whose heap and whose actors go with each change, the maker among them, so that a run of many keeps the memory of none
+        if stands {
+            ran = attempt {
+                (spawn MutantMaker(work)).Of(change, folder, room)
+            } else {
+                Crashed => MutantRan(MutantEnd.Broken, "this compiler crashed, at the line its log on standard error names", true)
+            }
+        }
+
+        FolderGone(folder, work.Plan.Windows)
+        if ran.End == MutantEnd.Broken {
+            SignalDue()
+        }
+
+        if Stopped(stops) {
+            ran = MutantRan(MutantEnd.Left, "", ran.Used) // a test that the signal ended caught nothing
+        }
+
+        board.Put(turn.At, ran.End, MutantSaid(work, change, ran, ran.End == MutantEnd.Left ? 0 : Since(start)))
+        return ran.Used
+    }
+
+    pub int Ended() within 87600h => Place
+}
+
+// What one change comes to, in an actor, which reads code on the stack the command has (CompilerRun). An `attempt` that runs the compiler itself can throw what
+// any of its code throws, so that a compiler of Kurz reads the whole program again for the types (U30); of a call that crashes it has the runtime's error alone.
+actor MutantMaker(MutantWork Work) stack 64mb {
+    pub MutantRan Of(Mutant change, string folder, string room) within 87600h => MutantTried(Work, change, folder, room)
+}
+
+// The program with the change made: read, checked, built, and its tests run in `room`, the copy of the lane.
+MutantRan MutantTried(MutantWork work, Mutant change, string folder, string room) {
+    windows = work.Rt.Windows
+    sources = Changed(work.Sources, change)
+    built = SourcesBuilt(sources, work.Rt, work.Allow, false, work.Plan.Seed, 0)
+    if built.Refused.Count > 0 {
+        return MutantRan(MutantEnd.Refused, built.Refused[0].Line)
+    }
+
+    made = built.Made
+    if made == null {
+        return MutantRan(MutantEnd.Broken, "the compiler gave no program and no reason")
+    }
+
+    Directory.Create(folder) else {
+        IoError x => return MutantRan(MutantEnd.Broken, "{x}")
+    }
+    path = windows ? "{folder}/program.exe" : "{folder}/program"
+    if made.Tests.Count > 0 {
+        mut wanted = List<int>()
+        for i in work.Order {
+            if i < made.Tests.Count {
+                wanted.Add(i)
+            }
+        }
+
+        failed = ProgramsFailed(ProgramsWanted(made, wanted, path, windows), work.Rt, folder, 1, null)
+        if failed != null {
+            return MutantRan(MutantEnd.Broken, "{failed.What}: {failed.Note}")
+        }
+    }
+
+    return MutantTested(work, made, sources, path, folder, room) with { Used = true }
+}
+
+// The values for the run of the changed program and its tests, up to the first that fails.
+MutantRan MutantTested(MutantWork work, Module made, List<Source> sources, string path, string folder, string room) {
+    snapshots = SnapshotRun(SnapshotsOf(made.Tests), false, null, work.Plan.Seed)
+    mut plan = work.Plan with { Executable = path, Folder = folder, Snapshots = snapshots, Place = CaseRoom(room, false, true), First = true }
+    if plan.Values != "" {
+        ran = ValuesComputed(plan, work.Values, TestHands(plan.Windows, plan.Stops), MutantBound(PlainBound(), work.ValuesMs))
+        if ran.Failed != "" {
+            return MutantRan(ran.Unwritten ? MutantEnd.Broken : ran.Late ? MutantEnd.Late : MutantEnd.Caught, ran.Unwritten ? ran.Said : "the value for the run `{ran.Failed}`")
+        }
+
+        plan = plan with { Values = ran.Path }
+    }
+
+    mut tests = made.Tests
+    tests.AddRange(work.Tests[made.Tests.Count..<work.Tests.Count]) // the samples of documentation, which no change is made in
+    for i in work.Order {
+        tests[i] = tests[i] with { Bound = MutantBound(tests[i].Bound, work.Times[i]) }
+    }
+
+    mut SampleWork? samples = null
+    for i in work.Order {
+        if samples == null && tests[i].Sample != null {
+            samples = SampleWorkOf(sources, work.Values, work.Allow, work.Rt, false, plan.Seed)
+        }
+    }
+
+    held = TestsHeld(plan, tests, work.Order, 1, samples)
+    if held.Stopped != "" {
+        return MutantRan(MutantEnd.Broken, held.Stopped)
+    }
+
+    mut refusal = ""
+    for k in 0..<held.Rans.Count {
+        ran = held.Rans[k]
+        named = "test {ShownTest(tests[work.Order[k]])}"
+        if ran.Unread {
+            return MutantRan(MutantEnd.Broken, "{string.Join("; ", ran.Words)}{ran.Error}")
+        }
+
+        if ran.Refused {
+            // no check of the sample ran, and one after it may catch the change
+            refusal = refusal == "" ? "in the sample of {named}: {ran.Words[1].Trim()}" : refusal
+        } else if !ran.Passed {
+            return MutantRan(ran.Late ? MutantEnd.Late : MutantEnd.Caught, named)
+        }
+    }
+
+    if held.Rans.Count < work.Order.Count {
+        return MutantRan(MutantEnd.Broken, "this compiler crashed, at the line its log on standard error names")
+    }
+
+    return refusal == "" ? MutantRan(MutantEnd.Survived, "") : MutantRan(MutantEnd.Refused, refusal)
+}
+
+// ---- what a run of the changes says ----
+
+// The place of a change as its lines name it: the file, the line and the column, which counts UTF-16 units as an editor does, and the line it stands on.
+data MutantPlace(string Name, string Line)
+
+MutantPlace PlaceOfMutant(List<Source> sources, Mutant m) {
+    text = sources[m.File].Text
+    mut from = m.At
+    while from > 0 && text[from - 1] != 10 {
+        from = from - 1
+    }
+
+    mut to = m.At
+    while to < text.Count && text[to] != 10 {
+        to = to + 1
+    }
+
+    mut line = 1
+    for b in text[0..<from] {
+        line = b == 10 ? line + 1 : line
+    }
+
+    before = Utf16Units(TextOfBytes(text, from, m.At))
+    return MutantPlace("{sources[m.File].Path}:{line}:{before + 1}", CutLine(TextOfBytes(text, from, to).Trim()))
+}
+
+// How many units of UTF-16 the text has.
+int Utf16Units(string text) {
+    mut n = 0
+    for b in text.Bytes {
+        n = n + (b >= 240 ? 2 : (b >= 128 && b < 192 ? 0 : 1))
+    }
+
+    return n
+}
+
+// The line a change that survived stands on, cut after 160 units.
+string CutLine(string line) {
+    if Utf16Units(line) <= 160 {
+        return line
+    }
+
+    mut kept = ""
+    mut units = 0
+    for c in line.Chars {
+        units = units + Utf16Units("{c}")
+        if units > 160 {
+            break
+        }
+
+        kept = "{kept}{c}"
+    }
+
+    return "{kept} ..."
+}
+
+string MutantSaid(MutantWork work, Mutant change, MutantRan ran, long ms) {
+    place = PlaceOfMutant(work.Sources, change)
+    head = "mutant {place.Name}"
+    text = match ran.End {
+        MutantEnd.Caught => "{head} caught by {ran.Words}: {change.Words}"
+        MutantEnd.Late => "{head} caught by the bound of time of {ran.Words}: {change.Words}"
+        MutantEnd.Survived => "{head} survived: {change.Words}\n    {place.Line}\n    no test failed"
+        MutantEnd.Refused => "{head} refused: {change.Words}\n    {ran.Words}"
+        MutantEnd.Broken => "{head} failed to run: {change.Words}\n    {string.Join("\n    ", LinesOf(ran.Words))}"
+        MutantEnd.Left => "" // the counts say how many
+    }
+    if !work.Plan.Choice.Json {
+        return text
+    }
+
+    result = match ran.End {
+        MutantEnd.Survived => "survived"
+        MutantEnd.Refused => "refused"
+        MutantEnd.Broken => "failed to run"
+        MutantEnd.Left => "not run"
+        else => "caught"
+    }
+    return TestEvent("mutant", "{place.Name}: {change.Words}", result, ms, work.Plan.Seed, text == "" ? "" : "{text}\n")
+}
+
+// ---- the command ----
+
+// The run of the changes of a program whose tests were built with no change into the folder of the plan; its exit code: 0 where every change that ran was
+// caught, one ran and none failed to run. `places` is the folder that the places of the runs stand in.
+int MutantsTested(TestPlan plan, string places, List<TestEntry> tests, List<RunEntry> values, List<Source> sources, List<string> allow, Runtime runtime, int jobs, SampleWork? samples) {
+    start = instant.Now
+    mutants = MutantsOf(sources) else {
+        Fail f => {
+            Report(Parts(sources), f)
+            return 1
+        }
+    }
+    if mutants.Count == 0 {
+        eprint("error: nothing to mutate in {plan.File}\n  note: a run that checked nothing is no pass (Y4, Y21)")
+        return 1
+    }
+
+    mut picked = List<int>()
+    mut order = List<int>()
+    for i in 0..<tests.Count {
+        if Picks(plan.Choice, tests[i]) {
+            picked.Add(i)
+            if RunsAtAll(tests[i]) && tests[i].Sample == null {
+                order.Add(i)
+            }
+        }
+    }
+
+    for i in picked {
+        if RunsAtAll(tests[i]) && tests[i].Sample != null {
+            order.Add(i)
+        }
+    }
+
+    if order.Count == 0 {
+        eprint("error: every picked test is skipped, so no mutant ran")
+        return 1
+    }
+
+    working = jobs < mutants.Count ? jobs : mutants.Count
+    here = CurrentFolder(plan.Windows)
+    uncopied = "each of the {working} jobs runs in a copy of {here}, and one copy more is kept in {places}; free space there, run the command in a smaller folder, or give a lower --jobs"
+    stops = StopsTaken(plan.Windows)
+    copies = FirstCopy(here, plan.Folder, places, plan.Windows, stops) else {
+        IoError x => {
+            Failure("the folder cannot be copied for --mutate", "{x}", uncopied)
+            return 1
+        }
+    }
+    mut lanes = List<MutantLane>()
+    while lanes.Count < working && (lanes.Count == 0 || !Stopped(stops)) {
+        lane = spawn MutantLane(copies, lanes.Count)
+        match lane.Ready() {
+            void => lanes.Add(lane) // each before the first test, so that a full disk ends the command and no change
+            IoError x => {
+                Failure("the folder cannot be copied for --mutate", "{x}", uncopied)
+                return 1
+            }
+        }
+    }
+
+    if !Stopped(stops) {
+        for link in copies.Out {
+            eprint("note: the link {link} leads out of the folder, and no copy holds it")
+        }
+    }
+
+    code = MutantsRun(plan with { Place = CaseRoom("{copies.First}-0", false, true), Plain = true, Stops = stops }, tests, values, sources, allow, runtime, jobs, samples, mutants, picked, order, lanes, start)
+    for i in 0..<working {
+        TakenAway("{copies.First}-{i}", plan.Windows) else {
+            IoError => continue // the place of the run goes as a whole
+        }
+    }
+
+    return code
+}
+
+// What the run with no change came to: the plan with the file of its values, how long each test took, the values and the whole of it, and whether the changes can
+// run, as its errors say where they cannot.
+data UnchangedRun(TestPlan Plan, List<long> Times, long ValuesMs, long Ms, bool Stands)
+
+// The run with no change, in the copy of the first lane. One that a signal ended says nothing.
+UnchangedRun TestsUnchanged(TestPlan plan, List<TestEntry> tests, List<RunEntry> values, int jobs, SampleWork? samples, List<int> picked, List<int> order) {
+    mut first = plan
+    begun = instant.Now
+    fails = UnchangedRun(plan, List<long>(), 0L, 0L, false)
+    mut computed = false
+    for i in order {
+        computed = computed || (tests[i].Sample == null && values.Count > 0)
+    }
+
+    if computed {
+        ran = ValuesComputed(first, values, TestHands(plan.Windows, plan.Stops), PlainBound())
+        if Stopped(plan.Stops) {
+            return fails
+        }
+
+        if ran.Failed != "" {
+            eprint("error: a value for the run fails with no change made, so no mutant ran\n{string.Join("\n", LinesOf(ran.Said))}")
+            return fails
+        }
+
+        first = first with { Values = ran.Path }
+    }
+
+    valuesMs = Since(begun)
+    held = TestsHeld(first, tests, picked, jobs, samples)
+    if Stopped(plan.Stops) {
+        return fails
+    }
+
+    if held.Stopped != "" {
+        Failure("the run of the tests ended before its last test", held.Stopped, "no mutant ran")
+        return fails
+    }
+
+    took = Since(begun)
+    mut times = List<long>()
+    for t in tests {
+        times.Add(0L)
+    }
+
+    if held.Rans.Count < picked.Count {
+        Failure("the run of the tests ended before its last test", "a crash of this command, whose line in the log names the place", "no mutant ran")
+        return fails
+    }
+
+    mut failed = false
+    mut skipped = false
+    mut said = List<string>()
+    for k in 0..<held.Rans.Count {
+        ran = held.Rans[k]
+        times[picked[k]] = ran.Ms
+        bad = !ran.Passed && ran.Skip == null && ran.Idle == ""
+        left = ran.Skip != null && !plan.Choice.AllowSkips
+        failed = failed || bad
+        skipped = skipped || left
+        if bad || left {
+            said.Add(TestBlock(tests[picked[k]], ran, plan.Seed))
+        }
+    }
+
+    if failed {
+        eprint("error: a test fails with no change made, so no mutant ran\n{string.Join("\n", said)}")
+        return fails
+    }
+
+    if skipped {
+        eprint("error: a picked test is skipped, so no mutant ran\n{string.Join("\n", said)}\n  help: --allow-skips runs the mutants against the other tests")
+        return fails
+    }
+
+    return UnchangedRun(first, times, valuesMs, took, true)
+}
+
+// The run with no change and the changes; after a signal the changes are listed as not run.
+int MutantsRun(TestPlan plan, List<TestEntry> tests, List<RunEntry> values, List<Source> sources, List<string> allow, Runtime runtime, int jobs, SampleWork? samples, List<Mutant> mutants, List<int> picked, List<int> order, List<MutantLane> lanes, instant start) {
+    mut whole = UnchangedRun(plan, List<long>(), 0L, 0L, true)
+    if !Stopped(plan.Stops) {
+        whole = TestsUnchanged(plan, tests, values, jobs, samples, picked, order)
+    }
+
+    if !Stopped(plan.Stops) {
+        if !whole.Stands {
+            return 1
+        }
+
+        eprint("{mutants.Count} {(mutants.Count == 1 ? "mutant" : "mutants")}; the tests took {whole.Ms} ms with no change")
+    }
+
+    board = spawn MutantBoard(mutants, plan.Choice.Json)
+    work = MutantWork(sources, allow, runtime, whole.Plan, tests, order, whole.Times, values, whole.ValuesMs)
+    for lane in lanes {
+        send lane.Work(work, board)
+    }
+
+    for lane in lanes {
+        lane.Ended() // answered once its work is done
+    }
+
+    return MutantsCounted(plan, tests, order.Count, mutants.Count, board.Counts(), Since(start))
+}
+
+// The counts of the run, written, and its exit code.
+int MutantsCounted(TestPlan plan, List<TestEntry> tests, int ran, int mutants, List<int> counts, long ms) {
+    caught = counts[0] + counts[1]
+    survived = counts[2]
+    signal = SignalOf(plan.Stops)
+    if signal == 0 && caught + survived + counts[4] == 0 {
+        eprint("error: no mutant ran in {plan.File}, the checker refused all {counts[3]}")
+    }
+
+    if survived > 0 {
+        mut able = 0
+        for t in tests {
+            able = IdleLine(t) == "" ? able + 1 : able // inputs that no option makes catch nothing (Y17)
+        }
+
+        if able > ran {
+            eprint("note: {able - ran} of the {able} tests did not run, and one of them may catch a mutant that survived")
+        }
+
+        eprint("help: `kurz test --mutate --seed {plan.Seed} {PickWords(plan)}{RunAgain(plan)}` repeats this run")
+    }
+
+    code = signal != 0 ? 128 + signal : survived > 0 || counts[4] > 0 || caught + survived == 0 ? 1 : 0
+    late = counts[1] > 0 ? " ({counts[1]} by the bound of time)" : ""
+    left = mutants - caught - survived - counts[3] - counts[4]
+    line = "{mutants} {(mutants == 1 ? "mutant" : "mutants")}: {caught} caught{late}, {survived} survived, {counts[3]} refused, {counts[4]} failed to run, {left} not run (seed {plan.Seed})"
+    print(plan.Choice.Json ? TestEvent("summary", plan.File, code == 0 ? "passed" : "failed", ms, plan.Seed, line) : line)
+    return code
+}

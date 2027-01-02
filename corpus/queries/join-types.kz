@@ -1,0 +1,7 @@
+// expect: error type-mismatch at 7
+// rules: Q3
+
+xs = [1]
+ys = ["a"]
+// both sides have one type, or the first one widens to the second's, which an `int` and a `string` do not
+print(from x in xs join y in ys on x == y select x)

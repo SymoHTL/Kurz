@@ -1,0 +1,74 @@
+// expect: output
+// | box a
+// | text none
+// | 4
+// | b
+// | the desk lost 3
+// | 1
+// rules: U30, U46
+
+// a value of a generic `data` type that a child throws is a case of the crash's `Reason`, by the instance its `throw` makes
+data Box<T>(T In)
+
+data Lost<T>(T Who)
+
+void Fail(int n) {
+    if n > 1 {
+        throw Lost<string?>(null)
+    }
+
+    throw Lost(Box("a"))
+}
+
+void Throw<T>(T x) {
+    throw Lost(x)
+}
+
+actor Desk {
+    pub void Lose() {
+        throw Lost(3)
+    }
+
+    pub int Ping() => 1
+}
+
+for n in 1..2 {
+    attempt {
+        Fail(n)
+    } else {
+        Crashed c => match c.Reason {
+            Lost<Box<string>> l => print("box {l.Who.In}")
+            Lost<string?> l => print("text {l.Who ?? "none"}")
+            RuntimeError => print("another")
+        }
+    }
+}
+
+attempt {
+    Throw(4)
+} else {
+    Crashed c => match c.Reason {
+        Lost<int> l => print(l.Who)
+        else => print("another")
+    }
+}
+
+attempt {
+    Throw("b")
+} else {
+    Crashed c => match c.Reason {
+        Lost<string> l => print(l.Who)
+        else => print("another")
+    }
+}
+
+desk = spawn Desk() on crash (c) {
+    match c.Reason {
+        Lost<int> l => print("the desk lost {l.Who}")
+        else => print("another")
+    }
+
+    restart
+}
+send desk.Lose()
+print(desk.Ping())

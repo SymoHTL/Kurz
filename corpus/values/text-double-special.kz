@@ -1,0 +1,16 @@
+// expect: output
+// | 10000000000000000
+// | 1E+17
+// | 0.0001
+// | 1E-05
+// | -0
+// | Infinity
+// rules: A14
+
+double z = 0.0
+print(1e16)
+print(1e17)
+print(0.0001)
+print(0.00001)
+print(-0.0)
+print(1.0 / z)

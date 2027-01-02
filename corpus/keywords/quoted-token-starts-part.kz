@@ -1,0 +1,9 @@
+// expect: error syntax at 6
+// allow: keywords
+// rules: J2
+
+// an optional part starts with a fixed word, and a quoted token `"["` is none
+keyword pick <block body> ["[" <int i> "]"] {
+    body
+    [print(i)]
+}

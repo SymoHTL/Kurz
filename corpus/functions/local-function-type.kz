@@ -1,0 +1,9 @@
+// expect: error syntax at 5
+// rules: F20
+
+int Run() {
+    data Pair(int A, int B)
+    return 1
+}
+
+print(Run())

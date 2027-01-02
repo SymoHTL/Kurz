@@ -1,0 +1,43 @@
+// expect: output
+// | CallTimeout
+// | 16
+// | 1
+// | true
+// rules: Z15
+
+start = instant.Now
+
+// a `within` block with a longer bound inside a statement does not put off the deadline of the statement's block: the `parallel`
+// block inside it takes on the earlier deadline, its statement stops at a turn of its loop, the statement around it stops with
+// it, and the outer block raises `call-timeout` at its line. A loop that no deadline stopped would end by the clock after 3
+// seconds, a bound of this case and not of the language, and the last line would read `false`
+v = attempt {
+    within 200ms {
+        parallel {
+            within 5s {
+                parallel {
+                    while start.Elapsed < 3s {
+                    }
+
+                    c = 1
+                }
+
+                print(c)
+            }
+
+            b = 2
+        }
+
+        print(b)
+    }
+
+    return 0
+} else {
+    Crashed e => {
+        print(e.Reason.Kind)
+        print(e.Place.Line)
+        1
+    }
+}
+print(v)
+print(start.Elapsed < 2s)

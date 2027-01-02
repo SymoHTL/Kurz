@@ -1,0 +1,7 @@
+// expect: output
+// | 300
+// rules: Q8
+
+small = [byte(200), byte(100)]
+// integers narrower than an `int` add up to an `int`, as two of them do with `+`
+print(from b in small sum b)

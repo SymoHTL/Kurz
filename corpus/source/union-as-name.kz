@@ -1,0 +1,6 @@
+// expect: output
+// | 1
+// rules: L18
+
+union = 1
+print(union)

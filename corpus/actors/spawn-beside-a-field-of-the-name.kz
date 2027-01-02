@@ -1,0 +1,17 @@
+// expect: output
+// | 1 7
+// rules: U2
+
+// Behind `spawn` a name is the type whatever member has it.
+actor Counter {
+    pub int Next() => 1
+}
+
+class Desk(int Counter) {
+    pub string Told() {
+        c = spawn Counter()
+        return "{c.Next()} {Counter}"
+    }
+}
+
+print(Desk(7).Told())

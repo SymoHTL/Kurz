@@ -1,0 +1,1417 @@
+// ---- the folders inside a project ---------------------------------------------------------------------------------------------
+
+// F10: a folder inside the one that holds `project.kz` is a namespace: a file sees the names of its own folder, and those of another one through
+// a `use` line, `util.Trim`. The parser and the checker read one word where a name stands, so the tokens of each file are read before the parser:
+// a name that a folder inside declares becomes a word that no source can write, U+0001, the number of the folder and `_` before it (FolderWord), and
+// `util.Trim` is one such word too. Where the tokens do not decide what a name is, since a field, a parameter or a variable has it in one place and a
+// declaration of the folder in another, the program is `not supported`.
+
+// What a folder declares under one name at the top of its files: whether it is a type, whether a declaration of it is `pub`, what an error calls it,
+// its line, whether each declaration of it is `pub` (`Open`), and where the first stands.
+data Top(bool OfType, bool Pub, string What, int Line, bool Open, TypePlace Place)
+
+// A declaration at the top of a file by the place of its first word among the tokens of the file.
+data TypePlace(int File, int At)
+
+// A declaration at the top of a file, by the place of its name among the tokens, -1 for a statement that declares nothing.
+data Heading(int At, bool OfType, bool Pub, string What)
+
+// A line `use a/util as other`: the place of its file among the sources, the path, the name it brings in, and its line.
+data UseLine(int File, string Path, string Id, int Line)
+
+// Where a word of a file stands: in the declaration of a type, where a member hides a name of the folder (K7), as the name of a member or of a
+// value of an `enum`, which are no names of the folder, as an attribute of a field (D25), as the name of a function that a block of C functions declares,
+// which is no name of the folder either (R16), or elsewhere, where no variable takes the name of a function or a type (V9).
+enum Spot { Plain, InType, Member, Tag, OfC }
+
+// The folders of a program: their paths, "" of the project's own first, and the folder of each file, by their numbers. By the number of a folder and a
+// name, `Tops` holds what the folder declares and `Members` the names of the members of its types, and those of one type by the places of its file and its
+// declaration, `{file}.{at}`, once more with ` shown` behind it where a class derived from the type sees the member in every folder; by the place of a file and a name, `Uses` the folder
+// behind a name that its `use` lines bring in and `Bound` the names of its variables; `Met` which folders a file of a folder reaches, over any
+// number of `use` lines; and by the number of a file and a name, `Meant` the folder of a type that the name of a member means outside its type (K7). By the
+// number of a folder and a name, `Types` has where a type is declared. `Every` are the names that every file sees, `Files` the tokens of the files without their `use` lines, and `Found` the errors.
+class Folders(
+    List<string> Paths,
+    List<int> Homes,
+    List<string> Every,
+    mut List<UseLine> Lines,
+    mut Map<string, Top> Tops,
+    mut Map<string, int> Members,
+    mut Map<string, int> Bound,
+    mut Map<string, int> Uses,
+    mut Map<string, int> Met,
+    mut Map<string, int> Meant,
+    mut Map<string, TypePlace> Types,
+    mut List<List<Token>> Files,
+    mut List<Fail> Found)
+
+Folders FoldersOf(List<Source> sources, List<string> shared) {
+    mut paths = [""]
+    mut homes = List<int>()
+    for s in sources {
+        if !paths.Contains(s.Inner) {
+            paths.Add(s.Inner)
+        }
+
+        homes.Add(paths.IndexOf(s.Inner) ?? 0)
+    }
+
+    return Folders(paths, homes, shared, List<UseLine>(), Map<string, Top>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, TypePlace>(), List<List<Token>>(), List<Fail>())
+}
+
+// The word that stands for a name of a folder, the name itself for the project's own.
+string FolderWord(int folder, string name) => folder == 0 ? name : MarkedWord("{folder}", name)
+
+// The same for a function that a block declares (F20), whose number has seven digits and more.
+string MarkedWord(string mark, string name) => "\u0001{mark}_{name}"
+
+// A text without the folders in it, as a running program shows a type and an error a name.
+string OutOfFolder(string text) {
+    if !text.Contains("\u0001") {
+        return text
+    }
+
+    parts = text.Split("\u0001")
+    mut bare = parts[0]
+    for i in 1..<parts.Count {
+        from = NameStart(parts[i])
+        bare = "{bare}{(from == 0 ? "\u0001" : "")}{After(parts[i], from)}"
+    }
+
+    return bare
+}
+
+// A text whose value an error quotes, where the character would read as the front of a folder's name: it stands there as a source writes it.
+string QuotedMark(string text) => text.Contains("\u0001") ? string.Join("\\u0001", text.Split("\u0001")) : text
+
+// A text of the compiler: a name of a folder alone, and with the last name of the folder before it, `util.Word`, where the project declares it a second
+// time, or with the folder's whole path where the last names are the same.
+string WithFolders(Folders f, string text) {
+    parts = text.Split("\u0001")
+    mut told = parts[0]
+    for i in 1..<parts.Count {
+        from = NameStart(parts[i])
+        bytes = parts[i].Bytes
+        mut to = from
+        while to < bytes.Count && (IsLetter(bytes[to]) || IsDigit(bytes[to])) {
+            to = to + 1
+        }
+
+        name = parts[i].Substring(from, to - from)
+        mut home = ""
+        for k in 0..<f.Paths.Count {
+            if parts[i].StartsWith("{k}_") {
+                home = f.Paths[k]
+            }
+        }
+
+        last = LastName(home.Split("/"))
+        mut homes = 0
+        mut same = 0
+        for k in 0..<f.Paths.Count {
+            if f.Tops.ContainsKey("{k} {name}") {
+                homes = homes + 1
+                same = same + (LastName(f.Paths[k].Split("/")) == last ? 1 : 0)
+            }
+        }
+
+        if from == 0 {
+            told = "{told}\u0001{parts[i]}"
+        } else {
+            told = "{told}{(homes < 2 || home == "" ? "" : same > 1 ? "{home}." : "{last}.")}{After(parts[i], from)}"
+        }
+    }
+
+    return told
+}
+
+// The errors of a program with the names of its folders as WithFolders writes them.
+List<Fail> AllWithFolders(Folders f, List<Fail> errors) {
+    mut told = List<Fail>()
+    for e in errors {
+        told.Add(e with { Text = WithFolders(f, e.Text) })
+    }
+
+    return told
+}
+
+// A name in the IR with each folder between two of the texts that the runtime's `Shown` drops with what stands between them.
+string FolderInName(string text) {
+    if !text.Contains("\u0001") {
+        return text
+    }
+
+    parts = text.Split("\u0001")
+    mut made = parts[0]
+    for i in 1..<parts.Count {
+        from = NameStart(parts[i])
+        made = from == 0 ? "{made}\u0001{parts[i]}" : "{made}u+0001{parts[i].Substring(0, from - 1)}u+0001{After(parts[i], from)}"
+    }
+
+    return made
+}
+
+// Where the name starts in what stands after a U+0001, `12_Word`, and 0 where it is no word of a folder but a character of a text.
+int NameStart(string text) {
+    bytes = text.Bytes
+    mut at = 0
+    while at < bytes.Count && IsDigit(bytes[at]) {
+        at = at + 1
+    }
+
+    return at > 0 && at < bytes.Count && bytes[at] == 95 ? at + 1 : 0
+}
+
+// Whether the word of a name starts with a capital, one of a folder after what stands before it.
+bool IsCapitalWord(string text) => IsUpper(text.Bytes[0]) || (text.Bytes[0] == 1 && text.Bytes.Count > 1 && IsUpper(text.Bytes[NameStart(After(text, 1)) + 1]))
+
+// ---- the `use` lines ----------------------------------------------------------------------------------------------------------
+
+// F10: where a `use` line at the place ends, `use a/util` or `use a/util as other`, at its last token; -1 for one that is not written so, whose error ParseUse gives.
+int UseEnd(List<Token> tokens, int at) {
+    mut i = at + 1
+    while true {
+        if !IsName(tokens[i]) {
+            return -1
+        }
+
+        if !IsSign(tokens[i + 1], "/") {
+            break
+        }
+
+        i = i + 2
+    }
+
+    if IsWord(tokens[i + 1], "as") && IsName(tokens[i + 2]) {
+        i = i + 2
+    }
+
+    return Ends(tokens[i + 1]) ? i : -1
+}
+
+UseLine UseRead(List<Token> tokens, int file, int at, int end) {
+    mut path = ""
+    for i in at + 1..end {
+        if i > at + 1 && IsWord(tokens[i], "as") && !IsSign(tokens[i - 1], "/") { // a folder can have the name `as`
+            break
+        }
+
+        path = "{path}{tokens[i].Text}"
+    }
+
+    return UseLine(file, path, tokens[end].Text, tokens[at].Line)
+}
+
+// F10, V9: gives each file the folders of its `use` lines, and the errors of the lines: one of no folder, and a name that the file has already.
+void ReadUses(Folders f, List<FilePart> parts) {
+    mut earlier = Map<string, UseLine>()
+    for u in f.Lines {
+        key = "{u.File} {u.Id}"
+        own = f.Tops["{f.Homes[u.File]} {u.Id}"]
+        before = earlier[key]
+        if !f.Paths.Contains(u.Path) {
+            f.Found.Add(Fail(u.Line, "unknown-name", parts[u.File].Outside != null
+                ? "the project has no folder `{u.Path}` with a file of its own: a `use` names one by its path from the folder of `project.kz` (F10, V10)"
+                : "a file built alone has no folder `{u.Path}`: a folder that holds `project.kz` is a program with folders inside it (F10, V10)"))
+        } else if before != null {
+            f.Found.Add(Fail(u.Line, "redeclared", "`{u.Id}` is `{before.Path}` already, by the `use` at {Lined(parts, before.Line)}: write `use {u.Path} as ...` (F10, V9)"))
+        } else if own != null {
+            f.Found.Add(Fail(u.Line, "redeclared", "`{u.Id}` is {own.What} at {Lined(parts, own.Line)} already: write `use {u.Path} as ...` (F10, V9)"))
+        } else if f.Every.Contains(u.Id) {
+            f.Found.Add(Fail(u.Line, "redeclared", "`{u.Id}` is a name that every file sees: write `use {u.Path} as ...` (F10, V9)"))
+        } else {
+            to = f.Paths.IndexOf(u.Path) ?? 0
+            earlier[key] = u
+            f.Uses[key] = to
+            f.Met["{f.Homes[u.File]} {to}"] = 1
+        }
+    }
+
+    mut more = true
+    while more {
+        more = false
+        for a in 0..<f.Paths.Count {
+            for b in 0..<f.Paths.Count {
+                if !f.Met.ContainsKey("{a} {b}") && (a == b || Between(f, a, b)) {
+                    f.Met["{a} {b}"] = 1
+                    more = true
+                }
+            }
+        }
+    }
+}
+
+// Whether a folder reaches another one through a third.
+bool Between(Folders f, int from, int to) {
+    for over in 0..<f.Paths.Count {
+        if f.Met.ContainsKey("{from} {over}") && f.Met.ContainsKey("{over} {to}") {
+            return true
+        }
+    }
+
+    return false
+}
+
+// ---- what a file declares -----------------------------------------------------------------------------------------------------
+
+// The files of a program with folders inside it, read once before any is parsed: their tokens, what their folders declare and the names bound in
+// them. A file that is not read to its end leaves its error to the reading of the files in their order.
+void ReadFolders(Folders f, List<Source> sources, List<FilePart> parts, List<string> given, mut Map<string, int> uses) {
+    mut headings = List<Map<int, int>>()
+    for i in 0..<sources.Count {
+        mut tokens = List<Token>()
+        if sources[i].Folder == "" {
+            match Lex(sources[i].Text, parts[i].First, MarkEnd(sources[i].Text)) {
+                List<Token> read => {
+                    // F19: what a file says with `pure` is kept once it is read whole, since one that is not is read again
+                    mut said = Map<string, int>()
+                    match WithoutPromises(WithoutUses(read, given, i, mut uses, f), parts[i].First, mut said) {
+                        List<Token> plain => {
+                            tokens = plain
+                            for name, one in said {
+                                uses[name] = one
+                            }
+                        }
+                        Fail => tokens = List<Token>()
+                    }
+                }
+                Fail => tokens = List<Token>()
+            }
+        }
+
+        f.Files.Add(tokens)
+        headings.Add(Headings(f, i, tokens))
+    }
+
+    ReadUses(f, parts)
+    for i in 0..<sources.Count {
+        for key, to in f.Uses {
+            if sources[i].Uses >= 0 && key.StartsWith("{sources[i].Uses} ") {
+                own = "{i} {After(key, "{sources[i].Uses} ".Bytes.Count)}"
+                f.Uses[own] = f.Uses[own] ?? to
+            }
+        }
+    }
+
+    for i in 0..<sources.Count {
+        ReadNames(f, i, headings[i])
+    }
+}
+
+// Takes what the file declares at its top into the folder's names, and gives the places of the names.
+Map<int, int> Headings(Folders f, int file, List<Token> tokens) {
+    folder = f.Homes[file]
+    mut places = Map<int, int>()
+    mut deep = 0
+    for i in 0..<tokens.Count {
+        if deep == 0 && OpensLine(tokens, i) {
+            h = HeadingAt(tokens, i)
+            if h.At >= 0 && !f.Every.Contains(tokens[h.At].Text) {
+                key = "{folder} {tokens[h.At].Text}"
+                places[h.At] = 1
+                before = f.Tops[key]
+                if before == null {
+                    f.Tops[key] = Top(h.OfType, h.Pub, h.What, tokens[h.At].Line, h.Pub, TypePlace(file, i))
+                } else {
+                    // an overload, or a second declaration, which the checker refuses
+                    f.Tops[key] = before with { Pub = before.Pub || h.Pub, Open = before.Open && h.Pub }
+                }
+            }
+        }
+
+        deep = deep + Nests(tokens[i])
+    }
+
+    return places
+}
+
+// Whether a declaration can start at a place: at the start of a line, but none that goes on with a case of a union, `Taken Put()` under `pub void |`.
+bool OpensLine(List<Token> tokens, int at) {
+    mut i = at - 1
+    while i >= 0 && tokens[i].Kind == Tk.Newline {
+        i = i - 1
+    }
+
+    return at == 0 || (i < at - 1 && (i < 0 || !IsSign(tokens[i], "|")))
+}
+
+// 1 for a bracket that opens and -1 for one that closes.
+int Nests(Token t) {
+    if IsSign(t, "\{") || IsSign(t, "(") || IsSign(t, "[") {
+        return 1
+    }
+
+    return IsSign(t, "}") || IsSign(t, ")") || IsSign(t, "]") ? -1 : 0
+}
+
+Heading HeadingAt(List<Token> tokens, int from) {
+    mut at = from
+    mut isPub = false
+    mut kept = false
+    while Has(["pub", "internal", "static", "thread", "mut", "closed", "pure", "vouch", "naked", "extern"], tokens[at].Text) && tokens[at].Kind == Tk.Word || (at > from && tokens[at].Kind == Tk.Text) {
+        isPub = isPub || IsWord(tokens[at], "pub")
+        kept = kept || IsWord(tokens[at], "static")
+        at = at + 1
+    }
+
+    if kept && at > 0 && IsWord(tokens[at - 1], "mut") {
+        // R13: the state's name stands before its `=`, or at the end of its line
+        while !Ends(tokens[at]) && !IsSign(tokens[at], "=") {
+            at = at + 1
+        }
+
+        return Heading(at - 1, false, true, "state")
+    }
+
+    if tokens[at].Kind == Tk.Word && Has(["data", "class", "interface", "actor", "enum", "flags", "union"], tokens[at].Text) && IsName(tokens[at + 1]) && !IsSign(tokens[at + 2], ".") {
+        return Heading(at + 1, true, isPub, "a type")
+    }
+
+    if IsWord(tokens[at], "cache") && IsName(tokens[at + 1]) && IsSign(tokens[at + 2], "<") {
+        return Heading(at + 1, false, false, "a cache") // J16: the files of its own folder use it
+    }
+
+    if IsWord(tokens[at], "per") && IsWord(tokens[at + 1], "run") {
+        t = TypedAt(tokens, at + 2)
+        return t.Words < 2 ? Heading(-1, false, false, "") : Heading(t.Last, false, false, "a value for the run") // Y15: its folder's tests read it
+    }
+
+    return FunctionAt(tokens, at, isPub)
+}
+
+// The heading of a function: a type, a name, its type parameters where it has any, and a `(`.
+Heading FunctionAt(List<Token> tokens, int from, bool isPub) {
+    t = TypedAt(tokens, from)
+    if t.Words < 2 || !IsSign(tokens[t.After], "(") {
+        return Heading(-1, false, false, "")
+    }
+
+    return Heading(t.Last, false, isPub, "a function")
+}
+
+// A name after a type: its place among the tokens, the place behind it and its type parameters, and how many words stand there, fewer than 2 where the
+// last one is no name after a type.
+data TypedName(int Last, int After, int Words)
+
+TypedName TypedAt(List<Token> tokens, int from) {
+    mut at = from
+    mut words = 0
+    mut last = -1
+    if IsSign(tokens[at], "(") {
+        at = Closed(tokens, at)
+        if IsSign(tokens[at], "=>") {
+            at = at + 1 // F7: a function's type
+        } else {
+            words = 1
+        }
+    }
+
+    while true {
+        t = tokens[at]
+        if words > 0 && ConditionEnd(tokens, at) > at {
+            at = ConditionEnd(tokens, at) // O12: `void | Taken when (V.Fields.Count(...) > 0) Put<V>(V row)`
+            continue
+        }
+
+        if t.Kind == Tk.Word && (IsName(t) || IsType(t.Text) || t.Text == "void" || t.Text == "weak") && !Leads(t) {
+            last = at
+            words = words + 1
+        } else if IsSign(t, "<") {
+            at = Closed(tokens, at)
+            continue
+        } else if at > from && IsSign(t, "(") && (IsSign(Beside(tokens, at, -1), "|") || IsSign(tokens[at - 1], "=>")) {
+            // N1, F7: a type in parentheses, or the types of the parameters of a function's type
+            at = Closed(tokens, at)
+            last = -1
+            if IsSign(tokens[at], "=>") {
+                at = at + 1
+            } else {
+                words = words + 1
+            }
+
+            continue
+        } else if !IsSign(t, "?") && !IsSign(t, "|") && !IsSign(t, "*") && !IsSign(t, ".") && !(at > from && t.Kind == Tk.Newline && IsSign(Beside(tokens, at, -1), "|")) {
+            break // the cases of a union go on behind a `|` at the end of a line
+        }
+
+        at = at + 1
+    }
+
+    if words < 2 || last < 1 {
+        return TypedName(last, at, words > 1 ? 1 : words)
+    }
+
+    return TypedName(last, at, !IsName(tokens[last]) || IsSign(tokens[last - 1], ".") ? 1 : words)
+}
+
+// The place after the bracket that closes the one at the place, or the end of the line where none does.
+int Closed(List<Token> tokens, int from) {
+    mut deep = 0
+    mut at = from
+    while !Ends(tokens[at]) {
+        t = tokens[at]
+        deep = deep + Nests(t)
+        if IsSign(t, "<") {
+            deep = deep + 1
+        } else if t.Kind == Tk.Glued || IsSign(t, ">") {
+            deep = deep - 1
+        }
+
+        at = at + 1
+        if deep == 0 {
+            break
+        }
+    }
+
+    return at
+}
+
+// The words that no source keeps from being names and that stand before a value or a type that is used, `spawn Clock()`.
+bool Leads(Token t) => t.Kind == Tk.Word && Has(["check", "send", "spawn", "attempt", "cached", "lend", "select", "where", "by", "as", "in", "with", "mock", "raw", "test", "from", "join", "on", "into", "equal", "requires", "ensures", "delete", "update", "impl", "for", "move", "copy"], t.Text)
+
+// Takes the names of the members that the types of a file declare, and those of its variables.
+void ReadNames(Folders f, int file, Map<int, int> headings) {
+    tokens = f.Files[file]
+    spots = SpotsOf(tokens)
+    folder = f.Homes[file]
+    mut within = -1
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        within = TypeAt(tokens, i, within)
+        if within == i && HeadingAt(tokens, i).At > i {
+            f.Types["{folder} {tokens[HeadingAt(tokens, i).At].Text}"] = TypePlace(file, i)
+        }
+
+        if spots[i] == Spot.Member {
+            f.Members["{folder} {t.Text}"] = t.Line
+            f.Members["{file}.{within} {t.Text}"] = t.Line
+            if IsShown(tokens, i) {
+                f.Members["{file}.{within} {t.Text} shown"] = t.Line
+            }
+        } else if spots[i] == Spot.OfC {
+            f.Bound["c {t.Text}"] = t.Line
+        } else if IsName(t) && spots[i] != Spot.Tag && !headings.ContainsKey(i) && BindsName(f, folder, tokens, i) {
+            f.Bound["{file} {t.Text}"] = t.Line
+        }
+    }
+}
+
+// The place of the declaration of the type that a word stands in or behind, `within` that of the word before it.
+int TypeAt(List<Token> tokens, int at, int within) => (at == 0 || Ends(tokens[at - 1])) && TypeWord(tokens, at) != "" ? at : within
+
+// Where each word of a file stands. `open` has a letter for each open bracket: `p` for the parentheses of a type's fields, `b` for the braces of its body, `e`
+// for those of an `enum` or a `flags` type, `t` for the brackets of an attribute, `c` for the braces of a block of C functions, and `o` for another one.
+List<Spot> SpotsOf(List<Token> tokens) {
+    mut spots = List<Spot>()
+    mut open = ""
+    mut word = ""
+    mut fields = false
+    mut member = -1
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        starts = i == 0 || Ends(tokens[i - 1])
+        if open == "" && starts {
+            word = TypeWord(tokens, i)
+            fields = Has(["data", "class", "actor"], word)
+        } else if open == "b" && (starts || IsSign(tokens[i - 1], "\{")) {
+            member = MemberAt(tokens, i)
+        }
+
+        named = IsName(t) && (i == member || open == "e" || (open == "p" && IsField(tokens, i)))
+        if word == "" {
+            spots.Add(open == "c" && IsName(t) && IsSign(tokens[i + 1], "(") ? Spot.OfC : Spot.Plain)
+        } else {
+            spots.Add(named ? Spot.Member : (open == "pt" && IsName(t) && !IsSign(tokens[i - 1], ".") ? Spot.Tag : Spot.InType))
+        }
+
+        turn = Nests(t)
+        if turn < 0 && open != "" {
+            open = open.Substring(0, open.Bytes.Count - 1)
+        } else if turn > 0 && open != "" {
+            open = "{open}{(open == "p" && IsSign(t, "[") && OpensTag(tokens, i) ? "t" : "o")}"
+        } else if turn > 0 && IsSign(t, "\{") {
+            open = word == "enum" || word == "flags" ? "e" : i > 1 && tokens[i - 1].Kind == Tk.Text && IsWord(tokens[i - 2], "extern") ? "c" : "b"
+        } else if turn > 0 {
+            open = fields && IsSign(t, "(") ? "p" : "o"
+            fields = fields && IsSign(t, "[")
+        } else if IsSign(t, ":") && open == "" {
+            fields = false
+        }
+    }
+
+    return spots
+}
+
+// The word of a type that has members or values, `class`, where its declaration starts at the place, and "" elsewhere.
+string TypeWord(List<Token> tokens, int from) {
+    mut at = from
+    while tokens[at].Kind == Tk.Word && Has(["pub", "internal", "closed"], tokens[at].Text) {
+        at = at + 1
+    }
+
+    t = tokens[at]
+    return t.Kind == Tk.Word && Has(["data", "class", "interface", "actor", "impl", "enum", "flags"], t.Text) && IsName(tokens[at + 1]) && !IsSign(tokens[at + 2], ".") ? t.Text : ""
+}
+
+// The place of the name of the member that starts at a place of a type's body, -1 where none does.
+int MemberAt(List<Token> tokens, int from) {
+    mut at = from
+    while tokens[at].Kind == Tk.Word && Has(["pub", "prot", "internal", "static", "mut", "abstract", "virtual", "override", "closed", "pure", "vouch"], tokens[at].Text) {
+        at = at + 1
+    }
+
+    t = TypedAt(tokens, at)
+    return t.Words > 1 || (t.Words == 1 && t.Last >= 0 && IsSign(tokens[t.After], "=")) ? t.Last : -1
+}
+
+// D25: whether the bracket at a place between the parentheses after a type's name opens the attributes of a field, before the field's type or behind others.
+bool OpensTag(List<Token> tokens, int at) => IsSign(Beside(tokens, at, -1), "(") || IsSign(Beside(tokens, at, -1), ",") || IsSign(Beside(tokens, at, -1), "]")
+
+// Whether the word is the name of a field between the parentheses after a type's name, `int Id`.
+bool IsField(List<Token> tokens, int at) {
+    before = Beside(tokens, at, -1)
+    after = Beside(tokens, at, 1)
+    ends = IsSign(after, ",") || IsSign(after, ")") || IsSign(after, "=")
+    return ends && (before.Kind == Tk.Word || IsSign(before, "?") || IsSign(before, ">") || IsSign(before, "*") || IsSign(before, "]") || IsSign(before, ")"))
+}
+
+// Whether the name at the place is declared there: after a type, after `mut`, or as Binds reads it; an assignment of the folder's state declares nothing.
+bool BindsName(Folders f, int folder, List<Token> tokens, int at) {
+    if at > 0 {
+        before = tokens[at - 1]
+        if before.Kind == Tk.Word && !Leads(before) && (IsName(before) || IsType(before.Text) || Has(["mut", "weak", "void"], before.Text)) {
+            // `mut Plain? kept`: a type can stand behind these two, with the name it is written for (issue K1383)
+            return !Has(["mut", "weak"], before.Text) || TypedAt(tokens, at).Words < 2
+        }
+
+        if !before.Gap && (IsSign(before, "?") || IsSign(before, "*") || IsSign(before, ">")) && tokens[at].Gap {
+            return true
+        }
+
+        if IsSign(before, ")") && IsTypeClosed(tokens, at - 1) {
+            return true
+        }
+
+        if IsSign(before, ".") || IsSign(before, "?.") {
+            return false
+        }
+    }
+
+    top = f.Tops["{folder} {tokens[at].Text}"]
+    if top != null && top.What == "state" && IsSign(Beside(tokens, at, 1), "=") {
+        return false
+    }
+
+    return IsWord(Beside(tokens, at, 1), "in") || Binds(tokens, at)
+}
+
+// Whether the `)` at the place closes a type, `((int) => int) f`: it opens where a type can start, and behind a name stand the arguments of a call.
+bool IsTypeClosed(List<Token> tokens, int at) {
+    mut from = at
+    mut deep = -1
+    while deep < 0 && from > 0 {
+        from = from - 1
+        deep = deep + Nests(tokens[from])
+    }
+
+    before = Beside(tokens, from, -1)
+    return from == 0 || Ends(before) || Nests(before) == 1 || Has([",", "|", "=>", "mut", "lend", "move", "pure", "weak"], before.Text)
+}
+
+// K7: whether a type has a member of a name: one that it declares or sees from a base class that is known (`Own`), none, or one that a base which the tokens do not tell may
+// have (`OfBase`).
+enum Had { Own, None, OfBase }
+
+// What the type declared at a place of a file has of a name. K7, F9: a member of a base is one of the class where the class sees it, as C# finds a name alone: one with
+// `pub` or `prot`, and any other one of a class of its own folder, whose name hides the folder's there as it does in one file and whose use the checker refuses.
+Had HadBy(Folders f, int file, int within, string name) {
+    if f.Members.ContainsKey("{file}.{within} {name}") {
+        return Had.Own
+    }
+
+    if !IsMember(f, f.Homes[file], name) {
+        return Had.None
+    }
+
+    mut at = TypePlace(file, within)
+    mut steps = 0
+    while steps <= f.Tops.Count {
+        if !NamesBase(f.Files[at.File], at.At) {
+            return Had.None
+        }
+
+        match BaseOf(f, at) {
+            TypePlace base => at = base
+            null => return BaseHas(f, at, name, 0) ? Had.OfBase : Had.None
+        }
+
+        key = "{at.File}.{at.At} {name}"
+        if f.Members.ContainsKey("{key} shown") || (f.Members.ContainsKey(key) && f.Homes[at.File] == f.Homes[file]) {
+            return Had.Own
+        }
+
+        steps = steps + 1
+    }
+
+    return Had.OfBase // a cycle of bases, which the checker refuses
+}
+
+// K6: the class that the one at a place names as its base, null where the tokens do not tell which one it is, as of a class of the library or the `impl` of an interface.
+TypePlace? BaseOf(Folders f, TypePlace of) {
+    tokens = f.Files[of.File]
+    mut at = of.At
+    while tokens[at].Kind == Tk.Word && Has(["pub", "internal", "closed"], tokens[at].Text) {
+        at = at + 1
+    }
+
+    if !IsWord(tokens[at], "class") {
+        return null
+    }
+
+    at = at + 2
+    while IsSign(tokens[at], "<") || IsSign(tokens[at], "(") {
+        at = Closed(tokens, at)
+    }
+
+    if !IsSign(tokens[at], ":") {
+        return null
+    }
+
+    name = tokens[at + 1]
+    folder = f.Homes[of.File]
+    if IsSign(tokens[at + 2], ".") {
+        return f.Uses.ContainsKey("{of.File} {name.Text}") ? ClassOf(f, f.Uses["{of.File} {name.Text}"] ?? 0, tokens[at + 3].Text) : null
+    }
+
+    if f.Tops.ContainsKey("{folder} {name.Text}") {
+        return ClassOf(f, folder, name.Text)
+    }
+
+    for to in 1..<f.Paths.Count {
+        top = f.Tops["{to} {name.Text}"]
+        if top != null && top.OfType && top.Pub && UsesFolder(f, of.File, to) {
+            return ClassOf(f, to, name.Text) // V10: one of two folders is an error of its own
+        }
+    }
+
+    return null
+}
+
+// The place of the class that a folder declares under a name, null where it declares none.
+TypePlace? ClassOf(Folders f, int folder, string name) {
+    top = f.Tops["{folder} {name}"]
+    return top != null && top.OfType && TypeWord(f.Files[top.Place.File], top.Place.At) == "class" ? top.Place : null
+}
+
+// F9: whether the member whose name stands at a place is one that a class derived from its type sees in every folder: a field of the type's head, or one with `pub` or `prot`.
+bool IsShown(List<Token> tokens, int at) {
+    mut from = at
+    mut deep = 0
+    while from > 0 && !Ends(tokens[from - 1]) {
+        from = from - 1
+        deep = deep + Nests(tokens[from])
+        if deep > 0 {
+            return IsSign(tokens[from], "(") || Modified(tokens, from + 1)
+        }
+    }
+
+    return Modified(tokens, from)
+}
+
+bool Modified(List<Token> tokens, int from) {
+    mut at = from
+    while tokens[at].Kind == Tk.Word && Has(["pub", "prot", "internal", "static", "mut", "abstract", "virtual", "override", "closed", "pure", "vouch"], tokens[at].Text) {
+        if IsWord(tokens[at], "pub") || IsWord(tokens[at], "prot") {
+            return true
+        }
+
+        at = at + 1
+    }
+
+    return false
+}
+
+// Whether a type names another one before its body that has the member, over any number of bases, or is the `impl` of one.
+bool BaseHas(Folders f, TypePlace of, string name, int steps) {
+    tokens = f.Files[of.File]
+    mut at = of.At
+    mut deep = 0
+    mut behind = false
+    while !(deep == 0 && (IsSign(tokens[at], "\{") || IsSign(tokens[at], "=>") || Ends(tokens[at]))) && tokens[at].Kind != Tk.End {
+        t = tokens[at]
+        if IsWord(t, "impl") || steps > 99 {
+            return true
+        }
+
+        behind = behind || (deep == 0 && IsSign(t, ":"))
+        if behind && deep == 0 && IsName(t) && !AmongTypes(tokens, at) {
+            for to in 0..<f.Paths.Count {
+                base = f.Types["{to} {t.Text}"]
+                if base != null && f.Met.ContainsKey("{f.Homes[of.File]} {to}") && (f.Members.ContainsKey("{base.File}.{base.At} {name}") || BaseHas(f, base, name, steps + 1)) {
+                    return true
+                }
+            }
+        }
+
+        deep = deep + Nests(t)
+        at = at + 1
+    }
+
+    return false
+}
+
+// Whether a type names another one before its body whose members it has, or is the `impl` of one.
+bool NamesBase(List<Token> tokens, int from) {
+    mut at = from
+    mut deep = 0
+    while !(deep == 0 && (IsSign(tokens[at], "\{") || IsSign(tokens[at], "=>") || Ends(tokens[at]))) && tokens[at].Kind != Tk.End {
+        if IsSign(tokens[at], ":") || IsWord(tokens[at], "impl") {
+            return true
+        }
+
+        deep = deep + Nests(tokens[at])
+        at = at + 1
+    }
+
+    return false
+}
+
+// Whether a type that a file of the folder reaches has a member of the name, its own or that of a base.
+bool IsMember(Folders f, int folder, string name) {
+    for other in 0..<f.Paths.Count {
+        if f.Met.ContainsKey("{folder} {other}") && f.Members.ContainsKey("{other} {name}") {
+            return true
+        }
+    }
+
+    return false
+}
+
+// ---- the names in a file ------------------------------------------------------------------------------------------------------
+
+// The tokens of a file with each name of a folder as the word that stands for it, or what no compiler reads in a program of several folders.
+List<Token> | Fail InFolder(Folders f, int file) {
+    tokens = f.Files[file]
+    folder = f.Homes[file]
+    FolderRefuses(folder, tokens)
+    return WordsPlaced(f, file, tokens, SpotsOf(tokens), -1)
+}
+
+// F10, J1: a `keyword` in a folder inside the project, which the C# compiler does not read either.
+void | Fail FolderRefuses(int folder, List<Token> tokens) {
+    mut deep = 0
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        if folder > 0 && deep == 0 && (i == 0 || Ends(tokens[i - 1])) {
+            first = tokens[IsWord(t, "pub") ? i + 1 : i]
+            if IsWord(first, "keyword") {
+                return Unsupported(t.Line, "`keyword` in a folder inside the project (F10)")
+            }
+        }
+
+        deep = deep + Nests(t)
+    }
+}
+
+// `around` is the place of the type's declaration around the tokens of a hole, -1 for those of a file.
+List<Token> | Fail WordsPlaced(Folders f, int file, List<Token> tokens, List<Spot> spots, int around) {
+    mut made = List<Token>()
+    withs = InWith(tokens)
+    folder = f.Homes[file]
+    mut told = "" // the names of folders that the file gives a variable too, each once
+    mut within = around
+    mut at = 0
+    while at < tokens.Count {
+        t = tokens[at]
+        within = TypeAt(tokens, at, within)
+        if t.Kind == Tk.Template {
+            made.Add(TemplatePlaced(f, file, t, spots[at] == Spot.Plain ? Spot.Plain : Spot.InType, within))
+        } else if !IsName(t) || spots[at] == Spot.Member || spots[at] == Spot.OfC || ByPlace(tokens, at, withs[at]) || (IsSign(Beside(tokens, at, 1), ":") && IsSign(Beside(tokens, at, -1), "\{")) {
+            made.Add(t)
+        } else if f.Uses.ContainsKey("{file} {t.Text}") {
+            // J16: `cached` takes the name of a cache of the folder itself, and the parser refuses one with a folder before it
+            behind = IsSign(tokens[at + 1], ".") && tokens[at + 2].Kind == Tk.Word && !(at > 0 && IsWord(tokens[at - 1], "cached"))
+            binds = !behind && BindsName(f, folder, tokens, at)
+            typed = behind && tokens[at + 3].Gap && IsName(tokens[at + 3]) // a type before a name, where no member has a say
+            had = (behind || binds) && !typed && spots[at] == Spot.InType ? HadBy(f, file, within, t.Text) : Had.None
+            if had == Had.Own && behind && !IsTypeOf(f, f.Uses["{file} {t.Text}"] ?? 0, tokens[at + 2].Text) {
+                made.Add(t) // the member
+                at = at + 1
+                continue
+            }
+
+            if had != Had.None {
+                return Unsupported(t.Line, "`{t.Text}`, a folder that the file uses, in a type where a member has that name (F10, K7)")
+            }
+
+            if binds && !told.Contains(" {t.Text} ") {
+                told = "{told} {t.Text} "
+                f.Found.Add(Fail(t.Line, "redeclared", "`{t.Text}` is the folder `{f.Paths[f.Uses["{file} {t.Text}"] ?? 0]}`, which the file uses: give one of the two another name (F10, V9)"))
+            }
+
+            if behind {
+                to = f.Uses["{file} {t.Text}"] ?? 0
+                made.Add(spots[at] == Spot.Tag ? AsTag(Behind(f, t, to, AttributeOf(tokens[at + 2]))) : Behind(f, t, to, tokens[at + 2]))
+                at = at + 2
+            } else {
+                made.Add(t)
+            }
+        } else if spots[at] == Spot.Tag {
+            made.Add(AsTag(NameIn(f, file, AttributeOf(t), -1, false)))
+        } else if spots[at] == Spot.InType && KeepsMember(f, file, tokens, at, within) {
+            made.Add(t)
+        } else {
+            binds = f.Bound.ContainsKey("{file} {t.Text}") && BindsName(f, folder, tokens, at)
+            made.Add(NameIn(f, file, t, spots[at] == Spot.InType && !TypeStands(tokens, at) ? within : -1, binds))
+        }
+
+        at = at + 1
+    }
+
+    return made
+}
+
+// The places of the files of the folders inside the project and the names that the project's own folder declares, each with 2 where `pub` stands before every declaration of it, 1 otherwise.
+Map<string, int> FoldedNames(Folders f) {
+    mut found = Map<string, int>()
+    for i in 0..<f.Homes.Count {
+        if f.Homes[i] > 0 {
+            found["{i}"] = 1
+        }
+    }
+
+    for key, top in f.Tops {
+        if key.StartsWith("0 ") {
+            found[After(key, 2)] = top.Open ? 2 : 1
+        }
+    }
+
+    return found
+}
+
+// D25: the name of the type that an attribute names, `KeyAttribute` for `[Key]`.
+Token AttributeOf(Token t) => t with { Text = "{t.Text}{AttributeBase()}" }
+
+// D25: an attribute from the token of its type's name, a word that stands for one of a folder among them, as the brackets take it.
+Token AsTag(Token t) {
+    written = t.Raw
+    text = t.Text.Substring(0, t.Text.Bytes.Count - AttributeBase().Bytes.Count)
+    if written == null || !written.Text.EndsWith(AttributeBase()) {
+        return t with { Text = text }
+    }
+
+    return t with { Text = text, Raw = Spelling(written.Text.Substring(0, written.Text.Bytes.Count - AttributeBase().Bytes.Count)) }
+}
+
+// K7: whether a type alone can stand at a name whatever member has it: before the name of what is declared, `Budget? Budget` and `Budget | Waits Left()` too,
+// behind `spawn`, before written type arguments and as one of them, and in the other forms of a type (InTypeForm).
+bool TypeStands(List<Token> tokens, int at) {
+    next = tokens[at + 1]
+    if IsWord(Beside(tokens, at, -1), "spawn") || (IsSign(next, "<") && !next.Gap && IsTypeWord(tokens[at + 2]) && !tokens[at + 2].Gap) {
+        return true
+    }
+
+    named = TypedAt(tokens, at)
+    if named.Words > 1 && named.Last > at && !IsSign(tokens[named.After], ":") && !HasChoice(tokens, at, named.Last) {
+        // `Flags | Mask`, over two lines too, and `Price * Count` or `Price*Count` are values; `Budget | Waits Left()` and `Price* Count` declare
+        before = Beside(tokens, named.Last, -1)
+        if !IsSign(before, "|") && !(IsSign(before, "*") && (before.Gap || !tokens[named.Last].Gap)) {
+            return true
+        }
+    }
+
+    return AmongTypes(tokens, at) || InTypeForm(tokens, at)
+}
+
+// Whether a `?` of a conditional stands between two places, `On.IsDue ? Now() : null`: no gap is before the one of a type.
+bool HasChoice(List<Token> tokens, int from, int to) {
+    for i in from..<to {
+        if IsSign(tokens[i], "?") && tokens[i].Gap {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a name stands between the parentheses of a function's type, `(Budget) => int` (F7), or behind the `:` of a type's heading,
+// `class Slow(Disk Disk) : Disk`.
+bool InTypeForm(List<Token> tokens, int at) {
+    mut deep = 0
+    mut based = false
+    mut i = at - 1
+    while i >= 0 && !(deep == 0 && Ends(tokens[i])) {
+        t = tokens[i]
+        turn = Nests(t)
+        if turn > 0 && deep == 0 {
+            return IsSign(t, "(") && (i == 0 || t.Gap || tokens[i - 1].Kind == Tk.Sign) && IsSign(tokens[Closed(tokens, i)], "=>")
+        }
+
+        based = based || (deep == 0 && IsSign(t, ":"))
+        deep = deep - turn
+        i = i - 1
+    }
+
+    return based && TypeWord(tokens, i + 1) != ""
+}
+
+// K7: whether a name that a member and a type of a folder have stays as the source writes it, since a value can stand there: before a `.` and a `(` the
+// type of the member decides which of the two it means (TypeBeside), and elsewhere it is the member. Before a `=>` it can be the type of an arm.
+bool KeepsMember(Folders f, int file, List<Token> tokens, int at, int within) {
+    name = tokens[at].Text
+    if IsSign(tokens[at + 1], "=>") || HadBy(f, file, within, name) != Had.Own {
+        return false
+    }
+
+    folder = MeantOutside(f, file, name)
+    if folder < 0 || TypeStands(tokens, at) {
+        return false
+    }
+
+    if folder != f.Homes[file] {
+        f.Meant["{file} {name}"] = folder
+    }
+
+    return true
+}
+
+// F10: the folder inside the project whose type a name alone means in a file, the file's own or the one that it uses; -1 for none, and where two have one.
+int MeantOutside(Folders f, int file, string name) {
+    home = f.Homes[file]
+    if f.Tops.ContainsKey("{home} {name}") {
+        return home > 0 && IsTypeOf(f, home, name) ? home : -1
+    }
+
+    mut found = -1
+    if !f.Every.Contains(name) {
+        for to in 1..<f.Paths.Count {
+            top = f.Tops["{to} {name}"]
+            if top != null && top.OfType && top.Pub && UsesFolder(f, file, to) {
+                if found >= 0 {
+                    return -1
+                }
+
+                found = to
+            }
+        }
+    }
+
+    return found
+}
+
+// K7: gives the checks what `Meant` holds, among what the files of the program use.
+void KeepMeant(Folders f, mut Map<string, int> uses) {
+    for key, folder in f.Meant {
+        uses["means {key}"] = folder
+    }
+}
+
+// The token of a name of a folder with the word that stands for it, a type's marked as one (IsCapital), and what the source writes there.
+Token Standing(Folders f, Token t, int folder, string name, string source) {
+    top = f.Tops["{folder} {name}"]
+    return folder == 0 ? t : t with { Text = FolderWord(folder, name), Typed = top != null && top.OfType, Raw = Spelling(source) }
+}
+
+// V10, F9: what a file reaches through a folder's name, `util.Trim`.
+Token | Fail Behind(Folders f, Token t, int folder, Token name) {
+    top = f.Tops["{folder} {name.Text}"]
+    if top == null {
+        f.Found.Add(Fail(name.Line, "unknown-name", "the folder `{f.Paths[folder]}` has no declaration `{name.Text}` (F10, V10)"))
+    } else if !top.Pub {
+        f.Found.Add(HiddenIn(f, folder, name))
+    }
+
+    return Standing(f, t, folder, name.Text, "{t.Text}.{name.Text}")
+}
+
+Fail HiddenIn(Folders f, int folder, Token name) => Fail(name.Line, "not-visible", "`{name.Text}` is for the files of the folder `{f.Paths[folder]}` alone: write `pub` before it, or do without it (F9, F10)")
+
+// F10: what a name alone is: the folder's own, one that every file sees, or a type of a folder that the file uses; `within` is
+// the place of the type's declaration around it, where a member can have the name (K7), else -1, and `binds` whether a variable takes the name there.
+Token | Fail NameIn(Folders f, int file, Token t, int within, bool binds) {
+    folder = f.Homes[file]
+    own = f.Tops.ContainsKey("{folder} {t.Text}")
+    if (own && folder == 0) || (!own && f.Every.Contains(t.Text)) {
+        return t
+    }
+
+    mut there = List<int>()
+    mut hidden = -1
+    mut behind = -1
+    for to in 1..<f.Paths.Count {
+        top = f.Tops["{to} {t.Text}"]
+        if !own && top != null && UsesFolder(f, file, to) {
+            if top.OfType && top.Pub {
+                there.Add(to)
+            } else if top.OfType {
+                hidden = to
+            } else if top.Pub {
+                behind = to
+            }
+        }
+    }
+
+    // a name of the project's own folder that a C function has too is `redeclared` where the names of the blocks are taken in, called or not (R16)
+    outside = !own && folder > 0 && f.Tops.ContainsKey("0 {t.Text}") && !f.Bound.ContainsKey("c {t.Text}")
+    if !own && there.Count == 0 && hidden < 0 && behind < 0 && !outside {
+        return t
+    }
+
+    had = within >= 0 ? HadBy(f, file, within, t.Text) : Had.None
+    if had != Had.None {
+        // the member, where the name means no type outside that stands in its way: one of the project's own folder is for no other folder
+        if there.Count == 0 && (had == Had.Own ? !own || !IsTypeOf(f, folder, t.Text) : !own && hidden < 0 && behind < 0) {
+            return t
+        }
+
+        return Unsupported(t.Line, "`{t.Text}`, a declaration of a folder, in a type where a member has that name (F10, K7)")
+    }
+
+    if own {
+        return Standing(f, t, folder, t.Text, t.Text)
+    }
+
+    if f.Bound.ContainsKey("{file} {t.Text}") {
+        if outside && there.Count == 0 {
+            return Unsupported(t.Line, "`{t.Text}`, a variable of the file and a declaration of the project's own folder (F10)")
+        }
+
+        // a function or a type that the file does not see leaves the name to the variable, and a type that it does see leaves it to none (V9)
+        if binds && there.Count > 0 {
+            f.Found.Add(Fail(t.Line, "redeclared", "`{t.Text}` is a type of the folder `{f.Paths[there[0]]}`, which the file uses: give the variable another name (F10, V9)"))
+        }
+
+        return t
+    }
+
+    if there.Count == 1 {
+        return Standing(f, t, there[0], t.Text, t.Text)
+    }
+
+    if there.Count > 1 {
+        f.Found.Add(Fail(t.Line, "ambiguous-name", "`{t.Text}` is a type of `{f.Paths[there[0]]}` and of `{f.Paths[there[1]]}`: write `{NameOfFolder(f, file, there[0])}.{t.Text}` or `{NameOfFolder(f, file, there[1])}.{t.Text}` (F10)"))
+    } else if hidden >= 0 {
+        f.Found.Add(HiddenIn(f, hidden, t))
+    } else if outside {
+        f.Found.Add(Fail(t.Line, "unknown-name", "`{t.Text}` is {f.Tops["0 {t.Text}"]?.What ?? "a name"} of the project's own folder, which has no name that `{f.Paths[folder]}` could use: what both need goes into a folder (F10, V10)"))
+    } else {
+        f.Found.Add(Fail(t.Line, "unknown-name", "`{t.Text}` is {f.Tops["{behind} {t.Text}"]?.What ?? "a name"} of the folder `{f.Paths[behind]}`: write `{NameOfFolder(f, file, behind)}.{t.Text}` (F10, V10)"))
+    }
+
+    return t
+}
+
+bool IsTypeOf(Folders f, int folder, string name) {
+    top = f.Tops["{folder} {name}"]
+    return top != null && top.OfType
+}
+
+bool UsesFolder(Folders f, int file, int folder) => NameOfFolder(f, file, folder) != ""
+
+// The name that a file's `use` lines give a folder, "" where it uses it not.
+string NameOfFolder(Folders f, int file, int folder) {
+    for u in f.Lines {
+        if u.File == file && u.Path == f.Paths[folder] {
+            return u.Id
+        }
+    }
+
+    return ""
+}
+
+// L6: a string whose holes have the names of folders as the words that stand for them, each such hole written anew from its tokens, which stand on one line in a string
+// over several ones too (L13).
+Token | Fail TemplatePlaced(Folders f, int file, Token t, Spot spot, int within) {
+    source = t.Text.Bytes
+    quoted = LexString(source, 0, t.Line)
+    mut changed = false
+    mut holes = List<string>()
+    for p in quoted.Parts {
+        if p.Hole {
+            inner = Lex(p.Text, p.Line)
+            mut spots = List<Spot>()
+            while spots.Count < inner.Count {
+                spots.Add(spot)
+            }
+
+            placed = WordsPlaced(f, file, inner, spots, within)
+            mut same = true
+            for i in 0..<placed.Count {
+                same = same && i < inner.Count && placed[i].Text == inner[i].Text
+            }
+
+            changed = changed || !same
+            holes.Add(same ? "" : Rejoined(placed))
+        }
+    }
+
+    return changed ? HolesPut(t, holes) : t
+}
+
+// A string with the holes that are given in place of its own, one that is empty standing as it is.
+Token | Fail HolesPut(Token t, List<string> holes) {
+    source = t.Text.Bytes
+    mut made = ""
+    mut copied = 0
+    mut at = 1
+    mut next = 0
+    while at < source.Count {
+        if source[at] == 92 {
+            at = at + 2
+            continue
+        }
+
+        if source[at] != 123 {
+            at = at + 1
+            continue
+        }
+
+        hole = HoleEnd(source, at, t.Line)
+        end = hole.Colon >= 0 ? hole.Colon : hole.End
+        if holes[next] != "" {
+            made = "{made}{Cut(source, copied, at + 1)}{holes[next]}"
+            copied = end
+        }
+
+        next = next + 1
+        at = hole.End + 1
+    }
+
+    return t with { Text = "{made}{Cut(source, copied, source.Count)}", Raw = t.Raw ?? Spelling(t.Text) }
+}
+
+// The source of a hole from its tokens, the words that stand for names among them.
+string Rejoined(List<Token> tokens) {
+    mut words = List<string>()
+    for t in tokens {
+        if words.Count > 0 && t.Gap {
+            words.Add(" ")
+        }
+
+        if t.Kind == Tk.Word || t.Kind == Tk.Template {
+            words.Add(t.Text)
+        } else if t.Kind != Tk.Newline && t.Kind != Tk.End {
+            words.Add(t.Raw?.Text ?? t.Text)
+        }
+    }
+
+    return string.Join("", words)
+}
+
+// ---- what a folder keeps for its own files ---------------------------------------------------------------------------------------
+
+// F9: what the checks ask of a program's folders, among what its files use: the folder of each file, and each type without `pub` of a folder inside the project,
+// by the word that stands for its name. No other folder can name a type of the project's own.
+void KeepHomes(Folders f, mut Map<string, int> uses) {
+    for i in 0..<f.Homes.Count {
+        uses["{i} home"] = f.Homes[i]
+    }
+
+    for i in 0..<f.Paths.Count {
+        uses["folder {i} {f.Paths[i]}"] = 1
+    }
+
+    for key, top in f.Tops {
+        if top.OfType && !top.Pub && !key.StartsWith("0 ") {
+            uses["hides"] = 1
+            uses["hides \u0001{key.Replace(" ", "_")}"] = 1
+        }
+    }
+}
+
+// The folder of the file that holds a line, by its number; -1 for a line of the library, and in a program whose every name is for every file.
+int HomeAt(Emit e, int line) => e.Uses["{PartAt(e.Files, line)} home"] ?? -1
+
+// F9: whether two lines of a program stand in files of two folders.
+bool TwoFolders(Emit e, int one, int other) => HomeAt(e, one) >= 0 && HomeAt(e, other) >= 0 && HomeAt(e, one) != HomeAt(e, other)
+
+// F16, F10: whether a function reads the code of a line where a variable of the top-level code has the name. A folder inside the project does not see that code.
+bool TopHas(Emit e, string id, int line) => e.InFunction && e.TopNames.ContainsKey(id) && !InStd(e.Files, line) && HomeAt(e, line) <= 0
+
+// F9: whether a member that a class of the program declares at a line is `internal`, and the code read is that of another folder.
+bool KeptAway(Emit e, string owner, int line) => TheRecord(e, owner).Kin.Inner.Contains(line) && TwoFolders(e, line, e.Here)
+
+// F9: the error text of a member that is `internal`, for the folder that declares its type.
+string InternalText(string owner, string id, string kind) => "`{id}` of `{owner}` is `internal` to the folder that declares its class: {kind} is visible outside that folder with `pub` (F9)"
+
+// F9: whether a function of a folder has no `pub` and the code read is that of another folder, which can declare one with `pub` beside it.
+bool KeptBack(Emit e, Function f) => !f.Pub && f.Id.StartsWith("\u0001") && TwoFolders(e, f.Line, e.Here)
+
+// F9: of the keys of generic functions those of the functions that the code read sees.
+List<string> KeysInSight(Emit e, List<string> keys) {
+    mut seen = List<string>()
+    for key in keys {
+        if !KeptBack(e, e.Generics[e.GenericAt[key] ?? 0].Of) {
+            seen.Add(key)
+        }
+    }
+
+    return seen
+}
+
+// F9: a value of a type without `pub` stands in no other folder, whatever gives it: a function or a field with `pub` may name such a type, and the error stands
+// where another folder would get the value, as Rust has it since its RFC 2145.
+void | Fail SeenHere(Emit e, Expr x, Type type) {
+    hidden = HiddenHere(e, LineOf(x), type)
+    if hidden == "" || IsNull(x) {
+        return
+    }
+
+    // Q10: the statements of a query name the cursors and the state of the folder that declares the table
+    if IsOfQuery(x) && HasTable(e, FolderOfWord(hidden)) {
+        return
+    }
+
+    giver = match x {
+        Call c => "`{MemberCalled(c.Callee)}`"
+        Member m => "`{m.Id}`"
+        else => "this"
+    }
+    return OfOneFolder(e, LineOf(x), hidden, giver)
+}
+
+// F9: the same of a field on the way to a place, which is read there and not as an expression of its own.
+void | Fail SeenOnWay(Emit e, int line, string id, Type type) {
+    hidden = HiddenHere(e, line, type)
+    if hidden != "" {
+        return OfOneFolder(e, line, hidden, "`{id}`")
+    }
+}
+
+Fail OfOneFolder(Emit e, int line, string hidden, string giver) => Fail(line, "not-visible", "a `{hidden}` is for the files of the folder `{FolderPath(e, hidden)}` alone, and {giver} gives one (F9, F10)")
+
+// F9: the type without `pub` of another folder that a value of the type at a line has, by its word, or "".
+string HiddenHere(Emit e, int line, Type type) {
+    if !e.Uses.ContainsKey("hides") || !TypeName(type).Contains("\u0001") {
+        return ""
+    }
+
+    home = HomeAt(e, line)
+    if home < 0 {
+        return "" // the library's own code has the types of its callers alone
+    }
+
+    mut brought = Map<string, int>()
+    if Copying(e) {
+        for key, given in e.Bound {
+            if given.Contains("\u0001") {
+                Brings(e, KeyType(e, given), mut brought)
+            }
+        }
+    }
+
+    return HiddenType(e, type, home, brought)
+}
+
+// The folder that declares the name a word stands for, by its number.
+int FolderOfWord(string word) {
+    bytes = word.Bytes
+    mut number = 0
+    for i in 1..<bytes.Count {
+        if !IsDigit(bytes[i]) {
+            break
+        }
+
+        number = number * 10 + int(bytes[i]) - 48
+    }
+
+    return number
+}
+
+string FolderPath(Emit e, string word) {
+    front = "folder {FolderOfWord(word)} "
+    for key, _ in e.Uses {
+        if key.StartsWith(front) {
+            return After(key, front.Bytes.Count)
+        }
+    }
+
+    return ""
+}
+
+// The name that a type of the program is declared by, that of a named union among them, "" for a type without one.
+string DeclaredName(Emit e, Type type) {
+    match type {
+        DataOf d => return d.Name
+        EnumOf n => return n.Name
+        ActorOf a => return a.Name
+        UnionOf => return ShapeOf(e, type).Name
+        else => return ""
+    }
+}
+
+// The types that the text of a type holds. A value of several cases is of none of them before a case is taken out of it.
+List<Type> TypesIn(Emit e, Type type) {
+    mut names = List<string>()
+    match type {
+        DataOf d => names = d.Name.Contains("<") ? ArgumentsIn(d.Name) : names
+        ActorOf a => names = a.Name.Contains("<") ? ArgumentsIn(a.Name) : names
+        ListOf l => names.Add(l.Key)
+        MapOf m => names.AddRange([m.Key, m.Value])
+        WeakOf w => names.Add(w.Target)
+        PtrOf p => names.Add(p.Key)
+        FunOf => names = FunctionParts(TypeName(type))
+        UnionOf => {
+            if !IsNamedUnion(e, type) && IsNullable(e, type) && !IsUnion(NonNull(e, type)) {
+                names.Add(TypeName(NonNull(e, type)))
+            }
+        }
+        else => names = List<string>()
+    }
+
+    mut held = List<Type>()
+    for name in names {
+        if name.Contains("\u0001") {
+            held.Add(KeyType(e, name))
+        }
+    }
+
+    return held
+}
+
+// F9: the type in `type`, itself among what it is made of, that the files of a folder do not see, by its word; "" where they see each, or where a copy has it from
+// its caller (Brings).
+string HiddenType(Emit e, Type type, int home, Map<string, int> brought) {
+    own = Stem(DeclaredName(e, type))
+    if e.Uses.ContainsKey("hides {own}") && FolderOfWord(own) != home && !brought.ContainsKey(own) {
+        return own
+    }
+
+    for t in TypesIn(e, type) {
+        hidden = HiddenType(e, t, home, brought)
+        if hidden != "" {
+            return hidden
+        }
+    }
+
+    return ""
+}
+
+// F9, T33: the types that a copy of a generic function holds for its caller: its type arguments and what the fields of each are, which it reads one by one. A type
+// of another folder that none of them leads to, the copy has from a call of its own.
+void Brings(Emit e, Type type, mut Map<string, int> found) {
+    for t in TypesIn(e, type) {
+        Brings(e, t, mut found)
+    }
+
+    own = DeclaredName(e, type)
+    if own == "" || found.ContainsKey(own) {
+        return
+    }
+
+    found[own] = 1
+    found[Stem(own)] = 1
+    match type {
+        DataOf => {
+            for f in TheRecord(e, own).Fields {
+                Brings(e, f.Type, mut found)
+            }
+        }
+        UnionOf => {
+            for c in CasesOf(e, type) {
+                Brings(e, c, mut found)
+            }
+        }
+        else => return
+    }
+}

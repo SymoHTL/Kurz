@@ -1,0 +1,29 @@
+// expect: output
+// | Id: true true
+// | Email: true false
+// | Name: false false
+// | Id: true true
+// | Email: true false
+// | Name: false false
+// | Level: false false
+// rules: D25
+
+data IndexAttribute : Attribute
+data KeyAttribute : IndexAttribute
+data ShownAttribute : Attribute
+
+data User(
+    [Key] [Shown] int Id,
+    [Index, Shown] string Email,
+    [Shown]
+    string Name)
+data Admin(int Level) : User
+
+void Show<T>() {
+    for f in T.Fields {
+        print("{f.Name}: {f.Has<IndexAttribute>()} {f.Has<KeyAttribute>()}")
+    }
+}
+
+Show<User>()
+Show<Admin>()

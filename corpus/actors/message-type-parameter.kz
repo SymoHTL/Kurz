@@ -1,0 +1,25 @@
+// expect: output
+// | 4
+// | 3 times
+// | [a, times, 3]
+// | 3
+// rules: U1
+
+actor Worker(int start) {
+    mut int runs = 0
+
+    // a message carries the block and its result, so `R` names `Crosses`
+    pub R Run<R: Crosses>((int) => R block) {
+        runs = runs + 1
+        return block(start)
+    }
+
+    pub int Runs() => runs
+}
+
+w = spawn Worker(3)
+word = "times"
+print(w.Run(n => n + 1))
+print(w.Run(n => "{n} {word}"))
+print(w.Run<List<string>>(n => ["a", word, "{n}"]))
+print(w.Runs())

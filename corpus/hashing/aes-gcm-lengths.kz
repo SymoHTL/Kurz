@@ -1,0 +1,41 @@
+// expect: output
+// | 22 bytes
+// | a key of 16 bytes, and AES-256-GCM takes 32
+// | a nonce of 24 bytes, and AES-256-GCM takes 12
+// | a key of 16 bytes, and AES-256-GCM takes 32
+// | tampered
+// | a key of 16 bytes, and AES-256-GCM takes 32
+// | a nonce of 24 bytes, and AES-256-GCM takes 12
+// rules: H9, U50
+
+string Shown(Bytes | Tampered given) => match given {
+    Bytes b => "{b.Count} bytes"
+    Tampered => "tampered"
+}
+
+// what a call gives, or the text it ends with
+string Encrypted(Bytes key, Bytes nonce) {
+    return attempt { Shown(AesGcm.Encrypt(key, nonce, "a text".Bytes, Bytes())) } else {
+        Crashed c => "{c.Reason}"
+    }
+}
+
+// three bytes are fewer than a tag has
+string Decrypted(Bytes key, Bytes nonce) {
+    return attempt { Shown(AesGcm.Decrypt(key, nonce, "abc".Bytes, Bytes())) } else {
+        Crashed c => "{c.Reason}"
+    }
+}
+
+right = Sha256.Hash("a key".Bytes)
+twelve = "twelve bytes".Bytes
+longer = "twenty-four bytes of it.".Bytes
+print(Encrypted(right, twelve))
+print(Encrypted(right[0..<16], twelve))
+print(Encrypted(right, longer))
+
+// the key is looked at first, then the nonce, then the count of the encrypted bytes
+print(Encrypted(right[0..<16], longer))
+print(Decrypted(right, twelve))
+print(Decrypted(right[0..<16], longer))
+print(Decrypted(right, longer))

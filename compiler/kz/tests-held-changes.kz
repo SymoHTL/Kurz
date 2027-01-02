@@ -1,0 +1,30 @@
+// M4, M7, U39: what one part of a statement holds while another part of it changes the variable it was read from. A copied value that is
+// counted, a function above all, takes a count of its own at its read where the statement can change the variable.
+
+test "a function read beside a call that changes its variable takes a count of its own at the read (M4, M7)" {
+    swap = "int Swap(mut (int) => int f) \{\n    f = x => x + 100\n    return 3\n}\nint Of((int) => int f, int n) => f(n)\nmut go = (int x) => x + 1\n"
+    check(Verdict("{swap}print(Of(go, Swap(mut go)))\n") == "ok true")
+    check(Verdict("{swap}print(go(1) + Swap(mut go) + go(1))\n") == "ok true")
+    check(Verdict("{swap}print(go(Swap(mut go)))\n") == "ok true")
+    check(Verdict("data P((int) => int F)\nint Swap(mut P a) \{\n    a = P(x => x)\n    return 3\n}\nint Of((int) => int f, int n) => f(n)\nmut p = P(x => x + 1)\nprint(Of(p.F, Swap(mut p)))\n") == "ok true")
+}
+
+test "a list whose variable another part of the statement changes is held no longer than the read of a number in it (M7)" {
+    grow = "int Grow(mut List<int> a) \{\n    a.Add(1)\n    return a.Count\n}\nint Sum(List<int> a, int n) => a.Count + n\nmut xs = [1, 2]\n"
+    check(Verdict("{grow}print(xs.Count + Grow(mut xs))\n") == "ok true")
+    check(Verdict("{grow}print(Sum(xs, Grow(mut xs)))\n") == "7 changed-while-held")
+}
+
+test "a `mut` method of a `data` value stands inside an expression, its own change held to what its arguments read (D21, M7)" {
+    point = "data P(int N) \{\n    pub mut int By(int t) \{\n        N = N + t\n        return N\n    }\n}\nmut p = P(1)\n"
+    check(Verdict("{point}print(p.By(2) + p.By(3) + p.N)\n") == "ok true")
+    check(Verdict("{point}print(\"\{p.By(1)} and \{p.N}\")\nif p.By(1) > 2 && p.By(1) > 3 \{\n    print(p)\n}\n") == "ok true")
+    check(Verdict("{point}print(p.By(p.N))\n") == "ok true")
+    check(Verdict("data T(List<int> Xs) \{\n    pub mut int Add(List<int> more) \{\n        Xs = more\n        return Xs.Count\n    }\n}\nmut t = T([1])\nprint(1 + t.Add(t.Xs))\n") == "8 changed-while-held")
+}
+
+test "a bound of `within` that changes a variable is walked as the last argument of its call (U39, M7)" {
+    head = "actor Texts \{\n    pub int Take(string a) => a.Bytes.Count\n}\nduration Swap(mut string a) \{\n    a = \"short\"\n    return 5s\n}\nmut s = \"long \{1}\"\nt = spawn Texts()\n"
+    check(Verdict("{head}print(t.Take(\"x\") within Swap(mut s))\nprint(s)\n") == "ok true")
+    check(Verdict("{head}print(t.Take(s) within Swap(mut s))\n") == "10 changed-while-held")
+}

@@ -1,0 +1,21 @@
+// expect: output
+// | unsupported: bill.txt
+// | unsupported: bill.txt
+// system: windows
+// rules: S39
+
+void | IoError Modes() {
+    File.WriteAll("bill.txt", "1".Bytes)
+    File.SetUnixFileMode("bill.txt", UnixFileMode.UserRead) else {
+        IoError e => print(e)
+    }
+    match File.GetUnixFileMode("bill.txt") {
+        UnixFileMode mode => print(mode)
+        IoError e => print(e)
+    }
+    File.Delete("bill.txt")
+}
+
+Modes() else {
+    IoError e => print(e)
+}

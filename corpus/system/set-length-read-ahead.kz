@@ -1,0 +1,51 @@
+// expect: output
+// | 01
+// | 234
+// | one
+// | one|
+// | 3
+// | 012
+// rules: S33
+
+// no read after the call gives a byte that it cut, though the buffer had read the whole file ahead: a read goes on behind the bytes the
+// program took and ends at the new end; a loop over the lines ends there; and a `Fill` with no `Consume`, which takes no byte, leaves
+// the position at the file's start
+void | IoError | InvalidUtf8 Run() {
+    path = "set-length-read-ahead.txt"
+    File.WriteAll(path, "0123456789".Bytes)
+    f = File.OpenOrCreate(path)
+    mut first = Bytes()
+    f.Read(mut first, 2)
+    print(string.FromUtf8Lossy(first))
+    f.SetLength(5)
+    mut rest = Bytes()
+    f.Read(mut rest, 100)
+    print(string.FromUtf8Lossy(rest))
+    f.Close()
+
+    File.WriteAll(path, "one\ntwo\nsix\n".Bytes)
+    g = File.OpenOrCreate(path)
+    for line in g.Lines() {
+        print(line)
+        g.SetLength(4)
+    }
+
+    g.Close()
+    print(string.FromUtf8Lossy(File.ReadAll(path)).Replace("\n", "|"))
+
+    File.WriteAll(path, "0123456789".Bytes)
+    h = File.OpenOrCreate(path)
+    mut looked = Bytes()
+    h.Fill(mut looked)
+    h.SetLength(3)
+    mut all = Bytes()
+    print(h.Read(mut all, 100))
+    print(string.FromUtf8Lossy(all))
+    h.Close()
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+    InvalidUtf8 => print("no UTF-8")
+}

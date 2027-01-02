@@ -1,0 +1,37 @@
+// expect: output
+// | already exists: file-made-once.txt
+// | first
+// | AlreadyExists
+// | NotFound
+// rules: S30
+
+// a file made only where nothing has its path, so that of two programs that want it the one that made it knows, and the file it
+// made keeps what it holds; a directory in its way is an error too, and a directory that is missing is not made
+void | IoError Once() {
+    f = File.CreateNew("file-made-once.txt")
+    f.Write("first".Bytes)
+    match File.CreateNew("file-made-once.txt") {
+        File => print("made again")
+        IoError e => print(e)
+    }
+
+    f.Seek(0)
+    mut held = Bytes()
+    f.Read(mut held, 100)
+    print(string.FromUtf8Lossy(held))
+    f.Close()
+    File.Delete("file-made-once.txt")
+
+    Directory.Create("file-made-once")
+    match File.CreateNew("file-made-once") {
+        File => print("made over a directory")
+        IoError e => print(e.Kind)
+    }
+
+    Directory.Delete("file-made-once")
+    File.CreateNew("file-made-once/a.txt")
+}
+
+Once() else {
+    IoError e => print(e.Kind)
+}

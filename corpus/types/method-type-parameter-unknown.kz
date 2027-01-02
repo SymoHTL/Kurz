@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 7
+// rules: T19
+
+class Box(int n) {
+    pub T Same<T>(T value) => value
+
+    pub int Uncalled<T>(T value) => value
+}
+
+print(Box(1).Same("a"))

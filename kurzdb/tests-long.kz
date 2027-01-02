@@ -1,0 +1,500 @@
+// Values longer than a leaf takes, on pages of their own, among short ones.
+
+// `count` bytes, others for each draw
+Bytes LongOf(Draws draws, int count) {
+    first = draws.Below(256)
+    mut b = Bytes()
+    for i in 0..<count {
+        b.Add(byte((first + i * 7 + i / 251) & 255))
+    }
+
+    return b
+}
+
+// A length at one of the places where a value leaves its leaf, or takes a page more, or its list does, or any up to three pages of the list.
+int LengthOf(Draws draws, int size) {
+    named = (RefsIn(size) - 1) * size
+    around = [MostBytes(size), size, 2 * size, named, 2 * named]
+    kind = draws.Below(8)
+    return kind < 5 ? around[kind] - 1 + draws.Below(3) : draws.Below(kind == 5 ? 3 * named : 40)
+}
+
+// the pages of the long values in the leaves under this page, those of their lists among them
+int | IoError | Damaged OwnUnder(Pages pages, PageRef r) {
+    if r.Page == 0L {
+        return 0
+    }
+
+    node = NodeOf(pages.Read(r), r.Page)
+    mut count = 0
+    for i in 0..<node.Count {
+        if !node.Leaf {
+            count = count + OwnUnder(pages, node.ChildAt(i).Ref)
+        } else if node.IsApart(i) {
+            own = pages.PagesOf(node.Value(i).Raw)
+            count = count + own.Names.Count + own.Pages.Count
+        }
+    }
+
+    return count
+}
+
+data LongRun(string Wrong, int Longs, int Reads, int Writes)
+
+// `steps` transactions of the seed on pages of 256 bytes, or of the least an encrypted store has, `room` of them kept from their content, in which some changes meet a read or a write that the disk refuses: such a one changed nothing.
+// Each transaction is committed, undone or lost with the program, and the tree is held against the model, its shape and the pages in use.
+LongRun | Stopped | IoError | Damaged LongBy(uint seed, int steps, int room = 0) {
+    draws = Draws(seed * 2741U + 9U)
+    pageBytes = room == Encrypted() ? LeastEncrypted() : 256
+    size = ContentIn(pageBytes, room)
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    mut pages = Pages(disk, pageBytes, 0, RoomIn(room))
+    OpenBy(pages, room)
+    mut tree = Tree(pages, NoPage())
+    model = Model()
+    mut stood = model.Rows
+    mut longs = 0
+    mut reads = 0
+    mut writes = 0
+    for step in 0..<steps {
+        for i in 0..<1 + draws.Below(6) {
+            key = KeyOf(draws, 40, 5, MostBytes(size))
+            value = LongOf(draws, LengthOf(draws, size))
+            gone = draws.Below(10) < 3
+            mut done = true
+            // a read, a write or none of this change is refused
+            turn = draws.Below(6)
+            disk.Reads = turn == 0 ? draws.Below(8) : -1
+            disk.Writes = turn == 1 ? draws.Below(24) : -1
+            if gone {
+                tree.Delete(key) else {
+                    IoError => {
+                        done = false
+                        false
+                    }
+                }
+            } else {
+                tree.Put(key, value) else {
+                    IoError => done = false
+                }
+            }
+
+            disk.Reads = -1
+            disk.Writes = -1
+            if !done {
+                reads = reads + (turn == 0 ? 1 : 0)
+                writes = writes + (turn == 1 ? 1 : 0)
+            } else if gone {
+                model.Delete(key)
+            } else {
+                model.Put(key, value)
+                longs = longs + (value.Count > MostBytes(size) ? 1 : 0)
+            }
+
+            if tree.From(key, 2) != model.From(key, 2) {
+                return LongRun("transaction {step}: a change that {(done ? "was made" : "met an error")} left other rows", longs, reads, writes)
+            }
+        }
+
+        ends = draws.Below(8)
+        if ends == 0 {
+            pages.Undo()
+            tree = Tree(pages, pages.Current.Root)
+            model.Rows = stood
+        } else if ends == 1 {
+            // the program ends before the commit, with the pages of its tree written and none of the commit's own
+            tree.Save()
+            model.Rows = stood
+        } else {
+            pages.Commit(tree.Save(), draws.Below(2) == 0)
+            stood = model.Rows
+        }
+
+        if ends == 1 || draws.Below(8) == 0 {
+            pages = Pages(disk, UsualPage(), 0)
+            OpenBy(pages, room)
+            tree = Tree(pages, pages.Current.Root)
+        }
+
+        if tree.From(Bytes(), 1000) != model.Rows {
+            return LongRun("transaction {step}: the rows differ", longs, reads, writes)
+        }
+
+        mut leaves = -1
+        mut count = 0
+        said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+        own = OwnUnder(pages, pages.Current.Root)
+        if said != "" || pages.InUse() != long(count + own) + pages.Own() {
+            return LongRun("transaction {step}: {said}, {pages.InUse()} pages in use, {count} of the tree, {own} of long values and {pages.Own()} of the store", longs, reads, writes)
+        }
+    }
+
+    return LongRun("", longs, reads, writes)
+}
+
+test "a tree with long values says what a sorted list says, and uses the pages they need" within 60s {
+    for seed in 1..4 {
+        ran = LongBy(uint(seed), 120) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw "{d.Why} at page {d.Page}"
+        }
+
+        check(ran.Wrong == "")
+        check(ran.Longs >= 100)
+        check(ran.Reads >= 5)
+        check(ran.Writes >= 5)
+    }
+}
+
+// the checksums of the rows, as a commit of the crash runs says what it holds
+List<long> Sums(List<Row> rows) {
+    mut sums = List<long>()
+    for r in rows {
+        sums.Add(long(Crc32.Hash(r.Key)))
+        sums.Add(long(Crc32.Hash(r.Value)))
+    }
+
+    return sums
+}
+
+// Cuts the requests of a run after each of them, with every write since the last force there, each one of them alone lost or torn, and some by a draw:
+// an opening finds the rows of a commit it may find, as `read` gives them.
+Cuts | IoError | Damaged CutEach(uint seed, Recorded log, List<Done> done, Draws draws, (Pages) => List<Row> | IoError | Damaged read) {
+    mut disks = 0
+    mut forced = 0
+    mut base = Bytes()
+    for count in done[0].Ended..log.All.Count {
+        for i in forced..<count {
+            if IsForce(log.All[i]) {
+                base = Left(base, log.All, i, forced, -1, false, Draws(0U))
+                forced = i + 1
+            }
+        }
+
+        for lost in forced - 1..count {
+            for torn in [false, true] {
+                after = Pages(TestDisk(Left(base, log.All, count, forced, lost, torn, draws), Recorded()), UsualPage())
+                after.Open()
+                disks = disks + 1
+                rows = read(after)
+                if !Allowed(done, count, Sums(rows)) {
+                    return Cuts(disks, 0, "seed {seed}, cut after {count}, {(torn ? "torn" : "lost")} {lost}: the rows of no commit it may find")
+                }
+            }
+        }
+    }
+
+    return Cuts(disks, 0, "")
+}
+
+// Commits with a long value each, cut after each request.
+Cuts | Stopped | IoError | Damaged LongCut(uint seed, int commits) {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage())
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    model = Model()
+    draws = Draws(seed)
+    mut done = [Done(0, log.All.Count, true, [])]
+    for n in 0..<commits {
+        from = log.All.Count
+        key = [byte(draws.Below(3))]
+        value = LongOf(draws, 4000 + draws.Below(9000))
+        tree.Put(key, value)
+        model.Put(key, value)
+        force = draws.Below(3) == 0
+        pages.Commit(tree.Save(), force)
+        done.Add(Done(from, log.All.Count, force, Sums(model.Rows)))
+    }
+
+    return CutEach(seed, log, done, draws, after => Tree(after, after.Current.Root).From(Bytes(), 1000))
+}
+
+test "a disk cut in the middle of a long value opens with the rows of a commit" within 60s {
+    for seed in 1..3 {
+        cuts = LongCut(uint(seed), 8) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw "{d.Why} at page {d.Page}"
+        }
+
+        check(cuts.Wrong == "")
+        check(cuts.Disks >= 300)
+    }
+}
+
+// a leaf with one row whose value stands on the pages that `named` names
+Bytes LeafNaming(Bytes named) {
+    node = Node(true)
+    node.Insert(0, [byte(1)], LeafValue(named, true))
+    return node.Content()
+}
+
+Bytes Naming(uint count, PageRef last) {
+    mut named = Bytes()
+    PutUint(mut named, count)
+    PutRef(mut named, last)
+    return named
+}
+
+// a page of a list, with the one before it and what it names
+Bytes ListPage(PageRef before, List<PageRef> names) {
+    mut page = Bytes()
+    PutRef(mut page, before)
+    for r in names {
+        PutRef(mut page, r)
+    }
+
+    return page
+}
+
+// What a program meets that deletes the row 1 of such a file, or `put` puts a short one over it, and commits: "gone" where the file that is opened
+// again has no row, or the short one.
+string | Stopped | IoError | Damaged GoneFrom(Bytes file, bool put) {
+    disk = TestDisk(file, Recorded())
+    pages = Pages(disk, UsualPage())
+    pages.Open()
+    tree = Tree(pages, pages.Current.Root)
+    mut left = List<Row>()
+    if put {
+        tree.Put([byte(1)], [byte(2)])
+        left.Add(Row([byte(1)], [byte(2)]))
+    } else if !tree.Delete([byte(1)]) {
+        return "no row"
+    }
+
+    pages.Commit(tree.Save(), true)
+    return RowsOf(disk.Held) == left ? "gone" : "there"
+}
+
+string GoneBy(Bytes file, bool put) => GoneFrom(file, put) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => "damaged"
+}
+
+// the same of both, or what each says
+string Gone(Bytes file) {
+    deleted = GoneBy(file, false)
+    replaced = GoneBy(file, true)
+    return deleted == replaced ? deleted : "{deleted} by a delete, {replaced} by a put"
+}
+
+test "a value whose pages are forged is found out, and its length is held to the file's" {
+    f = Forge()
+    first = f.Add(LongOf(Draws(1U), UsualPage()))
+    second = f.Add(LongOf(Draws(2U), UsualPage()))
+    apart = f.Add(LongOf(Draws(3U), UsualPage()))
+    list = f.Add(ListPage(NoPage(), [first, second]))
+    // no page of a list has another one behind it as long as it has room for more names
+    on = f.Add(ListPage(list, [apart]))
+    for sound in [Naming(1U, first), Naming(4096U, first), Naming(5000U, list), Naming(8192U, list)] {
+        leaf = f.Add(LeafNaming(sound))
+        check(Met(Rooted(f, leaf)) == "rows")
+        check(Looked(Rooted(f, leaf)) == "1 found")
+    }
+
+    wrong = PageRef(first.Page, first.Sum ^ 1U)
+    for named in [
+        // no bytes, more than the file has, more than a list of bytes can have, a page less or more than the list names, and one more than a list names of
+        // which a page before its last one has room for it
+        Naming(0U, list), Naming(1000000U, list), Naming(2147483648U, list), Naming(4294967295U, list), Naming(8192U, on), Naming(8193U, list), Naming(9000U, on),
+        // one page alone: none, a head, one past the end, one under a wrong checksum
+        Naming(100U, NoPage()), Naming(100U, PageRef(1L, 0U)), Naming(100U, PageRef(9999L, 0U)), Naming(100U, wrong),
+        // no list, a list that names nothing, and one that names a head, a page past the end or one under a wrong checksum
+        Naming(5000U, NoPage()), Naming(5000U, f.Add(ListPage(NoPage(), []))), Naming(5000U, f.Add(ListPage(NoPage(), [PageRef(1L, 0U), second]))),
+        Naming(5000U, f.Add(ListPage(NoPage(), [first, PageRef(9999L, 0U)]))), Naming(5000U, f.Add(ListPage(NoPage(), [wrong, second])))
+    ] {
+        leaf = f.Add(LeafNaming(named))
+        check(Met(Rooted(f, leaf)) == "damaged")
+        check(Looked(Rooted(f, leaf)) == "damaged")
+    }
+
+    // a list of two pages, the first one full, and the same names with one of the first page's on the second
+    large = Forge()
+    mut all = List<PageRef>()
+    for i in 0..<RefsIn(UsualPage()) + 1 {
+        all.Add(large.Add(LongOf(Draws(uint(i % 7)), UsualPage())))
+    }
+
+    for less in 0..1 {
+        full = RefsIn(UsualPage()) - 1 - less
+        two = large.Add(ListPage(large.Add(ListPage(NoPage(), all[0..<full])), all[full..<all.Count]))
+        leaf = large.Add(LeafNaming(Naming(uint(all.Count * UsualPage()), two)))
+        check(Met(Rooted(large, leaf)) == (less == 0 ? "rows" : "damaged"))
+        check(Gone(Rooted(large, leaf)) == (less == 0 ? "gone" : "damaged"))
+    }
+
+    // More pages than the file has, all of them the same one, which a list can name as often as it likes. The leaf is the page after the list.
+    few = Forge()
+    one = few.Add(LongOf(Draws(1U), UsualPage()))
+    mut same = List<PageRef>()
+    for i in 1..<RefsIn(UsualPage()) {
+        same.Add(one)
+    }
+
+    check(Looked(Rooted(few, few.Add(LeafNaming(Naming(uint(same.Count * UsualPage()), few.Add(ListPage(NoPage(), same))))))) == "damaged")
+
+    // A row goes without a read of its value, so what a page holds is not asked, and that the file has it is.
+    check(Gone(Rooted(f, f.Add(LeafNaming(Naming(100U, wrong))))) == "gone")
+    check(Gone(Rooted(f, f.Add(LeafNaming(Naming(5000U, f.Add(ListPage(NoPage(), [wrong, second]))))))) == "gone")
+    for no in [PageRef(0L, 0U), PageRef(1L, 0U), PageRef(9999L, 0U)] {
+        check(Gone(Rooted(f, f.Add(LeafNaming(Naming(100U, no))))) == "damaged")
+    }
+
+    for no in [PageRef(1L, 0U), PageRef(9999L, 0U)] {
+        check(Gone(Rooted(f, f.Add(LeafNaming(Naming(5000U, f.Add(ListPage(NoPage(), [no, second]))))))) == "damaged")
+    }
+
+    // the list is read, so the row stays where that is not what was written
+    check(Gone(Rooted(f, f.Add(LeafNaming(Naming(5000U, PageRef(list.Page, list.Sum ^ 1U)))))) == "damaged")
+
+    // a value on one page twice is what it says, and a change lets go of it twice
+    twice = f.Add(LeafNaming(Naming(8000U, f.Add(ListPage(NoPage(), [first, first])))))
+    check(Met(Rooted(f, twice)) == "rows")
+    check(Gone(Rooted(f, twice)) == "gone")
+}
+
+// How many pages more are in use after a long put into a leaf that is damaged, and what the put said.
+string | Stopped | IoError | Damaged IntoDamaged() {
+    disk = TestDisk(Bytes(), Recorded())
+    written = Pages(disk, 256)
+    written.Open()
+    tree = Tree(written, NoPage())
+    for i in 0..<40 {
+        tree.Put([byte(i)], LongOf(Draws(uint(i)), 30))
+    }
+
+    written.Commit(tree.Save(), true)
+    leaf = NodeOf(written.Read(written.Current.Root), 0L).ChildAt(0).Ref.Page
+    // a commit that has nothing of the first leaf, since an opening reads all that the last one wrote
+    tree.Put([byte(39)], [byte(1)])
+    written.Commit(tree.Save(), true)
+    mut file = disk.Held
+    file[int(leaf) * 256 + 200] = byte(int(file[int(leaf) * 256 + 200]) ^ 1)
+
+    pages = Pages(TestDisk(file, Recorded()), 256)
+    pages.Open()
+    before = pages.InUse()
+    after = Tree(pages, pages.Current.Root)
+    mut said = "put"
+    after.Put([byte(0)], LongOf(Draws(1U), 3000)) else {
+        Damaged d => said = "damaged at {(d.Page == leaf ? "the leaf" : "page {d.Page}")}"
+    }
+
+    // the node on the way to it, which stands in memory for the change, is written again
+    after.Save()
+    return "{said}, {pages.InUse() - before} pages more"
+}
+
+// What a long put says after a commit whose force was refused, and how many writes the disk got for it.
+string | Stopped | IoError | Damaged AfterRefused() {
+    for at in 0..<10 {
+        log = Recorded()
+        pages = Pages(RefusingDisk(TestDisk(Bytes(), log), at, true, false), 256)
+        pages.Open() else {
+            IoError => continue
+        }
+
+        tree = Tree(pages, NoPage())
+        tree.Put([byte(1)], [byte(1)])
+        root = tree.Save()
+        pages.Commit(root, true) else {
+            IoError => {
+                before = log.All.Count
+                Tree(pages, pages.Current.Root).Put([byte(2)], LongOf(Draws(1U), 3000)) else {
+                    Stopped => return "stopped, {log.All.Count - before} writes"
+                }
+
+                return "put"
+            }
+        }
+    }
+
+    return "no commit was refused its force"
+}
+
+test "a long put into a damaged leaf keeps no page, and none is written after a refused force" {
+    damaged = IntoDamaged() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+
+    check(damaged == "damaged at the leaf, 0 pages more")
+    refused = AfterRefused() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+
+    check(refused == "stopped, 0 writes")
+}
+
+// How many reads the disk got for a value of `count` bytes, asked for twice, and then for the short row beside it, in a store with memory for 8 pages.
+List<int> | Stopped | Missing | IoError | Damaged ReadsOfLong(int count) {
+    disk = CountingDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, UsualPage(), 8L * MemoryOf(UsualPage()))
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    value = LongOf(Draws(uint(count)), count)
+    tree.Put([byte(1)], value)
+    tree.Put([byte(2)], [byte(2)])
+    pages.Commit(tree.Save(), true)
+    // pages of a value nobody named, which must not take the place of the node
+    pages.WriteApart(value)
+    mut reads = List<int>()
+    for key in [1, 1, 2] {
+        before = disk.Reads
+        got = tree.Get([byte(key)])
+        reads.Add(got == (key == 1 ? value : [byte(2)]) ? disk.Reads - before : -1)
+    }
+
+    return reads
+}
+
+test "pages that stand one behind the other are read at once, up to 1 MiB, and do not come into memory" within 60s {
+    // two pages and their list; 384 pages, in two reads, and the two of their list
+    for asked in [[5000, 2], [384 * 4096, 4]] {
+        reads = ReadsOfLong(asked[0]) else {
+            Stopped => throw "stopped"
+            Missing => throw "missing"
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+
+        check(reads == [asked[1], asked[1], 0])
+    }
+}
+
+// how many rows of the store that the two tests below change have a value longer than a leaf takes
+int LongsIn(uint seed) {
+    grown = GrownBy(seed, 9000) else {
+        Stopped => return 0
+        IoError => return 0
+        Damaged => return 0
+    }
+
+    return from r in grown.Rows where r.Value.Count > MostBytes(UsualPage()) count
+}
+
+test "a changed byte in a tree with long values is found, or the rows are right" within 60s {
+    for seed in 1..2 {
+        ran = ByteBy(uint(seed), 9000)
+        check(LongsIn(uint(seed)) >= 10)
+        check(ran.Wrong == "")
+        check(ran.Damaged >= 25)
+        check(ran.Rows >= 5)
+    }
+}
+
+test "a tree with long values forged by draws is read or found out" within 60s {
+    for seed in 1..2 {
+        ran = ForgedBy(uint(seed), 100, 9000)
+        check(LongsIn(uint(seed)) >= 10)
+        check(ran.Wrong == "")
+        check(ran.Damaged >= 50)
+        check(ran.Rows >= 10)
+    }
+}

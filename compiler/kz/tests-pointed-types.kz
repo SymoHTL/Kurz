@@ -1,0 +1,71 @@
+// ---- pointers in the declarations of types, and a field written through a pointer (R10) ----------------------------------------------
+
+test "a pointer in the declaration of a type points at one declared anywhere in the file (R10, F6)" {
+    check(Verdict("data Node(Node* Next, long V)\nprint(1)\n") == "ok true")
+    check(Verdict("data Box(Q* At)\ndata Q(int X)\ndata R(Q* A, Box B)\nprint(1)\n") == "ok true")
+    check(Verdict("data P(int X)\ndata Box(P** At)\nprint(Box(null).At == null)\n") == "ok true")
+    check(Verdict("data Leaf(int X)\ndata H(int X) \{\n    Leaf* Other = null\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data Leaf(int X)\ndata H(List<Leaf*> Xs)\nprint(1)\n") == "ok true")
+    check(Verdict("data Leaf(int X)\ndata H((Leaf*) => void F)\nprint(1)\n") == "ok true")
+    check(Verdict("data V(Vector128<int>* At)\nprint(V(null).At == null)\n") == "ok true")
+    check(Verdict("class C(Leaf* Next)\ndata Leaf(int X, int Y)\nprint(1)\n") == "ok true")
+    // the link is read and what it points to written, through a list of links too
+    check(Verdict("data Node(Node* Next, long V)\nmut b = Node(null, 2)\na = Node(&b, 1)\nraw \{\n    print((*a.Next).V)\n    (*a.Next).V = 5\n}\nprint(b.V)\n") == "ok true")
+    check(Verdict("data Leaf(long V)\nmut b = Leaf(2)\nps = [&b]\nraw \{\n    (*ps[0]).V = 5\n}\nprint(b.V)\n") == "ok true")
+}
+
+test "a pointer in the declaration of a type to one that holds a counted reference is refused where it stands (R10, F6)" {
+    check(Verdict("data Node(Node* Next, string V)\nprint(1)\n") == "1 counted-pointee")
+    check(Verdict("data Node(Leaf* Next, long V)\ndata Leaf(List<int> Xs)\nprint(1)\n") == "1 counted-pointee")
+    check(Verdict("data Node((int | string)* Next, long V)\nprint(1)\n") == "1 counted-pointee")
+    check(Verdict("data Box(List<int>* At)\nprint(1)\n") == "1 counted-pointee" && Verdict("data Box(Map<string, int>* At)\nprint(1)\n") == "1 counted-pointee")
+    check(Verdict("class C(Other* Next)\nclass Other(int X)\nprint(1)\n") == "1 counted-pointee")
+    // through a pointer to a pointer, and one more
+    check(Verdict("data Item(string S)\ndata Box(Item** P)\nprint(1)\n") == "2 counted-pointee")
+    check(Verdict("data Item(string S)\ndata Box(Item*** P)\nprint(1)\n") == "2 counted-pointee")
+    check(Verdict("class Node(int N) \{\n}\ndata Box(Node** P)\nprint(1)\n") == "3 counted-pointee")
+    check(Verdict("class Node(int N) \{\n}\nclass Box(Node** P) \{\n}\nprint(1)\n") == "3 counted-pointee")
+    check(Verdict("class Tree(Leaf* Next) \{\n    Leaf* Other = null\n}\ndata Leaf(Tree T)\nprint(1)\n") == "1 counted-pointee")
+    leaf = "data Leaf(string X)\n"
+    check(Verdict("{leaf}data H(List<Leaf*> Xs)\nprint(1)\n") == "2 counted-pointee" && Verdict("{leaf}data H((Leaf*) => void F)\nprint(1)\n") == "2 counted-pointee")
+    check(Verdict("{leaf}interface I \{\n    void Go(Leaf* p)\n}\nprint(1)\n") == "3 counted-pointee")
+    check(Verdict("{leaf}class C(int N) \{\n    pub void Go(Leaf* p) \{\n        print(1)\n    }\n}\nprint(1)\n") == "3 counted-pointee")
+    // to a union, to a value that takes no byte and to a type parameter
+    check(Verdict("union Cell(int, long)\ndata Box(Cell* At)\nprint(Box(null).At == null)\n") == "2 not supported")
+    check(Verdict("data Q\ndata Box(Q* At)\nprint(Box(null).At == null)\n") == "2 not supported")
+    check(Verdict("data Pair<T>(T* First)\ndata Leaf(int X)\ndata H(Pair<Leaf> P)\nprint(1)\n") == "1 not supported")
+}
+
+// A program that writes `write` through a pointer to a value of a type with fields of its body, on the line 12.
+string Pointed(string write) => "data P(int X, P2? In) \{\n    int Y = 3\n    pub mut int Z = 4\n    pub int W = 5\n}\ndata P2(int Y)\n\nmut a = P(1, P2(2))\np = &a\nraw \{\n    print(1)\n    {write}\n}\nprint(a.X)\n"
+
+test "a field written through a pointer is one that a variable's write takes (R10, F9, D16, V10, T1, N2)" {
+    check(Verdict(Pointed("(*p).X = 5")) == "ok true" && Verdict(Pointed("(*p).Z = 5")) == "ok true")
+    check(Verdict(Pointed("(*p).Y = 5")) == "12 not-visible" && Verdict(Pointed("(*p).W = 5")) == "12 assign-immutable")
+    check(Verdict(Pointed("(*p).V = 5")) == "12 unknown-name" && Verdict(Pointed("(*p).X = \"a\"")) == "12 type-mismatch")
+    check(Verdict(Pointed("(*p).In.Y = 5")) == "12 nullable-unchecked")
+    check(Verdict("data P(int X)\nmut a = P(1)\np = &a\n(*p).X = 5\nprint(a.X)\n") == "4 raw-required")
+    check(Verdict("data P(int X)\nmut a = P(1)\nraw \{\n    (*a).X = 3\n}\nprint(a)\n") == "4 type-mismatch")
+    check(Verdict("void F(void* p) \{\n    raw \{\n        (*p).X = 3\n    }\n}\nF(null)\n") == "3 type-mismatch")
+    // a field of a value inside it, through a place the pointer's arithmetic gives too
+    inside = "data In(int A, long B)\ndata Out(int N, In I)\nmut a = Out(1, In(2, 3))\np = &a\nraw \{\n    (*p).I.B = 5\n    (*(p + 0)).N = 6\n}\nprint(a)\n"
+    check(Verdict(inside) == "ok true")
+    // the pointer is read before the value
+    order = "data P(int X)\nint Five() => 5\nP* At(P* p) => p\nmut a = P(1)\nraw \{\n    (*At(&a)).X = Five()\n}\nprint(a)\n"
+    check(WritesWithin(order, " = call ptr @\"f.At.3\"(", " = call i32 @\"f.Five.2\"("))
+    // an item of the pointer is a place as the pointer's own value is, with the same errors
+    check(Verdict(Pointed("p[0].X = 5")) == "ok true" && Verdict(Pointed("p[0].Y = 5")) == "12 not-visible")
+    check(Verdict(Pointed("p[0].W = 5")) == "12 assign-immutable" && Verdict(Pointed("p[0].X = \"a\"")) == "12 type-mismatch")
+}
+
+test "the address of a nullable variable is that of its value where a check shows one (R10, N3)" {
+    check(Verdict("mut long? n = 5\nraw \{\n    long* p = &n\n    *p = 7\n}\nprint(n)\n") == "ok true")
+    check(Verdict("mut int? n = 5\nif n != null \{\n    p = &n\n    raw \{\n        *p = 6\n    }\n}\nprint(n)\n") == "ok true")
+    check(Verdict("data P(int X, int Y)\nmut P? n = P(1, 2)\nraw \{\n    P* p = &n\n    *p = P(3, 4)\n}\nprint(n)\n") == "ok true")
+    check(Verdict("mut int* n = null\nint*? q = n\nprint(1)\n") == "2 syntax")
+}
+
+test "a vector is a pointee, whose bytes a pointer to its elements reaches (R10, R19)" {
+    check(Verdict("mut Vector128<uint> words = Vector128.Create(uint(1), uint(2), uint(3), uint(4))\nraw \{\n    uint* p = Ptr<uint>(&words)\n    p[1] = uint(9)\n    Vector128<uint>* q = &words\n    v = *q\n    print(v.GetElement(1))\n    print(SizeOf<Vector128<uint>>())\n    q[0] = Vector128.Create(uint(5))\n}\nprint(words.GetElement(3))\n") == "ok true")
+    check(Verdict("mut words = Vector128.Create(1, 2, 3, 4)\np = &words\nraw \{\n    print(p[0].GetElement(2))\n    print(p + 1 - p)\n}\n") == "ok true")
+}

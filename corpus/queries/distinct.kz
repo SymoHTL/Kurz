@@ -1,0 +1,17 @@
+// expect: output
+// | [b, a, cc]
+// | [1, 2]
+// | 2
+// | 3
+// rules: Q5
+
+data P(int A, int B)
+
+words = ["b", "a", "b", "cc", "a"]
+
+// each value once, where it stood first; two values are one where `==` says so
+print(from w in words distinct)
+print(from w in words select w.Bytes.Count distinct)
+print(from p in [P(1, 2), P(1, 2), P(0, 3)] distinct count)
+// an order in front of it changes nothing of that
+print(from w in words order by w distinct count)

@@ -1,0 +1,19 @@
+// expect: error lent-read at 16
+// rules: U71
+
+actor Desk {
+    mut List<int>? kept = null
+
+    pub int Lend() {
+        return attempt lend kept { 1 } else {
+            Crashed => 0
+        }
+    }
+
+    pub bool Holds() => kept != null
+
+    pub int Count() {
+        rows = kept ?? List<int>()
+        return rows.Count
+    }
+}

@@ -1,0 +1,16 @@
+// expect: output
+// | 1.5
+// | 2.25
+// | 7
+// | 0.5
+// rules: T26
+
+// a conversion that changes nothing gives the value back
+half = 1.5
+print(double(half))
+narrow = float(2.25)
+print(float(narrow))
+count = 7
+print(int(count))
+share = decimal(0.5)
+print(decimal(share))

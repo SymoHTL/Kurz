@@ -1,0 +1,163 @@
+// Text no rule reads: a sign of another language, a file cut short, a value that is missing. Such text is `syntax` at the line the C#
+// compiler names, and where a block holds a text with another id, `reserved-word` or `type-mismatch`, its check names it. The forms beside
+// them that are read are held too.
+
+test "a sign that is no token of the language is syntax at its line, one the C# lexer reads as a single sign among them (L9, E4)" {
+    for sign in ["x++", "x--", "y = x++", "y = ++x", "x ??= 2", "print(x->Y)", "/* x */"] {
+        check(Verdict("mut x = 1\n{sign}\nprint(x)\n") == "2 syntax")
+    }
+
+    for text in ["x = 1 @ 2", "x = 1 $ 2", "x = $\"a\"", "x = 1 \\ 2", "x = `a`", "@total = 1", "zähler = 1", "print(1) # one", "print(1 %% 2)", "print(“a”)"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 syntax")
+    }
+
+    check(Verdict("x = 5\nprint(x --1)\n") == "ok true" && Verdict("print(\"zähler “@”\")\n") == "ok true")
+}
+
+test "a file that ends inside parentheses, brackets or braces, and a closing sign nothing opened, are syntax (E4, C1, L4)" {
+    for text in ["print(((1 + 2)\n", "print(1,\n", "print(\"a\" +\n", "print(!\n", "print([\n", "print(1))\n", "print(1]\n", "print([1, 2)\n", ")\nprint(1)\n"] {
+        check(Verdict(text) == "1 syntax")
+    }
+
+    for text in ["print((1 + 2)\n    + 3\n", "x = (1 + 2\nprint(x)\n", "xs = [1, 2\nprint(xs)\n", "xs = [1]\nprint(xs[1\n", "print(1)\n}\n", "if true \{\n    print(1)\n", "class A(int X) \{\n    pub int Get() => X\n", "enum Color \{ Red, Green\nprint(1)\n", "int F(int a\nprint(1)\n"] {
+        check(Verdict(text) == "2 syntax")
+    }
+
+    check(Verdict("void F() \{\n    print(1)\nprint(2)\n") == "3 syntax")
+    check(Verdict("print((1 + 2)\n    + 3)\n") == "ok true")
+}
+
+test "a string and a character end on their line (L6, T21)" {
+    check(Verdict("x = \"abc\nprint(x)\n") == "1 syntax" && Verdict("x = 'a\nprint(x)\n") == "1 syntax")
+    check(Verdict("print(\"a\{1 +}\")\n") == "1 syntax" && Verdict("print(\"a\{}\")\n") == "1 syntax")
+    check(Verdict("x = \"\"\"\n    abc\n    \"\"\"\nprint(x)\n") == "ok true")
+}
+
+test "two values without a sign between them, and an item that is missing, are syntax (E4)" {
+    for text in ["print(\"a\" \"b\")", "print(1 2)", "print((1 2))", "print((1 x))", "xs = [1 2]", "xs = [1, , 2]", "print(1,)", "x = true ? 1"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 syntax")
+    }
+
+    check(Verdict("print([1, 2])\nx = true ? 1 : 2\nprint(x)\nprint((1 + 2))\n") == "ok true")
+    // T40: the line on which the `:` is missed, which goes on after the `?`
+    check(Verdict("x = 3 ?\nprint(x)\n") == "2 syntax")
+    check(Verdict("x = 3\nr = match x \{\n    1 =>\n    else => 2\n}\nprint(r)\n") == "4 syntax")
+    check(Verdict("xs = [1]\nxs.\nprint(1)\n") == "2 syntax" && Verdict("xs = [1]\nxs?.\nprint(1)\n") == "2 syntax")
+}
+
+test "a word that says nothing of a type is syntax before its declaration (E4, K7, F9, K21, R17)" {
+    for word in ["static", "mut", "virtual", "override", "prot", "naked", "pub static", "static mut"] {
+        check(Verdict("{word} data D(int X)\nprint(D(3).X)\n") == "1 syntax")
+        check(Verdict("{word} class C(int X)\nprint(C(3).X)\n") == "1 syntax")
+    }
+
+    for type in ["class C(int X)", "interface I \{\n    int Area()\n}", "enum E \{ A, B }", "flags F \{ A, B }", "union U(int, string)", "actor A \{\n}"] {
+        check(Verdict("extern \"C\" {type}\nprint(1)\n") == "1 syntax")
+        check(Verdict("static {type}\nprint(1)\n") == "1 syntax")
+    }
+
+    check(ErrorText("static data D(int X)\nprint(1)\n") == "`static` before a `data` type is text no rule gives a meaning (D1, E4): `static` stands before a member of the type's body, one that belongs to no instance (K7)")
+    check(ErrorText("extern \"C\" interface I \{\n}\nprint(1)\n") == "`extern \"C\"` before an interface is text no rule gives a meaning (K6, E4)")
+    check(ErrorText("static mut enum E \{ A }\nprint(1)\n") == "`static` and `mut` before an `enum` are text no rule gives a meaning (D12, E4)")
+    check(ErrorText("naked mut static enum E \{ A }\nprint(1)\n") == "`static` and `mut` and `naked` before an `enum` are text no rule gives a meaning (D12, E4)")
+    // the words that say something, and the same words before what is no type
+    check(Verdict("pub data D(int X)\ninternal class C(int Y)\npub closed class B(int Z)\nprint(D(3).X + C(4).Y)\n") == "ok true")
+    check(Verdict("extern \"C\" data P(int W)\nprint(1)\n") == "1 not supported")
+    check(Verdict("mut union = 3\nunion = union + 1\nprint(union)\n") == "ok true")
+}
+
+test "a type and a name with no value are syntax, in a block too (V3, J12)" {
+    for text in ["int x", "int? x", "mut int x", "string | int x", "List<int> xs", "Map<string, int> m", "foo bar", "Foo bar"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 syntax")
+        check(Verdict("void F() \{\n    {text}\n    print(1)\n}\nF()\n") == "2 syntax")
+    }
+
+    check(Verdict("int x = 1\nprint(x)\n") == "ok true")
+}
+
+test "a `for` has a name and `in` and no parentheses (C6, C8)" {
+    for head in ["for (i = 0; i < 3; i = i + 1)", "for (i in 0..3)", "for x in", "for x [1]", "while", "if"] {
+        check(Verdict("{head} \{\n    print(1)\n}\n") == "1 syntax")
+    }
+
+    check(Verdict("for in [1] \{\n    print(1)\n}\n") == "1 reserved-word")
+    check(Verdict("for x in [1] \{\n    print(x)\n}\n") == "ok true")
+}
+
+test "two names stand in a loop over a map alone (C6)" {
+    for over in ["[1, 2]", "[\"a\"]", "\"abc\"", "0..3", "5"] {
+        check(Verdict("for i, x in {over} \{\n    print(1)\n}\n") == "1 type-mismatch")
+    }
+
+    check(Verdict("data P(int X)\nfor i, x in P(1) \{\n    print(1)\n}\n") == "2 type-mismatch")
+    check(Verdict("List<int>? xs = null\nfor i, x in xs \{\n    print(1)\n}\n") == "2 nullable-unchecked")
+}
+
+test "an operator is no member of a class or a data type (K5)" {
+    for member in ["pub Vec operator +(Vec a, Vec b) => a", "pub static Vec operator +(Vec a, Vec b) => a", "Vec operator +(Vec a, Vec b) => a", "pub bool operator ==(Vec a, Vec b) => true"] {
+        check(Verdict("class Vec(int X) \{\n    {member}\n}\nprint(Vec(1).X)\n") == "2 syntax")
+    }
+
+    check(Verdict("data Vec(int X) \{\n    pub Vec operator +(Vec a, Vec b) => a\n}\nprint(Vec(1).X)\n") == "2 syntax")
+    check(Verdict("class Vec(int X) \{\n    pub int operator() => X\n}\nprint(Vec(1).operator())\n") == "ok true")
+}
+
+test "the body of a class and of a data type has the same errors: one the file ends in, a type with no name after it and a core word for the name (E4, L12)" {
+    for kind in ["class", "data"] {
+        check(Verdict("print(1)\n{kind} P(int A) \{\n    pub int N() => A\n") == "3 syntax")
+        check(Verdict("print(1)\n{kind} P(int A) \{\n    pub int\n}\n") == "3 syntax")
+        check(Verdict("print(1)\n{kind} P(int A) \{\n    int class = 1\n}\n") == "3 reserved-word")
+        check(Verdict("{kind} P(int A) \{\n    int B = 1\n    pub int N() => A + B\n}\nprint(P(1).N())\n") == "ok true")
+    }
+}
+
+test "`check` and `advance` before a value start a statement in the block of an arm of a postfix else too (L18, O5)" {
+    head = "data NotFound\nint | NotFound Look(int n) \{\n    if n > 1 \{\n        return n\n    }\n    return NotFound\n}\n"
+    for value in ["(1 + 1) * 2 == 4", "(1 + 1) == 2", "-1 < 2", "!false", "1 < 2"] {
+        check(Verdict("{head}x = Look(0) else \{\n    NotFound => \{\n        check {value}\n        9\n    }\n}\nprint(x)\n") == "ok true")
+    }
+
+    check(Verdict("{head}x = Look(0) else \{\n    NotFound => \{\n        check (1 + 1)\n        9\n    }\n}\nprint(x)\n") == "10 type-mismatch")
+    check(Verdict("{head}test \"a\" \{\n    x = Look(0) else \{\n        NotFound => \{\n            advance (1s)\n            9\n        }\n    }\n    check x == 9\n}\n") == "ok true")
+}
+
+test "a line that starts with `.` or `?.` goes on with the statement before it, past empty lines and comments, and one that starts with another operator does not (L4)" {
+    check(Verdict("n = \"a-b-c\"\n    .Replace(\"b\", \"d\")\n\n    // its parts\n    .Split(\"-\")\n    .Count\nprint(n)\n") == "ok true")
+    check(Verdict("mut xs = List<int>()\nxs\n    .Add(1)\nprint(xs)\n") == "ok true")
+    check(Verdict("string? s = \"ab\"\nn = s\n    ?.Bytes\nprint(n == null)\n") == "ok true")
+    check(Verdict("void F(List<int> xs) \{\n    n = xs\n        .Count\n    print(n)\n}\nF([1])\n") == "ok true")
+    check(Verdict("x = 1\n    + 2\nprint(x)\n") == "2 syntax" && Verdict("bool b = true\n    && false\nprint(b)\n") == "2 syntax")
+    check(Verdict("x = 1 +\n    2\nprint(x)\n") == "ok true")
+}
+
+test "a tab and a carriage return separate as a space does (L13)" {
+    check(Verdict("x\t=\t1\r\nif x == 1 \{\r\n\tprint(x)\r\n}\r\n") == "ok true")
+    // J9, J14: after a word a keyword of std/ starts with
+    for word in ["retry", "every"] {
+        check(Verdict("{word}\t= 1\n") == "1 reserved-word" && Verdict("{word} = 1\n") == "1 reserved-word")
+    }
+
+    check(Retrying("n = retry\t3 \{ 5 } else \{ 6 }\nprint(n)\n") == "ok")
+}
+
+test "an order of two bools is type-mismatch, and their equality is none (T18, D3)" {
+    for op in ["<", "<=", ">", ">="] {
+        check(Verdict("x = true\nprint(x {op} false)\n") == "2 type-mismatch")
+    }
+
+    check(Verdict("x = true\nprint(x == false)\n") == "ok true")
+}
+
+test "an arm of a postfix else that starts with a call goes on after it (O5)" {
+    head = "data NotFound\nint | NotFound Look(int n) \{\n    if n > 1 \{\n        return n\n    }\n    return NotFound\n}\nint Grow(int n) => n + 1\nList<int> Xs() => [1, 2]\nint? Maybe(int n) => n > 1 ? n : null\n"
+    for value in ["Grow(2) + 4", "Grow(2) * 2 - 1", "Xs().Count + Xs()[0]", "Grow(2) > 1 ? 4 : 5", "Maybe(1) ?? 7", "Grow(2)"] {
+        check(Verdict("{head}print(Look(0) else \{\n    NotFound => {value}\n})\n") == "ok true")
+    }
+
+    check(Writes("{head}print(Look(0) else \{\n    NotFound => Grow(2) + 4\n})\n", ", i32 4)"))
+}
+
+test "a call of a function of a core type is a statement (F5)" {
+    check(Verdict("int.Parse(\"1\") else \{\n    ParseError e => return\n}\nprint(1)\n") == "ok true" && Verdict("string.Join(\",\", [\"a\"])\n") == "ok true")
+    check(Verdict("int.Parse(\"1\")\n") == "1 unlisted-case" && Verdict("int.Parse(\"1\") = 2\n") == "1 syntax" && Verdict("int.MaxValue\n") == "1 syntax")
+}

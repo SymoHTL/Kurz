@@ -1,0 +1,7 @@
+// expect: error redeclared at 5
+// rules: V9
+
+// one list declares a name once: the second `T` is the one error, and the call, whose argument gives it no type, reports nothing more (E1)
+T Pick<T, T>(T value) => value
+
+print(Pick(1))

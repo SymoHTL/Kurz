@@ -1,0 +1,12 @@
+// expect: error fail-target at 7
+// rules: U72
+
+actor Runner {
+    pub int Run(int n) {
+        if n < 0 {
+            fail n
+        }
+
+        return n
+    }
+}

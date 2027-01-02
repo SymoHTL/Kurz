@@ -1,0 +1,773 @@
+// ---- the lists a keyword's uses fill (chapter 21, J12) ------------------------------------------------------------------------
+
+// ---- the parser's part --------------------------------------------------------------------------------------------------------
+
+// J12: an entry a use adds to the list of the name: the use, whose value it is.
+data ListEntry(string List, KeywordValue Value)
+
+// J12: takes the clause `into <list>` off the end of a pattern, and the list it names; an `into` anywhere else is left to the pattern's reader.
+List<Token> TakeInto(Keyword k, List<Token> tokens) {
+    at = tokens.Count - 3
+    if at < 0 || !IsWord(tokens[at], "into") || !IsName(tokens[at + 1]) || IsReserved(tokens[at + 1].Text) || (at > 0 && IsSign(tokens[at - 1], "<")) {
+        return tokens
+    }
+
+    k.Into = tokens[at + 1].Text
+    k.IntoLine = tokens[at].Line
+    mut rest = List<Token>()
+    for i in 0..<at {
+        rest.Add(tokens[i])
+    }
+
+    rest.Add(tokens[tokens.Count - 1])
+    return rest
+}
+
+// J12: a use of a keyword with `into` as an expression, and as a statement anywhere but at the top level of the file.
+Fail NoEntryAsValue(int line, Keyword k) => Fail(line, "keyword-entry", "a use of `{k.Word}` adds to a list and has no value: it stands as a statement at the top level of a file (J12)")
+
+Fail NoEntryHere(int line, Keyword k) => Fail(line, "keyword-entry", "a use of `{k.Word}` adds to a list and stands only at the top level of a file (J12)")
+
+// J12: whether a use that adds to a list starts at the cursor, at the top level of the file.
+bool StartsEntry(Cursor c) {
+    t = Peek(c)
+    return t.Kind == Tk.Word && c.Words.At.ContainsKey(t.Text) && c.Words.All[c.Words.At[t.Text] ?? 0].Into != ""
+}
+
+// J12: a use that adds to a list, which stands as no statement.
+void | Fail ParseEntry(Cursor c) {
+    word = Peek(c)
+    k = c.Words.All[c.Words.At[word.Text] ?? 0]
+    filled = FillKeyword(c, k, true)
+    if !Ends(Peek(c)) && !IsSign(Peek(c), ";") {
+        return NoMatch(c, "the line goes on after its pattern", word.Text)
+    }
+
+    items = filled.Body.Items
+    if items.Count > 0 {
+        match items[items.Count - 1] {
+            Gives g => {
+                added = Expansion(word.Line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given, filled.Names, false, filled.Calls, Template: filled.Template, Word: filled.Word)
+                c.Words.Entries.Add(ListEntry(k.Into, KeywordValue(word.Line, added, g.Value, Fresh(c.Words, "use"), g.Counted)))
+                return
+            }
+            else => return NoEntryValue(k)
+        }
+    }
+
+    return NoEntryValue(k)
+}
+
+// J12: a template with `into` that ends in no expression, at its declaration.
+Fail NoEntryValue(Keyword k) => Fail(k.Line, "keyword-place", "`{k.Word}` cannot stand as an expression: its template ends in no expression (J11)")
+
+// J12: a template with `into`, read at its declaration, which ends in a value; a call at its end stands at the declaration's line, where the
+// emitter names one with no value (EmitGives).
+Block | Fail EndsInEntry(Keyword k, Block body) {
+    if body.Items.Count == 0 {
+        return NoEntryValue(k)
+    }
+
+    match body.Items[body.Items.Count - 1] {
+        Gives g => {
+            match g.Value {
+                Endless l => {
+                    if GivesBreaks(Block(l.Body), l.Label, false) {
+                        return body
+                    }
+
+                    // C11: a `loop` none of whose breaks gives a value, read where the keyword is declared as the statement it is
+                    mut looped = Front(body.Items)
+                    looped.Add(While(l.Line, Truth(l.Line, true), Block(l.Body, Counted: l.Counted), l.Label, 1))
+                    return Block(looped)
+                }
+                Call q => {
+                    if q.Callee == "print" {
+                        return NoEntryValue(k)
+                    }
+
+                    mut items = Front(body.Items)
+                    items.Add(Gives(k.Line, g.Value, false))
+                    return Block(items)
+                }
+                else => return body
+            }
+        }
+        else => return NoEntryValue(k)
+    }
+}
+
+// Whether a keyword of the file adds to the list of the name.
+bool IsFilled(Cursor c, string id) {
+    for k in c.Words.All {
+        if k.Into == id && id != "" {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J12: whether the declaration of a list keywords fill starts at the cursor, a type and its name with no value.
+bool StartsFilled(Cursor c) {
+    mut from = 0
+    if IsWord(Peek(c), "mut") {
+        from = 1
+    }
+
+    n = TypeLength(c, from)
+    return n > 0 && PeekAt(c, from + n).Kind == Tk.Word && Ends(PeekAt(c, from + n + 1)) && IsFilled(c, PeekAt(c, from + n).Text)
+}
+
+// J12: the declaration of a list keywords fill, which is read-only; its value takes the entries once the file is read (TakeEntries).
+Stmt | Fail ParseFilled(Cursor c) {
+    first = Peek(c)
+    if IsWord(first, "mut") {
+        return Fail(first.Line, "keyword-entry", "`{PeekAt(c, TypeLength(c, 1) + 1).Text}` is a list keywords fill, which is read-only: it is declared with no `mut` (J12)")
+    }
+
+    type = ParseType(c)
+    name = Take(c)
+    return Declare(first.Line, false, type, name.Text, Call(first.Line, "[entries", List<Expr>()))
+}
+
+// J2, J7, J12: what the uses of every file of a program decide, once the last of them is parsed: whether each set of a template's parts has a use that writes it, and the
+// entries of the lists. `programs` holds the program of each file.
+void | Fail EndKeywords(Keywords words, mut List<Program> programs) {
+    mut found = Map<string, int>()
+    for i in 0..<programs.Count {
+        main = programs[i].Main
+        programs[i] = programs[i] with { Functions = WithoutRead(words, programs[i].Functions), Main = main with { Items = TakeEntries(words, main.Items, mut found) } }
+    }
+
+    HoldLists(words, found)
+}
+
+// J12: the statements of a file with the entries of each list it declares, in the order of the files and of the uses in each; `found` takes the lists' names,
+// and behind a `=` those of the variables declared with a value.
+List<Stmt> TakeEntries(Keywords words, List<Stmt> items, mut Map<string, int> found) {
+    mut made = List<Stmt>()
+    for s in items {
+        mut one = s
+        match s {
+            Declare d => {
+                if IsEntries(d.Value) {
+                    found[d.Id] = 1
+                    mut uses = List<Expr>()
+                    for x in words.Entries {
+                        if x.List == d.Id {
+                            uses.Add(x.Value)
+                        }
+                    }
+
+                    one = d with { Value = Call(d.Line, "[entries", uses) }
+                } else {
+                    found["={d.Id}"] = 1
+                }
+            }
+            Assign a => found["={a.Id}"] = 1
+            else => one = s
+        }
+
+        made.Add(one)
+    }
+
+    return made
+}
+
+// J12: a list that no declaration without a value names is `keyword-entry` at the `into`.
+void | Fail HoldLists(Keywords words, Map<string, int> found) {
+    for k in words.All {
+        if k.Into != "" && !found.ContainsKey(k.Into) {
+            why = found.ContainsKey("={k.Into}") ? "is declared with a value: a list keywords fill is declared" : "no file of the program declares: a list keywords fill is declared at the top level of a file"
+            return Fail(k.IntoLine, "keyword-entry", "`{k.Word}` adds to `{k.Into}`, which {why} with its type and no value, `List<T> {k.Into}` (J12)")
+        }
+    }
+}
+
+// Whether the value of a declaration is what the uses of keywords fill it with.
+bool IsEntries(Expr x) => EntriesOf(x).Count > 0
+
+// The call that holds the entries of a list, alone in a list, or none.
+List<Call> EntriesOf(Expr x) {
+    mut found = List<Call>()
+    match x {
+        Call c => {
+            if c.Callee == "[entries" {
+                found.Add(c)
+            }
+        }
+        else => found = found
+    }
+
+    return found
+}
+
+// ---- the emitter's part -------------------------------------------------------------------------------------------------------
+
+// J12: a list keywords fill, constant data of the module as the C# emitter's `EntryList` lays it out: a block that is never freed, whose count
+// carries the highest bit, so that no count of it changes and a change copies it first; null where no use adds to it.
+void | Fail EmitEntries(Emit e, Declare d) {
+    Fresh(e, d.Id, d.Line)
+    type = Resolve(e, d.Type, d.Line)
+    if !IsList(type) {
+        return Fail(d.Line, "keyword-entry", "`{d.Id}` is a list keywords fill, declared as a `List` of its entries' type, `List<T> {d.Id}` (J12)")
+    }
+
+    item = ItemType(e, type)
+    mut uses = List<Expr>()
+    for x in EntriesOf(d.Value)[0].Args {
+        match x {
+            KeywordValue v => uses.Add(EntryRead(e, v, item))
+            else => return Unsupported(d.Line, "an entry that is no use of a keyword")
+        }
+    }
+
+    mut shapes = List<string>()
+    mut parts = List<string>()
+    mut shaped = false // whether an entry holds a value in the room of a union (LaidAs)
+    for x in uses {
+        match x {
+            KeywordValue v => {
+                laid = EntryLaid(e, v, item)
+                parts.Add("{laid.Ir} {laid.Text}")
+                shapes.Add(laid.Ir)
+                shaped = shaped || laid.Ir != Ir(item)
+            }
+            else => return Unsupported(d.Line, "an entry that is no use of a keyword")
+        }
+    }
+
+    mut block = "null"
+    if parts.Count > 0 {
+        e.Strings = e.Strings + 1
+        block = "@\"stage1.entries.{e.Strings}\""
+        layout = shaped ? "\{ {string.Join(", ", shapes)} }" : "[{parts.Count} x {Ir(item)}]"
+        entries = string.Join(", ", parts)
+        Global(e, "{block} = private unnamed_addr constant \{ i64, i32, i32, {layout} } \{ i64 -9223372036854775808, i32 {parts.Count}, i32 {parts.Count}, {layout} {(shaped ? "\{ {entries} }" : "[{entries}]")} }\n")
+    }
+
+    slot = Declared(e, d.Id, type, false, 0, d.Line)
+    Line(e, "  store ptr {block}, ptr {slot}")
+}
+
+// J12: the entry read as a use as an expression is, in a copy of the emitter's state whose text nothing keeps, so that its errors are those of
+// the code it stands for; `keyword-entry-value` where the build computes no value of it. It gives the entry with each value of a generic
+// `data` type made by the name of its instance, which the names of the expansion can decide (NamedMade).
+KeywordValue | Fail EntryRead(Emit e, KeywordValue given, Type item) {
+    mut v = given
+    match v.Last {
+        Endless l => {
+            // C11: a `loop` runs, so that the build computes no value of it, and one none of whose breaks gives a value has none (O10)
+            if GivesBreaks(Block(l.Body), l.Label, false) {
+                return NeedsCode(v)
+            }
+
+            return Fail(v.Line, "syntax", "a `loop` none of whose breaks gives a value, used as a value (C11, O10)")
+        }
+        else => {
+        }
+    }
+    ReadsNoVariable(e, v.Use)
+    if v.Use.Reads.Count > 0 {
+        return Unsupported(v.Line, "a use that adds to a list and whose template reads a name slot")
+    }
+
+    if v.Use.Types.Count > 0 {
+        return Unsupported(v.Line, "a use that adds to a list of a keyword with a type slot")
+    }
+
+    draft = Saved(e)
+    Push(draft)
+    EmitBlock(draft, v.Use.Body, "", "")
+    At(draft, v.Line)
+    draft.Stated = v.Last
+    Enter(draft)
+    value = Given(draft, v.Last, item)
+    v = NamedMade(draft, v)
+    if value.Type == VoidType() {
+        return Unsupported(v.Line, "a use that adds to a list and whose template ends in a call with no value")
+    }
+
+    Coerce(draft, value, item, v.Line)
+    known = NoConstancies()
+    mut names = Map<string, int>()
+    for s in v.Use.Body.Items {
+        mut id = ""
+        mut Expr bound = v.Last
+        mut type = NoType()
+        match s {
+            Declare d => {
+                id = d.Id
+                bound = d.Value
+                type = Resolve(e, d.Type, d.Line)
+            }
+            Assign a => {
+                id = a.Id
+                bound = a.Value
+            }
+            else => return NeedsCode(v)
+        }
+
+        if !Computed(draft, bound, type, names, known, v.Line) {
+            return NeedsCode(v)
+        }
+
+        names[id] = 1
+        KeepsBound(draft, known, id, bound, type)
+    }
+
+    if !Computed(draft, v.Last, item, names, known, v.Line) {
+        return NeedsCode(v)
+    }
+
+    Leave(draft)
+    Pop(draft)
+    return v
+}
+
+// J12, T27: the entry with each value of a generic `data` type made by the name of its instance.
+KeywordValue | Fail NamedMade(Emit e, KeywordValue v) {
+    mut items = List<Stmt>()
+    for s in v.Use.Body.Items {
+        match s {
+            Declare d => {
+                made = OfInstances(e, d.Value)
+                items.Add(d with { Value = made })
+            }
+            Assign a => {
+                made = OfInstances(e, a.Value)
+                items.Add(a with { Value = made })
+            }
+            else => items.Add(s)
+        }
+    }
+
+    filled = v.Use with { Body = Block(items) }
+    last = OfInstances(e, v.Last)
+    return v with { Use = filled, Last = last }
+}
+
+Expr | Fail OfInstances(Emit e, Expr x) {
+    match x {
+        Call c => {
+            made = MadeByName(e, c)
+            mut args = List<Expr>()
+            for a in made.Args {
+                args.Add(OfInstances(e, a))
+            }
+
+            return made with { Args = args }
+        }
+        Either c => {
+            then = OfInstances(e, c.Then)
+            other = OfInstances(e, c.Else)
+            return c with { Then = then, Else = other }
+        }
+        else => return x
+    }
+}
+
+// T19, T27: a call that makes a value of a generic `data` type, by the name of its instance; any other call as it is.
+Call | Fail MadeByName(Emit e, Call c) {
+    if !e.GenericAt.ContainsKey(Stem(c.Callee)) {
+        return c
+    }
+
+    g = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
+    if !g.Data || IsClassTemplate(g) {
+        return c
+    }
+
+    bound = BoundAtCall(e, c, g)
+    WithinLimits(e, g, bound, c.Line)
+    made = Signature(e, g, bound)
+    return c with { Callee = TypeName(made.Type) }
+}
+
+Fail NeedsCode(KeywordValue v) => Fail(v.Line, "keyword-entry-value", "the entry this use of `{v.Use.Word}` adds needs code at run time: an entry is a value the build computes, a literal, a `data` value of such values or a lambda that captures nothing (J12)")
+
+Constancies NoConstancies() => Constancies(Map<string, int>(), List<Expr>())
+
+// J12: a name bound to a value that is a constant, of the type written or its own.
+void KeepsBound(Emit e, Constancies known, string id, Expr value, Type type) {
+    constant = NamesFilled(e, known, value)
+    if IsFixed(e, constant) {
+        Keeps(known, id, OfType(e, constant, type))
+    }
+}
+
+// A constant as one of the number type: an integer where a floating-point number stands as the literal of its value, and so in an integer type that a
+// literal can name by its suffix, so that an operator on it folds as one on a literal does.
+Expr OfType(Emit e, Expr constant, Type type) {
+    own = ArgumentType(e, constant)
+    if Literal(constant) && !HasReal(constant) && (type == IntType() || TypeSuffix(TypeName(type)) != "") {
+        match FoldIn(constant, type) {
+            Folded f => return ConstantLiteral("{WideText(f.Value)}{TypeSuffix(TypeName(type))}", LineOf(constant))
+            Fail => { }
+        }
+    }
+
+    if IsReal(type) && own == type {
+        return constant
+    }
+
+    line = LineOf(constant)
+    if IsReal(type) && IsInteger(own) {
+        mut text = ""
+        match Given(e, constant, own) {
+            Value v => text = v.Ir
+            Fail => text = ""
+        }
+
+        if text != "" && !text.StartsWith("%") {
+            number = Num(line, 0, type == FloatType() ? "f" : "", "{(text.StartsWith("-") ? After(text, 1) : text)}.0", "")
+            return text.StartsWith("-") ? Unary(line, "-", number) : number
+        }
+    }
+
+    return IsInteger(type) || IsFraction(type) ? Call(line, TypeName(type), [constant]) : constant
+}
+
+// J12, D16: the constant each field of the body holds in the `data` value a use adds, in their order: its initializer read with the constants of
+// the fields before it in the place of their names, as the C# checker's `FoldBody` reads it. Fewer than the type has where one takes code
+// at run time.
+List<Expr> | Fail BodyFolded(Emit e, Record r, Placing found, int given, Constancies known, int line) {
+    fields = NoConstancies()
+    mut others = List<string>()
+    mut folded = List<Expr>()
+    for k in 0..<found.Args.Count {
+        f = r.Fields[found.Places[k]]
+        value = k < given ? NamesFilled(e, known, found.Args[k]) : found.Args[k]
+        if IsFixed(e, value) && (IsInteger(f.Type) || IsFraction(f.Type) || ArgumentType(e, value) == f.Type) {
+            Keeps(fields, f.Id, OfType(e, value, f.Type))
+        } else {
+            others.Add(f.Id)
+        }
+    }
+
+    for f in r.Fields {
+        if !f.Body {
+            continue
+        }
+
+        if r.Kin.Base != "" {
+            return Unsupported(line, "an entry of a `data` type with a base and fields in its body (D16)")
+        }
+
+        initial = InitialOf(e, r, f)
+        if IsNull(initial) && IsNullable(e, f.Type) {
+            folded.Add(initial)
+            others.Add(f.Id)
+            continue
+        }
+
+        value = Settled(e, NamesFilled(e, fields, initial))
+        if !IsFixed(e, value) {
+            if NeverFolds(e, initial) || (FixedOver(e, fields, others, initial) && HoldsNoConstant(found, r, others)) {
+                return folded
+            }
+
+            return Unsupported(line, "an entry whose field of the body stage 1 folds to no constant (D16)")
+        }
+
+        read = Given(e, value, f.Type) else {
+            Fail wrong => {
+                if wrong.Id == "constant-divide-by-zero" {
+                    return folded
+                }
+
+                return Unsupported(line, "an entry whose field of the body stage 1 folds to no constant (D16)")
+            }
+        }
+        Coerce(e, read, f.Type, LineOf(initial))
+        folded.Add(value)
+        if IsInteger(f.Type) || IsFraction(f.Type) || read.Type == f.Type {
+            Keeps(fields, f.Id, OfType(e, value, f.Type))
+        } else {
+            others.Add(f.Id)
+        }
+    }
+
+    return folded
+}
+
+// The value written for a field of the body, which its function gives (DataBody).
+Expr InitialOf(Emit e, Record r, Field f) {
+    mut value = f.Default
+    match e.Functions[FindFunction(e, "{r.Id}.{f.Id}=")].Body.Items[0] {
+        Return s => value = s.Value
+        else => value = value
+    }
+
+    return value
+}
+
+// Whether the fields named are given a value that is no constant, `null` or a value of another `data` type.
+bool HoldsNoConstant(Placing found, Record r, List<string> named) {
+    mut none = true
+    for k in 0..<found.Args.Count {
+        if Has(named, r.Fields[found.Places[k]].Id) {
+            match found.Args[k] {
+                Name n => none = none && n.Id == "null"
+                Call => none = none
+                else => none = false
+            }
+        }
+    }
+
+    return none
+}
+
+// J12: whether the build computes the value, which stands where a `want` does, with `names` those the use's expansion bound to such values before
+// it, those that hold a constant `known`.
+bool | Fail Computed(Emit e, Expr x, Type want, Map<string, int> names, Constancies known, int line) {
+    match x {
+        Name n => {
+            if names.ContainsKey(n.Id) {
+                return true
+            }
+        }
+        Lambda l => {
+            made = EmitLambda(e, l, want)
+            return !made.Ir.StartsWith("%")
+        }
+        Call c => return ComputedCall(e, c, names, known, line)
+        Either c => {
+            // a side that is a lambda reads what it captures
+            if ReadsVariable(e, x) || !Computed(e, c.Then, want, names, known, line) {
+                return false
+            }
+
+            return Computed(e, c.Else, want, names, known, line)
+        }
+        Interp => return false
+        else => { }
+    }
+
+    if ReadsVariable(e, x) {
+        return false
+    }
+
+    return true
+}
+
+// J12: a `data` value is computed where each of its arguments is, and no other call is.
+bool | Fail ComputedCall(Emit e, Call written, Map<string, int> names, Constancies known, int line) {
+    if written.Callee == "duration" {
+        return true
+    }
+
+    c = MadeByName(e, written)
+    if !e.RecordAt.ContainsKey(c.Callee) || TheRecord(e, c.Callee).Class {
+        return false
+    }
+
+    r = TheRecord(e, c.Callee)
+    slots = SlotsOf(r)
+    found = Matched(c.Line, c.Args, slots, 0)
+    for k in 0..<found.Args.Count {
+        // D11: a default reads no name of the use
+        own = k < c.Args.Count
+        if !Computed(e, found.Args[k], slots[found.Places[k]].Type, own ? names : Map<string, int>(), own ? known : NoConstancies(), line) {
+            return false
+        }
+    }
+
+    return BodyFolded(e, r, found, c.Args.Count, known, line).Count == r.Fields.Count - slots.Count
+}
+
+// Whether an expression reads a variable in sight or calls anything, which no constant does (T6).
+bool ReadsVariable(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Name n => found = Find(e, n.Id) >= 0
+        Unary u => found = ReadsVariable(e, u.Operand)
+        Infix b => found = ReadsVariable(e, b.Left) || ReadsVariable(e, b.Right)
+        Member m => found = ReadsVariable(e, m.Target)
+        Either c => found = ReadsVariable(e, c.Condition) || ReadsVariable(e, c.Then) || ReadsVariable(e, c.Else)
+        Call c => found = c.Callee != "duration"
+        Interp => found = true
+        else => found = false
+    }
+
+    return found
+}
+// J12: a constant as the module holds it: its type, the IR type it is written in, which is a structure of the same layout where a room of a
+// union stands in it, and its text.
+data Laying(Type Type, string Ir, string Text)
+
+// J12: the entry's value as constant data, with the names its expansion binds.
+Laying | Fail EntryLaid(Emit e, KeywordValue v, Type item) {
+    known = NoConstancies()
+    mut names = Map<string, Laying>()
+    for s in v.Use.Body.Items {
+        match s {
+            Declare d => {
+                type = Resolve(e, d.Type, d.Line)
+                names[d.Id] = Laid(e, d.Value, type, names, known, v.Line)
+                KeepsBound(e, known, d.Id, d.Value, type)
+            }
+            Assign a => {
+                names[a.Id] = Laid(e, a.Value, NoType(), names, known, v.Line)
+                KeepsBound(e, known, a.Id, a.Value, NoType())
+            }
+            else => return NeedsCode(v)
+        }
+    }
+
+    return Laid(e, v.Last, item, names, known, v.Line)
+}
+
+// J12: a computed value as a constant of the type `want`, or of its own type where that is NoType; one that takes code to make is not read.
+Laying | Fail Laid(Emit e, Expr x, Type want, Map<string, Laying> names, Constancies known, int line) {
+    if IsNull(x) && IsNullable(e, want) {
+        // D9, N1: the address no value has, or the number of `null` and an empty room (MakeUnion)
+        room = Room(e, want)
+        niche = Niche(e, want)
+        if niche != "" {
+            return Laying(want, Ir(want), niche)
+        }
+
+        // the literal structure, since the module declares a union's type after its constants
+        return Laying(want, UnionIr(e, ShapeOf(e, want)), "\{ {TagIr(e, want)} {TagOf(e, NullType())}, [{room.Bytes / room.Align} x i{room.Align * 8}] zeroinitializer }")
+    }
+
+    mut Laying? held = null
+    match x {
+        Name n => held = names[n.Id]
+        Call c => {
+            if !IsFixed(e, x) {
+                held = LaidData(e, c, names, known, line)
+            }
+        }
+        else => held = null
+    }
+
+    if held != null {
+        return want == NoType() ? held : LaidAs(e, held, want, line)
+    }
+
+    mut own = want
+    if IsUnion(want) {
+        own = IsNullable(e, want) && !IsUnion(NonNull(e, want)) ? NonNull(e, want) : NoType()
+    }
+
+    before = e.Body.Bytes.Count
+    value = Given(e, Settled(e, x), own)
+    if e.Body.Bytes.Count != before || value.Ir.StartsWith("%") {
+        return CodeWritten(line)
+    }
+
+    made = Laying(value.Type, Ir(value.Type), value.Ir)
+    return want == NoType() ? made : LaidAs(e, made, want, line)
+}
+
+Fail CodeWritten(int line) => Unsupported(line, "a constant that stage 1 writes code for")
+
+// J12: a constant where a value of the type `want` stands, as the C# emitter's `FixedAs` writes it: an integer again in a wider type or in a
+// floating-point one, and a value in the room of its case of a union, after the number of the case (Convert).
+Laying | Fail LaidAs(Emit e, Laying v, Type want, int line) {
+    if v.Type == want {
+        return v
+    }
+
+    if IsInteger(v.Type) && Widens(v.Type, want) {
+        return Laying(want, Ir(want), v.Text)
+    }
+
+    if IsInteger(v.Type) && IsReal(want) {
+        return Laying(want, Ir(want), RealIr(RealOf(v.Text, want == FloatType()).Bits))
+    }
+
+    if v.Type == FloatType() && want == DoubleType() {
+        return Laying(want, Ir(want), v.Text) // the text of a `float` is that of the `double` it equals
+    }
+
+    if IsBlock(e, v.Type) && IsBlock(e, want) && Inherits(e, v.Type, want) {
+        return Laying(want, Ir(want), v.Text) // D6: a derived block as its base
+    }
+
+    if IsUnion(want) && !IsUnion(v.Type) {
+        c = CasesFor(e, v.Type, CasesOf(e, want))[0]
+        inner = LaidAs(e, v, c, line)
+        if Niche(e, want) != "" {
+            return Laying(want, Ir(want), inner.Text)
+        }
+
+        // D9: a structure of the union's size and alignment, since a constant of the union's own IR type holds no value of another type in its
+        // room; the empty array gives it the room's alignment and puts the value where the room starts
+        whole = Measure(e, want)
+        start = "[0 x i{whole.Align * 8}]"
+        rest = "[{whole.Bytes - whole.Align - Measure(e, c).Bytes} x i8]"
+        tag = TagIr(e, want)
+        return Laying(want, "\{ {tag}, {start}, {inner.Ir}, {rest} }", "\{ {tag} {TagOf(e, c)}, {start} zeroinitializer, {inner.Ir} {inner.Text}, {rest} zeroinitializer }")
+    }
+
+    before = e.Body.Bytes.Count
+    value = Coerce(e, Value(v.Type, v.Text, false), want, line)
+    if e.Body.Bytes.Count != before || value.Ir.StartsWith("%") || v.Ir != Ir(v.Type) {
+        return CodeWritten(line)
+    }
+
+    return Laying(want, Ir(want), value.Ir)
+}
+
+// J12: a `data` value of constant fields, each its argument, its default (D11) or what the initializer of a field of the body folds to (D16),
+// written in place, or a block of its own (LaidBlock). A structure stands as it is written for an instance of a generic type, whose own type the module
+// can declare after its constants.
+Laying | Fail LaidData(Emit e, Call written, Map<string, Laying> names, Constancies known, int line) {
+    c = MadeByName(e, written)
+    type = Resolve(e, WordType(c.Callee), line)
+    r = TheRecord(e, TypeName(type))
+    found = Matched(c.Line, c.Args, SlotsOf(r), 0)
+    folded = BodyFolded(e, r, found, c.Args.Count, known, line)
+    mut next = 0
+    mut shapes = List<string>()
+    mut parts = List<string>()
+    mut shaped = r.Id.Contains("<")
+    for at in 0..<r.Fields.Count {
+        f = r.Fields[at]
+        mut x = f.Default
+        mut own = false
+        if f.Body {
+            x = folded[next]
+            next = next + 1
+        }
+
+        for k in 0..<found.Args.Count {
+            if found.Places[k] == at {
+                x = found.Args[k]
+                own = k < c.Args.Count // D11: a default reads no name of the use
+            }
+        }
+
+        field = Laid(e, x, f.Type, own ? names : Map<string, Laying>(), own ? known : NoConstancies(), line)
+        shapes.Add(field.Ir)
+        parts.Add("{field.Ir} {field.Text}")
+        shaped = shaped || field.Ir != Ir(f.Type)
+    }
+
+    if IsBlock(e, type) {
+        return LaidBlock(e, type, shapes, parts)
+    }
+
+    return Laying(type, shaped ? "\{ {string.Join(", ", shapes)} }" : Ir(type), "\{ {string.Join(", ", parts)} }")
+}
+
+// J12, D6, D10: a block of constant fields, a constant of the module whose count carries the highest bit, so that no count of it changes, then
+// the number of its type and its fields, as the C# emitter's `FixedData` lays it out.
+Laying LaidBlock(Emit e, Type type, List<string> shapes, List<string> parts) {
+    e.CountAt["laid {TypeName(Family(e, type))}"] = 1
+    e.Strings = e.Strings + 1
+    name = "@\"stage1.entry.{e.Strings}\""
+    mut layout = "i64, i32"
+    mut fields = "i64 -9223372036854775808, i32 {TagOf(e, type)}"
+    if parts.Count > 0 {
+        layout = "{layout}, {string.Join(", ", shapes)}"
+        fields = "{fields}, {string.Join(", ", parts)}"
+    }
+
+    Global(e, "{name} = private unnamed_addr constant \{ {layout} } \{ {fields} }\n")
+    return Laying(type, Ir(type), name)
+}

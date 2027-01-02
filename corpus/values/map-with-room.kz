@@ -1,0 +1,34 @@
+// expect: output
+// | 0 null
+// | 100 77 null
+// | 1000 999
+// | 1 2 null
+// | [x: 1]
+// rules: M9
+
+// room for a hundred entries, and no entry
+mut ages = Map<string, int>(100)
+print("{ages.Count} {ages["k7"]}")
+for i in 0..<100 {
+    ages["k{i}"] = i
+}
+print("{ages.Count} {ages["k77"]} {ages["k100"]}")
+
+// the room is where a map starts, and it grows past it
+mut squares = Map<int, long>(capacity: 10)
+for i in 0..<1000 {
+    squares[i] = i
+}
+print("{squares.Count} {squares[999]}")
+
+// a map with room is a value as any other
+mut first = Map<int, int>(8)
+first[1] = 1
+kept = first
+first[1] = 2
+print("{kept[1]} {first[1]} {kept[2]}")
+
+// no room is what `Map<K, V>()` has
+mut none = Map<string, int>(0)
+none["x"] = 1
+print(none)

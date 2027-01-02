@@ -1,0 +1,22 @@
+// expect: output
+// | 1
+// | 4
+// | 7 a
+// rules: D16, K7, T19
+
+// in the type's own code a `static` method named alone has the type parameters that stand around the code
+data Pair<A, B>(A One, B Two) {
+    static A Kept(A x) => x
+    static int Count() => 2
+    static int Twice() => Count() + Count()
+    static Pair<int, B> With(int x, B y) => Pair(x, y)
+
+    pub A First() => Kept(One)
+    pub int Size() => Twice()
+    pub Pair<int, B> Seven() => With(7, Two)
+}
+
+pair = Pair(1, "a")
+print(pair.First())
+print(pair.Size())
+print("{pair.Seven().One} {pair.Seven().Two}")

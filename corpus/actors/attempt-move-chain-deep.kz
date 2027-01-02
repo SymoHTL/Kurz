@@ -1,0 +1,49 @@
+// expect: output
+// | 300
+// | 5
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// `move` in the innermost of three blocks of `attempt` hands the instance on from each block to the one inside it
+cart = Cart(2)
+v = attempt {
+    w = attempt {
+        u = attempt { Grow(move cart) } else {
+            Crashed c => 0
+        }
+
+        return u * 10
+    } else {
+        Crashed c => 0
+    }
+
+    return w * 10
+} else {
+    Crashed c => 0
+}
+print(v)
+
+// so too through statements of `parallel` blocks and blocks of `attempt`s by turns, four deep
+other = Cart(4)
+parallel {
+    k = attempt {
+        parallel {
+            j = attempt { Grow(move other) } else {
+                Crashed c => 0
+            }
+            i = 0
+        }
+
+        return j + i
+    } else {
+        Crashed c => 0
+    }
+    h = 0
+}
+print(k + h)

@@ -1,0 +1,30 @@
+// expect: output
+// | in
+// | none
+// | before
+// | in
+// allow: keywords
+// rules: J4
+
+keyword given <int n> <block body> {
+    match n {
+        1 => body
+        2 => print("none")
+        else => {
+            print("before")
+            body
+        }
+    }
+}
+
+given 1 {
+    print("in")
+}
+
+given 2 {
+    print("in")
+}
+
+given 3 {
+    print("in")
+}

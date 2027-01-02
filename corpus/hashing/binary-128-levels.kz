@@ -1,0 +1,31 @@
+// expect: output
+// | true
+// rules: H15
+
+data Nested([DataId(Number: 1)] string Name, [DataId(Number: 2)] long Id, [DataId(Number: 3)] decimal Price, [DataId(Number: 4)] string? Note,
+    [DataId(Number: 5)] List<string> Tags, [DataId(Number: 6)] List<int> Counts, [DataId(Number: 7)] double Weight, [DataId(Number: 8)] List<Nested> Inside)
+
+// 128 levels at most, and here 64 lists and 64 `data` values stand inside one another
+Nested Deep(int levels) {
+    mut nested = Nested("a", 1, 2.5m, null, ["b"], [1, 2], 0.5, [])
+    for i in 0..<levels {
+        nested = nested with { Id = i, Inside = [nested] }
+    }
+
+    return nested
+}
+
+// an actor has a stack of 2 MiB (U1)
+actor Keeper {
+    pub bool Keeps(int levels) {
+        value = Deep(levels)
+        return match Binary.Read<Nested>(Binary.Write(value)) {
+            Nested read => read == value
+            BinaryError => false
+            Invalid => false
+        }
+    }
+}
+
+keeper = spawn Keeper()
+print(keeper.Keeps(63))

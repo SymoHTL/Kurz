@@ -1,0 +1,75 @@
+// expect: output
+// | short: 0 wrong
+// | addresses: 0 wrong
+// | folders: 0 wrong
+// | few: 0 wrong
+// | nested: 0 wrong
+// | zero bytes: 0 wrong
+// | letters of several bytes: 0 wrong
+// | [, a, aa, b, ä]
+// rules: X8
+
+ulong Drawn(mut ulong state) {
+    state = state *% 6364136223846793005UL +% 1442695040888963407UL
+    return state >> 33
+}
+
+string Repeated(string part, int times) {
+    mut text = TextBuilder()
+    for i in 0..<times {
+        text.Append(part)
+    }
+
+    return "{text}"
+}
+
+string Made(string shape, mut ulong state) {
+    n = Drawn(mut state)
+    few = int(n % 5UL)
+    most = int(n % 150UL)
+    return match shape {
+        "short" => "{10000UL + n % 90000UL}".Substring(0, few)
+        "addresses" => "https://www.example.com/{n % 1000UL}"
+        "folders" => "/home/{few}/project/{(n >> 8) % 9UL}/file{(n >> 16) % 100UL}.kz"
+        "few" => "status {few}"
+        "nested" => "{Repeated("abcdefg", 22).Substring(0, most)}{(n >> 9) % 4UL}"
+        "zero bytes" => "ab{Repeated("\0", few * 3)}{"x".Substring(0, int((n >> 8) % 2UL))}"
+        else => "{Repeated("ä", few)}{Repeated("€", int((n >> 8) % 3UL))}{Repeated("z", int((n >> 16) % 9UL))}"
+    }
+}
+
+// how many lists of the shape are not sorted as comparing their strings sorts them
+int Wrong(string shape) {
+    mut wrong = 0
+    mut state = 7UL
+    for count in [20, 21, 22, 64, 256, 257, 1500] {
+        mut xs = List<string>()
+        for i in 0..<count {
+            xs.Add(Made(shape, mut state))
+        }
+
+        mut ys = xs
+        xs.Sort()
+        ys.SortUnstable()
+        mut falls = 0
+        for i in 1..<count {
+            if xs[i] < xs[i - 1] {
+                falls = falls + 1
+            }
+        }
+
+        if falls > 0 || xs != ys {
+            wrong = wrong + 1
+        }
+    }
+
+    return wrong
+}
+
+for shape in ["short", "addresses", "folders", "few", "nested", "zero bytes", "letters of several bytes"] {
+    print("{shape}: {Wrong(shape)} wrong")
+}
+
+mut parts = ["b", "ä", "a", "", "aa"]
+parts.Sort()
+print(parts)

@@ -1,0 +1,37 @@
+// expect: output
+// | 007 is 7
+// | [in 8 (deep 8)] big
+// |   007
+// |   "8" {
+// | 001 is 1
+// | [in 2 (deep 2)] small
+// |   001
+// |   "2" {
+// | n 3
+// allow: keywords
+// rules: J7, L6, L13
+
+// a hole of a template's string reads a slot and a name the template declares with a format, in a string inside the hole and beside one, and in a
+// string over several lines; the name before a `:` is the argument's and stays
+data Named(int n) {
+    pub string Text() => "n {n}"
+}
+
+keyword show <int x> {
+    n = x + 1
+    print("{x:D3} is {x}")
+    print("[{"in {n} {"(deep {n})"}"}] {(n > 2 ? "big" : "small")}")
+    print("""
+          {x:D3}
+          "{n}" \{
+        """)
+}
+
+show 7
+show 1
+
+keyword named <int x> {
+    print("{Named(n: x).Text()}")
+}
+
+named 3

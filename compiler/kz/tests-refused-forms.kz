@@ -1,0 +1,284 @@
+// ---- the errors of rarely written forms, each at the line the C# compiler gives it -----------------------------------------------------------
+
+test "type arguments written for a member that takes none are `syntax`, after a member that is not there and a value that may be `null` (T19, V10, N2)" {
+    check(Verdict("eprint<int>(\"a\")\n") == "1 syntax")
+    check(Verdict("x = TextBuilder<int>()\nprint(x)\n") == "1 syntax")
+    check(Verdict("xs = [1]\nprint(xs.Contains<int>(1))\n") == "2 syntax")
+    check(Verdict("s = \"a\"\nprint(s.Substring<int>(\"b\", c))\n") == "2 syntax")
+    check(Verdict("s = \"a\"\nprint(s.Bytes.Contains<int>(1))\n") == "2 syntax")
+    check(Verdict("int? F() => null\nprint(F().Text<int>())\n") == "2 nullable-unchecked")
+    check(Verdict("xs = [1]\nxs.Add<int>(2)\n") == "2 syntax")
+    check(Verdict("print(G().Trim<int>())\n") == "1 unknown-name")
+    check(RegexSaid("x = Regex.New<int>(a)\nprint(x)\n", "").StartsWith("a.kz 1 syntax: "))
+    check(RegexSaid("x = Regex.Foo<int>(1)\nprint(x)\n", "").StartsWith("a.kz 1 unknown-name: "))
+    check(Verdict("data P(int X)\np = P(1)\nprint(p.Foo<int>(1))\n") == "3 unknown-name")
+    check(Verdict("data P(int X) \{\n    pub int Twice() => X * 2\n}\np = P(1)\nprint(p.Twice<int>())\n") == "5 syntax")
+    check(Verdict("string? s = \"a\"\nprint(s.Trim<int>())\n") == "2 syntax")
+    check(Verdict("data P(int X)\n\nvoid F<T>() \{\n    y = T.Create<int>(1)\n}\n\nF<P>()\n") == "4 unknown-name")
+    check(Verdict("xs = [1]\nprint(xs.IndexOf<int>(\"a\"))\n") == "2 syntax")
+    check(Verdict("xs = [1]\nprint(xs.Contains<int>())\n") == "2 syntax")
+    check(Verdict("mut xs = [1]\nxs.Insert<int>(0, 1)\n") == "2 syntax")
+    check(Verdict("m = Map<string, int>()\nprint(m.ContainsKey<int>(\"a\"))\n") == "2 syntax")
+    check(Verdict("m = Map<string, int>()\nprint(m.Get<int>(\"a\"))\n") == "2 unknown-name")
+    check(Verdict("f = File.Open(\"a\") else \{\n    IoError => throw\n}\nprint(f.Read<int>(3))\n") == "4 syntax")
+    check(Verdict("actor A \{\n    pub int N() => 1\n}\n\na = spawn A()\nprint(a.N<int>())\n") == "6 syntax")
+    check(Verdict("class C(int N) \{\n    pub int M() => 1\n}\n\nc = C(1)\nprint(c.M<int>())\nprint(c.N<int>())\n") == "6 syntax")
+    check(Verdict("enum E \{ A, B }\n\nprint(E.A.Text<int>())\n") == "3 unknown-name")
+    check(Verdict("enum E \{ A, B }\n\nprint(E.From<int>(1))\n") == "3 syntax")
+    check(Verdict("print(\"a,b\".Split<int>(\",\"))\n") == "1 syntax")
+    check(Verdict("void F(string? s) \{\n    print(s.Trim<int>())\n}\n") == "2 nullable-unchecked")
+    check(Verdict("print(this.X<int>())\n") == "1 unknown-name")
+    check(Verdict("void F<T>(T v) \{\n    print(T.Make<int>(f => 1))\n}\n\nF(1)\n") == "2 syntax")
+    check(Verdict("xs = [1, 2]\nprint(xs.Nope<int>(1))\n") == "2 unknown-name")
+    check(Verdict("xs.Map<int>(f)\n") == "1 unknown-name")
+    check(Verdict("print(long.Parse<int>(\"1\"))\n") == "1 syntax")
+    check(Verdict("raw \{\n    Fence<long>(MemoryOrder.SeqCst)\n}\n") == "2 syntax")
+    check(Verdict("xs = [1]\nprint(xs.IndexOf<int>(1))\n") == "2 syntax")
+    check(Verdict("xs = [1]\nprint(xs.Select<int>(x => x))\n") == "2 unknown-name")
+    check(Verdict("data Point(int X, int Y)\ndata Named(string Name, long Size)\ndata Empty\ndata Box<T>(T Value)\ndata NotFound\n\nT Bad<T>() => T.Make<int>(f => 0)\n\nprint(Bad<Point>())\n") == "7 syntax")
+    check(Verdict("print(Hex.Encode<int>(Bytes()))\n") == "1 syntax")
+    check(Verdict("xs = List<int>()\nprint(xs.Where<int>(x => x > 1).Count)\n") == "2 unknown-name")
+    check(Verdict("data Point(int X, int Y)\ndata Named(string Name, long Size)\ndata Empty\ndata Box<T>(T Value)\ndata NotFound\n\nT Bad<T>() => T?.Make(f => 0)\n\nprint(Bad<Point>())\n") == "7 unknown-name")
+    check(Verdict("print(string.Join<int>(\", \", [1]))\n") == "1 syntax")
+}
+
+test "an operator on two types it does not take is `type-mismatch` (T18, T36, D3)" {
+    check(Verdict("d = 5s\nprint(d < \"a\")\n") == "2 type-mismatch")
+    check(Verdict("d = 5s\nprint(d == true)\n") == "2 type-mismatch")
+    check(Verdict("d = 5s\nprint(d == 5)\n") == "2 type-mismatch")
+    check(Verdict("xs = [1]\nd = 5s\nprint(d == xs)\n") == "3 type-mismatch")
+    check(Verdict("xs = [1]\nys = [2]\nprint(xs >= ys)\n") == "3 type-mismatch")
+    check(Verdict("int? Find(int n) => null\n\nprint(Find(1) == \"a\")\n") == "3 type-mismatch")
+    check(Verdict("print(instant.Now < timestamp.Now)\n") == "1 type-mismatch")
+    check(Verdict("print(instant.Now == timestamp.Now)\n") == "1 type-mismatch")
+    check(Verdict("longtimestamp w = timestamp.Now\nprint(instant.Now < w)\n") == "2 type-mismatch")
+    check(Verdict("print(instant.Now < 5s)\n") == "1 type-mismatch")
+}
+
+test "an assignment to a member that no assignment reaches is `assign-immutable`, and to one that is not there `unknown-name` (M4, D4, V10)" {
+    check(Verdict("mut xs = List<int>()\nxs.Size = 3\n") == "2 unknown-name")
+    check(Verdict("xs = [1]\nxs.Count = 3\n") == "2 assign-immutable")
+    check(Verdict("mut m = Map<string, int>()\nm.Count = 3\n") == "2 assign-immutable")
+    check(Verdict("mut s = \"a\"\ns.Bytes = 3\n") == "2 assign-immutable")
+    check(Verdict("mut s = \"a\"\ns.Size = 3\n") == "2 unknown-name")
+    check(Verdict("data Point(int X)\n\nPoint(1).X = 2\n") == "3 assign-immutable")
+    check(Verdict("class C(mut int N)\n\nC(1).N = 2\nprint(1)\n") == "3 assign-immutable")
+    check(Verdict("Nope(1).X = 2\n") == "1 unknown-name")
+    check(Verdict("data Point(int X)\n\nPoint(1).Y = 2\n") == "3 assign-immutable")
+    check(Verdict("data Point(int X)\n\nPoint(1).X = \"a\"\n") == "3 assign-immutable")
+    check(Verdict("class C(int N)\n\nC(1).N = 2\n") == "3 assign-immutable")
+    check(Verdict("class C(mut int N)\n\nC(1).N = \"a\"\n") == "3 assign-immutable")
+    check(Verdict("data Point(int X)\n\nPoint(1).X = missing\n") == "3 assign-immutable")
+    check(Verdict("data Point(int X)\n\nPoint(\"a\").X = 2\n") == "3 type-mismatch")
+    check(Verdict("data Point(int X)\ndata Line(Point A)\n\nLine(Point(1)).A.X = 2\n") == "4 assign-immutable")
+    check(Verdict("class Box \{\n    pub mut int N = 1\n}\n\nBox Make() => Box()\n\nMake().N = 2\nprint(\"ok\")\n") == "7 assign-immutable")
+    check(Verdict("class Box \{\n    pub mut int N = 1\n\n    pub Box Self() => this\n}\n\nb = Box()\nb.Self().N = 2\nprint(b.N)\n") == "8 assign-immutable")
+    check(Verdict("data Point(int X)\n\nPoint(1).X =\n    2\n") == "3 assign-immutable")
+    check(Verdict("keyword table <name n> from <int start> \{\n    int n = start\n}\n\ntable users from 1\nusers.X = 2\n") == "6 assign-immutable")
+    check(Verdict("mut m = Map<string, List<int>>()\nm[\"a\"][0] = 1\n") == "2 nullable-unchecked")
+}
+
+test "a core word before a dot, and one after it, is a name that names nothing (L12, V10)" {
+    check(Verdict("actor.Count = 1\n") == "1 unknown-name")
+    check(Verdict("static.Count = 1\n") == "1 unknown-name")
+    check(Verdict("enum Color \{ Red, Blue }\n\nColor c = Color.Red\nmatch c \{\n    Color.if => print(1)\n    else => print(2)\n}\n") == "5 unknown-name")
+    check(Verdict("enum Plan \{ Free, Pro }\n\np = Plan.Free\nmatch p \{\n    Plan.Free => print(1)\n    Plan.Best => print(2)\n    else => print(3)\n}\n") == "6 unknown-name")
+    check(Verdict("enum Plan \{ Free, Pro }\n\np = Plan.Free\nn = match p \{\n    Plan.Best => 1\n    Plan.Free => 2\n    Plan.Pro => 3\n}\nprint(n)\n") == "5 unknown-name")
+    check(Verdict("x.if()\n") == "1 unknown-name")
+    check(Verdict("x.match\n") == "1 unknown-name")
+    check(Verdict("x.match(1)\n") == "1 unknown-name")
+    check(Verdict("x.int\n") == "1 unknown-name")
+}
+
+test "a word that means nothing on a variable or a declaration is `syntax` (V2, V4, F4, R16, E4)" {
+    check(Verdict("mut pub int n = 1\nprint(n)\n") == "1 syntax")
+    check(Verdict("void F() \{\n    pub closed int n = 1\n}\n\nF()\n") == "2 syntax")
+    check(Verdict("void F() \{\n    internal override int n = 1\n}\n\nF()\n") == "2 syntax")
+    check(Verdict("void F() \{\n    static pub mut long t = 1\n    print(t)\n}\n\nF()\n") == "2 syntax")
+    check(Verdict("void F() \{\n    override int x = 1\n}\n") == "2 syntax")
+    check(Verdict("mut mut x = 1\n") == "1 syntax")
+    check(Verdict("void F() \{\n    static mut long t\n    print(t)\n}\n\nF()\n") == "2 syntax")
+    check(Verdict("static thread mut long x = 0\n") == "1 syntax")
+    check(Verdict("static mut void t = 0\nprint(1)\n") == "1 syntax")
+    check(Verdict("extern \"C\" \{\n    static int abs(int n)\n}\n\nprint(1)\n") == "2 syntax")
+}
+
+test "`const` before a name and parentheses is no declaration (T37, V10)" {
+    check(Verdict("const Count(int x) \{\n    return x\n}\n") == "1 unknown-name")
+    check(Verdict("const assert(int x) => 1\n") == "1 unknown-name")
+    check(Verdict("print(1)\nconst assert(int x) \{\n}\nprint(missing)\n") == "2 unknown-name")
+    check(Verdict("const Count(int x) => x\n\nprint(Count(1))\n") == "1 unknown-name")
+    check(Verdict("pub const Count(int x) => x\n") == "1 unknown-name")
+    check(Verdict("const assert(int x, (int) => int f) => f(x)\n") == "1 unknown-name")
+}
+
+test "a second declaration of a name is told where the two stand in either order (V9, F12, K21)" {
+    check(Verdict("int A(int x) => x\nenum A \{ Red }\n\nprint(1)\n") == "2 redeclared")
+    check(Verdict("int A(int x) => x\nunion A(int, string)\n\nprint(1)\n") == "2 redeclared")
+    check(Verdict("class C(int V) \{\n    pub string Text() => \"a\"\n    pub string Text() => \"b\"\n}\n\nprint(C(1).Text())\n") == "3 duplicate-function")
+    check(Verdict("data P(int N) \{\n    pub int Get() => N\n    pub mut int Get() => 2\n}\n\nprint(P(1).Get())\n") == "3 duplicate-function")
+    check(Verdict("data P(int N) \{\n    pub string Text() => \"a\"\n    pub static string Text() => \"b\"\n}\n\nprint(P(1).Text())\n") == "3 duplicate-function")
+    check(Verdict("class C(int V) \{\n    pub int M() => 1\n    pub int M(int a) => 2\n    pub static int M() => 3\n}\n\nprint(C(1).M(2))\n") == "4 duplicate-function")
+    check(Verdict("closed interface Shape \{\n    int Area()\n}\n\nclass Disc(int R) \{\n}\n\nimpl Shape for Disc \{\n    pub int Area() => 3\n    pub int Area() => 4\n}\n\nprint(Disc(2).R)\n") == "10 duplicate-function")
+    check(Verdict("class C(int V) \{\n    pub static int M() => 1\n    pub int M() => 2\n}\n\nprint(C.M())\n") == "3 duplicate-function")
+    check(Verdict("int A(int x) => x\ndata A(int X)\n\nprint(A(1))\n") == "2 redeclared")
+    check(Verdict("m = Map<string, int>()\nfor k, k in m \{\n    print(k)\n}\n") == "2 redeclared")
+    check(Verdict("interface Shape \{\n    double Area()\n}\n\ncache Twice<int, int> for 60s\n\nint Twice(int n) => n * 2\n\nprint(Twice(2))\n") == "5 redeclared")
+    check(Verdict("closed interface Shape \{\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc \{\n    pub int Area() => 3\n    pub int Area() => 4\n}\n\nprint(Disc(2).R)\n") == "7 duplicate-function")
+}
+
+test "an arm of a postfix `else` names a case type, and the call that ends a chain of `?.` keeps none (O5, N5)" {
+    check(Verdict("data Red\ndata Blue\n\nRed | Blue F(int n) => n > 0 ? Red : Blue\n\nRed x = F(1) else \{\n    5 => return\n}\nprint(x)\n") == "7 syntax")
+    check(Verdict("data Red\ndata Blue\n\nRed | Blue F(int n) => n > 0 ? Red : Blue\n\nRed x = F(1) else \{\n    null => return\n}\nprint(x)\n") == "7 syntax")
+    check(Verdict("data Failed(string Why)\n\nint | Failed Read(int n) => n > 1 ? Failed(\"big\") : n\n\nx = Read(1) else \{\n    null => 0\n    Failed => 1\n}\nprint(x)\n") == "6 syntax")
+    check(Verdict("data Failed(string Why)\n\nint? | Failed Read(int n) => n > 1 ? Failed(\"big\") : null\n\nx = Read(1) else \{\n    null => 0\n}\nprint(x ?? 4)\n") == "6 syntax")
+    check(Verdict("void Go(string? s) \{\n    x = s?.Trim() else \{\n        return\n    }\n    print(x)\n}\n\nGo(null)\n") == "3 syntax")
+    check(Verdict("data Failed(string Why)\n\nvoid Go(string? s) \{\n    x = s?.Trim() else \{\n        Failed => \"\"\n        Missing m => \"\"\n    }\n    print(x)\n}\n\nGo(null)\n") == "5 type-mismatch")
+    check(Verdict("void Go(string? s) \{\n    x = s?.Trim() else \{\n        else => \"\"\n    }\n    print(x)\n}\n\nGo(null)\n") == "3 unreachable-arm")
+    check(Verdict("class Bag \{\n    pub int Keep(int n) => n\n}\n\nBag? Find() => Bag()\n\nx = Find()?.Keep(missing) else \{\n    else => 0\n}\nprint(x)\n") == "7 unknown-name")
+    check(Verdict("class Bag \{\n    pub void Go() \{\n        print(1)\n    }\n}\n\nBag? Find() => Bag()\n\nFind()?.Go() else \{\n    else => print(2)\n}\n") == "10 unreachable-arm")
+    check(Verdict("class Bag \{\n    pub int Keep(int n) => n\n}\n\nBag? Find() => Bag()\n\nx = Find()?.Keep(1) else \{\n}\nprint(x)\n") == "7 unreachable-arm")
+    check(Verdict("data NotFound\n\nint | NotFound Find(int id) \{\n    if id == 1 \{\n        return 10\n    }\n    return NotFound\n}\n\nvalue = Find(2) else \{\n    0 => 0\n}\nprint(value)\n") == "11 syntax")
+    check(Verdict("data Failed(string Why)\n\nclass Bag \{\n    pub int Keep(move List<int> items) => items.Count\n}\n\nBag? Find() => Bag()\n\nmut xs = [1]\nxs.Add(2)\nn = Find()?.Keep(move xs) else \{\n    Failed f => 0\n}\nprint(n)\n") == "12 type-mismatch")
+    check(Verdict("data Failed(string Why)\n\nvoid Go(string? s) \{\n    x = s?.Trim() else \{\n        Failed f => \"\"\n    }\n    print(x)\n}\n\nGo(null)\n") == "5 type-mismatch")
+}
+
+test "a parenthesis ends a chain of `?.`, whose value may be `null` (N5, N2)" {
+    check(Verdict("data User(string Name, string? Email)\n\nUser? Find(int id) => null\n\nprint((Find(1)?.Name).Length)\n") == "5 nullable-unchecked")
+    check(Verdict("data User(string Name, string? Email)\n\nUser? Find(int id) => null\n\nprint((Find(1)?.Name).Contains(\"a\"))\n") == "5 nullable-unchecked")
+    check(Verdict("data User(string Name, string? Email)\n\nUser? Find(int id) => null\n\nprint((Find(1)?.Name)?.Contains(\"a\") ?? false)\n") == "ok true")
+    check(Verdict("List<List<int>>? ys = null\nprint((ys?[0])[1])\n") == "2 nullable-unchecked")
+    check(Verdict("List<List<int>>? ys = null\n(ys?[0]).Add(3)\n") == "2 nullable-unchecked")
+    check(Verdict("data User(string Name, string? Email)\n\nUser? Find(int id) => null\n\nprint((Find(1)?.Missing).Bytes.Count)\n") == "5 unknown-name")
+    check(Verdict("data User(string Name, string? Email)\n\nUser? Find(int id) => id > 0 ? User(\"ab\", \"c@d\") : null\n\nu = Find(1)\nif u?.Email != null \{\n    print((u?.Email).Contains(\"c\"))\n}\n") == "7 nullable-unchecked")
+    check(Verdict("data User(string Name, string? Email)\n\nUser? Find(int id) => id > 0 ? User(\"ab\", \"c@d\") : null\n\nprint((Find(1)?.Email)?.Contains(\"c\") ?? false)\nprint((Find(0)?.Name)?.Bytes.Count ?? 7)\n") == "ok true")
+    check(Verdict("List<List<int>>? ys = [[1, 2], [3]]\nprint((ys?[0])?[1] ?? 9)\nprint((ys?[1])?.Count ?? 9)\n") == "ok true")
+    check(Verdict("class Bag \{\n    pub mut List<int> Xs = [1]\n}\n\nBag? Find() => Bag()\n\n(Find()?.Xs).Add(2)\n") == "7 nullable-unchecked")
+    check(Verdict("xs\n\n    ?.Count\n") == "1 unknown-name")
+    check(Verdict("data User(string Name, string? Email)\n\nUser? Find(int id) => null\n\nprint((Find(1)?.Name).Bytes.Count)\n") == "5 nullable-unchecked")
+}
+
+test "a method whose end a field of its type decides is `missing-return` where a way reaches it (F3, K7)" {
+    check(Verdict("class C(int N) \{\n    pub int Get() \{\n        if N > 0 \{\n            return 1\n        } else \{\n            return 2\n        }\n    }\n}\n\nprint(C(1).Get())\n") == "ok true")
+    check(Verdict("class C(int N) \{\n    pub int Get() \{\n        if N > 0 \{\n            return 1\n        }\n\n        print(3)\n    }\n}\n\nprint(C(1).Get())\n") == "2 missing-return")
+    check(Verdict("class C(int N) \{\n    static int Most = 3\n\n    pub int Get() \{\n        if Most > 5 && N > 0 \{\n            return 1\n        }\n    }\n}\n\nprint(C(1).Get())\n") == "4 missing-return")
+    check(Verdict("class C(int N) \{\n    pub int Get() \{\n        while N > 0 \{\n            return 1\n        }\n    }\n}\n\nprint(C(1).Get())\n") == "2 missing-return")
+    check(Verdict("data P(int N) \{\n    pub int Get() \{\n        if N == 0 || N > 4 \{\n            return 1\n        }\n    }\n}\n\nprint(P(1).Get())\n") == "2 missing-return")
+    check(Verdict("class C(int N) \{\n    pub int Twice => N * 2\n\n    pub int Get() \{\n        if Twice > 0 \{\n            return 1\n        }\n    }\n}\n\nprint(C(1).Get())\n") == "4 missing-return")
+    check(Verdict("class C(bool On) \{\n    pub int Get() \{\n        if On \{\n            return 1\n        }\n    }\n}\n\nprint(C(true).Get())\n") == "2 missing-return")
+    check(Verdict("class C(bool On) \{\n    pub int Get() \{\n        while true \{\n            if On \{\n                break\n            }\n        }\n    }\n}\n\nprint(C(true).Get())\n") == "2 missing-return")
+    check(Verdict("class C(int N) \{\n    pub int Get() \{\n        if N > 0 \{\n            return 1\n        }\n    }\n}\n\nprint(C(1).Get())\n") == "2 missing-return")
+}
+
+test "a value with a function or a view of a word in it has no text, and a member of a union is a method (A4, F7, R19, D24)" {
+    check(Verdict("data Rule(() => int Step)\n\nprint(Rule(() => 1))\n") == "3 no-text")
+    check(Verdict("data Rule(() => int Step)\n\nxs = [Rule(() => 1)]\nprint(\"\{xs}\")\n") == "4 no-text")
+    check(Verdict("data Held(AtomicLong A)\n\nvoid Show(List<Held> xs) \{\n    print(xs)\n}\n") == "4 no-text")
+    check(Verdict("data Held(int* P, () => int F)\n\nvoid Show(List<Held> xs) \{\n    print(xs)\n}\n") == "4 no-text")
+    check(Verdict("data Held(() => int F, int* P)\n\nvoid Show(Held x) \{\n    print(x)\n}\n") == "4 no-text")
+    check(Verdict("union Rule(() => int, string)\n\nvoid Show(Rule x) \{\n    print(x)\n}\n") == "4 no-text")
+    check(Verdict("data Held(() => int F, int N)\ndata Around(Held H)\n\nprint(\"\{Around(Held(() => 1, 2))}\")\n") == "4 no-text")
+    check(Verdict("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) \{\n    pub string Title() => match this \{\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"\{Secret()} \{this.Title()}\"\n}\n\nPet p = Cat(\"Tom\")\nprint(p.Title())\nprint(p.Both())\n") == "ok true")
+    check(Verdict("data Box<T>(T Value)\n\nf = (int x) => x\nb = Box(Box(f))\nprint(b)\n") == "5 no-text")
+    check(Verdict("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) \{\n    pub string Title() => match this \{\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"\{Secret()} \{this.Title()}\"\n}\n\nPet p = Cat(\"Tom\")\nprint(p.Name())\n") == "16 type-mismatch")
+    check(Verdict("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) \{\n    pub string Title() => match this \{\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"\{Secret()} \{this.Title()}\"\n}\n\nPet p = Cat(\"Tom\")\nprint(p.Legs)\n") == "16 type-mismatch")
+    check(Verdict("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) \{\n    pub string Title() => match this \{\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"\{Secret()} \{this.Title()}\"\n}\n\nPet p = Cat(\"Tom\")\nprint(p.Name)\n") == "16 type-mismatch")
+    check(Verdict("data Rule(() => int Step)\n\nm = Map<string, Rule>()\nprint(m)\n") == "4 no-text")
+    check(Verdict("data Cat(string Name)\ndata Dog(string Name)\n\nunion Pet(Cat, Dog) \{\n    pub string Title() => match this \{\n        Cat c => c.Name\n        Dog d => d.Name\n    }\n\n    string Secret() => Title()\n\n    pub string Both() => \"\{Secret()} \{this.Title()}\"\n}\n\nPet p = Cat(\"Tom\")\nprint(p.Secret())\n") == "16 not-visible")
+}
+
+test "a default value whose kind folds to no constant is `default-not-constant` before its type is read (F12, T6)" {
+    check(Verdict("data H(List<int> Xs = [1])\n\nprint(H().Xs.Count)\n") == "1 default-not-constant")
+    check(Verdict("data H(string S = \"a\{1}\")\n\nprint(H().S)\n") == "1 default-not-constant")
+    check(Verdict("data H(string S = \"a\".Trim())\n\nprint(H().S)\n") == "1 default-not-constant")
+    check(Verdict("data H(int N = [1, 2].Count)\n\nprint(H().N)\n") == "1 default-not-constant")
+    check(Verdict("data H(() => int F = () => 1)\n\nprint(H().F())\n") == "1 default-not-constant")
+    check(Verdict("int F(Map<string, int> m = Map<string, int>()) => m.Count\n\nprint(F())\n") == "1 default-not-constant")
+    check(Verdict("int F(int n = true ? 1 : 2) => n\n\nprint(F())\n") == "1 default-not-constant")
+    check(Verdict("void F(int n = [1].Count + 1) \{\n    print(n)\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("void F(List<int> xs = List<int>()) \{\n    print(xs.Count)\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("void F((int) => int f = n => n + 1) \{\n    print(f(1))\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("void F(string s = [1, 2]) \{\n    print(s)\n}\n\nF()\n") == "1 default-not-constant")
+    check(Verdict("data H(List<int> Xs = [1])\n\nint F(H h = H()) => h.Xs.Count\n\nprint(F())\n") == "1 default-not-constant")
+}
+
+test "`\"\"\"` in a template of an `asm` gives its text and the lines of its labels (R11, L13)" {
+    check(Verdict("raw \{\n    asm(\"\"\"\n        nop\n        2: nop\n        \"\"\")\n}\nprint(1)\n") == "ok true")
+    check(Verdict("mut long x = 1\nraw \{\n    asm(\"\"\"\n        mov \{x}, 5\n        add \{x}, 2\n        \"\"\", x = inout(reg) x)\n}\nprint(x)\n") == "ok true")
+    check(Verdict("raw \{\n    asm(\"nop\", \"\"\"\n        nop\n        done:\n        \"\"\", \"other:\")\n}\n") == "4 named-asm-label")
+    check(Verdict("raw \{\n    asm(\"\"\"\n        nop \{missing}\n        \"\"\")\n}\n") == "2 asm-operand")
+    check(Verdict("raw \{\n    asm(\"\"\"\n        nop\n      \"\"\")\n}\n") == "ok true")
+    check(Verdict("raw \{\n    asm(\"\"\"nop\"\"\")\n}\n") == "2 syntax")
+    check(Verdict("raw \{\n    asm(\"\"\"\n        \"\"\")\n}\nprint(1)\n") == "ok true")
+    check(Verdict("mut int x = 1\nraw \{\n    asm(\"\"\"\n        2: nop\n\n        add \{x}, 2 // two: three\n        \"\"\", \"\"\"\n        add \{x}, 3; add \{x}, 4\n        \"\"\", x = inout(reg) x)\n}\nprint(x)\n") == "ok true")
+    check(Verdict("raw \{\n    asm(\"\"\"\n        nop\n\n        nop; here: nop\n        1: nop\n        \"\"\")\n}\n") == "5 named-asm-label")
+    check(Verdict("raw \{\n    asm(\"\"\"\n        nop\n      nop\n        \"\"\")\n}\n") == "4 block-indentation")
+    check(Verdict("raw \{\n    asm(\"\"\"\n        nop\n}\n") == "2 syntax")
+    check(Verdict("raw \{\n    asm(\"\"\"\n        nop\n        done:\n        \"\"\")\n}\n") == "4 named-asm-label")
+    check(Verdict("asm(\"\"\"\n    nop\n    nop \{x}\n    \"\"\", x = in(reg) 1)\n") == "1 raw-required")
+}
+
+test "the block of a `label` operand is read for its errors (R11, C1, R10)" {
+    check(Verdict("void F() \{\n    raw \{\n        asm(\"jmp \{l}\", l = label \{\n            x = missing\n        }, options(noreturn))\n    }\n}\n\nF()\n") == "4 unknown-name")
+    check(Verdict("raw \{\n    asm(\"nop\", in \{\n        print(1)\n    })\n}\n") == "2 asm-operand")
+    check(Verdict("raw \{\n    asm(\"nop\", options \{\n        print(1)\n    })\n}\n") == "2 asm-operand")
+    check(Verdict("raw \{\n    asm(\"nop\", bad \{\n        print(missing)\n    })\n}\n") == "2 asm-operand")
+    check(Verdict("raw \{\n    asm(\"jmp \{l:e}\", l = label \{\n        print(missing)\n    })\n}\n") == "2 asm-operand")
+    check(Verdict("raw \{\n    asm(\"jmp \{l}\", l = label \{\n        print(1);\n    })\n}\n") == "3 semicolon")
+    check(Verdict("raw \{\n    asm(\"jmp \{l}\", l = label \{\n        int x = \"a\"\n        string y = 2\n    }, n = label \{\n        print(missing)\n    })\n}\n") == "3 type-mismatch")
+    check(Verdict("asm(\"jmp \{l}\", l = label \{\n    print(1)\n})\n") == "1 raw-required")
+    check(Verdict("raw \{\n    asm(\"\{f}\", f = sym \{\n    })\n}\n") == "2 asm-operand")
+    check(Verdict("mut long a = 1\nraw \{\n    asm(\"\{x} \{l}\", x = out(reg) a, l = label \{\n    }, options(noreturn))\n}\nprint(a)\n") == "3 asm-operand")
+    check(Verdict("naked void F() \{\n    asm(\"ret \{x} \{l}\", x = out(reg) _, l = label \{\n    })\n}\n\nprint(1)\n") == "2 naked-body")
+    check(Verdict("asm(\"jmp \{l}\", l = label\n\{\n})\n") == "1 braces-required")
+    check(Verdict("mut long a = 1\nraw \{\n    asm(\"\{x} \{l}\", x = out(reg) a, l = label \{\n    })\n}\nprint(a)\n") == "3 asm-operand")
+    check(Verdict("raw \{\n    asm(\"\{c}\", c = const \{\n    })\n}\n") == "2 asm-operand")
+    check(Verdict("long* p = null\nraw \{\n    asm(\"jmp \{l}\", l = label \{\n        print(*p)\n    })\n}\n") == "4 raw-required")
+}
+
+test "a block that a template runs in a lambda, and the token `>>` after an expression slot (J6, J2)" {
+    check(Verdict("void Run((int) => void f) \{\n    f(1)\n}\n\nkeyword apart <block job> \{\n    Run(n => \{\n        job\n    })\n}\n") == "5 keyword-jump")
+    check(Verdict("void Run((int) => void f) \{\n    f(1)\n}\n\nkeyword apart <block job> \{\n    Run((int n) => \{\n        job\n    })\n}\n\napart \{\n    print(1)\n}\n") == "5 keyword-jump")
+    check(Verdict("void Run((int) => void f) \{\n    f(1)\n}\n\nkeyword apart <block job> \{\n    f = (int n) => \{\n        job\n    }\n    Run(f)\n}\n\napart \{\n    print(1)\n}\n") == "5 keyword-jump")
+    check(Verdict("keyword glue <int a> \">>=\" <int b> \{\n    print(a + b)\n}\n\nglue 1 >>= 2\n") == "ok true") // M12: one token, which goes on from no expression
+    check(Verdict("keyword glue <int a> \">>\" <int b> \{\n    print(a + b)\n}\n") == "1 syntax")
+    check(Verdict("void Run(() => void f) \{\n    f()\n}\n\nkeyword apart <block job> \{\n    Run(() => \{\n        job\n    })\n}\n") == "5 keyword-jump")
+}
+
+test "a word of the library before a core word, and a literal in a hole of a block, one without an end among them (J14, L12, L6)" {
+    check(Retrying("x = retry while\nprint(x)\n") == "a.kz 1 syntax")
+    check(Retrying("x = retry else\nprint(x)\n") == "a.kz 1 syntax")
+    check(Retrying("retry if\n") == "a.kz 1 syntax")
+    check(Verdict("s = \"\"\"\n    \{f(\"a}\")} b\n    \"\"\"\n") == "2 unknown-name")
+    check(Verdict("s = \"\"\"\n    \{'}'}\n    \"\"\"\nprint(s)\n") == "ok true")
+    check(Verdict("s = \"\"\"\n    \{f(\"}\")}\n    \"\"\"\n") == "2 unknown-name")
+    check(Verdict("s = \"\"\"\n    \{'}'\n    \"\"\"\n") == "2 syntax")
+    check(Retrying("x = retry if\nprint(x)\n") == "a.kz 1 syntax")
+}
+
+test "what a declaration refuses in its head and its fields (U1, K6, K18, U41, D6, T33, T35, R12)" {
+    check(Verdict("data Up(int N) :\n    Missing\n\nprint(Up(1).N)\n") == "2 unknown-name")
+    check(Verdict("interface Shape \{\n    int Area()\n}\n\nclass Disc(int R) :\n    Shape \{\n    pub int Area() => R\n}\n\nprint(Disc(2).Area())\n") == "ok true")
+    check(Verdict("interface Shape \{\n    int Area()\n}\n\ninterface Round \{\n    int Radius()\n}\n\nclass Disc(int R) : Shape,\n    Round \{\n    pub int Area() => R\n    pub int Radius() => R\n}\n\nprint(Disc(2).Radius())\n") == "ok true")
+    check(Verdict("naked pub void S() \{\n}\n") == "1 naked-body")
+    check(Verdict("class A :\n    B \{\n}\n") == "2 unknown-name")
+    check(Verdict("data B(int X)\ndata A(int Y) : B, int\n\nprint(A(1, 2).Y)\n") == "2 type-mismatch")
+    check(Verdict("void Show<T>() \{\n    match T.Kind \{\n        TypeKind.Int => print(1)\n        TypeKind.Text => print(2)\n        else => print(3)\n    }\n}\n\nShow<int>()\n") == "4 unknown-name")
+    check(Verdict("actor A \{\n    static () => int f = () => 1\n}\n") == "2 static-state")
+    check(Verdict("interface Shape \{\n    int Area() within 2s\n}\n") == "2 syntax")
+    check(Verdict("enum Mode \{ Plain, Loud }\nenum Color \{ Red }\n\nvoid Hold<T, const T N>() \{\n}\n\nprint(1)\n") == "4 syntax")
+    check(Verdict("pub closed actor Store \{\n}\n") == "1 syntax")
+    check(Verdict("actor Store per Id : IStore \{\n}\n") == "1 syntax")
+}
+
+test "an argument that is no value its place takes is named at the argument (T1, U12, X9, N6, F11)" {
+    check(Verdict("x = null\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("void F() \{\n    x = null\n}\n\nF()\n") == "2 type-mismatch")
+    check(Verdict("x = null\nprint(x)\n") == "1 type-mismatch")
+    check(Verdict("class Item(mut int N)\nclass One(Item A)\nclass Last : One \{ pub Last(Item x) : base(move x) \{ } }\nprint(1)\n") == "3 move-at-call")
+    check(Verdict("mut long w = 5\nmut bool b = false\nmut int i = 1\nmut long* slot = &w\na = AtomicLong.FromPtr(&w)\nc = AtomicBool.FromPtr(&b)\nn = AtomicInt.FromPtr(&i)\np = AtomicPtr<long>.FromPtr(&slot)\nKeep(a, c, n, p)\nraw \{\n    print(long(p.FetchOr(&w, MemoryOrder.SeqCst)))\n}\n\nvoid Keep(AtomicLong x, AtomicBool y, AtomicInt z, AtomicPtr<long> q) \{\n    print(1)\n}\n") == "11 type-mismatch")
+    check(Verdict("class Item(mut int N)\nclass One(Item A)\nclass Last(Item x) : One(move x)\nprint(1)\n") == "3 move-at-call")
+    check(Verdict("s = \"hello\"\nprint(s.Substring(\"a\", 1))\n") == "2 type-mismatch")
+    check(Verdict("Run((mut move c) => print(c))\n") == "1 syntax")
+    check(Verdict("xs = [1]\nprint(xs.IndexOf('a'))\n") == "2 argument-mismatch")
+}

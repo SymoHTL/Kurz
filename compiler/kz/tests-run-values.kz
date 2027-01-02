@@ -1,0 +1,141 @@
+// ---- tests of the values for the run (chapter 20, Y15) ----------------------------------------------------------------------------------------
+
+// The errors of a program, `LINE ID` each, or "" where it has none; `tests` whether the build runs its tests.
+string RunsSaid(string text, bool tests = true) {
+    errors = Errors(List<Fail>())
+    mut all = List<Fail>()
+    match Linkable([Source("a.kz", text.Bytes, "")], false, Granted(), Unbuilt(), tests ? 7UL : null, null, errors) {
+        Module m => all = WithUnread(all, m.Lints)
+        Fail f => {
+            if errors.All.Count == 0 {
+                return "{f.Line} {f.Id}" // the parser gives the file up after it
+            }
+
+            all = WithUnread(errors.All, errors.Unread)
+        }
+    }
+
+    mut said = List<string>()
+    for f in all {
+        said.Add("{f.Line} {(f.Id == "" ? "not supported" : f.Id)}")
+    }
+
+    return string.Join(", ", said)
+}
+
+// The text of the first error of a program, or else of the first variable that nothing reads.
+string RunText(string text) {
+    errors = Errors(List<Fail>())
+    match Linkable([Source("a.kz", text.Bytes, "")], false, Granted(), Unbuilt(), 7UL, null, errors) {
+        Module m => return string.Join("", from f in WithUnread(List<Fail>(), m.Lints) select f.Text take 1)
+        Fail f => return errors.All.Count == 0 ? f.Text : errors.All[0].Text
+    }
+}
+
+string RunIr(string text, ulong? seed) {
+    match Linkable([Source("a.kz", text.Bytes, "")], false, Granted(), Unbuilt(), seed) {
+        Module m => return string.FromUtf8Lossy(m.Ir)
+        Fail f => return "{f.Line} {f.Id} {f.Text}"
+    }
+}
+
+// A program with a type of one field, the lines given from its second one on, and a test that reads `config`.
+string Configured(string lines) => "data Config(int Port)\n{lines}\ntest \"reads\" \{\n    check config.Port == 1\n}\n"
+
+test "`per run` before a declaration on its line is a value for the run, and each word is a name elsewhere (Y15)" {
+    check RunsSaid(Configured("per run Config config = Config(1)")) == "" && RunsSaid(Configured("per run config = Config(1)")) == ""
+    check RunsSaid("per = 1\nrun = 2\nprint(per + run)\n") == "" && RunsSaid("int F(int per, int run) => per + run\nprint(F(1, 2))\n") == ""
+    for wrong in ["per run mut Config config = Config(1)", "per run Config config", "per run print(1)", "per run test \"a\" \{\n}"] {
+        check RunsSaid("data Config(int Port)\n{wrong}\n") == "2 syntax"
+    }
+
+    said = "`per run` stands before the declaration of a variable with its value and without `mut`, `per run Config config = Load()` (Y15)"
+    check RunText("per run print(1)\n") == said && RunText("per run test \"a\" \{\n}\n") == said
+    check RunsSaid("data Config(int Port)\nvoid F() \{\n    per run c = Config(1)\n}\nF()\n") == "3 syntax" && RunsSaid("data Config(int Port)\nif true \{\n    per run c = Config(1)\n}\n") == "3 syntax"
+}
+
+test "a test, its rows and a value after it read a value for the run, whatever stands first (Y15)" {
+    check RunsSaid(Configured("per run first = Config(1)\nper run Config config = Config(first.Port)")) == ""
+    check RunsSaid("data Config(int Port)\ntest \"before\" \{\n    check config.Port == 1\n}\nper run Config config = Config(1)\n") == ""
+    check RunsSaid("data Config(int Port)\nper run config = Config(1)\ntest \"rows\" (int port) rows (config.Port), (1) \{\n    check port == config.Port\n}\n") == ""
+    check RunsSaid("data Config(int Port)\nper run config = Config(1)\ntest \"copies\" \{\n    mut mine = config\n    mine = Config(2)\n    check mine.Port == 2 && config.Port == 1\n}\n") == ""
+}
+
+test "every other use of a value for the run is one error, under `check` and `run` too (Y15)" {
+    for of in [
+        "3 unknown-name|int Port() => 1\nper run Config config = Config(port)",
+        "2 unknown-name|int Port() => config.Port\nper run Config config = Config(1)",
+        "3 unknown-name|per run Config config = Config(1)\nprint(config.Port)",
+        "2 unknown-name|per run Config first = Config(config.Port)\nper run Config config = Config(1)\ntest \"first\" \{\n    check first.Port == 1\n}",
+        "2 unknown-name|per run Config config = Config(config.Port)",
+        "3 unknown-name|port = 1\nper run Config config = Config(port)\nprint(port)",
+        "3 redeclared|per run Config config = Config(1)\nper run Config config = Config(2)",
+        "4 redeclared|per run Config config = Config(1)\ntest \"declares\" \{\n    Config config = Config(2)\n    check config.Port == 2\n}",
+        "4 redeclared|per run Config config = Config(1)\nint F() \{\n    int config = 2\n    return config\n}",
+        "4 assign-immutable|per run Config config = Config(1)\ntest \"writes\" \{\n    config = Config(2)\n}",
+        "5 unlisted-case|data Gone\nConfig | Gone Find(int x) => x > 1 ? Gone : Config(1)\n\nper run Config config = Find(1)"
+    ] {
+        parts = of.Split("|")
+        text = Configured(After(of, parts[0].Bytes.Count + 1))
+        check RunsSaid(text) == parts[0]
+        check RunsSaid(text, false) == parts[0]
+    }
+
+    check RunsSaid("data Config(int Port)\nper run Config config = Config(1)\n") == "2 unused-variable" && RunText("data Config(int Port)\nper run Config config = Config(1)\n") == "`config` is never read: no test reads this value for the run (Y15, V5)"
+}
+
+test "a value for the run is of an immutable `data` type that holds no identity (Y15)" {
+    types = "class Box \{\n    pub mut int N = 0\n}\nclass Seal \{\n    pub int N = 0\n}\nclass Outer \{\n    pub Box Inner = Box()\n}\nactor Counter \{\n    pub int One() => 1\n}\ninterface Named \{ int N() }\ndata Boxes(List<Box> All)\ndata Keyed(Map<int, Box?> All)\ndata Plain(int X)\ndata Derived(Box Inner) : Plain\ndata Held(Plain Value)\ndata Around(Outer Value)\ndata Fixed(Seal Value)\ndata Calls((int) => int Value)\ndata Asks(Counter? Value)\ndata Opens(List<File> Files)\ndata Speaks(Named? Value)\ndata Points(List<byte*> All)\n"
+    for of in [
+        "type-mismatch|int|1|takes a `data` type, and `value` is an `int`", "type-mismatch|List<Plain>|[Plain(1)]|is a `List<Plain>`", "type-mismatch|Plain?|Plain(1)|is a `Plain?`", "type-mismatch|Box|Box()|is a `Box`",
+        "per-run-mutable|Boxes|Boxes([Box()])|an instance of `Box`, whose field `N` is `mut`", "per-run-mutable|Keyed|Keyed(Map<int, Box?>())|an instance of `Box`", "per-run-mutable|Held|Held(Plain(1))|an instance of `Box`",
+        "per-run-mutable|Around|Around(Outer())|an instance of `Box`", "per-run-identity|Fixed|Fixed(Seal())|an instance of the class `Seal`", "per-run-identity|Calls|Calls((int x) => x)|a `(int) => int`",
+        "per-run-identity|Asks|Asks(null)|a `Counter`", "per-run-identity|Speaks|Speaks(null)|a `Named`", "per-run-identity|Points|Points([])|a `byte*`", "per-run-identity|Opens|Opens([])|a `File`"
+    ] {
+        parts = of.Split("|")
+        text = "{types}per run {parts[1]} value = {parts[2]}\ntest \"reads\" \{\n    mine = value\n    check TypeOf(mine)\n}\nbool TypeOf<T>(T of) => true\n"
+        check RunsSaid(text) == "26 {parts[0]}"
+        check RunText(text).Contains(parts[3])
+    }
+}
+
+test "the build of the tests alone computes the values for the run, and reads and writes their bytes (Y15)" {
+    text = Configured("per run Config config = Config(1)")
+    built = RunIr(text, 7UL)
+    check built.Contains("@\"v.config\" = internal global ") && built.Contains("define internal void @\"stage1.value.put.Config\"(ptr %a0)") && built.Contains("define internal void @\"stage1.value.take.Config\"(ptr %a0)")
+    check built.Contains("call i32 @rt.common.ValuesMode.") || built.Contains("call i32 @\"rt.common.ValuesMode.")
+    plain = RunIr("{text}print(2)\n", null)
+    check plain.Contains("define ") && !plain.Contains("@\"v.config\"") && !plain.Contains("ValuesMode")
+}
+
+test "the runner names the value that was running by the values that stand whole in the file (Y15)" {
+    values = [RunEntry("config", "a.kz", 8), RunEntry("other", "a.kz", 9)]
+    Bytes one = [2, 0, 0, 0, 0, 0, 0, 0, 5, 6]
+    Bytes none = []
+    mut two = one
+    two.AddRange(one)
+    mut cut = two
+    cut.RemoveAt(cut.Count - 1)
+    check WholeValues(none) == 0 && WholeValues(one) == 1 && WholeValues(two) == 2 && WholeValues(cut) == 1
+    check WholeValues([255, 255, 255, 255, 255, 255, 255, 255, 5]) == 0
+
+    good = TestChild(0, false, "loading\n", "")
+    check ValuesEnded(good, values, 2, "f", PlainBound()) == ValuesRan("f", "loading\n")
+    check ValuesEnded(good, values, 1, "f", PlainBound()) == ValuesRan("f", "loading\nerror: callee-crashed \"the process of the values for the run ended with exit code 0\" at a.kz:9\n", "other", Printed: "loading\n")
+    check ValuesEnded(good with { Late = true, Output = "waiting" }, values, 0, "f", 2000000000) == ValuesRan("f", "waiting\nerror: call-timeout \"timed out after 2s\" at a.kz:8\n", "config", Late: true, Printed: "waiting\n")
+    said = ValuesEnded(TestChild(1, false, "", "error: index-out-of-range at a.kz:3\n"), values, 1, "f", PlainBound())
+    check said == ValuesRan("f", "error: index-out-of-range at a.kz:3\n", "other")
+    full = ValuesEnded(TestChild(1, false, "", "error: test-values (28)\n"), values, 1, "f", PlainBound())
+    check full.Unwritten && full.Said == "error: test-values (28)\n"
+
+    plan = Planned("app.kz", false, TestChoice(null, [], [], false, false), InputsPlain())
+    check ValuesNotes(plan, said) == "  note: the value for the run `other` failed, so no test ran (seed 7)\n  help: `kurz test --seed 7 app.kz` computes it with the same seed"
+    check ValuesNotes(plan, full) == "  note: the values for the run could not be written to a file in place, so no test ran\n  help: free space there, or let this account write there"
+    check ValueMissed(plan, said).Words[0] == "the value for the run `other` failed under this seed, so the test did not run:"
+    check ValueMissed(plan, full).Words == ["the values for the run could not be written to a file in place, so the test did not run; free space there, or let this account write there:", "error: test-values (28)"]
+}
+
+test "two values for the run of one name in two files name the file of each line (Y15, V9)" {
+    said = TextInFolders(["main.kz", "data Port(int N)\nper run Port config = Port(1)\ntest \"reads\" \{\n    check config.N == 1\n}\n", "other.kz", "per run Port config = Port(2)\n"])
+    check(said == "`config` is already declared: the value for the run at line 1 of other.kz declares a name that the value for the run at line 2 of main.kz declares (Y15, V9)")
+}

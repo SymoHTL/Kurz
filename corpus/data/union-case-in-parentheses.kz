@@ -1,0 +1,24 @@
+// expect: output
+// | a
+// | 3
+// | none
+// | 4
+// rules: D22, N1
+
+// a case of a union stands in parentheses, and so does the type before a `?`
+union Part((string), (List<int>))
+
+string Text(Part p) => match p {
+    string s => s
+    List<int> n => "{n.Count}"
+}
+
+print(Text("a"))
+print(Text([1, 2, 3]))
+
+(int)? Found(bool any) => any ? 4 : null
+
+none = Found(false)
+print(none == null ? "none" : "some")
+some = Found(true)
+print(some ?? 0)

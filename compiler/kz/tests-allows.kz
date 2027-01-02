@@ -1,0 +1,43 @@
+// The checks of allows.kz: the mark `allow` before a statement, its lints and what this compiler does not read of it.
+
+test "the mark `allow` before a statement leaves the statement as it is (E5)" {
+    check(Verdict("allow md5-insecure print(1)\n") == "ok true")
+    check(Verdict("allow md5-insecure, move-copies x = 1\nprint(x)\n") == "ok true")
+    check(Verdict("if args.Count == 0 \{\n    allow cache-copies print(1)\n}\n") == "ok true")
+    // the statement's own error
+    check(Verdict("allow md5-insecure int x = \"a\"\nprint(x)\n") == "1 type-mismatch")
+    // the word is a name elsewhere
+    check(Verdict("allow = 3\nprint(allow)\n") == "ok true")
+}
+
+test "an id that names no lint is unknown-lint (E7)" {
+    check(Verdict("print(1)\nallow no-such print(2)\n") == "2 unknown-lint")
+    check(Verdict("allow md5-insecure, md5 print(2)\n") == "1 unknown-lint")
+    // the words of an id stand with no space around `-`
+    check(Verdict("allow md5 -insecure print(2)\n") == "1 unknown-lint")
+}
+
+test "the mark stands before a statement on its line (E5)" {
+    check(Verdict("allow md5-insecure\nprint(2)\n") == "1 syntax")
+    check(Verdict("allow md5-insecure, print(2)\n") == "1 unknown-lint")
+    check(Verdict("allow x = 1\n") == "1 syntax")
+}
+
+test "a mark before a declaration is read for a type alone (E5, E6, Q16)" {
+    check(Verdict("allow md5-insecure int F() => 1\nprint(F())\n") == "1 not supported")
+    check(Verdict("allow unused-index data One(int Id)\nprint(One(1))\n") == "ok true") // Q16: a mark before a type
+    // a mark inside of the type keeps its own ids
+    check(LintsOf("allow unused-index data One(int Id) \{\n    pub int Two() \{\n        allow md5-insecure print(Id)\n        return Id * 2\n    }\n}\nprint(One(1).Two())\n") == "1 allow-unneeded, 3 allow-unneeded")
+    check(Verdict("allow unused-index print(1)\n") == "ok true")
+    check(Verdict("allow md5-insecure class A(int X)\nprint(A(1).X)\n") == "1 not supported")
+    check(Verdict("allow md5-insecure cache Kept<int, int> for 10s\nprint(1)\n") == "1 not supported")
+    check(Verdict("allow md5-insecure test \"a\" \{\n    check(true)\n}\n") == "1 not supported")
+    check(Verdict("allow allow-unneeded print(1)\n") == "1 not supported")
+    check(Verdict("allow md5-insecure closed class A(int X)\nprint(1)\n") == "1 not supported")
+    check(Verdict("allow md5-insecure keyword k \{\n    print(1)\n}\nk\n") == "1 not supported")
+    // a variable may have the name `cache`, `test`, `closed` or `keyword`
+    check(Verdict("mut closed = 1\nallow md5-insecure closed = 2\nprint(closed)\n") == "ok true")
+    check(Verdict("mut keyword = 1\nallow md5-insecure keyword = 2\nprint(keyword)\n") == "ok true")
+    check(Verdict("mut cache = List<int>()\nallow md5-insecure cache.Add(1)\nprint(cache)\n") == "ok true")
+    check(Verdict("mut test = 1\nallow md5-insecure test = 2\nprint(test)\n") == "ok true")
+}

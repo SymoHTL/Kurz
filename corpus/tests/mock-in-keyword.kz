@@ -1,0 +1,37 @@
+// expect: output
+// | test "the real clock" ... ok
+// | test "a fake clock" ... ok
+// | 2 tests: 2 passed, 0 failed, 0 not run
+// command: test
+// allow: keywords
+// rules: Y9
+
+// the code a use of a keyword fills is code of the test, and so is the use that makes a name the test reads
+class Clock() {
+    pub int Hour() => 23
+}
+
+class Morning() {
+    pub int Hour() => 8
+}
+
+keyword hour <name out> {
+    out = Clock().Hour()
+}
+
+keyword doubled <int n> {
+    n * Clock().Hour()
+}
+
+hour started
+
+test "the real clock" {
+    check started == 23
+    check (doubled 2) == 46
+}
+
+test "a fake clock" {
+    mock Clock with Morning
+    check started == 8
+    check (doubled 2) == 16
+}

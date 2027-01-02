@@ -1,0 +1,5 @@
+// expect: error not-embedded at 5
+// rules: S43
+
+// the file is there, outside of the folder of this one
+print(File.Embed("../whole-file.kz").Count)

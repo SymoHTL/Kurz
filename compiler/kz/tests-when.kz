@@ -1,0 +1,76 @@
+// The clause `when` of a message (when.kz; U67 to U69): where it stands, what its condition shows, the code of the method and of its message, and
+// the table of a call. What a condition does beside reading is held program by program by the tests of the C# compiler (`WhenTests`), whose table
+// stage 1 reads too.
+
+// An actor with the field `free` and the members.
+string Roomy(string members) => "actor Room \{\n    mut int free = 0\n    {members}\n}\n"
+
+test "a condition stands after `within` and before the contracts of a message, once (U67)" {
+    check(Verdict(Roomy("pub int Take() when free > 0 => 1")) == "ok true")
+    check(Verdict(Roomy("pub int Take() within 1s when free > 0 requires free < 9 => 1")) == "ok true")
+    check(Verdict(Roomy("pub int Take() when free > 0 within 1s => 1")) == "3 syntax")
+    check(Verdict(Roomy("pub int Take() requires free < 9 when free > 0 => 1")) == "3 syntax")
+    check(Verdict(Roomy("pub int Take() when free > 0 when free < 9 => 1")) == "3 syntax")
+    check(Verdict(Roomy("pub int Take() when free => 1")) == "3 type-mismatch")
+    // on what is no message
+    check(Verdict(Roomy("int Take() when free > 0 => 1")) == "3 syntax")
+    check(Verdict(Roomy("pub Room(int n) when n > 0 \{ free = n }")) == "3 syntax")
+    check(Verdict("int Take(int n) when n > 0 => 1\n") == "1 syntax")
+    check(Verdict("class Room \{\n    pub int Take() when true => 1\n}\n") == "2 syntax")
+    check(Verdict("data Room(int N) \{\n    pub int Take() when N > 0 => 1\n}\n") == "2 syntax")
+    check(Verdict("interface Room \{\n    int Take() when true\n}\n") == "2 syntax")
+}
+
+test "`when` is a name in every other place (U67, L18)" {
+    check(Verdict("when = 3\nprint(when)\n") == "ok true")
+    check(Verdict("int when(int n) => n\nprint(when(3))\n") == "ok true")
+    check(Verdict("int Next(int when) => when\nprint(Next(3))\n") == "ok true")
+    check(Verdict(Roomy("pub int when(int n) when n > 0 => n\n    pub int Next(int n) when n > 1 => n")) == "ok true")
+}
+
+test "a call from inside the actor is no message, and a `send` is one (U67)" {
+    check(Verdict(Roomy("pub int Take() when free > 0 => 1\n    pub int Twice() => Take() + 1")) == "4 when-direct-call")
+    check(Verdict(Roomy("pub int Take() when free > 0 => 1\n    pub int Twice() => this.Take() + 1")) == "4 when-direct-call")
+    check(Verdict(Roomy("pub void Take() when free > 0 \{ }\n    pub void Twice() \{ send Take() }")) == "ok true")
+}
+
+test "what a condition shows holds in the body and in no contract (U67, N3, I2)" {
+    held = "actor Room \{\n    mut int? held = null\n    pub int Take() when held != null"
+    check(Verdict("{held} => held\n}\n") == "ok true")
+    check(Verdict("{held} requires held > 0 => held\n}\n") == "3 nullable-unchecked")
+    check(Verdict("{held} ensures held > 0 => held\n}\n") == "3 nullable-unchecked")
+}
+
+test "each message of an actor with a condition looks again, and one whose condition reads no parameter has a bit in its table (U68)" {
+    room = Roomy("pub void Any() when free > 0 \{ }\n    pub void Some(int n) when free > n \{ }\n    pub void More() when free > 1 \{ }\n    pub void Give() \{\n        free = free + 1\n    }")
+    program = "{room}room = spawn Room()\nsend room.Any()\nsend room.Some(1)\nsend room.More()\nroom.Give()\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "  call void @\"rt.common.NotYet.\"()") && Writes(program, " = call i1 @\"rt.common.SetAside.\"(ptr %a0, ptr %a1)"))
+    check(Writes(program, "  call void @\"rt.common.LookAgain.\"(ptr %a0)"))
+    check(Writes(program, ", ptr inttoptr (i64 1 to ptr)]") && Writes(program, ", ptr inttoptr (i64 0 to ptr)]") && Writes(program, ", ptr inttoptr (i64 2 to ptr)]"))
+    check(!Writes(program, ", ptr inttoptr (i64 4 to ptr)]"))
+    // an instance of a message with type parameters has none, since its condition can ask for the type; the message after it takes the third bit,
+    // as in the C# compiler, however many instances the program makes
+    typed = Roomy("pub void Any() when free > 0 \{ }\n    pub void Take<T: Crosses>(T value) when free > (T.Kind == TypeKind.Int ? 1 : 2) \{ }\n    pub void More() when free > 1 \{ }")
+    asked = "{typed}room = spawn Room()\nsend room.Any()\nsend room.Take(1)\nsend room.Take(\"a\")\nsend room.More()\n"
+    check(Verdict(asked) == "ok true")
+    check(Writes(asked, ", ptr inttoptr (i64 1 to ptr)]") && Writes(asked, ", ptr inttoptr (i64 0 to ptr)]") && Writes(asked, ", ptr inttoptr (i64 4 to ptr)]"))
+    check(!Writes(asked, ", ptr inttoptr (i64 2 to ptr)]") && !Writes(asked, ", ptr inttoptr (i64 8 to ptr)]"))
+    // an actor without one pays for none of it
+    empty = Roomy("pub void Give() \{\n        free = free + 1\n    }")
+    plain = "{empty}room = spawn Room()\nroom.Give()\n"
+    check(Verdict(plain) == "ok true" && !Writes(plain, "LookAgain") && !Writes(plain, "SetAside") && !Writes(plain, "[5 x ptr]"))
+}
+
+test "a condition that does more than read is when-effect at its line, in a function that it reaches too (U69)" {
+    moving = "bool Gone(move List<int> l) => l.Count > 0\nactor Room \{\n    pub int Enter(move List<int> l) when Gone(move l)"
+    check(AllErrors("{moving} => 1\n}\n") == "3 when-effect" && AllErrors("{moving} => l.Count\n}\n") == "3 used-after-move")
+    check(Verdict(Roomy("pub int Take() when Asks() => 1\n    bool Asks() \{\n        print(\"asked\")\n        return true\n    }")) == "3 when-effect")
+    check(Verdict(Roomy("bool Asks() \{\n        free = free + 1\n        return true\n    }\n    pub int Take(int n,\n        int m) when Asks() => n + m")) == "8 when-effect")
+    check(Verdict(Roomy("pub int Take() when Asks() => 1\n    bool Asks() \{\n        mut own = [free]\n        own.Add(1)\n        return own.Count > 1\n    }")) == "ok true")
+    check(ErrorText(Roomy("pub int Take() when Asks() => 1\n    bool Asks() \{\n        free = 2\n        return true\n    }")).Contains("`Room.Asks`, which it reaches, writes the field `free` at line 5"))
+    check(ErrorText(Roomy("pub int Take() when Asks() => 1\n    bool Asks() => Environment.NextSignal() == Signal.HangUp")).Contains("`Room.Asks`, which it reaches, waits for a signal at line 4"))
+    check(ErrorText(Roomy("pub int Take() when Stdout.IsTerminal => 1")).Contains("only reads (U69): it asks the system"))
+    check(ErrorText(Roomy("pub int Take() when Asks() => 1\n    bool Asks() \{\n        Stdout.ClearScreen()\n        return true\n    }")).Contains("`Room.Asks`, which it reaches, clears the screen at line 5"))
+    check(VerdictOfAll(["int One() => 1\n\nbool Ready() \{\n    print(1)\n    return true\n}\n", "actor Room() \{\n    pub int Take() when Ready() => 1\n}\n"]).Contains("`Ready`, which it reaches, prints at line 4 of a.kz; "))
+}

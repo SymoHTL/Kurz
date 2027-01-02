@@ -1,0 +1,10 @@
+// expect: output
+// | 005|null|2.50|null
+// rules: X13
+
+// a nullable number writes `null` where it is null, as its hole without a format writes it, and its format otherwise
+int? a = 5
+int? b = null
+double? c = 2.5
+double? d = null
+print("{a:D3}|{b:D3}|{c:F2}|{d:E1}")

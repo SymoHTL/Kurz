@@ -1,0 +1,414 @@
+// ---- the blocks a test of a class guards, each a function of the class's features (R18) ----------------------------------------
+
+// R18: the classes whose tests are known true where the emitter reads and whose sets the function being emitted lacks: none of the
+// baseline's, and none of the other architecture's, which is never there (Supported).
+List<string> NewGuards(Emit e) => NewGuardsOf(e, e.Known)
+
+List<string> NewGuardsOf(Emit e, Map<string, int> known) {
+    mut added = List<string>()
+    ours = e.Rt.Arm ? "Arm." : "X86."
+    for k, v in known {
+        if k.StartsWith(ours) && !InBaseline(k) && !Compiled(e, k) {
+            added.Add(k)
+        }
+    }
+
+    return added
+}
+
+// R18: what the build answers a condition made of tests alone, with `!`, `&&` and `||`, as the C# emitter's `ConstantTest` does: 1 for true, 2 for
+// false, 0 where the CPU's word answers it or where it holds more than tests.
+int TestAnswer(Emit e, Expr condition) {
+    mut answer = 0
+    match condition {
+        Member m => answer = IsClassTest(m) ? ClassAnswer(e, m) : 0
+        Unary u => answer = u.Op == "!" ? (3 - TestAnswer(e, u.Operand)) % 3 : 0
+        Infix b => {
+            if b.Op == "&&" || b.Op == "||" {
+                // T18: a left side that decides leaves the right one unread
+                left = TestAnswer(e, b.Left)
+                goes = b.Op == "&&" ? 1 : 2
+                answer = left == goes ? TestAnswer(e, b.Right) : left
+            }
+        }
+        else => answer = 0
+    }
+
+    return answer
+}
+
+// The answer of one class's test (TestAnswer, Supported).
+int ClassAnswer(Emit e, Member m) {
+    path = ClassWritten(e, m.Target)
+    if path == "" || Included(path).Count == 0 {
+        return 0
+    }
+
+    name = Included(path)[0].Name
+    if name.StartsWith("X86.") == e.Rt.Arm {
+        return 2
+    }
+
+    return InBaseline(name) || Compiled(e, name) ? 1 : 0
+}
+
+// R18: a branch of an `if`. One that the answer of the condition's tests never takes is read as any other, and stands between two marks that Close
+// leaves out with what is between them, so that nothing it calls is reached by it, an `asm` for another processor among it.
+void UntakenFrom(Emit e, bool never) {
+    if never {
+        e.CountAt[NeverMark()] = 1
+        e.CountAt["untaken"] = (e.CountAt["untaken"] ?? 0) + 1
+        Line(e, NeverMark())
+    }
+}
+
+void UntakenEnds(Emit e, bool never) {
+    if never {
+        e.CountAt["untaken"] = (e.CountAt["untaken"] ?? 1) - 1
+        Line(e, EverMark())
+    }
+}
+
+string NeverMark() => ";never"
+
+string EverMark() => ";ever"
+
+// A function's body without the branches no test takes (UntakenFrom).
+string Tested(string body) {
+    mut kept = List<string>()
+    mut deep = 0
+    for line in body.Split("\n") {
+        if line == NeverMark() {
+            deep = deep + 1
+        } else if line == EverMark() {
+            deep = deep - 1
+        } else if deep == 0 {
+            kept.Add(line)
+        }
+    }
+
+    return string.Join("\n", kept)
+}
+
+// The name of the function in which a guarded block stands, `marks` blocks deep, whose own name ends in a mark for each (EmitGuarded).
+string BlocksOwner(string traced, int marks) => traced.Substring(0, traced.Bytes.Count - marks * ".guarded".Bytes.Count)
+
+// R18: whether the function being emitted has the set of the class: one of the build's CPU's, or of those a guarded block's function is
+// compiled for, is it or derives from it.
+bool Compiled(Emit e, string name) {
+    for k in CpuOf(e.Rt).Classes {
+        if Guards(k, name) {
+            return true
+        }
+    }
+
+    for k in e.Sets {
+        if Guards(k, name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R18: the attribute of a function compiled for the sets of the classes and of those they derive from, after the features clang's driver
+// passes for the build's CPU, whose place a function's own take.
+string FeaturesOf(Emit e, List<string> classes) {
+    mut features = List<string>()
+    features.AddRange(CpuOf(e.Rt).Features)
+    for name in classes {
+        for k in Included(name) {
+            feature = "+{k.Feature}"
+            if k.Feature != "" && !features.Contains(feature) {
+                features.Add(feature)
+            }
+        }
+    }
+
+    return "\"target-features\"=\"{string.Join(",", features)}\""
+}
+
+// The same for the function being emitted, with the space before it: nothing for one compiled for the build's CPU alone.
+string Attributed(Emit e) => "{(e.Sets.Count == 0 ? "" : " {FeaturesOf(e, e.Sets)}")}{Searched(e)}"
+
+// R18: the end of the name in the IR of a function compiled for sets beyond those of the build's CPU, as the C# emitter's `FeatureSuffix` writes
+// it: `.for.X86.Aes+X86.Sse41`.
+string SetsSuffix(Emit e) => e.Sets.Count == 0 ? "" : ".for.{string.Join("+", e.Sets)}"
+
+// The name in the IR, with its quotes, of the function being emitted, or of one it calls, compiled for those sets.
+string WithSets(Emit e, string symbol) => e.Sets.Count == 0 ? symbol : "{symbol.Substring(0, symbol.Bytes.Count - 1)}{SetsSuffix(e)}\""
+
+// R18: a function that code compiled for further sets calls, compiled once more for those: its name in the IR (WithSets) and the sets.
+data SetCopy(string Symbol, Function Of, List<string> Sets)
+
+// R18: the function a call written in the program runs, `symbol` its own name in the IR: where the code of the call is compiled for further
+// sets, its copy for those, which its first call notes (CopiesOf). A function whose code stands in another module or is an `asm` alone has none,
+// nor has one that starts an actor. Code that serves every caller calls the one for the build's CPU: a constructor, the functions of a
+// table, a function that is a value and the helpers of the module.
+string CopyFor(Emit e, Function f, string symbol) {
+    if e.Sets.Count == 0 || IsFolders(f) || IsNaked(e, f) || MakesActor(e, f) {
+        return symbol
+    }
+
+    name = WithSets(e, symbol)
+    for x in e.SetCopies {
+        if x.Symbol == name {
+            return name
+        }
+    }
+
+    if !LeavesWithTest(e) {
+        e.SetCopies.Add(SetCopy(name, f, e.Sets))
+    }
+
+    return name
+}
+
+// R18: the function once more, for the sets: its tests of them are true there, so that no code of their `else` runs, and what it calls is
+// compiled for them too. The first reading of the function said its errors and its warnings (E1).
+void | Fail EmitSetCopy(Emit e, SetCopy x) {
+    for c in e.Copies {
+        if c.Of.Id == x.Of.Id && c.Of.Line == x.Of.Line {
+            e.Bound = c.Bound // T19: a copy of a generic function, whose types stand in its body too
+            e.Bound["0 copy"] = c.Of.Id
+        }
+    }
+
+    lints = e.Lints
+    e.Sets = x.Sets
+    EmitFunction(e, x.Of)
+    e.Sets = List<string>()
+    e.Lints = lints
+    e.Bound = Map<string, string>()
+}
+
+// The end of the function being emitted with a value, `{type} {value}`, or with none, the empty string: from the function of a guarded
+// block (EmitGuarded), the value stored for its caller to return, and the code 1.
+void Returned(Emit e, string value) {
+    if e.Outlined == 0 {
+        if value == "" {
+            Line(e, "  ret void")
+        } else {
+            Line(e, "  ret {value}")
+        }
+
+        return
+    }
+
+    if value != "" {
+        Line(e, "  store {value}, ptr %result")
+    }
+
+    Line(e, "  ret i32 1")
+}
+
+// Whether a label stands for a loop's, which a `break` or a `continue` reaches, and not for the place outside every loop or a `while`'s
+// condition (C7).
+bool IsLoopLabel(string label) => label != "" && label != "while-condition"
+
+// R18: the statements of a block from the place `from` on, which tests of the classes `added` guard, as a function of its own (Outlining).
+void | Fail EmitGuarded(Emit e, List<string> added, Block b, int from, string exit, string again, bool arm) {
+    outline = Outlining(e, added, StatementLine(b.Items[from]), exit, again)
+    StatementsFrom(e, b, from, e.Exit, e.Again, arm)
+    Outlined(e, outline)
+}
+
+// R18: what waits while the function of guarded code is written, to be put back after it: the text, the place in the line tables and the sets
+// of the function around it, the labels of the loop around the call, and the types of the values that function holds (Around); with it the first
+// class whose test guards the code, the line it starts at, the name in the IR and the node of the new function, and the labels its own jumps go to.
+data Outline(string Body, string Allocas, int Scope, int ScopeFile, int Here, string Traced, List<string> Sets, string Exit, string Again, Map<string, string> Types, string Class, int Line, string Key, string Debug, string Leave, string Next)
+
+// R18: guarded code is written into a function of its own from here to `Outlined`, compiled for the sets of the function being emitted and those
+// of the classes `added`, as the C# emitter's `EmitGuarded` writes it (section 13): a block (EmitGuarded), the right side of `&&` and `||`
+// (GuardedRight) or a side of `c ? a : b` (GuardedSide). The function gives how it ended: 0 at its end, 1 at a `return`, whose value it stored in
+// `%result`, 2 at a `break` and 3 at a `continue` of the loop around the call; what the way out lets go of, the caller's variables among it, the
+// function lets go of itself. The names of values and slots are the program's own function's, which count on, so that each name the text of the
+// code reads and does not give a value is a parameter of that name (Captured). The code stands in a scope of its own, the names of the outermost
+// level of the top-level code told by it from those of an arm in the code (Declared, TopLevelName).
+Outline Outlining(Emit e, List<string> added, int line, string exit, string again) {
+    body = e.Body
+    allocas = e.Allocas
+    scope = e.Scope
+    scopeFile = e.ScopeFile
+    here = e.Here
+    traced = e.Traced
+    sets = e.Sets
+    outer = Around(e)
+    e.Body = ""
+    e.Allocas = ""
+    e.GuardedCount = e.GuardedCount + 1
+    name = "{traced}.guarded"
+    key = "{FunctionKey(e, name, OwnLine(e.Files, line))}.{e.GuardedCount}"
+    debug = Subprogram(e, name, key, line)
+    e.Outlined = e.Outlined + 1
+    mut both = List<string>()
+    both.AddRange(sets)
+    both.AddRange(added)
+    both.Sort()
+    e.Sets = both
+    UpperLeft(e, 0)
+    e.Exit = exit
+    e.Again = again
+    mut leave = ""
+    mut next = ""
+    if IsLoopLabel(exit) {
+        leave = Label(e)
+        next = Label(e)
+        e.Exit = leave
+        e.Again = next
+    }
+
+    Push(e)
+    return Outline(body, allocas, scope, scopeFile, here, traced, sets, exit, again, outer, added[0], line, key, debug, leave, next)
+}
+
+// R18: the end of the function `Outlining` began, and its call in the function around it.
+void | Fail Outlined(Emit e, Outline o) {
+    Pop(e)
+    Line(e, "  ret i32 0")
+    if o.Leave != "" {
+        Open(e, o.Leave)
+        Line(e, "  ret i32 2")
+        Open(e, o.Next)
+        Line(e, "  ret i32 3")
+    }
+
+    // the code of a lambda whose result its body gives (T27) has none to hand on before the first `return`
+    returns = e.Body.Contains("  ret i32 1")
+    mut parameters = List<string>()
+    valued = returns && e.InFunction && e.Returns != VoidType()
+    if valued {
+        parameters.Add("ptr %result")
+    }
+
+    for c in Captured("{e.Allocas}{e.Body}") {
+        mut type = o.Types[c] ?? "ptr"
+        if !o.Types.ContainsKey(c) && c.StartsWith("%t") {
+            type = ""
+        }
+
+        if type == "" {
+            return Unsupported(o.Line, "code a test of `{o.Class}` guards that reads a value the code around it holds with no name (R18)")
+        }
+
+        parameters.Add("{type} {c}")
+    }
+
+    Close(e, "define internal i32 @\"{o.Key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{Attributed(e)}{o.Debug} \{")
+    e.Body = o.Body
+    e.Allocas = o.Allocas
+    e.Scope = o.Scope
+    e.ScopeFile = o.ScopeFile
+    e.Here = o.Here
+    e.Located = -1
+    e.Traced = o.Traced
+    e.Sets = o.Sets
+    e.Exit = o.Exit
+    e.Again = o.Again
+    UpperLeft(e, 0)
+    e.Outlined = e.Outlined - 1
+    mut result = "%result"
+    if valued {
+        if e.Outlined == 0 {
+            result = NewSlot(e, Ir(e.Returns))
+        }
+
+        parameters[0] = "ptr {result}"
+    }
+
+    code = Got(e, "call i32 @\"{o.Key}\"({string.Join(", ", parameters)})")
+    done = Label(e)
+    mut ways = ""
+    if o.Leave != "" {
+        ways = " i32 2, label %{o.Exit} i32 3, label %{o.Again}"
+    }
+
+    if !returns {
+        Line(e, "  switch i32 {code}, label %{done} [{ways} ]")
+        Open(e, done)
+        return
+    }
+
+    left = Label(e)
+    Line(e, "  switch i32 {code}, label %{done} [ i32 1, label %{left}{ways} ]")
+    Open(e, left)
+    if e.Outlined > 0 {
+        // the block's caller is a guarded block's function too, whose `%result` holds the value
+        Line(e, "  ret i32 1")
+    } else if valued {
+        Line(e, "  ret {Ir(e.Returns)} {Got(e, "load {Ir(e.Returns)}, ptr {result}")}")
+    } else {
+        Line(e, "  ret void")
+    }
+
+    Open(e, done)
+}
+
+// The IR types of the values the code around a guarded block holds, by their names: those a way out of the block lets go of (Leaving),
+// what a bare `throw` throws and the places of variables; a name that is none of them and no temporary's is a slot's or that of a `mut`
+// parameter, a `ptr`.
+Map<string, string> Around(Emit e) {
+    mut types = Map<string, string>()
+    for h in e.Held {
+        types[IsAddressed(h) ? After(h.Ir, 5) : h.Ir] = IsOutlived(h) ? "ptr" : Ir(h.Type)
+    }
+
+    if e.Bare.Kind == 1 {
+        types[e.Bare.Value.Ir] = Ir(e.Bare.Value.Type)
+    }
+
+    for v in e.Vars {
+        if v.Live {
+            types[v.Slot] = "ptr"
+        }
+    }
+
+    return types
+}
+
+// The names of values the text of a function reads and gives no value, each once, in the order of their first reads: `%t`, `%v` or `%p`
+// and digits, as this compiler names them, outside a quoted text; a line that gives a value starts with its name.
+List<string> Captured(string text) {
+    bytes = text.Bytes
+    mut given = Map<string, int>()
+    mut read = List<string>()
+    mut known = Map<string, int>()
+    mut quoted = false
+    mut at = 0
+    while at < bytes.Count {
+        if bytes[at] == 34 {
+            quoted = !quoted
+        }
+
+        if quoted || bytes[at] != 37 || at + 2 >= bytes.Count || (bytes[at + 1] != 116 && bytes[at + 1] != 118 && bytes[at + 1] != 112) {
+            at = at + 1
+            continue
+        }
+
+        mut close = at + 2
+        while close < bytes.Count && IsDigit(bytes[close]) {
+            close = close + 1
+        }
+
+        if close > at + 2 && !(close < bytes.Count && (IsLetter(bytes[close]) || bytes[close] == 46)) {
+            name = Cut(bytes, at, close)
+            if at >= 3 && bytes[at - 3] == 10 && close + 1 < bytes.Count && bytes[close + 1] == 61 || at == 2 && close + 1 < bytes.Count && bytes[close + 1] == 61 {
+                given[name] = 1
+            } else if !known.ContainsKey(name) {
+                known[name] = 1
+                read.Add(name)
+            }
+        }
+
+        at = close
+    }
+
+    mut captured = List<string>()
+    for name in read {
+        if !given.ContainsKey(name) {
+            captured.Add(name)
+        }
+    }
+
+    return captured
+}

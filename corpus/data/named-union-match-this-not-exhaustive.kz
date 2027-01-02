@@ -1,0 +1,11 @@
+// expect: error match-not-exhaustive at 8
+// rules: D24
+
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog) {
+    pub string Describe() => match this {
+        Cat c => "cat {c.Name}"
+    }
+}

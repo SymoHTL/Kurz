@@ -1,0 +1,17 @@
+// expect: error not-pure at 15
+// rules: F19
+
+class Loud(int N) {
+    pub string Text() {
+        print("asked")
+        return "{N}"
+    }
+}
+
+int Both(pure (int) => int f) => f(1) + f(2)
+
+// a hole runs the `Text()` of its value
+print(Both(x => {
+    s = "{Loud(x)}"
+    return s.Bytes.Count
+}))

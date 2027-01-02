@@ -1,0 +1,16 @@
+// expect: output
+// | 5
+// | 3
+// rules: T27
+
+// the outer lambda is read with a `string` for the one function and with an `int` for the other, and the lambda inside gives what `v` is there
+U Read<U>(() => U run) => run()
+
+int Of(long n, (string) => int run) => run("abc")
+
+U Of<U>(int n, (int) => U run) => run(n)
+
+int k = 4
+long l = 4
+print(Of(k, v => Read(() => v)) + 1)
+print(Of(l, v => Read(() => v.Bytes.Count)))

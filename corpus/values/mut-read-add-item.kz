@@ -1,0 +1,13 @@
+// expect: output
+// | [3]
+// | 2
+// rules: M7
+
+mut rows = List<List<int>>()
+mut row = List<int>()
+row.Add(3)
+rows.Add(row)
+row = List<int>()
+rows.Add(rows[0])
+print(rows[1])
+print(rows.Count)

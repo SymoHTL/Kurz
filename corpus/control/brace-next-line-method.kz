@@ -1,0 +1,12 @@
+// expect: error syntax at 6
+// rules: C1
+
+data Total(int Sum) {
+    pub int Plus(int n)
+    {
+        return Sum + n
+    }
+}
+
+print(Total(1).Plus(2))
+// a method's signature that ends its line is the form of an interface's member, so the `{` on the next line starts no member (C1)

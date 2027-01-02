@@ -1,0 +1,158 @@
+// Queries over more than one table, over the row that a `Ref` names, and by several values: each beside the same query over lists of the same rows.
+
+data Mill([Key] string Place, [Index] string Land)
+data Miller([Key] int Id, string Name, [Index] int Age, Ref<Mill>? Mill, Ref<Miller>? Elder, [Index] string? River) {
+    pub string Called() => "{Name}, {Age}"
+}
+data Sack([Key] int Id, Ref<Miller> Owner, [Index] int Day, long Weight, string Mark)
+data Valley(Table<string, Mill> Mills, Table<int, Miller> Millers, Table<int, Sack> Sacks)
+data ValleyIn(List<Mill> Mills, List<Miller> Millers, List<Sack> Sacks)
+
+Miller MillerAt(int i) =>
+    Miller(i, "n{i % 7}", 10 + (i * 5) % 17, i % 5 == 4 ? null : Ref.To<Mill>("mill {i % 12}"), i < 3 ? null : Ref.To<Miller>(i / 3), i % 4 == 3 ? null : "r{i % 5}")
+
+// One look for each value, a text's beginning, a wider number, a condition that a value switches off, and the index that the query names.
+List<string> | StoreFailed SeveralOf(Valley v, int low, int high, string? river, List<int> ids, long far) {
+    return [
+        AnyTurn(from m in v.Millers where m.Age == low || m.Age == high select m.Id),
+        AnyTurn(from m in v.Millers where ids.Contains(m.Id) && m.Age > 12 select m.Id),
+        InTurn(from m in v.Millers where m.River == null || m.River == river order by m.Id select m.Id),
+        InTurn(from m in v.Mills where m.Place.StartsWith("mill 1") order by m.Place descending select m.Place),
+        AnyTurn(from m in v.Millers where m.River != null && m.River.StartsWith("r") select m.Id),
+        AnyTurn(from m in v.Millers where m.Age > long(low) && m.Age < far select m.Id),
+        Text1(from m in v.Millers where m.Id == far first),
+        AnyTurn(from m in v.Millers.Scan() where river == null || m.River == river where m.Age >= low select m.Id),
+        AnyTurn(from m in v.Millers.Scan() where low > 15 || m.Age == high select m.Id),
+        Text1(from m in v.Millers.Scan() where low < 15 || ids.Contains(m.Id) count),
+        InTurn(from m in v.Millers.Scan() where river == null || m.River == river order by m.Id descending take 3 select m.Id),
+        AnyTurn(from m in v.Millers.By(m => m.Age) where m.River == river && m.Age > low select m.Id),
+        InTurn(from m in v.Millers.By(m => m.River) where m.River == river && m.Age > low order by m.Age, m.Id select m.Id),
+    ]
+}
+
+List<string> SeveralIn(ValleyIn v, int low, int high, string? river, List<int> ids, long far) {
+    return [
+        AnyTurn(from m in v.Millers where m.Age == low || m.Age == high select m.Id),
+        AnyTurn(from m in v.Millers where ids.Contains(m.Id) && m.Age > 12 select m.Id),
+        InTurn(from m in v.Millers where m.River == null || m.River == river order by m.Id select m.Id),
+        InTurn(from m in v.Mills where m.Place.StartsWith("mill 1") order by m.Place descending select m.Place),
+        AnyTurn(from m in v.Millers where m.River != null && m.River.StartsWith("r") select m.Id),
+        AnyTurn(from m in v.Millers where m.Age > long(low) && m.Age < far select m.Id),
+        Text1(from m in v.Millers where m.Id == far first),
+        AnyTurn(from m in v.Millers where river == null || m.River == river where m.Age >= low select m.Id),
+        AnyTurn(from m in v.Millers where low > 15 || m.Age == high select m.Id),
+        Text1(from m in v.Millers where low < 15 || ids.Contains(m.Id) count),
+        InTurn(from m in v.Millers where river == null || m.River == river order by m.Id descending take 3 select m.Id),
+        AnyTurn(from m in v.Millers where m.River == river && m.Age > low select m.Id),
+        InTurn(from m in v.Millers where m.River == river && m.Age > low order by m.Age, m.Id select m.Id),
+    ]
+}
+
+// More than one table: by the key, by an index, by a `Ref`, by no index at all, and a source without a partner.
+List<string> | StoreFailed JoinsOf(Valley v, int low, int high, List<int> ids) {
+    return [
+        AnyTurn(from m in v.Millers.Scan() join s in v.Sacks on s.Owner.Key == m.Id select "{m.Name} {s.Weight}"),
+        AnyTurn(from s in v.Sacks where s.Day == 3 join m in v.Millers on m.Id == s.Owner.Key where m.Age < high select "{m.Id} {s.Id}"),
+        AnyTurn(from m in v.Millers where m.Age > low join s? in v.Sacks on s.Owner.Key == m.Id select "{m.Id} {s?.Weight ?? 0L}"),
+        AnyTurn(from m in v.Millers.Scan() join s in v.Sacks.Scan() on s.Mark == m.Name select "{m.Id} {s.Id}"),
+        AnyTurn(from m in v.Millers.Scan() from s in v.Sacks where s.Day > m.Age - 12 && s.Day <= m.Age - 9 select "{m.Id} {s.Id}"),
+        AnyTurn(from i in ids join m? in v.Millers on m.Id == i select "{i} {m?.Name ?? "none"}"),
+        InTurn(from m in v.Millers where m.Age > low order by m.Age, m.Id join s in v.Sacks on s.Owner.Key == m.Id order by s.Id select "{m.Id} {s.Id}"),
+        AnyTurn(from m in v.Millers.Scan() join s in v.Sacks on s.Owner.Key == m.Id group by m.River select "{River ?? "none"} {sum s.Weight} {count}"),
+        Text1(from m in v.Millers.Scan() join s in v.Sacks on s.Owner.Key == m.Id sum s.Weight),
+        AnyTurn(from m in v.Millers.Scan() join s in v.Sacks on s.Owner.Key == m.Id join w in v.Mills on w.Place == m.Mill?.Key select "{m.Id} {s.Id} {w.Land}"),
+        AnyTurn(from w in v.Mills where w.Land == "north" join m in v.Millers on m.Mill?.Key == w.Place join s in v.Sacks on s.Owner.Key == m.Id select "{s.Id} {w.Place}"),
+    ]
+}
+
+List<string> JoinsIn(ValleyIn v, int low, int high, List<int> ids) {
+    return [
+        AnyTurn(from m in v.Millers join s in v.Sacks on s.Owner.Key == m.Id select "{m.Name} {s.Weight}"),
+        AnyTurn(from s in v.Sacks where s.Day == 3 join m in v.Millers on m.Id == s.Owner.Key where m.Age < high select "{m.Id} {s.Id}"),
+        AnyTurn(from m in v.Millers where m.Age > low join s? in v.Sacks on s.Owner.Key == m.Id select "{m.Id} {s?.Weight ?? 0L}"),
+        AnyTurn(from m in v.Millers join s in v.Sacks on s.Mark == m.Name select "{m.Id} {s.Id}"),
+        AnyTurn(from m in v.Millers from s in v.Sacks where s.Day > m.Age - 12 && s.Day <= m.Age - 9 select "{m.Id} {s.Id}"),
+        AnyTurn(from i in ids join m? in v.Millers on m.Id == i select "{i} {m?.Name ?? "none"}"),
+        InTurn(from m in v.Millers where m.Age > low order by m.Age, m.Id join s in v.Sacks on s.Owner.Key == m.Id order by s.Id select "{m.Id} {s.Id}"),
+        AnyTurn(from m in v.Millers join s in v.Sacks on s.Owner.Key == m.Id group by m.River select "{River ?? "none"} {sum s.Weight} {count}"),
+        Text1(from m in v.Millers join s in v.Sacks on s.Owner.Key == m.Id sum s.Weight),
+        AnyTurn(from m in v.Millers join s in v.Sacks on s.Owner.Key == m.Id join w in v.Mills on w.Place == m.Mill?.Key select "{m.Id} {s.Id} {w.Land}"),
+        AnyTurn(from w in v.Mills where w.Land == "north" join m in v.Millers on m.Mill?.Key == w.Place join s in v.Sacks on s.Owner.Key == m.Id select "{s.Id} {w.Place}"),
+    ]
+}
+
+// The row that a `Ref` names, which the list finds by a `join`, and a query inside a clause.
+List<string> | StoreFailed PathsOf(Valley v, Ref<Miller> owner, List<int> ids) {
+    return [
+        InTurn(from s in v.Sacks.Scan() order by s.Id select "{s.Id} {s.Owner.Name} {s.Owner.Age}"),
+        InTurn(from m in v.Millers.Scan() order by m.Id select "{m.Id} {m.Mill?.Land ?? "none"} {m.Elder?.Name ?? "nobody"}"),
+        InTurn(from s in v.Sacks.Scan() where s.Owner.Mill?.Land == "north" order by s.Id select s.Id),
+        InTurn(from s in v.Sacks.Scan() group by s.Owner order by sum s.Weight, Owner.Key select "{Owner.Name} {sum s.Weight}"),
+        InTurn(from s in v.Sacks where s.Owner.Key == 4 order by s.Id select "{s.Id} {s.Owner.Called()}"),
+        Text1(from s in v.Sacks where s.Owner == owner sum s.Weight),
+        InTurn(from m in v.Millers.Scan() order by m.Id select "{m.Id} {(from s in v.Sacks where s.Owner.Key == m.Id count)}"),
+        InTurn(from m in v.Millers.Scan() where (from s in v.Sacks where s.Owner.Key == m.Id any s.Weight > 300L) order by m.Id select m.Id),
+        InTurn(from i in ids order by i select (from m in v.Millers where m.Id == i select m.Name first) ?? "none"),
+        InTurn(from m in v.Millers.Scan() let most = (from s in v.Sacks where s.Owner.Key == m.Id max s.Weight) where most != null && most > 200L order by most, m.Id select m.Id),
+    ]
+}
+
+List<string> PathsIn(ValleyIn v, Ref<Miller> owner, List<int> ids) {
+    return [
+        InTurn(from s in v.Sacks join m in v.Millers on m.Id == s.Owner.Key order by s.Id select "{s.Id} {m.Name} {m.Age}"),
+        InTurn(from m in v.Millers join w? in v.Mills on w.Place == m.Mill?.Key join e? in v.Millers on e.Id == m.Elder?.Key order by m.Id select "{m.Id} {w?.Land ?? "none"} {e?.Name ?? "nobody"}"),
+        InTurn(from s in v.Sacks join m in v.Millers on m.Id == s.Owner.Key join w in v.Mills on w.Place == m.Mill?.Key where w.Land == "north" order by s.Id select s.Id),
+        InTurn(from s in v.Sacks group by s.Owner order by sum s.Weight, Owner.Key select "{v.Millers[Owner.Key].Name} {sum s.Weight}"),
+        InTurn(from s in v.Sacks where s.Owner.Key == 4 order by s.Id select "{s.Id} {v.Millers[4].Called()}"),
+        Text1(from s in v.Sacks where s.Owner == owner sum s.Weight),
+        InTurn(from m in v.Millers order by m.Id select "{m.Id} {(from s in v.Sacks where s.Owner.Key == m.Id count)}"),
+        InTurn(from m in v.Millers where (from s in v.Sacks where s.Owner.Key == m.Id any s.Weight > 300L) order by m.Id select m.Id),
+        InTurn(from i in ids order by i select (from m in v.Millers where m.Id == i select m.Name first) ?? "none"),
+        InTurn(from m in v.Millers let most = (from s in v.Sacks where s.Owner.Key == m.Id max s.Weight) where most != null && most > 200L order by most, m.Id select m.Id),
+    ]
+}
+
+test "queries over several tables and by several values give what the same queries over lists give, outside of a block and in one" within 120s {
+    Gone("joins.db")
+    store = OpenedAs<Valley>("joins.db")
+    valley = store.Tables()
+
+    mut mills = List<Mill>()
+    mut millers = List<Miller>()
+    mut sacks = List<Sack>()
+    for i in 0..<12 {
+        mills.Add(Mill("mill {i}", i % 3 == 0 ? "north" : "south"))
+        valley.Mills.Put(mills[i], wait: false) else { else => throw "it does not go in" }
+    }
+    for i in 0..<30 {
+        millers.Add(MillerAt(i))
+        valley.Millers.Put(millers[i], wait: false) else { else => throw "it does not go in" }
+    }
+    for i in 0..<50 {
+        sacks.Add(Sack(i, Ref.To<Miller>((i * 11) % 23), i % 9, long((i * 37) % 400), "n{i % 10}"))
+        valley.Sacks.Put(sacks[i], wait: false) else { else => throw "it does not go in" }
+    }
+    lists = ValleyIn(mills, millers, sacks)
+
+    ids = [3, 4, 21, 99, 4]
+    List<string?> rivers = ["r1", "none", null]
+    for low in [11, 20] {
+        for river in rivers {
+            several = SeveralOf(valley, low, low + 4, river, ids, 4294967316L) else { StoreFailed f => throw f.Why }
+            check several == SeveralIn(lists, low, low + 4, river, ids, 4294967316L)
+        }
+        joins = JoinsOf(valley, low, low + 4, ids) else { StoreFailed f => throw f.Why }
+        check joins == JoinsIn(lists, low, low + 4, ids)
+    }
+    owner = Ref.To<Miller>(7)
+    paths = PathsOf(valley, owner, ids) else { StoreFailed f => throw f.Why }
+    check paths == PathsIn(lists, owner, ids)
+
+    severalInBlock = store.Begin().Read(v => SeveralOf(v, 11, 15, "r1", ids, 4294967316L)) else { else => throw "the block does not run" }
+    check severalInBlock == SeveralIn(lists, 11, 15, "r1", ids, 4294967316L)
+    joinsInBlock = store.Begin().Read(v => JoinsOf(v, 11, 15, ids)) else { else => throw "the block does not run" }
+    check joinsInBlock == JoinsIn(lists, 11, 15, ids)
+    pathsInBlock = store.Begin().Read(v => PathsOf(v, owner, ids)) else { else => throw "the block does not run" }
+    check pathsInBlock == PathsIn(lists, owner, ids)
+    Gone("joins.db")
+}

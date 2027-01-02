@@ -1,0 +1,18 @@
+// expect: output
+// | 4
+// | 12
+// | 1
+// rules: D16, V9, W1
+
+// a method of a `data` type may have the name of a type or a function that every file sees: in the type the name alone is the method, and
+// after the value's `.` it is as well
+data Row(int N) {
+    pub int IoKind() => N * 2
+    pub int Invalid(int more) => IoKind() + more + N * 2
+    pub int ParseKind() => 1
+}
+
+r = Row(2)
+print(r.IoKind())
+print(r.Invalid(4))
+print(r.ParseKind())

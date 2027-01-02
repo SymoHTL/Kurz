@@ -1,0 +1,40 @@
+// expect: output
+// | 0 1 13
+// | 6 16 0
+// | 0 0
+// rules: R18
+
+// The bytes of a vector moved up or down by a count, with zeros behind them, by the instruction of x86-64's baseline and by a plain loop elsewhere.
+int Moved(int lane, int bytes) => lane + bytes >= 0 && lane + bytes < 16 ? lane + bytes + 1 : 0
+
+string Up() {
+    if X86.Sse2.IsSupported {
+        v = X86.Sse2.ShiftLeftLogical128BitLane(Vector128.Create(byte(1), byte(2), byte(3), byte(4), byte(5), byte(6), byte(7), byte(8), byte(9), byte(10), byte(11), byte(12), byte(13), byte(14), byte(15), byte(16)), 3)
+        return "{v.GetElement(2)} {v.GetElement(3)} {v.GetElement(15)}"
+    }
+
+    return "{Moved(2, -3)} {Moved(3, -3)} {Moved(15, -3)}"
+}
+
+string Down() {
+    if X86.Sse2.IsSupported {
+        v = X86.Sse2.ShiftRightLogical128BitLane(Vector128.Create(byte(1), byte(2), byte(3), byte(4), byte(5), byte(6), byte(7), byte(8), byte(9), byte(10), byte(11), byte(12), byte(13), byte(14), byte(15), byte(16)), 5)
+        return "{v.GetElement(0)} {v.GetElement(10)} {v.GetElement(11)}"
+    }
+
+    return "{Moved(0, 5)} {Moved(10, 5)} {Moved(11, 5)}"
+}
+
+// a count of 16 or more leaves zeros alone
+string Past() {
+    if X86.Sse2.IsSupported {
+        v = X86.Sse2.ShiftLeftLogical128BitLane(Vector128.Create(-1), 16)
+        return "{v.GetElement(0)} {v.GetElement(3)}"
+    }
+
+    return "{Moved(0, 16)} {Moved(15, 16)}"
+}
+
+print(Up())
+print(Down())
+print(Past())

@@ -1,0 +1,162 @@
+// ---- `+=` and its kin (M12) -------------------------------------------------------------------------------------------------
+
+// M12: an operator with the `=` behind it, one sign (LexSign).
+bool IsCompound(Token t) => t.Kind == Tk.Sign && Has(["+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="], t.Text)
+
+// Whether the token behind a name writes the variable of that name: `=`, or `+=` and its kin.
+bool IsWrite(Token t) => IsSign(t, "=") || IsCompound(t)
+
+// M12: `target += right`, at its operator, read as `target = target + right` whose sum is marked (Infix). What the line runs, it runs once, the
+// right side first and then the target's indexes, as an assignment does (M4): each but a literal is put in a variable of the line's own in
+// front of it, both inside an `if true`, which this compiler makes. A name is no exception, since it may be that of a property, whose code
+// can change what the line reads (K7).
+Stmt | Fail CompoundWrite(Cursor c, Expr target, int line) {
+    if !Has(["<<=", ">>="], Peek(c).Text) { // Y21: `<<` is no sign that a change puts another one for
+        SignMet(c)
+    }
+
+    op = Take(c)
+    called = FieldOfCall(target)
+    if !called && !IsPlace(target) {
+        return NoPlace(target, op.Line)
+    }
+
+    SkipNewlines(c)
+    mut right = ParseExpr(c)
+    if called {
+        return Gives(line, Call(line, "= ", [PathStart(target), right]), true) // M4: its path starts at no variable, as an assignment's (MemberStatement)
+    }
+    mut items = List<Stmt>()
+    if !IsFixedNumber(right) {
+        right = HeldOnce(c, right, mut items) // M4: the value is evaluated before the path
+    }
+
+    place = Placed(c, target, mut items)
+    written = WriteOf(place, Infix(op.Line, op.Text.Substring(0, op.Text.Bytes.Count - 1), place, right, true), line)
+    if items.Count == 0 {
+        return written
+    }
+
+    items.Add(written)
+    return If(line, 0, Truth(line, true), Block(items), Block(List<Stmt>()))
+}
+
+// Whether a value is that of `target += right`.
+bool IsSum(Expr value) => match value {
+    Infix b => b.Compound
+    else => false
+}
+
+// The operator as its line writes it, `+=` among them.
+string WrittenSign(Infix b) => b.Compound ? "{b.Op}=" : b.Op
+
+// M12, T18: the help line of `s += "x"`, which no text takes.
+string JoinHelp(Emit e, Infix b, Type left) {
+    target = b.Compound && b.Op == "+" && left == StringType() ? TreeText(e, b.Left) : ""
+    return target == "" ? "" : "write `{target} = \"\{{target}}...\"`, with what the text gains in place of the dots"
+}
+
+// The target with each index and each pointer in a variable of its own, which `held` declares.
+Expr Placed(Cursor c, Expr target, mut List<Stmt> held) {
+    match target {
+        Member m => {
+            within = Placed(c, m.Target, mut held)
+            return m with { Target = within }
+        }
+        Call k => {
+            if k.Callee != "[]" {
+                return target
+            }
+
+            within = Placed(c, k.Args[0], mut held)
+            index = k.Args[1]
+            return k with { Args = [within, IsFixedNumber(index) ? index : HeldOnce(c, index, mut held)] }
+        }
+        Unary u => return u.Op != "*" ? target : Unary(u.Line, "*", HeldOnce(c, u.Operand, mut held))
+        else => return target
+    }
+}
+
+Expr HeldOnce(Cursor c, Expr value, mut List<Stmt> held) {
+    id = HiddenName(c, "once")
+    held.Add(Declare(LineOf(value), false, NoType(), id, value, true))
+    return Name(LineOf(value), id)
+}
+
+// A value of literals alone, which is read as often as it stands.
+bool IsFixedNumber(Expr x) => Literal(x) || UnitOnly(x) || match x {
+    Str => true
+    Letter => true
+    else => false
+}
+
+// M4, M9, R10: the assignment of a value to a place: a variable; a path of fields from one; an item, the call of `[]=` with the list, the position
+// and the value; a field after an item, the call of `[.]=` with the place and the value (AssignInto); and what a pointer points to, the call of
+// `*=` with the pointer and the value, with the names of the fields after it.
+Stmt WriteOf(Expr target, Expr value, int line) {
+    fields = FieldsAfter(target)
+    match PathStart(target) {
+        Name n => return fields == "" ? Assign(line, n.Id, value) : SetField(line, n.Id, fields.Split("."), value)
+        Unary u => return Run(line, Call(line, "*={fields}", [u.Operand, value]))
+        Call k => {
+            mut args = fields == "" ? k.Args : [target]
+            args.Add(value)
+            return Run(line, Call(line, fields == "" ? "[]=" : "[.]=", args))
+        }
+        else => return Gives(line, value, true)
+    }
+}
+
+// M12: C#'s `++` and `--`, which Kurz has not, in front of a value: the sign at the cursor, twice with nothing between.
+void | Fail RefuseStep(Cursor c) {
+    t = Peek(c)
+    if (IsSign(t, "+") || IsSign(t, "-")) && IsSign(PeekAt(c, 1), t.Text) && !PeekAt(c, 1).Gap {
+        return NoStep(t)
+    }
+}
+
+// The same behind a value: the sign that `op` is stands once more, and no value follows it.
+void | Fail RefuseStepAfter(Cursor c, Token op) {
+    if (op.Text == "+" || op.Text == "-") && IsSign(Peek(c), op.Text) && !Peek(c).Gap && !MayStart(PeekAt(c, 1)) {
+        return NoStep(op)
+    }
+}
+
+Fail NoStep(Token sign) => Fail(sign.Line, "syntax", sign.Text == "+" ? "`++` is no operator: write `n += 1` (M12)" : "`--` is no operator: write `n -= 1`, or `-(-n)` for a value negated twice (M12)")
+
+// M12: the value of `b += 10` on a target narrower than `int`, which has the target's type where T28 gives `int`: the right side has to widen into
+// it, or be a constant it holds, and what leaves the type is an overflow (T5). A shift takes any count modulo 32 and drops the bits that leave the
+// type, as one on the promoted value does (T22).
+Value | Fail InTarget(Emit e, Infix b, Value left, Value right) {
+    op = b.Op
+    type = left.Type
+    if op == "<<" || op == ">>" {
+        moved = BitsOf(e, b with { Compound = false }, left, right)
+        return Value(type, moved.Fixed ? moved.Ir : Got(e, "trunc i32 {moved.Ir} to {Ir(type)}"), false)
+    }
+
+    constant = KnownConstant(e, b.Right)
+    if (op == "/" || op == "%") && constant && right.Ir == "0" {
+        return Fail(b.Line, "constant-divide-by-zero", "`{op}=` by a constant zero can never succeed (T25)")
+    }
+
+    r = constant && WideInRange(ConstantOf(right), type) ? Value(type, right.Ir, true) : Coerce(e, right, type, LineOf(b.Right))
+    if op == "+" || op == "-" || op == "*" {
+        return Arithmetic(e, op == "+" ? "add" : op == "-" ? "sub" : "mul", left, r, type, b.Line)
+    }
+
+    if op == "/" || op == "%" {
+        return Divide(e, op == "/", left, r, type, b.Line)
+    }
+
+    instruction = match op {
+        "+%" => "add"
+        "-%" => "sub"
+        "*%" => "mul"
+        "&" => "and"
+        "|" => "or"
+        else => "xor"
+    }
+
+    return Value(type, Got(e, "{instruction} {Ir(type)} {left.Ir}, {r.Ir}"), false)
+}

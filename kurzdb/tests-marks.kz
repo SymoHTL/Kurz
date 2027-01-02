@@ -1,0 +1,104 @@
+// The marks as a program writes them. Which entries the indexes then have is held by `tests-index.kz`.
+
+data Guest([Key] int Id, [Unique] string Email, [Unique] int? Seat, string Name)
+data Drink([Key] int Id, string Name)
+data Party(Table<int, Guest> Guests, Table<int, Drink> Drinks)
+
+string Welcomed(void | Taken | StoreFailed | Unsure put) {
+    match put {
+        void => return "in"
+        Taken t => return "{t.Field} is taken"
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+    }
+}
+
+string Admitted(bool | Taken | StoreFailed | Unsure insert) {
+    match insert {
+        bool b => return b ? "in" : "there"
+        Taken t => return "{t.Field} is taken"
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+    }
+}
+
+// one row after the other, in calls of their own or in one block, and what each `Put` said
+List<string> Arrivals(Store<Party> store, List<Guest> guests, bool block) {
+    if !block {
+        guestsNow = store.Tables().Guests
+        mut said = List<string>()
+        for g in guests {
+            said.Add(Welcomed(guestsNow.Put(g)))
+        }
+        return said
+    }
+
+    return store.Begin().Write(tx => {
+        mut said = List<string>()
+        for g in guests {
+            said.Add(Welcomed(tx.Guests.Put(g)))
+        }
+        return said
+    }) else {
+        StoreFailed f => throw ToldBy(f)
+        Unsure => throw "unsure"
+        GivenUp => throw "given up"
+    }
+}
+
+test "a value of a field with [Unique] is taken while its row has it, in a block and outside of one" within 60s {
+    for block in [false, true] {
+        Gone("marks-a.db")
+        store = OpenedAs<Party>("marks-a.db")
+        guests = store.Tables().Guests
+        said = Arrivals(store, [
+            Guest(1, "ann", null, "Ann"),
+            Guest(2, "ann", null, "Ben"),
+            Guest(2, "ben", null, "Ben"),
+            // the same row again, and with another name
+            Guest(1, "ann", null, "Anna"),
+            Guest(1, "ann", 7, "Anna"),
+            Guest(3, "cy", 7, "Cy"),
+            Guest(3, "cy", 8, "Cy"),
+            // what a row had is free once it has another one
+            Guest(1, "ann", 9, "Anna"),
+            Guest(2, "ben", 7, "Ben"),
+            // of two that are taken the first one is named
+            Guest(4, "cy", 7, "Di")
+        ], block)
+        check(said == ["in", "Email is taken", "in", "in", "in", "Seat is taken", "in", "in", "in", "Email is taken"])
+        // nothing of a refused row went in, and all of the others did
+        Fine(() => {
+            check(guests.Range(0, 10) == [Guest(1, "ann", 9, "Anna"), Guest(2, "ben", 7, "Ben"), Guest(3, "cy", 8, "Cy")])
+            check(guests.Delete(3))
+        })
+        check(Welcomed(guests.Put(Guest(4, "cy", 8, "Di"))) == "in")
+    }
+    Gone("marks-a.db")
+}
+
+test "Insert says that the key is there, and otherwise what is taken" within 60s {
+    Gone("marks-b.db")
+    store = OpenedAs<Party>("marks-b.db")
+    guests = store.Tables().Guests
+    check(Admitted(guests.Insert(Guest(1, "ann", null, "Ann"))) == "in")
+    check(Admitted(guests.Insert(Guest(1, "ben", null, "Ben"))) == "there")
+    check(Admitted(guests.Insert(Guest(2, "ann", null, "Ben"))) == "Email is taken")
+    Fine(() => {
+        check(guests.Range(0, 10) == [Guest(1, "ann", null, "Ann")])
+    })
+    Gone("marks-b.db")
+}
+
+test "a table without a mark has no value that can be taken" within 60s {
+    Gone("marks-c.db")
+    store = OpenedAs<Party>("marks-c.db")
+    drinks = store.Tables().Drinks
+    // this compiles since `Drink` has no mark: neither call has a case `Taken`
+    Fine(() => {
+        drinks.Put(Drink(1, "tea"))
+        check(drinks.Insert(Drink(2, "tea")))
+        check(drinks.Range(0, 10) == [Drink(1, "tea"), Drink(2, "tea")])
+    })
+    Gone("marks-c.db")
+}

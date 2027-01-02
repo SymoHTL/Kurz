@@ -1,0 +1,17 @@
+// expect: error type-mismatch at 13
+// rules: D25
+
+data IndexAttribute : Attribute
+data KeyAttribute : IndexAttribute
+data OtherAttribute : IndexAttribute
+
+data User([Key] [Other] int Id)
+
+// both attributes of `Id` are an `IndexAttribute`, and the read gives one
+void Show<T>() {
+    for f in T.Fields {
+        print(f.Attribute<IndexAttribute>() == null)
+    }
+}
+
+Show<User>()

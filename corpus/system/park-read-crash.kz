@@ -1,0 +1,65 @@
+// expect: output
+// | CalleeCrashed
+// | done
+// | slept
+// threads: 1
+// rules: S10, U20
+
+// the crash of a child of `Napper` escalates (U25) while `Outer` waits in the poller on its read, and the fall takes the read's wait out
+// of the poller and off the timers and gives the caller `callee-crashed` (U20), which `Caller`'s policy prints. The byte written to the
+// connection after it
+// reaches no wait whose block the crash freed, and the scheduler, which has nothing to run during the top-level code's sleep,
+// finds nothing registered with the poller
+actor Child {
+    pub void Boom() {
+        throw "boom"
+    }
+}
+
+actor Napper {
+    pub int Outer(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return -1
+        }
+
+        child = spawn Child() on crash escalate
+        send child.Boom()
+        mut buffer = Bytes()
+        n = stream.Read(mut buffer, 1) else {
+            IoError e => return -2
+        }
+
+        return n
+    }
+}
+
+actor Caller(Napper N) {
+    pub void Go(int port) {
+        print(N.Outer(port))
+    }
+
+    pub string Done() => "done"
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    napper = spawn Napper()
+    c = spawn Caller(napper) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    send c.Go(listener.Port)
+    server = listener.Accept()
+    print(c.Done())
+    server.Write("x".Bytes)
+    Environment.Sleep(20ms)
+    print("slept")
+}
+
+Main() else {
+    IoError e => print(e)
+}

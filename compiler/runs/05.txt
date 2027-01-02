@@ -1,0 +1,4697 @@
+//// fenced
+// expect: output
+// | abc
+// | abcd
+// | abcd
+// | abcd
+// | [abcde: 1]
+// | abcdef
+// | 7
+// | abcdefgi
+// | 7
+// | tb1
+// | tb2
+// | x
+// | xy
+// | 0123456789101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990
+// | 190
+// | 192
+// | 384
+// | abcdefgh!
+// | abcd?
+// | abcd
+// | old?
+// | old
+// | old
+// | got abcd
+// | 1
+// | abcde
+// build: test
+
+class Box(string Text)
+
+class Doc(mut string Text) {
+    pub string Reset() {
+        Text = "new"
+        return "?"
+    }
+
+    pub void Run() {
+        Grow(mut Text, this)
+    }
+}
+
+void Exclaim(mut string text) {
+    text = "{text}!"
+}
+
+void Grow(mut string text, Doc d) {
+    text = "{text}{d.Reset()}"
+}
+
+string Echo(string text) => text
+
+actor Shelf {
+    pub void Keep(string text) {
+        print("got {text}")
+    }
+
+    pub int Done() => 1
+}
+
+mut s = "ab"
+s = "{s}c"
+kept = s
+s = "{s}d"
+print(kept)
+box = Box(s)
+items = [s]
+doc = Doc(s)
+s = "{s}e"
+print(box.Text)
+print(items[0])
+print(doc.Text)
+mut keys = Map<string, int>()
+keys[s] = 1
+s = "{s}f"
+print(keys)
+f = () => s
+s = "{s}g"
+print(f())
+bytes = s.Bytes
+s = "{s}h"
+print(bytes.Count)
+match string.FromUtf8(bytes) {
+    string t => {
+        mut shared = t
+        shared = "{shared}i"
+        print(shared)
+    }
+    InvalidUtf8 e => print(e.At)
+}
+print(bytes.Count)
+mut tb = TextBuilder()
+tb.Append("tb")
+mut made = tb.ToString()
+made = "{made}1"
+tb.Append("2")
+print(made)
+print(tb.ToString())
+mut lit = "x"
+lit = "{lit}y"
+print("x")
+print(lit)
+mut grown = ""
+mut held = ""
+for i in 0..<100 {
+    grown = "{grown}{i}"
+    if i % 10 == 0 {
+        held = grown
+    }
+}
+print(held)
+print(grown.Bytes.Count)
+mut twice = "ab"
+twice = "{twice}c"
+for i in 0..<6 {
+    twice = "{twice}{twice}"
+}
+print(twice.Bytes.Count)
+twice = "{twice}{Echo(twice)}"
+print(twice.Bytes.Count)
+Exclaim(mut s)
+print(s)
+doc.Text = "{doc.Text}?"
+print(doc.Text)
+print(box.Text)
+mut mine = "o"
+mine = "{mine}l"
+mine = "{mine}d"
+other = Doc(mine)
+other.Run()
+print(other.Text)
+print(mine)
+other.Text = "x"
+print(mine)
+shelf = spawn Shelf()
+mut sent = "ab"
+sent = "{sent}c"
+sent = "{sent}d"
+send shelf.Keep(sent)
+sent = "{sent}e"
+print(shelf.Done())
+print(sent)
+//// fenced
+// expect: output
+// | true
+// build: test
+
+match TcpListener.Bind("[::1]:0") {
+    TcpListener l => print(l.Port > 0)
+    IoError e => print("{e.Kind} {e.Code}")
+}
+//// fenced
+// expect: output
+// | bound
+// | bound
+// | bound
+// | InvalidInput 0
+// | InvalidInput 0
+// | InvalidInput 0
+// | InvalidInput 0
+// | NotFound 0
+// | InvalidInput 0
+// build: test
+// system: linux
+
+void Try(string address) {
+    match TcpListener.Bind(address) {
+        TcpListener => print("bound")
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+}
+
+Try("127.0.0.1:+0")
+Try("127.0.0.1:00000")
+Try("127.1:0")
+Try("127.0.0.1:")
+Try("127.0.0.1:-1")
+Try("127.0.0.1:0x10")
+Try("[::1]:x")
+Try(":0")
+Try("127.0.0.1:0\0")
+//// fenced
+// expect: output
+// | data 7.db 7.db .db /7.db 10 2.db
+// build: test
+
+string Named(int n) => "data/{n}.db"
+mut path = Named(7)
+folder = Path.GetDirectoryName(path)
+name = Path.GetFileName(path)
+same = Path.GetFileName(name)
+both = Path.Combine(folder, name)
+alone = Path.Combine(path, "/{name}")
+itself = Path.Combine(path, "")
+path = Named(8)
+print("{folder} {name} {same} {Path.GetExtension(both)} {alone} {itself.Bytes.Count} {Path.GetFileName(Path.Combine(Named(1), Named(2)))}")
+//// fenced
+// expect: output
+// | accepted
+// | true
+// | accepted
+// | 98
+// | 3
+// | 1
+// | -11
+// | -11
+// build: test
+// allow: raw native
+// system: linux
+
+static mut int armed = 0
+
+// the next call on a handle meets a `Close` of it while it is in flight: of a file (1) or of a socket (2)
+void ArmClose(int kind) {
+    raw {
+        armed = kind
+    }
+}
+extern "C" {
+    int fcntl(int fd, int command, ...)
+}
+
+// whether the descriptor is open, by `F_GETFD` (1)
+bool Open(int fd) {
+    mut open = false
+    raw {
+        open = fcntl(fd, 1) >= 0
+    }
+
+    return open
+}
+void | IoError Take(TcpListener l) {
+    s = l.Accept()
+    print("accepted")
+    s.Close()
+}
+
+void | IoError Rebind(int port) {
+    again = TcpListener.Bind("127.0.0.1:{port}")
+    print(again.Port == port)
+}
+
+void | IoError Race() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    port = listener.Port
+    first = TcpStream.Connect("127.0.0.1:{port}")
+    second = TcpStream.Connect("127.0.0.1:{port}")
+    ArmClose(2)
+    Take(listener) else {
+        IoError e => print(e)
+    }
+
+    // the listener's, the program's descriptor after its poller's, 3, which the first socket makes
+    print(Open(4))
+    Take(listener) else {
+        IoError e => print(e.Code)
+    }
+
+    Rebind(port) else {
+        IoError e => print(e.Code)
+    }
+
+    pair = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{pair.Port}")
+    server = pair.Accept()
+    client.Write("abcd".Bytes)
+    mut bytes = Bytes()
+    ArmClose(2)
+    print(server.Read(mut bytes, 3))
+    print(server.Read(mut bytes, 1) else {
+        IoError e => -e.Code
+    })
+
+    ArmClose(2)
+    client.Write("e".Bytes) else {
+        IoError e => print(e.Code)
+    }
+
+    idle = TcpStream.Connect("127.0.0.1:{pair.Port}")
+    idle.SetReadTimeout(100ms)
+    ArmClose(2)
+    print(idle.Read(mut bytes, 1) else {
+        IoError e => -e.Code
+    })
+
+    looked = TcpStream.Connect("127.0.0.1:{pair.Port}")
+    looked.SetReadTimeout(100ms)
+    ArmClose(2)
+    print(looked.Fill(mut bytes) else {
+        IoError e => -e.Code
+    })
+
+    timed = TcpListener.Bind("127.0.0.1:0")
+    a = TcpStream.Connect("127.0.0.1:{timed.Port}")
+    ArmClose(2)
+    a.SetReadTimeout(1s)
+    a.SetWriteTimeout(1s) else {
+        IoError e => print(e.Code)
+    }
+
+    ArmClose(2)
+    timed.SetAcceptTimeout(1s)
+    timed.SetAcceptTimeout(1s) else {
+        IoError e => print(e.Code)
+    }
+
+    first.Close()
+    second.Close()
+}
+
+Race() else {
+    IoError e => print(e)
+}
+//// fenced
+// expect: output
+// | 62 11658690970028673383 11658690970028673383 12173021322381847387 12688580134066026185
+// | 403 2339243468491361508 18315866579563317501 660923478317763670 9265479718449431880
+// | 3553 12763253574312430163 3468932142916393062 6624816521621911521 1961022847545908041
+// | 48262 2358579723592474589 6806867980100629972 9108796512064967771 10663027782758637409
+// | 31 5121889752606456614 14654681320532365028 5121889752606456614 7117401481788424486
+// | 362 14421041639699621322 17005690902526842339 13821108635452927742 8287843612770529926
+// | 4048 387342526482949902 15859608672009434071 10261763631929278470 8389427620513979414
+// | 26969 18188627187555949437 11377526172056469823 7723350682733320465 13761914235171707937
+// | 39 15714568292553653753 16502032167982260720 15714568292553653753 15714568292553653753
+// | 314 6248619029841000468 12940857390875899021 568296161146358134 5983672069908798862
+// | 1436 4942057606221464507 13453539779019386177 91931072130460197 16621652633667952253
+// | 44848 11025207417751379945 13711062630752551136 7685576962587619323 2950974893097891053
+// | 21 12434443031839342012 12434443031839342012 14346512074930694444 15610212687858684728
+// | 164 9102995012246392866 15897933389522571723 2666327463394528874 5675199975612147234
+// | 1822 5780572463740060474 2069003472083344243 787709656814741234 51993694258145450
+// | 36736 16124031844468448788 8113583307753410273 15596422186925552284 10228157459951142688
+// | 202 1717812878182836348 10866284098995753829 4117404063402936556 9080087684294877312
+// | 36 17308366759579207588 17144128673810286922 17308366759579207588
+// | 143 12225097963334602533 12649979983265188147 12225097963334602533
+// | 1643 17852244977048563817 1567938662620728588 17852244977048563817
+// | 34 17065829596305137134 14284250285040279472 17065829596305137134
+// build: test
+
+ulong Step(ulong state) => state *% 6364136223846793005UL +% 1442695040888963407UL
+
+ulong Fnv(ulong hash, ulong code) => (hash ^ code) *% 1099511628211UL
+
+ulong Hashed(List<double> xs, bool zeros) {
+    mut ulong hash = 14695981039346656037UL
+    for x in xs {
+        mut ulong code = ulong(int(x) + 1000000)
+        if zeros && x == 0.0 && 1.0 / x < 0.0 {
+            code = 1UL
+        }
+
+        hash = Fnv(hash, code)
+    }
+
+    return hash
+}
+
+ulong Texts(List<decimal?> xs) {
+    mut ulong hash = 14695981039346656037UL
+    for x in xs {
+        for b in "{x}".Bytes {
+            hash = Fnv(hash, ulong(b))
+        }
+
+        hash = Fnv(hash, 44UL)
+    }
+
+    return hash
+}
+
+ulong Plain(List<decimal> xs) {
+    mut ulong hash = 14695981039346656037UL
+    for x in xs {
+        for b in "{x}".Bytes {
+            hash = Fnv(hash, ulong(b))
+        }
+
+        hash = Fnv(hash, 44UL)
+    }
+
+    return hash
+}
+
+List<double> Shape(int shape, int length, ulong start, int span) {
+    mut ulong state = start
+    mut xs = List<double>()
+    while xs.Count < length {
+        state = Step(state)
+        i = xs.Count
+        r = int((state >> 33) % ulong(span))
+        mut value = r - span / 2
+        if shape == 1 {
+            value = (i % span) / 2 - span / 4
+        } else if shape == 2 {
+            value = span / 2 - i % span
+        } else if shape == 3 {
+            value = span / 4 - (i % span) / 2
+        } else if shape == 4 {
+            value = i / 2 - length / 4
+        } else if shape == 5 {
+            value = length / 2 - i
+        } else if shape == 6 {
+            value = r % 3 - 1
+        } else if shape == 7 && r % 4 != 0 {
+            value = i / 3 - length / 6
+        }
+
+        mut x = double(value)
+        if value == 0 && (state >> 20) % 2UL == 1UL {
+            x = -0.0
+        }
+
+        xs.Add(x)
+    }
+
+    return xs
+}
+
+void Report(List<double> xs) {
+    mut a = xs
+    a.Sort()
+    mut b = xs
+    b.SortUnstable()
+    mut c = xs
+    c.SortBy(x => int(x) % 5)
+    mut d = xs
+    d.SortBy(x => "{int(x) % 7}")
+    print("{xs.Count} {Hashed(a, true)} {Hashed(b, false)} {Hashed(c, true)} {Hashed(d, true)}")
+}
+
+void Run(int rounds, int big) {
+    mut ulong seed = 24680UL
+    for n in 0..<rounds {
+        seed = seed *% 2862933555777941757UL +% 3037000493UL
+        r = int((seed >> 33) % 60000UL)
+        mut length = 21 + r % 44
+        if n % 4 == 1 {
+            length = 65 + r % 448
+        } else if n % 4 == 2 {
+            length = 513 + r % 3584
+        } else if n % 4 == 3 {
+            length = 4097 + r
+        }
+
+        Report(Shape((n / 4) % 8, length, seed, 2 + int((seed >> 10) % 300UL)))
+    }
+
+    if big > 0 {
+        Report(Shape(0, big, 97531UL, 1000))
+    }
+
+    mut List<double> falling = [-0.0, 0.0]
+    for k in 1..<201 {
+        falling.Add(double(-k))
+    }
+
+    Report(falling)
+
+    List<decimal?> pool = [1.5m, 1.50m, null, -3.25m, -3.250m, 2m, 2.0m, 0.1m]
+    List<decimal> plain = [1.5m, 1.50m, 0m, -3.25m, -3.250m, 2m, 2.0m, 0.1m]
+    for m in 0..<rounds / 4 {
+        seed = seed *% 2862933555777941757UL +% 3037000493UL
+        r = int((seed >> 33) % 60000UL)
+        mut length = 21 + r % 44
+        if m % 3 == 1 {
+            length = 65 + r % 106
+        } else if m % 3 == 2 {
+            length = 171 + r % 2830
+        }
+
+        mut List<decimal?> ds = []
+        mut List<decimal> es = []
+        mut ulong state = seed
+        while ds.Count < length {
+            state = Step(state)
+            k = int((state >> 33) % 8UL)
+            ds.Add(pool[k])
+            es.Add(plain[k])
+        }
+
+        mut e = ds
+        e.Sort()
+        mut f = es
+        f.Sort()
+        mut g = ds
+        g.SortBy(x => x)
+        print("{ds.Count} {Texts(e)} {Plain(f)} {Texts(g)}")
+    }
+}
+
+Run(16, 0)
+//// fenced
+// expect: output
+// | one
+// | two
+// | 0
+// build: test
+
+void | IoError | InvalidUtf8 Show() {
+    File.WriteAll("lines-closed.txt", "one\ntwo\n".Bytes)
+    f = File.Open("lines-closed.txt")
+    File.Delete("lines-closed.txt")
+    for line in f.Lines() {
+        print(line)
+        break
+    }
+
+    for line in f.Lines() {
+        print(line)
+    } else {
+        IoError e => print(e.Code)
+    }
+
+    mut buffer = Bytes()
+    print(f.Read(mut buffer, 4) else {
+        IoError e => -e.Code
+    })
+}
+
+Show() else {
+    IoError e => print(e)
+    InvalidUtf8 u => print(u)
+}
+//// fenced
+// expect: output
+// | Bob
+// | gone
+// | gone
+// | Bob
+// | Bob
+// | [Bob, null, null]
+// | Bob
+// | gone
+// | gone
+// | Bob null
+// | Bob
+// | false
+// | Bob null
+// | Bob
+// | Fay
+// | gone
+// | freed
+// | Gus
+// | Gus
+// build: test
+
+class Owner(string Name) {
+    pub string Text() => Name
+}
+
+class Pet(string Name, mut weak Owner? Keeper)
+
+class Club(mut List<weak Owner?> Members)
+
+data Tag(string Label, weak Owner? By)
+
+weak Owner? Remember(weak Owner? w) {
+    return w
+}
+
+string NameOf(weak Owner? w) => w?.Name ?? "gone"
+
+Pet Adopt() {
+    ann = Owner("Ann")
+    return Pet("Rex", ann)
+}
+
+o = Owner("Bob")
+p = Pet("Tom", o)
+print(NameOf(p.Keeper))
+lost = Adopt()
+print(NameOf(lost.Keeper))
+p.Keeper = Owner("Cy")
+print(NameOf(p.Keeper))
+held = Remember(o)
+print(held?.Name ?? "none")
+p.Keeper = o
+if p.Keeper != null {
+    print(p.Keeper.Name)
+}
+
+c = Club(List<weak Owner?>())
+c.Members.Add(o)
+c.Members.Add(Owner("Eve"))
+c.Members.Add(null)
+print(c.Members)
+for m in c.Members {
+    print(m?.Name ?? "gone")
+}
+
+print("{p.Keeper} {c.Members[1]}")
+List<weak Owner?>? maybe = c.Members
+print(maybe?[0]?.Name ?? "gone")
+print(maybe?[1] != null)
+print("{maybe?[0]} {maybe?[2]}")
+t = Tag("x", o)
+print(NameOf(t.By))
+mut Owner? strong = Owner("Fay")
+weak Owner? faint = strong
+print(NameOf(faint))
+strong = null
+print(NameOf(faint))
+print(strong?.Name ?? "freed")
+mut Owner? gus = Owner("Gus")
+pg = Pet("Max", gus)
+Owner? kept = pg.Keeper
+gus = null
+print(NameOf(pg.Keeper))
+print(kept?.Name ?? "freed")
+//// fenced
+// expect: output
+// | 1
+// | 2
+// build: test
+// threads: 1
+
+actor Store(int N) {
+    pub int Get() => N
+}
+
+actor Front {
+    mut Store helper = spawn Store(1)
+
+    duration Reset() {
+        helper = spawn Store(2)
+        return 1s
+    }
+
+    pub int Ask() => helper.Get() within Reset()
+
+    pub int Now() => helper.Get()
+}
+
+f = spawn Front()
+print(f.Ask())
+print(f.Now())
+//// fenced
+// expect: output
+// | 8191 false
+// | 20000 false
+// | 1 false
+// | 4 true
+// build: test
+
+void | IoError | InvalidUtf8 Show() {
+    mut content = Bytes()
+    mut i = 0
+    while i < 8191 {
+        content.Add(byte(97))
+        i = i + 1
+    }
+
+    // the `\r` is the last byte of the first 8 KiB the buffer reads, and the `\n` after it the first of the next
+    content.AddRange("\r\n".Bytes)
+    i = 0
+    while i < 20000 {
+        content.Add(byte(98))
+        i = i + 1
+    }
+
+    content.AddRange("\nc\nend\r".Bytes)
+    File.WriteAll("lines-buffer.txt", content)
+    f = File.Open("lines-buffer.txt")
+    File.Delete("lines-buffer.txt")
+    for line in f.Lines() {
+        print("{line.Bytes.Count} {line.Contains('\r')}")
+    }
+}
+
+Show() else {
+    IoError e => print(e)
+    InvalidUtf8 u => print(u)
+}
+//// counted
+// expect: output
+// | bound 11001000
+// | match 11001001
+// build: test
+
+class Store(mut TextBuilder Text)
+
+store = Store(TextBuilder(12000000))
+store.Text.Append('a', 11000000)
+for i in 0..<store.Text.Bytes.Count / 11000 {
+    store.Text.Append("b")
+}
+print("bound {store.Text.Bytes.Count}")
+match store.Text.Bytes.Count {
+    11001000 => store.Text.Append("c")
+    else => print("else")
+}
+print("match {store.Text.Bytes.Count}")
+//// counted
+// expect: output
+// | 2 0 [1]
+// | rrrrpppprrrrpppprrrr[1, 4, 8, 4] [rrrr, qqqq] 0 | - [] -1
+// | rrrr[1] [rrrr] 1 | - [] -1
+// | kkkkeeeekkkk[1, 4, 4] [kkkk, eeee] 1 | mmmmeeee[1, 4] [mmmm] 1
+// | kkkk[1] [kkkk] 1 | mmmm[1] [mmmm] 1
+// | - [] -1 0 | mmmm[1] [mmmm] 1
+// | xxxxhhhh[1, 4] [xxxx, gggg] 1 | - [] -1 | xxxx[1] [xxxx] 1
+// | kkkkgggg[1, 4] [kkkk] 1 | oooogggg[1, 4] [oooo, gggg] 1 | oooo[1] [oooo] 1 true
+// | yyyygggg[1, 4] [yyyy, gggg] 1 true | yyyy[1] [yyyy] 1
+// | kkkkgggg[1, 4] [kkkk] 1 | oooo[1] [oooo, gggg] 1 true
+// | zzzzgggg[1, 4] - | zzzz[1] | - [] -1
+// | held 0
+// build: test
+
+data Leaf(string S, List<int> Ns) {
+    pub mut int Put(string text) {
+        S = "{S}{text}"
+        Ns.Add(text.Bytes.Count)
+        return Ns.Count
+    }
+
+    pub mut void Drop(Keep k) {
+        k.Both = Row(null, null, null)
+        k.All = []
+        S = "{S}!"
+        Ns.Add(1)
+    }
+}
+
+data Row(Leaf? In, List<string>? Names, Map<string, List<int>>? M)
+
+data Outer(Row? Of)
+
+data Deep(Leaf Sure)
+
+data Case(Deep? In)
+
+class Keep {
+    pub mut Row Both = Made("k")
+    pub mut List<Row> All = [Made("m"), Row(null, null, null)]
+    pub mut Outer? Out = Outer(Made("o"))
+
+    pub void Each(string text) {
+        Both.In?.Put(text)
+        All[0].In?.Put(text)
+        this.All[1].In?.Put(text)
+        this.Both.Names?.Add(text)
+    }
+}
+
+int Dropped(Keep k) {
+    k.Both = Row(null, null, null)
+    return 0
+}
+
+string Grown(string seed) => "{seed}{seed}{seed}{seed}"
+
+Row Made(string seed) {
+    mut named = Map<string, List<int>>()
+    named["a"] = [1]
+    return Row(Leaf(Grown(seed), [1]), [Grown(seed)], named)
+}
+
+string Of(Leaf? leaf) => leaf == null ? "-" : "{leaf.S}{leaf.Ns}"
+
+string Shown(Row row) => "{Of(row.In)} {row.Names ?? []} {row.M?.Count ?? -1}"
+
+string Within(Outer? outer) => Shown(outer?.Of ?? Row(null, null, null))
+
+void Changed(bool said) {
+    mut rows = [Made("r"), Row(null, null, null)]
+    kept = rows
+    first = rows[0].In?.Put(Grown("p")) ?? 0
+    none = rows[1].In?.Put(Grown("p")) ?? 0
+    rows[0].Names?.Add(Grown("q"))
+    rows[1].Names?.Add(Grown("q"))
+    gone = rows[0].M?.Remove("a")
+    text = rows[0].In?.S ?? ""
+    rows[0].In?.Put(text)
+    rows[0].In?.Put(kept[0].In?.S ?? "")
+    if said {
+        print("{first} {none} {gone ?? []}")
+        print("{Shown(rows[0])} | {Shown(rows[1])}")
+        print("{Shown(kept[0])} | {Shown(kept[1])}")
+    }
+
+    k = Keep()
+    both = k.Both
+    all = k.All
+    k.Each(Grown("e"))
+    k.Both.In?.Put(both.In?.S ?? "")
+    if said {
+        print("{Shown(k.Both)} | {Shown(k.All[0])}")
+        print("{Shown(both)} | {Shown(all[0])}")
+    }
+
+    k.Each(Grown("f"))
+    k.Both.In?.Drop(k)
+    k.All = all
+    k.All[0].In?.Drop(k)
+    if said {
+        print("{Shown(k.Both)} {k.All.Count} | {Shown(all[0])}")
+    }
+
+    // two `?.` on the way, and a member of a value after one: past an item, through a field of an instance and through a variable
+    mut outers = [Outer(Made("x")), Outer(null)]
+    before = outers
+    more = Grown("g")
+    outers[0].Of?.In?.Put(Grown("h"))
+    outers[1].Of?.In?.Put(more)
+    outers[0].Of?.Names?.Add(more)
+    Keep? maybe = Keep()
+    out = maybe?.Out
+    maybe?.Both.In?.Put(more)
+    maybe?.Out?.Of?.In?.Put(more)
+    maybe?.Out?.Of?.Names?.Add(more)
+    Keep? missing = null
+    missing?.Both.In?.Put(more)
+    if said {
+        print("{Within(outers[0])} | {Within(outers[1])} | {Within(before[0])}")
+        print("{Shown(maybe?.Both ?? Row(null, null, null))} | {Within(maybe?.Out)} | {Within(out)} {missing == null}")
+    }
+
+    // an item that may be `null`, asked by the first `?.`: a value whose list another variable holds, and an instance
+    mut List<Row?> spare = [Made("y"), null]
+    mut List<Keep?> keeps = [Keep(), null]
+    full = spare
+    for at in 0..<2 {
+        spare[at]?.In?.Put(more)
+        spare[at]?.Names?.Add(more)
+        keeps[at]?.Both.In?.Put(more)
+        keeps[at]?.Out?.Of?.Names?.Add(more)
+    }
+
+    if said {
+        print("{Shown(spare[0] ?? Row(null, null, null))} {spare[1] == null} | {Shown(full[0] ?? Row(null, null, null))}")
+        print("{Shown(keeps[0]?.Both ?? Row(null, null, null))} | {Within(keeps[0]?.Out)} {keeps[1] == null}")
+    }
+
+    // a member of the value after the only `?.`, and a sort whose lambda gives the instance another value while it goes on in the list it took
+    mut cases = [Case(Deep(Leaf(Grown("z"), [1]))), Case(null)]
+    cased = cases
+    for at in 0..<2 {
+        cases[at].In?.Sure.Put(more)
+    }
+
+    sorted = Keep()
+    sorted.Both.Names?.Add(more)
+    sorted.Both.Names?.SortBy(n => n.Bytes.Count + Dropped(sorted))
+    if said {
+        print("{Of(cases[0].In?.Sure)} {Of(cases[1].In?.Sure)} | {Of(cased[0].In?.Sure)} | {Shown(sorted.Both)}")
+    }
+}
+
+mut held = 0L
+for round in 0..<12 {
+    Changed(round == 0)
+    if round == 1 {
+        held = Allocator.Held()
+    }
+}
+
+print("held {Allocator.Held() - held}")
+//// counted
+// expect: output
+// | name second
+// | item first
+// | bound first
+// | this this
+// | this, bound bound
+// build: test
+
+data Line(string Name, long B)
+
+data Shelf(List<Line> Items) {
+    pub mut void Put() {
+        match Items[0].Name {
+            "first" => Items[1] = Line("this", 1)
+            else => print("else")
+        }
+        print("this {Items[1].Name}")
+        for i in 0..<Items[0].Name.Bytes.Count {
+            Items[i] = Line("bound", i)
+        }
+        print("this, bound {Items[4].Name}")
+    }
+}
+
+void Fill(mut List<Line> items) {
+    match items[0].Name {
+        "first" => items[1] = Line("second", 1)
+        else => print("else")
+    }
+    print("name {items[1].Name}")
+    match items[0] {
+        Line l => items[1] = Line(l.Name, 2)
+    }
+    print("item {items[1].Name}")
+    for i in 0..<items[0].Name.Bytes.Count {
+        items[i] = Line("first", i)
+    }
+    print("bound {items[4].Name}")
+}
+
+mut made = List<Line>()
+for i in 0..<1000000 {
+    made.Add(Line("none", 0))
+}
+made[0] = Line("first", 0)
+Fill(mut made)
+mut shelf = Shelf(made)
+made = []
+shelf.Put()
+//// counted
+// expect: output
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | a 1! 2 none
+// | new b 1!? 4
+// | new b 1!?
+// | c 1! 2 none
+// | c 1!# 2 none
+// | back 1! 1 none
+// | back 1!# 1 none
+// | 11
+// | 11
+// | none
+// | a 1!
+// | c 1!
+// | b 1# c 1!
+// | none
+// | e 1+ none
+// | d 1- none
+// | d 1- none
+// | a 1!
+// | none 101
+// | none 101
+// | m 1!
+// | m 1! 1
+// | none -1
+// | p 1!
+// | none -1
+// | m 2!
+// | none 201
+// | none 201
+// | p 2!
+// | none 201
+// | none 201
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | in 2!
+// | in 2!
+// | in 2! 301
+// | in 2! 301
+// | c 1!
+// | none
+// | x 1!
+// | 0
+// | d 1!
+// | none 1
+// | y 1!
+// | 0
+// | 0
+// build: test
+
+data Unit(string Name, List<int> Marks) {
+    pub mut void Gone(World w) {
+        w.One = null
+        Name = "{Name}!"
+        Marks.Add(2)
+        print("{Name} {Marks.Count} {w.One?.Name ?? "none"}")
+    }
+
+    pub mut void Changed(World w) {
+        w.One = null
+        Name = "{Name}!"
+        w.One = Unit("new {Name}", [7, 8, 9])
+        Name = "{Name}?"
+        Marks.Add(2)
+        print("{Name} {Marks.Count}")
+    }
+
+    pub mut void Twice(World w) {
+        w.One?.Gone(w)
+        Name = "{Name}#"
+        print("{Name} {Marks.Count} {w.One?.Name ?? "none"}")
+    }
+
+    pub mut void Back(World w) {
+        w.One = null
+        w.One = Unit("back {1}", [])
+        w.One?.Gone(w)
+        w.One = null
+        Name = "{Name}#"
+        print("{Name} {Marks.Count} {w.One?.Name ?? "none"}")
+    }
+
+    pub mut int Early(World w, bool now) {
+        w.One = null
+        if now {
+            return 1
+        }
+
+        Name = "{Name}!"
+        return Marks.Count
+    }
+}
+
+class World(mut Unit? One) {
+    pub int Way(bool now) {
+        return (One?.Early(this, now) ?? 0) + 10
+    }
+}
+
+// a value in a block of its own, under a call on it and on one inside it
+data Node(string Name, Node? Next) {
+    pub mut void Gone(Woods w) {
+        w.Top = null
+        Name = "{Name}!"
+        print(Name)
+    }
+
+    pub mut void Inner(Woods w) {
+        Next?.Gone(w)
+        Name = "{Name}#"
+        print("{Name} {Next?.Name ?? "none"}")
+    }
+
+    pub mut void Cut(Woods w) {
+        w.Top?.Lose()
+        Name = "{Name}+"
+        print("{Name} {Next?.Name ?? "none"}")
+    }
+
+    pub mut void Lose() {
+        Next = null
+    }
+
+    pub mut void Deep(Woods w) {
+        Next?.Cut(w)
+        Name = "{Name}-"
+        print("{Name} {Next?.Name ?? "none"}")
+    }
+}
+
+class Woods(mut Node? Top)
+
+// the value around the place goes, or the list or the map it stands in
+data Part(string Name) {
+    pub mut void Gone(Yard y) {
+        y.Clear()
+        Name = "{Name}!"
+        print(Name)
+    }
+}
+
+data Outer(Part? In, int N) {
+    pub mut void Go(Yard y) {
+        In?.Gone(y)
+        N = N + 1
+        print("{In?.Name ?? "none"} {N}")
+    }
+}
+
+class Yard(mut Outer Out, mut Outer? Maybe, mut List<Part?> Items, mut Map<string, Part?> Named, mut int How) {
+    pub void Clear() {
+        if How == 0 {
+            Out = Outer(null, 100)
+        }
+        if How == 1 {
+            Maybe = null
+        }
+        if How == 2 {
+            Put(Outer(null, 200))
+        }
+        if How == 3 {
+            Items[0] = null
+        }
+        if How == 4 {
+            Named["k"] = null
+        }
+        if How == 5 {
+            Items = []
+        }
+        if How == 6 {
+            Named = Map<string, Part?>()
+        }
+        if How == 7 {
+            Put(Outer(Part("in {2}"), 300))
+        }
+    }
+
+    void Put(Outer outer) {
+        Maybe = outer
+    }
+
+    pub void Work() {
+        Out.Go(this)
+        print("{Out.In?.Name ?? "none"} {Out.N}")
+    }
+
+    pub void WorkMaybe() {
+        Maybe?.Go(this)
+        print("{Maybe?.In?.Name ?? "none"} {Maybe?.N ?? -1}")
+    }
+
+    pub void Pass() {
+        Take(mut Maybe, this)
+        print("{Maybe?.In?.Name ?? "none"} {Maybe?.N ?? -1}")
+    }
+
+    void Take(mut Outer? outer, Yard y) {
+        if outer != null {
+            outer.In?.Gone(y)
+        }
+
+        outer?.Go(y)
+    }
+}
+
+void All() {
+    world = World(Unit("a {1}", [1]))
+    world.One?.Gone(world)
+    world.One = Unit("b {1}", [1])
+    world.One?.Changed(world)
+    print("{world.One?.Name ?? "none"}")
+    world.One = Unit("c {1}", [1])
+    world.One?.Twice(world)
+    world.One = Unit("d {1}", [1])
+    world.One?.Back(world)
+    world.One = Unit("e {1}", [1])
+    print(world.Way(true))
+    world.One = Unit("f {1}", [1])
+    print(world.Way(false))
+    print("{world.One?.Name ?? "none"}")
+
+    woods = Woods(Node("a {1}", null))
+    woods.Top?.Gone(woods)
+    woods.Top = Node("b {1}", Node("c {1}", null))
+    woods.Top?.Inner(woods)
+    print("{woods.Top?.Name ?? "none"}")
+    woods.Top = Node("d {1}", Node("e {1}", null))
+    woods.Top?.Deep(woods)
+    print("{woods.Top?.Name ?? "none"} {woods.Top?.Next?.Name ?? "none"}")
+
+    yard = Yard(Outer(Part("a {1}"), 0), Outer(Part("b {1}"), 0), [Part("c {1}")], Map<string, Part?>(), 0)
+    yard.Work()
+    for how in [1, 2, 7] {
+        yard.How = how
+        yard.Maybe = Outer(Part("m {how}"), 0)
+        yard.WorkMaybe()
+        yard.Maybe = Outer(Part("p {how}"), 0)
+        yard.Pass()
+    }
+    yard.How = 3
+    yard.Items[0]?.Gone(yard)
+    print("{yard.Items[0]?.Name ?? "none"}")
+    yard.Items = [Part("x {1}")]
+    yard.How = 5
+    yard.Items[0]?.Gone(yard)
+    print(yard.Items.Count)
+    yard.How = 4
+    yard.Named["k"] = Part("d {1}")
+    yard.Named["k"]?.Gone(yard)
+    print("{yard.Named["k"]?.Name ?? "none"} {yard.Named.Count}")
+    yard.Named["k"] = Part("y {1}")
+    yard.How = 6
+    yard.Named["k"]?.Gone(yard)
+    print(yard.Named.Count)
+}
+
+All()
+atStart = Allocator.Held()
+for _ in 0..<20 {
+    All()
+}
+print(Allocator.Held() - atStart)
+//// counted
+// expect: output
+// | bound Big { A = 1, B = 999999 }
+// | inside Big { A = 2, B = 999999 }
+// | match Big { A = 3, B = 3 }
+// | call Big { A = 4, B = 4 }
+// | match on a call Big { A = 5, B = 5 }
+// | over a call Big { A = 6, B = 6 }
+// | argument 1000001 Big { A = 7, B = 7 }
+// | argument of a call 4 Big { A = 8, B = 8 }
+// | text Big { A = 10, B = 10 }
+// | path Big { A = 11, B = 999999 }
+// build: test
+
+data Big(long A, long B)
+
+data Shelf(List<Big> Items) {
+    pub mut void Put(int i) {
+        Items[i] = Big(11, i)
+    }
+}
+
+class Store(mut List<Big> Items, mut Shelf Shelf) {
+    pub void Inside() {
+        for i in 0..<Items.Count {
+            Items[i] = Big(2, i)
+        }
+    }
+}
+
+List<int> Few(List<Big> all) => [all.Count - 1, 1]
+
+int Two(int a, int b) => a + b
+
+int Set(Store s, long a) {
+    s.Items[3] = Big(a, a)
+    return 1
+}
+
+store = Store([], Shelf([]))
+for i in 0..<1000000 {
+    store.Items.Add(Big(0, 0))
+}
+
+for i in 0..<store.Items.Count {
+    store.Items[i] = Big(1, i)
+}
+print("bound {store.Items[999999]}")
+store.Inside()
+print("inside {store.Items[999999]}")
+match store.Items[3].A {
+    2 => store.Items[3] = Big(3, 3)
+    else => print("else")
+}
+print("match {store.Items[3]}")
+for i in 0..<(store.Items.IndexOf(Big(3, 3)) ?? 0) {
+    store.Items[i] = Big(4, 4)
+}
+print("call {store.Items[2]}")
+match store.Items.Contains(Big(4, 4)) {
+    true => store.Items[3] = Big(5, 5)
+    false => print("else")
+}
+print("match on a call {store.Items[3]}")
+for i in Few(store.Items) {
+    store.Items[i] = Big(6, 6)
+}
+print("over a call {store.Items[999999]}")
+print("argument {Two(store.Items.Count, Set(store, 7))} {store.Items[3]}")
+print("argument of a call {Two(store.Items.IndexOf(Big(7, 7)) ?? 0, Set(store, 8))} {store.Items[3]}")
+match "{store.Items[3].A}" {
+    "8" => store.Items[3] = Big(10, 10)
+    else => print("else")
+}
+print("text {store.Items[3]}")
+store.Shelf = Shelf(store.Items)
+store.Items = []
+for i in 0..<store.Shelf.Items.Count {
+    store.Shelf.Put(i)
+}
+print("path {store.Shelf.Items[999999]}")
+//// counted
+// expect: output
+// | bound 299999
+// | entry 2
+// | call 3
+// build: test
+
+data Big(long A, long B)
+
+class Store(mut Map<int, Big> At)
+
+store = Store(Map<int, Big>())
+for i in 0..<300000 {
+    store.At[i] = Big(0, 0)
+}
+
+for i in 0..<store.At.Count {
+    store.At[i] = Big(1, i)
+}
+print("bound {store.At[299999]?.B ?? 0}")
+match store.At[3]?.A {
+    1 => store.At[3] = Big(2, 2)
+    else => print("else")
+}
+print("entry {store.At[3]?.A ?? 0}")
+match store.At.ContainsKey(3) {
+    true => store.At[3] = Big(3, 3)
+    false => print("else")
+}
+print("call {store.At[3]?.A ?? 0}")
+//// counted
+// expect: output
+// | 612002
+// | 0
+// | true
+// | true
+// | 100
+// build: test
+// threads: 1
+
+class Node(int V, string Name)
+
+actor Keeper {
+    pub int Keep(List<string> more) => more.Count
+}
+
+int Large(int n) {
+    mut xs = List<long>()
+    for i in 0..<n {
+        xs.Add(long(i))
+    }
+    mut s = "a"
+    for i in 0..<n {
+        s = "{s}b"
+    }
+    return xs.Count + s.Bytes.Count
+}
+
+List<string> Names(int n) {
+    mut xs = List<string>()
+    for i in 0..<n {
+        xs.Add("name {i}")
+    }
+    return xs
+}
+
+int Side(int n) {
+    parallel {
+        a = Names(n)
+        b = Names(n + 1)
+    }
+    return a.Count + b.Count
+}
+
+int Round(bool spawns) {
+    mut total = Large(300000) + Side(2000)
+    if spawns {
+        k = spawn Keeper()
+        for i in 0..<20 {
+            total = total + k.Keep(Names(100))
+        }
+    }
+
+    mut nodes = List<Node>()
+    for i in 0..<1000 {
+        nodes.Add(Node(i, "n{i}"))
+    }
+    mut m = Map<string, int>()
+    for i in 0..<5000 {
+        m["k{i}"] = i
+    }
+    return total + nodes.Count + m.Count
+}
+
+
+print(Round(true))
+first = Allocator.Held()
+Round(false)
+print(Allocator.Held() - first)
+spawned = Allocator.Held()
+Round(true)
+print(Allocator.Held() - spawned < 1000)
+kept = Names(100)
+print(Allocator.Held() - first > 2000)
+print(kept.Count)
+//// counted
+// expect: output
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 1 bound1 bound2
+// | bound1 1
+// | 2 bound1/1 none
+// | 3 number none
+// | number 3 4 argument
+// | 4 argument none
+// | argument 4 receiver
+// | 5 receiver none
+// | 1
+// | 2
+// | 6 instance shot
+// | 7 shot+ shot
+// | shot+ 4 hole
+// | 8 hole shot
+// | 9 while shot
+// | 1 entry1!
+// | 0
+// build: test
+
+class Shot(mut int N) {
+    pub int Fire(Field f) {
+        f.Tanks[2] = Tank("shot", N, [])
+        N = N + 1
+        return N
+    }
+}
+
+data Tank(string Name, int Left, List<Shot> Shots) {
+    pub mut void ByBound(Field f) {
+        for i in 1..<f.Tanks.Count {
+            f.Tanks[i] = Tank("bound{i}", i, [])
+        }
+        Left = Left + 1
+    }
+
+    pub mut void ByMatch(Field f) {
+        match f.Tanks[1] {
+            Tank t => {
+                f.Tanks[1] = Tank("{t.Name}/{t.Left}", 5, t.Shots)
+                f.Tanks[2] = null
+                print("{t.Name} {t.Left}")
+            }
+            null => print("none")
+        }
+        Left = Left + 1
+    }
+
+    pub mut void ByNumber(Field f) {
+        match f.Tanks.Count {
+            3 => {
+                f.Tanks[1] = Tank("number", 6, [])
+            }
+            else => print("other")
+        }
+        Left = Left + 1
+    }
+
+    pub mut void ByArgument(Field f) {
+        print(Told(f.Tanks[1]?.Name ?? "", f.Tanks.Count, f.Set("argument"), f.Tanks[1]?.Name ?? ""))
+        Left = Left + 1
+    }
+
+    pub mut void ByReceiver(Field f) {
+        print(f.Tanks[1]?.Shown(f) ?? "")
+        Left = Left + 1
+    }
+
+    pub mut void ByInstance(Field f) {
+        f.Tanks[1] = Tank("instance", 7, [Shot(1)])
+        print(f.Tanks[1]?.Shots.Count ?? 0)
+        shots = f.Tanks[1]?.Shots ?? []
+        for shot in shots {
+            print(shot.Fire(f))
+        }
+        Left = Left + 1
+    }
+
+    pub mut void ByLoop(Field f) {
+        for tank in f.Tanks {
+            f.Tanks[1] = Tank("{tank?.Name ?? "none"}+", 8, [])
+        }
+        Left = Left + 1
+    }
+
+    pub mut void ByEntry(Field f) {
+        for i in 0..<f.Named.Count {
+            f.Named["b"] = Tank("entry{i}", f.Named["a"]?.Left ?? 0, [])
+        }
+        match f.Named["b"] {
+            Tank t => {
+                f.Named["b"] = Tank("{t.Name}!", t.Left, [])
+            }
+            null => print("none")
+        }
+        Left = Left + 1
+    }
+
+    pub mut void ByInterpolation(Field f) {
+        print("{f.Tanks[1]?.Name} {f.Set("hole")} {f.Tanks[1]?.Name}")
+        Left = Left + 1
+    }
+
+    pub mut void ByCondition(Field f) {
+        if f.Tanks.Count > 1 && f.Tanks[1]?.Name != "none" {
+            f.Tanks[1] = Tank("condition", 9, [])
+        }
+        while (f.Tanks[1]?.Left ?? 0) < 12 {
+            f.Tanks[1] = Tank("while", (f.Tanks[1]?.Left ?? 0) + 1, [])
+        }
+        Left = Left + 1
+    }
+
+    pub string Shown(Field f) {
+        f.Tanks[1] = Tank("receiver", 9, [])
+        return "{Name} {Left} {f.Tanks[1]?.Name}"
+    }
+}
+
+string Told(string before, int count, int set, string after) => "{before} {count} {set} {after}"
+
+class Field(mut List<Tank?> Tanks, mut Map<string, Tank?> Named) {
+    pub int Set(string name) {
+        Tanks[1] = Tank(name, 4, [])
+        return 4
+    }
+
+    pub string Now() => "{Tanks[0]?.Left} {Tanks[1]?.Name ?? "none"} {Tanks[2]?.Name ?? "none"}"
+}
+
+void All() {
+    field = Field([Tank("a", 0, []), Tank("b", 0, []), Tank("c", 0, [])], Map<string, Tank?>())
+    field.Tanks[0]?.ByBound(field)
+    print(field.Now())
+    field.Tanks[0]?.ByMatch(field)
+    print(field.Now())
+    field.Tanks[0]?.ByNumber(field)
+    print(field.Now())
+    field.Tanks[0]?.ByArgument(field)
+    print(field.Now())
+    field.Tanks[0]?.ByReceiver(field)
+    print(field.Now())
+    field.Tanks[0]?.ByInstance(field)
+    print(field.Now())
+    field.Tanks[0]?.ByLoop(field)
+    print(field.Now())
+    field.Tanks[0]?.ByInterpolation(field)
+    print(field.Now())
+    field.Tanks[0]?.ByCondition(field)
+    print(field.Now())
+    field.Named["a"] = Tank("x", 0, [])
+    field.Named["b"] = Tank("y", 0, [])
+    field.Named["a"]?.ByEntry(field)
+    print("{field.Named["a"]?.Left} {field.Named["b"]?.Name}")
+}
+
+All()
+atStart = Allocator.Held()
+for _ in 0..<20 {
+    All()
+}
+print(Allocator.Held() - atStart)
+//// counted
+// expect: output
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | a1! 1 2, b1 9 0, x1! 3 0, y2 7 7
+// | a1!! 1 2, b1 9 0, x1!! 3 2, y2 7 7
+// | a1!!!* 6 2, none, x1!! 3 2, y2 7 7
+// | root1 111 next1! 103
+// | 0
+// build: test
+
+data Tank(string Name, int Left, int Hits) {
+    pub mut void Fire(Field f) {
+        f.Tanks[1] = Tank("b{1}", 9, 0)
+        f.Tanks[0]?.Mark()
+        Hits = Hits + 1
+        f.Named["y"] = Tank("y{2}", 7, 7)
+        f.Named["x"]?.Mark()
+        Hits = Hits + 1
+    }
+
+    pub mut void Mark() {
+        Name = "{Name}!"
+    }
+
+    pub mut void Lent(Field f) {
+        Put(mut Left, f)
+        Name = "{Name}*"
+    }
+
+    pub string Show() => "{Name} {Left} {Hits}"
+}
+
+void Put(mut int left, Field f) {
+    f.Tanks[1] = null
+    f.Tanks[0]?.Mark()
+    left = left + 5
+}
+
+class Field(mut List<Tank?> Tanks, mut Map<string, Tank> Named) {
+    pub string Shown() => "{Tanks[0]?.Show() ?? "none"}, {Tanks[1]?.Show() ?? "none"}, {Named["x"]?.Show() ?? "none"}, {Named["y"]?.Show() ?? "none"}"
+}
+
+data Twig(string Name, int N, Twig? Next) {
+    pub mut void Grow(Tree t) {
+        t.Set()
+        N = N + 1
+        Name = "{Name}!"
+    }
+
+    pub mut void Deep(Tree t) {
+        Next?.Grow(t)
+        N = N + 10
+    }
+
+    pub mut void Put(int n) {
+        N = N + n
+    }
+
+    pub mut void PutBoth(int n) {
+        N = N + n
+        Next?.Put(n)
+    }
+}
+
+class Tree(mut Twig Root) {
+    pub void Set() {
+        Root.PutBoth(100)
+    }
+
+    pub void Go() {
+        Root.Deep(this)
+        print("{Root.Name} {Root.N} {Root.Next?.Name ?? "none"} {Root.Next?.N ?? 0}")
+    }
+}
+
+void All() {
+    field = Field([Tank("a{1}", 1, 0), Tank("b{0}", 2, 0)], Map<string, Tank>())
+    field.Named["x"] = Tank("x{1}", 3, 0)
+    field.Named["y"] = Tank("y{1}", 4, 0)
+    field.Tanks[0]?.Fire(field)
+    print(field.Shown())
+    field.Named["x"]?.Fire(field)
+    print(field.Shown())
+    field.Tanks[0]?.Lent(field)
+    print(field.Shown())
+    Tree(Twig("root{1}", 1, Twig("next{1}", 2, null))).Go()
+}
+
+All()
+atStart = Allocator.Held()
+for _ in 0..<20 {
+    All()
+}
+print(Allocator.Held() - atStart)
+//// counted
+// expect: output
+// | 1 1 0 2
+// | 1 1
+// | 2 1 a 2 a!
+// | 2 1 a
+// | inner 2 1 2
+// | outer 12 1 12
+// | 12 1
+// | not more 12 112
+// | 112 224
+// | more than 200 324 224 324
+// | 324 648
+// | more than 200 748 648 748
+// | 748 1496
+// | 1496 748 757
+// | 2 1 5 1
+// | 2 2 5 2
+// | now 2 55 3, one 2 55 2
+// | in 2 2 1
+// | argument 2 1
+// | face 2 4 4
+// | 4 3
+// | sorted b a
+// build: test
+
+data Bad(string Why)
+
+data Leaf(int N, string Name) {
+    pub mut void Drops(Keep k) {
+        held = k.Items
+        k.Items = []
+        N = N + 1
+        print("{held.Count} {held[0]?.N} {k.Items.Count} {N}")
+        k.Items = held
+    }
+
+    pub mut void Grows(Keep k) {
+        k.Items.Add(Leaf(9, "nine"))
+        N = N + 1
+        Name = "{Name}!"
+        print("{k.Items.Count} {k.Items[0]?.N} {k.Items[0]?.Name} {N} {Name}")
+    }
+
+    pub mut void Twice(Keep k) {
+        k.Items[0]?.Once(k)
+        N = N + 10
+        print("outer {k.Items[0]?.N} {k.Old[0]?.N} {N}")
+    }
+
+    pub mut void Once(Keep k) {
+        k.Old = k.Items
+        N = N + 1
+        print("inner {k.Items[0]?.N} {k.Old[0]?.N} {N}")
+    }
+
+    pub mut void Halves(Keep k) {
+        Set(mut N, k) else {
+            Bad b => print("{b.Why} {N} {k.Old[0]?.N} {k.Items[0]?.N}")
+        }
+        k.Old = k.Items
+        N = N * 2
+        print("{k.Old[0]?.N} {N}")
+    }
+}
+
+void | Bad Set(mut int n, Keep k) {
+    k.Old = k.Items
+    n = n + 100
+    if n > 200 {
+        return Bad("more than 200")
+    }
+    print("not more {k.Old[0]?.N} {n}")
+}
+
+class Keep(mut List<Leaf?> Items, mut List<Leaf?> Old) {
+    pub int KeyOfAll() {
+        mut sum = 0
+        for l in Old {
+            sum = sum + (l?.N ?? 0)
+        }
+        return sum
+    }
+}
+
+top = Keep([Leaf(1, "a")], [])
+top.Items[0]?.Drops(top)
+print("{top.Items.Count} {top.Items[0]?.N}")
+top.Items[0]?.Grows(top)
+print("{top.Items.Count} {top.Items[0]?.N} {top.Items[0]?.Name}")
+top.Items[0]?.Twice(top)
+print("{top.Items[0]?.N} {top.Old[0]?.N}")
+for _ in 0..<3 {
+    top.Items[0]?.Halves(top)
+}
+print("{top.Items[0]?.N} {top.Old[0]?.N} {top.KeyOfAll()}")
+
+// a list of lists of values, copied in part and in whole
+data Row(List<Leaf> Cells, int Sum) {
+    pub mut void Fill(Table t) {
+        t.Kept.Add(t.Rows)
+        Cells.Add(Leaf(Sum, "c"))
+        Sum = Sum + 1
+        t.Kept.Add(t.Rows)
+        Cells[0] = Leaf(Cells[0].N + 50, "first")
+        t.One = t.Rows[0]
+        Sum = Sum + 1
+    }
+}
+
+class Table(mut List<Row?> Rows, mut List<List<Row?>> Kept, mut Row? One = null)
+
+string Told(Row? row) {
+    if row == null {
+        return "none"
+    }
+
+    return "{row.Cells.Count} {row.Cells[0].N} {row.Sum}"
+}
+
+table = Table([Row([Leaf(5, "five")], 1), null], [])
+table.Rows[0]?.Fill(table)
+for rows in table.Kept {
+    print("{rows.Count} {Told(rows[0])}")
+}
+print("now {Told(table.Rows[0])}, one {Told(table.One)}")
+
+// an instance reached through an interface, and a field passed as `mut`
+interface Store {
+    List<Line> Now()
+    void Save()
+}
+
+data Line(List<Leaf?> Cells, Leaf One) {
+    pub mut void ByFace(Store s) {
+        One.N = One.N + 1
+        kept = s.Now()
+        One.N = One.N + 1
+        s.Save()
+        One.N = One.N + 1
+        print("face {kept[0].One.N} {s.Now()[0].One.N} {One.N}")
+    }
+}
+
+class Book(mut List<Line?> Lines, mut List<Line?> Saved) : Store {
+    pub List<Line> Now() => [Lines[0] ?? Line([], Leaf(-1, ""))]
+    pub void Save() {
+        Saved = Lines
+    }
+
+    pub void Go() {
+        More(mut Lines, this)
+        print("argument {Lines.Count} {Saved.Count}")
+    }
+}
+
+void More(mut List<Line?> lines, Book b) {
+    b.Save()
+    lines.Add(null)
+    print("in {lines.Count} {b.Lines.Count} {b.Saved.Count}")
+}
+
+book = Book([Line([Leaf(1, "one")], Leaf(1, "x"))], [])
+book.Go()
+book.Lines[0]?.ByFace(book)
+print("{book.Lines[0]?.One.N} {book.Saved[0]?.One.N}")
+
+// the key of a sort copies the list that is sorted
+class Sorted(mut List<Leaf> Items, mut List<Leaf> Old) {
+    pub int Key(Leaf l) {
+        Old = Items
+        return -l.N
+    }
+}
+
+sorted = Sorted([Leaf(1, "a"), Leaf(2, "b")], [])
+sorted.Items.SortBy(l => sorted.Key(l))
+print("sorted {sorted.Items[0].Name} {sorted.Old[0].Name}")
+//// counted
+// expect: output
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | a1! 1, list1 8
+// | a1!! 1, hand7 7
+// | a1!!! 1, value3 9
+// | a1!!!!1 1, key 1
+// | key 1, a1!!!!1 1
+// | a1!!!!1 1, key 1
+// | x1 1
+// | one1 2
+// | none
+// | 0
+// build: test
+
+interface Hand {
+    void Set(Shelf s, int n)
+}
+
+class Plain : Hand {
+    pub void Set(Shelf s, int n) {
+        s.Cups[1] = Cup("hand{n}", n)
+    }
+}
+
+data Cup(string Name, int N) {
+    pub mut void ByList(Shelf s) {
+        s.Puts()
+        Name = "{Name}!"
+    }
+
+    pub mut void ByHand(Shelf s, Hand hand) {
+        hand.Set(s, 7)
+        Name = "{Name}!"
+    }
+
+    pub mut void ByValue(Shelf s, (Shelf) => void f) {
+        f(s)
+        Name = "{Name}!"
+    }
+
+    pub mut void ByKey(Shelf s) {
+        mut order = [2, 1]
+        order.SortBy(k => s.Taken(k))
+        Name = "{Name}!{order[0]}"
+    }
+
+    pub mut void ByReverse(Shelf s) {
+        s.Cups.Reverse()
+        Name = "{Name}?"
+    }
+
+    pub mut void BySort(Shelf s) {
+        s.Cups.SortBy(c => c?.Name ?? "")
+        Name = "{Name}?"
+    }
+
+    pub mut void ByRemove(Shelf s) {
+        s.Named.Remove("b")
+        Name = "{Name}?"
+    }
+
+    pub mut void Emptied(Shelf s) {
+        s.Clears()
+        N = N + 1
+        print("{Name} {N}")
+    }
+}
+
+class Shelf(mut List<Cup?> Cups, mut Map<string, Cup> Named, mut Cup? One) {
+    pub int Taken(int k) {
+        Cups[1] = Cup("key", k)
+        return k
+    }
+
+    pub void Puts() {
+        Put(mut Cups, 1)
+    }
+
+    pub void Clears() {
+        Clear(mut One)
+    }
+
+    pub string Shown() => "{Cups[0]?.Name} {Cups[0]?.N}, {Cups[1]?.Name} {Cups[1]?.N}"
+}
+
+void Put(mut List<Cup?> cups, int at) {
+    cups[at] = Cup("list{at}", 8)
+}
+
+void Clear(mut Cup? c) {
+    c = null
+}
+
+void All() {
+    shelf = Shelf([Cup("a{1}", 1), Cup("b{1}", 2)], Map<string, Cup>(), Cup("one{1}", 1))
+    shelf.Cups[0]?.ByList(shelf)
+    print(shelf.Shown())
+    hand = Plain()
+    shelf.Cups[0]?.ByHand(shelf, hand)
+    print(shelf.Shown())
+    (Shelf) => void sets = s => {
+        s.Cups[1] = Cup("value{3}", 9)
+    }
+    shelf.Cups[0]?.ByValue(shelf, sets)
+    print(shelf.Shown())
+    shelf.Cups[0]?.ByKey(shelf)
+    print(shelf.Shown())
+    shelf.Cups[0]?.ByReverse(shelf)
+    print(shelf.Shown())
+    shelf.Cups[1]?.BySort(shelf)
+    print(shelf.Shown())
+    shelf.Named["a"] = Cup("x{1}", 1)
+    shelf.Named["b"] = Cup("y{1}", 2)
+    shelf.Named["a"]?.ByRemove(shelf)
+    print("{shelf.Named["a"]?.Name} {shelf.Named.Count}")
+    shelf.One?.Emptied(shelf)
+    print(shelf.One?.Name ?? "none")
+}
+
+All()
+atStart = Allocator.Held()
+for _ in 0..<20 {
+    All()
+}
+print(Allocator.Held() - atStart)
+//// counted
+// expect: output
+// | xxxxxxxx3-3 [1, 1] zzzzxxxxxxxx33 [3, 1, 1]
+// | held 0
+// build: test
+
+data Leaf(string S, List<int> Ns) {
+    pub mut void Take(Leaf? other, List<Leaf?> all) {
+        S = "{S}{other?.S ?? "-"}{all.Count}"
+        Ns.AddRange(other?.Ns ?? [])
+    }
+}
+
+string Grown(string seed) => "{seed}{seed}{seed}{seed}"
+
+void Given(bool said) {
+    mut List<Leaf?> maybe = [Leaf(Grown("x"), [1]), null, Leaf(Grown("z"), [3])]
+    maybe[0]?.Take(maybe[0], maybe)
+    maybe[2]?.Take(maybe[0], maybe)
+    maybe[0]?.Take(maybe[1], maybe)
+    if said {
+        print("{maybe[0]?.S} {maybe[0]?.Ns} {maybe[2]?.S} {maybe[2]?.Ns}")
+    }
+}
+
+mut held = 0L
+for round in 0..<12 {
+    Given(round == 0)
+    if round == 1 {
+        held = Allocator.Held()
+    }
+}
+
+print("held {Allocator.Held() - held}")
+//// counted
+// expect: output
+// | 21 1 3
+// build: test
+
+data Failed(int At)
+
+data Leaf(int N) {
+    pub mut void Copied(Keep k, int copies) {
+        N = N + 1
+        for _ in 0..<copies {
+            k.Olds.Add(k.Items)
+        }
+        N = N + 1
+    }
+
+    pub mut void Left(Keep k) {
+        Raise(mut N, k) else {
+            Failed => return
+        }
+        N = 0
+    }
+}
+
+void | Failed Raise(mut int n, Keep k) {
+    n = n + 1
+    return Failed(k.Items.Count)
+}
+
+class Keep(mut List<Leaf?> Items, mut List<List<Leaf?>> Olds)
+
+keep = Keep([], [])
+for i in 0..<1000000 {
+    keep.Items.Add(Leaf(i))
+}
+keep.Items[0]?.Copied(keep, 1)
+keep.Items[0]?.Left(keep)
+for _ in 0..<20 {
+    keep.Olds.Add(keep.Items)
+}
+print("{keep.Olds.Count} {keep.Olds[0][0]?.N} {keep.Olds[20][0]?.N}")
+//// counted
+// expect: output
+// | 4900
+// build: test
+// allow: raw keywords
+
+class Holder(mut List<byte> Buf) {
+    pub mut int Sum = 0
+}
+
+keyword at <byte* p> {
+    p
+}
+
+keyword add <byte* p> after <Holder to> {
+    to.Sum = to.Sum + First(p, to)
+}
+
+List<byte> Room(int n) {
+    mut made = List<byte>()
+    for i in 0..<10000 {
+        made.Add(byte(n))
+    }
+
+    return made
+}
+
+int First(byte* p, Holder to) {
+    to.Buf = Room(100)
+    raw {
+        return int(*p)
+    }
+}
+
+h = Holder(Room(0))
+for n in 0..<100 {
+    raw {
+        h.Buf = Room(n % 50)
+        add h.Buf.Pointer after h
+        h.Buf = Room(n % 50)
+        s = First(at h.Buf.Pointer, h)
+        h.Sum = h.Sum + s
+    }
+}
+
+print(h.Sum)
+//// counted
+// expect: output
+// | [Point { X = 6, Y = 2 }, Point { X = 9, Y = 4 }] [Point { X = 1, Y = 2 }, Point { X = 3, Y = 4 }]
+// | qqqq[] 1vvvv[] | aaaa[1] bbbb[2]
+// | uuuu wwww uuuuy1z2 uuuuy1 | tttt uuuu
+// | iiiij3 kkkkl4 2 | qqqq uuuu 0
+// | [hhhh+hhhh, o5] [gggg, hhhh+hhhh]
+// | aa..9[1, 2, 41, 1] bbbb[4] bb..9[40, 4, 1] | aa..9[1, 2, 41, 1] bbbb[4] bbbbbbbb[40, 4] | aaaa[1, 2] bbbb[3]
+// | aaaa[1, 2] bbbb[3] cccc1[4, 1]
+// | rrrr[9] ssss![8, 1]
+// | eeee[5] eeee[5] 1
+// | aaaa![1, 1] rrrr[9] eeee[5]
+// | aaaa1[1, 2, 1] bbbb[3] ffff1[6, 1] | aaaa[1, 2] bbbb[3] ffff[6]
+// | ffff2[6, 1] | ffff[6]
+// | held 0
+// build: test
+
+data Point(int X, int Y) {
+    pub mut int Move(int by1) {
+        X = X + by1
+        return X
+    }
+}
+
+data Leaf(string S, List<int> Ns) {
+    pub mut int Put(string text) {
+        S = "{S}{text}"
+        Ns.Add(text.Bytes.Count)
+        return Ns.Count
+    }
+
+    pub mut void Drop(Keep k) {
+        k.Drop()
+        S = "{S}!"
+        Ns.Add(1)
+    }
+
+    pub mut void Copy(Keep k) {
+        k.Copy()
+        S = "{S}!"
+        Ns.Add(1)
+    }
+}
+
+data Tree(string S, Tree? Rest) {
+    pub mut void Grow(string text) {
+        Rest = Tree(S, null)
+        S = "{S}{text}"
+    }
+}
+
+data Row(Leaf In, Tree T, Map<string, List<string>> M)
+
+data Two(Leaf In, int N)
+
+class Keep {
+    pub mut List<Leaf> Leaves = List<Leaf>()
+    pub mut Leaf One = Leaf("", [0])
+    pub mut Two Both = Two(Leaf(Grown("f"), [6]), 1)
+    pub mut List<Leaf> Copied = List<Leaf>()
+    pub mut List<Cell> Cells = [Cell()]
+
+    pub void Fill() {
+        Leaves = [Leaf(Grown("a"), [1, 2]), Leaf(Grown("b"), [3])]
+        One = Leaf(Grown("c"), [4])
+        Cells = [Cell(), Cell()]
+    }
+
+    pub void Drop() {
+        Leaves = [Leaf(Grown("r"), [9])]
+        One = Leaf(Grown("s"), [8])
+        Cells = [Cell()]
+    }
+
+    pub void Lend() {
+        Fill()
+        Lent(mut Leaves, this)
+        LentCell(mut Cells, this)
+    }
+
+    pub void Copy() {
+        Copied = Leaves
+        Copied.Add(One)
+    }
+
+    pub void Own() {
+        Leaves[0].S = "{Leaves[0].S}{One.S}"
+        Leaves[1].Ns[0] = One.Ns[0]
+        One.Ns[0] = 40
+        One.S = Leaves[1].S
+        this.Leaves[0].Ns.Add(41)
+        One.Put(Leaves[1].S)
+    }
+}
+
+class Cell {
+    pub mut Leaf At = Leaf(Grown("e"), [5])
+    pub mut int N = 0
+}
+
+int Pop(mut List<Leaf> leaves) {
+    leaves.Add(Leaf(Grown("p"), []))
+    leaves = [Leaf(Grown("q"), []), leaves[0]]
+    return 1
+}
+
+int Renew(Keep k) {
+    k.Fill()
+    return 1
+}
+
+int Other(mut Keep k) {
+    k = Keep()
+    k.Fill()
+    return 1
+}
+
+int OthersOf(mut List<Keep> ks) {
+    ks = [Keep()]
+    ks[0].Fill()
+    return 2
+}
+
+void Lent(mut List<Leaf> leaves, Keep k) {
+    leaves[0].Drop(k)
+}
+
+void LentCell(mut List<Cell> cells, Keep k) {
+    cells[0].At.Drop(k)
+}
+
+string Grown(string seed) {
+    mut s = seed
+    for i in 0..<2 {
+        s = "{s}{s}"
+    }
+
+    return s
+}
+
+string Short(string s) => s.Bytes.Count < 9 ? s : "{s.Substring(0, 2)}..{s.Bytes.Count % 1000}"
+
+string Shown(List<Leaf> leaves) => string.Join(" ", from l in leaves select "{Short(l.S)}{l.Ns}")
+
+List<string> Lines(List<List<string>> grid) => from g in grid select string.Join("+", from s in g select Short(s))
+
+void Values(bool said) {
+    mut ps = [Point(1, 2), Point(3, 4)]
+    plain = ps
+    ps[0].X = ps[1].Y
+    ps[1].Move(ps[0].Move(2))
+    mut leaves = [Leaf(Grown("a"), [1]), Leaf(Grown("b"), [2])]
+    before = leaves
+    leaves[0].S = "{leaves[1].S}{leaves[0].S}"
+    leaves[0].Ns[0] = leaves[1].Ns[0]
+    leaves[1].S = leaves[0].S
+    leaves[1].Ns.AddRange(leaves[0].Ns)
+    leaves[0].Ns = leaves[1].Ns
+    leaves[1].Put("x{leaves.Count}")
+    leaves[Pop(mut leaves)].S = "{Pop(mut leaves)}{Grown("v")}"
+    mut trees = [Tree(Grown("t"), null), Tree(Grown("u"), Tree(Grown("w"), null))]
+    old = trees
+    trees[0].S = trees[1].S
+    trees[0].Rest = trees[1].Rest
+    trees[1].Rest = null
+    trees[1].Grow("y{1}")
+    trees[1].Grow("z{2}")
+    mut rows = [Row(leaves[0], trees[0], Map<string, List<string>>())]
+    kept = rows
+    rows[0].In.S = Grown("i")
+    rows[0].In.Put("j{3}")
+    rows[0].T.S = Grown("k")
+    rows[0].T.Grow("l{4}")
+    rows[0].M["m"] = [Grown("m")]
+    rows[0].M["m"]?.Add(Grown("n"))
+    mut grid = [[Grown("g")], [Grown("h"), Grown("h")]]
+    lines = grid
+    grid[0][0] = grid[1][0]
+    grid[0].Add(grid[1][1])
+    grid[1].RemoveAt(0)
+    grid[1][0] = "o{5}"
+    if said {
+        print("{ps} {plain}")
+        print("{Shown(leaves)} | {Shown(before)}")
+        print("{Short(trees[0].S)} {Short(trees[0].Rest?.S ?? "-")} {Short(trees[1].S)} {Short(trees[1].Rest?.S ?? "-")} | {Short(old[0].S)} {Short(old[1].S)}")
+        print("{Short(rows[0].In.S)} {Short(rows[0].T.S)} {rows[0].M["m"]?.Count} | {Short(kept[0].In.S)} {Short(kept[0].T.S)} {kept[0].M.Count}")
+        print("{Lines(grid)} {Lines(lines)}")
+    }
+}
+
+void Instances(bool said) {
+    k = Keep()
+    k.Fill()
+    first = k.Leaves
+    k.Own()
+    k.Leaves[0].Copy(k)
+    k.One.Copy(k)
+    if said {
+        print("{Shown(k.Leaves)} {Shown([k.One])} | {Shown(k.Copied)} | {Shown(first)}")
+    }
+
+    k.Leaves[Renew(k)].S = "{Renew(k)}{Grown("v")}"
+    k.One.S = "{Renew(k)}{Grown("w")}"
+    k.Leaves[1].Put("{Renew(k)}")
+    k.One.Put("{Renew(k)}")
+    if said {
+        print("{Shown(k.Leaves)} {Shown([k.One])}")
+    }
+
+    k.Leaves[1].Drop(k)
+    k.One.Drop(k)
+    if said {
+        print("{Shown(k.Leaves)} {Shown([k.One])}")
+    }
+
+    k.Fill()
+    k.Cells[1].At.Drop(k)
+    k.Cells[0].At.Put("{Renew(k)}")
+    k.Cells[Renew(k)].N = Renew(k)
+    if said {
+        print("{Shown(from c in k.Cells select c.At)} {k.Cells[1].N}")
+    }
+
+    mut mine = [Leaf(Grown("a"), [1])]
+    Lent(mut mine, k)
+    k.Lend()
+    if said {
+        print("{Shown(mine)} {Shown(k.Leaves)} {Shown(from c in k.Cells select c.At)}")
+    }
+
+    mut one = Keep()
+    one.Fill()
+    was = one
+    one.Leaves[0].Put("{Other(mut one)}")
+    one.Both.In.Put("{Other(mut one)}")
+    one.Cells[0].At.Put("{Other(mut one)}")
+    again = one
+    one.Both.In.Put("{Other(mut one)}")
+    if said {
+        print("{Shown(was.Leaves)} {Shown([again.Both.In])} | {Shown(one.Leaves)} {Shown([one.Both.In])}")
+    }
+
+    mut all = [Keep()]
+    all[0].Fill()
+    all[0].Both.In.Put("{OthersOf(mut all)}")
+    of = all[0]
+    all[0].Both.In.Put("{OthersOf(mut all)}")
+    if said {
+        print("{Shown([of.Both.In])} | {Shown([all[0].Both.In])}")
+    }
+}
+
+mut held = 0L
+for round in 0..<12 {
+    Values(round == 0)
+    Instances(round == 0)
+    if round == 1 {
+        held = Allocator.Held()
+    }
+}
+
+print("held {Allocator.Held() - held}")
+//// counted
+// expect: output
+// | y
+// | whole 40
+// | field 20
+// | instance 20
+// | text 20 20
+// | block 40
+// | late 20
+// | property 20
+// | called 20
+// build: test
+
+data Page(string S) {
+    pub mut bool Ask(Shop shop, string t) => Is(shop, t)
+
+    pub bool Is(Shop shop, string t) {
+        Replaced(shop)
+        return S == t
+    }
+}
+
+class Shop(mut Page Item, mut Clerk By, mut Note Paper) {
+    pub bool Given(string t) => Asked(mut Item, this, t)
+
+    pub bool Part(string t) => AskedPart(mut Item, this, t)
+
+    pub bool Served(string t) => AskedClerk(mut By, this, t)
+
+    pub int Printed() => Shown(mut Paper)
+
+    pub void Said() {
+        SaidBy(mut Paper)
+    }
+
+    pub void Renew() {
+        Paper = Note(Grown("r", 18), null)
+    }
+}
+
+class Clerk(string Name) {
+    pub bool Is(Shop shop, string t) {
+        shop.By = Clerk(Grown("r", 18))
+        return Name == t
+    }
+}
+
+data Note(string S, weak Shop? Of) {
+    pub string Text() {
+        shop = Of
+        if shop != null {
+            shop.Renew()
+        }
+
+        if S == Grown("n", 18) {
+            return "y"
+        }
+
+        return ""
+    }
+}
+
+data Leaf(string S) {
+    pub mut void Grow(Tree tree) {
+        S = "{S}+"
+        tree.Item = Wrap(Leaf(Grown("w", 18)), null)
+        S = "{S}*"
+    }
+
+    pub mut void Add(int n) {
+        S = "{S}{n}"
+    }
+}
+
+data Wrap(Leaf In, Wrap? Rest) {
+    pub mut void Run(Tree tree) {
+        In.Grow(tree)
+        In.S = "{In.S}."
+    }
+
+    pub mut void Give(Tree tree) {
+        GrownIn(mut In, tree)
+        In.S = "{In.S}."
+    }
+
+    pub mut void Late(Tree tree) {
+        In.Add(Swapped(tree))
+    }
+}
+
+class Tree(mut Wrap Item)
+
+class Desk(mut Lamp On, mut (Desk) => int Run) {
+    pub int Lit() => LitBy(mut On)
+
+    pub int Ran() => RanBy(mut Run, this)
+
+    pub void Renew() {
+        On = Lamp(Grown("r", 18), null)
+    }
+}
+
+class Lamp(string Name, weak Desk? Of) {
+    pub int Size => Dimmed(Of) + Name.Bytes.Count
+}
+
+int Dimmed(Desk? desk) {
+    if desk != null {
+        desk.Renew()
+    }
+
+    return 0
+}
+
+int LitBy(mut Lamp lamp) => lamp.Size
+
+int RanBy(mut (Desk) => int run, Desk desk) => run(desk)
+
+(Desk) => int Counting(string seed) {
+    return desk => Rerun(desk) + seed.Bytes.Count
+}
+
+int Rerun(Desk desk) {
+    desk.Run = Counting("z")
+    return 0
+}
+
+string Grown(string seed, int times) {
+    mut s = seed
+    for i in 0..<times {
+        s = "{s}{s}"
+    }
+
+    return s
+}
+
+void Replaced(Shop shop) {
+    shop.Item = Page(Grown("r", 18))
+}
+
+bool Same(Page p, Shop shop, string t) {
+    Replaced(shop)
+    return p.S == t
+}
+
+bool SameText(string s, Shop shop, string t) {
+    Replaced(shop)
+    return s == t
+}
+
+bool Asked(mut Page p, Shop shop, string t) => Same(p, shop, t)
+
+bool AskedPart(mut Page p, Shop shop, string t) => SameText(p.S, shop, t)
+
+bool AskedClerk(mut Clerk c, Shop shop, string t) => c.Is(shop, t)
+
+int Shown(mut Note n) => "{n}".Bytes.Count
+
+void SaidBy(mut Note n) {
+    print(n)
+}
+
+void GrownIn(mut Leaf leaf, Tree tree) {
+    leaf.S = "{leaf.S}+"
+    tree.Item = Wrap(Leaf(Grown("w", 18)), null)
+    leaf.S = "{leaf.S}*"
+}
+
+int Swapped(Tree tree) {
+    tree.Item = Wrap(Leaf(Grown("w", 18)), null)
+    return 7
+}
+
+int One(bool b) {
+    if b {
+        return 1
+    }
+
+    return 0
+}
+
+Shop Made() => Shop(Page(Grown("b", 18)), Clerk(Grown("c", 18)), Note(Grown("n", 18), null))
+
+mut whole = 0
+mut field = 0
+mut instance = 0
+mut text = 0
+mut left = 0
+mut block = 0
+mut late = 0
+mut property = 0
+mut called = 0
+for round in 0..<20 {
+    asked = Made()
+    whole = whole + One(asked.Item.Ask(asked, Grown("b", 18)))
+    given = Made()
+    whole = whole + One(given.Given(Grown("b", 18)))
+    part = Made()
+    field = field + One(part.Part(Grown("b", 18)))
+    served = Made()
+    instance = instance + One(served.Served(Grown("c", 18)))
+    noted = Made()
+    noted.Paper = Note(Grown("n", 18), noted)
+    text = text + noted.Printed()
+    left = left + One(noted.Paper.S == Grown("r", 18))
+    tree = Tree(Wrap(Leaf(Grown("f", 18)), null))
+    tree.Item.Run(tree)
+    block = block + tree.Item.In.S.Bytes.Count - 262144
+    other = Tree(Wrap(Leaf(Grown("f", 18)), null))
+    other.Item.Give(other)
+    block = block + other.Item.In.S.Bytes.Count - 262144
+    last = Tree(Wrap(Leaf(Grown("f", 18)), null))
+    last.Item.Late(last)
+    late = late + last.Item.In.S.Bytes.Count - 262144
+    stand = Desk(Lamp("", null), Counting(Grown("k", 18)))
+    stand.On = Lamp(Grown("l", 18), stand)
+    property = property + stand.Lit() - 262143
+    called = called + stand.Ran() - 262143
+}
+
+said = Made()
+said.Paper = Note(Grown("n", 18), said)
+said.Said()
+print("whole {whole}")
+print("field {field}")
+print("instance {instance}")
+print("text {text} {left}")
+print("block {block}")
+print("late {late}")
+print("property {property}")
+print("called {called}")
+//// counted
+// expect: output
+// | 3 1 2 6 [3, 1, 2] [[1], [2]] [1] [k1: 1] t1
+// | [3, 1, 2] [[1], [2]] [3, 1, 2] 2 1 [3, 1, 2] [3, 1, 2]
+// | held 0
+// build: test
+
+data Row(List<int> Ns)
+
+data Pair(Cell Left, int N)
+
+class Cell {
+    pub mut List<int> Ns = [3, 1, 2]
+    pub mut List<List<int>> Rows = [[1], [2]]
+    pub mut Row At = Row([1])
+    pub mut Map<string, int> M = Keyed()
+    pub mut TextBuilder B = TextBuilder("t{1}")
+    pub mut Sha256 H = Sha256.New()
+}
+
+class Box {
+    pub mut Cell C = Cell()
+
+    pub int Next => Emptied(this)
+
+    pub void ByName() {
+        C.Ns.Add(Next)
+        this.C.Rows[Next].Add(Next)
+    }
+}
+
+Map<string, int> Keyed() {
+    mut m = Map<string, int>()
+    m["k{1}"] = 1
+    return m
+}
+
+int Reset(mut Cell c) {
+    c = Cell()
+    return 0
+}
+
+string Named(mut Cell c) {
+    c = Cell()
+    return "k{1}"
+}
+
+(int) => int Falling(mut Cell c) {
+    c = Cell()
+    return n => 0 - n
+}
+
+int Emptied(Box b) {
+    b.C = Cell()
+    return 0
+}
+
+int Unpaired(mut Pair p) {
+    p = Pair(Cell(), 2)
+    return 0
+}
+
+int Cleared(mut List<Cell> cells) {
+    cells = [Cell()]
+    return 0
+}
+
+int Lent(mut Cell c, Box b) {
+    c.Ns.Add(Emptied(b))
+    return c.Ns.RemoveAt(Reset(mut c)) + c.Ns.Count
+}
+
+// each instance is held by its variable, its field or its item alone when the call takes it
+void Taken(bool said) {
+    mut c = Cell()
+    c.Ns.Add(Reset(mut c))
+    c.Ns.AddRange([Reset(mut c), 5])
+    c.Ns.Insert(Reset(mut c), 9)
+    first = c.Ns.RemoveAt(Reset(mut c))
+    c.Ns.SortBy(Falling(mut c))
+    c.Rows[0].Add(Reset(mut c))
+    c.Rows[Reset(mut c)].Add(9)
+    c.At.Ns.Add(Reset(mut c))
+    gone = c.M.Remove(Named(mut c))
+    c.B.Append(Named(mut c))
+    c.B.Insert(Reset(mut c), "a{1}")
+    c.H.Update(Named(mut c).Bytes)
+    nested = c.Ns.RemoveAt(c.Ns.RemoveAt(Reset(mut c)) - 2)
+    mut b = Box()
+    b.C.Ns.Add(Emptied(b))
+    b.ByName()
+    mut pair = Pair(Cell(), 1)
+    pair.Left.Ns.Add(Unpaired(mut pair))
+    mut cells = [Cell(), Cell()]
+    cells[1].Ns.Add(Cleared(mut cells))
+    mut lent = Cell()
+    sum = Lent(mut lent, b)
+    if said {
+        print("{first} {gone} {nested} {sum} {c.Ns} {c.Rows} {c.At.Ns} {c.M} {c.B.ToString()}")
+        print("{b.C.Ns} {b.C.Rows} {pair.Left.Ns} {pair.N} {cells.Count} {cells[0].Ns} {lent.Ns}")
+    }
+}
+
+mut held = 0L
+for round in 0..<12 {
+    Taken(round == 0)
+    if round == 1 {
+        held = Allocator.Held()
+    }
+}
+
+print("held {Allocator.Held() - held}")
+//// counted
+// expect: output
+// | 1 5 4 999999 1000000
+// build: test
+
+data Big(long A, long B, long C) {
+    pub mut void Write(Store s) {
+        A = 1
+        for i in 1..<s.Items.Count {
+            s.Items[i] = Big(i, 2, 3)
+        }
+        s.Items[1]?.Raise()
+        B = B + 5
+    }
+
+    pub mut void Raise() {
+        C = C + 1
+    }
+}
+
+class Store(mut List<Big?> Items)
+
+mut ballast = List<int>()
+for i in 0..<1000000 {
+    ballast.Add(i)
+}
+
+store = Store([])
+for i in 0..<1000000 {
+    store.Items.Add(Big(i, 0, 0))
+}
+store.Items[0]?.Write(store)
+print("{store.Items[0]?.A} {store.Items[0]?.B} {store.Items[1]?.C} {store.Items[999999]?.A} {ballast.Count}")
+//// counted
+// expect: output
+// | 8700
+// build: test
+
+class Node(string Name)
+
+data Row(int Id, string Text, Node Of)
+
+data Bad(string Why)
+
+string Grown(string seed, int times) {
+    mut s = seed
+    for i in 0..<times {
+        s = "{s}{s}"
+    }
+
+    return s
+}
+
+int Size(string s) => s.Bytes.Count / 262144
+
+string | Bad Checked(string s, int n) {
+    if n % 3 == 0 {
+        return Bad(s)
+    }
+
+    return "{s}!"
+}
+
+int Ordered(List<string> words) {
+    rows = from w in words let of = Node("{w}.") select Row(Size(w), w, of)
+    sorted = from r in rows order by r.Of.Name descending, r.Id select { r.Id, Text = "{r.Text}{r.Of.Name}" }
+    few = from r in rows order by "{r.Text}x" select "{r.Text}y" take 1
+    tail = from r in rows select "{r.Text}z" skip 1
+    return (from s in sorted sum Size(s.Text)) + (from f in few sum Size(f)) + (from t in tail sum Size(t))
+}
+
+int Grouped(List<string> words) {
+    groups = from w in words group by Key = "{w}k" select { Key, N = count, Texts = list "{w}l", Most = max "{w}m" }
+    return from g in groups sum g.N + g.Texts.Count + Size(g.Key) + Size(g.Most)
+}
+
+int Joined(List<string> words) {
+    nodes = from w in words select Node(w)
+    pairs = from n in nodes join w in words on n.Name == w select "{n.Name}{w}"
+    apart = from w in words select "{w}d" distinct
+    return pairs.Count + apart.Count
+}
+
+int Ended(List<string> words, int n) {
+    first = (from w in words select "{w}1" first) ?? ""
+    last = (from w in words select "{w}2" last) ?? ""
+    nested = from w in words from v in [w, "{w}7"] select from u in [v] select "{u}8"
+    given = from w in words select Checked(w, n) else {
+        Bad b => "{b.Why}9"
+    }
+
+    return Size(first) + Size(last) + (from k in nested sum k.Count) + given.Count
+}
+
+int Changed(List<string> words) {
+    mut kept = from w in words select "{w}0"
+    from k in kept where k != "{words[1]}0" update "{k}{k}"
+    from k in kept where Size(k) > 1 delete
+    mut named = Map<string, Node>()
+    for w in words {
+        named["{w}m"] = Node(w)
+    }
+
+    held = from name, node in named select "{name}{node.Name}"
+    mut sum = kept.Count + held.Count
+    for x in from w in words select "{w}f" {
+        if Size(x) > 0 {
+            break
+        }
+
+        sum = sum + 100
+    }
+
+    return sum
+}
+
+mut round = 0
+mut total = 0
+while round < 300 {
+    words = [Grown("b", 18), Grown("a", 18)]
+    total = total + Ordered(words) + Grouped(words) + Joined(words) + Ended(words, round) + Changed(words)
+    round = round + 1
+}
+
+print(total)
+//// counted
+// expect: output
+// | bump 2 7
+// | by 7 107
+// | 107
+// | in a block
+// | by 107 108
+// | by 1 4
+// | by 4 8
+// | 408
+// | asked 2, now 12
+// | 212
+// build: test
+
+data Leaf(int N) {
+    pub mut void Bump(Keep keep, Clock from) {
+        N = N + 1
+        now = from.Now()
+        keep.Old = keep.Items
+        N = N + now
+        print("bump {keep.Old[0]?.N} {keep.Items[0]?.N}")
+    }
+
+    pub mut void By(() => List<Leaf?> all, int more) {
+        had = all()
+        N = N + more
+        print("by {had[0]?.N} {all()[0]?.N}")
+    }
+
+    pub mut void Ask(Clock through, Store me) {
+        N = N + 1
+        was = through.Asked(me)
+        N = N + 10
+        print("asked {was}, now {N}")
+    }
+}
+
+actor Clock {
+    pub int Now() => 5
+
+    pub int Asked(Store asker) => vouch asker.Saved()
+}
+
+actor Store {
+    mut List<Leaf?> held = [Leaf(1)]
+    mut List<Leaf?> old = []
+
+    pub int Work() {
+        held[0]?.By(() => held, 3)
+        old = held
+        held[0]?.By(() => held, 4)
+        return (old[0]?.N ?? 0) * 100 + (held[0]?.N ?? 0)
+    }
+
+    pub int Through(Clock through, Store me) {
+        held = [Leaf(1)]
+        held[0]?.Ask(through, me)
+        return (old[0]?.N ?? 0) * 100 + (held[0]?.N ?? 0)
+    }
+
+    pub int Saved() {
+        old = held
+        return old[0]?.N ?? 0
+    }
+}
+
+class Keep(mut List<Leaf?> Items, mut List<Leaf?> Old) {
+    pub void Lambda() {
+        Items[0]?.By(() => Items, 100)
+        print("{Items[0]?.N}")
+    }
+
+    pub void Tried() {
+        attempt {
+            print("in a block")
+        } else {
+            Crashed => print("no")
+        }
+        Items[0]?.By(() => Items, 1)
+    }
+}
+
+clock = spawn Clock()
+top = Keep([Leaf(1)], [])
+top.Items[0]?.Bump(top, clock)
+top.Lambda()
+top.Tried()
+store = spawn Store()
+print(store.Work())
+print(store.Through(clock, store))
+//// counted
+// expect: output
+// | text 1
+// | text 2
+// | text of a parameter 3
+// build: test
+
+data Wide(decimal A, decimal B, decimal C, decimal D, decimal E, decimal F, decimal G, decimal H)
+
+class Store(mut List<Wide?> Items) {
+    pub int Size => Items.Count
+}
+
+data Rack(List<Wide?> Items)
+
+class Holder(mut Rack Rack, mut List<Store> Stores)
+
+Wide Made(decimal d) => Wide(d, d, d, d, d, d, d, d)
+
+store = Store([])
+for i in 0..<120000 {
+    store.Items.Add(null)
+}
+
+match "{store.Items}".Bytes.Count {
+    0 => print("else")
+    else => store.Items[3] = Made(1m)
+}
+print("text {store.Items[3]?.A ?? 0m}")
+match "{store.Items}" {
+    "" => print("else")
+    else => store.Items[3] = Made(2m)
+}
+print("text {store.Items[3]?.A ?? 0m}")
+void Fill(mut List<Wide?> items) {
+    match "{items}" {
+        "" => print("else")
+        else => items[3] = Made(3m)
+    }
+    print("text of a parameter {items[3]?.A ?? 0m}")
+}
+
+mut taken = store.Items
+store.Items = []
+Fill(mut taken)
+//// counted
+// expect: output
+// | over a call Big { A = 6, B = 3 }
+// | contains Big { A = 7, B = 7 }
+// | a method Big { A = 8, B = 999999 }
+// | over a call Big { A = 1, B = 3 }
+// | contains Big { A = 2, B = 2 }
+// | a method Big { A = 3, B = 999999 }
+// | argument 1000001 Big { A = 5, B = 5 }
+// | an arm of else 1000000 Big { A = 9, B = 1000000 }
+// build: test
+
+data Big(long A, long B)
+
+List<int> Few(List<Big> all) => [all.Count - 1, 3]
+
+int Two(int a, int b) => a + b
+
+int Set(mut List<Big> items, long a) {
+    items[3] = Big(a, a)
+    return 1
+}
+
+class Other(mut int N) {
+    pub int Of(List<Big> all) {
+        N = N + 1
+        return all.Count
+    }
+}
+
+data NotFound(int At)
+
+int | NotFound Found(List<Big> all, int at) => at < 0 ? NotFound(all.Count) : at
+
+data Shelf(List<Big> Items) {
+    pub mut void Put(int i, long a) {
+        Items[i] = Big(a, a)
+    }
+
+    pub mut void Late(Store s) {
+        at = Found(s.Shelf.Items, 0 - Items.Count) else {
+            NotFound f => {
+                Items[3] = Big(9, f.At)
+                f.At
+            }
+        }
+        print("an arm of else {at} {Items[3]}")
+    }
+
+    pub mut void All(Other o) {
+        for i in Few(Items) {
+            Items[i] = Big(1, i)
+        }
+        print("over a call {Items[3]}")
+        match Items.Contains(Big(1, 3)) {
+            true => Items[3] = Big(2, 2)
+            else => print("else")
+        }
+        print("contains {Items[3]}")
+        for i in o.Of(Items) - 2..<o.Of(Items) {
+            Items[i] = Big(3, i)
+        }
+        print("a method {Items[999999]}")
+        print("argument {Two(o.Of(Items), Set(mut Items, 5))} {Items[3]}")
+    }
+}
+
+class Store(mut Shelf Shelf)
+
+void Fill(mut List<Big> items, Other o) {
+    for i in Few(items) {
+        items[i] = Big(6, i)
+    }
+    print("over a call {items[3]}")
+    match items.Contains(Big(6, 3)) {
+        true => items[3] = Big(7, 7)
+        else => print("else")
+    }
+    print("contains {items[3]}")
+    for i in o.Of(items) - 2..<o.Of(items) {
+        items[i] = Big(8, i)
+    }
+    print("a method {items[999999]}")
+}
+
+mut made = List<Big>()
+for i in 0..<1000000 {
+    made.Add(Big(0, 0))
+}
+other = Other(0)
+Fill(mut made, other)
+store = Store(Shelf(made))
+made = []
+store.Shelf.All(other)
+store.Shelf.Late(store)
+//// counted
+// expect: output
+// | item rrrr
+// | grown aaaa+ 102
+// | entry 0
+// | more bbbb+ 101
+// | size 5 rrrr
+// | lent rrrr
+// | sorted [70, 71]
+// | deep wwww
+// | stored cccc5 cccc
+// | kept x7 x
+// | held m8 m
+// build: test
+
+data Leaf(string S) {
+    pub mut void Drop(Keep k) {
+        k.Drop()
+        S = "{S}!"
+    }
+
+    pub mut void Grow(Keep k) {
+        S = "{S}+"
+        k.More()
+        S = "{S}*"
+    }
+
+    pub mut int Size(Keep k) {
+        k.Drop()
+        S = "{S}!"
+        return S.Bytes.Count
+    }
+
+    pub mut void Put(int n) {
+        S = "{S}{n}"
+    }
+}
+
+data Row(Leaf In, List<int> Items, Row? Rest) {
+    pub mut void Order(Keep k) {
+        Items.SortBy(n => k.Key(n))
+    }
+
+    pub mut void Deep(Keep k) {
+        Rest?.In.Drop(k)
+    }
+
+    pub mut void Stored(Keep k) {
+        In.Put(Store(k))
+    }
+
+    int Store(Keep k) {
+        k.Kept = this
+        return 5
+    }
+}
+
+class Keep {
+    mut List<Leaf?> leaves = List<Leaf?>()
+    mut Map<string, Leaf> named = Map<string, Leaf>()
+    mut Row row = Row(Leaf("i"), [3, 1, 2], null)
+    pub mut Row Kept = Row(Leaf("k"), [3, 1, 2], null)
+
+    pub void Drop() {
+        leaves = [Leaf(Grown("r")), null]
+        named = Map<string, Leaf>()
+        row = Row(Leaf(Grown("w")), [70, 71], null)
+    }
+
+    pub void More() {
+        for i in 0..<100 {
+            leaves.Add(Leaf("x{i}"))
+            named["x{i}"] = Leaf("y{i}")
+        }
+    }
+
+    pub int Key(int n) {
+        Drop()
+        return n
+    }
+
+    void Fill() {
+        leaves = [Leaf(Grown("a")), null]
+        named = Map<string, Leaf>()
+        named["a"] = Leaf(Grown("b"))
+        row = Row(Leaf(Grown("c")), [3, 1, 2], Row(Leaf(Grown("d")), [4], null))
+    }
+
+    pub void Go() {
+        Fill()
+        leaves[0]?.Drop(this)
+        print("item {leaves[0]?.S}")
+        Fill()
+        leaves[0]?.Grow(this)
+        print("grown {leaves[0]?.S} {leaves.Count}")
+        Fill()
+        named["a"]?.Drop(this)
+        print("entry {named.Count}")
+        Fill()
+        named["a"]?.Grow(this)
+        print("more {named["a"]?.S} {named.Count}")
+        Fill()
+        size = leaves[0]?.Size(this)
+        print("size {size} {leaves[0]?.S}")
+        Fill()
+        Lent(mut leaves, this)
+        print("lent {leaves[0]?.S}")
+        Fill()
+        row.Order(this)
+        print("sorted {row.Items}")
+        Fill()
+        row.Deep(this)
+        print("deep {row.In.S}")
+        Fill()
+        row.Stored(this)
+        print("stored {row.In.S} {Kept.In.S}")
+    }
+}
+
+class Shelf {
+    pub mut List<Leaf?> Items = List<Leaf?>()
+    pub mut Map<string, Leaf> Named = Map<string, Leaf>()
+
+    pub int Take(List<Leaf?> given) {
+        Items = given
+        return 7
+    }
+
+    pub int TakeMap(Map<string, Leaf> given) {
+        Named = given
+        return 8
+    }
+}
+
+void Lent(mut List<Leaf?> given, Keep k) {
+    given[0]?.Drop(k)
+}
+
+string Grown(string seed) {
+    mut s = seed
+    for i in 0..<2 {
+        s = "{s}{s}"
+    }
+
+    return s
+}
+
+Keep().Go()
+shelf = Shelf()
+mut List<Leaf?> xs = [Leaf("x"), null]
+xs[0]?.Put(shelf.Take(xs))
+xs[1]?.Put(shelf.Take(xs))
+print("kept {xs[0]?.S} {shelf.Items[0]?.S}")
+mut m = Map<string, Leaf>()
+m["a"] = Leaf("m")
+m["a"]?.Put(shelf.TakeMap(m))
+print("held {m["a"]?.S} {shelf.Named["a"]?.S}")
+//// counted
+// expect: output
+// | 7763
+// build: test
+// allow: raw
+
+class Holder(mut List<byte> Buf)
+
+List<byte> Room(int n) {
+    mut made = List<byte>()
+    for i in 0..<10000 {
+        made.Add(byte(n))
+    }
+
+    return made
+}
+
+int First(byte* p, Holder to) {
+    to.Buf = Room(100)
+    raw {
+        return int(*p)
+    }
+}
+
+mut sum = 0
+for n in 0..<100 {
+    h = Holder(Room(n % 50))
+    raw {
+        sum = sum + First(n % 3 == 0 ? h.Buf.Pointer : (n % 3 == 1 ? h.Buf.Pointer : Room(1).Pointer), h)
+        a = First(loop {
+            if n % 2 == 0 {
+                break h.Buf.Pointer
+            }
+
+            break match n % 5 {
+                1 => h.Buf.Pointer
+                else => Room(2).Pointer
+            }
+        }, h)
+        sum = sum + a
+    }
+}
+
+print(sum)

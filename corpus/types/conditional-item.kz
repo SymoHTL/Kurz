@@ -1,0 +1,27 @@
+// expect: output
+// | [4, 7]
+// | 9 0
+// rules: T40, M11
+
+interface Node {
+    int Kind()
+}
+
+class Name(int N) : Node {
+    pub int Kind() => N
+}
+
+class Truth(bool B) : Node {
+    pub int Kind() => 0
+}
+
+named = 1 + 1 == 2
+
+// each side fits the item type of the list that stands there
+Bytes some = [named ? 4 : 5, 7]
+print(some)
+
+// without a list type the other items give the item type
+Node node = Truth(true)
+nodes = [named ? Name(9) : Truth(false), node]
+print("{nodes[0].Kind()} {nodes[1].Kind()}")

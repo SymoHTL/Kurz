@@ -1,0 +1,22 @@
+// expect: error type-mismatch at 22
+// rules: T40, F13
+
+interface Node {
+    int Kind()
+}
+
+class Name(int N) : Node {
+    pub int Kind() => N
+}
+
+class Truth(bool B) : Node {
+    pub int Kind() => 0
+}
+
+string Show(Node n) => "node {n.Kind()}"
+string Show(Name n) => "name {n.Kind()}"
+
+named = 1 + 1 == 2
+
+// no other argument decides which function is meant, so the two sides have no type in common
+print(Show(named ? Name(4) : Truth(false)))

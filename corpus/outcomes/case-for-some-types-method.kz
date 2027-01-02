@@ -1,0 +1,35 @@
+// expect: output
+// | ben at 1
+// | ann is taken
+// | lamp at 2
+// rules: O12
+
+// a method of a generic `data` type reads the type parameters of its type, and code that passes such a case on writes the condition too
+data UniqueAttribute : Attribute
+data User([Unique] string Name)
+data Product(string Name)
+data Taken(string Value)
+
+data Shelf<V>(List<string> Names) {
+    // the place a new name gets
+    pub int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) PlaceFor(string name) {
+        for f in V.Fields {
+            match f.Has<UniqueAttribute>() {
+                true => {
+                    if Names.Contains(name) {
+                        return Taken(name)
+                    }
+                }
+                false => {}
+            }
+        }
+        return Names.Count
+    }
+}
+
+string | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Placed<V>(Shelf<V> shelf, string name) => "{name} at {shelf.PlaceFor(name)}"
+
+users = Shelf<User>(["ann"])
+print(Placed(users, "ben") else { Taken t => "{t.Value} is taken" })
+print(Placed(users, "ann") else { Taken t => "{t.Value} is taken" })
+print(Placed(Shelf<Product>(["lamp", "lamp"]), "lamp"))

@@ -1,0 +1,15 @@
+// expect: error nullable-unchecked at 12
+// rules: N9
+
+// `print` runs no code of the program, but a path through a `weak` reference ends at every call and every assignment
+class Owner(string Name)
+class Pet(weak Owner? Keeper)
+
+owner = Owner("Ann")
+pet = Pet(owner)
+if pet.Keeper != null {
+    print("log")
+    print(pet.Keeper.Name)
+}
+
+print(owner.Name)

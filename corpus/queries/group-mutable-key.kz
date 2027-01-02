@@ -1,0 +1,9 @@
+// expect: error mutable-key at 9
+// rules: Q6
+
+class Tag(string Name) equal by Name, Weight {
+    pub mut int Weight = 0
+}
+
+// a group is held by the hash of its value, so a copy of the field, `Name = t.Name`, is what groups the rows
+print(from t in [Tag("a"), Tag("a")] group by T = t select count)

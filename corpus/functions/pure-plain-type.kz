@@ -1,0 +1,22 @@
+// expect: error not-pure at 21
+// rules: F19
+
+class Total {
+    mut int count = 0
+
+    pub void Add(int n) {
+        count = count + n
+    }
+}
+
+void Twice(pure () => void f) {
+    f()
+    f()
+}
+
+total = Total()
+Twice(() => {
+    pure (Total) => void grow = t => t.Add(1)
+    (Total) => void plain = grow
+    plain(total)
+})

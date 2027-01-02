@@ -1,0 +1,173 @@
+// The help line under the first error of a program, or the empty string where it has none (Helped).
+string HelpLine(string text) {
+    mut said = ""
+    match Compile("t.kz", text.Bytes, false, Granted(), Unbuilt()) {
+        Bytes => said = "no error"
+        Fail f => {
+            parts = Helped(f).Split(HelpMark())
+            said = parts.Count > 1 ? parts[1] : ""
+        }
+    }
+
+    return said
+}
+
+string Bagged() => "class Bag(mut List<int>? Items, mut Map<string, List<int>> M)\nint Drop(Bag b, int m = 0) \{\n    b.Items = null\n    return 5 + m\n}\nint Two() => 2\nc = Bag([1], Map<string, List<int>>())\nn = 3\nxs = [1, 2, 3]\nprint(n + xs.Count)\n"
+
+// The call that the help line names of `c.Items.Add(...)` in a test's branch, whose argument is `argument`.
+string Blamed(string argument) => HelpLine("{Bagged()}if c.Items != null \{\n    c.Items.Add({argument})\n}\n").Replace(" can set `c.Items` to `null`: run it into a variable before this line", "")
+
+test "a value that may be null says how to check it, and another error, a construct this compiler does not read and a program without one say nothing more (N2, section 4)" {
+    how = "check it with `!= null`, or give a value for null with `??`"
+    check(HelpLine("int? n = args.Count > 5 ? 1 : null\nprint(n + 1)\n") == how)
+    check(HelpLine("{Bagged()}c.Items.Add(Drop(c))\n") == how)
+    check(HelpLine("{Bagged()}print(Drop(c) + c.Items.Count)\n") == how)
+    check(HelpLine("print(nope)\n") == "" && HelpLine("print(1)\n") == "no error")
+    check(HelpLine("mut x = 1\nx = \"a\"\n") == "")
+    check(HelpLine("xs = [1]\nprint(xs.IndexOf(1, 2))\n") == "") // `not supported`
+    check(HelpLine("{Bagged()}c.Items[0] = nope\n") == how) // the path's error comes before the one of the value
+    check(HelpLine("{Bagged()}data Far(Bag? B)\nfar = Far(c)\nfar.B?.Items.Add(Drop(c))\n") == how) // a chain asked of the instance alone
+}
+
+test "a call that ended the check of a path is named with the path, each as the source writes it (N9)" {
+    check(Blamed("Drop(c)") == "`Drop(c)`")
+    check(Blamed("Drop(c, 1 + 2)") == "`Drop(c, 1 + 2)`" && Blamed("Drop(c,1+2)") == "`Drop(c, 1 + 2)`")
+    check(Blamed("Drop(c, (1 + n) * 2)") == "`Drop(c, (1 + n) * 2)`" && Blamed("Drop((c), n - (2 - 1))") == "`Drop((c), n - (2 - 1))`")
+    check(Blamed("Drop(c, 0xFf)") == "`Drop(c, 0xFf)`" && Blamed("Drop(c, 1_000)") == "`Drop(c, 1000)`")
+    check(Blamed("Drop(b: c, m: -1)") == "`Drop(b: c, m: -1)`" && Blamed("Drop(c, xs[n - 1])") == "`Drop(c, xs[n - 1])`")
+    check(Blamed("Drop(c,\n        2)") == "`Drop(c, 2)`" && Blamed("1 + (Drop(c)) * 2") == "`Drop(c)`")
+    check(Blamed("Drop(c) + Two()") == "`Two()`" && Blamed("Drop(c, Two())") == "`Drop(c, Two())`")
+    check(Blamed("Drop(c, n > 2 ? 1 : 2)") == "`Drop(c, n > 2 ? 1 : 2)`" && Blamed("Drop(c, xs.Count - 1)") == "`Drop(c, xs.Count - 1)`")
+    check(Blamed("Drop(c, [1].Count)") == "a call in this line")
+    // F11: a call of the function that a call or an item gives
+    check(HelpLine("{Bagged()}later = (int m) => () => Drop(c) + m\nif c.Items != null \{\n    c.Items.Add(1 + later(2)())\n}\n").StartsWith("`later(2)()` can set `c.Items` "))
+    check(HelpLine("{Bagged()}List<() => int> fs = [() => Drop(c)]\nif c.Items != null \{\n    c.Items[fs[0]()] = 1\n}\n").StartsWith("`fs[0]()` can set `c.Items` "))
+    check(Blamed("Drop(c, xs.Count)") == "`Drop(c, xs.Count)`" && Blamed("\"\{n}\{Drop(c)}\".Bytes.Count") == "`Drop(c)`")
+}
+
+test "a change of a list that a value in an instance holds names the call that ended the check, and none where nothing was shown (N9)" {
+    desk = "data Row(List<int>? Ns)\nclass Desk(mut List<Row> All, mut Row One)\nint Emptied(Desk d) \{\n    d.One = Row(null)\n    return 0\n}\ndesk = Desk([Row([1])], Row([2]))\n"
+    ended = "`Emptied(desk)` can set `desk.One.Ns` to `null`: run it into a variable before this line"
+    how = "check it with `!= null`, or give a value for null with `??`"
+    check(HelpLine("{desk}if desk.One.Ns != null \{\n    desk.One.Ns.Add(Emptied(desk))\n}\n") == ended)
+    check(HelpLine("{desk}if desk.One.Ns != null \{\n    desk.One.Ns[Emptied(desk)] = 2\n}\n") == ended)
+    check(HelpLine("{desk}desk.One.Ns.Add(Emptied(desk))\n") == how && HelpLine("{desk}desk.One.Ns[0] = Emptied(desk)\n") == how)
+    check(HelpLine("{desk}if desk.All[0].Ns != null \{\n    desk.All[0].Ns[Emptied(desk)] = 2\n}\n") == how) // an item is no path a test shows
+}
+
+test "an index that ended the check of the list it indexes is named, for a field of the item and for a `mut` method on it (N9, M9)" {
+    seat = "data Seat(int N, List<int>? Ns) \{\n    pub mut void Up(int n) \{\n        N = N + n\n    }\n}\ndata Row(List<Seat>? Seats)\nclass Desk(mut List<Seat>? All, mut Row? Two)\n"
+    desk = "{seat}int Emptied(Desk d) \{\n    d.All = null\n    d.Two = null\n    return 0\n}\nint One() => 1\ndesk = Desk([Seat(1, [1])], Row([Seat(2, null)]))\n"
+    ended = "to `null`: run it into a variable before this line"
+    list = "{desk}if desk.All != null \{\n    desk.All"
+    check(HelpLine("{list}[Emptied(desk)].N = 1\n}\n") == "`Emptied(desk)` can set `desk.All` {ended}")
+    check(HelpLine("{list}[Emptied(desk)].Up(1)\n}\n") == "`Emptied(desk)` can set `desk.All` {ended}")
+    check(HelpLine("{list}[Emptied(desk)].Up(One())\n}\n") == "`One()` can set `desk.All` {ended}")
+    check(HelpLine("{list}[0].Up(Emptied(desk))\n}\n") == "`Emptied(desk)` can set `desk.All` {ended}")
+    check(HelpLine("{desk}if desk.Two != null && desk.Two.Seats != null \{\n    desk.Two.Seats[Emptied(desk)].N = 1\n}\n") == "`Emptied(desk)` can set `desk.Two` {ended}")
+    check(HelpLine("{list}[0].N = 1\n    desk.All = null\n}\n") == "no error")
+    // what nothing had shown is said with how to check it
+    check(HelpLine("{desk}desk.All[Emptied(desk)].N = 1\n") == "check it with `!= null`, or give a value for null with `??`")
+}
+
+test "a `mut` method on a value that a value in an instance holds names the call that ended the check, and none where part of the way was never checked (N9)" {
+    seat = "data Seat(int N) \{\n    pub mut void Up(int n) \{\n        N = N + n\n    }\n}\ndata Row(Seat? Left)\nclass Desk(mut Row One, mut Row? Two)\n"
+    desk = "{seat}int Emptied(Desk d) \{\n    d.One = Row(null)\n    d.Two = null\n    return 0\n}\ndesk = Desk(Row(Seat(1)), Row(Seat(2)))\n"
+    how = "check it with `!= null`, or give a value for null with `??`"
+    ended = "to `null`: run it into a variable before this line"
+    check(HelpLine("{desk}if desk.One.Left != null \{\n    desk.One.Left.Up(Emptied(desk))\n}\n") == "`Emptied(desk)` can set `desk.One.Left` {ended}")
+    check(HelpLine("{desk}if desk.Two != null && desk.Two.Left != null \{\n    desk.Two.Left.Up(Emptied(desk))\n}\n") == "`Emptied(desk)` can set `desk.Two` {ended}")
+    check(HelpLine("{desk}if desk.Two != null \{\n    desk.Two.Left.Up(Emptied(desk))\n}\n") == how && HelpLine("{desk}desk.One.Left.Up(Emptied(desk))\n") == how)
+}
+
+test "of two calls on one line that differ in their writing alone the help line names the one that ran last (N9)" {
+    check(Blamed("Drop((c)) + Drop(c)") == "`Drop(c)`" && Blamed("Drop(c) + Drop((c))") == "`Drop((c))`")
+    check(Blamed("Drop(c, 0x1) + Drop(c, 1)") == "`Drop(c, 1)`" && Blamed("\"\{Drop(c, 1)}\{Drop(c, 0x1)}\".Bytes.Count") == "`Drop(c, 0x1)`")
+    point = "data P(int V) \{\n    pub mut int Up(int n) \{\n        V = V + n\n        return V\n    }\n}\nint Gone(mut P? x) \{\n    x = null\n    return 1\n}\nmut P? one = P(1)\n"
+    check(HelpLine("{point}if one != null \{\n    print((one).Up(1) + one.Up(Gone(mut one)) + Gone(mut (one)))\n}\n") == "`Gone(mut one)` can set `one` to `null`: run it into a variable before this line")
+}
+
+test "a call that ends the check of a `weak` reference alone is named for a path through one, and for no other (N9, R3)" {
+    program = "class Own(mut List<int>? Items)\nclass Pet(weak Own? Keeper)\nint Drop(Own o) \{\n    o.Items = null\n    return 1\n}\nown = Own([1])\npet = Pet(own)\nxs = [1]\nprint(own.Items == null)\nif own.Items != null && pet.Keeper != null && pet.Keeper.Items != null \{\n"
+    ends = "to `null`: run it into a variable before this line"
+    quiet = "(pet.Keeper != null && xs.Contains(1) ? 1 : 2)"
+    check(HelpLine("{program}    own.Items.Add(Drop(own) + {quiet})\n}\n") == "`Drop(own)` can set `own.Items` {ends}")
+    check(HelpLine("{program}    pet.Keeper.Items.Add({quiet})\n}\n") == "`xs.Contains(1)` can set `pet.Keeper` {ends}")
+    check(HelpLine("{program}    pet.Keeper.Items.Add(Drop(own) + (xs.Contains(1) ? 1 : 2))\n}\n") == "`Drop(own)` can set `pet.Keeper` {ends}")
+}
+
+test "in a loop the help line is that of the round that stands (N3, N9)" {
+    check(HelpLine("{Bagged()}if c.Items != null \{\n    for i in 0..3 \{\n        c.Items.Add(Drop(c))\n    }\n}\n") == "check it with `!= null`, or give a value for null with `??`")
+    check(HelpLine("{Bagged()}if c.Items != null \{\n    for i in 0..3 \{\n        c.Items.Add(Drop(c))\n        c.Items = [i]\n    }\n}\n").StartsWith("`Drop(c)` can"))
+    check(HelpLine("{Bagged()}mut k = 0\nif c.Items != null \{\n    while k < 9 \{\n        k = k + 1\n        if k > 3 \{\n            c.Items.Add(Drop(c))\n            c.Items = [k]\n        }\n    }\n}\n").StartsWith("`Drop(c)` can"))
+    // the loop stands in a statement that is read to its first error: the errors before the statement are told all the same
+    inner = "if c.Items != null \{\n    v = loop \{\n        for i in 0..3 \{\n            if c.Items != null \{\n                c.Items.Add(Drop(c))\n            }\n        }\n        break 1\n    }\n    print(v)\n}\n"
+    lines = Bagged().Split("\n").Count
+    for before in 0..3 {
+        mut wrong = ""
+        mut told = ""
+        for k in 0..<before {
+            wrong = "{wrong}print(1 + \"a\")\n"
+            told = "{told}{lines + k} type-mismatch, "
+        }
+
+        check(AllErrors("{Bagged()}{wrong}{inner}print(2 + \"b\")\n") == "{told}{lines + before + 4} nullable-unchecked, {lines + before + 11} type-mismatch")
+    }
+}
+
+test "a write past a value names the call in its index, its key or its value that ended the check (N9, M4)" {
+    way = "data In(List<int> Xs, Map<int, int> M)\ndata Mid(In? I)\nint Clear(mut Mid m) \{\n    m.I = null\n    return 1\n}\nmut Mid mid = Mid(In([1], Map<int, int>()))\nif mid.I != null \{\n    "
+    for write in ["mid.I.Xs[Clear(mut mid)] = 1", "mid.I.M[Clear(mut mid)] = 1", "mid.I.Xs[0] = Clear(mut mid)", "(mid.I).Xs[0] = Clear(mut mid)"] {
+        check("{write}: {HelpLine("{way}{write}\n}\n")}" == "{write}: `Clear(mut mid)` can set `mid.I` to `null`: run it into a variable before this line")
+    }
+}
+
+test "a template's code is written as the keyword writes it (N9, J4)" {
+    held = "keyword push <Bag b> \{\n    if b.Items != null \{\n        b.Items.Add(Drop((b), 0x2 * (1 + 2)))\n    }\n}\n"
+    check(HelpLine("{held}{Bagged()}push c\n") == "`Drop((b), 0x2 * (1 + 2))` can set `b.Items` to `null`: run it into a variable before this line")
+}
+
+test "a duration that is divided by one or converted to a number says which members give its count (T39)" {
+    count = "read its count with a member: `.TotalMilliseconds` or another unit's, a `double`"
+    check(HelpLine("d = 1s\nprint(d / 1ms)\n") == "{count}, or `.WholeNanoseconds`, the exact `long`")
+    check(HelpLine("longduration w = 1s\nprint(w / 1ms)\n") == count && HelpLine("longduration w = 1s\nprint(double(w))\n") == count)
+    check(HelpLine("d = 1s\nprint(long(d))\n") == "{count}, or `.WholeNanoseconds`, the exact `long`")
+    check(HelpLine("d = 1s\nprint(d % 1ms)\n") == "" && HelpLine("t = timestamp.FromUnixSeconds(5)\nprint(long(t))\n") == "")
+}
+
+// The query that the help line writes for a call of a list or of a view, in a program with the list `xs` and the function `f`.
+string InsteadOf(string call) => HelpLine("xs = [1, 2]\nf = (int one) => one * 2\nprint(f(1))\n{call}\n")
+
+test "the query in place of a call of C#'s, in the names the call has (V10, Q1)" {
+    check(InsteadOf("print(xs.Where(n => n > 0x1))") == "write `from n in xs where n > 0x1`" && InsteadOf("print(xs.Select(f))") == "write `from x in xs select f(x)`")
+    check(InsteadOf("made = (int one) => () => one > 0\nprint(xs.Where(made(1)()))") == "write `from x in xs where made(1)()(x)`")
+    check(InsteadOf("both = () => () => xs\nprint(both()().Any())") == "write `from x in both()() any`")
+    check(InsteadOf("print(xs.Max(x => -x))") == "write `from x in xs max (-x)`" && InsteadOf("print(xs.Take((1 + 1)))") == "write `from x in xs take 1 + 1`")
+    check(InsteadOf("print(xs.Aggregate(0, (a, b) => a + b))") == "write `from x in xs aggregate 0, (a, b) => a + b`" && InsteadOf("print(xs.Any(1, 2))") == "write `from x in xs any ...`")
+    check(InsteadOf("xs.ForEach(x => print(x))") == "write `for x in xs \{ print(x) }`" && InsteadOf("print(xs.Parallel().ToList())") == "write `from x in xs.Parallel() select x`")
+    // a name for the row that no variable has
+    check(InsteadOf("x = 1\nprint(xs.Sum() + x)") == "write `(from item in xs sum item)`")
+    // in parentheses as a part of a larger expression, and without them where a sign ends it
+    check(InsteadOf("print(xs.Any() ? 1 : 2)") == "write `(from x in xs any)`" && InsteadOf("print(f(1) > 1 ? 1 : xs.Sum())") == "write `(from x in xs sum x)`")
+    check(InsteadOf("print((xs.Sum()) + 1)") == "write `from x in xs sum x`" && InsteadOf("print(\"\{xs.Sum()} rows\")") == "write `from x in xs sum x`")
+    check(InsteadOf("print(xs.Where(x => x > 1)[0])") == "write `(from x in xs where x > 1)`")
+    // `...` for a function the call leaves out and for an argument a query has no place for, and `??` for the value C# gives where no row is left
+    check(InsteadOf("print(xs.Where())") == "write `from x in xs where ...`" && InsteadOf("print(xs.First(1, 2, 3))") == "write `from x in xs where ... first ...`")
+    check(InsteadOf("print(xs.GroupBy(x => x % 2, x => x))") == "write `from x in xs group by x % 2 select ...`" && InsteadOf("print(xs.OrderBy(x => -x, \"up\"))") == "write `from x in xs order by -x ...`")
+    check(InsteadOf("print(xs.Aggregate(Map<int, string>(), (a, x) => a))") == "write `from item in xs aggregate ..., (a, x) => a`") // E4: a comma between types
+    check(InsteadOf("print(xs.Aggregate(k < 1, (a, x) => a))") == "write `from item in xs aggregate k < 1, (a, x) => a`")
+    check(InsteadOf("print(xs.FirstOrDefault(x => x > 1, 0))") == "write `(from x in xs where x > 1 first) ?? 0`")
+    check(InsteadOf("print(xs.LastOrDefault(defaultValue: 0) + 1)") == "write `((from x in xs where ... last) ?? 0)`")
+    // D11: an argument by the name C# gives it, and a row that no lambda beside it names
+    check(InsteadOf("print(xs.Aggregate(func: (a, b) => a + b, seed: 0))") == "write `from x in xs aggregate 0, (a, b) => a + b`" && InsteadOf("print(xs.Where(count: f))") == "write `from x in xs where f(x)`")
+    check(InsteadOf("print(xs.Aggregate((x, y) => x + y))") == "write `from item in xs aggregate (x, y) => x + y`")
+    // in parentheses before a comma that its keys or its function would read
+    check(InsteadOf("print([xs.OrderBy(x => x), xs])") == "write `(from x in xs order by x)`" && InsteadOf("print([xs, xs.OrderBy(x => x)])") == "write `from x in xs order by x`")
+    check(InsteadOf("print([xs.Aggregate((a, b) => a + b), 1])") == "write `(from x in xs aggregate (a, b) => a + b)`" && InsteadOf("print([xs.Aggregate(0, (a, b) => a + b), 1])") == "write `from x in xs aggregate 0, (a, b) => a + b`")
+    // T19: the type arguments go, and the arguments stay
+    check(InsteadOf("print(xs.Take<int>(2))") == "write `from x in xs take 2`" && InsteadOf("print(xs.Where<int>(x => x > 1))") == "write `from x in xs where x > 1`")
+    // where what stands before the call has an error, there is no list to write a query over
+    check(InsteadOf("print(nope.First<int>())") == "" && InsteadOf("print(xs.Nope.First<int>())") == "" && InsteadOf("print(null.First<int>())") == "")
+    // a member that no query stands for
+    check(InsteadOf("print(xs.Extend([2]))") == "" && InsteadOf("print(xs.Parallel().Frob())") == "")
+}

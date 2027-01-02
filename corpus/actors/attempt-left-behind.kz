@@ -1,0 +1,58 @@
+// expect: output
+// | 2
+// rules: U17, U46
+
+// `Chief` crashes in a call that its own callee makes, and the `attempt` in `Root` catches it, while `Helper` works on for nobody: its
+// call of the counter waits for the end of the one it finds there, as a call of any other chain does
+actor Counter {
+    mut int count = 0
+
+    pub void Add() {
+        before = count
+        Environment.Sleep(60ms)
+        count = before + 1
+    }
+
+    pub int Count() => count
+}
+
+actor Helper {
+    pub void Later(Chief above, Counter to) {
+        attempt { above.Fail() } else {
+            Crashed c => {}
+        }
+
+        Environment.Sleep(20ms)
+        to.Add()
+    }
+
+    pub void Idle() {
+    }
+}
+
+actor Chief {
+    pub void Go(Helper helper, Counter to) {
+        helper.Later(this, to)
+    }
+
+    pub void Fail() {
+        throw "down"
+    }
+}
+
+actor Root {
+    pub int Do(Chief chief, Helper helper, Counter to) {
+        attempt { chief.Go(helper, to) } else {
+            Crashed c => {}
+        }
+
+        to.Add()
+
+        // runs once `Later` ended
+        helper.Idle()
+        return to.Count()
+    }
+}
+
+root = spawn Root()
+print(root.Do(spawn Chief(), spawn Helper(), spawn Counter()))

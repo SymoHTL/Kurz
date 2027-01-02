@@ -1,0 +1,117 @@
+// ---- a run of `test --fuzz` (chapter 20, Y26) --------------------------------------------------------------------------------
+//
+// Each picked test with parameters gets a time in place of a count of inputs. The search runs in one process, as that of a count does (inputs-run.kz), and the
+// bound of the test holds each input: the command looks at the record of the runner's file while the process runs, whose first word is another one with each
+// input, as the C# compiler's `GeneratedInputs` does.
+
+// The time a search gets, in milliseconds, and as the command line gave it, which a failure repeats.
+data FuzzTime(long Ms, string Written)
+
+// The time a word gives as a program writes one (A12): a count and a unit, and more of them after a space, `30s`, `5min`, `1min 30s`; null for any other
+// word, for less than a millisecond and for more than the process takes, some 115 days.
+FuzzTime? FuzzTimeOf(string written) {
+    most = 9999999999000000
+    mut long sum = 0
+    for piece in written.Split(" ") {
+        bytes = piece.Bytes
+        mut at = 0
+        while at < bytes.Count && IsDigit(bytes[at]) {
+            at = at + 1
+        }
+
+        size = UnitFactor(After(piece, at))
+        count = long.Parse(piece.Substring(0, at)) else {
+            ParseError => return null
+        }
+        if at > 16 || size == 0 || count > most / size || sum + count * size > most {
+            return null
+        }
+
+        sum = sum + count * size
+    }
+
+    return sum < 1000000 ? null : FuzzTime((sum + 999999) / 1000000, written)
+}
+
+// The failure of `--fuzz` beside an option that asks for other runs, "" where it stands alone.
+string Unfuzzed(string option) => option == "" ? "" : "error: fuzz (not with --{option})\n  note: --fuzz makes its own inputs for a bound of time\n  help: run the two one after the other"
+
+// Y18, Y26: the line that ends a run that picks no test with parameters: the filter and the tags first, whatever a test takes. One whose type has no generator
+// runs its rows and says that no inputs were made, as the C# compiler's command does.
+string NoneFuzzed(List<TestEntry> tests, TestChoice choice) {
+    for test in tests {
+        if HasParameters(test) && Picks(choice, test) {
+            return ""
+        }
+    }
+
+    return "error: no test to fuzz\n  note: --fuzz makes the inputs of a `test` with parameters, and this run picks none whose types it can make"
+}
+
+// The number of the process of a search, 0 before it started, and what it gave, null while it runs: the actor that waits for the process tells them, and the
+// lane asks.
+actor SearchEnd {
+    mut int number = 0
+    mut TestChild? ended = null
+
+    pub void Began(int id) within 87600h {
+        number = id
+    }
+
+    pub void Ended(TestChild run) within 87600h {
+        ended = run
+    }
+
+    pub int Number() within 87600h => number
+
+    pub TestChild? Run() within 87600h => ended
+}
+
+// The last bytes of a stream read to its end, so that a program that writes for hours fills no memory here.
+Bytes TailOf(File? pipe) {
+    mut kept = Bytes()
+    match pipe {
+        File f => {
+            mut open = true
+            while open {
+                read = f.Read(mut kept, 65536) else {
+                    IoError => 0
+                }
+                open = read > 0
+                if kept.Count > 262144 {
+                    last = kept[(kept.Count - 65536)..<kept.Count]
+                    kept = last
+                }
+            }
+        }
+        null => {}
+    }
+
+    return kept.Count > 65536 ? kept[(kept.Count - 65536)..<kept.Count] : kept
+}
+
+// The word at a byte of the head of a record: at 0 one that is another with each input begun, run or made smaller, at 8 one more than the inputs that ran; 0 for a
+// file without a whole head.
+long RecordWord(string path, int at) {
+    file = File.ReadAll(path) else {
+        IoError => return 0
+    }
+    return file.Count < 16 ? 0 : WordIn(file, at)
+}
+
+// The line on a terminal that says how far a search is.
+string SearchFar(string written, long ran, long seconds) => "test {written}: {ran} {(ran == 1 ? "input" : "inputs")} in {seconds} s"
+
+// Ends a process of a test by its number, which a program does through a command of the system's: the actor that started it waits for it, and a process is its own
+// (U12). What it started ends with it: on Linux its group, which it makes at its start (`Apart`), so that one before that has none, and on Windows its job.
+void EndedByNumber(int id, bool windows) {
+    if id == 0 {
+        return
+    }
+
+    if windows {
+        EndedByCommand("taskkill", ["/f", "/pid", "{id}"])
+    } else {
+        EndedByCommand("sh", ["-c", "kill -s KILL -- -{id} {id}"])
+    }
+}

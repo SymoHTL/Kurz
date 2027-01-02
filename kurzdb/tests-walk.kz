@@ -1,0 +1,483 @@
+// Walks over a range of a tree, one row at a time and both ways, against the sorted list that is the model.
+
+// Where in the model the row stands that a walk gives behind the key `last`, or first where that is null, or -1 where none is left.
+int NextAt(List<Row> rows, Bytes? last, Bytes from, Bytes to, bool back) {
+    for n in 0..<rows.Count {
+        i = back ? rows.Count - 1 - n : n
+        key = rows[i].Key
+        if back && (last == null ? to.Count == 0 || KeyOrder(key, to) < 0 : KeyOrder(key, last) < 0) {
+            return KeyOrder(key, from) >= 0 ? i : -1
+        }
+
+        if !back && (last == null ? KeyOrder(key, from) >= 0 : KeyOrder(key, last) > 0) {
+            return to.Count == 0 || KeyOrder(key, to) < 0 ? i : -1
+        }
+    }
+
+    return -1
+}
+
+// a key of the world of these walks, now and then the empty one, which stands before every other
+Bytes AnyKey(Draws draws, int pageBytes) => draws.Below(40) == 0 ? Bytes() : KeyOf(draws, 600, 5, MostBytes(pageBytes))
+
+// What the walks of a run met: rows they gave, those with the empty key and those with a value on pages of its own among them, rows put or deleted between
+// two of them, saves there and how many of these the disk refused, trees emptied there, calls that met a refused read, and the levels under the root.
+class WalkRun {
+    pub mut string Wrong = ""
+    pub mut int Rows = 0
+    pub mut int Firsts = 0
+    pub mut int Longs = 0
+    pub mut int Changes = 0
+    pub mut int Saves = 0
+    pub mut int Halves = 0
+    pub mut int Emptied = 0
+    pub mut int Reads = 0
+    pub mut int Deepest = 0
+}
+
+// One walk, whose tree is changed between its rows where `changing` says so: the row it gave is deleted, or another one, or all of them, one is put, or
+// all is written, with a write that the disk refuses now and then, after which the tree stands half written until it is asked again.
+string | Stopped | IoError | Damaged Walked(Draws draws, HinderedDisk disk, Pages pages, Tree tree, Model model, bool changing, WalkRun run) {
+    from = draws.Below(3) == 0 ? Bytes() : AnyKey(draws, pages.PageBytes)
+    to = draws.Below(3) == 0 ? Bytes() : AnyKey(draws, pages.PageBytes)
+    back = draws.Below(2) == 0
+    walk = Walk(tree, from, to, back)
+    mut Bytes? last = null
+    while true {
+        if changing && draws.Below(4) == 0 {
+            what = draws.Below(4)
+            key = what == 0 && last != null ? last : AnyKey(draws, pages.PageBytes)
+            if draws.Below(100) == 0 {
+                run.Emptied = run.Emptied + 1
+                for r in model.Rows {
+                    tree.Delete(r.Key)
+                }
+
+                model.Rows = []
+            } else if what == 3 {
+                run.Saves = run.Saves + 1
+                disk.Writes = draws.Below(2) == 0 ? draws.Below(4) : -1
+                mut half = false
+                root = tree.Save() else {
+                    IoError => {
+                        half = true
+                        NoPage()
+                    }
+                }
+
+                disk.Writes = -1
+                if half {
+                    run.Halves = run.Halves + 1
+                } else {
+                    pages.Commit(root, draws.Below(2) == 0)
+                }
+            } else if what == 2 {
+                value = Filling(draws, 60)
+                tree.Put(key, value)
+                model.Put(key, value)
+                run.Changes = run.Changes + 1
+            } else {
+                tree.Delete(key)
+                run.Changes = run.Changes + (model.Delete(key) ? 1 : 0)
+            }
+        }
+
+        disk.Reads = draws.Below(3) == 0 ? draws.Below(4) : -1
+        mut refused = false
+        mut ended = false
+        row = walk.Next() else {
+            Missing => {
+                ended = true
+                Row(Bytes(), Bytes())
+            }
+            IoError => {
+                refused = true
+                Row(Bytes(), Bytes())
+            }
+        }
+
+        disk.Reads = -1
+        if refused {
+            run.Reads = run.Reads + 1
+            continue
+        }
+
+        i = NextAt(model.Rows, last, from, to, back)
+        if ended {
+            return i < 0 ? "" : "it ended before the row {i}, back: {back}"
+        }
+
+        if i < 0 || row != model.Rows[i] {
+            return "it gave another row than {i}, back: {back}"
+        }
+
+        last = row.Key
+        run.Rows = run.Rows + 1
+        run.Firsts = run.Firsts + (row.Key.Count == 0 ? 1 : 0)
+        run.Longs = run.Longs + (row.Value.Count > MostBytes(pages.PageBytes) ? 1 : 0)
+    }
+}
+
+WalkRun | Stopped | IoError | Damaged WalkedBy(uint seed, int walks, int pageBytes) {
+    draws = Draws(seed * 4507U + 11U)
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    // no memory for pages, so that each read is one of the disk
+    pages = Pages(disk, pageBytes, 0)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    model = Model()
+    run = WalkRun()
+    for n in 0..<walks {
+        // a tree without a row first, then one that grows
+        for i in 0..<(n == 0 ? 0 : 20) {
+            key = AnyKey(draws, pageBytes)
+            // in pages of 256 bytes a third of them on pages of their own
+            value = Filling(draws, 60)
+            tree.Put(key, value)
+            model.Put(key, value)
+        }
+
+        // now and then the walk meets what was not written yet
+        if draws.Below(4) > 0 {
+            pages.Commit(tree.Save(), draws.Below(2) == 0)
+        }
+
+        said = Walked(draws, disk, pages, tree, model, draws.Below(2) == 0, run)
+        if said != "" {
+            run.Wrong = "seed {seed}, walk {n}: {said}"
+            return run
+        }
+
+        levels = LevelsOf(tree)
+        run.Deepest = levels > run.Deepest ? levels : run.Deepest
+    }
+
+    pages.Commit(tree.Save(), true)
+    mut leaves = -1
+    mut count = 0
+    run.Wrong = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+    return run
+}
+
+WalkRun WalksFor(uint seed, int walks, int pageBytes) => WalkedBy(seed, walks, pageBytes) else {
+    Stopped => NoWalk("stopped")
+    IoError e => NoWalk("{e}")
+    Damaged d => NoWalk("{d.Why} at page {d.Page}")
+}
+
+WalkRun NoWalk(string why) {
+    run = WalkRun()
+    run.Wrong = why
+    return run
+}
+
+test "a walk gives the rows of its range one by one, both ways, while its tree is changed and the disk refuses reads" within 60s {
+    for seed in 6..8 {
+        for pageBytes in [256, UsualPage()] {
+            ran = WalksFor(uint(seed), 50, pageBytes)
+            check(ran.Wrong == "")
+            check(ran.Rows >= 1500)
+            check(ran.Firsts >= 5)
+            check(ran.Longs >= (pageBytes == 256 ? 500 : 0))
+            check(ran.Changes >= 100)
+            check(ran.Saves >= 50)
+            check(ran.Halves >= 5)
+            check(ran.Emptied >= 1)
+            check(ran.Reads >= 10)
+            check(ran.Deepest >= (pageBytes == 256 ? 2 : 1))
+        }
+    }
+}
+
+// a tree on the disk with the keys 0 to 599 in two bytes, and the levels under its root
+data Tall(CountingDisk Disk, Pages Pages, int Levels, int Count)
+
+Bytes KeyAt(int n) => [byte(n / 256), byte(n & 255)]
+
+Tall | Stopped | IoError | Damaged Grow() {
+    disk = CountingDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 256, 0)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    for n in 0..<600 {
+        tree.Put(KeyAt(n), [7, 7, 7])
+    }
+
+    pages.Commit(tree.Save(), true)
+    mut leaves = -1
+    mut count = 0
+    said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+    return Tall(disk, pages, said == "" ? leaves : -1, count)
+}
+
+// How many rows a walk gives, and how many pages it reads for them.
+data Steps(int Rows, int Reads)
+
+Steps | IoError | Damaged StepsOf(Tall t, Bytes from, Bytes to, bool back) {
+    t.Disk.Reads = 0
+    walk = Walk(Tree(t.Pages, t.Pages.Current.Root), from, to, back)
+    mut rows = 0
+    while true {
+        walk.Next() else {
+            Missing => return Steps(rows, t.Disk.Reads)
+        }
+
+        rows = rows + 1
+    }
+}
+
+// What reads more pages than it has to: a walk over all rows, or one whose range starts or ends where a page under the root, or a leaf, does.
+string | Stopped | IoError | Damaged ReadsOfWalks() {
+    t = Grow()
+    if t.Levels < 2 {
+        return "a tree of {t.Levels} levels under its root"
+    }
+
+    root = NodeOf(t.Pages.Read(t.Pages.Current.Root), 1L)
+    under = NodeOf(t.Pages.Read(root.ChildAt(0).Ref), 1L)
+    for back in [false, true] {
+        all = StepsOf(t, Bytes(), Bytes(), back)
+        if all.Rows != 600 || all.Reads != t.Count {
+            return "all rows, back: {back}: {all} of {t.Count} pages"
+        }
+
+        for edge in [root.Key(1), under.Key(1)] {
+            n = int(edge[0]) * 256 + int(edge[1])
+            before = StepsOf(t, KeyAt(n - 1), edge, back)
+            after = StepsOf(t, edge, KeyAt(n + 1), back)
+            if before != Steps(1, t.Levels + 1) || after != Steps(1, t.Levels + 1) {
+                return "one row at the edge {n}, back: {back}: {before} and {after} with {t.Levels} levels"
+            }
+        }
+
+        // a range without a key in it, and one that ends before it starts
+        for none in [StepsOf(t, [byte(0), byte(5), byte(1)], KeyAt(6), back), StepsOf(t, KeyAt(9), KeyAt(5), back), StepsOf(t, KeyAt(9), KeyAt(9), back)] {
+            if none.Rows != 0 || none.Reads > t.Levels + 1 {
+                return "no row, back: {back}: {none}"
+            }
+        }
+    }
+
+    return ""
+}
+
+test "a walk reads each page of its range once, and none beside it" {
+    said = ReadsOfWalks() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+
+    check(said == "")
+}
+
+// the levels under the root of a tree, with what was not written yet
+int | IoError | Damaged LevelsOf(Tree tree) {
+    mut p = OnTop(tree.Top)
+    mut levels = 0
+    while true {
+        node = tree.Open(p)
+        if node.Leaf {
+            return levels
+        }
+
+        p = ChildOf(node, 0, p)
+        levels = levels + 1
+    }
+}
+
+// A walk whose tree grows from one row to 801 under it and goes down to one again, by rows on both sides of where the walk stands. It gives them all.
+string | Stopped | IoError | Damaged Grown801(bool back) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    walk = Walk(tree, Bytes(), Bytes(), back)
+    tree.Put(KeyAt(1000), [1])
+    mut tall = 0
+    for n in 0..800 {
+        if n < 400 {
+            tree.Put(KeyAt(back ? 1000 - 2 * n - 1 : 1000 + 2 * n + 1), [1])
+            tree.Put(KeyAt(back ? 1000 - 2 * n - 2 : 1000 + 2 * n + 2), [1])
+        } else {
+            // those it gave, from both ends of them
+            tree.Delete(KeyAt(back ? 1000 - n + 400 : 1000 + n - 400))
+            tree.Delete(KeyAt(back ? 1000 - n + 1 : 1000 + n - 1))
+        }
+
+        levels = LevelsOf(tree)
+        tall = levels > tall ? levels : tall
+        row = walk.Next() else {
+            Missing => return "no row {n} of 801"
+        }
+
+        if row.Key != KeyAt(back ? 1000 - n : 1000 + n) {
+            return "another row than {n}"
+        }
+    }
+
+    left = tree.From(Bytes(), 1000)
+    return tall >= 2 && LevelsOf(tree) == 0 ? "{left.Count}" : "{tall} levels, and {LevelsOf(tree)} at the end"
+}
+
+test "a walk goes on while its tree gets levels and loses them" {
+    for back in [false, true] {
+        said = Grown801(back) else {
+            Stopped => "stopped"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }
+
+        check(said == "1")
+    }
+}
+
+// A walk over a held state while commits delete every row of the current one and put others.
+string | Stopped | Missing | IoError | Damaged Apart(bool back) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    for n in 0..<200 {
+        tree.Put(KeyAt(n), [byte(n)])
+    }
+
+    pages.Commit(tree.Save(), true)
+    v = pages.Hold()
+    walk = Walk(ReadOnly(pages, v), Bytes(), Bytes(), back)
+    for n in 0..<200 {
+        at = back ? 199 - n : n
+        if walk.Next() != Row(KeyAt(at), [byte(at)]) {
+            return "another row than {at}"
+        }
+
+        tree.Delete(KeyAt(n))
+        tree.Put(KeyAt(300 + n), [byte(1)])
+        pages.Commit(tree.Save(), true)
+    }
+
+    walk.Next() else {
+        Missing => return ""
+    }
+
+    return "a row too many"
+}
+
+test "a walk over a held state gives its rows while others are committed" {
+    for back in [false, true] {
+        said = Apart(back) else {
+            Stopped => "stopped"
+            Missing => "too few rows"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }
+
+        check(said == "")
+    }
+}
+
+// A walk with one row, whose range has room behind it: it ends at the row behind the range, or, `edge`, where the tree does. Then a row is put into that
+// room. What it gives after its end, and what another walk over the same range gives.
+string | Stopped | IoError | Damaged AfterEnd(bool back, bool edge) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    tree.Put(KeyAt(20), [1])
+    if !edge {
+        tree.Put(KeyAt(back ? 9 : 31), [1])
+    }
+
+    walk = Walk(tree, KeyAt(10), KeyAt(31), back)
+    mut given = 0
+    for n in 0..<4 {
+        if n == 2 {
+            tree.Put(KeyAt(back ? 15 : 25), [1])
+        }
+
+        walk.Next() else {
+            Missing => continue
+        }
+
+        given = given + 1
+    }
+
+    mut fresh = 0
+    other = Walk(tree, KeyAt(10), KeyAt(31), back)
+    while true {
+        other.Next() else {
+            Missing => return "{given} and {fresh}"
+        }
+
+        fresh = fresh + 1
+    }
+}
+
+// whether a walk gives no row any more
+bool | IoError | Damaged Ended(Walk walk) {
+    walk.Next() else {
+        Missing => return true
+    }
+
+    return false
+}
+
+// What a walk over a range of a tree that is only read gives wrong, for a tree with the keys 0, 2, 4 and so on: from each key and from between two of them, to
+// each of the next thirteen places, to one before the start and to the end, one way or the other. The most of them end in the leaf in which they begin.
+string | Stopped | Missing | IoError | Damaged Ranges(int count, bool back) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    for n in 0..<count {
+        tree.Put(KeyAt(2 * n), [byte(n)])
+    }
+
+    pages.Commit(tree.Save(), true)
+    held = ReadOnly(pages, pages.Hold())
+    for from in 0..2 * count {
+        for step in -1..14 {
+            to = from + step
+            walk = Walk(held, KeyAt(from), step == 14 ? Bytes() : KeyAt(to < 0 ? 0 : to), back)
+            // the first key of the range, and how many rows it has
+            first = from + from % 2
+            end = step == 14 || to > 2 * count ? 2 * count : to
+            rows = end > first ? (end - first + 1) / 2 : 0
+            for n in 0..<rows {
+                at = first + 2 * (back ? rows - 1 - n : n)
+                if walk.Next() != Row(KeyAt(at), [byte(at / 2)]) {
+                    return "from {from}, {step} on, back: {back}: another row than {at}"
+                }
+            }
+
+            if !Ended(walk) {
+                return "from {from}, {step} on, back: {back}: a row too many"
+            }
+        }
+    }
+
+    return ""
+}
+
+test "a range of a tree that is only read gives its rows, in one leaf and over the edge of one" within 60s {
+    for n in 0..<8 {
+        said = Ranges([0, 1, 3, 120][n / 2], n % 2 == 1) else {
+            Stopped => "stopped"
+            Missing => "a row is missing"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }
+
+        check(said == "")
+    }
+}
+
+test "a walk that ended gives no row that is put into its range" {
+    for back in [false, true] {
+        for edge in [false, true] {
+            said = AfterEnd(back, edge) else {
+                Stopped => "stopped"
+                IoError e => "{e}"
+                Damaged d => d.Why
+            }
+
+            check(said == "1 and 2")
+        }
+    }
+}

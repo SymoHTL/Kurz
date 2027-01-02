@@ -1,0 +1,15 @@
+// expect: error fail-target at 9
+// rules: U72
+
+actor Runner {
+    pub int Run(int n) {
+        return attempt {
+            return attempt { 10 / n } else {
+                // the block runs in a child of the actor, which answers no call of it
+                Crashed c => fail c
+            }
+        } else {
+            Crashed => 0
+        }
+    }
+}

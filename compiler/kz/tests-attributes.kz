@@ -1,0 +1,198 @@
+// The verdicts of the attributes of fields (D25) and of the questions that code over a type's fields asks of one (T33). Each text was given to
+// the C# compiler too, whose verdict stands beside it.
+
+// The verdict of a text beside the types of `std/` that an attribute derives from, or is.
+string Tagging(string text) {
+    mut verdict = "ok"
+    tags = "pub data Attribute\npub data DataIdAttribute(string? Name = null, int? Number = null) : Attribute\n"
+    match StrictIr([Source("t.kz", text.Bytes, ""), Source("std/std.kz", tags.Bytes, Std())], Granted(), Unbuilt()) {
+        Bytes ir => verdict = "ok {ir.Count > 0}"
+        Fail f => verdict = f.Id == "" ? "{f.Line} not supported" : "{f.Line} {f.Id}"
+    }
+
+    return verdict
+}
+
+// A type with a field that has an attribute, and the head of a function that reads the fields of its type.
+string KeyedUser() => "data KeyAttribute : Attribute\ndata User([Key] int Id, string Name)\n"
+
+string ShowsUser() => "data User(int Id, string Name)\nvoid Show<T>(T v) \{\n"
+test "an attribute before a field is a `data` type without fields that derives from Attribute, each once (D25)" {
+    check(Tagging("{KeyedUser()}print(User(1, \"ann\").Name)\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata IndexAttribute : Attribute\ndata User([Key, Index] int Id, [Key] [Index] string Name)\nprint(User(1, \"ann\").Name)\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata IndexAttribute : Attribute\ndata User(\n    [Key]\n    [Index]\n    int Id,\n    [\n        Key,\n        Index\n    ] string Name)\nprint(User(1, \"ann\").Name)\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key] [Key] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 redeclared")
+    check(VerdictSeeing("Attribute Uri", "data KeyAttribute : Attribute\nvoid Uri(int key) \{\n    print(key)\n}\nUri(1)\n") == "2 redeclared") // W1, V9: the name of a class of the library
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key,] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 syntax")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 syntax")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 syntax")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([KeyAttribute] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 unknown-name")
+    check(Tagging("data User([Attribute] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "1 unknown-name")
+    check(Tagging("class KeyAttribute(int Order)\ndata User([Key] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 type-mismatch")
+    check(Tagging("enum KeyAttribute \{ A, B }\ndata User([Key] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 unknown-name")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key<int>] int Id, string Name)\nprint(User(1, \"ann\").Name)\n") == "2 syntax")
+    check(Tagging("data KeyAttribute : Attribute\ndata Box<T>([Key] T Value)\nprint(Box(1).Value)\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key] int Id, [Missing] string Name)\nprint(User(1, \"ann\").Name)\n") == "2 unknown-name")
+    check(Tagging("data Key\ndata User([Key] int Id)\nprint(User(1).Id)\n") == "2 unknown-name")
+    check(Tagging("data OtherAttribute\ndata User([Other] int Id)\nprint(User(1).Id)\n") == "2 type-mismatch")
+    check(Tagging("data Base : Attribute\ndata KeyAttribute : Base\ndata User([Key] int Id)\nprint(User(1).Id)\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([key] int Id)\nprint(User(1).Id)\n") == "2 unknown-name")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key] pub int Id)\nprint(User(1).Id)\n") == "2 syntax")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key] int Id = 3)\nprint(User().Id)\n") == "ok true")
+    check(Tagging("data User([Mark] int Id)\ndata User2([Mark] int Id)\nprint(User(1).Id)\n") == "1 unknown-name")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key]int Id)\nprint(User(1).Id)\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([1] int Id)\nprint(User(1).Id)\n") == "2 syntax")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key;] int Id)\nprint(User(1).Id)\n") == "2 syntax")
+}
+
+// A type whose field has the attribute, beside the types of the values that one holds.
+string Sized(string attribute) => "enum Weight \{ Plain, Bold }\ndata Box(int Of)\ndata KeyAttribute : Attribute\nint Three() => 3\ndata SizeAttribute(int Most, string? As = \"none\", Weight Of = Weight.Plain, Box In = Box(1)) : Attribute\n\ndata User({attribute} int Id)\n\nprint(User(Three()).Id)\n"
+
+test "the values of an attribute are the construction of its type, of constants (D25, F12, D11)" {
+    check(Tagging(Sized("[Size(3)]")) == "ok true")
+    check(Tagging(Sized("[Size(Most: 3)]")) == "ok true")
+    check(Tagging(Sized("[Size(2 + 1, \"a\")]")) == "ok true")
+    check(Tagging(Sized("[Size(3, As: null)]")) == "ok true")
+    check(Tagging(Sized("[Size(3, Of: Weight.Bold)]")) == "ok true")
+    check(Tagging(Sized("[Size(3, In: Box(2))]")) == "ok true")
+    check(Tagging(Sized("[Size(3)] [Key]")) == "ok true")
+    check(Tagging(Sized("[Key, Size(3)]")) == "ok true")
+    check(Tagging(Sized("[Size]")) == "7 argument-mismatch")
+    check(Tagging(Sized("[Size()]")) == "7 argument-mismatch")
+    check(Tagging(Sized("[Size(1, \"a\", Weight.Bold, Box(1), 2)]")) == "7 argument-mismatch")
+    check(Tagging(Sized("[Size(Least: 3)]")) == "7 argument-mismatch")
+    check(Tagging(Sized("[Size(\"a\")]")) == "7 type-mismatch")
+    check(Tagging(Sized("[Size(3000000000)]")) == "7 constant-overflow")
+    check(Tagging(Sized("[Size(null)]")) == "7 type-mismatch")
+    check(Tagging(Sized("[Size(Three())]")) == "7 default-not-constant")
+    check(Tagging(Sized("[Size(3, In: Box(Three()))]")) == "7 default-not-constant")
+    check(Tagging(Sized("[Size(3)] [Size(4)]")) == "7 redeclared")
+    check(Tagging(Sized("[Key()]")) == "7 syntax")
+    check(Tagging(Sized("[Key(1)]")) == "7 argument-mismatch")
+}
+
+test "an attribute reads a name that a use declares where the use gives it a constant (D25, J17)" {
+    declared = "int Three() => 3\nkeyword table <name n> from <int start> \{\n    int n = start\n}\ndata SizeAttribute(int Most) : Attribute\ntable few from 5\ntable many from Three()\n"
+    check(Tagging("{declared}data User([Size(few)] int Id)\nprint(few + many)\n") == "ok true")
+    check(Tagging("{declared}data User([Size(many)] int Id)\nprint(few + many)\n") == "8 default-not-constant")
+}
+
+// Types whose fields have an attribute with values, one derived from it and none.
+string Columns() => "enum Weight \{ Plain, Bold }\ndata ColumnAttribute(string Name, int? Width = null, Weight As = Weight.Plain) : Attribute\ndata WideAttribute : ColumnAttribute\n\ndata User([Column(\"id\", 4)] int Id, [Wide(\"name\")] string Name, int Age)\n\n"
+
+// A function that does something with the attribute of each field of its type, the text at line 9.
+string Columned(string body) => "{Columns()}void Show<T>() \{\n    for f in T.Fields \{\n        {body}\n    }\n}\n\nShow<User>()\n"
+
+// A function that refuses a type, at line 11, where a condition holds for another count of its fields.
+string Counted(string condition, int count) => "{Columns()}void Need<T>() \{\n    const assert(T.Fields.Count(f => {condition}) == {count}, \"another count\")\n}\n\nNeed<User>()\n"
+
+test "f.Attribute<A>() is the attribute of the type A before the field, or null (T33, D25)" {
+    check(Tagging(Columned("print(f.Attribute<ColumnAttribute>()?.Name ?? f.Name)")) == "ok true")
+    check(Tagging(Columned("ColumnAttribute? c = f.Attribute<WideAttribute>()\n        print(c == null)")) == "ok true")
+    check(Tagging(Columned("match f.Attribute<ColumnAttribute>() \{\n            ColumnAttribute c => print(c.Name)\n            null => print(f.Name)\n        }")) == "ok true")
+    check(Tagging(Columned("match f.Attribute<ColumnAttribute>() \{\n            ColumnAttribute c => print(c.Name)\n        }")) == "9 match-not-exhaustive")
+    check(Tagging(Columned("print(f.Attribute<ColumnAttribute>().Name)")) == "9 nullable-unchecked")
+    check(Tagging(Columned("print(f.Attribute<ColumnAttribute>()?.Missing == null)")) == "9 unknown-name")
+    check(Tagging(Columned("print(f.Attribute<User>() == null)")) == "9 type-mismatch")
+    check(Tagging(Columned("print(f.Attribute<Nothing>() == null)")) == "9 unknown-name")
+    check(Tagging(Columned("print(f.Attribute() == null)")) == "9 syntax")
+    check(Tagging(Columned("print(f.Attribute<ColumnAttribute>(1) == null)")) == "9 syntax")
+}
+
+test "what an attribute holds is known while the program compiles (T33, T37)" {
+    check(Tagging(Counted("f.Attribute<ColumnAttribute>() == null", 1)) == "ok true")
+    check(Tagging(Counted("f.Attribute<ColumnAttribute>() == null", 2)) == "11 const-assert-failed")
+    check(Tagging(Counted("null != f.Attribute<ColumnAttribute>()", 2)) == "ok true")
+    check(Tagging(Counted("f.Attribute<ColumnAttribute>()?.Width == null", 2)) == "ok true")
+    check(Tagging(Counted("(f.Attribute<ColumnAttribute>()?.Width ?? 0) > 3", 1)) == "ok true")
+    check(Tagging(Counted("(f.Attribute<ColumnAttribute>()?.Width ?? 0) > 3", 0)) == "11 const-assert-failed")
+    check(Tagging(Counted("(f.Attribute<ColumnAttribute>()?.Name ?? f.Name) == \"id\"", 1)) == "ok true")
+    check(Tagging(Counted("(f.Attribute<ColumnAttribute>()?.As ?? Weight.Bold) == Weight.Plain", 2)) == "ok true")
+    check(Tagging(Counted("f.Attribute<WideAttribute>() != null && f.Has<ColumnAttribute>()", 1)) == "ok true")
+    half = "data SizeAttribute(int Most) : Attribute\ndata User([Size(1)] int Id, string Name)\nint Half(int n) => n / 2\nvoid Show<T>(T row) \{\n    for f in T.Fields \{\n        match f.Attribute<SizeAttribute>()?.Most != null \{\n            true => print(Half(f.Get(row)))\n            false => print(f.Get(row))\n        }\n    }\n}\nShow(User(1, \"a\"))\n"
+    check(Tagging(half) == "ok true")
+    check(Tagging(half.Replace("?.Most != null", "?.Most == null")) == "7 type-mismatch")
+}
+
+// A type with the fields, at line 4, whose base has a field with a name and a number.
+string Numbering(string fields) => "data StoredAttribute : DataIdAttribute\ndata Row([DataId(\"key\", 7)] int Key)\n\ndata User({fields}) : Row\n\nprint(1)\n"
+
+test "a `DataId` gives a name, a number or both, each the field's own in its type (D26)" {
+    check(Tagging(Numbering("[DataId(Number: 1)] int Id, [DataId(\"name\", 2)] string Name, [DataId(\"age\")] int Age, bool On")) == "ok true")
+    check(Tagging(Numbering("[DataId(Number: 536870911)] int Id, string Name")) == "ok true")
+    check(Tagging(Numbering("[DataId(\"1\")] int Id, [DataId(Number: 1)] string Name")) == "ok true")
+    check(Tagging(Numbering("[DataId(Number: 1)] int Id,\n[DataId(\"name\", 1)] string Name")) == "5 data-id")
+    check(Tagging(Numbering("[DataId(\"a\", 1)] int Id,\n[DataId(\"a\", 2)] string Name")) == "5 data-id")
+    check(Tagging(Numbering("[DataId(Number: 7)] int Id")) == "4 data-id")
+    check(Tagging(Numbering("[DataId(\"key\")] int Id")) == "4 data-id")
+    check(Tagging(Numbering("[DataId] int Id")) == "4 data-id")
+    check(Tagging(Numbering("[DataId()] int Id")) == "4 data-id")
+    check(Tagging(Numbering("[DataId(Number: 0)] int Id")) == "4 data-id")
+    check(Tagging(Numbering("[DataId(Number: -1)] int Id")) == "4 data-id")
+    check(Tagging(Numbering("[DataId(Number: 536870911 + 1)] int Id")) == "4 data-id")
+    check(Tagging(Numbering("[DataId(Number: 1)] int Id,\n[Stored(Number: 1)] string Name")) == "5 data-id")
+    check(Tagging("data Box<T>([DataId(Number: 1)] T Value,\n[DataId(Number: 1)] int N)\nprint(Box(1, 2).N)\n") == "2 data-id")
+}
+
+test "f.Has<A>() and f.Is<A>() are constants of the field's copy, and a `match` over one reads the arm that holds (T33)" {
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        if f.Has<KeyAttribute>() \{\n            print(\"\{f.Name} is the key\")\n        }\n        print(f.Is<int>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        text = match f.Has<KeyAttribute>() \{\n            true => \"key\"\n            false => \"plain\"\n        }\n        print(\"\{f.Name} \{text}\")\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{KeyedUser()}int Sum<T>(T v) \{\n    mut sum = 0\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => \{\n                sum = sum + v.f\n            }\n            false => \{}\n        }\n    }\n    return sum\n}\nprint(Sum(User(41, \"ann\")))\n") == "8 unknown-name")
+    check(Tagging("{KeyedUser()}int Sum<T>(T v) \{\n    mut sum = 0\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => \{\n                sum = sum + f.Get(v)\n            }\n            false => \{}\n        }\n    }\n    return sum\n}\nprint(Sum(User(41, \"ann\")))\n") == "ok true")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => print(\"int\")\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "5 match-not-exhaustive")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => print(\"int\")\n            false => print(\"no\")\n            else => print(\"else\")\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "8 unreachable-arm")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => print(\"int\")\n            true => print(\"again\")\n            false => print(\"no\")\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "7 unreachable-arm")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => print(\"int\")\n            else => print(\"no\")\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            else => print(\"no\")\n            true => print(\"int\")\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "7 syntax")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        match f.Is<int>() \{\n            else e => print(\"no\")\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Has())\n    }\n}\nShow(User(1, \"ann\"))\n") == "5 syntax")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Has<KeyAttribute>(1))\n    }\n}\nShow(User(1, \"ann\"))\n") == "5 syntax")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Is<int, int>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "5 syntax")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Has<int>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "5 type-mismatch")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Has<User>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "5 type-mismatch")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Has<Missing>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "5 unknown-name")
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Has<Attribute>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("data MarkAttribute : Attribute\ndata KeyAttribute : MarkAttribute\ndata User([Key] int Id, [Mark] string Name, bool On)\nvoid Show<T>(T v) \{\n    for f in T.Fields \{\n        print(\"\{f.Name} \{f.Has<MarkAttribute>()} \{f.Has<KeyAttribute>()}\")\n    }\n}\nShow(User(1, \"ann\", true))\n") == "ok true")
+    check(Tagging("data User(int Id, string Name)\nvoid Show<T, K>(T v, K k) \{\n    for f in T.Fields \{\n        print(f.Is<K>())\n        print(f.Is<List<K>>())\n    }\n}\nShow(User(1, \"ann\"), \"x\")\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata Box<T>([Key] T Value, int N)\nvoid Show<T>(T v) \{\n    for f in T.Fields \{\n        print(\"\{f.Name} \{f.Has<KeyAttribute>()} \{f.Is<string>()}\")\n    }\n}\nShow(Box(\"a\", 1))\nShow(Box(1, 2))\n") == "ok true")
+    check(Tagging("{KeyedUser()}string Key<T>(T v) \{\n    for f in T.Fields \{\n        match f.Has<KeyAttribute>() \{\n            true => return f.Name\n            false => \{}\n        }\n    }\n    return \"none\"\n}\nprint(Key(User(1, \"ann\")))\n") == "ok true")
+    check(Tagging("{KeyedUser()}string Key<T>(T v) \{\n    for f in T.Fields \{\n        if f.Has<KeyAttribute>() \{\n            return f.Name\n        }\n    }\n    return \"none\"\n}\nprint(Key(User(1, \"ann\")))\n") == "ok true")
+    check(Tagging("data User(int Id, string Name)\nint Sum<T>(T v) \{\n    mut sum = 0\n    for f in T.Fields \{\n        if f.Is<int>() \{\n            int x = f.Get(v)\n            sum = sum + x\n        }\n    }\n    return sum\n}\nprint(Sum(User(1, \"ann\")))\n") == "6 type-mismatch")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        held = f.Is<int>()\n        print(held ? \"int\" : \"other\")\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("data User(int Id, string Name)\nbool Is(int a) => a == 1\nvoid Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Is<void>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        print(f.Is<int | string>())\n        print(f.Is<string?>())\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("data User(string? Name)\nvoid Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Is<string>())\n        print(f.Is<string?>())\n    }\n}\nShow(User(null))\n") == "ok true")
+    check(Tagging("{KeyedUser()}int First<T>(T v) \{\n    for f in T.Fields \{\n        match f.Has<KeyAttribute>() \{\n            true => \{\n                return 1\n            }\n            false => \{\n                print(f.Name)\n            }\n        }\n    }\n    return 2\n}\nprint(First(User(1, \"ann\")))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => \{\n                n = f.Get(v)\n                print(n + 1)\n            }\n            false => \{\n                n = f.Get(v)\n                print(\"\{n}\")\n            }\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        match f.Is<int>() \{\n            true => \{\n                unused = 1\n            }\n            false => \{}\n        }\n    }\n    print(1)\n}\nShow(User(1, \"ann\"))\n") == "6 unused-variable")
+    check(Tagging("{ShowsUser()}    a = 1\n    for f in T.Fields \{\n        match f.Is<bool>() \{\n            true => print(a)\n            false => \{}\n        }\n    }\n    print(1)\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        match f.Is<bool>() \{\n            true => print(missing)\n            false => \{}\n        }\n    }\n    print(1)\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        n = match f.Is<int>() \{\n            true => 1\n            false => \"a\"\n        }\n        print(\"\{n}\")\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        n = match f.Is<int>() \{\n            else e => \"\{e}\"\n        }\n        print(n)\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    for f in T.Fields \{\n        print(f.Is<int>() ? \"a\" : \"b\")\n        print(!f.Is<int>())\n        print(f.Is<int>() && f.Name == \"Id\")\n        print(\"\{f.Is<int>()}\")\n        while f.Is<bool>() \{\n            print(\"never\")\n        }\n    }\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+}
+
+test "T.Fields.Count(f => ...) counts the fields a question holds for, in a const assert and in an arm on T.Kind too (T33, T37)" {
+    check(Tagging("{KeyedUser()}void Show<T>(T v) \{\n    print(T.Fields.Count(f => f.Has<KeyAttribute>()))\n    print(T.Fields.Count(f => f.Is<string>()) + 1)\n    print(T.Fields.Count(f => true))\n}\nShow(User(1, \"ann\"))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count())\n}\nShow(User(1, \"ann\"))\n") == "3 syntax")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count(1))\n}\nShow(User(1, \"ann\"))\n") == "3 syntax")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count((f, g) => true))\n}\nShow(User(1, \"ann\"))\n") == "3 syntax")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count((int f) => true))\n}\nShow(User(1, \"ann\"))\n") == "3 syntax")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count(f => 1))\n}\nShow(User(1, \"ann\"))\n") == "3 type-mismatch")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count(f => \{ return true }))\n}\nShow(User(1, \"ann\"))\n") == "3 syntax")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count(v => v.Is<int>()))\n}\nShow(User(1, \"ann\"))\n") == "3 redeclared")
+    check(Tagging("void Show<T>(T v) \{\n    print(T.Fields.Count(f => f.Is<int>()))\n}\nShow(1)\n") == "4 kind-not-read")
+    check(Tagging("class A(string N)\nvoid Show<T>(T v) \{\n    print(T.Fields.Count(f => f.Is<string>()))\n}\nShow(A(\"x\"))\n") == "5 kind-not-read")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count<int>(f => f.Is<int>()))\n}\nShow(User(1, \"ann\"))\n") == "3 syntax")
+    check(Tagging("{ShowsUser()}    const assert(T.Fields.Count(f => f.Is<int>()) == 2, \"two whole numbers\")\n    print(1)\n}\nShow(User(1, \"ann\"))\n") == "6 const-assert-failed")
+    check(Tagging("{ShowsUser()}    match T.Kind \{\n        TypeKind.Data => print(T.Fields.Count(f => f.Is<int>()))\n        else => print(\"no data\")\n    }\n}\nShow(User(1, \"ann\"))\nShow(3)\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata Box<T>([Key] T Value, int N) \{\n    pub int Marks() => T.Fields.Count(f => f.Has<KeyAttribute>())\n}\ndata User([Key] int Id)\nprint(Box(User(1), 1).Marks())\n") == "ok true")
+    check(Tagging("data KeyAttribute : Attribute\ndata User([Key] int Id, bool On)\nclass Tool(int N) \{\n    pub int Marks<T>(T v) => T.Fields.Count(f => f.Has<KeyAttribute>()) + N\n}\nprint(Tool(4).Marks(User(1, true)))\n") == "ok true")
+    check(Tagging("data User(int Id, string Name) \{\n    pub int Age = 3\n    int hidden = 4\n    pub int Sum() => Age + hidden + Id\n}\nvoid Show<T>(T v) \{\n    print(T.Fields.Count(f => f.InConstructor))\n    print(T.Fields.Count(f => !f.InConstructor))\n    print(T.Fields.Count(f => f.Is<int>()))\n}\nu = User(1, \"ann\")\nprint(u.Sum())\nShow(u)\n") == "ok true")
+    check(Tagging("data User(Secret<string> Key, int Id)\nvoid Show<T>(T v) \{\n    print(T.Fields.Count(f => f.Is<int>()))\n}\nShow(User(Secret(\"a\"), 1))\n") == "5 secret-logged")
+    check(Tagging("data Empty\nvoid Show<T>(T v) \{\n    print(T.Fields.Count(f => f.Is<int>()))\n}\nShow(Empty)\n") == "ok true")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count(f => missing))\n}\nShow(User(1, \"ann\"))\n") == "3 unknown-name")
+    check(Tagging("data One(int A)\nint Apply((int) => int g) => g(1)\nint Deep<T>(T x) \{\n    return T.Fields.Count(f => true) + Apply(f => f + T.Fields.Count(f => true))\n}\nprint(Deep(One(1)))\n") == "4 redeclared")
+    check(Tagging("data One(int A)\nint Apply((int) => int g) => g(1)\nint Deep<T>(T x) \{\n    return T.Fields.Count(f => true) + Apply(n => n + T.Fields.Count(f => true))\n}\nprint(Deep(One(1)))\n") == "ok true")
+    check(Tagging("{ShowsUser()}    print(T.Fields.Count(f => f.Missing))\n}\nShow(User(1, \"ann\"))\n") == "3 syntax")
+}

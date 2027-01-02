@@ -1,0 +1,11 @@
+// expect: error cannot-infer at 11
+// allow: keywords
+// rules: J5
+
+keyword keep <type K> <K a> {
+    List<K> xs = [a]
+    print(xs.Count)
+}
+
+// a lambda gives the type slot no type, though it writes the type of its parameter
+keep ((int x) => 1)

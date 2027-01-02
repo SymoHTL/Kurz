@@ -1,0 +1,41 @@
+// expect: output
+// | value, index
+// | [Point { X = 1, Y = 2 }, Point { X = 7, Y = 4 }]
+// | [Point { X = 1, Y = 2 }, Point { X = 3, Y = 4 }]
+// | [[1, 9], [3, 4]] [[1, 2], [3]]
+// | Shelf { Titles = [Emma, Ulysses], Prices = [Emma: 12] }
+// | ab a
+// rules: M4, M9
+
+data Point(int X, int Y)
+data Shelf(List<string> Titles, Map<string, int> Prices)
+
+int Said(string what, int value, mut List<string> into) {
+    into.Add(what)
+    return value
+}
+
+// the item in the list changes, and a copy of the list made before keeps its own
+mut ps = [Point(1, 2), Point(3, 4)]
+before = ps
+mut said = List<string>()
+ps[Said("index", 1, mut said)].X = Said("value", 7, mut said)
+print(string.Join(", ", said))
+print(ps)
+print(before)
+
+// a list in a list, and what a field of an item holds
+mut rows = [[1, 2], [3]]
+old = rows
+rows[0][1] = 9
+rows[1].Add(4)
+print("{rows} {old}")
+mut shelves = [Shelf(["Dune"], Map<string, int>())]
+shelves[0].Titles[0] = "Emma"
+shelves[0].Titles.Add("Ulysses")
+shelves[0].Prices["Emma"] = 12
+print(shelves[0])
+mut texts = [TextBuilder("a")]
+first = texts
+texts[0].Append("b")
+print("{texts[0].ToString()} {first[0].ToString()}")

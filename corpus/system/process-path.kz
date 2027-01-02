@@ -1,0 +1,22 @@
+// expect: output
+// | true
+// | true
+// | true
+// rules: S44
+
+// the path differs from run to run, so that the case prints what holds for each
+match Environment.ProcessPath() {
+    string path => {
+        print(File.Exists(path) else { IoError => false })
+        print(Path.GetFileName(path) == Path.GetFileName(Environment.Args()[0]))
+    }
+    IoError e => print(e)
+}
+
+// the path of a file beside the program, whatever directory it was started in
+string | IoError Beside(string name) {
+    return Path.Combine(Path.GetDirectoryName(Environment.ProcessPath()), name)
+}
+
+settings = Beside("settings.txt") else { IoError => "" }
+print(settings.EndsWith("settings.txt") && settings != "settings.txt")

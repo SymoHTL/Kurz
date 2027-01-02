@@ -1,0 +1,28 @@
+// expect: error break-outside-loop at 19
+// rules: O5
+
+data Bad(int N)
+
+int | Bad F(int i) {
+    if i == 2 {
+        return Bad(i)
+    }
+
+    return i
+}
+
+// a `while`'s condition is read at each round, so a `break` with no label in an arm of a postfix `else` there is
+// `break-outside-loop` at the jump, as Rust refuses one (O5, C7)
+for i in 0..<3 {
+    mut k = 0
+    while F(k) else {
+        Bad => break
+    } < 5 {
+        print(k)
+        k = k + 1
+    }
+
+    print(i)
+}
+
+print("after")

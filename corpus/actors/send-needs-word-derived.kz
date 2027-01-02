@@ -1,0 +1,27 @@
+// expect: error send-needs-word at 26
+// rules: U12
+
+// a value held as its base can be one of a derived type, whose function value crosses with neither `copy` nor `move` (U12)
+class Cart(mut int Items)
+
+data Shape(string Name)
+data Dot(() => int F) : Shape
+
+actor Ear {
+    pub int Hear(Shape s) => match s {
+        Dot d => d.F()
+        else => 0
+    }
+}
+
+int More(Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+cart = Cart(1)
+Shape one = Dot("a", () => More(cart))
+e = spawn Ear()
+
+print(e.Hear(one))
+print(cart.Items)

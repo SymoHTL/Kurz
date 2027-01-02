@@ -1,0 +1,6 @@
+// expect: error cannot-infer at 4
+// rules: H15
+
+match Binary.Read(Bytes()) {
+    else => print("which type?")
+}

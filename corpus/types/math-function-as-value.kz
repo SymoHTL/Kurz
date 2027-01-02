@@ -1,0 +1,6 @@
+// expect: error syntax at 5
+// rules: T43
+
+// a function of a number has no value of its own: `x => double.Sqrt(x)` is one that calls it
+root = double.Sqrt
+print(root)

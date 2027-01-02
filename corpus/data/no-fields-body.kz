@@ -1,0 +1,37 @@
+// expect: output
+// | 2 unit
+// | 3 Unit
+// | 5
+// rules: D8, D16
+
+// a type without fields may have a body, and its value is the bare name there too
+data Unit {
+    pub static int One() => 1
+
+    pub int Two() => One() + 1
+
+    pub string Name() => "unit"
+}
+
+closed data Shape
+data Dot : Shape {
+    pub int Size() => 2
+}
+data Round(int Radius) : Shape
+
+int SizeOfAll(List<Shape> shapes) {
+    mut sum = 0
+    for s in shapes {
+        sum = sum + (match s {
+            Dot d => d.Size()
+            Round r => r.Radius
+        })
+    }
+
+    return sum
+}
+
+print("{Unit.Two()} {Unit.Name()}")
+u = Unit
+print("{u.Two() + Unit.One()} {u}")
+print(SizeOfAll([Dot, Round(3)]))

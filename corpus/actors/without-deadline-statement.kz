@@ -1,0 +1,40 @@
+// expect: output
+// | first ended
+// | CallTimeout
+// threads: 1
+// rules: U70, Z15
+
+void Spin(duration time) {
+    start = instant.Now
+    while start.Elapsed < time {
+    }
+}
+
+int First() {
+    without deadline {
+        Spin(400ms)
+        Environment.Sleep(20ms)
+        print("first ended")
+    }
+
+    return 1
+}
+
+int Second() {
+    print("second started")
+    return 2
+}
+
+// the block of the first statement computes and waits past the limit; the second, which had not started when the limit passed, is dropped
+attempt {
+    within 300ms {
+        parallel {
+            a = First()
+            b = Second()
+        }
+
+        print(a + b)
+    }
+} else {
+    Crashed c => print("{c.Reason.Kind}")
+}

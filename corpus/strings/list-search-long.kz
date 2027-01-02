@@ -1,0 +1,54 @@
+// expect: output
+// | 12780 searches, 0 wrong
+// rules: X9
+
+// a list of 64 bytes or more is searched many items at a time, and gives the first place a walk over its items finds: at every place
+// of lists of up to 70 numbers, `char`s and bytes, with an equal item at each place behind it, and nowhere
+int Wrong(int count) {
+    mut shorts = List<short>()
+    mut ints = List<int>()
+    mut longs = List<long>()
+    mut chars = List<char>()
+    mut bytes = Bytes()
+    for i in 0..<count {
+        shorts.Add(short(i % 7))
+        ints.Add(i % 7)
+        longs.Add(4294967305L) // 9 in its lower half
+        chars.Add('a')
+        bytes.Add(byte(i % 7))
+    }
+
+    mut wrong = 0
+    for back in 0..count {
+        at = count - back
+        if at < count {
+            shorts[at] = short(9)
+            ints[at] = 9
+            longs[at] = 9
+            chars[at] = 'ä'
+            bytes[at] = byte(9)
+        }
+
+        first = at < count ? at : -1
+        for found in [shorts.IndexOf(short(9)), ints.IndexOf(9), longs.IndexOf(9), chars.IndexOf('ä'), bytes.IndexOf(byte(9))] {
+            if (found ?? -1) != first {
+                wrong = wrong + 1
+            }
+        }
+
+        if longs.Contains(9) != (at < count) || shorts.Contains(short(9)) != (at < count) {
+            wrong = wrong + 1
+        }
+    }
+
+    return wrong
+}
+
+mut searches = 0
+mut others = 0
+for count in 0..70 {
+    searches = searches + 5 * (count + 1)
+    others = others + Wrong(count)
+}
+
+print("{searches} searches, {others} wrong")

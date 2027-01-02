@@ -1,0 +1,50 @@
+// A query by an index over rows that a program with other types wrote.
+
+// the types of a program before that one: no field but the key had a mark, so that the `Ref` alone had an index, one was not there, and they stood in another order
+data DealBefore([Key] int Id, string? City, string Note, short Cents, Ref<Trader> By)
+data FairBefore(Table<int, Trader> Traders, Table<int, DealBefore> Sales)
+
+test "a query by an index reads each row by the layout that it was written with" within 60s {
+    for path in ["byindex-c.db", "byindex-d.db"] {
+        Gone(path)
+    }
+
+    store = OpenedAs<FairBefore>("byindex-c.db")
+    draws = Draws(9U)
+    mut rows = List<Deal>()
+    for i in 0..<40 {
+        rows.Add(DealAt(i, draws) with { Number = null })
+    }
+
+    first = rows
+    store.Begin().Write(tx => {
+        for i in 0..<3 {
+            tx.Traders.Put(Trader(i, ""))
+        }
+
+        for d in first {
+            check(PutIn(tx.Sales, d.Id, DealBefore(d.Id, d.City, d.Note, short(d.Cents), d.By)) == "in")
+        }
+
+        return 0
+    }, wait: false) else {
+        else => throw "no commit"
+    }
+
+    now = OpenedAs<Fair>(Copied("byindex-c.db", "byindex-d.db"))
+    m = now.Tables()
+    // each third row is written anew
+    for i in 0..<40 {
+        if i % 3 == 0 {
+            rows[i] = DealAt(i, draws)
+            check(PutIn(m.Sales, i, rows[i]) == "in")
+        }
+    }
+
+    check(HoldAll(m, rows) > 1500)
+    all = rows
+    check((now.Begin().Read(s => long(HoldAll(s, all))) else { StoreFailed f => throw ToldBy(f) }) > 1500L)
+    for path in ["byindex-c.db", "byindex-d.db"] {
+        Gone(path)
+    }
+}

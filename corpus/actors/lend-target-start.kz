@@ -1,0 +1,13 @@
+// expect: error lend-target at 9
+// rules: U71
+
+// the value is made in the block, in a heap of its own, and never in the actor's
+actor Desk {
+    mut List<int>? kept = [1]
+
+    pub int Lend() {
+        return attempt lend kept { 1 } else {
+            Crashed => 0
+        }
+    }
+}

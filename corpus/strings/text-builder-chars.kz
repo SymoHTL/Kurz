@@ -1,0 +1,15 @@
+// expect: output
+// | 104
+// | h
+// | ä
+// | 3
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("hä")
+// a byte through `.Bytes`, the characters through `.Chars`
+print(tb.Bytes[0])
+for c in tb.Chars {
+    print(c)
+}
+print(tb.Bytes.Count)

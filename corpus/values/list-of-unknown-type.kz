@@ -1,0 +1,6 @@
+// expect: error unknown-name at 5
+// rules: E1
+
+// `Nope` names no type, and the room of a list is an `int`: the unknown type is reported, and nothing more
+xs = List<Nope>("a")
+print(xs)

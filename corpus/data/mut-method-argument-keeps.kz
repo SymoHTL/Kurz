@@ -1,0 +1,43 @@
+// expect: output
+// | 6 1
+// | 11 6
+// | 7 2
+// | [1, 5] [1]
+// rules: D16
+
+// what an argument's call stores of the value stays as it was, though the method changes a field in a block the two shared: on a path
+// from a variable, on one from `this`, on one through a value that may be `null`, and a list at the end of a path
+data Inner(int N) {
+    pub mut void Bump(int k) {
+        N = N + k
+    }
+}
+
+data Outer(Inner In, List<int> Items, Outer? Tail) {
+    pub mut void Run(Holder h) {
+        In.Bump(Stored(h))
+    }
+
+    int Stored(Holder h) {
+        h.Saved = this
+        return 5
+    }
+}
+
+class Holder(mut Outer Saved)
+
+int Keep(Holder h, Outer o) {
+    h.Saved = o
+    return 5
+}
+
+box = Holder(Outer(Inner(100), [1], null))
+mut x = Outer(Inner(1), [1], Outer(Inner(2), [2], null))
+x.In.Bump(Keep(box, x))
+print("{x.In.N} {box.Saved.In.N}")
+x.Run(box)
+print("{x.In.N} {box.Saved.In.N}")
+x.Tail?.In.Bump(Keep(box, x))
+print("{x.Tail?.In.N} {box.Saved.Tail?.In.N}")
+x.Items.Add(Keep(box, x))
+print("{x.Items} {box.Saved.Items}")

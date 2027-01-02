@@ -1,0 +1,1685 @@
+// The actors of a store. One, the keeper, owns the file and commits. Workers run the blocks of a program, as many at the same time as there are workers, each
+// with an opening of the file of its own to read (`Reader`). A block crosses to its worker as a lambda, and may run more than once.
+
+// Who asks the keeper: a worker by its number, which no other worker of this keeper has, and the life of the keeper that it knows of. A keeper that crashed is started again and has no state held and
+// nobody in its line, and what a worker was told before says nothing there.
+data Seat(int Who, long Life)
+
+// What the pages of a worker may take. Of two that one life of the keeper gave, the one with the larger number is the newer one.
+data Portion(long Life, long Number, long Bytes)
+
+// `Part` is `null` where each opening of the store says for itself what its pages take. With `Keeps` the state stays held after the run, and the worker begins
+// others on it without a message, as long as no more than `Changes` are in (`ChangesIn`). `Opening` says how often this life opened the store.
+data Begun(Job Job, long Life, Portion? Part, bool Keeps, long Changes, long Opening)
+
+// A commit that somebody waits for up to the disk. Its number says which one it is among those of this opening of the store alone.
+data Awaited(long Life, long Opening, long Commit)
+
+// The commit was not in as the store was opened again, and is in no more.
+data NotIn
+
+// The state whose force is under way, and where its head stands. `Head` has the bytes that stand there, for a handle that was not held against the keeper's
+// yet.
+data Forcing(Awaited State, long At, Bytes? Head)
+
+// The memory for pages that the keeper and its workers have together, and who tells the workers of their parts. A worker that began no block for `Rest` gives
+// its part back.
+data Budget(long All, Parts Of, duration Rest = 10s)
+
+// The keeper crashed or the disk stopped the store while the run went in, whether the store was opened again since or not, and nobody can say whether the run
+// is in.
+pub data Unsure
+
+// A block gives this back to say that nothing it changed is to be saved.
+pub data GivenUp
+
+// What the keeper holds for a worker: the state its run stands on, and its place in the line, or 0. One that is `Kept` stays held after the run.
+data HeldFor(int Who, View? Of, long Number, bool Kept = false)
+
+// a run at its end, up to the commit that takes it in
+data HandedIn(int Who, Brought Run, bool Force)
+
+// How a run ended, and the commit that the disk has to have before its caller hears of it, or `null`.
+data Outcome(Ending End, Awaited? Once)
+
+data Settled(int Who, Outcome | Unsure | IoError | Damaged End)
+
+// The run did not go in, and nothing that it read helps its next one: the block begins as if it had never run.
+Ending FromStart() => Ending(How.Lost, null, 0L)
+
+// Tells the workers what their pages may take, one message to each, which it reads between two blocks. It is an actor of its own, since the keeper is there
+// before them and forgets them with a crash.
+actor Parts {
+    mut ((int, Portion?) => void)? tell = null
+    mut int count = 0
+
+    // `how` gives a worker its part or, with `null`, tells it to let go of the state that it keeps
+    pub void Of(int workers, (int, Portion?) => void how) {
+        count = workers
+        tell = how
+    }
+
+    pub void Give(List<int> who, Portion part) {
+        how = tell
+        if how != null {
+            for w in who {
+                how(w, part)
+            }
+        }
+    }
+
+    pub void AskBack(List<int> who) {
+        how = tell
+        if how != null {
+            for w in who {
+                how(w, null)
+            }
+        }
+    }
+
+    // a keeper that begins its life knows of nobody who has pages
+    pub void TakeAll(long life) {
+        how = tell
+        if how != null {
+            for w in 0..<count {
+                how(w, Portion(life, 0L, 0L))
+            }
+        }
+    }
+}
+
+// What the keeper does, in the one life that it has. `Opened` is the commit that the store had when this life began.
+class Keeping(Pages On, Writers Of, Desk Desk, long Life, long Opened, Budget? Budget = null) {
+    Shares shares = Shares(Budget?.All ?? 0L)
+    mut List<HeldFor> held = []
+    mut List<HandedIn> handed = []
+    mut List<Settled> settled = []
+    Compacting compacting = Compacting(On, MostInRound())
+    // how often this life opened the store, and the commit that it had as it was opened last
+    mut long opening = 1L
+    mut long opened = Opened
+    // While all that commits after a state is waited for up to the disk, that state is what a block sees that changes nothing: it does not wait, and hears of
+    // no change that a failure of the power can take. `null` where it sees the newest one. A commit that does not wait is told at once, and who heard of it sees
+    // it, with all before it.
+    mut View? seen = null
+    // the state whose force is under way, which is seen after it where others wait
+    mut View? coming = null
+    // the last commit that somebody waited for as the clock called last, or 0
+    mut long behind = 0L
+
+    // how many workers have something here
+    pub int Seats => held.Count
+
+    // Opens the store again after the disk refused a head or a force, which ends each hold.
+    pub void | IoError | Damaged OpenAgain() {
+        On.OpenAgain()
+        opening = opening + 1L
+        opened = On.Current.Commit
+        seen = null
+        coming = null
+        // the commits after this opening can have the numbers of those that it lost
+        behind = 0L
+    }
+
+    // Begins a run of this worker's block: the first one, or, where its turn came, the next one of a block that lost. What the worker had before goes. With
+    // `keeps` the block changes nothing, and the worker can keep the state after the run.
+    pub Begun | Waits Begin(Seat s, Turn? t, long last, bool keeps = false) {
+        // a place in the line of another life is none here, and that block begins anew
+        if s.Life != Life || t == null {
+            Free(s.Who)
+            known = s.Life == Life ? last : 0L
+            of = keeps ? seen : null
+            job = of == null ? Desk.Begin(known) : Desk.BeginOn(of, known)
+            // without `Parts` nobody would ask for it back
+            kept = keeps && Budget != null
+            held.Add(HeldFor(s.Who, job.On.View, 0L, kept))
+            return Begun(job, Life, PartOf(s.Who), kept, ChangesIn(), opening)
+        }
+
+        job = Desk.Start(t, last)
+        Has(HeldFor(s.Who, job.On.View, job.Number))
+        return Begun(job, Life, PartOf(s.Who), false, ChangesIn(), opening)
+    }
+
+    // Asks these of the workers that keep a state to let go of it: the pages that only an old state has are free then. A message that is lost on its way is made
+    // up for by the one after it (`Tick`).
+    void AskBack((HeldFor) => bool which) {
+        mut who = List<int>()
+        for h in held {
+            if h.Kept && which(h) {
+                who.Add(h.Who)
+            }
+        }
+
+        if who.Count > 0 {
+            send Budget?.Of.AskBack(who)
+        }
+    }
+
+    bool IsOld(HeldFor h) => (h.Of?.At.Commit ?? 0L) < On.Current.Commit
+
+    // What this worker may take, now that it has a block. The others hear of a smaller part, and who has a block under way keeps the larger one up to its end.
+    Portion? PartOf(int who) {
+        to = Budget
+        if to == null {
+            return null
+        }
+
+        others = shares.Begins(who)
+        part = Portion(Life, shares.Changes, shares.Part)
+        if others.Count > 0 {
+            send to.Of.Give(others, part)
+        }
+
+        On.Keep(part.Bytes)
+        return part
+    }
+
+    // Takes the memory back from those that had no block for a while. One that keeps a state begins its blocks without a word to this one, so it is asked for the
+    // state first, and has as long again to begin one here.
+    void TakeBack() {
+        to = Budget
+        if to == null {
+            return
+        }
+
+        AskBack(h => shares.Renews(h.Who, to.Rest) || IsOld(h))
+        idle = shares.Rest(to.Rest, who => At(who) != null)
+        if idle.Count > 0 {
+            send to.Of.Give(idle, Portion(Life, shares.Changes, 0L))
+            On.Keep(shares.Part)
+        }
+    }
+
+    // Asked by a run before it reads a crowded row, as `Desk.Come` has it. One that began in another life has lost, and goes on up to its end.
+    pub Came | IoError | Damaged Come(Seat s, Brought so, string table, Bytes key, long last) {
+        if s.Life != Life {
+            return Came(0L, false, null, null)
+        }
+
+        c = Desk.Come(so, table, key, last)
+        Has(HeldFor(s.Who, c.On?.View ?? so.Of, c.Number))
+        return c
+    }
+
+    // Whether the state that this worker's run stands on is held. Where it is not, a page that it reads may have another content by now.
+    pub bool Stands(Seat s) {
+        of = At(s.Who)?.Of
+        return s.Life == Life && of != null && On.Holds(of)
+    }
+
+    // The run came to its end. All those that were handed in go in together at the first call of `Settle`, so whoever comes while this is busy with others
+    // shares the next commit with all that came meanwhile. Gives the lowest number that the commit can have which it goes in with, where it
+    // does, or 0 for a run of another life, which has lost. A commit that comes between, as one of a file made shorter, takes that number, so where this keeper
+    // crashes right after that one, the run hears `Unsure` though it is not in.
+    pub long Hand(Seat s, Brought run, bool force) {
+        if s.Life != Life {
+            return 0L
+        }
+
+        handed.Add(HandedIn(s.Who, run, force))
+        return On.Current.Commit + 1L
+    }
+
+    // Whether `Settle` has its answer to this worker without the disk.
+    pub bool Knows(Seat s) => s.Life != Life || (from o in settled any o.Who == s.Who)
+
+    // How the run ended that this worker handed in for the commit of this number. Where that was in another life, the commit was made or not: it was not where
+    // this life began before it. The commit is in the file by then, and the answer says what the disk has to have before the caller hears of it.
+    pub Outcome | Unsure | IoError | Damaged Settle(Seat s, long commit) {
+        if s.Life != Life {
+            if commit != 0L && commit <= Opened {
+                return Unsure
+            }
+
+            return Outcome(FromStart(), null)
+        }
+
+        if !(from o in settled any o.Who == s.Who) {
+            SettleAll()
+        }
+
+        for i in 0..<settled.Count {
+            one = settled[i]
+            if one.Who == s.Who {
+                settled.RemoveAt(i)
+                match one.End {
+                    Outcome o => return o
+                    Unsure => return Unsure
+                    IoError e => return e
+                    Damaged d => return d
+                }
+            }
+        }
+
+        return Outcome(FromStart(), null)
+    }
+
+    void SettleAll() {
+        all = handed
+        handed = []
+        if all.Count > 0 {
+            EndAll(all)
+        }
+    }
+
+    // While this writes, others are handed in, which are none of these.
+    void EndAll(List<HandedIn> all) {
+        mut runs = List<Brought>()
+        mut force = false
+        for h in all {
+            runs.Add(h.Run)
+            force = force || h.Force
+        }
+
+        was = On.Current.Commit
+        mut View? stood = null
+        if force && seen == null {
+            stood = On.Hold()
+        }
+
+        ends = Desk.End(runs, force, true) else {
+            Stopped => {
+                LetGo(stood)
+                // nothing was done, and the next call opens the store again
+                Fail(all, Outcome(FromStart(), null))
+                return
+            }
+            IoError e => {
+                LetGo(stood)
+                FailOrPart(all, e)
+                return
+            }
+            Damaged d => {
+                LetGo(stood)
+                FailOrPart(all, d)
+                return
+            }
+        }
+
+        changed = On.Current.Commit > was
+        mut told = false
+        for i in 0..<all.Count {
+            told = told || (!all[i].Force && ends[i].How == How.Went)
+        }
+
+        if changed && told {
+            LetGo(stood)
+            SeeAll()
+        } else if changed && stood != null {
+            seen = stood
+        } else {
+            LetGo(stood)
+        }
+
+        for i in 0..<all.Count {
+            e = ends[i]
+            who = all[i].Who
+            if e.How == How.Waits {
+                Has(HeldFor(who, all[i].Run.Of, e.Number))
+            } else if e.Again == null {
+                Lose(who)
+            } else {
+                Has(HeldFor(who, null, e.Again?.Number ?? 0L))
+            }
+
+            settled.Add(Settled(who, Outcome(e, e.How == How.Went ? OnceFor(all[i].Force) : null)))
+        }
+    }
+
+    // What the disk has to have before the caller of a run hears that it went in: its commit, where it waits for that or the bound of what the disk lacks is
+    // reached. Each run that comes here changes something, since a worker ends one that does not by itself.
+    Awaited? OnceFor(bool force) => force || On.IsDue ? Now() : null
+
+    Awaited Now() => Awaited(Life, opening, On.Current.Commit)
+
+    void LetGo(View? of) {
+        if of != null && On.Holds(of) {
+            On.Release(of)
+        }
+    }
+
+    // Whoever reads sees the newest state from here on.
+    void SeeAll() {
+        LetGo(seen)
+        LetGo(coming)
+        seen = null
+        coming = null
+        ChangeIsIn()
+    }
+
+    // The disk has more than before: what a block sees that changes nothing is the newest state again, or, where a caller waits for one after it, the one that
+    // the disk has.
+    pub void SeeForced() {
+        if On.Awaited == 0L {
+            if seen != null {
+                SeeAll()
+            }
+
+            LetGo(coming)
+            coming = null
+            return
+        }
+
+        of = coming
+        if of != null && seen != null && On.IsForced(of.At.Commit) {
+            LetGo(seen)
+            seen = of
+            coming = null
+            ChangeIsIn()
+        }
+    }
+
+    // Whether a commit of another opening is in: `NotIn` where the store was opened again at a state before it. The opening right behind its own went on from what
+    // that one wrote, so there it is in; of others nobody can say, since they count on from an older state too.
+    void | Unsure | NotIn IsIn(Awaited a) {
+        if a.Commit > opened {
+            return NotIn
+        }
+
+        if a.Life != Life || a.Opening != opening - 1L {
+            return Unsure
+        }
+    }
+
+    bool IsHere(Awaited a) => a.Life == Life && a.Opening == opening
+
+    // The force of the current state begins, which the disk is asked for by the caller, up to `EndForce` or `FailForce`. `Through` where the disk has the commit
+    // already. One that does not know the file yet (`knows`) gets the bytes of the head, and none where they cannot be read: the keeper asks the disk then.
+    pub Forcing | Through | Unsure | NotIn | Stopped BeginForce(Awaited a, bool knows) {
+        if !IsHere(a) {
+            IsIn(a)
+            return Through
+        }
+
+        if On.IsForced(a.Commit) {
+            return Through
+        }
+
+        head = knows ? null : HeadThere()
+        commit = On.BeginForce()
+        LetGo(coming)
+        coming = On.Hold()
+        return Forcing(Awaited(Life, opening, commit), On.HeadAt, head)
+    }
+
+    Bytes? HeadThere() {
+        return On.HeadThere() else {
+            IoError => return null
+        }
+    }
+
+    // The disk has this state, or refused one before it, which the handle of the keeper alone can have heard. Gives whether it is known here.
+    pub bool | Stopped | IoError EndForce(Awaited a) {
+        if !IsHere(a) {
+            return false
+        }
+
+        On.EndForce(a.Commit)
+        SeeForced()
+        return On.IsForced(a.Commit)
+    }
+
+    // The disk refused that force, so the next call opens the store again.
+    pub void FailForce(Awaited a) {
+        if IsHere(a) {
+            On.Stop()
+            ChangeIsIn()
+        }
+    }
+
+    // The disk has the commit once this returns: the force is asked for here, and all others wait for it.
+    pub void | Unsure | NotIn | Stopped | IoError Force(Awaited a) {
+        if !IsHere(a) {
+            IsIn(a)
+            return
+        }
+
+        if !On.IsForced(a.Commit) {
+            On.Force()
+            SeeForced()
+        }
+    }
+
+    // None went in, but where a force was refused. What one of them met is no reason for the others to fail, so each is ended by itself.
+    void FailOrPart(List<HandedIn> all, IoError | Damaged why) {
+        if On.IsStopped {
+            Fail(all, Unsure)
+        } else if all.Count == 1 {
+            match why {
+                IoError e => Fail(all, e)
+                Damaged d => Fail(all, d)
+            }
+        } else {
+            for h in all {
+                EndAll([h])
+            }
+        }
+    }
+
+    void Fail(List<HandedIn> all, Outcome | Unsure | IoError | Damaged why) {
+        ChangeIsIn()
+        for h in all {
+            Free(h.Who)
+            settled.Add(Settled(h.Who, why))
+        }
+    }
+
+    // This worker's block is given up, or read and changed nothing, or its worker crashed: all goes that is held for it.
+    pub void Free(int who) {
+        h = At(who)
+        if h != null {
+            Lose(who)
+            of = h.Of
+            if of == null {
+                Of.Leave(h.Number)
+            } else {
+                Desk.Drop(of, h.Number)
+            }
+        }
+
+        handed = from r in handed where r.Who != who
+        settled = from s in settled where s.Who != who
+    }
+
+    HeldFor? At(int who) {
+        for h in held {
+            if h.Who == who {
+                return h
+            }
+        }
+
+        return null
+    }
+
+    void Has(HeldFor h) {
+        Lose(h.Who)
+        held.Add(h)
+    }
+
+    void Lose(int who) {
+        held = from h in held where h.Who != who
+    }
+
+    // one round of a compaction
+    pub Shrunk | More | Stopped | IoError | Damaged Round(bool anew) {
+        AskBack(h => IsOld(h))
+        s = compacting.Round(anew) else {
+            More => {
+                SeeForced()
+                return More
+            }
+        }
+        SeeForced()
+        return s
+    }
+
+    // one call of `CutAway`
+    pub Through | More | Waits | Stopped | IoError | Damaged Cut(string table, Bytes from, Bytes to, bool force) {
+        cut = Of.Cut(table, from, to, MostInRound(), force) else {
+            More => {
+                SeeAll()
+                return More
+            }
+        }
+        SeeAll()
+        return cut
+    }
+
+    // The newest commit, where the oldest one that the disk does not have would be older than it may be before this is asked again, after `each`, or where the
+    // disk still lacks the last one that somebody waited for at the call before this: that caller can have gone, by its time limit or a crash, and up to a
+    // force no block sees the commit that changes nothing. Else `null`.
+    pub Awaited? Tick(duration each) {
+        TakeBack()
+        awaited = On.Awaited
+        left = On.ForceIn()
+        due = (behind > 0L && !On.IsForced(behind)) || (left != null && left <= each)
+        behind = awaited
+        return due ? Now() : null
+    }
+}
+
+Keeping KeepingOf(Pages on, Adder adds, Budget? budget = null) {
+    of = Writers(on, adds)
+    return Keeping(on, of, Desk(on, of), LifeDrawn(), on.Current.Commit, budget)
+}
+
+// A number for the life of a keeper, which no other one has, and never 0, the life that a new worker knows.
+long LifeDrawn() {
+    mut drawn = SecureRandom.Bytes(8)
+    // without the highest bit, with which `LongAt` gives -1 for all of them, and with the lowest one
+    drawn[7] = byte(int(drawn[7]) & 127)
+    drawn[0] = byte(int(drawn[0]) | 1)
+    return LongAt(drawn, 0)
+}
+
+// Nothing is open as a life of the keeper begins. The life before it may have ended by a time limit, with a change in the file that nobody was told of: what
+// the workers keep is from before that change, so it is old from here on, and not with the first call.
+Keeping? AtFirst() {
+    ChangeIsIn()
+    return null
+}
+
+// Owns the store's file. `Opens` gives the pages, open to commit, and `Adds` what makes the changes that say what to do with a row: both are made here, since
+// neither a class nor a value of an interface crosses to an actor. A call that cannot answer yet says `Waits` and is made again after a pause.
+actor Keeper(() => Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Opens, () => Adder Adds, Budget? Budget = null) {
+    mut Keeping? kept = AtFirst()
+    // While this actor waits in a call of another one, a disk that is an actor (`Adds`) among them, a call of the branch of the chain it waits in
+    // gets in (U17); none does while it waits for a file itself (S10). It would find the store in the middle of a change, so it hears `Waits`. A `send` does not get in, nor does a call of what another `send` started.
+    mut bool busy = false
+    // What the disk said where it refused a force that no block waited for: the commits it was for were told as in, and the disk may not have them.
+    mut IoError? refused = null
+
+    // A change is through, or the disk refused it, and nobody heard of it. What the store forced on the way, as a change of its keys does, is seen from here
+    // on.
+    void Done() {
+        kept?.SeeForced()
+        ChangeIsIn()
+        busy = false
+    }
+
+    // Opens the store where it is not open, so that a program hears at its start what keeps it from that.
+    pub void | Waits | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Open() {
+        There()
+    }
+
+    // It is opened at the first call, and again after a crash or where the disk refused a force: which state it has is seen then.
+    Keeping | Waits | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded There() {
+        if busy {
+            return Waits
+        }
+
+        known = kept
+        if known != null && !known.On.IsStopped {
+            return known
+        }
+
+        busy = true
+        k = Anew(known) else {
+            IoError e => {
+                busy = false
+                return e
+            }
+            Damaged d => {
+                busy = false
+                return d
+            }
+            WrongKey => {
+                busy = false
+                return WrongKey
+            }
+            NotEncrypted => {
+                busy = false
+                return NotEncrypted
+            }
+            KeyNeeded => {
+                busy = false
+                return KeyNeeded
+            }
+        }
+        busy = false
+        kept = k
+        return k
+    }
+
+    Keeping | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Anew(Keeping? known) {
+        // what the workers keep is held no more
+        ChangeIsIn()
+        if known != null {
+            known.OpenAgain()
+            return known
+        }
+
+        on = Opens()
+        to = Budget
+        k = KeepingOf(on, Adds(), to)
+        if to != null {
+            // another life of this actor may have given parts, and nobody knows of them
+            send to.Of.TakeAll(k.Life)
+            on.Keep(to.All)
+        }
+
+        return k
+    }
+
+    // for a worker, which begins once `Open` was well: a key that opens the store no more keeps it closed
+    Keeping | Waits | Stopped | IoError | Damaged Here() {
+        k = There() else {
+            WrongKey => return Stopped
+            NotEncrypted => return Stopped
+            KeyNeeded => return Stopped
+        }
+
+        return k
+    }
+
+    // The first block that begins after a refused force of the clock hears that error, since the callers of the commits that waited for it are gone. It has done
+    // nothing yet, and the one after it finds the store opened again.
+    pub Begun | Waits | Stopped | IoError | Damaged Begin(Seat s, Turn? t, long last, bool keeps = false) {
+        unheard = refused
+        if unheard != null {
+            refused = null
+            return unheard
+        }
+
+        k = Here()
+        return k.Begin(s, t, last, keeps)
+    }
+
+    pub Came | Waits | Stopped | IoError | Damaged Come(Seat s, Brought so, string table, Bytes key, long last) {
+        k = Here()
+        busy = true
+        c = k.Come(s, so, table, key, last) else {
+            IoError e => {
+                busy = false
+                return e
+            }
+            Damaged d => {
+                busy = false
+                return d
+            }
+        }
+        busy = false
+        return c
+    }
+
+    pub bool | Waits | Stopped | IoError | Damaged Stands(Seat s) {
+        k = Here()
+        return k.Stands(s)
+    }
+
+    // One that comes in the middle of a commit goes in with the next one.
+    pub long | Waits | Stopped | IoError | Damaged Hand(Seat s, Brought run, bool force) {
+        known = kept
+        if known != null && !known.On.IsStopped {
+            return known.Hand(s, run, force)
+        }
+
+        k = Here()
+        return k.Hand(s, run, force)
+    }
+
+    // Where the store does not open, a run that another life of this actor was given may be in it, and one that waits here for a commit is not.
+    // HAZARD (no gate; the record names it): the caller's time limit reaches the writes of this commit (U44) and ends this actor where it passes meanwhile.
+    pub Outcome | Unsure | Waits | Stopped | IoError | Damaged Settle(Seat s, long commit) {
+        known = kept
+        if known != null && !busy && known.Knows(s) {
+            return known.Settle(s, commit)
+        }
+
+        inDoubt = known == null && commit != 0L
+        k = Here() else {
+            Waits => return Waits
+            Stopped => {
+                if inDoubt {
+                    return Unsure
+                }
+
+                return Stopped
+            }
+            IoError e => {
+                if inDoubt {
+                    return Unsure
+                }
+
+                return e
+            }
+            Damaged d => {
+                if inDoubt {
+                    return Unsure
+                }
+
+                return d
+            }
+        }
+        busy = true
+        e = k.Settle(s, commit) else {
+            Unsure => {
+                busy = false
+                return Unsure
+            }
+            IoError e => {
+                busy = false
+                return e
+            }
+            Damaged d => {
+                busy = false
+                return d
+            }
+        }
+        busy = false
+        return e
+    }
+
+    // A worker that is started holds nothing, and a block that was given up no place in the line.
+    pub void | Waits Free(int who) {
+        if busy {
+            return Waits
+        }
+
+        Gone(who)
+    }
+
+    // Lets go of the store and of its file: whoever opened it has no use for it. A call that comes after this one opens it again.
+    pub void | Waits Leave() {
+        if busy {
+            return Waits
+        }
+
+        kept = null
+    }
+
+    // The same as a message, which comes in between two others (U17): a block that changed nothing.
+    pub void Gone(int who) {
+        k = kept
+        if k != null {
+            k.Free(who)
+        }
+    }
+
+    // A part of the rows between these keys goes from the table: blocks go in between two calls.
+    pub Through | More | Waits | Stopped | IoError | Damaged Cut(string table, Bytes from, Bytes to, bool force = false) {
+        k = Here()
+        busy = true
+        cut = k.Cut(table, from, to, force) else {
+            More => {
+                Done()
+                return More
+            }
+            Waits => {
+                Done()
+                return Waits
+            }
+            Stopped => {
+                Done()
+                return Stopped
+            }
+            IoError e => {
+                Done()
+                return e
+            }
+            Damaged d => {
+                Done()
+                return d
+            }
+        }
+        Done()
+        return cut
+    }
+
+    // One round of the call that makes the file shorter, the first one of a call where `anew`: blocks go in between two of them.
+    pub Shrunk | More | Waits | Stopped | IoError | Damaged Round(bool anew) {
+        k = Here()
+        busy = true
+        s = k.Round(anew) else {
+            More => {
+                Done()
+                return More
+            }
+            Stopped => {
+                Done()
+                return Stopped
+            }
+            IoError e => {
+                Done()
+                return e
+            }
+            Damaged d => {
+                Done()
+                return d
+            }
+        }
+        Done()
+        return s
+    }
+
+    // Another key of the program opens the store too once this returns.
+    pub void | Waits | Stopped | IoError | Damaged | NotEncrypted | KeysFull AddKey(Secret<Bytes> key) {
+        k = Here()
+        busy = true
+        k.On.AddKey(key) else {
+            Stopped => {
+                Done()
+                return Stopped
+            }
+            IoError e => {
+                Done()
+                return e
+            }
+            Damaged d => {
+                Done()
+                return d
+            }
+            NotEncrypted => {
+                Done()
+                return NotEncrypted
+            }
+            KeysFull => {
+                Done()
+                return KeysFull
+            }
+        }
+        Done()
+    }
+
+    // And this one opens it no more.
+    pub void | Waits | Stopped | IoError | Damaged | NotEncrypted | WrongKey | LastKey RemoveKey(Secret<Bytes> key) {
+        k = Here()
+        busy = true
+        k.On.RemoveKey(key) else {
+            Stopped => {
+                Done()
+                return Stopped
+            }
+            IoError e => {
+                Done()
+                return e
+            }
+            Damaged d => {
+                Done()
+                return d
+            }
+            NotEncrypted => {
+                Done()
+                return NotEncrypted
+            }
+            WrongKey => {
+                Done()
+                return WrongKey
+            }
+            LastKey => {
+                Done()
+                return LastKey
+            }
+        }
+        Done()
+    }
+
+    // Gives what the disk has to have now, or `null`. It opens the store where a crash of this actor or a refusal of the disk closed it: what the opening
+    // finds is on the disk once the store is open, which after a refusal can be a state before commits that did not wait.
+    pub Awaited? | Waits Tick(duration each) {
+        k = There() else {
+            Waits => return Waits
+            else => return null
+        }
+        return k.Tick(each)
+    }
+
+    // For the actor that asks the disk (`Forcer`), as `Keeping` has them.
+    pub Forcing | Through | Unsure | NotIn | Waits | Stopped | IoError | Damaged BeginForce(Awaited a, bool knows) {
+        k = Here()
+        busy = true
+        f = k.BeginForce(a, knows) else {
+            Through => {
+                busy = false
+                return Through
+            }
+            Unsure => {
+                busy = false
+                return Unsure
+            }
+            NotIn => {
+                busy = false
+                return NotIn
+            }
+            Stopped => {
+                busy = false
+                return Stopped
+            }
+        }
+        busy = false
+        return f
+    }
+
+    pub bool | Waits | IoError EndForce(Awaited a) {
+        if busy {
+            return Waits
+        }
+
+        k = kept
+        if k == null {
+            return false
+        }
+
+        busy = true
+        done = k.EndForce(a) else {
+            Stopped => {
+                busy = false
+                return false
+            }
+            IoError e => {
+                Done()
+                return e
+            }
+        }
+        busy = false
+        return done
+    }
+
+    // `told` where the callers of the commits were told that they are in.
+    pub void | Waits FailForce(Awaited a, IoError why, bool told) {
+        if busy {
+            return Waits
+        }
+
+        busy = true
+        kept?.FailForce(a)
+        busy = false
+        refused = told ? why : refused
+    }
+
+    // The disk has the commit once this returns, and nobody else asks the disk for it.
+    pub void | Unsure | NotIn | Waits | Stopped | IoError | Damaged Force(Awaited a, bool told) {
+        k = Here()
+        busy = true
+        k.Force(a) else {
+            Unsure => {
+                busy = false
+                return Unsure
+            }
+            NotIn => {
+                busy = false
+                return NotIn
+            }
+            Stopped => {
+                Done()
+                return Unsure
+            }
+            IoError e => {
+                // the next call opens the store again
+                Done()
+                refused = told ? e : refused
+                return Unsure
+            }
+        }
+        busy = false
+    }
+}
+
+// Asks the disk for what the keeper wrote, by a handle of its own on the file (`Opens`), so that the keeper goes on meanwhile, and so does whoever begins, reads
+// or ends a block. All those that come while a force is under way share the one after it.
+actor Forcer(Keeper Of, () => Disk | IoError Opens) {
+    mut Disk? disk = null
+    // the newest state that this one knows to be on the disk: of the opening since which it has the handle
+    mut Awaited through = Awaited(0L, 0L, 0L)
+    // as at the keeper
+    mut bool busy = false
+
+    // The disk has the commit once this returns. `told` where its caller heard that it is in.
+    pub void | Unsure | NotIn | Waits Force(Awaited a, bool told = false) {
+        if busy {
+            return Waits
+        }
+
+        if Knows(a) && a.Commit <= through.Commit {
+            return
+        }
+
+        busy = true
+        Asked(a, told) else {
+            Unsure => {
+                busy = false
+                return Unsure
+            }
+            NotIn => {
+                busy = false
+                return NotIn
+            }
+        }
+        busy = false
+    }
+
+    // lets go of the file
+    pub void Leave() {
+        disk = null
+    }
+
+    bool Knows(Awaited a) => disk != null && a.Life == through.Life && a.Opening == through.Opening
+
+    void | Unsure | NotIn Asked(Awaited a, bool told) {
+        while true {
+            f = Begins(a) else {
+                Through => return
+                Unsure => return Unsure
+                NotIn => return NotIn
+            }
+            on = Knows(a) ? disk : Opened(f)
+            if on == null {
+                // no handle on that file, so its keeper asks the disk
+                return ByKeeper(Of, a, told)
+            }
+
+            on.Force() else {
+                IoError e => {
+                    // the store is opened again after that, and so is this handle
+                    Fails(f.State, e, told)
+                    return Unsure
+                }
+            }
+            done = Ends(f.State) else {
+                IoError e => {
+                    Fails(f.State, e, told)
+                    return Unsure
+                }
+            }
+            disk = on
+            if done {
+                through = f.State
+                return
+            }
+
+            // the store was opened again meanwhile
+        }
+    }
+
+    // A handle on the file that the keeper has: one that reads the head there which the keeper just wrote. Another file can have that name by now.
+    Disk? Opened(Forcing f) {
+        disk = null
+        head = f.Head
+        on = Opens() else {
+            IoError => return null
+        }
+        there = on.Read(f.At, head?.Count ?? 0) else {
+            IoError => return null
+        }
+        return head != null && there == head ? on : null
+    }
+
+    Forcing | Through | Unsure | NotIn Begins(Awaited a) {
+        pause = Pause()
+        while true {
+            return Of.BeginForce(a, Knows(a)) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                Through => return Through
+                NotIn => return NotIn
+                // where the store does not open, nobody can say
+                else => return Unsure
+            }
+        }
+    }
+
+    bool | IoError Ends(Awaited a) {
+        pause = Pause()
+        while true {
+            return Of.EndForce(a) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+        }
+    }
+
+    void Fails(Awaited a, IoError why, bool told) {
+        pause = Pause()
+        while true {
+            Of.FailForce(a, why, told) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+            return
+        }
+    }
+}
+
+// The disk has the commit once this returns: `forcer` asks it, or the keeper where there is none.
+void | Unsure | NotIn OnDisk(Keeper of, Forcer? forcer, Awaited a, bool told = false) {
+    if forcer == null {
+        return ByKeeper(of, a, told)
+    }
+
+    pause = Pause()
+    while true {
+        forcer.Force(a, told) within (Patience()) else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+            Unsure => return Unsure
+            NotIn => return NotIn
+        }
+        return
+    }
+}
+
+void | Unsure | NotIn ByKeeper(Keeper of, Awaited a, bool told) {
+    pause = Pause()
+    while true {
+        of.Force(a, told) within (Patience()) else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+            NotIn => return NotIn
+            else => return Unsure
+        }
+        return
+    }
+}
+
+// Forces what waits too long for the disk, since the keeper does something only when it is called. Who makes it sends it `Run`. `Each` is no longer than the
+// bound of the store, which is kept no better than that.
+// A message carries the time limit of its chain on (U45), so a store that an actor opened has a clock that ends with that actor's call. The runtime starts it
+// again then, in a chain without a limit, and there it does not come out of its start. The log has one line of that crash.
+actor Clock(Keeper Of, Lives Lives, duration Each, Forcer? By = null) {
+    bool runs = RunsOn(Of, Lives, Each, By)
+
+    pub void Run() {
+        Environment.Sleep(Each)
+        send Run()
+        TickOnce(Of, Each, By)
+    }
+}
+
+// How often the clock began. It is an actor of its own, since the clock forgets it with a crash.
+actor Lives {
+    mut int count = 0
+
+    pub int Next() {
+        count = count + 1
+        return count
+    }
+}
+
+bool RunsOn(Keeper of, Lives lives, duration each, Forcer? forcer) {
+    if lives.Next() == 1 {
+        return true
+    }
+
+    while true {
+        Environment.Sleep(each)
+        TickOnce(of, each, forcer)
+    }
+}
+
+void TickOnce(Keeper of, duration each, Forcer? forcer) {
+    pause = Pause()
+    while true {
+        due = of.Tick(each) within (Patience()) else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+        }
+        if due != null {
+            // the first block that begins after a refusal hears of it
+            OnDisk(of, forcer, due, true) else {
+                else => return
+            }
+        }
+
+        return
+    }
+}
+
+// How long a call to the keeper waits where the caller of the block set no limit. A shorter limit of the caller reaches each of these calls (U44), so a commit may
+// take as long as the caller gives it. The 5 seconds that a call has by itself (U36) would end the keeper with a commit that a slow disk is not done with.
+duration Patience() => 1h
+
+// How long to wait before the keeper is asked again: 1 ms, and twice as long each time, up to 16.
+class Pause {
+    mut duration next = 1ms
+    // how often it was taken
+    pub mut int Taken = 0
+
+    pub void Once() {
+        Taken = Taken + 1
+        Environment.Sleep(next)
+        next = next < 16ms ? next + next : next
+    }
+}
+
+// The pause before a call that was made `tried` times: none, and then those of `Pause`.
+void PauseBefore(int tried) {
+    if tried > 0 {
+        Environment.Sleep(tried > 4 ? 16ms : [1ms, 2ms, 4ms, 8ms][tried - 1])
+    }
+}
+
+// What the block of a program sees of the store. Each call reads the state that the block stands on, and what the block did itself. One that `Changes` nothing
+// waits for nobody at a crowded row: all it reads is of one state, so it cannot lose.
+class Tx(Keeper Of, Seat Me, Reader Here, Block Block, bool Changes) {
+    pub TxRows | IoError | Damaged In(string table) => TxRows(Of, Me, Here, Block, table, Block.In(table), Changes)
+
+    pub TxLog | IoError | Damaged Log(string name) => TxLog(Block, In(name))
+
+    pub void Send(string to, Bytes message) {
+        Block.Send(to, message)
+    }
+
+    // all tables of the state that the block began on, to read
+    pub Tables Whole() => ReadOnlyTables(Here.Own, Block.Of)
+}
+
+class TxRows(Keeper Of, Seat Me, Reader Here, Block Block, string Table, BlockRows Rows, bool Changes) {
+    pub Bytes | Missing | Stopped | IoError | Damaged Get(Bytes key) {
+        if !Changes {
+            return Rows.Look(key)
+        }
+
+        Come(key)
+        return Rows.Get(key)
+    }
+
+    // the row as it was for the block when it had done no more than this to the table
+    pub Bytes | Missing | Stopped | IoError | Damaged AsOf(List<List<Touched>> then, Bytes key) {
+        if !Changes {
+            return Rows.Look(key)
+        }
+
+        Come(key)
+        return Rows.AsOf(then, key)
+    }
+
+    pub void Put(Bytes key, Bytes value) {
+        Rows.Put(key, value)
+    }
+
+    pub bool | Stopped | IoError | Damaged Delete(Bytes key) {
+        Come(key)
+        return Rows.Delete(key)
+    }
+
+    pub Reply | IoError | Damaged Add(Bytes key, Bytes change) => Rows.Add(key, change)
+
+    pub BlockWalk Walk(Bytes from, Bytes to, bool back = false) => Rows.Rows(from, to, back)
+
+    // asks for the place at a crowded row, and waits for it
+    void | Stopped | IoError | Damaged Come(Bytes key) {
+        pause = Pause()
+        mut waits = Here.Asks(Block, Table, key)
+        while waits {
+            waits = false
+            c = Of.Come(Me, Here.So(Block), Table, key, Here.Last) within (Patience()) else {
+                Waits => {
+                    waits = true
+                    pause.Once()
+                    continue
+                }
+            }
+            Here.Come(Block, c) else {
+                Waits => {
+                    waits = true
+                    pause.Once()
+                }
+            }
+        }
+    }
+}
+
+// Runs the blocks of one worker, an actor, one at a time, each again and again where it loses. The worker calls the block itself: `Begin` gives what its first
+// run sees, and `End` and `Fails` what the next one does, up to the end. `Reads` gives the pages, open to read (`Pages.OpenToRead`). `Who` is a number that no
+// other worker of the keeper has: two that share one would take each other's runs. The actor makes one of these as it starts, so that a run which a crash of
+// it cut goes with all that was held for it.
+class BlockRunner(Keeper Of, int Who, () => Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Reads, () => Adder Adds, Forcer? By = null) {
+    mut long life = Cleared(Of, Who)
+    mut long opening = 0L
+    mut Reader? reader = null
+    // a call of the same branch of a chain gets in while a block waits, as at the keeper
+    mut bool busy = false
+    // the run of the block that is there, and its place in the line where it lost before
+    mut Block? run = null
+    mut Turn? turn = null
+    mut bool changing = true
+    // what the disk has to have before the caller of the last block hears of it, where that was left to the caller
+    mut Awaited? left = null
+    // what the keeper gave with the last run
+    mut Portion? part = null
+    // Whether the state of the run can be kept, and how many changes were in as it was the newest one. Then the one that is kept between two blocks. A block
+    // that begins on it asks for no row before it reads it: rows that many change come with changes, and so with a state from the keeper.
+    mut bool keeping = false
+    mut long changes = 0L
+    mut View? keeps = null
+
+    // `Waits` where another call of the same branch of a chain is in the middle of a block here: the caller asks again after a pause. A block that began with
+    // `writes` false must change nothing.
+    pub Tx | Waits | Stopped | IoError | Damaged Begin(bool writes = true) {
+        if busy {
+            return Waits
+        }
+
+        busy = true
+        changing = writes
+        left = null
+        turn = null
+        here = reader
+        of = keeps
+        if here != null && of != null {
+            keeps = null
+            if changes == ChangesIn() {
+                b = here.Again(of)
+                run = b
+                return Tx(Of, Seat(Who, life), here, b, changing)
+            }
+
+            // the keeper lets go of it as the run begins there
+            here.Lets(of)
+        }
+
+        return Next() else {
+            Stopped => return Over(Stopped)
+            IoError e => return Over(e)
+            Damaged d => return Over(d)
+        }
+    }
+
+    // Lets go of the state that is kept here. The keeper hears it each time, also where nothing is kept any more: it asks again as long as it holds one for this
+    // worker, and then the message before this one was lost. In the middle of a run the state that it holds is the run's.
+    pub void LetGo() {
+        if busy {
+            return
+        }
+
+        of = keeps
+        if of != null {
+            keeps = null
+            reader?.Lets(of)
+        }
+
+        send Of.Gone(Who)
+    }
+
+    // The pages that this worker read take no more than this, up to the next block that begins here. A message that was on its way while a block began is
+    // older than what the block was told, and is passed over; of another life of the keeper nobody can say which came first, so its word stands. Neither
+    // gives more than there is.
+    pub void Keep(Portion p) {
+        known = part
+        if known != null && known.Life == p.Life && known.Number > p.Number {
+            return
+        }
+
+        r = reader
+        if r != null && p.Bytes < r.Own.Kept {
+            r.Own.Keep(p.Bytes)
+        }
+    }
+
+    // the most that they can take now
+    pub long Kept() {
+        r = reader
+        return r == null ? 0L : r.Own.Kept
+    }
+
+    // lets go of the file, which the block after this opens again
+    pub void Leave() requires run == null {
+        LetGo()
+        reader = null
+    }
+
+    // The run came to its end. `Through` where it went in, and its changes are on the disk by then where `force` says so. A block that changes nothing has
+    // nothing to hand in, and can wait for the disk all the same (`EndUnsaved`). With `leaves` the wait for the disk is the caller's: `Left` says what for, and
+    // this one is free for the next block meanwhile.
+    pub Tx | Through | Unsure | Stopped | IoError | Damaged End(bool force, bool leaves = false) requires run != null {
+        b = run
+        if b == null {
+            throw "no run"
+        }
+
+        if !b.Changes() {
+            return EndUnsaved(leaves)
+        }
+
+        end = Ends(b, force, leaves) else {
+            Unsure => {
+                Drop()
+                busy = false
+                return Unsure
+            }
+            Stopped => return Over(Stopped)
+            IoError e => return Over(e)
+            Damaged d => return Over(d)
+        }
+        // its end let go of it, and an error that the next run or the next block meets as it begins would do so once more
+        run = null
+        if end.How == How.Went {
+            busy = false
+            return Through
+        }
+
+        turn = end.Again
+        return Next() else {
+            Stopped => return Over(Stopped)
+            IoError e => return Over(e)
+            Damaged d => return Over(d)
+        }
+    }
+
+    // The block is over, and nothing that it changed is saved. Where its last run read what somebody waits for up to the disk, this waits too, so that nobody
+    // hears of a change that a failure of the power can take. It runs again where that is gone.
+    pub Tx | Through | Stopped | IoError | Damaged EndUnsaved(bool leaves = false) requires run != null {
+        here = reader
+        once = changing && here != null ? here.Once : 0L
+        if once > 0L && leaves {
+            left = Awaited(life, opening, once)
+        } else if once > 0L && !Lasts(Awaited(life, opening, once)) {
+            Drop()
+            Cleared(Of, Who)
+            turn = null
+            return Next() else {
+                Stopped => return Over(Stopped)
+                IoError e => return Over(e)
+                Damaged d => return Over(d)
+            }
+        }
+
+        GiveUp()
+        return Through
+    }
+
+    pub Awaited? Left() => left
+
+    // Where the disk refuses that, the block runs again, so the next one that begins hears of it: this one or another.
+    bool Lasts(Awaited a) {
+        OnDisk(Of, By, a, true) else {
+            else => return false
+        }
+        return true
+    }
+
+    // The run met this error. It goes on where the store was opened again meanwhile, since the pages of the state that the run read are free then.
+    pub Tx | Stopped | IoError | Damaged Fails(Stopped | IoError | Damaged why) requires run != null {
+        match why {
+            Stopped => return Over(Stopped)
+            IoError e => return Over(e)
+            Damaged d => {
+                Drop()
+                stands = Standing() else {
+                    Stopped => return Over(Stopped)
+                    IoError e => return Over(e)
+                    Damaged other => return Over(other)
+                }
+                if stands {
+                    return Over(d)
+                }
+
+                turn = null
+                return Next() else {
+                    Stopped => return Over(Stopped)
+                    IoError e => return Over(e)
+                    Damaged other => return Over(other)
+                }
+            }
+        }
+    }
+
+    // Nothing that the block changed is saved. A place in the line keeps others from their rows, so there this waits for the answer: a message that nobody waits
+    // for is dropped where the caller's time is over, and a call then ends this actor, whose next life clears it.
+    // The newest state is kept, and then nobody is told.
+    pub void GiveUp() requires run != null {
+        b = run
+        number = b?.Number ?? 0L
+        if b != null && number == 0L && keeping && changes == ChangesIn() {
+            keeps = b.Of
+            run = null
+        } else {
+            Drop()
+            if number == 0L {
+                send Of.Gone(Who)
+            } else {
+                Cleared(Of, Who)
+            }
+        }
+
+        busy = false
+    }
+
+    void Drop() {
+        run?.Drop()
+        run = null
+    }
+
+    // The block is over, with this error: what the keeper has of it goes, a run that was handed in and a place in the line.
+    Tx | Stopped | IoError | Damaged Over(Stopped | IoError | Damaged why) {
+        Drop()
+        Cleared(Of, Who)
+        busy = false
+        match why {
+            Stopped => return Stopped
+            IoError e => return e
+            Damaged d => return d
+        }
+    }
+
+    Tx | Stopped | IoError | Damaged Next() {
+        here = Here()
+        begun = Begins(here)
+        life = begun.Life
+        opening = begun.Opening
+        keeping = begun.Keeps
+        changes = begun.Changes
+        given = begun.Part
+        part = given
+        if given != null {
+            here.Own.Keep(given.Bytes)
+        }
+
+        b = here.Begin(begun.Job)
+        run = b
+        return Tx(Of, Seat(Who, life), here, b, changing)
+    }
+
+    Reader | Stopped | IoError | Damaged Here() {
+        known = reader
+        if known != null {
+            return known
+        }
+
+        // the keeper makes the file of a new store
+        Opened()
+        own = Reads() else {
+            WrongKey => return Stopped
+            NotEncrypted => return Stopped
+            KeyNeeded => return Stopped
+        }
+        made = Reader(own, Adds())
+        reader = made
+        return made
+    }
+
+    void | Stopped | IoError | Damaged Opened() {
+        pause = Pause()
+        while true {
+            Of.Open() within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                IoError e => return e
+                Damaged d => return d
+                else => return Stopped
+            }
+            return
+        }
+    }
+
+    Begun | Stopped | IoError | Damaged Begins(Reader here) {
+        pause = Pause()
+        while true {
+            return Of.Begin(Seat(Who, life), turn, here.Last, !changing) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+        }
+    }
+
+    // Whether the state that the run stands on is held. Where the store does not open nobody can say, and that is what the caller hears.
+    bool | Stopped | IoError | Damaged Standing() {
+        pause = Pause()
+        while true {
+            return Of.Stands(Seat(Who, life)) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+        }
+    }
+
+    // How the run ends, once it waits for nobody.
+    Ending | Unsure | Stopped | IoError | Damaged Ends(Block b, bool force, bool leaves) {
+        here = Here()
+        pause = Pause()
+        while true {
+            commit = Of.Hand(Seat(Who, life), here.So(b), force) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+            o = SettledAt(commit)
+            once = o.Once
+            mut lost = false
+            if leaves {
+                left = once
+            } else if once != null {
+                OnDisk(Of, By, once) else {
+                    Unsure => return Unsure
+                    NotIn => {
+                        lost = true
+                    }
+                }
+            }
+
+            e = lost ? FromStart() : o.End
+            here.End(b, e)
+            if e.How != How.Waits {
+                return e
+            }
+
+            pause.Once()
+        }
+    }
+
+    Outcome | Unsure | Stopped | IoError | Damaged SettledAt(long commit) {
+        pause = Pause()
+        while true {
+            return Of.Settle(Seat(Who, life), commit) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+        }
+    }
+
+}
+
+long Cleared(Keeper of, int who) {
+    pause = Pause()
+    while true {
+        of.Free(who) within (Patience()) else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+        }
+        return 0L
+    }
+}

@@ -1,0 +1,514 @@
+// ---- what `stage1 test --coverage` runs and reports (chapter 20, Y26) ------------------------------------------------------
+//
+// As the C# compiler's `CoverageRun` and `CoverageTools` have it. Each process of a test counts into a file of its lane, which the profile runtime of LLVM maps
+// into memory in its continuous mode, so that the counts of a test that crashed or passed its bound are there as those of one that passed. The runtime adds the
+// counts of a process up with those the file has, so that the files are as many as the lanes and the programs of the run. Behind the last test
+// `llvm-profdata` joins the files and `llvm-cov` gives the lines and the functions.
+
+// The files of the report beside its table, each null where the command names none: the one of `--lcov`, and the folder of `--html`, with a page for each file.
+data CoverageAsked(string? Lcov, string? Html)
+
+// LLVM's two tools, by their paths: `llvm-profdata` adds the counts of the processes up, and `llvm-cov` reads them against the mapping in the program.
+data CoverageTools(string Profdata, string Cov)
+
+// What the report of a run is made from: what the program counts, the tools, the files that were asked for and the folder the counts stand in.
+data CoverageRun(Coverage Counted, CoverageTools Tools, CoverageAsked Asked, string Folder)
+
+// What a run covered: the lines for a person or the events of `--format json`, and what went wrong, for which the run ends with 1; each "" for nothing.
+data CoverageSaid(string Text, string Error)
+
+// ---- the words of clang ----
+
+// The options of a program that counts, where its IR is compiled and where it is linked: clang makes LLVM's counters in the IR the program's own and links its
+// profile runtime, and each counter is reached through the word the continuous mode moves, so that the counts outlive a program that crashes, that
+// leaves by `_exit`, as every program does, or that is ended.
+List<string> InstrumentedWords() => ["-fprofile-instr-generate", "-mllvm", "-runtime-counter-relocation"]
+
+// The one more of a release build, which counts by an atomic add: LLVM neither keeps it in a register inside a loop nor moves it out of one, so that a loop that
+// its test's bound ended shows that it ran. At `-O0` no count moves.
+string ExactWord() => "-fprofile-update=atomic"
+
+// ---- the words of the command ----
+
+// The refusal of `--coverage` beside `mode`, an option that runs the tests more than once or a part of them, "" for none given, and of the files of its report
+// without it.
+string Uncovered(bool coverage, bool lcov, bool html, string mode) {
+    if coverage {
+        return mode == "" ? "" : "error: coverage (not with --{mode})\n  note: --coverage reports one run of the program as it is\n  help: run the two one after the other"
+    }
+
+    return lcov || html ? "error: {(lcov ? "lcov" : "html")} (only with --coverage)\n  note: it writes the report of --coverage" : ""
+}
+
+// ---- the tools ----
+
+// The tools for the clang of the build, or null with everything that is missing written, the profile runtime that clang links among it, so that a person installs
+// once.
+CoverageTools? ToolsFound(string clang, bool windows) {
+    mut missing = List<string>()
+    profdata = ToolNamed("llvm-profdata", clang, windows, mut missing)
+    cov = ToolNamed("llvm-cov", clang, windows, mut missing)
+    runtime = ProfileRuntime(SaidBy(clang, [InstrumentedWords()[0], "-###", "-x", "ir", "-", "-o", "program"]), windows)
+    if runtime != "" && !IsThere(runtime) {
+        missing.Add(ToolMissing("the profile runtime of clang was not found", "{clang} links {runtime}, which does not exist"))
+    }
+
+    if missing.Count == 0 {
+        return CoverageTools(profdata, cov)
+    }
+
+    major = PinnedClang()
+    if windows {
+        missing.Add("  help: install LLVM {major} with LLVM's installer, which holds its tools and the profile runtime")
+    } else {
+        missing.Add("  help: install LLVM {major}'s tools and profile runtime, on Debian and Ubuntu the packages llvm-{major} and libclang-rt-{major}-dev")
+    }
+
+    eprint(string.Join("\n", missing))
+    return null
+}
+
+// One piece that is missing, whose help stands behind the last of them.
+string ToolMissing(string what, string note) => "error: coverage ({what})\n  note: {note}"
+
+// A tool of the pinned major release, since the counts and the mapping are LLVM's own formats: beside the clang, where LLVM's installer and its packages put it,
+// then on the path, in each folder with the name that holds the major before the plain one. "" where the first found is none, with what is missing added.
+string ToolNamed(string name, string clang, bool windows, mut List<string> missing) {
+    major = PinnedClang()
+    mut folders = [Untrailed(clang.Substring(0, LastPart(clang, windows)), windows)]
+    folders.AddRange(EnvironmentText("PATH").Split(windows ? ";" : ":"))
+    mut found = ""
+    for folder in folders {
+        for named in ["{name}-{major}", name] {
+            at = ClangAt(folder, named, windows)
+            if found == "" && folder != "" && IsThere(at) {
+                found = at
+            }
+        }
+    }
+
+    if found == "" {
+        missing.Add(ToolMissing("{name} was not found", "looked beside {clang}, then for {name}-{major} and {name} on the path"))
+        return ""
+    }
+
+    version = VersionIn(SaidBy(found, ["--version"]))
+    if !version.StartsWith("{major}.") {
+        missing.Add(ToolMissing("{name}{(version == "" ? "" : " {version}")} is not LLVM {major}", "found at {found}"))
+        return ""
+    }
+
+    return found
+}
+
+// The three numbers behind `LLVM version ` in what a tool says of itself, "" where it names none.
+string VersionIn(string said) {
+    after = said.Split("LLVM version ")
+    if after.Count < 2 {
+        return ""
+    }
+
+    text = after[1].Bytes
+    mut end = 0
+    mut dots = 0
+    while end < text.Count && (IsDigit(text[end]) || (text[end] == 46 && dots < 2)) {
+        dots = dots + (text[end] == 46 ? 1 : 0)
+        end = end + 1
+    }
+
+    return dots == 2 && text[end - 1] != 46 ? after[1].Substring(0, end) : ""
+}
+
+// The profile runtime in the command clang says it links with, a quoted path whose backslashes are doubled; "" where it names none.
+string ProfileRuntime(string said, bool windows) {
+    for piece in said.Split("\"") {
+        path = piece.Replace("\\\\", "\\")
+        if path.Contains("clang_rt.profile") && IsRooted(path, windows) {
+            return path
+        }
+    }
+
+    return ""
+}
+
+// What a program writes on both of its streams when it is run, "" where it does not start.
+string SaidBy(string program, List<string> words) {
+    match Command.New(program).Args(words).Input(Bytes()).Timeout(30s).Output() {
+        ProcessOutput o => return "{string.FromUtf8Lossy(o.Stdout)}{string.FromUtf8Lossy(o.Stderr)}"
+        ExitError x => return "{string.FromUtf8Lossy(x.Output.Stdout)}{string.FromUtf8Lossy(x.Output.Stderr)}"
+        IoError => return ""
+    }
+}
+
+// ---- the counts of the processes ----
+
+// The variable that names the file a program built with LLVM's profile runtime counts into.
+string CountsVariable() => "LLVM_PROFILE_FILE"
+
+// The folder of the counts, made; "" with its failure written.
+string CountsFolder(string folder) {
+    made = "{folder}/coverage"
+    Directory.Create(made) else {
+        IoError x => {
+            Failure("coverage ({made} cannot be written)", "{x}", "free space there, or let this account write there")
+            return ""
+        }
+    }
+
+    return made
+}
+
+// The file a process counts into, "" in a run that counts nothing: `%m` is the mark of the program, under which the runtime adds up what one process after
+// another counts, and `%c` the continuous mode. A program that the process starts gets the variable too: another one built to count writes a file of its own,
+// whose functions the tested program does not have, so that the report shows none of them.
+string CountsPath(string folder, int place, int program) => folder == "" ? "" : "{folder}/{place}-{program}-%m%c.profraw"
+
+// The mark of what the files of a place hold, "" where there is none or an empty one, by which a process that counted nothing is told: every one counts its own
+// start (StartCounts), so that one that calls no function of the program changes it too.
+string CountsMark(string folder, int place, int program) {
+    if folder == "" {
+        return ""
+    }
+
+    mut mark = ""
+    for name in CountsFiles(folder) {
+        if name.StartsWith("{place}-{program}-") {
+            file = File.ReadAll("{folder}/{name}") else {
+                IoError => Bytes()
+            }
+            mark = file.Count == 0 ? mark : "{mark}{name} {Hex.Encode(Sha256.Hash(file))}\n"
+        }
+    }
+
+    return mark
+}
+
+// The names of the files of counts, sorted, an empty one among them, which a process leaves that ended before it could count.
+List<string> CountsFiles(string folder) {
+    mut names = List<string>()
+    match Directory.List(folder) {
+        List<string> read => {
+            for name in read {
+                if name.EndsWith(".profraw") {
+                    names.Add(name)
+                }
+            }
+        }
+        IoError => {}
+    }
+
+    names.Sort()
+    return names
+}
+
+// ---- the report ----
+
+// How many lines or functions can run, and how many of them did.
+data CoveredCount(int Count, int Covered)
+
+// Rounded down, so that 100% says that nothing was missed.
+string PercentOf(CoveredCount c) => "{(c.Count == 0 ? 100L : long(c.Covered) * 100 / long(c.Count))}%"
+
+// A run of lines, both counted, on which no code ran.
+data LinesMissed(int First, int Last)
+
+// A file of the program in the report: its counted lines and its functions, the runs of its lines that did not run, and the functions nothing called.
+data CoveredRow(string Name, CoveredCount Lines, CoveredCount Functions, List<LinesMissed> NotRun, List<CountedFunction> Never)
+
+// Joins the counts and reads them, and writes the files that were asked for. `uncounted` names the processes whose counts are missing.
+CoverageSaid CoverageReport(CoverageRun run, string executable, List<string> uncounted, bool json, bool windows) {
+    mut errors = List<string>()
+    for name in uncounted {
+        errors.Add("error: coverage (no counts from {name})\n  note: its process ended before it could count, or could not write its file, and the report leaves out what it ran\n  help: see that {run.Folder} has room, and run it again")
+    }
+
+    mut merged = ["merge", "-sparse", "-o", "{run.Folder}/joined.profdata"]
+    plain = merged.Count
+    for name in CountsFiles(run.Folder) {
+        if !IsEmptyFile("{run.Folder}/{name}") {
+            merged.Add("{run.Folder}/{name}")
+        }
+    }
+
+    mut profile = "-empty-profile" // every test is skipped
+    if merged.Count > plain {
+        profile = "-instr-profile={run.Folder}/joined.profdata"
+        match ToolRan(run.Tools.Profdata, merged, run.Folder, windows) {
+            Bytes => {}
+            Fail f => return CoverageFailed(errors, f)
+        }
+    }
+
+    mut lcov = Bytes()
+    match ToolRan(run.Tools.Cov, ["export", "-format=lcov", executable, profile], run.Folder, windows) {
+        Bytes text => lcov = text
+        Fail f => return CoverageFailed(errors, f)
+    }
+
+    match run.Asked.Lcov {
+        string file => {
+            File.WriteAll(file, lcov) else {
+                IoError x => errors.Add(ReportUnwritten(file, x))
+            }
+        }
+        null => {}
+    }
+
+    match run.Asked.Html {
+        string folder => {
+            // an empty first page, over which `llvm-cov` writes its own: where it cannot write one, it fails, and the table with it
+            Directory.Create(folder) else {
+                IoError => {} // the write says why
+            }
+            mut open = true
+            File.WriteAll("{folder}/index.html", Bytes()) else {
+                IoError x => {
+                    errors.Add(ReportUnwritten(folder, x))
+                    open = false
+                }
+            }
+            if open {
+                match ToolRan(run.Tools.Cov, ["show", "-format=html", "-show-line-counts-or-regions", "-show-region-summary=false", "-show-branch-summary=false", "-output-dir={folder}", executable, profile], run.Folder, windows) {
+                    Bytes => {}
+                    Fail f => return CoverageFailed(errors, f)
+                }
+            }
+        }
+        null => {}
+    }
+
+    rows = CoveredRows(run.Counted, string.FromUtf8Lossy(lcov), windows)
+    return CoverageSaid(json ? CoverageEvents(rows) : CoverageTable(rows), string.Join("\n", errors))
+}
+
+// A run whose tools failed has no table.
+CoverageSaid CoverageFailed(List<string> before, Fail failed) {
+    mut errors = before
+    errors.Add(failed.Text)
+    return CoverageSaid("", string.Join("\n", errors))
+}
+
+string ReportUnwritten(string path, IoError x) => "error: coverage ({path} cannot be written)\n  note: {x}\n  help: name a path in a folder that exists and that you may write to"
+
+bool IsEmptyFile(string path) {
+    file = File.ReadAll(path) else {
+        IoError => return true
+    }
+    return file.Count == 0
+}
+
+// What a tool wrote to its standard output, or its failure. What it writes to its standard error is one where it ends with 0 too: `llvm-cov` says there that it
+// left out functions whose counts do not fit their mapping, and a report without them would show less than it says.
+Bytes | Fail ToolRan(string tool, List<string> words, string folder, bool windows) {
+    mut code = 0
+    mut out = Bytes()
+    mut said = ""
+    match Command.New(tool).Args(words).Input(Bytes()).Timeout(5min).Output() {
+        ProcessOutput o => {
+            out = o.Stdout
+            said = string.FromUtf8Lossy(o.Stderr)
+        }
+        ExitError x => {
+            code = x.Output.Status.Code
+            said = string.FromUtf8Lossy(x.Output.Stderr)
+        }
+        IoError x => {
+            code = 1
+            said = "{x}"
+        }
+    }
+
+    if code == 0 && said == "" {
+        return out
+    }
+
+    mut name = After(tool, LastPart(tool, windows))
+    name = windows && name.EndsWith(".exe") ? name.Substring(0, name.Bytes.Count - 4) : name
+    under = said.TrimEnd().Replace("\n", "\n    ")
+    return Fail(0, "", "error: coverage ({name} failed)\n  note: {tool} exited with {code} and wrote:\n    {under}\n  help: see that {folder} has room, and install LLVM {PinnedClang()} again where the tool itself fails")
+}
+
+// A line lcov's form counts, and a function it names, each with whether it ran.
+data LineCovered(int Line, bool Ran)
+
+data FunctionCovered(int At, bool Ran)
+
+// The rows of the files with code that can run, in the order of the program's files, from the lines of lcov's form.
+List<CoveredRow> CoveredRows(Coverage counted, string lcov, bool windows) {
+    mut named = Map<string, int>()
+    for i in 0..<counted.Functions.Count {
+        named[counted.Functions[i].Unique] = i
+    }
+
+    mut rows = Map<string, CoveredRow>()
+    mut lines = List<LineCovered>()
+    mut functions = List<FunctionCovered>()
+    mut file = ""
+    for written in lcov.Split("\n") {
+        line = written.TrimEnd()
+        colon = line.IndexOf(":") ?? line.Bytes.Count
+        kind = line.Substring(0, colon)
+        value = colon < line.Bytes.Count ? After(line, colon + 1) : ""
+        comma = value.IndexOf(",") ?? value.Bytes.Count
+        first = value.Substring(0, comma)
+        second = comma < value.Bytes.Count ? After(value, comma + 1) : ""
+        if kind == "SF" {
+            file = value
+        } else if kind == "DA" {
+            number = int.Parse(first) else {
+                ParseError => 1
+            }
+            lines.Add(LineCovered(number, second.Split(",")[0] != "0"))
+        } else if kind == "FNDA" {
+            match named[second] {
+                int at => functions.Add(FunctionCovered(at, first != "0"))
+                null => {}
+            }
+        } else if kind == "end_of_record" {
+            rows[file] = CoveredRowOf(counted, lines, functions)
+            lines = List<LineCovered>()
+            functions = List<FunctionCovered>()
+        }
+    }
+
+    mut found = List<CoveredRow>()
+    for f in counted.Files {
+        match rows[FullPath(counted.Folder, f.Path, windows)] {
+            CoveredRow row => found.Add(row with { Name = f.Path })
+            null => {}
+        }
+    }
+
+    return found
+}
+
+CoveredRow CoveredRowOf(Coverage counted, List<LineCovered> lines, List<FunctionCovered> functions) {
+    mut ran = 0
+    mut missed = List<LinesMissed>()
+    mut before = true
+    for line in lines {
+        ran = ran + (line.Ran ? 1 : 0)
+        if !line.Ran && before {
+            missed.Add(LinesMissed(line.Line, line.Line))
+        } else if !line.Ran {
+            missed[missed.Count - 1] = missed[missed.Count - 1] with { Last = line.Line } // over the lines between them that hold no code
+        }
+
+        before = line.Ran
+    }
+
+    mut called = 0
+    mut never = List<CountedFunction>()
+    for f in functions {
+        called = called + (f.Ran ? 1 : 0)
+        if !f.Ran {
+            never.Add(counted.Functions[f.At])
+        }
+    }
+
+    never.SortBy(f => f.Line)
+    return CoveredRow("", CoveredCount(lines.Count, ran), CoveredCount(functions.Count, called), missed, never)
+}
+
+CoveredRow CoveredTotal(List<CoveredRow> rows) {
+    mut lines = CoveredCount(0, 0)
+    mut functions = CoveredCount(0, 0)
+    for r in rows {
+        lines = CoveredCount(lines.Count + r.Lines.Count, lines.Covered + r.Lines.Covered)
+        functions = CoveredCount(functions.Count + r.Functions.Count, functions.Covered + r.Functions.Covered)
+    }
+
+    return CoveredRow("total", lines, functions, List<LinesMissed>(), List<CountedFunction>())
+}
+
+// The table for a person, an empty line before it: a line for each file and for them all, and under a file the lines that did not run and the functions nothing
+// called.
+string CoverageTable(List<CoveredRow> rows) {
+    mut all = rows
+    all.Add(CoveredTotal(rows))
+    mut name = WidthOf("coverage") + 5
+    mut fraction = 0
+    for r in all {
+        name = WidthOf(r.Name) + 5 > name ? WidthOf(r.Name) + 5 : name
+        fraction = FractionOf(r.Lines).Bytes.Count > fraction ? FractionOf(r.Lines).Bytes.Count : fraction
+    }
+
+    mut text = ["", "{PaddedTo("coverage", name)}{PaddedTo("lines", fraction + 8)}functions"]
+    for r in all {
+        lines = FractionOf(r.Lines)
+        percent = PercentOf(r.Lines)
+        text.Add("{PaddedTo(r.Name, name)}{PaddedTo("", fraction - lines.Bytes.Count)}{lines}{PaddedTo("", 5 - percent.Bytes.Count)}{percent}   {FractionOf(r.Functions)}")
+        mut said = List<string>()
+        if r.NotRun.Count > 0 {
+            mut runs = List<string>()
+            for n in r.NotRun {
+                runs.Add(n.Last == n.First ? "{n.First}" : "{n.First}-{n.Last}")
+            }
+
+            said.Add("not run: {string.Join(", ", runs)}")
+        }
+
+        if r.Never.Count > 0 {
+            mut names = List<string>()
+            for f in r.Never {
+                names.Add("`{f.Name}` (line {f.Line})")
+            }
+
+            said.Add("never called: {string.Join(", ", names)}")
+        }
+
+        if said.Count > 0 {
+            text.Add("  {string.Join("; ", said)}")
+        }
+    }
+
+    return string.Join("\n", text)
+}
+
+string FractionOf(CoveredCount c) => "{c.Covered}/{c.Count}"
+
+// A text with spaces behind it up to a width.
+string PaddedTo(string text, int width) {
+    mut out = text.Bytes
+    for i in WidthOf(text)..<width {
+        out.Add(32)
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// The width of a text by its units of UTF-16, as .NET counts them, which fills the C# compiler's columns.
+int WidthOf(string text) {
+    mut width = 0
+    for b in text.Bytes {
+        width = width + (b >= 240 ? 2 : b < 128 || b >= 192 ? 1 : 0)
+    }
+
+    return width
+}
+
+// The events of `--format json` (Y18), one for each file and one for the total.
+string CoverageEvents(List<CoveredRow> rows) {
+    mut events = List<string>()
+    for r in rows {
+        mut runs = List<string>()
+        for n in r.NotRun {
+            runs.Add("[{n.First},{n.Last}]")
+        }
+
+        mut names = List<string>()
+        for f in r.Never {
+            names.Add("\{\"name\":{JsonText(f.Name)},\"line\":{f.Line}}")
+        }
+
+        events.Add("{CoverageEvent(r)},\"notRun\":[{string.Join(",", runs)}],\"neverCalled\":[{string.Join(",", names)}]}")
+    }
+
+    events.Add("{CoverageEvent(CoveredTotal(rows))}}")
+    return string.Join("\n", events)
+}
+
+// The fields every one of these events has, without the brace that ends it.
+string CoverageEvent(CoveredRow r) => "\{\"type\":\"coverage\",\"name\":{JsonText(r.Name)},\"lines\":{CountEvent(r.Lines)},\"functions\":{CountEvent(r.Functions)}"
+
+string CountEvent(CoveredCount c) => "\{\"count\":{c.Count},\"covered\":{c.Covered}}"

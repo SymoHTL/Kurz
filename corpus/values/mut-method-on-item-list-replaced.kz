@@ -1,0 +1,14 @@
+// expect: error changed-while-held at 13
+// rules: M5, M7
+
+data Point(int X, int Y) {
+    pub mut void Move(mut List<Point> way) {
+        way = []
+        X = X + 1
+    }
+}
+
+// the argument can replace the list that the method's own item stands in
+mut ps = [Point(1, 2)]
+ps[0].Move(mut ps)
+print(ps)

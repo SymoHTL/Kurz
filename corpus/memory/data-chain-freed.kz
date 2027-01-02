@@ -1,0 +1,20 @@
+// expect: output
+// | 999999
+// | freed
+// rules: R1
+
+data End
+data Link(int Value, Link | End Rest)
+
+mut Link | End head = End
+for i in 0..<1000000 {
+    head = Link(i, head)
+}
+
+match head {
+    Link l => print(l.Value)
+    End => print(-1)
+}
+
+head = End
+print("freed")

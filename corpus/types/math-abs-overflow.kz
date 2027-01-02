@@ -1,0 +1,9 @@
+// expect: throws overflow at 6
+// | 2147483647
+// build: test
+// rules: T43
+
+int Size(int n) => int.Abs(n)
+
+print(Size(-2147483647))
+print(Size(int.MinValue))

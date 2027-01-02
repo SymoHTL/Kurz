@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: Q8
+
+List<int?> xs = [1, null]
+// a null result would not say whether there was no row or the fold gave null
+print(from x in xs aggregate (a, b) => b)

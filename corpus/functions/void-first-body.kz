@@ -1,0 +1,30 @@
+// expect: output
+// | sent
+// | bad 2
+// | said 3
+// | end
+// rules: F2
+
+data Bad(int N)
+
+Bad Refuse(int n) => Bad(n)
+
+void Send() {
+    print("sent")
+}
+
+void | Bad Pass() => Send()
+
+void | Bad Fail(int n) => Refuse(n)
+
+int Say(int n) {
+    print("said {n}")
+    return n
+}
+
+void Drop(int n) => Say(n)
+
+Pass() else { Bad b => print("no") }
+Fail(2) else { Bad b => print("bad {b.N}") }
+Drop(3)
+print("end")

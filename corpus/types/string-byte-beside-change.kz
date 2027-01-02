@@ -1,0 +1,12 @@
+// expect: output
+// | 98 then zz4
+// rules: T15
+
+// the byte is one of the text that stood in `said` before the call in the brackets changed it
+int Changed(mut string word) {
+    word = "zz{word.Bytes.Count}"
+    return 1
+}
+
+mut said = "abc{1}"
+print("{said.Bytes[Changed(mut said)]} then {said}")

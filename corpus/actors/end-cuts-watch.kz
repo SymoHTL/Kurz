@@ -1,0 +1,50 @@
+// expect: output
+// | ActorGone
+// | -1
+// rules: U13, U19, S40
+
+// a call waits on a message that waits for a change in a folder, and the supervisor of the actor that runs it crashes: the message stops
+// where it waits, and the call raises `actor-gone`
+actor Builder {
+    pub int Next(string path) {
+        watcher = Directory.Watch(path) else {
+            IoError => return 0
+        }
+
+        change = watcher.WaitForChange() else {
+            IoError => return 1
+        }
+
+        return change.Names.Count
+    }
+}
+
+actor Boss {
+    pub Builder Make() => spawn Builder()
+
+    pub void Falls() {
+        Environment.Sleep(50ms)
+        throw "the boss falls"
+    }
+}
+
+Directory.Create("pages-w4") else {
+    IoError e => print(e)
+}
+
+boss = spawn Boss() on crash stop
+builder = boss.Make()
+got = attempt {
+    send boss.Falls()
+    return builder.Next("pages-w4")
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        -1
+    }
+}
+
+print(got)
+Directory.Delete("pages-w4") else {
+    IoError e => print(e)
+}

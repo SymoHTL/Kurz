@@ -1,0 +1,12 @@
+// expect: error type-mismatch at 9
+// allow: keywords
+// rules: J2, J16
+
+// a use in a template is held to the types of its cache where the keyword is declared, whether a use of the keyword expands it or not
+cache users<int, string> for 5min
+
+keyword show <int id> {
+    print(cached users[id] { id })
+}
+
+print(1)

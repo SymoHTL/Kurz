@@ -1,0 +1,12 @@
+// expect: error changed-while-held at 12
+// rules: M7
+
+data P(int X) {
+    pub mut int Asked((() => int) ask, int n) {
+        X = X + n
+        return X * ask()
+    }
+}
+
+mut List<P?> held = [P(1)]
+held[0]?.Asked(() => held.Count, 3)

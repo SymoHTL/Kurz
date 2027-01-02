@@ -1,0 +1,14 @@
+// expect: error unreachable-arm at 11
+// rules: K21
+
+closed class Shape
+class Circle(int R) : Shape()
+class Square(int Side) : Shape()
+
+string Describe(Shape s) => match s {
+    Circle c => "circle {c.R}"
+    Square q => "square {q.Side}"
+    else => "other"
+}
+
+print(Describe(Square(1)))

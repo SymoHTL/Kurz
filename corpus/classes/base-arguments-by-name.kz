@@ -1,0 +1,16 @@
+// expect: output
+// | 1 5
+// | 5 7
+// rules: D11, K14
+
+// the arguments of a base class stand by name too, in any order, and a default fills what is left out
+class Pair(int N, int K = 7)
+
+class Turned(int M) : Pair(K: M, N: 1)
+
+class Filled(int M) : Pair(N: M)
+
+turned = Turned(5)
+print("{turned.N} {turned.K}")
+filled = Filled(5)
+print("{filled.N} {filled.K}")

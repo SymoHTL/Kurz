@@ -1,0 +1,9 @@
+// expect: error unknown-name at 9
+// rules: Q6
+
+data Order(int Id, string City)
+
+orders = [Order(1, "Wien")]
+
+// a group has many rows, so `o` has no one value after it; `list o` gives them all
+print(from o in orders group by o.City select { City, o.Id })

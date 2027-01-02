@@ -1,0 +1,18 @@
+// expect: error move-reachable at 11
+// rules: U47
+
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// `p` is a parameter not written `move`, which the caller still holds, and the block cannot take it with `move`; `Count` takes
+// its parameter without `move`, a call the block alone lets a `move` stand before, so the error is the block's
+int Use(Cart p) {
+    n = attempt { Count(move p) } else {
+        Crashed c => 0
+    }
+
+    return n
+}
+
+print(Use(Cart(1)))

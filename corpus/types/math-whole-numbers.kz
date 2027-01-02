@@ -1,0 +1,22 @@
+// expect: output
+// | 1024 1 1 -27
+// | 12157665459056928801 -9223372036854775808
+// | 255 -128
+// | 3 4 0
+// | 4294967295 3037000499 46340
+// | 6 6 5 0
+// | 128 1
+// rules: T43
+
+// a whole number to a power that is an `int` of 0 or more
+print("{int.Pow(2, 10)} {int.Pow(7, 0)} {int.Pow(0, 0)} {int.Pow(-3, 3)}")
+print("{ulong.Pow(3, 40)} {long.Pow(-2, 63)}")
+print("{byte.Pow(255, 1)} {sbyte.Pow(-2, 7)}")
+
+// the root, its fraction dropped
+print("{int.Sqrt(15)} {int.Sqrt(16)} {int.Sqrt(0)}")
+print("{ulong.Sqrt(ulong.MaxValue)} {long.Sqrt(long.MaxValue)} {int.Sqrt(int.MaxValue)}")
+
+// the greatest number that divides both, never below 0; of 0 and 0 it is 0
+print("{int.GreatestCommonDivisor(54, 24)} {int.GreatestCommonDivisor(-54, 24)} {int.GreatestCommonDivisor(0, -5)} {int.GreatestCommonDivisor(0, 0)}")
+print("{byte.GreatestCommonDivisor(128, 0)} {ulong.GreatestCommonDivisor(ulong.MaxValue, 2)}")

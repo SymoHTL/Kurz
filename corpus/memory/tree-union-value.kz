@@ -1,0 +1,14 @@
+// expect: output
+// | Tree { Key = 9, Left = Tree { Key = 3, Left = Leaf, Right = Leaf }, Right = Leaf }
+// | Tree { Key = 8, Left = Leaf, Right = Leaf }
+// rules: R6
+
+data Leaf
+data Tree(int Key, Tree | Leaf Left, Tree | Leaf Right)
+
+mut root = Tree(8, Leaf, Leaf)
+before = root
+root.Left = Tree(3, Leaf, Leaf)
+root.Key = 9
+print(root)
+print(before)

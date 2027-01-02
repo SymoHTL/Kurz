@@ -1,0 +1,46 @@
+// expect: output
+// | cycle by a value: StaticReentry at 28
+// | cycle by a method: StaticReentry at 19
+// | wait by a value: StaticWaitAtRunTime at 12
+// | wait by a method: StaticWaitAtRunTime at 12
+// rules: K20, U50
+
+// a cycle and a wait behind a function value or a `virtual` method are no errors of the program's text: each is met as the program runs,
+// where the read closes the cycle and where the wait would start
+int Slow() {
+    // the wait of both ways
+    Environment.Sleep(1ms)
+    return 1
+}
+
+class Way {
+    pub virtual int Give() => Slow()
+}
+class Again : Way { pub override int Give() => Ways.CycleByMethod + 1 }
+
+int Run(() => int way) => way()
+int Of(Way way) => way.Give()
+
+class Ways {
+    pub static int CycleByMethod = Of(Again())
+    pub static int WaitByMethod = Of(Way())
+    pub static int WaitByValue = Run(() => Slow())
+    pub static int CycleByValue = Run(() => CycleByValue + 1)
+
+    pub static int Named(string name) => match name {
+        "cycle by a value" => CycleByValue
+        "cycle by a method" => CycleByMethod
+        "wait by a value" => WaitByValue
+        else => WaitByMethod
+    }
+}
+
+for name in ["cycle by a value", "cycle by a method", "wait by a value", "wait by a method"] {
+    attempt {
+        print(Ways.Named(name))
+    } else {
+        Crashed c => match c.Reason {
+            RuntimeError e => print("{name}: {e.Kind} at {c.Place.Line}")
+        }
+    }
+}

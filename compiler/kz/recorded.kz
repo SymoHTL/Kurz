@@ -1,0 +1,156 @@
+// The recorded programs (issue K1451): `stage1 runs` builds and runs each program of files of the shape of `compiler/runs/`, in the build its line names, and holds
+// what it prints and how it ends to its header. It is for whoever works on the compiler, and no word of `kurz`.
+//
+// A file of recorded programs:
+//   //// BUILD     opens one: `plain`, `release`, `fenced` or `counted`
+//   ...            a case file with its header (case.kz), as the corpus holds them
+
+data RecordedProgram(string Build, string Name, string Text)
+
+List<string> RecordedBuilds() => ["plain", "release", "fenced", "counted"]
+
+// The words that `test` takes for a build.
+List<string> RecordedOptions(string build) {
+    if build == "plain" {
+        return List<string>()
+    }
+
+    return build == "release" ? ["--release"] : ["--allocator", build]
+}
+
+// The programs of a file, each named by the file and the line it starts at, `06-2.kz`, so that a red one is found by its name.
+List<RecordedProgram> | Fail RecordedIn(string file, string text) {
+    mut programs = List<RecordedProgram>()
+    mut build = ""
+    mut first = 0
+    mut held = List<string>()
+    // the end of the last line starts no line of its own
+    lines = (text.EndsWith("\n") ? text.Substring(0, text.Bytes.Count - 1) : text).Split("\n")
+    for i in 0..lines.Count {
+        line = i < lines.Count ? lines[i] : ProgramLine() // the end of the file ends its last program
+        if line.StartsWith(ProgramLine()) {
+            if build != "" {
+                programs.Add(RecordedProgram(build, "{file}-{first}.kz", string.Join("", from l in held select "{l}\n")))
+            }
+
+            build = line.Replace(ProgramLine(), "")
+            first = i + 2
+            held = List<string>()
+            if i < lines.Count && !Has(RecordedBuilds(), build) {
+                return Fail(i + 1, "", "`{build}` is no build: a program stands behind `//// plain`, `release`, `fenced` or `counted`")
+            }
+        } else if build == "" {
+            return Fail(i + 1, "", "a file of programs starts with a line `//// BUILD`")
+        } else {
+            held.Add(line)
+        }
+    }
+
+    return programs
+}
+
+string ProgramLine() => "//// "
+
+// Whether a program runs here: one for the other system alone may link C functions that this one has not, and what one with an `asm` or an intrinsic (R11, R18) did was
+// read on x86-64.
+bool RunsHere(string text, bool windows, bool arm) {
+    if text.Contains("\n// system: {(windows ? "linux" : "windows")}\n") {
+        return false
+    }
+
+    return !arm || !(text.Contains("asm(") || text.Contains("X86.") || text.Contains("Arm."))
+}
+
+// `runs --into FOLDER FILE...`: the exit code, 0 where every program of the files that runs here did as its header says. FOLDER holds the programs of no earlier run, which
+// would run beside these.
+int RunRecorded(List<string> words) {
+    if words.Count < 4 || words[1] != "--into" {
+        return Usage()
+    }
+
+    system = SystemOf(FindClang().Answer)
+    if system == null {
+        return 1 // `FindClang` wrote the failure
+    }
+
+    folder = words[2]
+    mut counts = Map<string, int>()
+    mut elsewhere = 0
+    for path in words[3..<words.Count] {
+        programs = ReadRecorded(path) else {
+            Fail f => {
+                print("NOT RUN {path}{(f.Line == 0 ? "" : ":{f.Line}")}: {f.Text}")
+                return 2
+            }
+        }
+        for p in programs {
+            if !RunsHere(p.Text, system.Windows, system.Arm) {
+                elsewhere = elsewhere + 1
+                continue
+            }
+
+            PutRecorded("{folder}/{p.Build}", p, !counts.ContainsKey(p.Build)) else {
+                IoError e => {
+                    print("NOT RUN {path}: {e}")
+                    return 2
+                }
+            }
+            counts[p.Build] = (counts[p.Build] ?? 0) + 1
+        }
+    }
+
+    mut red = 0
+    mut all = 0
+    for build in RecordedBuilds() {
+        count = counts[build] ?? 0
+        if count == 0 {
+            continue
+        }
+
+        mut asked = ["test"]
+        asked.AddRange(RecordedOptions(build))
+        asked.AddRange(["--seed", "0", "--allow", "raw", "--allow", "native", "--allow", "keywords", "{folder}/{build}"])
+        code = Main(asked)
+        print("{build}: {count} programs, {(code == 0 ? "each as written" : "not each as written")}")
+        all = all + count
+        red = red + (code == 0 ? 0 : 1)
+    }
+
+    print("{all} programs run, {elsewhere} for another machine; {red} builds red")
+    return red == 0 && all > 0 ? 0 : 1
+}
+
+List<RecordedProgram> | Fail ReadRecorded(string path) {
+    text = File.ReadAll(path) else {
+        IoError e => return Fail(0, "", "{e}")
+    }
+    name = Path.GetFileName(path)
+    return RecordedIn(name.EndsWith(".txt") ? name.Substring(0, name.Bytes.Count - 4) : name, string.FromUtf8Lossy(text))
+}
+
+// Writes the program into the folder of its build, which the first one makes.
+void | IoError PutRecorded(string folder, RecordedProgram p, bool first) {
+    if first {
+        Directory.Create(Path.GetDirectoryName(folder))
+        Directory.CreateNew(folder)
+    }
+
+    File.WriteAll("{folder}/{p.Name}", p.Text.Bytes)
+}
+
+// `corpus [--release] FOLDER`: the exit code of `test` over the cases of the folder, each with the grants its own header names, as `corpus/` holds them. It is
+// for whoever works on the compiler, as `runs` is: a case of a user has no grant but those of `project.kz` and of the command.
+int RunCorpus(List<string> words) {
+    released = words.Count == 3 && words[1] == "--release"
+    if words.Count != (released ? 3 : 2) || words[words.Count - 1].StartsWith("-") {
+        return Usage()
+    }
+
+    mut asked = ["test", "--seed", "0"]
+    if released {
+        asked.Add("--release")
+    }
+
+    asked.Add(words[words.Count - 1])
+    return Main(asked, true)
+}

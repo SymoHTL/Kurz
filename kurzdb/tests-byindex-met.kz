@@ -1,0 +1,210 @@
+// A query by an index that meets a change of its own block, one of another block, or an entry that no change makes.
+
+// What a query says of the rows of a range while a block changes them: at the first row it takes one away, writes others anew with another value of the
+// field, and puts one ahead of the walk. `index` goes over the table by the index of `Cents`, and else by the key.
+vouch pure string WhileChanged(Fair tx, bool index) {
+    here = tx.Sales.On.Here()
+    known = tx.Sales.On.Known()
+    if here == null || known == null {
+        throw "no block"
+    }
+
+    mut said = ""
+    if index {
+        c = here.RowsBy<int, Deal, int, int>("Sales", "Cents", known, Bounds<int>()) else {
+            StoreFailed f => throw ToldBy(f)
+        }
+        while Went(c.Move()) {
+            said = ChangedAt(tx, said, c.Row() else { StoreFailed f => throw ToldBy(f) })
+        }
+
+        return said
+    }
+
+    c = here.Rows<int, Deal>("Sales", known, Bounds<int>()) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    while Went(c.Move()) {
+        said = ChangedAt(tx, said, c.Row() else { StoreFailed f => throw ToldBy(f) })
+    }
+
+    return said
+}
+
+bool Went(bool | StoreFailed moved) => match moved {
+    bool there => there
+    StoreFailed f => throw ToldBy(f)
+}
+
+Deal Plain4(int id, int cents) => Deal(id, null, null, cents, Ref.To<Trader>(0), "note {id}")
+
+vouch pure string ChangedAt(Fair tx, string said, Deal d) {
+    if said == "" {
+        tx.Sales.Delete(3) else {
+            else => throw "no delete"
+        }
+        check(PutIn(tx.Sales, 4, Plain4(4, 900) with { Note = "anew" }) == "in")
+        check(PutIn(tx.Sales, 5, Plain4(5, 500) with { Note = "anew" }) == "in")
+        check(PutIn(tx.Sales, 9, Plain4(9, 350)) == "in")
+    }
+
+    return "{said}{d.Id}:{d.Cents}:{d.Note} "
+}
+
+test "a walk by an index shows a block the rows as they were when it began, whatever the block does to them meanwhile, as one by the key does" within 60s {
+    for before in [false, true] {
+        Gone("byindex-b.db")
+        store = OpenedAs<Fair>("byindex-b.db")
+        AllDealt(store, [Plain4(1, 100), Plain4(2, 200), Plain4(3, 300), Plain4(4, 400), Plain4(5, 500)])
+        for index in [true, false] {
+            given = store.Begin().Write(tx => {
+                if before {
+                    // what the block did before the walk is in it
+                    check(PutIn(tx.Sales, 2, Plain4(2, 450) with { Note = "own" }) == "in")
+                    check(PutIn(tx.Sales, 6, Plain4(6, 50)) == "in")
+                    tx.Sales.Delete(1) else {
+                        else => throw "no delete"
+                    }
+                }
+
+                said = WhileChanged(tx, index)
+                check(tx.Sales.Get(4)?.Cents == 900 && tx.Sales.Get(3) == null && tx.Sales.Get(9)?.Cents == 350)
+                check(said == (before ? (index ? "6:50:note 6 3:300:note 3 4:400:note 4 2:450:own 5:500:note 5 " : "2:450:own 3:300:note 3 4:400:note 4 5:500:note 5 6:50:note 6 ")
+                    : "1:100:note 1 2:200:note 2 3:300:note 3 4:400:note 4 5:500:note 5 "))
+                // nothing of it goes in, so that the other walk sees the same rows
+                if said != "" {
+                    return GivenUp
+                }
+
+                return "it is saved"
+            }) else {
+                GivenUp => "given up"
+                StoreFailed f => throw ToldBy(f)
+                Unsure => throw "unsure"
+            }
+            check(given == "given up")
+        }
+        Gone("byindex-b.db")
+    }
+}
+
+// Puts a row from outside of a block at its first call, and counts the calls.
+actor Rival(Store<Fair> Of, Deal Row) {
+    mut int asked = 0
+
+    pub int Puts() {
+        asked = asked + 1
+        if asked == 1 {
+            check(PutIn(Of.Tables().Sales, Row.Id, Row) == "in")
+        }
+
+        return asked
+    }
+}
+
+vouch pure int PutsMeanwhile(Rival other) => other.Puts()
+
+// what another one does to the table while a block goes over the rows from 200 to 400 cents, and whether that block runs again where it reads the field and the
+// key alone, and where it reads a note
+data Meanwhile(Deal Row, bool ByEntry, bool ByRow)
+
+test "a block that went over a part of an index runs again where another one changed what it read there, and only there" within 60s {
+    all = [Meanwhile(Plain4(7, 300), true, true), Meanwhile(Plain4(7, 200), true, true), Meanwhile(Plain4(7, 401), false, false),
+        Meanwhile(Plain4(2, 100), true, true), Meanwhile(Plain4(2, 250), true, true), Meanwhile(Plain4(5, 400), true, true), Meanwhile(Plain4(5, 700), false, false),
+        Meanwhile(Plain4(2, 200) with { Note = "anew" }, false, true), Meanwhile(Plain4(1, 100) with { Note = "anew" }, false, false)]
+    for one in all {
+        for back in [false, true] {
+            for reads in [1, 2] {
+                Gone("byindex-e.db")
+                store = OpenedAs<Fair>("byindex-e.db")
+                AllDealt(store, [Plain4(1, 100), Plain4(2, 200), Plain4(3, 300), Plain4(4, 400), Plain4(5, 500)])
+                other = spawn Rival(store, one.Row)
+                store.Begin().Write(tx => {
+                    SaidBy<int, int>(tx, "Cents", Bounds<int>(200, false, 400, true, back), Nulls.Among, reads)
+                    // it changes something, so that it can lose
+                    tx.Traders.Put(Trader(10 + PutsMeanwhile(other), ""))
+                    return 0
+                }, wait: false) else {
+                    else => throw "no commit"
+                }
+                again = reads == 1 ? one.ByEntry : one.ByRow
+                check(other.Puts() == (again ? 3 : 2))
+            }
+        }
+    }
+
+    Gone("byindex-e.db")
+}
+
+// An entry that no change makes, and what a query says that reads its key, or a note of its row. One that ends inside of its field is read in its page, where
+// other bytes stand behind it, and by itself in a block that changes something.
+data OddEntry(string Field, Bytes Key, string ByKey, string ByNote, string? InPage = null)
+
+// the part of such a text that is about the entry, or all of it where it says another thing
+string TheWhy(string field, string said) {
+    begin = "the index Sales by {field}, here or under this page: an entry: "
+    parts = said.Split(" at page ")
+    return said.StartsWith(begin) && parts.Count == 2 ? parts[0].Replace(begin, "") : said
+}
+
+string WhyOdd(Store<Fair> store, string field, int reads, bool changes) {
+    if changes {
+        store.Begin().Write(tx => WhyIn(tx, field, reads), wait: false) else {
+            StoreFailed f => return f.Why
+            else => return "no commit"
+        }
+        return ""
+    }
+
+    WhyIn(store.Tables(), field, reads) else {
+        StoreFailed f => return f.Why
+    }
+    return ""
+}
+
+vouch pure int | StoreFailed WhyIn(Fair m, string field, int reads) {
+    if field == "City" {
+        return SaidBy<string?, string>(m, field, Bounds<string>(), Nulls.Among, reads).Count
+    }
+
+    return SaidBy<int, int>(m, field, Bounds<int>(), Nulls.Among, reads).Count
+}
+
+test "a query by an index ends at an entry that cannot be read, and at one without its row where it reads more than the entry" within 60s {
+    path = "byindex-f.db"
+    Gone(path)
+    store = OpenedAs<Fair>(path)
+    // one that writes entries by themselves, as no change of a row does
+    other = spawn Single(store.Keeper, MostBlocks() - 1, () => ToRead(path, spawn KeyRing(), Plain), () => {
+        mut alone = Map<string, List<RowIndex>>()
+        alone[IndexName("Sales", "Cents")] = []
+        alone[IndexName("Sales", "City")] = []
+        return alone
+    }, Map<string, TableLayouts>())
+    AllDealt(store, [Plain4(1, 100) with { City = "Graz" }, Plain4(2, 200)])
+    mut lone = Bytes()
+    AddValue(mut lone, 300)
+    AddValue(mut lone, 9)
+    none = "the table has no row for it"
+    outside = "a field that stands outside of its entry"
+    all = [OddEntry("Cents", lone, "", none), OddEntry("Cents", lone[0..<3], "a number cut short", "a number cut short", outside),
+        OddEntry("Cents", lone[0..<6], "a number cut short", none), OddEntry("City", [1, 71, 114], "a text without its end", "a text without its end", outside),
+        OddEntry("City", [2, 71, 0, 0, 128, 0, 0, 9], "a value without the mark that says whether it is null", "a value without the mark that says whether it is null"),
+        OddEntry("City", [0, 128, 0, 0, 9], "", none)]
+    for odd in all {
+        name = IndexName("Sales", odd.Field)
+        other.Put(name, odd.Key, Bytes(), false, false) within (Patience()) else {
+            else => throw "no entry"
+        }
+        for changes in [false, true] {
+            check(TheWhy(odd.Field, WhyOdd(store, odd.Field, 0, changes)) == (changes ? odd.ByKey : odd.InPage ?? odd.ByKey))
+            check(TheWhy(odd.Field, WhyOdd(store, odd.Field, 2, changes)) == (changes ? odd.ByNote : odd.InPage ?? odd.ByNote))
+        }
+        other.Delete(name, odd.Key, false) within (Patience()) else {
+            else => throw "no entry"
+        }
+        check(WhyOdd(store, odd.Field, 2, false) == "")
+    }
+
+    Gone(path)
+}

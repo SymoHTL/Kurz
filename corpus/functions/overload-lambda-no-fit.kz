@@ -1,0 +1,12 @@
+// expect: error argument-mismatch at 12
+// rules: F13
+
+void Do(() => int f) {
+    print(f())
+}
+
+void Do(() => bool f) {
+    print(f())
+}
+
+Do(() => "four")

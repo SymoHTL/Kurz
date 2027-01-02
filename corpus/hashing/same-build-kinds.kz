@@ -1,0 +1,58 @@
+// expect: output
+// | numbers: true
+// | reals: true
+// | prices: true
+// | letters: true
+// | times: true
+// | texts: true
+// | levels: true
+// | rights: true
+// | chain: true
+// | shapes: true
+// | json: true
+// rules: H14
+
+enum Level { Low = -3, High = 900 }
+
+flags Rights { Read, Write, Run }
+
+data Shape(string Name)
+data Circle(double Radius) : Shape
+data Square(decimal Side, bool Filled) : Shape
+
+data Chain(int Value, Chain? Next)
+
+data Nothing
+
+union Json(Nothing, bool, double, string, List<Json>, Map<string, Json>)
+
+// a value written and read, as text beside the value's own
+void Turn<T>(string name, T value) {
+    match SameBuild.Read<T>(SameBuild.Write(value)) {
+        T read => print("{name}: {"{read}" == "{value}"}")
+        OtherBuild => print("{name}: another build")
+        Invalid => print("{name}: damaged")
+    }
+}
+
+Turn("numbers", [1, -2, 2147483647])
+List<double> reals = [0.5, 0.0 / 0.0, -0.0]
+Turn("reals", reals)
+List<decimal> prices = [0.10m, -79228162514264337593543950335m]
+Turn("prices", prices)
+Turn("letters", ['a', 'ü', '€'])
+List<duration> times = [1ms, -2h]
+Turn("times", times)
+Turn("texts", ["", "one", "one", "zwölf"])
+Turn("levels", [Level.Low, Level.High])
+Turn("rights", Rights.Read | Rights.Run)
+Turn("chain", Chain(1, Chain(2, null)))
+
+// a value of a derived type stays one
+List<Shape> shapes = [Circle("c", 1.5), Square("s", 2.25m, true), Shape("plain")]
+Turn("shapes", shapes)
+
+mut fields = Map<string, Json>()
+fields["a"] = 1.5
+Json json = [true, Nothing, fields, "end"]
+Turn("json", json)

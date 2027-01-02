@@ -1,0 +1,64 @@
+// expect: output
+// | write CallTimeout
+// | answers 1
+// | read CallTimeout
+// | answers 1
+// rules: S10, U38, U49
+
+// a message that writes a file again and again, and one that reads it so, end at the deadline of their call with `call-timeout`: a write
+// that the actor's own thread makes and a read of what the system has in memory wait for nothing, so that each looks at the deadline
+// before it, and one that begins after it waits on the pool of threads for blocking calls, whose wait the deadline ends. Without that look
+// the message would run without end and hold its actor, which answers after each
+void | IoError Write(string path) {
+    f = File.Create(path)
+    while true {
+        f.Seek(0)
+        f.Write("x".Bytes)
+    }
+}
+
+void | IoError Read(string path) {
+    f = File.Open(path)
+    mut into = Bytes()
+    while true {
+        into.Clear()
+        f.Seek(0)
+        f.Read(mut into, 16)
+    }
+}
+
+actor Worker {
+    pub void Run(string path, bool writes) {
+        if writes {
+            Write(path) else {
+                IoError e => print(e)
+            }
+        } else {
+            Read(path) else {
+                IoError e => print(e)
+            }
+        }
+    }
+
+    pub int Answer() => 1
+}
+
+actor Root(Worker W) {
+    pub void Round(string name, bool writes) {
+        attempt { within 100ms { W.Run("park-file-loop-within.tmp", writes) } } else {
+            Crashed c => print("{name} {Reason(c.Reason)}")
+        }
+
+        print("answers {W.Answer()}")
+    }
+}
+
+string Reason(RuntimeError e) => "{e.Kind}"
+
+worker = spawn Worker()
+root = spawn Root(worker)
+root.Round("write", true)
+root.Round("read", false)
+File.Delete("park-file-loop-within.tmp") else {
+    IoError e => print(e)
+}

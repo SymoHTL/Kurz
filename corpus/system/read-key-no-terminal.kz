@@ -1,0 +1,19 @@
+// expect: output
+// | false false
+// | Unsupported 0
+// | unsupported: <stdin>
+// | behind
+// rules: S41, S42
+
+// the case's input and output are no terminal: no key comes, no byte is taken, and the screen that is none is not cleared
+print("{Stdin.IsTerminal} {Stdout.IsTerminal}")
+match Stdin.ReadKey() {
+    KeyPress key => print(key.Kind)
+    IoError e => {
+        print("{e.Kind} {e.Code}")
+        print(e)
+    }
+}
+
+Stdout.ClearScreen()
+print("behind")

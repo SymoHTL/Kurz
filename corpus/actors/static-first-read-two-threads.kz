@@ -1,0 +1,50 @@
+// expect: output
+// | StaticReentry
+// | StaticReentry
+// | 3
+// rules: K20, U30, U60
+
+// two actors each read one of two fields whose values read each other behind an interface: where they run on two threads, each would wait
+// for the other for ever, so the read that closes the loop raises `static-reentry`, and the other field fails with it
+interface Side {
+    int Value()
+}
+
+class OfLeft : Side {
+    pub int Value() => Pair.Left
+}
+
+class OfRight : Side {
+    pub int Value() => Pair.Right
+}
+
+int Through(Side side) {
+    mut n = 0
+    for i in 0..<2000000 {
+        n = n + i % 2
+    }
+
+    return n + side.Value()
+}
+
+class Pair {
+    pub static int Left = Through(OfRight())
+    pub static int Right = Through(OfLeft())
+}
+
+actor Reader on crash (c) {
+    match c.Reason {
+        RuntimeError e => print(e.Kind)
+    }
+    restart
+} {
+    pub void ReadLeft() => print(Pair.Left)
+    pub void ReadRight() => print(Pair.Right)
+    pub int Half(int n) => n / 2
+}
+
+a = spawn Reader()
+b = spawn Reader()
+send a.ReadLeft()
+send b.ReadRight()
+print(a.Half(4) + b.Half(2))

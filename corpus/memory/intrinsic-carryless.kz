@@ -1,0 +1,30 @@
+// expect: output
+// | 5
+// | 6148914691236517205
+// | 9223372036854775808
+// rules: R18
+
+// The low 64 bits of a product whose rows are added without a carry, as CRC-32 and the tag of AES-GCM multiply.
+ulong Product(ulong a, ulong b) {
+    if X86.Pclmulqdq.IsSupported {
+        // the low lane of the first vector and the high lane of the second
+        return X86.Pclmulqdq.CarrylessMultiply(Vector128.Create(a, 0UL), Vector128.Create(0UL, b), 0x10).GetElement(0)
+    }
+
+    if Arm.Aes.IsSupported {
+        return Arm.Aes.PolynomialMultiplyWideningLower(Vector64.Create(a), Vector64.Create(b)).GetElement(0)
+    }
+
+    mut sum = 0UL
+    for i in 0..<64 {
+        if (b >> i & 1UL) == 1UL {
+            sum = sum ^ a << i
+        }
+    }
+
+    return sum
+}
+
+print(Product(3UL, 3UL))
+print(Product(4294967295UL, 4294967295UL))
+print(Product(1UL << 63, 3UL))

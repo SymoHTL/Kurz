@@ -1,0 +1,208 @@
+// ---- files (S1, S6) ------------------------------------------------------------------------------------------------------------
+
+// S6: `File.ReadAll(path)`, the bytes of the file at the path, and `File.Size(path)`, their count, by the runtime's `FileSize`, or the case
+// `IoError` (S1), as the C# emitter's `EmitPathCall` reads both:
+// the path as C reads it (the runtime's `CPath`), a NUL byte in which ends the call with `InvalidInput` and the number 0; the file read
+// whole by the function the C# emitter writes for it, `file.read.all`, which stage 1 calls in the runtime's IR as it calls the
+// runtime's own; a result below 0 the case `IoError` of the kind and the number the runtime's `ErrorKind` and `ErrorCode` give, with
+// the path, and the bytes read let go of; then the runtime's `WaitCut`, which ends a call a deadline cut (issue K750). The path is
+// borrowed for the call. `WriteAll` is WriteCall, `Open`, `Create`, `OpenOrCreate` and `CreateNew` are OpenCall, `ReadAllLines` is AllLinesCall, `Embed` and `EmbedText`,
+// which the build answers and which wait for nothing (S43), are EmbedCall, and every other function of `File` is PathCall.
+Value | Fail FileCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id == "Embed" || id == "EmbedText" {
+        return EmbedCall(e, m, "File")
+    }
+
+    WaitsHere(e, m.Line, "calls `{CalledName(m)}`")
+    if id == "WriteAll" {
+        return WriteCall(e, m)
+    }
+
+    if id == "Open" || id == "Create" || id == "OpenOrCreate" || id == "CreateNew" {
+        return OpenCall(e, m, "File")
+    }
+
+    if id == "ReadAllLines" {
+        return AllLinesCall(e, m)
+    }
+
+    if id == "Watch" && OfLibrary(e, m.Line) {
+        return WatchOpened(e, m)
+    }
+
+    if id != "ReadAll" && id != "Size" {
+        return PathCall(e, m, "File")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`File.{id}` takes one argument, a path (S6, F13)")
+    }
+
+    path = PathGiven(e, m, 1)
+    sized = id == "Size"
+    mut success = BytesType()
+    if sized {
+        success = LongType()
+    }
+
+    o = IoBegun(e, success)
+    copy = PathCopied(e, o, path.Ir)
+    mut list = ""
+    mut call = ""
+    if sized {
+        call = "call i64 {Fn(e, "rt.sys.FileSize.")}(ptr {copy})"
+    } else {
+        list = NewSlot(e, "ptr")
+        Line(e, "  store ptr null, ptr {list}")
+        call = "call i64 {Fn(e, "file.read.all")}(ptr {copy}, ptr {list})"
+    }
+
+    r = Got(e, call)
+    PathFreed(e, copy, path.Ir)
+    failed = Label(e)
+    stands = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{stands}")
+    Open(e, failed)
+    Line(e, "  store i64 {r}, ptr {o.Cut}")
+    if !sized {
+        Released(e, Value(BytesType(), Got(e, "load ptr, ptr {list}"), false))
+    }
+
+    IoRefused(e, o, r, path.Ir, "ErrorKind")
+    Open(e, stands)
+    mut read = r
+    if !sized {
+        read = Got(e, "load ptr, ptr {list}")
+    }
+
+    IoGiven(e, o, read)
+    return IoEnded(e, o, m.Line)
+}
+
+// The number of the kind of `IoKind` named, for an error that is not the system's (S1).
+long KindAt(Emit e, string name) {
+    x = TheEnum(e, "IoKind")
+    for i in 0..<x.Values.Count {
+        if x.Values[i].Id == name {
+            return Stored(x, i)
+        }
+    }
+
+    return 0
+}
+
+// S1: the text of the `IoError` in `%a0`, as the C# emitter's `IoErrorText` writes it: the words of its kind, its name's words in
+// lower case, a colon and its path, `not found: data/x.bin`, or the words alone where the path is empty; the words of `Other` with the
+// system's number after them, `other (os error 24)`.
+void IoErrorText(Emit e) {
+    x = TheEnum(e, "IoKind")
+    type = Ir(RecordType("IoError"))
+    value = Got(e, "extractvalue {type} %a0, 0")
+    path = Got(e, "extractvalue {type} %a0, 2")
+    count = Got(e, "and i64 {Got(e, "extractvalue %kz.str {path}, 1")}, 9223372036854775807")
+    empty = Got(e, "icmp eq i64 {count}, 0")
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for i in 0..<x.Values.Count {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {Stored(x, i)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {value}, label %{other} [{arms} ]")
+    for i in 0..<x.Values.Count {
+        Open(e, labels[i])
+        alone = Label(e)
+        joined = Label(e)
+        words = KindWords(x.Values[i].Id)
+        if x.Values[i].Id == "Other" {
+            // the system's number after the words, as Rust's text writes it
+            code = Got(e, "sext i32 {Got(e, "extractvalue {type} %a0, 1")} to i64")
+            Line(e, "  br i1 {empty}, label %{alone}, label %{joined}")
+            Open(e, alone)
+            mut bare = List<Piece>()
+            bare.Add(Piece(Constant(e, "other (os error "), false, false))
+            bare.Add(Piece(code, true, false))
+            bare.Add(Piece(Constant(e, ")"), false, false))
+            Line(e, "  ret %kz.str {Joined(e, bare)}")
+            Open(e, joined)
+            mut full = List<Piece>()
+            full.Add(Piece(Constant(e, "other (os error "), false, false))
+            full.Add(Piece(code, true, false))
+            full.Add(Piece(Constant(e, "): "), false, false))
+            full.Add(Piece(path, false, false))
+            Line(e, "  ret %kz.str {Joined(e, full)}")
+        } else {
+            Line(e, "  br i1 {empty}, label %{alone}, label %{joined}")
+            Open(e, alone)
+            Line(e, "  ret %kz.str {Constant(e, words)}")
+            Open(e, joined)
+            mut pieces = List<Piece>()
+            pieces.Add(Piece(Constant(e, "{words}: "), false, false))
+            pieces.Add(Piece(path, false, false))
+            Line(e, "  ret %kz.str {Joined(e, pieces)}")
+        }
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}
+
+// The words of a name in lower case, split before each capital letter: `NotADirectory` is `not a directory`.
+string KindWords(string name) {
+    mut out = Bytes()
+    for b in name.Bytes {
+        if b >= 65 && b <= 90 {
+            if out.Count > 0 {
+                out.Add(byte(32))
+            }
+
+            out.Add(byte(b + 32))
+        } else {
+            out.Add(b)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// S6: `File.WriteAll(path, bytes)`, `void` or the case `IoError` (S1), as the C# emitter's `EmitPathCall` writes it, as Rust's
+// `fs::write`: the path as C reads it (CPath), a NUL byte in which ends the call with `InvalidInput` and the number 0; the file
+// created or emptied by the system's `OpenFile`, the bytes written by its `WriteFile`, the descriptor on the list of the handles while the
+// write waits (DescriptorListed, issue K808), and the file closed by its `CloseFile`, whose
+// result is not read; a result of `OpenFile` or `WriteFile` below 0 the case `IoError` of the kind and the number the system gives
+// (IoChecked), and fewer bytes written than the count `WriteZero` with the number 0 (S4); then the runtime's `WaitCut`. The path
+// and the bytes are borrowed for the call, and a path a field of an instance holds is read with a count of its own (InstanceField), so that
+// the bytes' expression can assign the field. PathGiven answers a path that is no `string`; a second argument of another type than `Bytes` is
+// not read.
+Value | Fail WriteCall(Emit e, Call m) {
+    if m.Args.Count != 3 {
+        return Fail(m.Line, "argument-mismatch", "`File.WriteAll` takes two arguments, a path and bytes (S6, F13)")
+    }
+
+    path = PathGiven(e, m, 1)
+
+    bytes = Evaluate(e, m.Args[2], BytesType())
+    if bytes.Type != BytesType() {
+        return Unsupported(m.Line, "`File.WriteAll` of other than `Bytes`")
+    }
+
+    o = IoBegun(e, VoidType())
+    copy = PathCopied(e, o, path.Ir)
+    opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenFile.")}(ptr {copy}, i1 true)")
+    PathFreed(e, copy, path.Ir)
+    IoChecked(e, o, opened, path.Ir, "ErrorKind", "")
+    fd = Got(e, "trunc i64 {opened} to i32")
+    entry = DescriptorListed(e, fd, 0)
+    items = ItemsOf(e, bytes.Ir)
+    count = Got(e, "zext i32 {ListCount(e, bytes.Ir)} to i64")
+    written = Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {fd}, ptr {items}, i64 {count})")
+    DescriptorUnlisted(e, entry)
+    Line(e, "  call i64 {Fn(e, "rt.sys.CloseFile.")}(i32 {fd})")
+    IoChecked(e, o, written, path.Ir, "ErrorKind", "")
+    IoWritten(e, o, written, count, path.Ir)
+    IoGiven(e, o, "")
+    return IoEnded(e, o, m.Line)
+}

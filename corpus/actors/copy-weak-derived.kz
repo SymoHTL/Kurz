@@ -1,0 +1,24 @@
+// expect: output
+// | 5 top 1
+// rules: U12
+
+class Node(int Size, mut weak Node? Up) {
+    pub virtual string Show() => "top {Size}"
+}
+
+class Leaf(string Name, int Of) : Node(Of, null) {
+    pub override string Show() => "{Name} {Size}"
+}
+
+class Tree(Node Top, Node Kid)
+
+actor Hub {
+    pub string Seen(Tree tree) => "{tree.Kid.Size} {tree.Kid.Up?.Show() ?? "none"}"
+}
+
+// a `weak` reference to a class with derived ones crosses with the copy of the instance it names, and names that copy
+top = Node(1, null)
+kid = Leaf("kid", 5)
+kid.Up = top
+hub = spawn Hub()
+print(hub.Seen(copy Tree(top, kid)))

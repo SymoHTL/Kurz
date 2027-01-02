@@ -1,0 +1,53 @@
+// expect: output
+// | 3
+// | 0
+// | 4
+// | 5
+// | 2
+// rules: N3
+
+enum Mode { Slow, Fast }
+
+data Box(string Text = "", Mode Way = Mode.Slow)
+
+string? Read(string s) => s.Bytes.Count > 0 ? s : null
+
+// a parameter with a capital is a variable, and a condition on its field one on a value the run finds
+int Has(Box Its) {
+    mut n = 0
+    if Its.Text != "" {
+        added = Read(Its.Text)
+        if added == null {
+            return 1
+        }
+
+        n = added.Bytes.Count
+    }
+
+    return n
+}
+
+class Reader(Box Options, bool On) {
+    // so is a field, alone or before a `.`, compared with a value of an `enum` too
+    pub int Length(string? given) {
+        if Options.Way == Mode.Fast {
+            if given == null {
+                return 4
+            }
+        } else if On {
+            if given == null {
+                return 5
+            }
+        } else {
+            return 0
+        }
+
+        return given.Bytes.Count
+    }
+}
+
+print(Has(Box("abc")))
+print(Has(Box()))
+print(Reader(Box("a", Mode.Fast), false).Length(null))
+print(Reader(Box("a"), true).Length(null))
+print(Reader(Box("a"), true).Length("ab"))

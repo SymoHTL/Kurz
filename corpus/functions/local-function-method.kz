@@ -1,0 +1,16 @@
+// expect: output
+// | 14
+// rules: F20
+
+class Counter(mut int Count) {
+    static int Step() => 3
+
+    pub int Up() {
+        int By(int from) => from + Step()
+
+        Count = By(Count)
+        return Count
+    }
+}
+
+print(Counter(11).Up())

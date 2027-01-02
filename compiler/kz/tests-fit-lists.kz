@@ -1,0 +1,59 @@
+// The list under a call that fits none of the functions of its name (F13).
+
+// What stands behind the first line of the error, each function with why it does not fit.
+string Listed(string program) => After(ErrorText(program), ErrorText(program).Split("\n")[0].Bytes.Count + 1)
+
+test "a call that fits none of its functions names each as its declaration writes it, its line and why (F13, D11, T1, T7)" {
+    two = "void Show(int n, int b = 0x10, char c = 'x') \{\n    print(n + b)\n}\nvoid Show(string s, string t = \"a\\n\") \{\n    print(s)\n}\n"
+    check(ErrorText("{two}Show(true)\n") == string.Join("\n", ["the call fits none of the functions named `Show` (F13):",
+        "  `void Show(int n, int b = 0x10, char c = 'x')` at line 1: argument 1 is a `bool`, the literal's own type for the pick (F14), where an `int` is required: a value of another type (T1)",
+        "  `void Show(string s, string t = ...)` at line 4: argument 1 is a `bool`, the literal's own type for the pick (F14), where a `string` is required: a value of another type (T1)"]))
+    check(Listed("{two}n = 5L\nShow(n)\n").StartsWith("  `void Show(int n, int b = 0x10, char c = 'x')` at line 1: argument 1 is a `long` where an `int` is required: a narrowing conversion (T7)\n"))
+    check(Listed("{two}Show()\n").StartsWith("  `void Show(int n, int b = 0x10, char c = 'x')` at line 1: the parameter `n` gets no argument and has no default (D11)\n"))
+}
+
+test "the list says what a lambda, a mut argument and a type parameter lack (F13, F11, M7, T19, T27)" {
+    runs = "void Do(() => int f) \{\n    print(f())\n}\nvoid Do(() => bool f) \{\n    print(f())\n}\n"
+    check(Listed("{runs}Do(() => \"text\")\n") == "  `void Do(() => int f)` at line 1: argument 1, a lambda, does not fit a `() => int` (F11)\n  `void Do(() => bool f)` at line 4: argument 1, a lambda, does not fit a `() => bool` (F11)")
+    puts = "void Put(mut int n, int k) \{\n    n = k\n}\nvoid Put(mut string s, int k) \{\n    s = \"\{k}\"\n}\n"
+    check(Listed("{puts}mut x = byte(5)\nPut(mut x, 2)\n").StartsWith("  `void Put(mut int n, int k)` at line 1: argument 1, a `byte`, is no variable of the type `int` that a `mut` parameter writes back into (M7)\n"))
+    counts = "int Count<T>(List<T> items) => items.Count\nint Count(int n, int m) => n + m\n"
+    check(Listed("{counts}print(Count(5))\n") == string.Join("\n", ["  `int Count<T>(List<T> items)` at line 1: its type arguments are neither written nor inferable from the arguments: argument 1 is an `int` where a `List<T>` is required, and gives `T` nothing (T27)",
+        "  `int Count(int n, int m)` at line 2: the parameter `m` gets no argument and has no default (D11)"]))
+}
+
+test "a call of the library that fits no form names each form (F13, X1, X5, X6, X9, X15)" {
+    check(ErrorText("print(\"a\".Contains(5))\n").StartsWith("the call fits none of the forms of `Contains` (F13):\n  `bool Contains(string value)`: argument 1 is an `int`, the literal's own type for the pick (F14), where a `string` is required"))
+    check(Listed("print(\"a\".Trim(5))\n").StartsWith("  `string Trim()`: the call passes 1 argument to 0 parameters (D11)\n  `string Trim(char trimChar)`: argument 1 is an `int`"))
+    check(Listed("print(string.Join(\",\", 5))\n").StartsWith("  `string Join<T>(string separator, List<T> values)`: its type arguments are neither written nor inferable from the arguments: argument 2 is an `int`"))
+    check(Listed("b = \"ab\".Bytes\nprint(b.IndexOf(5000) ?? -1)\n").StartsWith("  `int? IndexOf(byte item)`: argument 1 is an `int`, the literal's own type for the pick (F14), where a `byte` is required: a narrowing conversion (T7)\n  `int? IndexOf(Bytes value)`"))
+    check(Listed("mut t = TextBuilder()\nt.Append()\n") == "  `void Append<T>(T value)`: the parameter `value` gets no argument and has no default (D11)\n  `void Append(char value, int repeatCount)`: the parameter `value` gets no argument and has no default (D11)")
+}
+
+test "`null` among the arguments of a call that fits none is the error, since it has no type of its own (N6, F13)" {
+    check(Verdict("int G(int a) => 1\nint G(int? a, int b) => 2\nprint(G(null, \"a\"))\n") == "3 type-mismatch")
+}
+
+test "a call with type arguments of a method that has none: one alone is `syntax`, and of several none fits (T19, F13)" {
+    ref = "data Ref<V>(V Key) \{\n    pub static Ref<V> To(V id) => Ref<V>(id)\n"
+    made = "    pub static Ref<V> Made(V row) => To<V>(row)\n}\nprint(Ref.Made<int>(1).Key)\n"
+    check(Verdict("{ref}{made}") == "3 syntax" && ErrorText("{ref}{made}") == "`Ref.To` takes no type arguments (T19; E4 for another count)")
+    two = "{ref}    pub static Ref<V> To(V id, int n) => To<V>(id)\n}\nprint(Ref.To<int>(1, 2).Key)\n"
+    check(Verdict(two) == "3 argument-mismatch")
+    check(Listed(two) == "  `Ref<V> To(V id)` at line 2: `Ref.To` takes no type arguments (T19; E4 for another count)\n  `Ref<V> To(V id, int n)` at line 3: `Ref.To` takes no type arguments (T19; E4 for another count)")
+    plain = "data Ref(int Key) \{\n    pub static int To(int id) => 1\n    pub static int To(int id, int n) => 1\n    pub int At(int id) => 1\n}\n"
+    check(Listed("{plain}print(Ref.To<int>(1))\n") == "  `int To(int id)` at line 2: `Ref.To` takes no type arguments (T19; E4 for another count)\n  `int To(int id, int n)` at line 3: `Ref.To` takes no type arguments (T19; E4 for another count)")
+    check(ErrorText("{plain}print(Ref(4).At<int>(1))\n") == "`Ref.At` takes no type arguments (T19; E4 for another count)")
+    boxed = "data Box<V>(V Key) \{\n    pub int To(V id) => 1\n    pub int To(V id, int n) => 2\n}\nprint(Box<int>(4).To(1, \"b\"))\n"
+    check(Listed(boxed).StartsWith("  `int To(int id)` at line 2: the call passes 2 arguments to 1 parameter (D11)\n  `int To(int id, int n)` at line 3: argument 2 is a `string`"))
+}
+
+test "the methods of a generic type stand in the list with the type parameters a call gives types (F13, D16, T19, T27)" {
+    of = "data Ref<V>(V Key) \{\n    pub static Ref<V> To(V id) => Ref<V>(id)\n    pub static Ref<V> To(V id, int n) => Ref<V>(id)\n}\n"
+    check(Listed("{of}print(Ref.To(\"a\", \"b\").Key)\n").StartsWith("  `Ref<V> To<V>(V id)` at line 2: the call passes 2 arguments to 1 parameter (D11)\n  `Ref<V> To<V>(V id, int n)` at line 3: argument 2 is a `string`"))
+    check(Listed("{of}print(Ref.To<int>(\"a\", 1).Key)\n").StartsWith("  `Ref<V> To<V>(V id)` at line 2: the call passes 2 arguments to 1 parameter (D11)\n  `Ref<V> To<V>(V id, int n)` at line 3: argument 1 is a `string`"))
+    both = "data Ref<V>(V Key) \{\n    pub static Ref<V> To(V id, V other) => Ref<V>(id)\n    pub static Ref<V> To(V id, int n, int m) => Ref<V>(id)\n}\n"
+    check(Listed("{both}print(Ref.To(\"a\", 1).Key)\n") == "  `Ref<V> To<V>(V id, V other)` at line 2: its type arguments are neither written nor inferable from the arguments (T27)\n  `Ref<V> To<V>(V id, int n, int m)` at line 3: the parameter `m` gets no argument and has no default (D11)")
+    own = "data Ref<V>(V Key) \{\n    pub Ref<V> With<W>(W id) => this\n    pub Ref<V> With<W>(W id, int n) => this\n}\n"
+    check(Listed("{own}print(Ref(1).With(\"a\", \"b\").Key)\n").StartsWith("  `Ref<int> With<W>(W id)` at line 2: the call passes 2 arguments to 1 parameter (D11)\n  `Ref<int> With<W>(W id, int n)` at line 3: argument 2 is a `string`"))
+}

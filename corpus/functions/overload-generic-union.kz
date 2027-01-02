@@ -1,0 +1,23 @@
+// expect: output
+// | none
+// | some
+// | text
+// | a number beside it
+// | a text beside it
+// rules: F12, F13, D9
+
+// two generic functions of one name whose parameters hold the type parameter in unions written differently are two functions, and a call takes the one
+// its argument fits
+string Of<T>(T? x) => x == null ? "none" : "some"
+string Of<T>(T | string x) => "text"
+
+string Beside<T>(T | int x) => "a number beside it"
+string Beside<T>(T | string x) => "a text beside it"
+
+int? Kept(int n) => n > 0 ? n : null
+
+print(Of<int>(Kept(0)))
+print(Of<int>(Kept(3)))
+print(Of<int>("a"))
+print(Beside<bool>(3))
+print(Beside<bool>("a"))

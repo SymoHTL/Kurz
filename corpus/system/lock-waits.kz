@@ -1,0 +1,57 @@
+// expect: output
+// | held
+// | still held, and another actor runs
+// | the holder closes the file
+// | the waiter has the lock
+// | the waiter is done: true
+// rules: S32
+
+// `Lock` parks the actor that calls it while another opening of the file holds the lock, so that another actor runs meanwhile, and
+// takes the lock once the holder closed the file: the waiter's line stands after the holder's
+actor Waiter {
+    mut bool has = false
+
+    pub void Take(string path) {
+        f = File.OpenOrCreate(path) else {
+            IoError e => {
+                print(e)
+                return
+            }
+        }
+
+        f.Lock() else {
+            IoError e => {
+                print(e)
+                return
+            }
+        }
+
+        print("the waiter has the lock")
+        has = true
+    }
+
+    pub bool Has() => has
+}
+
+actor Other {
+    pub string Text() => "another actor runs"
+}
+
+void | IoError Run() {
+    held = File.OpenOrCreate("lock-waits.txt")
+    held.Lock()
+    print("held")
+    waiter = spawn Waiter()
+    send waiter.Take("lock-waits.txt")
+    Environment.Sleep(100ms)
+    other = spawn Other()
+    print("still held, and {other.Text()}")
+    print("the holder closes the file")
+    held.Close()
+    print("the waiter is done: {waiter.Has()}")
+    File.Delete("lock-waits.txt")
+}
+
+Run() else {
+    IoError e => print(e)
+}

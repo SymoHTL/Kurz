@@ -1,0 +1,15 @@
+// expect: output
+// | 4
+// | gone
+// rules: C13
+
+class Box(int N)
+
+mut weak Box? seen = null
+{
+    b = Box(4)
+    seen = b
+    print(seen?.N ?? 0)
+}
+// the end of the block let go of `b`, the one reference that kept the box
+print(seen == null ? "gone" : "still there")

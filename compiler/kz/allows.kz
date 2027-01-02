@@ -1,0 +1,154 @@
+// ---- the mark `allow` (E5 to E7) ------------------------------------------------------------------------------------------
+
+// E5: whether a statement starts with the mark, the word `allow` with a word after it on its line; the word is a name elsewhere.
+bool StartsAllow(Cursor c) => IsWord(Peek(c), "allow") && PeekAt(c, 1).Kind == Tk.Word
+
+// E7: the ids of the lints, in the order the C# compiler's `LintIds.All` names them.
+List<string> LintNames() => ["md5-insecure", "vouch-unneeded", "move-copies", "cache-copies", "unused-value", "unused-index", "unused-variable", "allow-unneeded"]
+
+// E5: the id of a lint, its words joined by `-` with no space.
+string | Fail LintId(Cursor c) {
+    if Peek(c).Kind != Tk.Word {
+        return Fail(Peek(c).Line, "syntax", "expected the id of a lint after `allow` (E5)")
+    }
+
+    mut id = Peek(c).Text
+    Take(c)
+    while IsSign(Peek(c), "-") && !Peek(c).Gap && PeekAt(c, 1).Kind == Tk.Word && !PeekAt(c, 1).Gap {
+        Take(c)
+        id = "{id}-{Peek(c).Text}"
+        Take(c)
+    }
+
+    return id
+}
+
+// E5: `allow id, id statement`, the statement, whose lines the file's marks keep with the ids (Silenced). An id that names no lint
+// is `unknown-lint` at the mark (E7). A mark before a declaration, in a keyword's template, on a line that holds other code, and
+// `allow allow-unneeded` are not read.
+Stmt | Fail ParseAllow(Cursor c) {
+    line = Peek(c).Line
+    alone = c.Pos == 0 || Ends(c.Tokens[c.Pos - 1])
+    Take(c)
+    mut ids = List<string>()
+    first = LintId(c)
+    ids.Add(first)
+    while IsSign(Peek(c), ",") {
+        Take(c)
+        more = LintId(c)
+        ids.Add(more)
+    }
+
+    if Ends(Peek(c)) || IsSign(Peek(c), "}") {
+        return Fail(line, "syntax", "`allow` and its lints' ids stand before a statement or a block on their line (E5)")
+    }
+
+    if IsSign(Peek(c), "=") {
+        return Fail(line, "syntax", "`allow {first}` is the mark that silences a lint before a statement (E5), and `=` starts no statement: a variable of a type named `allow` cannot be declared")
+    }
+
+    if OpensDeclaration(c) {
+        return Unsupported(line, "an `allow` mark before a declaration (E5)")
+    }
+
+    block = IsSign(Peek(c), "\{")
+    s = AllowedStatement(c)
+    names = LintNames()
+    for id in ids {
+        if !names.Contains(id) {
+            last = names[names.Count - 1]
+            return Fail(line, "unknown-lint", "`{id}` names no lint: the lints are `{string.Join("`, `", names[0..<names.Count - 1])}` and `{last}` (E7)")
+        }
+    }
+
+    if c.Fills.Count > 0 || ids.Contains("allow-unneeded") || !alone || IsSign(Peek(c), "}") {
+        return Unsupported(line, "an `allow` mark in a keyword's template or on a line that holds other code, or one of `allow-unneeded` (E5, E6)")
+    }
+
+    // a mark stands alone on its line, so that one of a line read twice (AttemptBlock) is one mark; one in a block of another comes before it
+    words = c.Words
+    mut met = false
+    for m in words.Marks {
+        met = met || m.Line == line
+    }
+
+    if !met {
+        words.Marks.Add(Mark(line, c.Last, ids, block))
+    }
+
+    return s
+}
+
+// E5: what stands after the mark: a statement, or a block, whose statements run in a scope of their own.
+Stmt | Fail AllowedStatement(Cursor c) {
+    return IsSign(Peek(c), "\{") ? ParseOwn(c) : ParseStatement(c)
+}
+
+// Q16: whether the mark `allow unused-index`, the one before a declaration, stands here before a `data` type.
+bool AllowsType(Cursor c) {
+    if !StartsAllow(c) {
+        return false
+    }
+
+    from = c.Pos
+    Take(c)
+    mut id = LintId(c) else {
+        Fail => ""
+    }
+
+    while id == "unused-index" && IsSign(Peek(c), ",") {
+        Take(c)
+        id = LintId(c) else {
+            Fail => ""
+        }
+    }
+
+    opens = id == "unused-index" && IsWord(Peek(c), "data")
+    c.Pos = from
+    return opens
+}
+
+// Q16: that mark, which waits for its type.
+void | Fail ParseTypeAllow(Cursor c) {
+    words = c.Words
+    words.Waits = Peek(c).Line
+    words.Marks.Add(Mark(words.Waits, 0, ["unused-index"], false))
+    Take(c)
+    LintId(c)
+    while IsSign(Peek(c), ",") {
+        Take(c)
+        LintId(c)
+    }
+}
+
+// Q16: the mark that waited covers the declaration of the type, which was read to its end.
+void TypeAllowed(Cursor c) {
+    words = c.Words
+    if words.Waits > 0 {
+        // the type may have marks of its own behind this one, which has no end so far
+        mut at = words.Marks.Count - 1
+        while words.Marks[at].End > 0 {
+            at = at - 1
+        }
+
+        words.Marks[at] = Mark(words.Waits, c.Last, ["unused-index"], false)
+        words.Waits = 0
+    }
+}
+
+// Whether a declaration of a function, a type, a keyword, a test, C functions, state or a `use` stands here, before which the mark is not
+// read, as the C# compiler reads none there but the one of a type (AllowsType). `cache`, `test`, `closed` and `keyword` may name a variable, so
+// what follows them tells.
+bool OpensDeclaration(Cursor c) {
+    word = Peek(c).Text
+    if Peek(c).Kind == Tk.Word && Has(["pub", "internal", "static", "const", "data", "class", "interface", "actor", "enum", "flags", "extern", "naked", "use"], word) {
+        return true
+    }
+
+    if OpensCache(c) || (word == "test" && IsString(PeekAt(c, 1))) || ((word == "closed" || word == "keyword" || word == "union") && PeekAt(c, 1).Kind == Tk.Word) {
+        return true
+    }
+
+    n = TypeLength(c, 0)
+    return n > 0 && PeekAt(c, n).Kind == Tk.Word && (IsSign(PeekAt(c, n + 1), "(") || IsSign(PeekAt(c, n + 1), "<"))
+}

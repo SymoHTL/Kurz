@@ -1,0 +1,18 @@
+// expect: throws call-timeout at 10
+// | test "waits" ... FAILED (seed 0)
+// |     call-timeout "timed out after 1s" at tests/test-bound-without-deadline.kz:10
+// | test "adds" ... ok
+// | 2 tests: 1 passed, 1 failed, 0 not run
+// command: test
+// rules: U70, Y16
+
+// a block `without deadline` lifts the limit of a caller and of a `within`, and not a test's own: the runner ends the test's process
+test "waits" within 1s {
+    without deadline {
+        Environment.Sleep(1min)
+    }
+}
+
+test "adds" {
+    check 1 + 1 == 2
+}

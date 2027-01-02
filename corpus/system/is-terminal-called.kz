@@ -1,0 +1,7 @@
+// expect: error unknown-name at 5
+// rules: S42
+
+// whether a stream is a terminal is a value, read without `()`
+if Stdout.IsTerminal() {
+    print("a terminal")
+}

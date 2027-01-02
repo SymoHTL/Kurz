@@ -1,0 +1,9 @@
+// expect: error argument-mismatch at 7
+// rules: D25
+
+data ColumnAttribute(string Name, int Width = 80) : Attribute
+
+// `Name` has no default value, so the brackets give it one
+data User([Column] int Id)
+
+print(User(1).Id)

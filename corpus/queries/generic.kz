@@ -1,0 +1,14 @@
+// expect: output
+// | [1, 1, 2, 2]
+// | [a, a]
+// | [[1, 1], [2]]
+// rules: Q1
+
+// in a generic function a query reads and gives values of the type parameter
+List<T> Twice<T>(List<T> xs) => from x in xs from i in 1..2 select x
+
+List<List<T>> Groups<T: Key>(List<T> xs) => from x in xs group by K = x select list x
+
+print(Twice([1, 2]))
+print(Twice(["a"]))
+print(Groups([1, 2, 1]))

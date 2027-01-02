@@ -1,0 +1,420 @@
+// The copy of a store and its keys as a program asks for them. A store holds its file up to the end of the program, so a second look at a file is one at a
+// copy of its bytes.
+
+Secret<Bytes> | Plain KeyBy(int n) {
+    if n == 0 {
+        return Plain
+    }
+
+    return KeyOfTests(n)
+}
+
+// a new store in a file of this name, opened with the key `n` of the tests or, for 0, with none, that has Ann with 10 coins and Ben with 20
+Store<Hall> HallBy(string path, int n) {
+    Gone(path)
+    store = KurzDb.Open<Hall>(path, KeyBy(n)) else {
+        else => throw "it does not open"
+    }
+    Fine(() => TwoIn(store))
+    return store
+}
+
+void | StoreFailed | Unsure TwoIn(Store<Hall> store) {
+    store.Tables().People.Put(Person(1, "Ann", 10))
+    store.Tables().People.Put(Person(2, "Ben", 20))
+}
+
+string PeopleOf(Store<Hall> store) {
+    rows = store.Tables().People.Range(0, 1000) else {
+        StoreFailed f => return ToldBy(f)
+    }
+    return string.Join(" ", from p in rows select "{p.Name}{p.Coins}")
+}
+
+// who is in the store of this file, opened with the key `n`, or why it does not open
+string PeopleAt(string path, int n) {
+    store = KurzDb.Open<Hall>(path, KeyBy(n)) else {
+        WrongKey => return "another key"
+        KeyNeeded => return "a key is needed"
+        NotEncrypted => return "not encrypted"
+        StoreFailed f => return ToldBy(f)
+        Misfit => return "another type"
+    }
+    return PeopleOf(store)
+}
+
+string CopySaid(Store<Hall> store, string path, int n) {
+    store.CopyTo(path, KeyBy(n)) else {
+        FileExists => return "a file is there"
+        KeyNeeded => return "a key is needed"
+        StoreFailed f => return ToldBy(f)
+    }
+    return "copied"
+}
+
+bool IsFile(string path) => File.Exists(path) else {
+    IoError => false
+}
+
+Bytes FileOf(string path) => File.ReadAll(path) else {
+    IoError e => throw "{e}"
+}
+
+test "a copy opens as a store with the rows that were there, and nothing is written over" within 60s {
+    store = HallBy("copy-a.db", 0)
+    Gone("copy-b.db")
+    // the worker of a copy is there again, however the copy ended
+    check(ComesBack(store.FreeWorkers, 0))
+    check(CopySaid(store, "copy-b.db", 0) == "copied")
+    check(ComesBack(store.FreeWorkers, 0) && !IsFile("copy-b.db.part"))
+    bytes = FileOf("copy-b.db")
+    Fine(() => {
+        store.Tables().People.Put(Person(3, "Cid", 30))
+    })
+    // the file of the store itself is one that is there
+    for path in ["copy-b.db", "copy-a.db"] {
+        check(CopySaid(store, path, 0) == "a file is there")
+        check(ComesBack(store.FreeWorkers, 0))
+    }
+
+    check(FileOf("copy-b.db") == bytes && !IsFile("copy-b.db.part") && !IsFile("copy-a.db.part"))
+    check(PeopleAt("copy-b.db", 0) == "Ann10 Ben20")
+    check(PeopleOf(store) == "Ann10 Ben20 Cid30")
+    Gone("copy-a.db")
+    Gone("copy-b.db")
+}
+
+test "a copy has the key it was given, whatever its store has, and an encrypted store has no copy in the clear" within 60s {
+    for own in [0, 1] {
+        store = HallBy("copy-c{own}.db", own)
+        for n in own..2 {
+            path = "copy-d{own}{n}.db"
+            Gone(path)
+            check(CopySaid(store, path, n) == "copied")
+            check(PeopleAt(Copied(path, "copy-e{own}{n}.db"), n == 2 ? 1 : 2) == (n == 0 ? "not encrypted" : "another key"))
+            check(PeopleAt(Copied(path, "copy-f{own}{n}.db"), 0) == (n == 0 ? "Ann10 Ben20" : "a key is needed"))
+            check(PeopleAt(path, n) == "Ann10 Ben20")
+            for letter in ["d", "e", "f"] {
+                Gone("copy-{letter}{own}{n}.db")
+            }
+        }
+
+        if own == 1 {
+            Gone("copy-d10.db")
+            check(CopySaid(store, "copy-d10.db", 0) == "a key is needed")
+            check(!IsFile("copy-d10.db") && !IsFile("copy-d10.db.part"))
+        }
+
+        Gone("copy-c{own}.db")
+    }
+}
+
+test "the rows of an encrypted store come out in the clear table by table, into a second store" within 60s {
+    store = HallBy("copy-own.db", 1)
+    plain = HallBy("copy-plain.db", 0)
+    Fine(() => {
+        plain.Tables().People.Delete(1)
+        for p in store.Tables().People.Range(0, 1000) {
+            plain.Tables().People.Put(p, wait: false)
+        }
+
+        plain.Tables().People.Put(Person(3, "Cid", 30))
+    })
+    check(PeopleAt(Copied("copy-plain.db", "copy-seen.db"), 0) == "Ann10 Ben20 Cid30")
+    for name in ["own", "plain", "seen"] {
+        Gone("copy-{name}.db")
+    }
+}
+
+test "what a copy that was cut left there is written over, and a copy that fails leaves nothing" within 60s {
+    store = HallBy("copy-g.db", 0)
+    Gone("copy-h.db")
+    Gone("copy-i.db")
+    // longer than the copy
+    File.WriteAll("copy-h.db.part", Filled("a letter".Bytes, 400000)) else {
+        IoError e => throw "{e}"
+    }
+    check(CopySaid(store, "copy-h.db", 0) == "copied")
+    check(FileOf("copy-h.db").Count < 400000)
+    check(PeopleAt("copy-h.db", 0) == "Ann10 Ben20")
+
+    said = CopySaid(store, "no-such-folder/copy.db", 0)
+    check(said.StartsWith("Disk: the copy `no-such-folder/copy.db`: "))
+    check(ComesBack(store.FreeWorkers, 0))
+    // another copy to the same place is under way
+    held = FileAt("copy-i.db.part", UsualPage()) else {
+        IoError e => throw "{e}"
+    }
+    check(CopySaid(store, "copy-i.db", 0).StartsWith("Disk: the copy `copy-i.db`: another copy to this path is under way: "))
+    check(!IsFile("copy-i.db"))
+    held.Handle.Close() else {
+        IoError e => throw "{e}"
+    }
+    check(CopySaid(store, "copy-i.db", 0) == "copied")
+    check(PeopleOf(store) == "Ann10 Ben20")
+    for path in ["copy-g.db", "copy-h.db", "copy-i.db", "copy-i.db.part"] {
+        Gone(path)
+    }
+}
+
+// what happens at one of the reads of a store that is copied: somebody makes a file at the path, the disk refuses it, or its page is damaged
+enum Meets { File, Refusal, Damage }
+
+// The disk of a store that does so at the read before which `Reads` others come, counted from where that is set. `Part` is how long the file of the copy
+// was then.
+class ReadDisk(TestDisk Under, Meets What, string Path) : Disk {
+    pub mut int Reads = -1
+    pub mut long Part = 0L
+
+    pub Bytes | IoError Read(long at, int count) {
+        Reads = Reads - 1
+        if Reads != -1 {
+            return Under.Read(at, count)
+        }
+
+        Part = File.Size("{Path}.part") else {
+            IoError => 0L
+        }
+        if What == Meets.Refusal {
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        if What == Meets.Damage {
+            return Filled(Bytes(), count)
+        }
+
+        File.WriteAll(Path, "a letter".Bytes)
+        return Under.Read(at, count)
+    }
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Under.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Under.Cut(at)
+    }
+}
+
+// a store of some pages on this disk, which keeps none of them in memory
+Pages StockedOn(ReadDisk disk) {
+    pages = Pages(disk, UsualPage(), 0L, UsualRoom())
+    pages.Open() else {
+        else => throw "it does not open"
+    }
+    Stocked(pages, 1U, 60, 1500) else {
+        else => throw "no rows"
+    }
+    return pages
+}
+
+// what a copy of the store says, where that happens at the read before which `after` others come
+string SaidOver(Pages pages, ReadDisk disk, int after) {
+    disk.Reads = after
+    CopyFile(ReadOnlyTables(pages, pages.Hold()), disk.Path, Plain) else {
+        FileExists => return "a file is there"
+        NotCopied n => return "the copy: {n.Why}"
+        IoError e => return "the store: {e.Kind}"
+        Damaged d => return d.Why
+    }
+    return "copied"
+}
+
+test "a file that comes to the path while the copy is made stays as it is, and no copy that failed is left" within 60s {
+    for what in [Meets.File, Meets.Refusal, Meets.Damage] {
+        disk = ReadDisk(TestDisk(Bytes(), Recorded()), what, "copy-l.db")
+        pages = StockedOn(disk)
+        mut longest = 0L
+        mut after = 0
+        while true {
+            Gone("copy-l.db")
+            said = SaidOver(pages, disk, after)
+            check(!IsFile("copy-l.db.part"))
+            if said == "copied" {
+                // the disk did not come to what it had to meet
+                check(disk.Reads >= 0)
+                break
+            }
+
+            check(said == match what {
+                Meets.File => "a file is there"
+                Meets.Refusal => "the store: Other"
+                Meets.Damage => "not what was written"
+            })
+            check(what == Meets.File ? FileOf("copy-l.db") == "a letter".Bytes : !IsFile("copy-l.db"))
+            longest = disk.Part > longest ? disk.Part : longest
+            after = after + 1
+        }
+
+        // up to the last read of the store, with pages of the copy in the file
+        check(after >= 20 && longest >= 40960L)
+    }
+
+    Gone("copy-l.db")
+}
+
+test "a copy whose store cannot be read says why, and its worker is there again" within 60s {
+    on = OnPlatter()
+    people = on.Store.Tables().People
+    // more than the pages that a worker keeps
+    for n in 0..<3000 {
+        people.Put(Person(n, "a name of thirty letters {n}", n), wait: false) else {
+            else => throw "no row"
+        }
+    }
+
+    check(PeopleBy(on.Store.Workers[0]) == "100")
+    Gone("copy-n.db")
+    on.Disk.Blind(true)
+    said = CopySaid(on.Store, "copy-n.db", 0)
+    check(said.StartsWith("Disk: ") && !said.Contains("the copy"))
+    check(ComesBack(on.Store.FreeWorkers, 0) && !IsFile("copy-n.db") && !IsFile("copy-n.db.part"))
+    on.Disk.Blind(false)
+    check(CopySaid(on.Store, "copy-n.db", 0) == "copied")
+    Gone("copy-n.db")
+}
+
+// Makes one copy, and says how it ended.
+actor Copyist(Store<Hall> Of) {
+    mut string said = ""
+
+    pub void Makes(string path) {
+        said = CopySaid(Of, path, 0)
+    }
+
+    pub string Said() => said
+}
+
+// 3,000 rows in one block, which is on the disk by the end of this: more than the pages that a worker keeps
+void AllNamed(Store<Hall> store, string name) {
+    store.Begin().Write(tx => {
+        for n in 0..<3000 {
+            tx.People.Put(Person(n, "{name} {n}", n))
+        }
+
+        return true
+    }) else {
+        else => throw "no rows"
+    }
+}
+
+// whether the store still knows which state the disk has, after the disk refused a request behind so many others of a commit
+bool IsSaved(HallOn on, int after) {
+    on.Disk.Refuse(after, false)
+    on.Store.Tables().People.Put(Person(1, "Ann", after)) else {
+        Unsure => return false
+        StoreFailed => { }
+    }
+    check(on.Disk.Refused())
+    return true
+}
+
+test "a copy begins anew where the store was opened again under it" within 60s {
+    on = OnPlatter()
+    AllNamed(on.Store, "a name of thirty letters")
+    Gone("copy-o.db")
+    copyist = spawn Copyist(on.Store)
+    on.Disk.StandAt(12)
+    send copyist.Makes("copy-o.db")
+    pause = Pause()
+    while !on.Disk.Stands() {
+        pause.Once()
+    }
+
+    // The disk refuses the head of a commit, behind which the store is opened again, and nobody holds the state that the copy reads.
+    mut after = 0
+    while IsSaved(on, after) {
+        after = after + 1
+    }
+
+    for i in 0..<4 {
+        AllNamed(on.Store, "one more of such a name {i}")
+    }
+
+    on.Disk.GoOn()
+    check((copyist.Said() within 60s) == "copied")
+    check(ComesBack(on.Store.FreeWorkers, 0) && !IsFile("copy-o.db.part"))
+    copy = KurzDb.Open<Hall>("copy-o.db", Plain) else {
+        else => throw "the copy does not open"
+    }
+    rows = copy.Tables().People.Range(0, 4000) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    check(rows.Count == 3000)
+    for p in rows {
+        check(p.Name == "one more of such a name 3 {p.Id}")
+    }
+
+    Gone("copy-o.db")
+}
+
+// Takes a coin from one to the other again and again, up to the ring of `Until`, and says when the last one went over.
+actor Purse(Store<Hall> Of, int From, int To, Bell Until, Bell AtEnd) {
+    pub void Pays() {
+        while !Until.Rung() {
+            Paid(Of, From, To, 1) else {
+                else => throw "no coin went over"
+            }
+        }
+
+        AtEnd.Ring()
+    }
+}
+
+int CoinsOf(Store<Hall> store, int id) {
+    p = store.Tables().People.Get(id) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    return p?.Coins ?? -1
+}
+
+test "a copy made while blocks run has each of them whole or not at all" within 60s {
+    store = HallBy("copy-j.db", 0)
+    Fine(() => {
+        store.Tables().People.Put(Person(1, "Ann", 1000000))
+        store.Tables().People.Put(Person(2, "Ben", 1000000))
+    })
+    enough = spawn Bell()
+    bells = [spawn Bell(), spawn Bell()]
+    purses = [spawn Purse(store, 1, 2, enough, bells[0]), spawn Purse(store, 2, 1, enough, bells[1])]
+    for p in purses {
+        send p.Pays()
+    }
+
+    // up to the fourth copy that has other coins at one of the two than the copy before it, so that blocks ran from one to the other
+    mut moved = 0
+    mut last = 1000000
+    while moved < 4 {
+        path = "copy-k.db"
+        Gone(path)
+        check(CopySaid(store, path, 0) == "copied")
+        copy = KurzDb.Open<Hall>(path, Plain) else {
+            else => throw "the copy does not open"
+        }
+        check(Coins(copy.Tables()) else { StoreFailed => 0 } == 2000000)
+        coins = CoinsOf(copy, 1)
+        moved = moved + (coins == last ? 0 : 1)
+        last = coins
+        Gone(path)
+    }
+
+    enough.Ring()
+
+    // a purse takes no other call before its last coin (U17), which on a slow disk is later than a call may wait: so its bell is asked
+    mut looks = 0
+    for b in bells {
+        while !b.Rung() && looks < 5000 {
+            looks = looks + 1
+            Environment.Sleep(5ms)
+        }
+    }
+
+    check(looks < 5000)
+    Gone("copy-j.db")
+}

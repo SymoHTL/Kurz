@@ -1,0 +1,11 @@
+// expect: error reference-cycle at 7
+// rules: R2
+
+// the field takes a `Dot`, which holds a `Node`
+data Shape(string Name)
+data Dot(Node Back) : Shape
+class Node(mut Shape? Held)
+
+n = Node(null)
+n.Held = Dot("d", n)
+print(n.Held == null)

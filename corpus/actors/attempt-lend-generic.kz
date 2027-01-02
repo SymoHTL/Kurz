@@ -1,0 +1,46 @@
+// expect: output
+// | 1 a:42
+// | 2 a:15
+// | DivideByZero
+// | false
+// | 1 a:5
+// | s
+// rules: U47, U71, U12
+
+class Shelf(string name) {
+    mut List<string> rows = []
+
+    pub string Add(string row) {
+        rows.Add("{name}:{row}")
+        return "{rows.Count} {rows[rows.Count - 1]}"
+    }
+}
+
+// the caller's code runs in a child of the actor on what the actor holds: a function value the message brought crosses again
+actor Store<S: Crosses>(S mark) {
+    mut Shelf? shelf = null
+
+    pub string Write((int) => int block, int n) {
+        return attempt lend shelf {
+            open = shelf ?? Shelf("a")
+            shelf = open
+            return open.Add("{block(n)}")
+        } else {
+            Crashed c => "{c.Reason.Kind}"
+        }
+    }
+
+    pub S Mark() => mark
+
+    pub bool Holds() => shelf != null
+}
+
+store = spawn Store<string>("s")
+names = ["x", "yy", "zzz"]
+print(store.Write(i => i * 2, 21))
+factor = names.Count
+print(store.Write(i => i * factor, 5))
+print(store.Write(i => 10 / (i - i), 5))
+print(store.Holds())
+print(store.Write(i => i, 5))
+print(store.Mark())

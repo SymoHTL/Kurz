@@ -1,0 +1,432 @@
+// ---- the lines of a file and standard input (S16, S22) ------------------------------------------------------------------------------
+
+// S22: the handle of standard input, a block of the module laid out as a file's (HandleSize), its descriptor 0 and its path `<stdin>`,
+// without the links of a heap's list, on which it never stands, as the C# emitter's `DeclareStdin` writes it.
+string StdinName() => "@stage1.stdin"
+
+string StdinHandle(Emit e) {
+    path = Constant(e, "<stdin>")
+    Use(e, "stage1.stdin", "{StdinName()} = internal global \{ i64, i32, i32, %kz.str, ptr, i32, i32, i32, i32, i64 } \{ i64 1, i32 0, i32 0, %kz.str {path}, ptr null, i32 0, i32 0, i32 0, i32 0, i64 0 }, align 8")
+    return StdinName()
+}
+
+// S22: the result of a read of standard input, where the system's error of a descriptor that is not open is the end of the input, 0; the
+// result of a read of any other handle as it is.
+string EndAtClosed(Emit e, string handle, string result) {
+    if handle != StdinName() {
+        return result
+    }
+
+    return Got(e, "select i1 {Got(e, "icmp eq i64 {result}, {ClosedResult(e)}")}, i64 0, i64 {result}")
+}
+
+// S16: a pull of the next line of the handle into the string at `line`, by the function the C# emitter writes, `lines.pull`, and for the
+// reader of standard input, whose buffer lives as long as the process, `stdin.pull`: 1 for a line, 2 for bytes that are not UTF-8, the
+// position of the first of them at `at`, 0 at the end, or the failure of the read or of the wait for the reader's lock.
+string Pulled(Emit e, string handle, string line, string at) {
+    mut pull = "lines.pull"
+    if handle == StdinName() {
+        pull = "stdin.pull"
+    }
+
+    r = Got(e, "call i64 {Fn(e, pull)}(ptr {HandlePart(e, handle, 8)}, ptr {HandlePart(e, handle, 32)}, ptr {line}, ptr {at})")
+    return EndAtClosed(e, handle, r)
+}
+
+// S16: the call's outcome is the case `InvalidUtf8` with the position at `at`.
+void NotUtf8(Emit e, Io o, string at) {
+    type = RecordType("InvalidUtf8")
+    value = Got(e, "insertvalue {Ir(type)} undef, i32 {Got(e, "load i32, ptr {at}")}, 0")
+    Line(e, "  store {Ir(o.Union)} {MakeUnion(e, o.Union, type, value)}, ptr {o.Slot}")
+    Line(e, "  br label %{o.Done}")
+}
+
+// S16: `for line in f.Lines() \{ } else \{ ... }`, and S22 over `Stdin.Lines()`: each round pulls a line, a call in flight on the handle
+// (S5), which the round holds to its end, a `break`, a `continue` or a `return`; the statement holds the handle, so that the loop reads
+// the file it started with whatever its block assigns. A pull that fails makes the case `IoError` or `InvalidUtf8` of the loop's outcome,
+// which the arms of its `else` take as a call's (O5), read after the loop, so that a `break` of an arm is one of a loop around it; a case
+// no arm takes leaves the function at the loop's line (O2, O3, O9), as the C# emitter's `EmitLinesLoop` writes it.
+void | Fail EmitForLines(Emit e, For f, string handle) {
+    exit = e.Exit
+    again = e.Again
+    if f.Second != "" {
+        return Fail(LineOf(f.From), "type-mismatch", "two names walk the entries of a map, not a `void | IoError | InvalidUtf8` (C6)")
+    }
+
+    FreshName(e, f.Id, f.Line)
+    mut cases = List<Type>()
+    cases.Add(VoidType())
+    cases.Add(RecordType("IoError"))
+    cases.Add(RecordType("InvalidUtf8"))
+    o = IoOver(e, VoidType(), cases)
+    line = NewSlot(e, "%kz.str")
+    at = NewSlot(e, "i32")
+    result = NewSlot(e, "i64")
+    pull = Label(e)
+    open = Label(e)
+    marked = Label(e)
+    came = Label(e)
+    body = Label(e)
+    invalid = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{pull}")
+    Open(e, pull)
+    Line(e, "  store %kz.str {Constant(e, "")}, ptr {line}")
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "enter.handle")}(ptr {handle})")}, label %{open}, label %{marked}")
+    Open(e, open)
+    Line(e, "  store i64 {Pulled(e, handle, line, at)}, ptr {result}")
+    Line(e, "  call void {Fn(e, "leave.handle")}(ptr {handle})")
+    Line(e, "  br label %{came}")
+    Open(e, marked)
+    Line(e, "  store i64 {ClosedResult(e)}, ptr {result}")
+    Line(e, "  br label %{came}")
+    Open(e, came)
+    r = Got(e, "load i64, ptr {result}")
+    IoChecked(e, o, r, HandlePath(e, handle), "ErrorKind", "")
+    Line(e, "  switch i64 {r}, label %{invalid} [ i64 1, label %{body} i64 0, label %{done} ]")
+
+    Open(e, body)
+    turn = TurnLabel(e, pull)
+    Into(e, f.Label, 0, done, turn)
+    round = Rounds(e, f.Line)
+    Push(e)
+    slot = Declared(e, f.Id, StringType(), false, 2, f.Line)
+    text = Got(e, "load %kz.str, ptr {line}")
+    Hold(e, Value(StringType(), text, false), f.Line)
+    Line(e, "  store %kz.str {text}, ptr {slot}")
+    EmitBlock(e, f.Body, done, turn)
+    Pop(e)
+    LoopEnded(e, round, round, round, 0, Flow(f.Body), f.Line)
+    Turned(e, turn, pull, f.Line)
+    Line(e, "  br label %{pull}")
+
+    // N3: the loop's head as its reading left it, which a loop in an arm does not change (Looped)
+    head = e.Head
+    next = e.LoopNext
+    Open(e, invalid)
+    NotUtf8(e, o, at)
+    failed = IoEnded(e, o, f.Line)
+    if f.Arms.Count == 0 {
+        Unwrap(e, failed, f.Line)
+    } else {
+        ArmsTaken(e, f.Arms, f.Line, failed, List<string>(), true, true, exit, again)
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    e.Head = head
+    e.LoopNext = next
+}
+
+// S16: the `else` of a loop whose collection fails with no case, a list, a map or a range: with no arms, or an arm of what is left,
+// `unreachable-arm`, and an arm of a type `type-mismatch`, as the C# checker's `CheckElseArms` reads them with no case.
+void | Fail Caseless(Emit e, For f) {
+    if f.ElseLine > 0 {
+        fields = FieldsOf(e, f)
+        mut over = "a loop over a range"
+        if fields != "" {
+            over = "a loop over `{fields}.Fields`"
+        } else if f.RangeLine <= 0 {
+            over = "a loop over {Article(WeighedType(e, f.From))}"
+        }
+
+        return ArmsOfNone(e, f.Arms, f.ElseLine, "{over}, whose collection fails with no case", "{over} fails with", "S16")
+    }
+}
+
+// O5, S16: the error of the `else` at `line` after `what`, which gives no case for its arms (Caseless, EmitRescue): of its first arm, or of the
+// `else` with none.
+void | Fail ArmsOfNone(Emit e, List<MatchArm> arms, int line, string what, string whose, string rule) {
+    if arms.Count == 0 {
+        return Fail(line, "unreachable-arm", "an `else` with no arms after {what} ({rule}, C4)")
+    }
+
+    arm = arms[0]
+    if arm.Kind == 1 {
+        return Unsupported(arm.Line, "an arm of a value among the arms of an `else` after {what}")
+    }
+
+    if arm.Kind == 2 {
+        return Fail(arm.Line, "unreachable-arm", "`else` after {what} ({rule}, C4)")
+    }
+
+    type = Resolve(e, arm.Type, arm.Line)
+    return Fail(arm.Line, "type-mismatch", "`{Written(type)}` is no case {whose} ({rule}, T1){WhyAbsent(e, line, type)}")
+}
+
+// S16: whether a `for`'s collection is a call `x.Lines()`, which may be a file's, whatever it passes.
+bool CallsLines(Expr x) {
+    mut found = false
+    match x {
+        Call c => found = c.Callee == ".Lines" && c.Args.Count > 0
+        else => found = false
+    }
+
+    return found
+}
+
+// C6, S16: `for x in xs` over what a call `x.Lines()` gives: the lines of standard input, those of the file `x` is, held by the
+// statement, or, where `x` is another value, the list its own `Lines` gives.
+void | Fail EmitForCall(Emit e, For f, Call m) {
+    source = m.Args[0]
+    named = NameOf(source)
+    if named == "Stdin" && !IsFieldHere(e, named) {
+        if m.Args.Count != 1 {
+            return Fail(m.Line, "argument-mismatch", "`Stdin.Lines` takes no argument (S16, S22, D11)")
+        }
+
+        PureReaches(e, m, "reads the standard input")
+        WaitsHere(e, m.Line, "calls `{CalledName(m)}`")
+
+        // N9: as for a file's lines
+        CallRan(e, m)
+        return EmitForLines(e, f, StdinHandle(e))
+    }
+
+    placed = PlaceType(e, source)
+    if placed != FileType() && (placed != NoType() || named != "") {
+        // a member of another value, or of a type by its name
+        return EmitForOver(e, f, Evaluate(e, f.From, NoType()))
+    }
+
+    target = Evaluate(e, source, NoType())
+    if target.Type == FileType() {
+        if m.Args.Count != 1 {
+            return Fail(m.Line, "argument-mismatch", "`f.Lines` takes no argument (S16, D11)")
+        }
+
+        if !IsHeld(e, target.Ir) {
+            Retained(e, target)
+            e.Held.Add(target)
+        }
+
+        PureReaches(e, m, "reaches the disk")
+        WaitsHere(e, m.Line, "calls `{CalledName(m)}`")
+        // N9: a call that waits ends what was known of what other code can change
+        CallRan(e, m)
+        return EmitForLines(e, f, target.Ir)
+    }
+
+    given = MemberCallOn(e, m, target)
+    CallRan(e, m)
+    return EmitForOver(e, f, Loose(e, Unwrap(e, given, m.Line)))
+}
+
+// ---- standard input ---------------------------------------------------------------------------------------------------------------
+
+// S22, S41: a function of `Stdin`: `Read(mut into, max)`, as a file's (S3); `ReadLine()`, `ReadAll()` and `ReadKey()`; `Lines()` stands as
+// the collection of a `for` alone, `syntax` elsewhere (S16), and any other name is `unknown-name` (V10).
+Value | Fail StdinCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id == "Lines" {
+        return Fail(m.Line, "syntax", "`Stdin.Lines()` stands as the collection of a `for` loop alone (S16, S22)")
+    }
+
+    if id == "Read" {
+        return HandleCall(e, m, Value(FileType(), StdinHandle(e), false))
+    }
+
+    if id == "IsTerminal" {
+        return TerminalCalled(m, "Stdin")
+    }
+
+    if id != "ReadLine" && id != "ReadAll" && id != "ReadKey" {
+        return Fail(m.Line, "unknown-name", "`Stdin` has no function `{id}`: its functions are `Lines`, `ReadLine`, `Read`, `ReadAll` and `ReadKey` (S22, V10)")
+    }
+
+    rule = id == "ReadKey" ? "S41" : "S22"
+    if m.Args.Count != 1 {
+        return Fail(m.Line, "argument-mismatch", "`Stdin.{id}` takes no argument ({rule}, D11)")
+    }
+
+    WaitsHere(e, m.Line, "calls `{CalledName(m)}`")
+    if id == "ReadKey" {
+        return KeyRead(e, m)
+    }
+
+    if id == "ReadAll" {
+        return RestRead(e, m)
+    }
+
+    return LineRead(e, m)
+}
+
+// S41: `Stdin.ReadKey()`, one key of the terminal, by the runtime's `KeyTaken` under the lock of the reader of standard input: the key's kind
+// in the lowest 8 bits, which is the number of the value of `KeyKind`, and its character above them, which stands in the `KeyPress` beside the
+// kind `Character`, 0, alone; or the `IoError` of a wait that failed, as the C# emitter's `EmitReadKey` writes it.
+Value | Fail KeyRead(Emit e, Call m) {
+    handle = StdinHandle(e)
+    press = RecordType("KeyPress")
+    outer = IoBegun(e, press)
+    o = HandleEntered(e, outer, handle, "ErrorKind")
+    word = Locked(e, o, handle, "ErrorKind")
+    key = Got(e, "call i64 {Fn(e, "rt.common.KeyTaken.")}(ptr {HandlePart(e, handle, 32)})")
+    Unlocked(e, word)
+    IoChecked(e, o, key, HandlePath(e, handle), "ErrorKind", "")
+    character = FieldsOf(e, press)[1].Type
+    kind = Got(e, "trunc i64 {Got(e, "and i64 {key}, 255")} to i32")
+    letter = MakeUnion(e, character, Prim("char"), Got(e, "trunc i64 {Got(e, "lshr i64 {key}, 8")} to i32"))
+    none = MakeUnion(e, character, NullType(), "")
+    of = Ir(character)
+    given = Got(e, "select i1 {Got(e, "icmp eq i32 {kind}, 0")}, {of} {letter}, {of} {none}")
+    made = Got(e, "insertvalue {Ir(press)} undef, i32 {kind}, 0")
+    IoGiven(e, o, Got(e, "insertvalue {Ir(press)} {made}, {of} {given}, 1"))
+    HandleLeft(e, o, outer, handle)
+    return IoEnded(e, outer, m.Line)
+}
+
+// S42: whether the stream of the name, `Stdin`, `Stdout` or `Stderr`, is a terminal, asked of the system at each read; any other member that
+// no call calls is `unknown-name` (V10).
+Value | Fail StreamMember(Emit e, Member m, string stream) {
+    if m.Id != "IsTerminal" {
+        return Fail(m.Line, "unknown-name", "`{stream}` has no member `{m.Id}` (V10)")
+    }
+
+    number = ["Stdin", "Stdout", "Stderr"].IndexOf(stream) ?? 0
+    return Value(BoolType(), Got(e, "call i1 {Fn(e, "rt.sys.IsTerminal.")}(i32 {number})"), false)
+}
+
+// S42, V10: `IsTerminal` of the stream with `()`.
+Fail TerminalCalled(Call m, string stream) => Fail(m.Line, "unknown-name", "`{stream}.IsTerminal` is a value and is read without `()` (S42, V10)")
+
+// S42: the one function of `Stdout`, `ClearScreen()`, which clears the screen of the terminal and does nothing where the output is none, by the
+// runtime's `ScreenClear`; `Stderr` has none.
+Value | Fail StreamCall(Emit e, Call m, string stream) {
+    id = After(m.Callee, 1)
+    if id == "IsTerminal" {
+        return TerminalCalled(m, stream)
+    }
+
+    if stream != "Stdout" || id != "ClearScreen" {
+        return Fail(m.Line, "unknown-name", "`{stream}` has no function `{id}` (S42, V10)")
+    }
+
+    if m.Args.Count != 1 {
+        return Fail(m.Line, "argument-mismatch", "`Stdout.ClearScreen` takes no argument (S42, D11)")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.ScreenClear.")}()")
+    return Value(VoidType(), "", false)
+}
+
+// S22: `Stdin.ReadLine()`, one pull of a line, as a round of the loop pulls it: the line, `null` at the end, `InvalidUtf8` for bytes that
+// are not UTF-8, which are taken, or the `IoError` of a failed read, as the C# emitter's `EmitReadLine` writes it.
+Value | Fail LineRead(Emit e, Call m) {
+    handle = StdinHandle(e)
+    success = Nullable(e, StringType()) // D9: a `string?` is the one success, a line or the end
+    mut cases = One(success)
+    cases.Add(RecordType("IoError"))
+    cases.Add(RecordType("InvalidUtf8"))
+    outer = IoOver(e, success, cases)
+    o = HandleEntered(e, outer, handle, "ErrorKind")
+    line = NewSlot(e, "%kz.str")
+    at = NewSlot(e, "i32")
+    Line(e, "  store %kz.str {Constant(e, "")}, ptr {line}")
+    r = Pulled(e, handle, line, at)
+    IoChecked(e, o, r, HandlePath(e, handle), "ErrorKind", "")
+    given = Label(e)
+    ended = Label(e)
+    invalid = Label(e)
+    Line(e, "  switch i64 {r}, label %{invalid} [ i64 1, label %{given} i64 0, label %{ended} ]")
+    Open(e, given)
+    IoGiven(e, o, MakeUnion(e, success, StringType(), Got(e, "load %kz.str, ptr {line}")))
+    Open(e, ended)
+    IoGiven(e, o, MakeUnion(e, success, NullType(), ""))
+    Open(e, invalid)
+    NotUtf8(e, o, at)
+    HandleLeft(e, o, outer, handle)
+    return IoEnded(e, outer, m.Line)
+}
+
+// S22: `Stdin.ReadAll()`, what is left of standard input: the bytes the reader's buffer holds, then the descriptor to its end, by the
+// function the C# emitter writes, `read.rest`, under the reader's lock throughout; the bytes a read that fails took before it go back to
+// the buffer (RestKept), as the C# emitter's `EmitReadRest` writes it.
+Value | Fail RestRead(Emit e, Call m) {
+    handle = StdinHandle(e)
+    outer = IoBegun(e, BytesType())
+    o = HandleEntered(e, outer, handle, "ErrorKind")
+    list = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {list}")
+    word = Locked(e, o, handle, "ErrorKind")
+    position = HandlePart(e, handle, 40)
+    at = Got(e, "load i32, ptr {position}")
+    count = Got(e, "load i32, ptr {HandlePart(e, handle, 44)}")
+    held = Got(e, "sub i32 {count}, {at}")
+    take = Label(e)
+    read = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i32 {held}, 0")}, label %{take}, label %{read}")
+    Open(e, take)
+    bytes = Got(e, "sext i32 {held} to i64")
+    block = RoomFor(e, list, bytes)
+    buffer = Got(e, "load ptr, ptr {HandlePart(e, handle, 32)}")
+    BytesGiven(e, block, Got(e, "getelementptr i8, ptr {buffer}, i64 {Got(e, "sext i32 {at} to i64")}"), bytes)
+    Line(e, "  store i32 {count}, ptr {position}")
+    Line(e, "  br label %{read}")
+    Open(e, read)
+    r = EndAtClosed(e, handle, Got(e, "call i64 {Fn(e, "read.rest")}(ptr {handle}, ptr {list})"))
+    failed = Label(e)
+    stands = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{stands}")
+    Open(e, failed)
+    Line(e, "  store i64 {r}, ptr {o.Cut}")
+    taken = Got(e, "load ptr, ptr {list}")
+    RestKept(e, handle, taken)
+    Unlocked(e, word)
+    Released(e, Value(BytesType(), taken, false))
+    IoRefused(e, o, r, HandlePath(e, handle), "ErrorKind")
+    Open(e, stands)
+    Unlocked(e, word)
+    IoGiven(e, o, Got(e, "load ptr, ptr {list}"))
+    HandleLeft(e, o, outer, handle)
+    return IoEnded(e, outer, m.Line)
+}
+
+// S22: the bytes of the list put in the buffer of standard input's reader from its start, under the lock the caller holds, so that the
+// next read takes them first (section 12); a buffer with less room than the bytes, or none, is made again with the room of the larger of
+// the bytes and the reader's, which the handle keeps, in the heap of standard input, as the C# emitter's `KeepRest` writes it.
+void RestKept(Emit e, string handle, string block) {
+    count = Got(e, "sext i32 {ListCount(e, block)} to i64")
+    some = Label(e)
+    small = Label(e)
+    free = Label(e)
+    stored = Label(e)
+    fits = Label(e)
+    kept = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {count}, 0")}, label %{some}, label %{kept}")
+    Open(e, some)
+    slot = HandlePart(e, handle, 32)
+    roomed = HandlePart(e, handle, 56)
+    buffer = Got(e, "load ptr, ptr {slot}")
+    had = Got(e, "load i64, ptr {roomed}")
+    room = Got(e, "select i1 {Got(e, "icmp eq i64 {had}, 0")}, i64 {ReaderBytes()}, i64 {had}")
+    none = Got(e, "icmp eq ptr {buffer}, null")
+    Line(e, "  br i1 {Got(e, "or i1 {none}, {Got(e, "icmp slt i64 {room}, {count}")}")}, label %{small}, label %{fits}")
+    Open(e, small)
+    grown = Got(e, "select i1 {Got(e, "icmp sgt i64 {count}, {ReaderBytes()}")}, i64 {count}, i64 {ReaderBytes()}")
+    // S22: standard input's buffer stands in a heap of its own, which outlives the code that fills it first (issue K771); a pipe's in the
+    // heap of the code that runs
+    mut maker = "rt.common.Allocate."
+    mut freer = "std.Free."
+    if handle == StdinName() {
+        maker = "rt.common.StdinAllocate."
+        freer = "rt.common.StdinFree."
+    }
+
+    made = Got(e, "call ptr {Fn(e, maker)}(i64 {grown})")
+    Line(e, "  br i1 {none}, label %{stored}, label %{free}")
+    Open(e, free)
+    Line(e, "  call void {Fn(e, freer)}(ptr {buffer}, i64 {room})")
+    Line(e, "  br label %{stored}")
+    Open(e, stored)
+    Line(e, "  store ptr {made}, ptr {slot}")
+    Line(e, "  store i64 {grown}, ptr {roomed}")
+    Line(e, "  br label %{fits}")
+    Open(e, fits)
+    Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+    into = Got(e, "load ptr, ptr {slot}")
+    Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {into}, ptr {ItemsOf(e, block)}, i64 {count}, i1 false)")
+    Line(e, "  store i32 0, ptr {HandlePart(e, handle, 40)}")
+    Line(e, "  store i32 {Got(e, "trunc i64 {count} to i32")}, ptr {HandlePart(e, handle, 44)}")
+    Line(e, "  br label %{kept}")
+    Open(e, kept)
+}

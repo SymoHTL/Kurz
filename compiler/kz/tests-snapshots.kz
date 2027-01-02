@@ -1,0 +1,138 @@
+// ---- tests of `check snapshot(...)` and `--accept` (chapter 20, Y20) ------------------------------------------------------------------------
+
+// The snapshots of the tests of a program, numbered as its build reads them, none where it is not read.
+List<SnapshotEntry> SnapshotsIn(string text) {
+    match Linkable([Source("shop/users.kz", text.Bytes, "")], false, Granted(), Unbuilt(), 7UL) {
+        Module m => return SnapshotsOf(m.Tests)
+        Fail => return List<SnapshotEntry>()
+    }
+}
+
+// The bytes of a source from one place to another.
+string PartOf(string text, int from, int to) => text.Substring(from, to - from)
+
+string JoinedBars(List<string> lines) => string.Join("|", lines)
+
+test "a snapshot holds the places of its value and of its text in the file, a byte order mark and other line ends among them (Y20)" {
+    text = "\uFEFF// \u00E9\r\ntest \"adds\" \{\r\n    check snapshot(1 +  2) // the sum\r\n    check snapshot([1,\r\n        2]  ,\r\n        \"old\\n\"  )\r\n    check snapshot(Map<string, int>())\r\n}\r\n"
+    found = SnapshotsIn(text)
+    check found.Count == 3
+    check PartOf(text, found[0].After - 1, found[0].After + 1) == "2)" && found[0].Start == found[0].After && found[0].End == found[0].After
+    check !found[0].Literal && found[0].Stored == null && found[0].Value == "1 + 2" && found[0].Own == 3
+    check PartOf(text, found[1].After - 2, found[1].Start) == "2]  ,\r\n        " && PartOf(text, found[1].Start, found[1].End) == "\"old\\n\""
+    check found[1].Literal && found[1].Stored == "old\n" && found[1].Value == "[1, 2]" && found[1].Number == 1
+    check found[2].Value == "Map<string, int>()" && found[2].Start == found[2].End
+    check found[1].Path == "shop/snapshots/users.adds.2.snap" && found[2].File == "shop/users.kz" && found[2].Problem == ""
+}
+
+test "`check snapshot(...)` of one value or two is the form whatever a file declares, and every other call of the name is a call (Y20)" {
+    head = "bool snapshot(int n) => n == 1\n"
+    check SnapshotsIn("{head}test \"a\" \{\n    check snapshot(1)\n    check (snapshot(1))\n    check snapshot(1) == true\n    check snapshot(n: 1)\n}\n").Count == 1
+    check Verdict("test \"a\" \{\n    check snapshot(1, \"2\", 3)\n}\n") == "2 unknown-name"
+    check Verdict("snapshot = 4\ncheck snapshot == 4\n") == "ok true"
+}
+
+test "a snapshot stands among a test's own statements, with a text of its value and a literal beside it (Y20)" {
+    for text in ["check snapshot(1)\n", "void F(int n) \{\n    check snapshot(n)\n}\nF(1)\n", "test \"a\" \{\n    () => void f = () => \{\n        check snapshot(1)\n    }\n    f()\n}\n",
+        "test \"a\" (int n) \{\n    check snapshot(n)\n}\n", "test \"a\" (int n) rows (1) \{\n    check snapshot(n)\n}\n"] {
+        check Verdict(text).EndsWith(" snapshot-outside")
+    }
+
+    check Verdict("test \"a\" \{\n    n = 1\n    check snapshot(n, \"\{n}\")\n}\n") == "3 snapshot-literal" && Verdict("test \"a\" \{\n    n = \"1\"\n    check snapshot(n,\n        n)\n}\n") == "4 snapshot-literal"
+    check Verdict("class C(int n) \{ pub int N() => n }\ntest \"a\" \{\n    check snapshot(C(1))\n}\n") == "3 no-text" && Verdict("void F() \{\n}\ntest \"a\" \{\n    check snapshot(F())\n}\n") == "4 syntax"
+    check Verdict("test \"a\" \{\n    check snapshot(missing)\n}\n") == "2 unknown-name"
+    check Verdict("test \"a\" \{\n    if true \{\n        check snapshot(1)\n    }\n\n    match 2 \{\n        2 => check snapshot(2, \"2\")\n        else => \{\n        }\n    }\n}\n") == "ok true"
+}
+
+test "the build of the tests holds each text to its stored one, and no other build writes a snapshot (Y20, Y7)" {
+    program = "test \"a\" \{\n    check snapshot(41, \"41\")\n    check snapshot(\"x\")\n}\n"
+    tested = TestedModule(program, 7UL)
+    for part in ["SnapshotsStart.\"(", "Snapshot.\"(i64 0, i1 true, ", "Snapshot.\"(i64 1, i1 false, ", "ptr @\"stage1.snapshots.keep.void\")", "define internal void @\"stage1.snapshots.keep.void\"()"] {
+        check tested.Contains(part)
+    }
+
+    check !TestedModule(program, null).Contains("Snapshot")
+    none = TestedModule("test \"a\" \{\n    check 1 == 1\n}\n", 7UL)
+    check none.Contains("RunTests.\"(") && none.Contains(", ptr null)") && !none.Contains("Snapshot")
+}
+
+test "the name of a file of a text holds a letter or a digit of any script, a space, a `-` and a `_` as it is, and every other character as its bytes (Y20)" {
+    check SnapshotFile("shop/a.b.kz", "report: a/b", 1) == "a%2Eb.report%3A a%2Fb.snap" && SnapshotFile("users.kz", "x-y_z.", 3) == "users.x-y_z%2E.3.snap"
+    check SafeName("Gr\u00F6\u00DFe \u6F22 \u0663") == "Gr\u00F6\u00DFe \u6F22 \u0663" && SafeName("\u00BD e\u0301 \U0001F642") == "%C2%BD e%CC%81 %F0%9F%99%82"
+    check SnapshotFolder("a\\b.kz") == "a\\snapshots" && SnapshotFolder("b.kz") == "snapshots"
+    check SameButCase("a/STRASSE", "a/strasse") && SameButCase("\u00C9", "\u00E9") && !SameButCase("stra\u00DFe", "strasse") && !SameButCase("a", "b")
+    check IsRead(["a.B.snap"], "a.b.snap", true) && !IsRead(["a.B.snap"], "a.b.snap", false) && !IsRead(["a.\u00DF.snap"], "a.ss.snap", true)
+    check SameButCase("\u1F80", "\u1F88") && SameButCase("\uFB05", "\uFB06") && SameButCase("\uA7CE", "\uA7CF") && SafeName("\uA7CE\u20C1\u0378") == "\uA7CE%E2%83%81%CD%B8"
+}
+
+test "a text's literal gives the text back, each character a terminal does not show as its escape (Y20, L7, L16)" {
+    for pair in [["plain \u00E9 \U0001F642", "\"plain \u00E9 \U0001F642\""], ["\{x} \"q\" \\", "\"\\\{x} \\\"q\\\" \\\\\""], ["\u0000\r\n\t\u200D\u2028", "\"\\u0000\\r\\n\\t\\u200D\\u2028\""], ["\U000E0041", "\"\\U000E0041\""],
+        ["\u00A0\u0378\uE000\u3164\u2800\uFE0F\u034F", "\"\\u00A0\\u0378\\uE000\\u3164\\u2800\\uFE0F\\u034F\""], ["\u007F", "\"\\u007F\""]] {
+        check TextLiteral(pair[0]) == pair[1]
+        check LiteralText(pair[1]) == pair[0]
+    }
+
+    check LiteralText("\"\{x}\"") == null && LiteralText("1 + 1") == null && LiteralText("\"") == null
+}
+
+test "the lines that differ have three around them, and no two of them look alike (Y20)" {
+    check JoinedBars(LinesThatDiffer("a", "a")) == ""
+    check JoinedBars(LinesThatDiffer("1\n2", "1\n2\n3")) == "@@ line 1 @@|  1|  2|+ 3"
+    check JoinedBars(LinesThatDiffer("1\n2\n3", "1")) == "@@ line 1 @@|  1|- 2|- 3" && JoinedBars(LinesThatDiffer("1\n2", "3\n4\n5")) == "@@ line 1 @@|- 1|- 2|+ 3|+ 4|+ 5"
+    check JoinedBars(LinesThatDiffer("1\n2\n3\n4\n5\n6\n7\n8\n9", "0\n2\n3\n4\n5\n6\n7\n8")) == "@@ line 1 @@|- 1|+ 0|  2|  3|  4|@@ line 6 @@|  6|  7|  8|- 9"
+    check JoinedBars(LinesThatDiffer("1\n2\n3\n4\n5\n6\n7\n8", "0\n2\n3\n4\n5\n6\n7\n9")) == "@@ line 1 @@|- 1|+ 0|  2|  3|  4|  5|  6|  7|- 8|+ 9"
+    check JoinedBars(LinesThatDiffer("1\n2\n3\n4\n5\n6\n7\n8\n9", "0\n2\n3\n0\n5\n6\n7\n8\n9")) == "@@ line 1 @@|- 1|+ 0|  2|  3|- 4|+ 0|  5|  6|  7"
+    check JoinedBars(LinesThatDiffer("a\nb\nc", "b\nc\na")) == "@@ line 1 @@|- a|  b|  c|+ a"
+    check JoinedBars(LinesThatDiffer(null, "x \n\ty\n\u00A0\u00B7\\\n\u3164\u00B7  ")) == "+ x\u00B7|+ \\ty|+ \\u00A0\u00B7\\\\|+ \\u3164\\u00B7\u00B7\u00B7"
+    check JoinedBars(LinesThatDiffer("", "\n")) == "@@ line 1 @@|  |+".Replace("  |", " |")
+}
+
+// A snapshot of the file `a.kz` at the line, with its stored text, a literal's where `literal` holds.
+SnapshotEntry StoredAt(int number, int line, bool literal, string? stored) => SnapshotEntry(line, 0, 0, 0, literal, stored, "x", number, "a.kz", line, "snapshots/a.t.snap")
+
+TestRan SeenBy(SnapshotRun run, bool passed, List<SnapshotText> texts) => SnapshotsSeen(run, TestRan(passed, ["said"], "", ""), texts)
+
+test "a text that differs stands under its test with the command that stores it, and with why no command does (Y20)" {
+    run = SnapshotRun([StoredAt(0, 4, true, "41"), StoredAt(1, 5, false, null), StoredAt(2, 6, false, "1\n2") with { Problem = "snapshots/a.t.snap is not valid UTF-8" }], false, "\"a b.kz\"", 7UL)
+    check JoinedBars(SeenBy(run, false, [SnapshotText(0, "42"), SnapshotText(0, "42")]).Words) == "said|stored: \"41\"|new:    \"42\"|help: `kurz test --seed 7 --accept \"a b.kz\"` stores the new text"
+    check JoinedBars(SeenBy(run, false, [SnapshotText(1, "1\n2")]).Words).StartsWith("said|+ 1|+ 2|help: `kurz")
+    check JoinedBars(SeenBy(run with { Again = null }, false, [SnapshotText(1, "1")]).Words) == "said|new:    \"1\""
+    check JoinedBars(SeenBy(run, false, [SnapshotText(2, "1\n3")]).Words).EndsWith("- 2|+ 3|help: take that file away or mend it, since `--accept` writes over no text it did not show")
+    check JoinedBars(SeenBy(run, true, List<SnapshotText>()).Words) == "said"
+}
+
+test "under --accept a text of a test that passed is accepted, and a check that gave two texts fails its test (Y20)" {
+    run = SnapshotRun([StoredAt(0, 4, true, "41"), StoredAt(1, 5, false, null)], true, "a.kz", 7UL)
+    passed = SeenBy(run, true, [SnapshotText(0, "41"), SnapshotText(1, "2"), SnapshotText(1, "2")])
+    check passed.Passed && JoinedBars(passed.Words) == "said|snapshot accepted at a.kz:5|new:    \"2\""
+    check JoinedBars(SeenBy(run, false, [SnapshotText(1, "2")]).Words) == "said|no snapshot of a test that fails is stored" && JoinedBars(SeenBy(run, false, [SnapshotText(0, "41")]).Words) == "said"
+    twice = SeenBy(run, true, [SnapshotText(1, "2"), SnapshotText(0, "41"), SnapshotText(1, "3")])
+    check !twice.Passed && JoinedBars(twice.Words) == "snapshot(x) at a.kz:5 gave two texts, and a check stores one:|one: \"2\"|two: \"3\""
+}
+
+test "the texts a process left are read up to the one that was cut short (Y20)" {
+    mut file = Bytes()
+    for text in ["a\r\nb", ""] {
+        file.AddRange(WordOf(1))
+        file.AddRange(WordOf(text.Bytes.Count))
+        file.AddRange(text.Bytes)
+    }
+
+    whole = TextsOfRun(file, 2)
+    check whole.Count == 2 && whole[0] == SnapshotText(1, "a\nb") && whole[1].Text == ""
+    check TextsOfRun(file[0..<19], 2).Count == 0 && TextsOfRun(file[0..<file.Count - 1], 2).Count == 1 && TextsOfRun(file, 1).Count == 0
+}
+
+test "--accept is a word of the command once, and a case file with a header is written to by none (Y20, Y13)" {
+    match TestAsking(["--accept", "a.kz"]) {
+        TestAsked t => check t.Accept && t.Rest.Count == 1
+        Fail => check(false)
+    }
+
+    match TestAsking(["--accept", "--accept"]) {
+        TestAsked => check(false)
+        Fail f => check f.Text == ""
+    }
+
+    check HoldsHeader("// expect: output\n".Bytes) && HoldsHeader("\uFEFF// expects: x".Bytes) && !HoldsHeader("// expected".Bytes) && !HoldsHeader("\n// expect: output".Bytes) && !HoldsHeader("// expect".Bytes)
+}

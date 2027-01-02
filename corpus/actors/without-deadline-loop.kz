@@ -1,0 +1,35 @@
+// expect: output
+// | the loop in the block ended
+// | and the one after it
+// | CallTimeout
+// rules: U70, Z15
+
+bool Spinning() => true
+
+// a statement of a `parallel` block stops at a turn of its loop past the deadline around that block, but for a loop in a block `without deadline`; the
+// deadline is a whole second, since a machine with other work can take hundreds of milliseconds to begin the block, which past it does not begin
+start = instant.Now
+attempt {
+    within 1s {
+        parallel {
+            without deadline {
+                while start.Elapsed < 1300ms {
+                }
+
+                print("the loop in the block ended")
+                while Spinning() {
+                    if start.Elapsed > 1600ms {
+                        break
+                    }
+                }
+
+                print("and the one after it")
+            }
+
+            while Spinning() {
+            }
+        }
+    }
+} else {
+    Crashed c => print(c.Reason.Kind)
+}

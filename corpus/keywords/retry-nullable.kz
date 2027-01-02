@@ -1,0 +1,32 @@
+// expect: output
+// | run 1
+// | run 2
+// | none
+// | run 1
+// | run 2
+// | -1
+// rules: J14, U46
+
+int? Look(int run, int none) {
+    print("run {run}")
+    if run < none {
+        throw "no answer"
+    }
+
+    return null
+}
+
+// a run whose value is `null` did not crash, so it is the last run and its `null` the value
+x = retry 3 as run {
+    Look(run, 2)
+} else {
+    -1
+}
+print(x == null ? "none" : "{x}")
+
+y = retry 2 as run {
+    Look(run, 3)
+} else {
+    -1
+}
+print(y == null ? "none" : "{y}")

@@ -1,0 +1,19 @@
+// expect: error cached-jump at 13
+// rules: J16, U72
+
+// the body gives the cache its value, and a `fail` would leave it with none
+cache shares<int, int> for 5min
+
+actor Runner {
+    pub int Share(int n) {
+        return cached shares[n] {
+            share = attempt { 10 / n } else {
+                Crashed c => {
+                    print("no share")
+                    fail c
+                }
+            }
+            share + 1
+        }
+    }
+}

@@ -1,0 +1,30 @@
+// expect: output
+// | 12
+// | 120
+// | int 1, string a
+// rules: F20
+
+int Total(List<int> of) {
+    int Twice(int n) => n * 2
+
+    mut sum = 0
+    for n in of {
+        sum = sum + Twice(n)
+    }
+    return sum
+}
+
+string Both() {
+    string Show(int n) => "int {n}"
+    string Show(string s) => "string {s}"
+    return "{Show(1)}, {Show("a")}"
+}
+
+print(Total([1, 2, 3]))
+if true {
+    // the whole block sees it, and it calls itself
+    print(Factorial(5))
+
+    int Factorial(int n) => n < 2 ? 1 : n * Factorial(n - 1)
+}
+print(Both())

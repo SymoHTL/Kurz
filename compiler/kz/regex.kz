@@ -1,0 +1,205 @@
+// ---- regular expressions (chapter 16) ----------------------------------------------------------------------------------------
+
+// G3: the functions of the standard library that `Regex.New` calls: `RegexNew`, whose result is `Regex | RegexError`, and for a literal
+// this compiler checked `RegexChecked`, whose result is the `Regex`.
+string RegexMaker(bool literal) => literal ? "RegexChecked" : "RegexNew"
+
+// G1: whether the name is the library's `Regex` at a line of the program, where no variable has the name; the library's own code calls the
+// functions of its class by it.
+bool IsStdRegex(Emit e, string named, int line) => named == "Regex" && NoVariable(e, named) && OfLibrary(e, named) && FindFunction(e, RegexMaker(true)) >= 0 && !InStd(e.Files, line)
+
+// G2: the flag `backtracking` of a call of `Regex.New`, named or the second argument, or `Truth(0, false)`, of the line 0, where the call
+// has none.
+Expr RegexFlag(Call m) {
+    mut Expr flag = Truth(0, false)
+    mut found = false
+    for k in 1..<m.Args.Count {
+        name = ArgumentName(m.Args[k])
+        if !found && (name == "backtracking" || (k == 2 && name == "")) {
+            flag = Nameless(m.Args[k])
+            found = true
+        }
+    }
+
+    return flag
+}
+
+// The pattern of a call of `Regex.New`, the first argument without a name or of the name `pattern`, or `Truth(0, false)` for none.
+Expr RegexPattern(Call m) {
+    mut Expr pattern = Truth(0, false)
+    mut found = false
+    for k in 1..<m.Args.Count {
+        name = ArgumentName(m.Args[k])
+        if !found && (name == "pattern" || name == "") {
+            pattern = Nameless(m.Args[k])
+            found = true
+        }
+    }
+
+    return pattern
+}
+
+// G3: whether the call's pattern is checked as it is compiled: a literal without a hole, raw or not, whose engine is known, the flag
+// absent or written as `true` or `false`.
+bool ChecksPattern(Call m) {
+    mut known = false
+    match RegexFlag(m) {
+        Truth => known = true
+        else => known = false
+    }
+
+    match RegexPattern(m) {
+        Str => return known
+        else => return false
+    }
+}
+
+// The type of a call of `Regex.New`, for a reader that asks before the call is made (ArgumentType), or `NoType()`.
+Type RegexType(Emit e, Call c) {
+    if c.Callee != ".New" || c.Args.Count == 0 || !IsStdRegex(e, NamedBefore(e, NameOf(c.Args[0]), "New", c.Line), c.Line) {
+        return NoType()
+    }
+
+    return e.Functions[FindFunction(e, RegexMaker(ChecksPattern(c)))].Type
+}
+
+// G3: a call of a function of `Regex`, of which `New` is the one a program sees. A literal is checked by the standard library's own
+// `Regex.New`, the parse and the count the built program runs, so that a pattern it refuses is `regex-invalid` at the literal with the
+// words the `RegexError` prints; another string is checked as the program runs, and the call gives `Regex | RegexError`.
+Value | Fail RegexCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id.Contains("<") {
+        return Unsupported(m.Line, "a function of `Regex` with type arguments")
+    }
+
+    if id != "New" {
+        return Fail(m.Line, "unknown-name", "`Regex` has no function `{id}`: a `Regex` is made by `Regex.New` (G4, V10)")
+    }
+
+    flag = RegexFlag(m)
+    mut parameters = [Param(m.Line, StringType(), "pattern", false)]
+    if LineOf(flag) > 0 {
+        parameters.Add(Param(m.Line, BoolType(), "backtracking", false))
+    }
+
+    literal = ChecksPattern(m)
+    given = CommandGiven(e, m, parameters)
+    mut classes = true
+    if literal {
+        match RegexPattern(m) {
+            Str s => {
+                classes = s.Value.Contains("\\p") || s.Value.Contains("\\P")
+                Fits(s, IsTrue(flag))
+            }
+            else => {}
+        }
+    }
+
+    made = e.Functions[FindFunction(e, RegexMaker(literal))]
+    engine = given.Count > 1 ? given[1].Ir : "false"
+    return Value(made.Type, Got(e, "call {Ir(made.Type)} {Symbol(e, made)}(%kz.str {given[0].Ir}, ptr {RegexTables(e, classes)}, i1 {engine})"), false)
+}
+
+// Whether the flag is written `true`.
+bool IsTrue(Expr x) => match x {
+    Truth t => t.Value
+    else => false
+}
+
+// G3: the pattern of a literal, which the engine takes, or `regex-invalid` with the kind and the place of its first error and no word of it.
+void | Fail Fits(Str s, bool backtracking) {
+    match Regex.New(s.Value, backtracking: backtracking) {
+        Regex => {}
+        RegexError x => {
+            rules = x.Kind == RegexKind.Syntax ? "G3" : "G2, G3"
+            return Fail(s.Line, "regex-invalid", "`Regex.New` of this literal gives `{x}` ({rules})")
+        }
+    }
+}
+
+// G4: the name of the one global that holds the tables of the classes and the folding, which every `Regex.New` of the program reads. Whether
+// it holds the classes of `\p` too is known once the program is read whole: where one of its patterns can name one (RegexGlobal).
+string RegexTables(Emit e, bool classes) {
+    e.CountAt["regex tables"] = classes || (e.CountAt["regex tables"] ?? 0) == 2 ? 2 : 1
+    return "@\"stage1.regex.tables\""
+}
+
+// G4: the global of RegexTables, or "" for a program without a `Regex`, as the standard library's `RegexTablePart` reads it: seven counts of
+// 32 bits, of the numbers of the ranges of `\d`, `\w` and `\s`, of the pairs of the folding, of the ranges of the characters of a group's
+// name, Alphabetic and the categories Nd, Nl and No, and of the 32 bits of the classes of `\p`, then those numbers, the classes' bytes four
+// to each number, the first the lowest.
+string RegexGlobal(Emit e) {
+    kind = e.CountAt["regex tables"] ?? 0
+    if kind == 0 {
+        return ""
+    }
+
+    mut counts = List<string>()
+    mut numbers = List<string>()
+    for text in [DigitRanges(), WordRanges(), SpaceRanges(), FoldPairs(), AlphaRanges(), NumberRanges()] {
+        bytes = Unpacked(text)
+        counts.Add("i32 {bytes.Count / 3}")
+        for k in 0..<bytes.Count / 3 {
+            numbers.Add("i32 {int(bytes[3 * k]) * 65536 + int(bytes[3 * k + 1]) * 256 + int(bytes[3 * k + 2])}")
+        }
+    }
+
+    mut stream = Bytes()
+    if kind == 2 {
+        stream = Unpacked(PropertyStream())
+    }
+
+    counts.Add("i32 {(stream.Count + 3) / 4}")
+    for k in 0..<(stream.Count + 3) / 4 {
+        mut word = long(0)
+        for i in 0..<4 {
+            at = 4 * k + 3 - i
+            word = word * 256 + (at < stream.Count ? long(stream[at]) : long(0))
+        }
+
+        numbers.Add("i32 {word}")
+    }
+
+    return "@\"stage1.regex.tables\" = private unnamed_addr constant [{counts.Count + numbers.Count} x i32] [{string.Join(", ", counts)}, {string.Join(", ", numbers)}], align 4\n"
+}
+
+// The bytes of a text in base64, whose line ends are none of it.
+Bytes Unpacked(string text) {
+    mut bytes = Bytes()
+    mut held = 0
+    mut bits = 0
+    for b in text.Bytes {
+        digit = SixBits(int(b))
+        if digit >= 0 {
+            held = (held & 255) * 64 + digit
+            bits = bits + 6
+            if bits >= 8 {
+                bits = bits - 8
+                bytes.Add(byte((held >> bits) & 255))
+            }
+        }
+    }
+
+    return bytes
+}
+
+// The six bits a digit of base64 stands for, or -1 for another byte.
+int SixBits(int b) {
+    if b >= 65 && b <= 90 {
+        return b - 65
+    }
+
+    if b >= 97 && b <= 122 {
+        return b - 71
+    }
+
+    if b >= 48 && b <= 57 {
+        return b + 4
+    }
+
+    if b == 43 {
+        return 62
+    }
+
+    return b == 47 ? 63 : -1
+}

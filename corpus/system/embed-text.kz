@@ -1,0 +1,13 @@
+// expect: output
+// | true
+// | // expect: output
+// | true
+// rules: S43
+
+// the build reads the file, here this program's own, and the program prints its text wherever it runs
+string First(string text = File.EmbedText("embed-text.kz")) => text.Split("\n")[0]
+
+own = File.EmbedText("embed-text.kz")
+print(own.Contains("wherever it runs"))
+print(First())
+print(own.Bytes == File.Embed("embed-text.kz"))

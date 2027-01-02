@@ -1,0 +1,200 @@
+// What the parser finds where a form needs another token: `syntax` at the line of the token, or of the one before it where a line or the file ends,
+// `braces-required` at the line of a head whose block, arms or body do not open on it, `reserved-word` where a core word stands as a name. Each verdict
+// is the one the C# compiler gives. Beside them stand the forms that a token like it goes on with, which are read, or are said not to be.
+
+test "whatever stands after a statement on its line is syntax, and what a call goes on with is read (L2)" {
+    for text in ["x = 1 \"a\"", "x = 1 'a'", "x = 1 true", "x = 1 y", "x = 1 within 2s", "x = 1 is int", "x = 1 if true", "x = 1 \{ }", "print(1) \{ }", "print(1) print(2)", "print(1), print(2)", "print(1) => 1", "x = [1] else \{ }", "break 5 6", "const assert(true, \"a\") 5"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 syntax")
+    }
+
+    head = "int F() => 1\n"
+    check(Verdict("{head}F() 5\n") == "2 syntax" && Verdict("{head}F() F()\n") == "2 syntax" && Verdict("{head}F(), F()\n") == "2 syntax" && Verdict("{head}F() as int\n") == "2 syntax")
+    check(Verdict("{head}F() + 1\n") == "2 syntax" && Verdict("{head}F() == 1\n") == "2 syntax" && Verdict("{head}F() ?? 1\n") == "2 type-mismatch")
+    check(Verdict("void F(int a) => print(a)\nF(1)\n\"a\".Contains(\"b\")\n") == "ok true")
+}
+
+test "a value alone is no statement, after its own error, and none is given a value but a place (F5, E4)" {
+    for text in ["1", "1 + 2", "\"a\"", "'a'", "true", "[1]", "[1, 2].Count", "\"a\".Bytes", "1.5", "-1", "!true", "(2)", "[2] = 3", "5 = 1", "\"a\" = 1", "1 + 2 = 3", "[2][0]"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 syntax")
+    }
+
+    head = "data P(int X)\nx = 1\nxs = [1]\np = P(1)\nprint(\"\{x}\{xs[0]}\{p.X}\")\n"
+    for text in ["x", "x + 1", "x < 1", "x == 1", "x, y = 2", "x \{ }", "x \"a\"", "x 1", "xs[0]", "p.X", "p.X + 1", "p.X 1", "p.X, 1", "x ? 1 : 2 = 3", "x > 0 ? 1 : 2", "&x = 1"] {
+        check(Verdict("{head}{text}\n") == "6 syntax")
+    }
+
+    check(Verdict("{head}x ?? 2\n") == "6 type-mismatch" && Verdict("{head}x && true\n") == "6 type-mismatch" && Verdict("{head}y\n") == "6 unknown-name")
+    check(Verdict("if true \{\n    1\n}\n") == "2 syntax" && Verdict("void F() \{\n    1\n}\nF()\n") == "2 syntax")
+}
+
+test "a product at the start of a line is no function that gives a pointer, unless a body stands behind it (F1, F5, R10)" {
+    for given in ["m * F(1)", "m * F(1) within 2s", "m * m", "m * 2"] {
+        check(Verdict("{given}\n") == "1 unknown-name")
+        check(Verdict("int F(int n) => n\nm = 1\n{given}\n") == "3 syntax")
+    }
+
+    check(Verdict("data Node(int X)\nNode* First() => null\nprint(First() == null)\n") == "ok true" && Verdict("node* First() => null\n") == "1 unknown-name")
+}
+
+test "`mut` before a word that starts another declaration has the error of that declaration (V2, E4)" {
+    for word in ["static", "pub", "naked", "override", "class", "enum", "actor", "impl"] {
+        check(Verdict("mut {word} = 1\n") == "1 syntax" && Verdict("mut {word}\n") == "1 syntax" && Verdict("mut int {word} = 1\n") == "1 reserved-word")
+    }
+
+    check(ErrorText("mut class = 1\n") == "expected the name of the type, found `=`" && ErrorText("mut static = 1\n") == "a statement ends where its line ends; found `static`")
+    check(Verdict("mut extern = 1\n") == "1 reserved-word" && Verdict("mut use = 1\n") == "1 reserved-word")
+}
+
+test "a core word where a statement starts is read as what it starts, and alone as a name (L12, V2, V4)" {
+    for text in ["else print(1)", "else \{ }", "static x = 1", "print", "print 1", "print \"a\"", "loop 5"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 syntax")
+    }
+
+    for word in ["static", "static long", "pub", "pub int", "pub mut", "pub mut long"] {
+        check(Verdict("{word} x = 1\nprint(x)\n") == "1 syntax")
+    }
+
+    check(Verdict("void F() \{\n    static mut long total = 0\n    print(total)\n}\nF()\n") == "2 syntax")
+    // `within` and `vouch` are words where the C# parser reads them as such alone (U2, U12)
+    check(Verdict("s = spawn Nope() within 2s\nprint(1)\n") == "1 syntax" && Verdict("spawn Nope() within 1s\nprint(1)\n") == "1 syntax")
+    check(Verdict("x = f(1,\n    vouch\n    c.Size())\n") == "3 syntax")
+
+    for text in ["static", "pub", "mut", "void", "weak", "asm", "check", "send", "spawn", "loop"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 unknown-name")
+    }
+}
+
+test "a block, arms and a body open on the line of their head, whatever stands there instead (C1)" {
+    for text in ["if true => print(1)", "if true, \{ }", "if true ) \{ }", "if true 1", "if true \"a\"", "while true => print(1)", "for i in [1] => print(i)", "for i in [1], \{ }", "match 1 print(1)", "match 1 => 2", "n = int.Parse(\"5\") else 0", "n = int.Parse(\"5\") else []", "n = int.Parse(\"5\") else throw \"x\"", "raw => print(1)", "raw 1", "print(match[0])", "test \"n\" 5", "test \"n\" => 1", "impl A for B 5"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 braces-required")
+    }
+
+    for text in ["class A 5", "class A = 1", "data A 5", "enum E 5", "enum E(A)", "interface I", "interface I 5", "actor A"] {
+        said = Verdict("{text}\nprint(1)\n")
+        check(said == (text == "class A = 1" || text == "data A 5" || text == "class A 5" ? "1 syntax" : "1 braces-required"))
+    }
+
+    check(Verdict("data P(int X)\np = P(1) with\n\{ X = 2 }\nprint(p.X)\n") == "2 braces-required" && Verdict("data P(int X)\np = P(1) with 5\nprint(p.X)\n") == "2 braces-required")
+    check(Verdict("void F() \{\n    int G()\n    print(1)\n}\nF()\n") == "2 braces-required")
+}
+
+test "an arm is a type, a literal or a member of an enum before its `=>` (C9)" {
+    for arm in ["-y => print(1)", "(1) => print(1)", "[1] => print(1)", "1, 2 => print(1)", "1 | 2 => print(1)", "< 2 => print(1)", "1 if true => print(1)", "F() => print(1)", "if => print(1)", "mut x => print(1)", "1 print(1)", "1 => print(1), 2 => print(2)", "1 => print(1) 5", "1 => print(1) \{ }", "x.5 => print(1)", "1..2 => print(1)"] {
+        check(Verdict("match 1 \{\n    {arm}\n    else => print(2)\n}\n") == "2 syntax")
+    }
+
+    check(Verdict("enum E \{ A, B }\nmatch E.A \{\n    E.A x => print(1)\n    E.B => print(2)\n}\n") == "3 syntax")
+    check(Verdict("match 1 \{\n    1 => print(1)\n    else => print(2)\n}\n") == "ok true")
+}
+
+test "an expression goes on with the token its form needs (E4, D5, T40, R14)" {
+    for text in ["x = true ? 1 2", "x = true ? 1, 2", "x = [1 2]", "x = [1].\"a\"", "x = [1].(1)", "x = [1][0, 1]", "x = (1, 2)", "x = SizeOf()", "x = Ptr(1)", "x = List<int>", "x = 5 => 1", "x = (5) => 1"] {
+        check(Verdict("{text}\nprint(1)\n") == "1 syntax")
+    }
+
+    head = "data P(int X)\np = P(1)\n"
+    for change in ["\{ X 1 }", "\{ X : 1 }", "\{ X.Y = 1 }", "\{ X = 1 X = 2 }", "\{ 5 = 1 }"] {
+        check(Verdict("{head}q = p with {change}\nprint(q.X)\n") == "3 syntax")
+    }
+
+    check(Verdict("void F(int a) => print(a)\nF(mut)\n") == "2 unknown-name" && Verdict("x = SizeOf\nprint(x)\n") == "1 unknown-name")
+}
+
+test "a type in a block is syntax, and a type with a small letter that nothing declares is unknown-name (D1, F6, V10)" {
+    for made in ["class A(int X)", "data A(int X)", "enum A \{ B }", "pub class A(int X)", "interface A \{\n}"] {
+        check(Verdict("void F() \{\n    {made}\n}\nF()\n") == "2 syntax")
+    }
+
+    for said in ["permit x = 1", "permit x() \{\n}", "permit x() => 1", "permit? x = 1", "permit* x = y", "permit** x = 1", "permit<int> x = 1", "permit | int x = 1", "closed x() \{\n}", "thread x() \{\n}", "test x() \{\n}", "within x(int y) => 1", "mut permit x = 1", "f = (permit x) => 1", "f = (int a, permit x) => 1", "int F(permit x) => 1", "int F(permit* x) => 1", "int F(mut permit x) => 1", "int F(move permit x) => 1", "data D(int Y, permit? X)", "class A(mut permit X)", "actor A(permit x) \{\n}"] {
+        check(Verdict("{said}\nprint(1)\n") == "1 unknown-name")
+    }
+
+    for said in ["permit bar = 1", "pub permit Bar() => 1", "permit* bar = 1", "static permit bar = 1", "pub mut permit Bar = 1", "pub int Bar(permit x) => 1"] {
+        check(Verdict("class A \{\n    {said}\n}\nprint(1)\n") == "2 unknown-name")
+    }
+
+    check(Verdict("interface I \{\n    permit Bar(int x)\n}\nprint(1)\n") == "2 unknown-name" && Verdict("permit.Name x = 1\nprint(1)\n") == "1 not supported")
+    // a type of the file whose name starts so is found, before its declaration too
+    check(Verdict("permit Make(permit a) => a\ndata permit(int X)\nprint(Make(permit(1)).X)\n") == "ok true" && Verdict("data permit(int X)\nclass A(permit B) \{\n    permit c = permit(2)\n    pub int Sum() => B.X + c.X\n}\nprint(A(permit(1)).Sum())\n") == "ok true")
+    // a type before a name and no body, nor a name before its parameters, make none
+    check(Verdict("permit F()\nprint(1)\n") == "1 braces-required" && Verdict("permit F(3)\n") == "1 syntax" && Verdict("F(int x) => x\nprint(1)\n") == "1 syntax")
+    check(Verdict("permit x 1\nprint(1)\n") == "1 syntax" && Verdict("f = (int by) => 1\nprint(1)\n") == "1 reserved-word")
+}
+
+test "inside brackets and the braces of arms in a header, a word before a block is its form (C11, U28)" {
+    check(Verdict("int F(int x) => x\n\nif F(loop \{\n    break 1\n}) == 1 \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("xs = [1, 2]\nif xs[loop \{\n    break 1\n}] == 2 \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("k = 1\nif match k \{\n    1 => loop \{\n        break true\n    }\n    else => false\n} \{\n    print(1)\n}\n") == "ok true")
+}
+
+test "a statement starts with a call of `List`, and a write to a member of `actor` names nothing (F5, L12, V10)" {
+    check(Verdict("List<int>()\nprint(1)\n") == "ok true" && Verdict("actor.Count = 1\n") == "1 unknown-name")
+}
+
+test "a line's end between the `<` and the `>` of type arguments ends nothing, and one between two comparisons does (L4)" {
+    for type in ["Map<int,\n    string>", "Map<\n    int, string\n>", "Map<int\n    , string>", "Map<int,\n\n    // the names\n    string>", "Map<int, List<\n    string\n>>"] {
+        check(Verdict("m = {type}()\nprint(m.Count)\n") == "ok true")
+        check(Verdict("{type} m = {type}()\nprint(m.Count)\n") == "ok true")
+    }
+
+    check(Verdict("x = List<\n") == "1 syntax")
+    check(Verdict("a = 1\nb = 2\nc = a < b\nd = b > a\nprint(c == d)\n") == "ok true")
+    arms = "int At(int n, int low, int high) => match n \{\n    1 => n < low ? low : n\n    2 => high > n ? high : n\n    else => n\n}\n\nprint(At(1, 2, 3))\n"
+    check(Verdict(arms) == "ok true")
+}
+
+test "a name of no type in a type over several lines is named at its own line (V10, L4, issue 45)" {
+    check(Verdict("int |\n    Nope F(int id) => id\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("Nope |\n    int F(int id) => id\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("Map<int,\n    Nope> m = Map<int, int>()\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("data Row(int Id, List<\n    Map<int,\n        Nope>> Xs)\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("class C \{\n    pub int |\n        Nope X() => 1\n}\nprint(1)\n") == "3 unknown-name")
+    // one that stands on the first line too is told there, in the same type or in another one that starts on that line
+    check(Verdict("int F(Nope a, List<\n    Nope> b) => 1\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("Nope Make(Map<string,\n    Nope> m) => 1\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("int F(Map<Nope,\n    Nope> m) => 1\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("int F(Map<Nope,\n    int> m) => 1\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("int F(int a, List<\n    Nope> b, Nope c) => 1\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("int G() => 1\nint F(int a, Map<int,\n    int> b, Nope c) => 1\nprint(1)\n") == "3 unknown-name")
+}
+
+test "a keyword's word is no name in the file that declares it (J9)" {
+    declared = "keyword repeat <int times> <block body> \{\n    mut i = 0\n    while i < times \{\n        body\n        i = i + 1\n    }\n}\n"
+    for text in ["void F(int repeat) \{\n}", "print(repeat)", "mut repeat = 1", "int repeat = 1", "for repeat in [1, 2] \{\n}", "data P(int repeat)", "int repeat() => 1", "x = repeat"] {
+        check(Verdict("{declared}{text}\n") == "8 reserved-word")
+    }
+
+    check(Verdict("{declared}repeat 2 \{\n    print(1)\n}\n") == "ok true")
+}
+
+test "`const` before a type parameter's type needs its name, and alone it is a name (T35)" {
+    for listed in ["const Mode", "const int", "const int 5", "const 5", "const int N 5", "const int N = 1 + 2"] {
+        check(Verdict("void Hold<{listed}>() \{\n}\nprint(1)\n") == "1 syntax")
+    }
+
+    check(Verdict("void Hold<const>() \{\n}\nHold<int>()\nint Kept<const>(const x) => 1\nprint(Kept(1))\n") == "ok true")
+}
+
+test "a type without type parameters takes no type arguments (T17, T19)" {
+    for type in ["ChildProcess<int>", "Command<int>", "TextBuilder<int>", "Bytes<byte>", "File<int>"] {
+        check(Verdict("void F({type} x) \{\n}\nprint(1)\n") == "1 syntax")
+    }
+
+    for made in ["class C(int X)", "data C(int X)", "enum C \{ A }", "union C(int, string)"] {
+        check(Verdict("{made}\nvoid F(C<int> x) \{\n}\nprint(1)\n") == "2 syntax")
+    }
+
+    check(Verdict("void F(Nothing<int> x) \{\n}\nprint(1)\n") == "1 unknown-name")
+}
+
+test "a conditional whose first side compares stands alone as a value, and a function of a nullable type declares its type parameters (T40, F1)" {
+    for line in ["yes ? n < 3 : no", "yes ? n < a : no", "yes ? n < (3) : no", "yes ? a < b >> c : no", "yes ? F<int>(3) : no"] {
+        check("{line}: {Verdict("{line}\n")}" == "{line}: 1 unknown-name")
+    }
+
+    known = "yes = true\nno = false\nn = 2\n"
+    check(Verdict("{known}yes ? n < 3 : no\n") == "4 syntax" && Verdict("{known}print(yes ? n < 3 : no)\n") == "ok true")
+    check(Verdict("yes = true\nvoid P(int n) \{\n    yes ? n < 3 : false\n}\nP(2)\nprint(yes)\n") == "3 unknown-name")
+    check(Verdict("int? n<T>(T x) => null\nprint(n(1) ?? 3)\n") == "ok true")
+    check(Verdict("int? n<T,\n    U>(T x, U y) => null\nprint(n(1, 2) ?? 3)\n") == "ok true")
+}

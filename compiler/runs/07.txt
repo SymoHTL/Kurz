@@ -1,0 +1,6870 @@
+//// counted
+// expect: output
+// | 82512
+// build: test
+
+// a union of a program with more than 255 types in unions holds its case in two bytes
+data A0(int N)
+data B0(byte N)
+A0 | B0 Pick0(int k) => k > 0 ? A0(k) : B0(byte(k))
+data A1(int N)
+data B1(byte N)
+A1 | B1 Pick1(int k) => k > 1 ? A1(k) : B1(byte(k))
+data A2(int N)
+data B2(byte N)
+A2 | B2 Pick2(int k) => k > 2 ? A2(k) : B2(byte(k))
+data A3(int N)
+data B3(byte N)
+A3 | B3 Pick3(int k) => k > 3 ? A3(k) : B3(byte(k))
+data A4(int N)
+data B4(byte N)
+A4 | B4 Pick4(int k) => k > 4 ? A4(k) : B4(byte(k))
+data A5(int N)
+data B5(byte N)
+A5 | B5 Pick5(int k) => k > 5 ? A5(k) : B5(byte(k))
+data A6(int N)
+data B6(byte N)
+A6 | B6 Pick6(int k) => k > 6 ? A6(k) : B6(byte(k))
+data A7(int N)
+data B7(byte N)
+A7 | B7 Pick7(int k) => k > 7 ? A7(k) : B7(byte(k))
+data A8(int N)
+data B8(byte N)
+A8 | B8 Pick8(int k) => k > 8 ? A8(k) : B8(byte(k))
+data A9(int N)
+data B9(byte N)
+A9 | B9 Pick9(int k) => k > 9 ? A9(k) : B9(byte(k))
+data A10(int N)
+data B10(byte N)
+A10 | B10 Pick10(int k) => k > 10 ? A10(k) : B10(byte(k))
+data A11(int N)
+data B11(byte N)
+A11 | B11 Pick11(int k) => k > 11 ? A11(k) : B11(byte(k))
+data A12(int N)
+data B12(byte N)
+A12 | B12 Pick12(int k) => k > 12 ? A12(k) : B12(byte(k))
+data A13(int N)
+data B13(byte N)
+A13 | B13 Pick13(int k) => k > 13 ? A13(k) : B13(byte(k))
+data A14(int N)
+data B14(byte N)
+A14 | B14 Pick14(int k) => k > 14 ? A14(k) : B14(byte(k))
+data A15(int N)
+data B15(byte N)
+A15 | B15 Pick15(int k) => k > 15 ? A15(k) : B15(byte(k))
+data A16(int N)
+data B16(byte N)
+A16 | B16 Pick16(int k) => k > 16 ? A16(k) : B16(byte(k))
+data A17(int N)
+data B17(byte N)
+A17 | B17 Pick17(int k) => k > 17 ? A17(k) : B17(byte(k))
+data A18(int N)
+data B18(byte N)
+A18 | B18 Pick18(int k) => k > 18 ? A18(k) : B18(byte(k))
+data A19(int N)
+data B19(byte N)
+A19 | B19 Pick19(int k) => k > 19 ? A19(k) : B19(byte(k))
+data A20(int N)
+data B20(byte N)
+A20 | B20 Pick20(int k) => k > 20 ? A20(k) : B20(byte(k))
+data A21(int N)
+data B21(byte N)
+A21 | B21 Pick21(int k) => k > 21 ? A21(k) : B21(byte(k))
+data A22(int N)
+data B22(byte N)
+A22 | B22 Pick22(int k) => k > 22 ? A22(k) : B22(byte(k))
+data A23(int N)
+data B23(byte N)
+A23 | B23 Pick23(int k) => k > 23 ? A23(k) : B23(byte(k))
+data A24(int N)
+data B24(byte N)
+A24 | B24 Pick24(int k) => k > 24 ? A24(k) : B24(byte(k))
+data A25(int N)
+data B25(byte N)
+A25 | B25 Pick25(int k) => k > 25 ? A25(k) : B25(byte(k))
+data A26(int N)
+data B26(byte N)
+A26 | B26 Pick26(int k) => k > 26 ? A26(k) : B26(byte(k))
+data A27(int N)
+data B27(byte N)
+A27 | B27 Pick27(int k) => k > 27 ? A27(k) : B27(byte(k))
+data A28(int N)
+data B28(byte N)
+A28 | B28 Pick28(int k) => k > 28 ? A28(k) : B28(byte(k))
+data A29(int N)
+data B29(byte N)
+A29 | B29 Pick29(int k) => k > 29 ? A29(k) : B29(byte(k))
+data A30(int N)
+data B30(byte N)
+A30 | B30 Pick30(int k) => k > 30 ? A30(k) : B30(byte(k))
+data A31(int N)
+data B31(byte N)
+A31 | B31 Pick31(int k) => k > 31 ? A31(k) : B31(byte(k))
+data A32(int N)
+data B32(byte N)
+A32 | B32 Pick32(int k) => k > 32 ? A32(k) : B32(byte(k))
+data A33(int N)
+data B33(byte N)
+A33 | B33 Pick33(int k) => k > 33 ? A33(k) : B33(byte(k))
+data A34(int N)
+data B34(byte N)
+A34 | B34 Pick34(int k) => k > 34 ? A34(k) : B34(byte(k))
+data A35(int N)
+data B35(byte N)
+A35 | B35 Pick35(int k) => k > 35 ? A35(k) : B35(byte(k))
+data A36(int N)
+data B36(byte N)
+A36 | B36 Pick36(int k) => k > 36 ? A36(k) : B36(byte(k))
+data A37(int N)
+data B37(byte N)
+A37 | B37 Pick37(int k) => k > 37 ? A37(k) : B37(byte(k))
+data A38(int N)
+data B38(byte N)
+A38 | B38 Pick38(int k) => k > 38 ? A38(k) : B38(byte(k))
+data A39(int N)
+data B39(byte N)
+A39 | B39 Pick39(int k) => k > 39 ? A39(k) : B39(byte(k))
+data A40(int N)
+data B40(byte N)
+A40 | B40 Pick40(int k) => k > 40 ? A40(k) : B40(byte(k))
+data A41(int N)
+data B41(byte N)
+A41 | B41 Pick41(int k) => k > 41 ? A41(k) : B41(byte(k))
+data A42(int N)
+data B42(byte N)
+A42 | B42 Pick42(int k) => k > 42 ? A42(k) : B42(byte(k))
+data A43(int N)
+data B43(byte N)
+A43 | B43 Pick43(int k) => k > 43 ? A43(k) : B43(byte(k))
+data A44(int N)
+data B44(byte N)
+A44 | B44 Pick44(int k) => k > 44 ? A44(k) : B44(byte(k))
+data A45(int N)
+data B45(byte N)
+A45 | B45 Pick45(int k) => k > 45 ? A45(k) : B45(byte(k))
+data A46(int N)
+data B46(byte N)
+A46 | B46 Pick46(int k) => k > 46 ? A46(k) : B46(byte(k))
+data A47(int N)
+data B47(byte N)
+A47 | B47 Pick47(int k) => k > 47 ? A47(k) : B47(byte(k))
+data A48(int N)
+data B48(byte N)
+A48 | B48 Pick48(int k) => k > 48 ? A48(k) : B48(byte(k))
+data A49(int N)
+data B49(byte N)
+A49 | B49 Pick49(int k) => k > 49 ? A49(k) : B49(byte(k))
+data A50(int N)
+data B50(byte N)
+A50 | B50 Pick50(int k) => k > 50 ? A50(k) : B50(byte(k))
+data A51(int N)
+data B51(byte N)
+A51 | B51 Pick51(int k) => k > 51 ? A51(k) : B51(byte(k))
+data A52(int N)
+data B52(byte N)
+A52 | B52 Pick52(int k) => k > 52 ? A52(k) : B52(byte(k))
+data A53(int N)
+data B53(byte N)
+A53 | B53 Pick53(int k) => k > 53 ? A53(k) : B53(byte(k))
+data A54(int N)
+data B54(byte N)
+A54 | B54 Pick54(int k) => k > 54 ? A54(k) : B54(byte(k))
+data A55(int N)
+data B55(byte N)
+A55 | B55 Pick55(int k) => k > 55 ? A55(k) : B55(byte(k))
+data A56(int N)
+data B56(byte N)
+A56 | B56 Pick56(int k) => k > 56 ? A56(k) : B56(byte(k))
+data A57(int N)
+data B57(byte N)
+A57 | B57 Pick57(int k) => k > 57 ? A57(k) : B57(byte(k))
+data A58(int N)
+data B58(byte N)
+A58 | B58 Pick58(int k) => k > 58 ? A58(k) : B58(byte(k))
+data A59(int N)
+data B59(byte N)
+A59 | B59 Pick59(int k) => k > 59 ? A59(k) : B59(byte(k))
+data A60(int N)
+data B60(byte N)
+A60 | B60 Pick60(int k) => k > 60 ? A60(k) : B60(byte(k))
+data A61(int N)
+data B61(byte N)
+A61 | B61 Pick61(int k) => k > 61 ? A61(k) : B61(byte(k))
+data A62(int N)
+data B62(byte N)
+A62 | B62 Pick62(int k) => k > 62 ? A62(k) : B62(byte(k))
+data A63(int N)
+data B63(byte N)
+A63 | B63 Pick63(int k) => k > 63 ? A63(k) : B63(byte(k))
+data A64(int N)
+data B64(byte N)
+A64 | B64 Pick64(int k) => k > 64 ? A64(k) : B64(byte(k))
+data A65(int N)
+data B65(byte N)
+A65 | B65 Pick65(int k) => k > 65 ? A65(k) : B65(byte(k))
+data A66(int N)
+data B66(byte N)
+A66 | B66 Pick66(int k) => k > 66 ? A66(k) : B66(byte(k))
+data A67(int N)
+data B67(byte N)
+A67 | B67 Pick67(int k) => k > 67 ? A67(k) : B67(byte(k))
+data A68(int N)
+data B68(byte N)
+A68 | B68 Pick68(int k) => k > 68 ? A68(k) : B68(byte(k))
+data A69(int N)
+data B69(byte N)
+A69 | B69 Pick69(int k) => k > 69 ? A69(k) : B69(byte(k))
+data A70(int N)
+data B70(byte N)
+A70 | B70 Pick70(int k) => k > 70 ? A70(k) : B70(byte(k))
+data A71(int N)
+data B71(byte N)
+A71 | B71 Pick71(int k) => k > 71 ? A71(k) : B71(byte(k))
+data A72(int N)
+data B72(byte N)
+A72 | B72 Pick72(int k) => k > 72 ? A72(k) : B72(byte(k))
+data A73(int N)
+data B73(byte N)
+A73 | B73 Pick73(int k) => k > 73 ? A73(k) : B73(byte(k))
+data A74(int N)
+data B74(byte N)
+A74 | B74 Pick74(int k) => k > 74 ? A74(k) : B74(byte(k))
+data A75(int N)
+data B75(byte N)
+A75 | B75 Pick75(int k) => k > 75 ? A75(k) : B75(byte(k))
+data A76(int N)
+data B76(byte N)
+A76 | B76 Pick76(int k) => k > 76 ? A76(k) : B76(byte(k))
+data A77(int N)
+data B77(byte N)
+A77 | B77 Pick77(int k) => k > 77 ? A77(k) : B77(byte(k))
+data A78(int N)
+data B78(byte N)
+A78 | B78 Pick78(int k) => k > 78 ? A78(k) : B78(byte(k))
+data A79(int N)
+data B79(byte N)
+A79 | B79 Pick79(int k) => k > 79 ? A79(k) : B79(byte(k))
+data A80(int N)
+data B80(byte N)
+A80 | B80 Pick80(int k) => k > 80 ? A80(k) : B80(byte(k))
+data A81(int N)
+data B81(byte N)
+A81 | B81 Pick81(int k) => k > 81 ? A81(k) : B81(byte(k))
+data A82(int N)
+data B82(byte N)
+A82 | B82 Pick82(int k) => k > 82 ? A82(k) : B82(byte(k))
+data A83(int N)
+data B83(byte N)
+A83 | B83 Pick83(int k) => k > 83 ? A83(k) : B83(byte(k))
+data A84(int N)
+data B84(byte N)
+A84 | B84 Pick84(int k) => k > 84 ? A84(k) : B84(byte(k))
+data A85(int N)
+data B85(byte N)
+A85 | B85 Pick85(int k) => k > 85 ? A85(k) : B85(byte(k))
+data A86(int N)
+data B86(byte N)
+A86 | B86 Pick86(int k) => k > 86 ? A86(k) : B86(byte(k))
+data A87(int N)
+data B87(byte N)
+A87 | B87 Pick87(int k) => k > 87 ? A87(k) : B87(byte(k))
+data A88(int N)
+data B88(byte N)
+A88 | B88 Pick88(int k) => k > 88 ? A88(k) : B88(byte(k))
+data A89(int N)
+data B89(byte N)
+A89 | B89 Pick89(int k) => k > 89 ? A89(k) : B89(byte(k))
+data A90(int N)
+data B90(byte N)
+A90 | B90 Pick90(int k) => k > 90 ? A90(k) : B90(byte(k))
+data A91(int N)
+data B91(byte N)
+A91 | B91 Pick91(int k) => k > 91 ? A91(k) : B91(byte(k))
+data A92(int N)
+data B92(byte N)
+A92 | B92 Pick92(int k) => k > 92 ? A92(k) : B92(byte(k))
+data A93(int N)
+data B93(byte N)
+A93 | B93 Pick93(int k) => k > 93 ? A93(k) : B93(byte(k))
+data A94(int N)
+data B94(byte N)
+A94 | B94 Pick94(int k) => k > 94 ? A94(k) : B94(byte(k))
+data A95(int N)
+data B95(byte N)
+A95 | B95 Pick95(int k) => k > 95 ? A95(k) : B95(byte(k))
+data A96(int N)
+data B96(byte N)
+A96 | B96 Pick96(int k) => k > 96 ? A96(k) : B96(byte(k))
+data A97(int N)
+data B97(byte N)
+A97 | B97 Pick97(int k) => k > 97 ? A97(k) : B97(byte(k))
+data A98(int N)
+data B98(byte N)
+A98 | B98 Pick98(int k) => k > 98 ? A98(k) : B98(byte(k))
+data A99(int N)
+data B99(byte N)
+A99 | B99 Pick99(int k) => k > 99 ? A99(k) : B99(byte(k))
+data A100(int N)
+data B100(byte N)
+A100 | B100 Pick100(int k) => k > 100 ? A100(k) : B100(byte(k))
+data A101(int N)
+data B101(byte N)
+A101 | B101 Pick101(int k) => k > 101 ? A101(k) : B101(byte(k))
+data A102(int N)
+data B102(byte N)
+A102 | B102 Pick102(int k) => k > 102 ? A102(k) : B102(byte(k))
+data A103(int N)
+data B103(byte N)
+A103 | B103 Pick103(int k) => k > 103 ? A103(k) : B103(byte(k))
+data A104(int N)
+data B104(byte N)
+A104 | B104 Pick104(int k) => k > 104 ? A104(k) : B104(byte(k))
+data A105(int N)
+data B105(byte N)
+A105 | B105 Pick105(int k) => k > 105 ? A105(k) : B105(byte(k))
+data A106(int N)
+data B106(byte N)
+A106 | B106 Pick106(int k) => k > 106 ? A106(k) : B106(byte(k))
+data A107(int N)
+data B107(byte N)
+A107 | B107 Pick107(int k) => k > 107 ? A107(k) : B107(byte(k))
+data A108(int N)
+data B108(byte N)
+A108 | B108 Pick108(int k) => k > 108 ? A108(k) : B108(byte(k))
+data A109(int N)
+data B109(byte N)
+A109 | B109 Pick109(int k) => k > 109 ? A109(k) : B109(byte(k))
+data A110(int N)
+data B110(byte N)
+A110 | B110 Pick110(int k) => k > 110 ? A110(k) : B110(byte(k))
+data A111(int N)
+data B111(byte N)
+A111 | B111 Pick111(int k) => k > 111 ? A111(k) : B111(byte(k))
+data A112(int N)
+data B112(byte N)
+A112 | B112 Pick112(int k) => k > 112 ? A112(k) : B112(byte(k))
+data A113(int N)
+data B113(byte N)
+A113 | B113 Pick113(int k) => k > 113 ? A113(k) : B113(byte(k))
+data A114(int N)
+data B114(byte N)
+A114 | B114 Pick114(int k) => k > 114 ? A114(k) : B114(byte(k))
+data A115(int N)
+data B115(byte N)
+A115 | B115 Pick115(int k) => k > 115 ? A115(k) : B115(byte(k))
+data A116(int N)
+data B116(byte N)
+A116 | B116 Pick116(int k) => k > 116 ? A116(k) : B116(byte(k))
+data A117(int N)
+data B117(byte N)
+A117 | B117 Pick117(int k) => k > 117 ? A117(k) : B117(byte(k))
+data A118(int N)
+data B118(byte N)
+A118 | B118 Pick118(int k) => k > 118 ? A118(k) : B118(byte(k))
+data A119(int N)
+data B119(byte N)
+A119 | B119 Pick119(int k) => k > 119 ? A119(k) : B119(byte(k))
+data A120(int N)
+data B120(byte N)
+A120 | B120 Pick120(int k) => k > 120 ? A120(k) : B120(byte(k))
+data A121(int N)
+data B121(byte N)
+A121 | B121 Pick121(int k) => k > 121 ? A121(k) : B121(byte(k))
+data A122(int N)
+data B122(byte N)
+A122 | B122 Pick122(int k) => k > 122 ? A122(k) : B122(byte(k))
+data A123(int N)
+data B123(byte N)
+A123 | B123 Pick123(int k) => k > 123 ? A123(k) : B123(byte(k))
+data A124(int N)
+data B124(byte N)
+A124 | B124 Pick124(int k) => k > 124 ? A124(k) : B124(byte(k))
+data A125(int N)
+data B125(byte N)
+A125 | B125 Pick125(int k) => k > 125 ? A125(k) : B125(byte(k))
+data A126(int N)
+data B126(byte N)
+A126 | B126 Pick126(int k) => k > 126 ? A126(k) : B126(byte(k))
+data A127(int N)
+data B127(byte N)
+A127 | B127 Pick127(int k) => k > 127 ? A127(k) : B127(byte(k))
+data A128(int N)
+data B128(byte N)
+A128 | B128 Pick128(int k) => k > 128 ? A128(k) : B128(byte(k))
+data A129(int N)
+data B129(byte N)
+A129 | B129 Pick129(int k) => k > 129 ? A129(k) : B129(byte(k))
+data Small(byte N)
+data Flag(bool On)
+data Name(string Text)
+data Fault(string Why)
+union Byted(Small, Flag)
+data Pair(Byted Left, Byted Right)
+
+class Shelf(Name? First) {
+    pub mut Name? Top = First
+    pub mut List<Name?> All = [First, null]
+    pub mut Byted Last = Small(1)
+}
+
+Name | Fault Named(int k) => k > 0 ? Name("n{k}") : Fault("none at {k}")
+
+Small | Name | Fault Wider(int k) {
+    if k == 7 {
+        return Small(7)
+    }
+
+    name = Named(k)
+    return name
+}
+
+int | Fault Length(int k) {
+    name = Named(k)
+    return name.Text.Bytes.Count
+}
+
+string Shown(Small | Name | Fault x) => match x {
+    Small s => "small {s.N}"
+    Name n => n.Text
+    Fault f => f.Why
+}
+
+int Round(int k) {
+    mut sum = 0
+    Byted small = Small(byte(k % 200))
+    Byted flag = Flag(k % 2 == 0)
+    pair = Pair(small, flag)
+    mut seen = Map<Byted, int>()
+    seen[small] = 1
+    seen[flag] = 2
+    seen[pair.Left] = 3
+    if pair == Pair(small, flag) && small != flag {
+        sum = sum + seen.Count + (seen[flag] ?? 0) + (seen[small] ?? 0)
+    }
+
+    for x in [pair.Left, pair.Right] {
+        sum = sum + match x {
+            Small s => int(s.N)
+            Flag f => f.On ? 1 : 0
+        }
+    }
+
+    shelf = Shelf(k % 3 == 0 ? null : Name("shelf {k}"))
+    held = shelf.Top ?? Name("nothing")
+    shelf.Top = null
+    shelf.All[1] = held
+    shelf.All[0] = shelf.All[1]
+    shelf.Last = flag
+    sum = sum + held.Text.Bytes.Count + (shelf.Top?.Text ?? "").Bytes.Count + (shelf.All[0]?.Text ?? "").Bytes.Count
+    if shelf.Last == flag && shelf.Top == null {
+        sum = sum + 1
+    }
+
+    length = Length(k - 5) else {
+        Fault f => f.Why.Bytes.Count
+    }
+    text = "{Shown(Wider(k))} {Shown(Wider(k - 9))} {pair} {shelf.All}"
+    return sum + length + text.Bytes.Count
+}
+mut total = 0
+match Pick0(60) {
+    A0 a => total = total + a.N
+    B0 b => total = total + int(b.N) * 2
+}
+match Pick1(60) {
+    A1 a => total = total + a.N
+    B1 b => total = total + int(b.N) * 2
+}
+match Pick2(60) {
+    A2 a => total = total + a.N
+    B2 b => total = total + int(b.N) * 2
+}
+match Pick3(60) {
+    A3 a => total = total + a.N
+    B3 b => total = total + int(b.N) * 2
+}
+match Pick4(60) {
+    A4 a => total = total + a.N
+    B4 b => total = total + int(b.N) * 2
+}
+match Pick5(60) {
+    A5 a => total = total + a.N
+    B5 b => total = total + int(b.N) * 2
+}
+match Pick6(60) {
+    A6 a => total = total + a.N
+    B6 b => total = total + int(b.N) * 2
+}
+match Pick7(60) {
+    A7 a => total = total + a.N
+    B7 b => total = total + int(b.N) * 2
+}
+match Pick8(60) {
+    A8 a => total = total + a.N
+    B8 b => total = total + int(b.N) * 2
+}
+match Pick9(60) {
+    A9 a => total = total + a.N
+    B9 b => total = total + int(b.N) * 2
+}
+match Pick10(60) {
+    A10 a => total = total + a.N
+    B10 b => total = total + int(b.N) * 2
+}
+match Pick11(60) {
+    A11 a => total = total + a.N
+    B11 b => total = total + int(b.N) * 2
+}
+match Pick12(60) {
+    A12 a => total = total + a.N
+    B12 b => total = total + int(b.N) * 2
+}
+match Pick13(60) {
+    A13 a => total = total + a.N
+    B13 b => total = total + int(b.N) * 2
+}
+match Pick14(60) {
+    A14 a => total = total + a.N
+    B14 b => total = total + int(b.N) * 2
+}
+match Pick15(60) {
+    A15 a => total = total + a.N
+    B15 b => total = total + int(b.N) * 2
+}
+match Pick16(60) {
+    A16 a => total = total + a.N
+    B16 b => total = total + int(b.N) * 2
+}
+match Pick17(60) {
+    A17 a => total = total + a.N
+    B17 b => total = total + int(b.N) * 2
+}
+match Pick18(60) {
+    A18 a => total = total + a.N
+    B18 b => total = total + int(b.N) * 2
+}
+match Pick19(60) {
+    A19 a => total = total + a.N
+    B19 b => total = total + int(b.N) * 2
+}
+match Pick20(60) {
+    A20 a => total = total + a.N
+    B20 b => total = total + int(b.N) * 2
+}
+match Pick21(60) {
+    A21 a => total = total + a.N
+    B21 b => total = total + int(b.N) * 2
+}
+match Pick22(60) {
+    A22 a => total = total + a.N
+    B22 b => total = total + int(b.N) * 2
+}
+match Pick23(60) {
+    A23 a => total = total + a.N
+    B23 b => total = total + int(b.N) * 2
+}
+match Pick24(60) {
+    A24 a => total = total + a.N
+    B24 b => total = total + int(b.N) * 2
+}
+match Pick25(60) {
+    A25 a => total = total + a.N
+    B25 b => total = total + int(b.N) * 2
+}
+match Pick26(60) {
+    A26 a => total = total + a.N
+    B26 b => total = total + int(b.N) * 2
+}
+match Pick27(60) {
+    A27 a => total = total + a.N
+    B27 b => total = total + int(b.N) * 2
+}
+match Pick28(60) {
+    A28 a => total = total + a.N
+    B28 b => total = total + int(b.N) * 2
+}
+match Pick29(60) {
+    A29 a => total = total + a.N
+    B29 b => total = total + int(b.N) * 2
+}
+match Pick30(60) {
+    A30 a => total = total + a.N
+    B30 b => total = total + int(b.N) * 2
+}
+match Pick31(60) {
+    A31 a => total = total + a.N
+    B31 b => total = total + int(b.N) * 2
+}
+match Pick32(60) {
+    A32 a => total = total + a.N
+    B32 b => total = total + int(b.N) * 2
+}
+match Pick33(60) {
+    A33 a => total = total + a.N
+    B33 b => total = total + int(b.N) * 2
+}
+match Pick34(60) {
+    A34 a => total = total + a.N
+    B34 b => total = total + int(b.N) * 2
+}
+match Pick35(60) {
+    A35 a => total = total + a.N
+    B35 b => total = total + int(b.N) * 2
+}
+match Pick36(60) {
+    A36 a => total = total + a.N
+    B36 b => total = total + int(b.N) * 2
+}
+match Pick37(60) {
+    A37 a => total = total + a.N
+    B37 b => total = total + int(b.N) * 2
+}
+match Pick38(60) {
+    A38 a => total = total + a.N
+    B38 b => total = total + int(b.N) * 2
+}
+match Pick39(60) {
+    A39 a => total = total + a.N
+    B39 b => total = total + int(b.N) * 2
+}
+match Pick40(60) {
+    A40 a => total = total + a.N
+    B40 b => total = total + int(b.N) * 2
+}
+match Pick41(60) {
+    A41 a => total = total + a.N
+    B41 b => total = total + int(b.N) * 2
+}
+match Pick42(60) {
+    A42 a => total = total + a.N
+    B42 b => total = total + int(b.N) * 2
+}
+match Pick43(60) {
+    A43 a => total = total + a.N
+    B43 b => total = total + int(b.N) * 2
+}
+match Pick44(60) {
+    A44 a => total = total + a.N
+    B44 b => total = total + int(b.N) * 2
+}
+match Pick45(60) {
+    A45 a => total = total + a.N
+    B45 b => total = total + int(b.N) * 2
+}
+match Pick46(60) {
+    A46 a => total = total + a.N
+    B46 b => total = total + int(b.N) * 2
+}
+match Pick47(60) {
+    A47 a => total = total + a.N
+    B47 b => total = total + int(b.N) * 2
+}
+match Pick48(60) {
+    A48 a => total = total + a.N
+    B48 b => total = total + int(b.N) * 2
+}
+match Pick49(60) {
+    A49 a => total = total + a.N
+    B49 b => total = total + int(b.N) * 2
+}
+match Pick50(60) {
+    A50 a => total = total + a.N
+    B50 b => total = total + int(b.N) * 2
+}
+match Pick51(60) {
+    A51 a => total = total + a.N
+    B51 b => total = total + int(b.N) * 2
+}
+match Pick52(60) {
+    A52 a => total = total + a.N
+    B52 b => total = total + int(b.N) * 2
+}
+match Pick53(60) {
+    A53 a => total = total + a.N
+    B53 b => total = total + int(b.N) * 2
+}
+match Pick54(60) {
+    A54 a => total = total + a.N
+    B54 b => total = total + int(b.N) * 2
+}
+match Pick55(60) {
+    A55 a => total = total + a.N
+    B55 b => total = total + int(b.N) * 2
+}
+match Pick56(60) {
+    A56 a => total = total + a.N
+    B56 b => total = total + int(b.N) * 2
+}
+match Pick57(60) {
+    A57 a => total = total + a.N
+    B57 b => total = total + int(b.N) * 2
+}
+match Pick58(60) {
+    A58 a => total = total + a.N
+    B58 b => total = total + int(b.N) * 2
+}
+match Pick59(60) {
+    A59 a => total = total + a.N
+    B59 b => total = total + int(b.N) * 2
+}
+match Pick60(60) {
+    A60 a => total = total + a.N
+    B60 b => total = total + int(b.N) * 2
+}
+match Pick61(60) {
+    A61 a => total = total + a.N
+    B61 b => total = total + int(b.N) * 2
+}
+match Pick62(60) {
+    A62 a => total = total + a.N
+    B62 b => total = total + int(b.N) * 2
+}
+match Pick63(60) {
+    A63 a => total = total + a.N
+    B63 b => total = total + int(b.N) * 2
+}
+match Pick64(60) {
+    A64 a => total = total + a.N
+    B64 b => total = total + int(b.N) * 2
+}
+match Pick65(60) {
+    A65 a => total = total + a.N
+    B65 b => total = total + int(b.N) * 2
+}
+match Pick66(60) {
+    A66 a => total = total + a.N
+    B66 b => total = total + int(b.N) * 2
+}
+match Pick67(60) {
+    A67 a => total = total + a.N
+    B67 b => total = total + int(b.N) * 2
+}
+match Pick68(60) {
+    A68 a => total = total + a.N
+    B68 b => total = total + int(b.N) * 2
+}
+match Pick69(60) {
+    A69 a => total = total + a.N
+    B69 b => total = total + int(b.N) * 2
+}
+match Pick70(60) {
+    A70 a => total = total + a.N
+    B70 b => total = total + int(b.N) * 2
+}
+match Pick71(60) {
+    A71 a => total = total + a.N
+    B71 b => total = total + int(b.N) * 2
+}
+match Pick72(60) {
+    A72 a => total = total + a.N
+    B72 b => total = total + int(b.N) * 2
+}
+match Pick73(60) {
+    A73 a => total = total + a.N
+    B73 b => total = total + int(b.N) * 2
+}
+match Pick74(60) {
+    A74 a => total = total + a.N
+    B74 b => total = total + int(b.N) * 2
+}
+match Pick75(60) {
+    A75 a => total = total + a.N
+    B75 b => total = total + int(b.N) * 2
+}
+match Pick76(60) {
+    A76 a => total = total + a.N
+    B76 b => total = total + int(b.N) * 2
+}
+match Pick77(60) {
+    A77 a => total = total + a.N
+    B77 b => total = total + int(b.N) * 2
+}
+match Pick78(60) {
+    A78 a => total = total + a.N
+    B78 b => total = total + int(b.N) * 2
+}
+match Pick79(60) {
+    A79 a => total = total + a.N
+    B79 b => total = total + int(b.N) * 2
+}
+match Pick80(60) {
+    A80 a => total = total + a.N
+    B80 b => total = total + int(b.N) * 2
+}
+match Pick81(60) {
+    A81 a => total = total + a.N
+    B81 b => total = total + int(b.N) * 2
+}
+match Pick82(60) {
+    A82 a => total = total + a.N
+    B82 b => total = total + int(b.N) * 2
+}
+match Pick83(60) {
+    A83 a => total = total + a.N
+    B83 b => total = total + int(b.N) * 2
+}
+match Pick84(60) {
+    A84 a => total = total + a.N
+    B84 b => total = total + int(b.N) * 2
+}
+match Pick85(60) {
+    A85 a => total = total + a.N
+    B85 b => total = total + int(b.N) * 2
+}
+match Pick86(60) {
+    A86 a => total = total + a.N
+    B86 b => total = total + int(b.N) * 2
+}
+match Pick87(60) {
+    A87 a => total = total + a.N
+    B87 b => total = total + int(b.N) * 2
+}
+match Pick88(60) {
+    A88 a => total = total + a.N
+    B88 b => total = total + int(b.N) * 2
+}
+match Pick89(60) {
+    A89 a => total = total + a.N
+    B89 b => total = total + int(b.N) * 2
+}
+match Pick90(60) {
+    A90 a => total = total + a.N
+    B90 b => total = total + int(b.N) * 2
+}
+match Pick91(60) {
+    A91 a => total = total + a.N
+    B91 b => total = total + int(b.N) * 2
+}
+match Pick92(60) {
+    A92 a => total = total + a.N
+    B92 b => total = total + int(b.N) * 2
+}
+match Pick93(60) {
+    A93 a => total = total + a.N
+    B93 b => total = total + int(b.N) * 2
+}
+match Pick94(60) {
+    A94 a => total = total + a.N
+    B94 b => total = total + int(b.N) * 2
+}
+match Pick95(60) {
+    A95 a => total = total + a.N
+    B95 b => total = total + int(b.N) * 2
+}
+match Pick96(60) {
+    A96 a => total = total + a.N
+    B96 b => total = total + int(b.N) * 2
+}
+match Pick97(60) {
+    A97 a => total = total + a.N
+    B97 b => total = total + int(b.N) * 2
+}
+match Pick98(60) {
+    A98 a => total = total + a.N
+    B98 b => total = total + int(b.N) * 2
+}
+match Pick99(60) {
+    A99 a => total = total + a.N
+    B99 b => total = total + int(b.N) * 2
+}
+match Pick100(60) {
+    A100 a => total = total + a.N
+    B100 b => total = total + int(b.N) * 2
+}
+match Pick101(60) {
+    A101 a => total = total + a.N
+    B101 b => total = total + int(b.N) * 2
+}
+match Pick102(60) {
+    A102 a => total = total + a.N
+    B102 b => total = total + int(b.N) * 2
+}
+match Pick103(60) {
+    A103 a => total = total + a.N
+    B103 b => total = total + int(b.N) * 2
+}
+match Pick104(60) {
+    A104 a => total = total + a.N
+    B104 b => total = total + int(b.N) * 2
+}
+match Pick105(60) {
+    A105 a => total = total + a.N
+    B105 b => total = total + int(b.N) * 2
+}
+match Pick106(60) {
+    A106 a => total = total + a.N
+    B106 b => total = total + int(b.N) * 2
+}
+match Pick107(60) {
+    A107 a => total = total + a.N
+    B107 b => total = total + int(b.N) * 2
+}
+match Pick108(60) {
+    A108 a => total = total + a.N
+    B108 b => total = total + int(b.N) * 2
+}
+match Pick109(60) {
+    A109 a => total = total + a.N
+    B109 b => total = total + int(b.N) * 2
+}
+match Pick110(60) {
+    A110 a => total = total + a.N
+    B110 b => total = total + int(b.N) * 2
+}
+match Pick111(60) {
+    A111 a => total = total + a.N
+    B111 b => total = total + int(b.N) * 2
+}
+match Pick112(60) {
+    A112 a => total = total + a.N
+    B112 b => total = total + int(b.N) * 2
+}
+match Pick113(60) {
+    A113 a => total = total + a.N
+    B113 b => total = total + int(b.N) * 2
+}
+match Pick114(60) {
+    A114 a => total = total + a.N
+    B114 b => total = total + int(b.N) * 2
+}
+match Pick115(60) {
+    A115 a => total = total + a.N
+    B115 b => total = total + int(b.N) * 2
+}
+match Pick116(60) {
+    A116 a => total = total + a.N
+    B116 b => total = total + int(b.N) * 2
+}
+match Pick117(60) {
+    A117 a => total = total + a.N
+    B117 b => total = total + int(b.N) * 2
+}
+match Pick118(60) {
+    A118 a => total = total + a.N
+    B118 b => total = total + int(b.N) * 2
+}
+match Pick119(60) {
+    A119 a => total = total + a.N
+    B119 b => total = total + int(b.N) * 2
+}
+match Pick120(60) {
+    A120 a => total = total + a.N
+    B120 b => total = total + int(b.N) * 2
+}
+match Pick121(60) {
+    A121 a => total = total + a.N
+    B121 b => total = total + int(b.N) * 2
+}
+match Pick122(60) {
+    A122 a => total = total + a.N
+    B122 b => total = total + int(b.N) * 2
+}
+match Pick123(60) {
+    A123 a => total = total + a.N
+    B123 b => total = total + int(b.N) * 2
+}
+match Pick124(60) {
+    A124 a => total = total + a.N
+    B124 b => total = total + int(b.N) * 2
+}
+match Pick125(60) {
+    A125 a => total = total + a.N
+    B125 b => total = total + int(b.N) * 2
+}
+match Pick126(60) {
+    A126 a => total = total + a.N
+    B126 b => total = total + int(b.N) * 2
+}
+match Pick127(60) {
+    A127 a => total = total + a.N
+    B127 b => total = total + int(b.N) * 2
+}
+match Pick128(60) {
+    A128 a => total = total + a.N
+    B128 b => total = total + int(b.N) * 2
+}
+match Pick129(60) {
+    A129 a => total = total + a.N
+    B129 b => total = total + int(b.N) * 2
+}
+for round in 1..300 {
+    total = total + Round(round)
+}
+
+print(total)
+
+//// fenced
+// expect: output
+// | 340
+// build: test
+
+// an argument that keeps the cases of a call with a void success is let go of once
+data N(string S, List<int> Items)
+
+void | N F(int i) {
+    if i % 3 > 0 {
+        return N("s{i}", [i, i])
+    }
+}
+
+class Keeper(mut int Seen) {
+    pub void Take(void | N v) {
+        match v {
+            void => this.Seen = this.Seen + 1
+            N n => this.Seen = this.Seen + n.Items.Count
+        }
+    }
+}
+
+int Size(void | N v) => match v {
+    void => 0
+    N n => n.Items.Count
+}
+
+int Both(void | N a, void | N b) => Size(a) + Size(b)
+
+k = Keeper(0)
+mut sum = 0
+for i in 0..<60 {
+    k.Take(F(i))
+    sum = sum + Both(F(i), b: F(i + 1)) + Size(F(i))
+}
+
+print(k.Seen + sum)
+
+//// counted
+// expect: output
+// | 1700
+// build: test
+
+// an argument that keeps the cases of a call with a void success is let go of once
+data N(string S, List<int> Items)
+
+void | N F(int i) {
+    if i % 3 > 0 {
+        return N("s{i}", [i, i])
+    }
+}
+
+class Keeper(mut int Seen) {
+    pub void Take(void | N v) {
+        match v {
+            void => this.Seen = this.Seen + 1
+            N n => this.Seen = this.Seen + n.Items.Count
+        }
+    }
+}
+
+int Size(void | N v) => match v {
+    void => 0
+    N n => n.Items.Count
+}
+
+int Both(void | N a, void | N b) => Size(a) + Size(b)
+
+k = Keeper(0)
+mut sum = 0
+for i in 0..<300 {
+    k.Take(F(i))
+    sum = sum + Both(F(i), b: F(i + 1)) + Size(F(i))
+}
+
+print(k.Seen + sum)
+
+//// fenced
+// expect: output
+// | 3084
+// build: test
+
+// blocks of instances of generic data types are let go of once (D1, D5, D6, T19, R1, U12)
+data Node<T>(T Value, Node<T>? Rest)
+data Both<T>(T A, T B)
+union Tree(int, Both<Tree>)
+
+data Plain(int N)
+data Sub<U>(U X) : Plain
+data Keyed(int N)
+data By<U: Key>(U X) : Keyed
+
+actor Desk {
+    mut Plain held = Plain(0)
+    mut Node<string>? kept = null
+
+    pub Plain Swap(Plain p) {
+        old = held
+        held = p
+        return old
+    }
+
+    pub Node<string>? Push(string value) {
+        kept = Node<string>(value, kept)
+        return kept
+    }
+}
+
+int Count<T>(Node<T>? n) => n == null ? 0 : 1 + Count(n.Rest)
+
+int Sum(Tree t) => match t {
+    int n => n
+    Both<Tree> b => Sum(b.A) + Sum(b.B)
+}
+
+int Size(Plain p) => match p {
+    Sub<string> s => s.X.Bytes.Count
+    Sub<List<string>> s => s.X.Count + s.X[0].Bytes.Count
+    Sub<Plain> s => 1 + Size(s.X)
+    else => p.N
+}
+
+int Walk(int seed, Desk to) {
+    text = "t{seed}"
+    mut sum = Size(to.Swap(Sub<string>(seed, text)))
+    sum = sum + Size(to.Swap(Sub<List<string>>(seed, [text, "{text}b"])))
+    got = to.Swap(Sub<Plain>(seed, Sub<string>(1, text)))
+    sum = sum + Size(got) + Size(got with { N = 3 })
+    mut List<Plain> all = [got, Sub<string>(2, text), Plain(4)]
+    copy = all
+    all[0] = Sub<Plain>(1, all[1])
+    for p in copy {
+        sum = sum + Size(p)
+    }
+
+    sum = sum + Size(all[0]) + (all[1] == Sub<string>(2, text) ? 1 : 0)
+    mut seen = Map<Keyed, string>()
+    seen[By<string>(1, text)] = text
+    seen[By<int>(1, seed)] = "{text}{text}"
+    seen[By<string>(1, text)] = "c"
+    sum = sum + seen.Count + (seen[By<int>(1, seed)] ?? "").Bytes.Count
+    mut Tree tree = Both<Tree>(seed, Both<Tree>(1, 2))
+    before = tree
+    tree = Both<Tree>(tree, 5)
+    sum = sum + Sum(tree) - Sum(before)
+    mut chain = Node<Plain>(got, null)
+    first = chain
+    chain = Node<Plain>(Sub<string>(3, text), chain)
+    chain.Value = Plain(6)
+    return sum + Count(chain) + Count(first) + Size(chain.Value)
+}
+
+desk = spawn Desk()
+mut total = 0
+mut round = 0
+while round < 60 {
+    total = total + Walk(round % 12, desk)
+    total = total + Count(desk.Push("p{round}")) % 7
+    round = round + 1
+}
+
+print(total)
+
+//// counted
+// expect: output
+// | 15449
+// build: test
+
+// blocks of instances of generic data types are let go of once (D1, D5, D6, T19, R1, U12)
+data Node<T>(T Value, Node<T>? Rest)
+data Both<T>(T A, T B)
+union Tree(int, Both<Tree>)
+
+data Plain(int N)
+data Sub<U>(U X) : Plain
+data Keyed(int N)
+data By<U: Key>(U X) : Keyed
+
+actor Desk {
+    mut Plain held = Plain(0)
+    mut Node<string>? kept = null
+
+    pub Plain Swap(Plain p) {
+        old = held
+        held = p
+        return old
+    }
+
+    pub Node<string>? Push(string value) {
+        kept = Node<string>(value, kept)
+        return kept
+    }
+}
+
+int Count<T>(Node<T>? n) => n == null ? 0 : 1 + Count(n.Rest)
+
+int Sum(Tree t) => match t {
+    int n => n
+    Both<Tree> b => Sum(b.A) + Sum(b.B)
+}
+
+int Size(Plain p) => match p {
+    Sub<string> s => s.X.Bytes.Count
+    Sub<List<string>> s => s.X.Count + s.X[0].Bytes.Count
+    Sub<Plain> s => 1 + Size(s.X)
+    else => p.N
+}
+
+int Walk(int seed, Desk to) {
+    text = "t{seed}"
+    mut sum = Size(to.Swap(Sub<string>(seed, text)))
+    sum = sum + Size(to.Swap(Sub<List<string>>(seed, [text, "{text}b"])))
+    got = to.Swap(Sub<Plain>(seed, Sub<string>(1, text)))
+    sum = sum + Size(got) + Size(got with { N = 3 })
+    mut List<Plain> all = [got, Sub<string>(2, text), Plain(4)]
+    copy = all
+    all[0] = Sub<Plain>(1, all[1])
+    for p in copy {
+        sum = sum + Size(p)
+    }
+
+    sum = sum + Size(all[0]) + (all[1] == Sub<string>(2, text) ? 1 : 0)
+    mut seen = Map<Keyed, string>()
+    seen[By<string>(1, text)] = text
+    seen[By<int>(1, seed)] = "{text}{text}"
+    seen[By<string>(1, text)] = "c"
+    sum = sum + seen.Count + (seen[By<int>(1, seed)] ?? "").Bytes.Count
+    mut Tree tree = Both<Tree>(seed, Both<Tree>(1, 2))
+    before = tree
+    tree = Both<Tree>(tree, 5)
+    sum = sum + Sum(tree) - Sum(before)
+    mut chain = Node<Plain>(got, null)
+    first = chain
+    chain = Node<Plain>(Sub<string>(3, text), chain)
+    chain.Value = Plain(6)
+    return sum + Count(chain) + Count(first) + Size(chain.Value)
+}
+
+desk = spawn Desk()
+mut total = 0
+mut round = 0
+while round < 300 {
+    total = total + Walk(round % 12, desk)
+    total = total + Count(desk.Push("p{round}")) % 7
+    round = round + 1
+}
+
+print(total)
+
+//// fenced
+// expect: output
+// | 19980
+// build: test
+
+// related types and weak references to them that cross are let go of once (U12, R3, K6, K8, D6, R1)
+class Base(mut int N, mut weak Base? Up) {
+    pub virtual int Size() => N
+}
+
+class Leaf(string Name, int S) : Base(S, null) {
+    pub override int Size() => N + Name.Bytes.Count
+}
+
+data Shape(string Name)
+data Dot(Base Of) : Shape
+class Key(string Name) equal by Name
+class Tree(mut List<Base> Kids, List<weak Base?> Seen, Shape Mark)
+
+actor Hub {
+    pub int Sum(Tree t) {
+        mut total = t.Mark.Name.Bytes.Count + (t.Seen[0]?.Size() ?? 1000)
+        for k in t.Kids {
+            total = total + k.Size() + (k.Up?.Size() ?? 100)
+        }
+
+        for w in t.Seen {
+            total = total + (w?.Size() ?? 10)
+        }
+
+        return total
+    }
+
+    pub int Found(Map<Key, Base> m, Key k) => m[k]?.Size() ?? 1000
+}
+
+int Points(Base top, string name) {
+    gone = Leaf("gone{name}", 1)
+    mut weak Base? at = gone
+    mut read = at?.Size() ?? 0
+    at = top
+    at = at
+    top.Up = at
+    read = read + (at?.Size() ?? 0) + (match top.Up {
+        Leaf l => l.Name.Bytes.Count
+        Base b => b.N
+        null => 0
+    })
+    top.Up = null
+    return read
+}
+
+int Round(Hub hub, int n) {
+    top = Leaf("top{n}", 1)
+    kid = Leaf("kid{n}", 2)
+    kid.Up = top
+    lone = Leaf("lone{n}", 3)
+    mut tree = Tree([top, kid, top], [top, lone, null, kid], Dot("mark{n}", kid))
+    mut total = hub.Sum(copy tree) + Points(top, "x{n}")
+    mut kept = Map<Key, Base>()
+    for i in 0..<12 {
+        kept[Key("{n}k{i}")] = i % 2 == 0 ? top : Leaf("v{i}", i)
+    }
+
+    even = Key("{n}k0")
+    odd = Key("{n}k7")
+    total = total + hub.Found(copy kept, even) + hub.Found(copy kept, odd)
+    tree.Kids.Clear()
+    total = total + hub.Sum(move tree)
+    return total % 1000
+}
+
+adder = spawn Hub()
+mut sums = 0
+mut round = 0
+while round < 60 {
+    sums = sums + Round(adder, round % 10)
+    round = round + 1
+}
+print(sums)
+
+//// counted
+// expect: output
+// | 99900
+// build: test
+
+// related types and weak references to them that cross are let go of once (U12, R3, K6, K8, D6, R1)
+class Base(mut int N, mut weak Base? Up) {
+    pub virtual int Size() => N
+}
+
+class Leaf(string Name, int S) : Base(S, null) {
+    pub override int Size() => N + Name.Bytes.Count
+}
+
+data Shape(string Name)
+data Dot(Base Of) : Shape
+class Key(string Name) equal by Name
+class Tree(mut List<Base> Kids, List<weak Base?> Seen, Shape Mark)
+
+actor Hub {
+    pub int Sum(Tree t) {
+        mut total = t.Mark.Name.Bytes.Count + (t.Seen[0]?.Size() ?? 1000)
+        for k in t.Kids {
+            total = total + k.Size() + (k.Up?.Size() ?? 100)
+        }
+
+        for w in t.Seen {
+            total = total + (w?.Size() ?? 10)
+        }
+
+        return total
+    }
+
+    pub int Found(Map<Key, Base> m, Key k) => m[k]?.Size() ?? 1000
+}
+
+int Points(Base top, string name) {
+    gone = Leaf("gone{name}", 1)
+    mut weak Base? at = gone
+    mut read = at?.Size() ?? 0
+    at = top
+    at = at
+    top.Up = at
+    read = read + (at?.Size() ?? 0) + (match top.Up {
+        Leaf l => l.Name.Bytes.Count
+        Base b => b.N
+        null => 0
+    })
+    top.Up = null
+    return read
+}
+
+int Round(Hub hub, int n) {
+    top = Leaf("top{n}", 1)
+    kid = Leaf("kid{n}", 2)
+    kid.Up = top
+    lone = Leaf("lone{n}", 3)
+    mut tree = Tree([top, kid, top], [top, lone, null, kid], Dot("mark{n}", kid))
+    mut total = hub.Sum(copy tree) + Points(top, "x{n}")
+    mut kept = Map<Key, Base>()
+    for i in 0..<12 {
+        kept[Key("{n}k{i}")] = i % 2 == 0 ? top : Leaf("v{i}", i)
+    }
+
+    even = Key("{n}k0")
+    odd = Key("{n}k7")
+    total = total + hub.Found(copy kept, even) + hub.Found(copy kept, odd)
+    tree.Kids.Clear()
+    total = total + hub.Sum(move tree)
+    return total % 1000
+}
+
+adder = spawn Hub()
+mut sums = 0
+mut round = 0
+while round < 300 {
+    sums = sums + Round(adder, round % 10)
+    round = round + 1
+}
+print(sums)
+
+//// fenced
+// expect: output
+// | asked Users from 3 to 3
+// | []
+// | --
+// | asked Users by Email from a to a
+// | []
+// | --
+// | asked Users by Age from 1 to 1
+// | []
+// | --
+// | asked Users after 3
+// | []
+// | --
+// | asked Users by City after a
+// | []
+// | --
+// | asked Users by Age from 1 to 1
+// | []
+// | --
+// | asked Users by Age from 1 to 9
+// | []
+// | --
+// | asked Users by Age after 1 before 9
+// | []
+// | --
+// | asked Users by Age from 9
+// | []
+// | --
+// | asked Users by Age from 9 to 9
+// | []
+// | --
+// | asked Users by Age from 4 to 4
+// | []
+// | --
+// | asked Users by Age before 6
+// | []
+// | --
+// | asked Users by Age from 3 to 3
+// | 0
+// | --
+// | asked Users by Age
+// | []
+// | --
+// | asked Users by Age from 3 to 3
+// | []
+// | --
+// | asked Users by Active from true to true
+// | []
+// | --
+// | asked Users by Active from false to false
+// | []
+// | --
+// | asked Users by City null
+// | []
+// | --
+// | asked Users by City null
+// | []
+// | --
+// | asked Users by City
+// | []
+// | --
+// | asked Users by Email from a to a
+// | false
+// | --
+// | asked Users by Email from ab before ab+
+// | []
+// | --
+// | asked Users by Email from a before m+
+// | []
+// | --
+// | asked Users by Email from m before m+
+// | []
+// | --
+// | asked Users by Email from m before mz
+// | []
+// | --
+// | asked Users by Age from 4 to 4
+// | asked Users by Age from 9 to 9
+// | []
+// | --
+// | asked Users from 3 to 3
+// | []
+// | --
+// | asked Users from 7 to 7
+// | asked Users from 8 to 8
+// | []
+// | --
+// | asked Users by Age from 4 to 4
+// | asked Users by Age from 9 to 9
+// | []
+// | --
+// | asked Users from 3 to 3
+// | []
+// | --
+// | asked Users by Age from 3 to 3
+// | []
+// | --
+// | asked Users by Age after 3
+// | []
+// | --
+// | asked Users from 7 to 7
+// | []
+// | --
+// | asked Users by Age from 5 to 5
+// | asked Users by Age from 3 to 3
+// | null
+// | --
+// | asked Users
+// | []
+// | --
+// | asked Users by City null
+// | []
+// | --
+// | asked Users by City null
+// | []
+// | --
+// | asked Users by Age after 4
+// | []
+// | --
+// | asked Users by Age after 4
+// | []
+// | --
+// | asked Users after 4
+// | []
+// | --
+// | asked Users
+// | []
+// | --
+// | asked Orders by Day from 5 to 5
+// | []
+// | --
+// | asked Orders by Buyer from Ref { Key = 3 } to Ref { Key = 3 }
+// | []
+// | --
+// | asked Orders by Buyer from Ref { Key = 3 } to Ref { Key = 3 }
+// | []
+// | --
+// | asked Orders by Buyer
+// | []
+// | --
+// | asked Orders by Buyer from Ref { Key = 3 } to Ref { Key = 3 }
+// | []
+// | --
+// | asked Orders by Giver from Ref { Key = 3 } to Ref { Key = 3 }
+// | []
+// | --
+// | asked Orders by Giver null
+// | []
+// | --
+// | asked Orders by Giver from Ref { Key = 3 } to Ref { Key = 3 }
+// | []
+// | --
+// | asked Users by reference
+// | asked Orders
+// | []
+// | --
+// | asked Users by reference
+// | asked Orders
+// | []
+// | --
+// | asked Users by reference
+// | asked Orders
+// | []
+// | --
+// | asked Users by reference
+// | asked Orders
+// | []
+// | --
+// | asked Orders from 3 to 3
+// | asked Orders from 4 to 4
+// | []
+// | --
+// | asked Users from 3 to 3
+// | asked Users from 4 to 4
+// | []
+// | --
+// | asked Users by Age from 3 to 3
+// | asked Users by Age from 4 to 4
+// | [3, 4]
+// | --
+// | asked Users by Age after 3
+// | asked Users by Age after 4
+// | []
+// | --
+// | asked Orders by Buyer from Ref { Key = 3 } to Ref { Key = 3 }
+// | asked Orders by Buyer from Ref { Key = 4 } to Ref { Key = 4 }
+// | []
+// | --
+// | asked Users
+// | []
+// | --
+// | asked Orders by Day from 5 to 5
+// | []
+// | --
+// | asked Users by Age from 4 to 4
+// | []
+// | --
+// | asked Users by Age
+// | []
+// | --
+// | asked Users by Age backwards
+// | []
+// | --
+// | asked Users by Age after 3 backwards
+// | []
+// | --
+// | asked Users backwards
+// | null
+// | --
+// | asked Users by Age from 3 to 3 backwards
+// | null
+// | --
+// | asked Users backwards
+// | null
+// | --
+// | asked Users by Age
+// | null
+// | --
+// | asked Users by Age backwards
+// | null
+// | --
+// | asked Users by Age before 9 backwards
+// | null
+// | --
+// | asked Users
+// | []
+// | --
+// | asked Users
+// | []
+// | --
+// | asked Users by Age from 1 to 1
+// | []
+// | --
+// | asked Users
+// | []
+// | --
+// | asked Users
+// | null
+// | --
+// | asked Users
+// | false
+// | --
+// | asked Users by Age from 1 to 1
+// | []
+// | --
+// | asked Users from 3 to 3
+// | null
+// | --
+// | true
+// build: test
+// allow: raw
+
+// a query asks a table by the index that the compiler picks
+data KeyAttribute : Attribute
+data UniqueAttribute : Attribute
+data IndexAttribute : Attribute
+
+data StoreFailed(string Why)
+data Waits
+data TableWays(int Version)
+
+// the key of a row, which a store has an index of wherever it stands
+data Ref<V>(int Key)
+
+class AnyCursor<K, V> {
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+// a row that goes, or another one in its place, and what became of all that a query found
+data RowChange(string Key, bool Stays)
+data StillUsed(string Field)
+data Taken(string Field)
+data Unsure
+data Said(int Rows, string? Against) {
+    pub vouch pure int | StillUsed Deleted<V>() {
+        field = Against
+        if field != null {
+            return StillUsed(field)
+        }
+        return Rows
+    }
+    pub vouch pure int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Updated<V>() => Rows
+}
+data Served<R>(R Said, int? Once)
+
+// the rows that a `Ref` names, one by one
+class NamedRows<K, V> {
+    pub V Row(K key) {
+        throw "no row"
+    }
+    pub F Field<F>(K key, int n) {
+        throw "no row"
+    }
+}
+
+class Cursor<K, V> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+class IndexCursor<K, V, P> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub K Key() {
+        throw "no row"
+    }
+    pub P Value() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+string InText<T>(T value) {
+    match T.Kind {
+        TypeKind.Enum => return ""
+        else => return "{value}"
+    }
+}
+
+string Between<T>(T? from, bool after, T? to, bool itself, bool back) {
+    mut said = ""
+    if from != null {
+        said = "{(after ? " after " : " from ")}{InText(from)}"
+    }
+    if to != null {
+        said = "{said}{(itself ? " to " : " before ")}{InText(to)}"
+    }
+    return "{said}{(back ? " backwards" : "")}"
+}
+
+class Inside {
+    pub vouch pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, TableWays ways, K? from, bool after, K? to, bool itself, bool back) {
+        print("asked {table}{Between(from, after, to, itself, back)}")
+        return Cursor<K, V>()
+    }
+
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, TableWays ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) {
+        print("asked {table} by {field}{Between(from, after, to, itself, back)}{(nulls == 1 ? " null" : "")}")
+        return IndexCursor<K, V, P>()
+    }
+
+    pub vouch pure NamedRows<K, V> | StoreFailed Named<K, V>(string table, TableWays ways) {
+        print("asked {table} by reference")
+        return NamedRows<K, V>()
+    }
+
+    pub pure RowChange Goes<K>(K key) => RowChange(InText(key), false)
+    pub pure RowChange Comes<K, V>(string table, TableWays ways, K key, V row) => RowChange(InText(key), true)
+    pub pure string? EndOf(string start) => "{start}+"
+    pub pure Ref<V>? RefOf<V>(int? key) => key == null ? null : Ref<V>(key)
+}
+
+actor Worker {
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, TableWays) => R | StoreFailed body) => body(Inside(), TableWays(1))
+    pub Served<Said> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, TableWays) => List<RowChange> | StoreFailed finds, bool wait) {
+        them = finds(Inside(), TableWays(1))
+        print("changed {table}, wait {wait}")
+        return Served<Said>(Said(them.Count, null), 1)
+    }
+}
+
+class Place(Inside? Block) {
+    pub Inside? Here() => Block
+    pub TableWays? Known() => Block == null ? null : TableWays(1)
+    pub Worker Asked(int tried) => spawn Worker()
+    pub Said | StoreFailed Change(string table, List<RowChange> them) {
+        print("changed {table} in the block")
+        return Said(them.Count, "Buyer")
+    }
+    pub bool | Unsure Lasts(int? once) {
+        print("lasts")
+        return once != null
+    }
+}
+
+data Table<K, V>([Queried] Place On, string Name)
+
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+block = Shop(Table<int, User>(Place(Inside()), "Users"), Table<int, Order>(Place(Inside()), "Orders"))
+low = args.Count + 3
+string? town = null
+print((from u in shop.Users where u.Age == 1 && u.Email == "a" && u.Id == 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age == 1 && u.Email == "a" && u.Id > 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Id > 3 && u.Age == 1) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age > 1 where u.Id > 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.City != null && u.City > "a" && u.Age > 1) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age == 1 && u.City == "a") else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age >= 1 && u.Age <= 9) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age < 9 && u.Name == "b" where 1 < u.Age) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where !(u.Age < 9)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where !(u.Age != 9)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age == low + 1) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users let most = low * 2 where u.Age < most) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users let a = u.Age where a == 3 count) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users let a = u.Age let b = a order by b take 3 select u.Id) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users let a = u.Age where a == 3 join o in shop.Orders on o.Id == a select o.Day) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Active) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where !u.Active) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.City == null) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.City == town) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.City != null) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users any u.Email == "a") else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Email.StartsWith("ab")) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Email >= "a" && u.Email.StartsWith("m")) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Email.StartsWith("m") && u.Email < "z") else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Email < "mz" && u.Email.StartsWith("m")) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age == 4 || 9 == u.Age) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Id == low || u.Id == 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where [7, 8, 7].Contains(u.Id)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where (u.Age == 4 || u.Age == 9) && u.Id > 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where (u.Age == 4 || u.Age == 9) && u.Id == 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age == long(low)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age < 5000000000L && u.Age > long(low)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where [7L, 5000000000L].Contains(u.Id)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where [5, 3].Contains(u.Age) last) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.Scan() where town == null || u.City == town) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.Scan() where low < 3 || u.City == town) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where low < 3 || u.City == town where u.Age > 4) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where low == 3 || u.City == town where u.Age > 4) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.By(u => u.Age) where u.City == "a" && u.Age > 4) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.By(x => x.Id) where u.Email == "a" && u.Id > 4) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.By(u => u.City).Scan() where low == 3 || u.City == town where u.Age == 4) else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3] join o in shop.Orders.By(o => o.Day) on o.Buyer.Key == i where o.Day == 5 select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders where o.Buyer.Key == 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders where o.Buyer == Ref<User>(low)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders order by o.Buyer.Key take 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders let k = o.Buyer.Key where k == 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders where o.Giver?.Key == 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders where o.Giver?.Key == null) else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3] join o in shop.Orders on o.Giver?.Key == i select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders.Scan() select "{o.Buyer.Name} {o.Giver?.Name ?? "nobody"}") else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders.Scan() select "{(o.Id > 3 ? "{o.Buyer.Name}" : "")}") else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders.Scan() group by o.Buyer order by sum o.Day, Buyer.Key select "{Buyer.Name} {sum o.Day}") else { StoreFailed f => throw f.Why })
+print("--")
+print((from o in shop.Orders.Scan() order by o.Id select "{o.Buyer.Called()} {o.Giver?.Called() ?? "nobody"}") else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3, 4] join o in shop.Orders on o.Id == i select "{i} {(from u in shop.Users where u.Id == o.Buyer.Key count)}") else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3, 4] join u in shop.Users on u.Id == i select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3, 4] join u? in shop.Users on u.Age == i select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3, 4] from u in shop.Users where u.Age > i select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3, 4] join o in shop.Orders on o.Buyer.Key == i select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3, 4] join u in shop.Users.Scan() on u.Name == "n{i}" select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from i in [3, 4] join o in shop.Orders on o.Code == "n{i}" where o.Day == 5 select i) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age == 4 join o in shop.Orders on o.Buyer.Key == u.Id select o.Code) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users order by u.Age take 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users order by u.Age descending, u.Id descending take 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age > 3 order by u.Age descending take 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users order by u.Id last) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.Scan() where low == 4 || u.Age == 3 last) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.Scan() where low == 3 || u.Age == 3 last) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users min u.Age) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users max u.Age) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users where u.Age < 9 max u.Age) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.Scan() where u.Name == "a") else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.Scan() where Adult(u)) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users.Scan() where u.Age == 1) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users take 3) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users first) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in shop.Users any) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in block.Users where u.Age == 1 select u.Name) else { StoreFailed f => throw f.Why })
+print("--")
+print((from u in block.Users where u.Id == 3 first) else { StoreFailed f => throw f.Why })
+print("--")
+int Used() {
+    of = Inside()
+    ways = TableWays(1)
+    texts = [of.Goes(1), of.Comes("t", ways, 1, 2)]
+    return texts.Count + (of.RefOf<User>(1) == null ? 0 : 1)
+}
+print(Used() > 0)
+
+//// fenced
+// expect: output
+// | asked Users from 3 to 3
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Users by Age after 3
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Users
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Users
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Users
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Users by City from a to a
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Users by Age after 3
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Users by Age from 1 to 1
+// | changed Users, wait true
+// | lasts
+// | 0
+// | --
+// | asked Orders by Buyer from Ref { Key = 3 } to Ref { Key = 3 }
+// | changed Orders, wait true
+// | lasts
+// | 0
+// | --
+// | true
+// build: test
+// allow: raw
+
+// a query asks a table by the index that the compiler picks
+data KeyAttribute : Attribute
+data UniqueAttribute : Attribute
+data IndexAttribute : Attribute
+
+data StoreFailed(string Why)
+data Waits
+data TableWays(int Version)
+
+// the key of a row, which a store has an index of wherever it stands
+data Ref<V>(int Key)
+
+class AnyCursor<K, V> {
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+// a row that goes, or another one in its place, and what became of all that a query found
+data RowChange(string Key, bool Stays)
+data StillUsed(string Field)
+data Taken(string Field)
+data Unsure
+data Said(int Rows, string? Against) {
+    pub vouch pure int | StillUsed Deleted<V>() {
+        field = Against
+        if field != null {
+            return StillUsed(field)
+        }
+        return Rows
+    }
+    pub vouch pure int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Updated<V>() => Rows
+}
+data Served<R>(R Said, int? Once)
+
+// the rows that a `Ref` names, one by one
+class NamedRows<K, V> {
+    pub V Row(K key) {
+        throw "no row"
+    }
+    pub F Field<F>(K key, int n) {
+        throw "no row"
+    }
+}
+
+class Cursor<K, V> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+class IndexCursor<K, V, P> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub K Key() {
+        throw "no row"
+    }
+    pub P Value() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+string InText<T>(T value) {
+    match T.Kind {
+        TypeKind.Enum => return ""
+        else => return "{value}"
+    }
+}
+
+string Between<T>(T? from, bool after, T? to, bool itself, bool back) {
+    mut said = ""
+    if from != null {
+        said = "{(after ? " after " : " from ")}{InText(from)}"
+    }
+    if to != null {
+        said = "{said}{(itself ? " to " : " before ")}{InText(to)}"
+    }
+    return "{said}{(back ? " backwards" : "")}"
+}
+
+class Inside {
+    pub vouch pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, TableWays ways, K? from, bool after, K? to, bool itself, bool back) {
+        print("asked {table}{Between(from, after, to, itself, back)}")
+        return Cursor<K, V>()
+    }
+
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, TableWays ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) {
+        print("asked {table} by {field}{Between(from, after, to, itself, back)}{(nulls == 1 ? " null" : "")}")
+        return IndexCursor<K, V, P>()
+    }
+
+    pub vouch pure NamedRows<K, V> | StoreFailed Named<K, V>(string table, TableWays ways) {
+        print("asked {table} by reference")
+        return NamedRows<K, V>()
+    }
+
+    pub pure RowChange Goes<K>(K key) => RowChange(InText(key), false)
+    pub pure RowChange Comes<K, V>(string table, TableWays ways, K key, V row) => RowChange(InText(key), true)
+    pub pure string? EndOf(string start) => "{start}+"
+    pub pure Ref<V>? RefOf<V>(int? key) => key == null ? null : Ref<V>(key)
+}
+
+actor Worker {
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, TableWays) => R | StoreFailed body) => body(Inside(), TableWays(1))
+    pub Served<Said> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, TableWays) => List<RowChange> | StoreFailed finds, bool wait) {
+        them = finds(Inside(), TableWays(1))
+        print("changed {table}, wait {wait}")
+        return Served<Said>(Said(them.Count, null), 1)
+    }
+}
+
+class Place(Inside? Block) {
+    pub Inside? Here() => Block
+    pub TableWays? Known() => Block == null ? null : TableWays(1)
+    pub Worker Asked(int tried) => spawn Worker()
+    pub Said | StoreFailed Change(string table, List<RowChange> them) {
+        print("changed {table} in the block")
+        return Said(them.Count, "Buyer")
+    }
+    pub bool | Unsure Lasts(int? once) {
+        print("lasts")
+        return once != null
+    }
+}
+
+data Table<K, V>([Queried] Place On, string Name)
+
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+User Aged(User u) => u with { Age = u.Age + 1 }
+print((from u in shop.Users where u.Id == 3 delete) else { else => -1 })
+print("--")
+print((from u in shop.Users where u.Age > 3 && u.Name == "b" delete) else { else => -1 })
+print("--")
+print((from u in shop.Users.Scan() delete) else { else => -1 })
+print("--")
+print((from u in shop.Users.Scan() where u.Name == "b" delete) else { else => -1 })
+print("--")
+print((from u in shop.Users take 3 delete) else { else => -1 })
+print("--")
+print((from u in shop.Users.By(u => u.City) where u.Age == 1 && u.City == "a" delete) else { else => -1 })
+print("--")
+print((from u in shop.Users where u.Age > 3 let c = u.City where c != null skip 1 take 2 update u with { Name = c }) else { else => -1 })
+print("--")
+print((from u in shop.Users where u.Age == 1 update Aged(u)) else { else => -1 })
+print("--")
+print((from o in shop.Orders where o.Buyer.Key == 3 update o with { Buyer = Ref<User>(4) }) else { else => -1 })
+print("--")
+int Used() {
+    of = Inside()
+    ways = TableWays(1)
+    texts = [of.Goes(1), of.Comes("t", ways, 1, 2)]
+    return texts.Count + (of.RefOf<User>(1) == null ? 0 : 1)
+}
+print(Used() > 0)
+
+//// fenced
+// expect: output
+// | 2
+// | 3
+// | P { X = 3, Y = 2.5 }
+// | Dot
+// | false
+// | Q { A = P { X = 4, Y = 1.5 }, B = true, C = c, K = B }
+// | 5 0.5 false d A
+// | 7
+// | true
+// | 3
+// | true
+// | true
+// | 5
+// build: test
+// allow: raw
+
+// state of a data type and of a union starts at the constant its declaration writes (R13, F12, D11)
+data Shape
+data Dot : Shape
+enum Kind { A, B }
+data P(int X, double Y = 1.5)
+data Q(P A, bool B, char C, Kind K)
+
+static mut Shape shapeNow = Dot
+static mut Q partsNow = Q(P(4), true, 'c', Kind.B)
+static mut P? pointNow = P(7)
+static mut int | bool eitherNow = 3
+static mut int? countNow = null
+thread static mut ownNow = P(Y: 2.5, X: 1)
+
+int Next() {
+    raw {
+        ownNow = ownNow with { X = ownNow.X + 1 }
+        return ownNow.X
+    }
+}
+
+print(Next())
+print(Next())
+raw {
+    print(ownNow)
+    print(shapeNow)
+    shapeNow = Shape
+    print(shapeNow == Dot)
+    print(partsNow)
+    partsNow = Q(P(partsNow.A.X + 1, 0.5), false, 'd', Kind.A)
+    print("{partsNow.A.X} {partsNow.A.Y} {partsNow.B} {partsNow.C} {partsNow.K}")
+    match pointNow {
+        null => print("none")
+        P q => print(q.X)
+    }
+
+    pointNow = null
+    print(pointNow == null)
+    match eitherNow {
+        int i => print(i)
+        bool b => print(b)
+    }
+
+    eitherNow = true
+    print(eitherNow)
+    print(countNow == null)
+    countNow = 5
+    print(countNow)
+}
+
+//// fenced
+// expect: output
+// | 100
+// build: test
+
+// the blocks of more types than a word has bits are let go of once
+data End
+data T0(int V, T1 | End Rest)
+data T1(int V, T2 | End Rest)
+data T2(int V, T3 | End Rest)
+data T3(int V, T4 | End Rest)
+data T4(int V, T5 | End Rest)
+data T5(int V, T6 | End Rest)
+data T6(int V, T7 | End Rest)
+data T7(int V, T8 | End Rest)
+data T8(int V, T9 | End Rest)
+data T9(int V, T10 | End Rest)
+data T10(int V, T11 | End Rest)
+data T11(int V, T12 | End Rest)
+data T12(int V, T13 | End Rest)
+data T13(int V, T14 | End Rest)
+data T14(int V, T15 | End Rest)
+data T15(int V, T16 | End Rest)
+data T16(int V, T17 | End Rest)
+data T17(int V, T18 | End Rest)
+data T18(int V, T19 | End Rest)
+data T19(int V, T20 | End Rest)
+data T20(int V, T21 | End Rest)
+data T21(int V, T22 | End Rest)
+data T22(int V, T23 | End Rest)
+data T23(int V, T24 | End Rest)
+data T24(int V, T25 | End Rest)
+data T25(int V, T26 | End Rest)
+data T26(int V, T27 | End Rest)
+data T27(int V, T28 | End Rest)
+data T28(int V, T29 | End Rest)
+data T29(int V, T30 | End Rest)
+data T30(int V, T31 | End Rest)
+data T31(int V, T32 | End Rest)
+data T32(int V, T33 | End Rest)
+data T33(int V, T34 | End Rest)
+data T34(int V, T35 | End Rest)
+data T35(int V, T36 | End Rest)
+data T36(int V, T37 | End Rest)
+data T37(int V, T38 | End Rest)
+data T38(int V, T39 | End Rest)
+data T39(int V, T40 | End Rest)
+data T40(int V, T41 | End Rest)
+data T41(int V, T42 | End Rest)
+data T42(int V, T43 | End Rest)
+data T43(int V, T44 | End Rest)
+data T44(int V, T45 | End Rest)
+data T45(int V, T46 | End Rest)
+data T46(int V, T47 | End Rest)
+data T47(int V, T48 | End Rest)
+data T48(int V, T49 | End Rest)
+data T49(int V, T50 | End Rest)
+data T50(int V, T51 | End Rest)
+data T51(int V, T52 | End Rest)
+data T52(int V, T53 | End Rest)
+data T53(int V, T54 | End Rest)
+data T54(int V, T55 | End Rest)
+data T55(int V, T56 | End Rest)
+data T56(int V, T57 | End Rest)
+data T57(int V, T58 | End Rest)
+data T58(int V, T59 | End Rest)
+data T59(int V, T60 | End Rest)
+data T60(int V, T61 | End Rest)
+data T61(int V, T62 | End Rest)
+data T62(int V, T63 | End Rest)
+data T63(int V, T64 | End Rest)
+data T64(int V, T65 | End Rest)
+data T65(int V, T66 | End Rest)
+data T66(int V, T67 | End Rest)
+data T67(int V, T68 | End Rest)
+data T68(int V, T69 | End Rest)
+data T69(int V, T70 | End Rest)
+data T70(int V, T71 | End Rest)
+data T71(int V, T72 | End Rest)
+data T72(int V, T73 | End Rest)
+data T73(int V, T74 | End Rest)
+data T74(int V, T75 | End Rest)
+data T75(int V, T76 | End Rest)
+data T76(int V, T77 | End Rest)
+data T77(int V, T78 | End Rest)
+data T78(int V, T79 | End Rest)
+data T79(int V, T80 | End Rest)
+data T80(int V, T81 | End Rest)
+data T81(int V, T82 | End Rest)
+data T82(int V, T83 | End Rest)
+data T83(int V, T84 | End Rest)
+data T84(int V, T85 | End Rest)
+data T85(int V, T86 | End Rest)
+data T86(int V, T87 | End Rest)
+data T87(int V, T88 | End Rest)
+data T88(int V, T89 | End Rest)
+data T89(int V, T90 | End Rest)
+data T90(int V, T91 | End Rest)
+data T91(int V, T92 | End Rest)
+data T92(int V, T93 | End Rest)
+data T93(int V, T94 | End Rest)
+data T94(int V, T95 | End Rest)
+data T95(int V, T96 | End Rest)
+data T96(int V, T97 | End Rest)
+data T97(int V, T98 | End Rest)
+data T98(int V, T99 | End Rest)
+data T99(int V, T100 | End Rest)
+data T100(int V, T101 | End Rest)
+data T101(int V, T102 | End Rest)
+data T102(int V, T103 | End Rest)
+data T103(int V, T104 | End Rest)
+data T104(int V, T105 | End Rest)
+data T105(int V, T106 | End Rest)
+data T106(int V, T107 | End Rest)
+data T107(int V, T108 | End Rest)
+data T108(int V, T109 | End Rest)
+data T109(int V, T110 | End Rest)
+data T110(int V, T111 | End Rest)
+data T111(int V, T112 | End Rest)
+data T112(int V, T113 | End Rest)
+data T113(int V, T114 | End Rest)
+data T114(int V, T115 | End Rest)
+data T115(int V, T116 | End Rest)
+data T116(int V, T117 | End Rest)
+data T117(int V, T118 | End Rest)
+data T118(int V, T119 | End Rest)
+data T119(int V, T120 | End Rest)
+data T120(int V, T121 | End Rest)
+data T121(int V, T122 | End Rest)
+data T122(int V, T123 | End Rest)
+data T123(int V, T124 | End Rest)
+data T124(int V, T125 | End Rest)
+data T125(int V, T126 | End Rest)
+data T126(int V, T127 | End Rest)
+data T127(int V, T128 | End Rest)
+data T128(int V, T129 | End Rest)
+data T129(int V, T0 | End Rest)
+
+data Fan(T0 A, T63 B, T64 C, T129 D)
+
+T0 Chain(int rounds) {
+    mut head = T0(0, End)
+    for n in 0..<rounds {
+        l129 = T129(n, head)
+        l128 = T128(n, l129)
+        l127 = T127(n, l128)
+        l126 = T126(n, l127)
+        l125 = T125(n, l126)
+        l124 = T124(n, l125)
+        l123 = T123(n, l124)
+        l122 = T122(n, l123)
+        l121 = T121(n, l122)
+        l120 = T120(n, l121)
+        l119 = T119(n, l120)
+        l118 = T118(n, l119)
+        l117 = T117(n, l118)
+        l116 = T116(n, l117)
+        l115 = T115(n, l116)
+        l114 = T114(n, l115)
+        l113 = T113(n, l114)
+        l112 = T112(n, l113)
+        l111 = T111(n, l112)
+        l110 = T110(n, l111)
+        l109 = T109(n, l110)
+        l108 = T108(n, l109)
+        l107 = T107(n, l108)
+        l106 = T106(n, l107)
+        l105 = T105(n, l106)
+        l104 = T104(n, l105)
+        l103 = T103(n, l104)
+        l102 = T102(n, l103)
+        l101 = T101(n, l102)
+        l100 = T100(n, l101)
+        l99 = T99(n, l100)
+        l98 = T98(n, l99)
+        l97 = T97(n, l98)
+        l96 = T96(n, l97)
+        l95 = T95(n, l96)
+        l94 = T94(n, l95)
+        l93 = T93(n, l94)
+        l92 = T92(n, l93)
+        l91 = T91(n, l92)
+        l90 = T90(n, l91)
+        l89 = T89(n, l90)
+        l88 = T88(n, l89)
+        l87 = T87(n, l88)
+        l86 = T86(n, l87)
+        l85 = T85(n, l86)
+        l84 = T84(n, l85)
+        l83 = T83(n, l84)
+        l82 = T82(n, l83)
+        l81 = T81(n, l82)
+        l80 = T80(n, l81)
+        l79 = T79(n, l80)
+        l78 = T78(n, l79)
+        l77 = T77(n, l78)
+        l76 = T76(n, l77)
+        l75 = T75(n, l76)
+        l74 = T74(n, l75)
+        l73 = T73(n, l74)
+        l72 = T72(n, l73)
+        l71 = T71(n, l72)
+        l70 = T70(n, l71)
+        l69 = T69(n, l70)
+        l68 = T68(n, l69)
+        l67 = T67(n, l68)
+        l66 = T66(n, l67)
+        l65 = T65(n, l66)
+        l64 = T64(n, l65)
+        l63 = T63(n, l64)
+        l62 = T62(n, l63)
+        l61 = T61(n, l62)
+        l60 = T60(n, l61)
+        l59 = T59(n, l60)
+        l58 = T58(n, l59)
+        l57 = T57(n, l58)
+        l56 = T56(n, l57)
+        l55 = T55(n, l56)
+        l54 = T54(n, l55)
+        l53 = T53(n, l54)
+        l52 = T52(n, l53)
+        l51 = T51(n, l52)
+        l50 = T50(n, l51)
+        l49 = T49(n, l50)
+        l48 = T48(n, l49)
+        l47 = T47(n, l48)
+        l46 = T46(n, l47)
+        l45 = T45(n, l46)
+        l44 = T44(n, l45)
+        l43 = T43(n, l44)
+        l42 = T42(n, l43)
+        l41 = T41(n, l42)
+        l40 = T40(n, l41)
+        l39 = T39(n, l40)
+        l38 = T38(n, l39)
+        l37 = T37(n, l38)
+        l36 = T36(n, l37)
+        l35 = T35(n, l36)
+        l34 = T34(n, l35)
+        l33 = T33(n, l34)
+        l32 = T32(n, l33)
+        l31 = T31(n, l32)
+        l30 = T30(n, l31)
+        l29 = T29(n, l30)
+        l28 = T28(n, l29)
+        l27 = T27(n, l28)
+        l26 = T26(n, l27)
+        l25 = T25(n, l26)
+        l24 = T24(n, l25)
+        l23 = T23(n, l24)
+        l22 = T22(n, l23)
+        l21 = T21(n, l22)
+        l20 = T20(n, l21)
+        l19 = T19(n, l20)
+        l18 = T18(n, l19)
+        l17 = T17(n, l18)
+        l16 = T16(n, l17)
+        l15 = T15(n, l16)
+        l14 = T14(n, l15)
+        l13 = T13(n, l14)
+        l12 = T12(n, l13)
+        l11 = T11(n, l12)
+        l10 = T10(n, l11)
+        l9 = T9(n, l10)
+        l8 = T8(n, l9)
+        l7 = T7(n, l8)
+        l6 = T6(n, l7)
+        l5 = T5(n, l6)
+        l4 = T4(n, l5)
+        l3 = T3(n, l4)
+        l2 = T2(n, l3)
+        l1 = T1(n, l2)
+        head = T0(n, l1)
+    }
+
+    return head
+}
+
+mut sum = 0
+for i in 0..<1 {
+    head = Chain(100)
+    sum = sum + head.V
+    fan = Fan(Chain(1), T63(1, End), T64(2, End), T129(3, Chain(2)))
+    if fan.A == Chain(1) && fan.D == T129(3, Chain(2)) {
+        sum = sum + 1
+    }
+}
+
+print(sum)
+
+//// counted
+// expect: output
+// | 30000
+// build: test
+
+// the blocks of more types than a word has bits are let go of once
+data End
+data T0(int V, T1 | End Rest)
+data T1(int V, T2 | End Rest)
+data T2(int V, T3 | End Rest)
+data T3(int V, T4 | End Rest)
+data T4(int V, T5 | End Rest)
+data T5(int V, T6 | End Rest)
+data T6(int V, T7 | End Rest)
+data T7(int V, T8 | End Rest)
+data T8(int V, T9 | End Rest)
+data T9(int V, T10 | End Rest)
+data T10(int V, T11 | End Rest)
+data T11(int V, T12 | End Rest)
+data T12(int V, T13 | End Rest)
+data T13(int V, T14 | End Rest)
+data T14(int V, T15 | End Rest)
+data T15(int V, T16 | End Rest)
+data T16(int V, T17 | End Rest)
+data T17(int V, T18 | End Rest)
+data T18(int V, T19 | End Rest)
+data T19(int V, T20 | End Rest)
+data T20(int V, T21 | End Rest)
+data T21(int V, T22 | End Rest)
+data T22(int V, T23 | End Rest)
+data T23(int V, T24 | End Rest)
+data T24(int V, T25 | End Rest)
+data T25(int V, T26 | End Rest)
+data T26(int V, T27 | End Rest)
+data T27(int V, T28 | End Rest)
+data T28(int V, T29 | End Rest)
+data T29(int V, T30 | End Rest)
+data T30(int V, T31 | End Rest)
+data T31(int V, T32 | End Rest)
+data T32(int V, T33 | End Rest)
+data T33(int V, T34 | End Rest)
+data T34(int V, T35 | End Rest)
+data T35(int V, T36 | End Rest)
+data T36(int V, T37 | End Rest)
+data T37(int V, T38 | End Rest)
+data T38(int V, T39 | End Rest)
+data T39(int V, T40 | End Rest)
+data T40(int V, T41 | End Rest)
+data T41(int V, T42 | End Rest)
+data T42(int V, T43 | End Rest)
+data T43(int V, T44 | End Rest)
+data T44(int V, T45 | End Rest)
+data T45(int V, T46 | End Rest)
+data T46(int V, T47 | End Rest)
+data T47(int V, T48 | End Rest)
+data T48(int V, T49 | End Rest)
+data T49(int V, T50 | End Rest)
+data T50(int V, T51 | End Rest)
+data T51(int V, T52 | End Rest)
+data T52(int V, T53 | End Rest)
+data T53(int V, T54 | End Rest)
+data T54(int V, T55 | End Rest)
+data T55(int V, T56 | End Rest)
+data T56(int V, T57 | End Rest)
+data T57(int V, T58 | End Rest)
+data T58(int V, T59 | End Rest)
+data T59(int V, T60 | End Rest)
+data T60(int V, T61 | End Rest)
+data T61(int V, T62 | End Rest)
+data T62(int V, T63 | End Rest)
+data T63(int V, T64 | End Rest)
+data T64(int V, T65 | End Rest)
+data T65(int V, T66 | End Rest)
+data T66(int V, T67 | End Rest)
+data T67(int V, T68 | End Rest)
+data T68(int V, T69 | End Rest)
+data T69(int V, T70 | End Rest)
+data T70(int V, T71 | End Rest)
+data T71(int V, T72 | End Rest)
+data T72(int V, T73 | End Rest)
+data T73(int V, T74 | End Rest)
+data T74(int V, T75 | End Rest)
+data T75(int V, T76 | End Rest)
+data T76(int V, T77 | End Rest)
+data T77(int V, T78 | End Rest)
+data T78(int V, T79 | End Rest)
+data T79(int V, T80 | End Rest)
+data T80(int V, T81 | End Rest)
+data T81(int V, T82 | End Rest)
+data T82(int V, T83 | End Rest)
+data T83(int V, T84 | End Rest)
+data T84(int V, T85 | End Rest)
+data T85(int V, T86 | End Rest)
+data T86(int V, T87 | End Rest)
+data T87(int V, T88 | End Rest)
+data T88(int V, T89 | End Rest)
+data T89(int V, T90 | End Rest)
+data T90(int V, T91 | End Rest)
+data T91(int V, T92 | End Rest)
+data T92(int V, T93 | End Rest)
+data T93(int V, T94 | End Rest)
+data T94(int V, T95 | End Rest)
+data T95(int V, T96 | End Rest)
+data T96(int V, T97 | End Rest)
+data T97(int V, T98 | End Rest)
+data T98(int V, T99 | End Rest)
+data T99(int V, T100 | End Rest)
+data T100(int V, T101 | End Rest)
+data T101(int V, T102 | End Rest)
+data T102(int V, T103 | End Rest)
+data T103(int V, T104 | End Rest)
+data T104(int V, T105 | End Rest)
+data T105(int V, T106 | End Rest)
+data T106(int V, T107 | End Rest)
+data T107(int V, T108 | End Rest)
+data T108(int V, T109 | End Rest)
+data T109(int V, T110 | End Rest)
+data T110(int V, T111 | End Rest)
+data T111(int V, T112 | End Rest)
+data T112(int V, T113 | End Rest)
+data T113(int V, T114 | End Rest)
+data T114(int V, T115 | End Rest)
+data T115(int V, T116 | End Rest)
+data T116(int V, T117 | End Rest)
+data T117(int V, T118 | End Rest)
+data T118(int V, T119 | End Rest)
+data T119(int V, T120 | End Rest)
+data T120(int V, T121 | End Rest)
+data T121(int V, T122 | End Rest)
+data T122(int V, T123 | End Rest)
+data T123(int V, T124 | End Rest)
+data T124(int V, T125 | End Rest)
+data T125(int V, T126 | End Rest)
+data T126(int V, T127 | End Rest)
+data T127(int V, T128 | End Rest)
+data T128(int V, T129 | End Rest)
+data T129(int V, T0 | End Rest)
+
+data Fan(T0 A, T63 B, T64 C, T129 D)
+
+T0 Chain(int rounds) {
+    mut head = T0(0, End)
+    for n in 0..<rounds {
+        l129 = T129(n, head)
+        l128 = T128(n, l129)
+        l127 = T127(n, l128)
+        l126 = T126(n, l127)
+        l125 = T125(n, l126)
+        l124 = T124(n, l125)
+        l123 = T123(n, l124)
+        l122 = T122(n, l123)
+        l121 = T121(n, l122)
+        l120 = T120(n, l121)
+        l119 = T119(n, l120)
+        l118 = T118(n, l119)
+        l117 = T117(n, l118)
+        l116 = T116(n, l117)
+        l115 = T115(n, l116)
+        l114 = T114(n, l115)
+        l113 = T113(n, l114)
+        l112 = T112(n, l113)
+        l111 = T111(n, l112)
+        l110 = T110(n, l111)
+        l109 = T109(n, l110)
+        l108 = T108(n, l109)
+        l107 = T107(n, l108)
+        l106 = T106(n, l107)
+        l105 = T105(n, l106)
+        l104 = T104(n, l105)
+        l103 = T103(n, l104)
+        l102 = T102(n, l103)
+        l101 = T101(n, l102)
+        l100 = T100(n, l101)
+        l99 = T99(n, l100)
+        l98 = T98(n, l99)
+        l97 = T97(n, l98)
+        l96 = T96(n, l97)
+        l95 = T95(n, l96)
+        l94 = T94(n, l95)
+        l93 = T93(n, l94)
+        l92 = T92(n, l93)
+        l91 = T91(n, l92)
+        l90 = T90(n, l91)
+        l89 = T89(n, l90)
+        l88 = T88(n, l89)
+        l87 = T87(n, l88)
+        l86 = T86(n, l87)
+        l85 = T85(n, l86)
+        l84 = T84(n, l85)
+        l83 = T83(n, l84)
+        l82 = T82(n, l83)
+        l81 = T81(n, l82)
+        l80 = T80(n, l81)
+        l79 = T79(n, l80)
+        l78 = T78(n, l79)
+        l77 = T77(n, l78)
+        l76 = T76(n, l77)
+        l75 = T75(n, l76)
+        l74 = T74(n, l75)
+        l73 = T73(n, l74)
+        l72 = T72(n, l73)
+        l71 = T71(n, l72)
+        l70 = T70(n, l71)
+        l69 = T69(n, l70)
+        l68 = T68(n, l69)
+        l67 = T67(n, l68)
+        l66 = T66(n, l67)
+        l65 = T65(n, l66)
+        l64 = T64(n, l65)
+        l63 = T63(n, l64)
+        l62 = T62(n, l63)
+        l61 = T61(n, l62)
+        l60 = T60(n, l61)
+        l59 = T59(n, l60)
+        l58 = T58(n, l59)
+        l57 = T57(n, l58)
+        l56 = T56(n, l57)
+        l55 = T55(n, l56)
+        l54 = T54(n, l55)
+        l53 = T53(n, l54)
+        l52 = T52(n, l53)
+        l51 = T51(n, l52)
+        l50 = T50(n, l51)
+        l49 = T49(n, l50)
+        l48 = T48(n, l49)
+        l47 = T47(n, l48)
+        l46 = T46(n, l47)
+        l45 = T45(n, l46)
+        l44 = T44(n, l45)
+        l43 = T43(n, l44)
+        l42 = T42(n, l43)
+        l41 = T41(n, l42)
+        l40 = T40(n, l41)
+        l39 = T39(n, l40)
+        l38 = T38(n, l39)
+        l37 = T37(n, l38)
+        l36 = T36(n, l37)
+        l35 = T35(n, l36)
+        l34 = T34(n, l35)
+        l33 = T33(n, l34)
+        l32 = T32(n, l33)
+        l31 = T31(n, l32)
+        l30 = T30(n, l31)
+        l29 = T29(n, l30)
+        l28 = T28(n, l29)
+        l27 = T27(n, l28)
+        l26 = T26(n, l27)
+        l25 = T25(n, l26)
+        l24 = T24(n, l25)
+        l23 = T23(n, l24)
+        l22 = T22(n, l23)
+        l21 = T21(n, l22)
+        l20 = T20(n, l21)
+        l19 = T19(n, l20)
+        l18 = T18(n, l19)
+        l17 = T17(n, l18)
+        l16 = T16(n, l17)
+        l15 = T15(n, l16)
+        l14 = T14(n, l15)
+        l13 = T13(n, l14)
+        l12 = T12(n, l13)
+        l11 = T11(n, l12)
+        l10 = T10(n, l11)
+        l9 = T9(n, l10)
+        l8 = T8(n, l9)
+        l7 = T7(n, l8)
+        l6 = T6(n, l7)
+        l5 = T5(n, l6)
+        l4 = T4(n, l5)
+        l3 = T3(n, l4)
+        l2 = T2(n, l3)
+        l1 = T1(n, l2)
+        head = T0(n, l1)
+    }
+
+    return head
+}
+
+mut sum = 0
+for i in 0..<300 {
+    head = Chain(100)
+    sum = sum + head.V
+    fan = Fan(Chain(1), T63(1, End), T64(2, End), T129(3, Chain(2)))
+    if fan.A == Chain(1) && fan.D == T129(3, Chain(2)) {
+        sum = sum + 1
+    }
+}
+
+print(sum)
+
+//// fenced
+// expect: output
+// | 3810 3
+// build: test
+
+// the bytes of a union with a tag of two bytes give its value back (H13, D9)
+data A0(int N)
+data B0(string Text)
+union U0(A0, B0)
+U0 Pick0(int k) => k > 0 ? A0(k) : B0("b{k}")
+int Of0(U0 u) => match u {
+    A0 a => a.N
+    B0 b => b.Text.Bytes.Count
+}
+data A1(int N)
+data B1(string Text)
+union U1(A1, B1)
+U1 Pick1(int k) => k > 1 ? A1(k) : B1("b{k}")
+int Of1(U1 u) => match u {
+    A1 a => a.N
+    B1 b => b.Text.Bytes.Count
+}
+data A2(int N)
+data B2(string Text)
+union U2(A2, B2)
+U2 Pick2(int k) => k > 2 ? A2(k) : B2("b{k}")
+int Of2(U2 u) => match u {
+    A2 a => a.N
+    B2 b => b.Text.Bytes.Count
+}
+data A3(int N)
+data B3(string Text)
+union U3(A3, B3)
+U3 Pick3(int k) => k > 3 ? A3(k) : B3("b{k}")
+int Of3(U3 u) => match u {
+    A3 a => a.N
+    B3 b => b.Text.Bytes.Count
+}
+data A4(int N)
+data B4(string Text)
+union U4(A4, B4)
+U4 Pick4(int k) => k > 4 ? A4(k) : B4("b{k}")
+int Of4(U4 u) => match u {
+    A4 a => a.N
+    B4 b => b.Text.Bytes.Count
+}
+data A5(int N)
+data B5(string Text)
+union U5(A5, B5)
+U5 Pick5(int k) => k > 5 ? A5(k) : B5("b{k}")
+int Of5(U5 u) => match u {
+    A5 a => a.N
+    B5 b => b.Text.Bytes.Count
+}
+data A6(int N)
+data B6(string Text)
+union U6(A6, B6)
+U6 Pick6(int k) => k > 6 ? A6(k) : B6("b{k}")
+int Of6(U6 u) => match u {
+    A6 a => a.N
+    B6 b => b.Text.Bytes.Count
+}
+data A7(int N)
+data B7(string Text)
+union U7(A7, B7)
+U7 Pick7(int k) => k > 7 ? A7(k) : B7("b{k}")
+int Of7(U7 u) => match u {
+    A7 a => a.N
+    B7 b => b.Text.Bytes.Count
+}
+data A8(int N)
+data B8(string Text)
+union U8(A8, B8)
+U8 Pick8(int k) => k > 8 ? A8(k) : B8("b{k}")
+int Of8(U8 u) => match u {
+    A8 a => a.N
+    B8 b => b.Text.Bytes.Count
+}
+data A9(int N)
+data B9(string Text)
+union U9(A9, B9)
+U9 Pick9(int k) => k > 9 ? A9(k) : B9("b{k}")
+int Of9(U9 u) => match u {
+    A9 a => a.N
+    B9 b => b.Text.Bytes.Count
+}
+data A10(int N)
+data B10(string Text)
+union U10(A10, B10)
+U10 Pick10(int k) => k > 10 ? A10(k) : B10("b{k}")
+int Of10(U10 u) => match u {
+    A10 a => a.N
+    B10 b => b.Text.Bytes.Count
+}
+data A11(int N)
+data B11(string Text)
+union U11(A11, B11)
+U11 Pick11(int k) => k > 11 ? A11(k) : B11("b{k}")
+int Of11(U11 u) => match u {
+    A11 a => a.N
+    B11 b => b.Text.Bytes.Count
+}
+data A12(int N)
+data B12(string Text)
+union U12(A12, B12)
+U12 Pick12(int k) => k > 12 ? A12(k) : B12("b{k}")
+int Of12(U12 u) => match u {
+    A12 a => a.N
+    B12 b => b.Text.Bytes.Count
+}
+data A13(int N)
+data B13(string Text)
+union U13(A13, B13)
+U13 Pick13(int k) => k > 13 ? A13(k) : B13("b{k}")
+int Of13(U13 u) => match u {
+    A13 a => a.N
+    B13 b => b.Text.Bytes.Count
+}
+data A14(int N)
+data B14(string Text)
+union U14(A14, B14)
+U14 Pick14(int k) => k > 14 ? A14(k) : B14("b{k}")
+int Of14(U14 u) => match u {
+    A14 a => a.N
+    B14 b => b.Text.Bytes.Count
+}
+data A15(int N)
+data B15(string Text)
+union U15(A15, B15)
+U15 Pick15(int k) => k > 15 ? A15(k) : B15("b{k}")
+int Of15(U15 u) => match u {
+    A15 a => a.N
+    B15 b => b.Text.Bytes.Count
+}
+data A16(int N)
+data B16(string Text)
+union U16(A16, B16)
+U16 Pick16(int k) => k > 16 ? A16(k) : B16("b{k}")
+int Of16(U16 u) => match u {
+    A16 a => a.N
+    B16 b => b.Text.Bytes.Count
+}
+data A17(int N)
+data B17(string Text)
+union U17(A17, B17)
+U17 Pick17(int k) => k > 17 ? A17(k) : B17("b{k}")
+int Of17(U17 u) => match u {
+    A17 a => a.N
+    B17 b => b.Text.Bytes.Count
+}
+data A18(int N)
+data B18(string Text)
+union U18(A18, B18)
+U18 Pick18(int k) => k > 18 ? A18(k) : B18("b{k}")
+int Of18(U18 u) => match u {
+    A18 a => a.N
+    B18 b => b.Text.Bytes.Count
+}
+data A19(int N)
+data B19(string Text)
+union U19(A19, B19)
+U19 Pick19(int k) => k > 19 ? A19(k) : B19("b{k}")
+int Of19(U19 u) => match u {
+    A19 a => a.N
+    B19 b => b.Text.Bytes.Count
+}
+data A20(int N)
+data B20(string Text)
+union U20(A20, B20)
+U20 Pick20(int k) => k > 20 ? A20(k) : B20("b{k}")
+int Of20(U20 u) => match u {
+    A20 a => a.N
+    B20 b => b.Text.Bytes.Count
+}
+data A21(int N)
+data B21(string Text)
+union U21(A21, B21)
+U21 Pick21(int k) => k > 21 ? A21(k) : B21("b{k}")
+int Of21(U21 u) => match u {
+    A21 a => a.N
+    B21 b => b.Text.Bytes.Count
+}
+data A22(int N)
+data B22(string Text)
+union U22(A22, B22)
+U22 Pick22(int k) => k > 22 ? A22(k) : B22("b{k}")
+int Of22(U22 u) => match u {
+    A22 a => a.N
+    B22 b => b.Text.Bytes.Count
+}
+data A23(int N)
+data B23(string Text)
+union U23(A23, B23)
+U23 Pick23(int k) => k > 23 ? A23(k) : B23("b{k}")
+int Of23(U23 u) => match u {
+    A23 a => a.N
+    B23 b => b.Text.Bytes.Count
+}
+data A24(int N)
+data B24(string Text)
+union U24(A24, B24)
+U24 Pick24(int k) => k > 24 ? A24(k) : B24("b{k}")
+int Of24(U24 u) => match u {
+    A24 a => a.N
+    B24 b => b.Text.Bytes.Count
+}
+data A25(int N)
+data B25(string Text)
+union U25(A25, B25)
+U25 Pick25(int k) => k > 25 ? A25(k) : B25("b{k}")
+int Of25(U25 u) => match u {
+    A25 a => a.N
+    B25 b => b.Text.Bytes.Count
+}
+data A26(int N)
+data B26(string Text)
+union U26(A26, B26)
+U26 Pick26(int k) => k > 26 ? A26(k) : B26("b{k}")
+int Of26(U26 u) => match u {
+    A26 a => a.N
+    B26 b => b.Text.Bytes.Count
+}
+data A27(int N)
+data B27(string Text)
+union U27(A27, B27)
+U27 Pick27(int k) => k > 27 ? A27(k) : B27("b{k}")
+int Of27(U27 u) => match u {
+    A27 a => a.N
+    B27 b => b.Text.Bytes.Count
+}
+data A28(int N)
+data B28(string Text)
+union U28(A28, B28)
+U28 Pick28(int k) => k > 28 ? A28(k) : B28("b{k}")
+int Of28(U28 u) => match u {
+    A28 a => a.N
+    B28 b => b.Text.Bytes.Count
+}
+data A29(int N)
+data B29(string Text)
+union U29(A29, B29)
+U29 Pick29(int k) => k > 29 ? A29(k) : B29("b{k}")
+int Of29(U29 u) => match u {
+    A29 a => a.N
+    B29 b => b.Text.Bytes.Count
+}
+data A30(int N)
+data B30(string Text)
+union U30(A30, B30)
+U30 Pick30(int k) => k > 30 ? A30(k) : B30("b{k}")
+int Of30(U30 u) => match u {
+    A30 a => a.N
+    B30 b => b.Text.Bytes.Count
+}
+data A31(int N)
+data B31(string Text)
+union U31(A31, B31)
+U31 Pick31(int k) => k > 31 ? A31(k) : B31("b{k}")
+int Of31(U31 u) => match u {
+    A31 a => a.N
+    B31 b => b.Text.Bytes.Count
+}
+data A32(int N)
+data B32(string Text)
+union U32(A32, B32)
+U32 Pick32(int k) => k > 32 ? A32(k) : B32("b{k}")
+int Of32(U32 u) => match u {
+    A32 a => a.N
+    B32 b => b.Text.Bytes.Count
+}
+data A33(int N)
+data B33(string Text)
+union U33(A33, B33)
+U33 Pick33(int k) => k > 33 ? A33(k) : B33("b{k}")
+int Of33(U33 u) => match u {
+    A33 a => a.N
+    B33 b => b.Text.Bytes.Count
+}
+data A34(int N)
+data B34(string Text)
+union U34(A34, B34)
+U34 Pick34(int k) => k > 34 ? A34(k) : B34("b{k}")
+int Of34(U34 u) => match u {
+    A34 a => a.N
+    B34 b => b.Text.Bytes.Count
+}
+data A35(int N)
+data B35(string Text)
+union U35(A35, B35)
+U35 Pick35(int k) => k > 35 ? A35(k) : B35("b{k}")
+int Of35(U35 u) => match u {
+    A35 a => a.N
+    B35 b => b.Text.Bytes.Count
+}
+data A36(int N)
+data B36(string Text)
+union U36(A36, B36)
+U36 Pick36(int k) => k > 36 ? A36(k) : B36("b{k}")
+int Of36(U36 u) => match u {
+    A36 a => a.N
+    B36 b => b.Text.Bytes.Count
+}
+data A37(int N)
+data B37(string Text)
+union U37(A37, B37)
+U37 Pick37(int k) => k > 37 ? A37(k) : B37("b{k}")
+int Of37(U37 u) => match u {
+    A37 a => a.N
+    B37 b => b.Text.Bytes.Count
+}
+data A38(int N)
+data B38(string Text)
+union U38(A38, B38)
+U38 Pick38(int k) => k > 38 ? A38(k) : B38("b{k}")
+int Of38(U38 u) => match u {
+    A38 a => a.N
+    B38 b => b.Text.Bytes.Count
+}
+data A39(int N)
+data B39(string Text)
+union U39(A39, B39)
+U39 Pick39(int k) => k > 39 ? A39(k) : B39("b{k}")
+int Of39(U39 u) => match u {
+    A39 a => a.N
+    B39 b => b.Text.Bytes.Count
+}
+data A40(int N)
+data B40(string Text)
+union U40(A40, B40)
+U40 Pick40(int k) => k > 40 ? A40(k) : B40("b{k}")
+int Of40(U40 u) => match u {
+    A40 a => a.N
+    B40 b => b.Text.Bytes.Count
+}
+data A41(int N)
+data B41(string Text)
+union U41(A41, B41)
+U41 Pick41(int k) => k > 41 ? A41(k) : B41("b{k}")
+int Of41(U41 u) => match u {
+    A41 a => a.N
+    B41 b => b.Text.Bytes.Count
+}
+data A42(int N)
+data B42(string Text)
+union U42(A42, B42)
+U42 Pick42(int k) => k > 42 ? A42(k) : B42("b{k}")
+int Of42(U42 u) => match u {
+    A42 a => a.N
+    B42 b => b.Text.Bytes.Count
+}
+data A43(int N)
+data B43(string Text)
+union U43(A43, B43)
+U43 Pick43(int k) => k > 43 ? A43(k) : B43("b{k}")
+int Of43(U43 u) => match u {
+    A43 a => a.N
+    B43 b => b.Text.Bytes.Count
+}
+data A44(int N)
+data B44(string Text)
+union U44(A44, B44)
+U44 Pick44(int k) => k > 44 ? A44(k) : B44("b{k}")
+int Of44(U44 u) => match u {
+    A44 a => a.N
+    B44 b => b.Text.Bytes.Count
+}
+data A45(int N)
+data B45(string Text)
+union U45(A45, B45)
+U45 Pick45(int k) => k > 45 ? A45(k) : B45("b{k}")
+int Of45(U45 u) => match u {
+    A45 a => a.N
+    B45 b => b.Text.Bytes.Count
+}
+data A46(int N)
+data B46(string Text)
+union U46(A46, B46)
+U46 Pick46(int k) => k > 46 ? A46(k) : B46("b{k}")
+int Of46(U46 u) => match u {
+    A46 a => a.N
+    B46 b => b.Text.Bytes.Count
+}
+data A47(int N)
+data B47(string Text)
+union U47(A47, B47)
+U47 Pick47(int k) => k > 47 ? A47(k) : B47("b{k}")
+int Of47(U47 u) => match u {
+    A47 a => a.N
+    B47 b => b.Text.Bytes.Count
+}
+data A48(int N)
+data B48(string Text)
+union U48(A48, B48)
+U48 Pick48(int k) => k > 48 ? A48(k) : B48("b{k}")
+int Of48(U48 u) => match u {
+    A48 a => a.N
+    B48 b => b.Text.Bytes.Count
+}
+data A49(int N)
+data B49(string Text)
+union U49(A49, B49)
+U49 Pick49(int k) => k > 49 ? A49(k) : B49("b{k}")
+int Of49(U49 u) => match u {
+    A49 a => a.N
+    B49 b => b.Text.Bytes.Count
+}
+data A50(int N)
+data B50(string Text)
+union U50(A50, B50)
+U50 Pick50(int k) => k > 50 ? A50(k) : B50("b{k}")
+int Of50(U50 u) => match u {
+    A50 a => a.N
+    B50 b => b.Text.Bytes.Count
+}
+data A51(int N)
+data B51(string Text)
+union U51(A51, B51)
+U51 Pick51(int k) => k > 51 ? A51(k) : B51("b{k}")
+int Of51(U51 u) => match u {
+    A51 a => a.N
+    B51 b => b.Text.Bytes.Count
+}
+data A52(int N)
+data B52(string Text)
+union U52(A52, B52)
+U52 Pick52(int k) => k > 52 ? A52(k) : B52("b{k}")
+int Of52(U52 u) => match u {
+    A52 a => a.N
+    B52 b => b.Text.Bytes.Count
+}
+data A53(int N)
+data B53(string Text)
+union U53(A53, B53)
+U53 Pick53(int k) => k > 53 ? A53(k) : B53("b{k}")
+int Of53(U53 u) => match u {
+    A53 a => a.N
+    B53 b => b.Text.Bytes.Count
+}
+data A54(int N)
+data B54(string Text)
+union U54(A54, B54)
+U54 Pick54(int k) => k > 54 ? A54(k) : B54("b{k}")
+int Of54(U54 u) => match u {
+    A54 a => a.N
+    B54 b => b.Text.Bytes.Count
+}
+data A55(int N)
+data B55(string Text)
+union U55(A55, B55)
+U55 Pick55(int k) => k > 55 ? A55(k) : B55("b{k}")
+int Of55(U55 u) => match u {
+    A55 a => a.N
+    B55 b => b.Text.Bytes.Count
+}
+data A56(int N)
+data B56(string Text)
+union U56(A56, B56)
+U56 Pick56(int k) => k > 56 ? A56(k) : B56("b{k}")
+int Of56(U56 u) => match u {
+    A56 a => a.N
+    B56 b => b.Text.Bytes.Count
+}
+data A57(int N)
+data B57(string Text)
+union U57(A57, B57)
+U57 Pick57(int k) => k > 57 ? A57(k) : B57("b{k}")
+int Of57(U57 u) => match u {
+    A57 a => a.N
+    B57 b => b.Text.Bytes.Count
+}
+data A58(int N)
+data B58(string Text)
+union U58(A58, B58)
+U58 Pick58(int k) => k > 58 ? A58(k) : B58("b{k}")
+int Of58(U58 u) => match u {
+    A58 a => a.N
+    B58 b => b.Text.Bytes.Count
+}
+data A59(int N)
+data B59(string Text)
+union U59(A59, B59)
+U59 Pick59(int k) => k > 59 ? A59(k) : B59("b{k}")
+int Of59(U59 u) => match u {
+    A59 a => a.N
+    B59 b => b.Text.Bytes.Count
+}
+data A60(int N)
+data B60(string Text)
+union U60(A60, B60)
+U60 Pick60(int k) => k > 60 ? A60(k) : B60("b{k}")
+int Of60(U60 u) => match u {
+    A60 a => a.N
+    B60 b => b.Text.Bytes.Count
+}
+data A61(int N)
+data B61(string Text)
+union U61(A61, B61)
+U61 Pick61(int k) => k > 61 ? A61(k) : B61("b{k}")
+int Of61(U61 u) => match u {
+    A61 a => a.N
+    B61 b => b.Text.Bytes.Count
+}
+data A62(int N)
+data B62(string Text)
+union U62(A62, B62)
+U62 Pick62(int k) => k > 62 ? A62(k) : B62("b{k}")
+int Of62(U62 u) => match u {
+    A62 a => a.N
+    B62 b => b.Text.Bytes.Count
+}
+data A63(int N)
+data B63(string Text)
+union U63(A63, B63)
+U63 Pick63(int k) => k > 63 ? A63(k) : B63("b{k}")
+int Of63(U63 u) => match u {
+    A63 a => a.N
+    B63 b => b.Text.Bytes.Count
+}
+data A64(int N)
+data B64(string Text)
+union U64(A64, B64)
+U64 Pick64(int k) => k > 64 ? A64(k) : B64("b{k}")
+int Of64(U64 u) => match u {
+    A64 a => a.N
+    B64 b => b.Text.Bytes.Count
+}
+data A65(int N)
+data B65(string Text)
+union U65(A65, B65)
+U65 Pick65(int k) => k > 65 ? A65(k) : B65("b{k}")
+int Of65(U65 u) => match u {
+    A65 a => a.N
+    B65 b => b.Text.Bytes.Count
+}
+data A66(int N)
+data B66(string Text)
+union U66(A66, B66)
+U66 Pick66(int k) => k > 66 ? A66(k) : B66("b{k}")
+int Of66(U66 u) => match u {
+    A66 a => a.N
+    B66 b => b.Text.Bytes.Count
+}
+data A67(int N)
+data B67(string Text)
+union U67(A67, B67)
+U67 Pick67(int k) => k > 67 ? A67(k) : B67("b{k}")
+int Of67(U67 u) => match u {
+    A67 a => a.N
+    B67 b => b.Text.Bytes.Count
+}
+data A68(int N)
+data B68(string Text)
+union U68(A68, B68)
+U68 Pick68(int k) => k > 68 ? A68(k) : B68("b{k}")
+int Of68(U68 u) => match u {
+    A68 a => a.N
+    B68 b => b.Text.Bytes.Count
+}
+data A69(int N)
+data B69(string Text)
+union U69(A69, B69)
+U69 Pick69(int k) => k > 69 ? A69(k) : B69("b{k}")
+int Of69(U69 u) => match u {
+    A69 a => a.N
+    B69 b => b.Text.Bytes.Count
+}
+data A70(int N)
+data B70(string Text)
+union U70(A70, B70)
+U70 Pick70(int k) => k > 70 ? A70(k) : B70("b{k}")
+int Of70(U70 u) => match u {
+    A70 a => a.N
+    B70 b => b.Text.Bytes.Count
+}
+data A71(int N)
+data B71(string Text)
+union U71(A71, B71)
+U71 Pick71(int k) => k > 71 ? A71(k) : B71("b{k}")
+int Of71(U71 u) => match u {
+    A71 a => a.N
+    B71 b => b.Text.Bytes.Count
+}
+data A72(int N)
+data B72(string Text)
+union U72(A72, B72)
+U72 Pick72(int k) => k > 72 ? A72(k) : B72("b{k}")
+int Of72(U72 u) => match u {
+    A72 a => a.N
+    B72 b => b.Text.Bytes.Count
+}
+data A73(int N)
+data B73(string Text)
+union U73(A73, B73)
+U73 Pick73(int k) => k > 73 ? A73(k) : B73("b{k}")
+int Of73(U73 u) => match u {
+    A73 a => a.N
+    B73 b => b.Text.Bytes.Count
+}
+data A74(int N)
+data B74(string Text)
+union U74(A74, B74)
+U74 Pick74(int k) => k > 74 ? A74(k) : B74("b{k}")
+int Of74(U74 u) => match u {
+    A74 a => a.N
+    B74 b => b.Text.Bytes.Count
+}
+data A75(int N)
+data B75(string Text)
+union U75(A75, B75)
+U75 Pick75(int k) => k > 75 ? A75(k) : B75("b{k}")
+int Of75(U75 u) => match u {
+    A75 a => a.N
+    B75 b => b.Text.Bytes.Count
+}
+data A76(int N)
+data B76(string Text)
+union U76(A76, B76)
+U76 Pick76(int k) => k > 76 ? A76(k) : B76("b{k}")
+int Of76(U76 u) => match u {
+    A76 a => a.N
+    B76 b => b.Text.Bytes.Count
+}
+data A77(int N)
+data B77(string Text)
+union U77(A77, B77)
+U77 Pick77(int k) => k > 77 ? A77(k) : B77("b{k}")
+int Of77(U77 u) => match u {
+    A77 a => a.N
+    B77 b => b.Text.Bytes.Count
+}
+data A78(int N)
+data B78(string Text)
+union U78(A78, B78)
+U78 Pick78(int k) => k > 78 ? A78(k) : B78("b{k}")
+int Of78(U78 u) => match u {
+    A78 a => a.N
+    B78 b => b.Text.Bytes.Count
+}
+data A79(int N)
+data B79(string Text)
+union U79(A79, B79)
+U79 Pick79(int k) => k > 79 ? A79(k) : B79("b{k}")
+int Of79(U79 u) => match u {
+    A79 a => a.N
+    B79 b => b.Text.Bytes.Count
+}
+data A80(int N)
+data B80(string Text)
+union U80(A80, B80)
+U80 Pick80(int k) => k > 80 ? A80(k) : B80("b{k}")
+int Of80(U80 u) => match u {
+    A80 a => a.N
+    B80 b => b.Text.Bytes.Count
+}
+data A81(int N)
+data B81(string Text)
+union U81(A81, B81)
+U81 Pick81(int k) => k > 81 ? A81(k) : B81("b{k}")
+int Of81(U81 u) => match u {
+    A81 a => a.N
+    B81 b => b.Text.Bytes.Count
+}
+data A82(int N)
+data B82(string Text)
+union U82(A82, B82)
+U82 Pick82(int k) => k > 82 ? A82(k) : B82("b{k}")
+int Of82(U82 u) => match u {
+    A82 a => a.N
+    B82 b => b.Text.Bytes.Count
+}
+data A83(int N)
+data B83(string Text)
+union U83(A83, B83)
+U83 Pick83(int k) => k > 83 ? A83(k) : B83("b{k}")
+int Of83(U83 u) => match u {
+    A83 a => a.N
+    B83 b => b.Text.Bytes.Count
+}
+data A84(int N)
+data B84(string Text)
+union U84(A84, B84)
+U84 Pick84(int k) => k > 84 ? A84(k) : B84("b{k}")
+int Of84(U84 u) => match u {
+    A84 a => a.N
+    B84 b => b.Text.Bytes.Count
+}
+data A85(int N)
+data B85(string Text)
+union U85(A85, B85)
+U85 Pick85(int k) => k > 85 ? A85(k) : B85("b{k}")
+int Of85(U85 u) => match u {
+    A85 a => a.N
+    B85 b => b.Text.Bytes.Count
+}
+data A86(int N)
+data B86(string Text)
+union U86(A86, B86)
+U86 Pick86(int k) => k > 86 ? A86(k) : B86("b{k}")
+int Of86(U86 u) => match u {
+    A86 a => a.N
+    B86 b => b.Text.Bytes.Count
+}
+data A87(int N)
+data B87(string Text)
+union U87(A87, B87)
+U87 Pick87(int k) => k > 87 ? A87(k) : B87("b{k}")
+int Of87(U87 u) => match u {
+    A87 a => a.N
+    B87 b => b.Text.Bytes.Count
+}
+data A88(int N)
+data B88(string Text)
+union U88(A88, B88)
+U88 Pick88(int k) => k > 88 ? A88(k) : B88("b{k}")
+int Of88(U88 u) => match u {
+    A88 a => a.N
+    B88 b => b.Text.Bytes.Count
+}
+data A89(int N)
+data B89(string Text)
+union U89(A89, B89)
+U89 Pick89(int k) => k > 89 ? A89(k) : B89("b{k}")
+int Of89(U89 u) => match u {
+    A89 a => a.N
+    B89 b => b.Text.Bytes.Count
+}
+data A90(int N)
+data B90(string Text)
+union U90(A90, B90)
+U90 Pick90(int k) => k > 90 ? A90(k) : B90("b{k}")
+int Of90(U90 u) => match u {
+    A90 a => a.N
+    B90 b => b.Text.Bytes.Count
+}
+data A91(int N)
+data B91(string Text)
+union U91(A91, B91)
+U91 Pick91(int k) => k > 91 ? A91(k) : B91("b{k}")
+int Of91(U91 u) => match u {
+    A91 a => a.N
+    B91 b => b.Text.Bytes.Count
+}
+data A92(int N)
+data B92(string Text)
+union U92(A92, B92)
+U92 Pick92(int k) => k > 92 ? A92(k) : B92("b{k}")
+int Of92(U92 u) => match u {
+    A92 a => a.N
+    B92 b => b.Text.Bytes.Count
+}
+data A93(int N)
+data B93(string Text)
+union U93(A93, B93)
+U93 Pick93(int k) => k > 93 ? A93(k) : B93("b{k}")
+int Of93(U93 u) => match u {
+    A93 a => a.N
+    B93 b => b.Text.Bytes.Count
+}
+data A94(int N)
+data B94(string Text)
+union U94(A94, B94)
+U94 Pick94(int k) => k > 94 ? A94(k) : B94("b{k}")
+int Of94(U94 u) => match u {
+    A94 a => a.N
+    B94 b => b.Text.Bytes.Count
+}
+data A95(int N)
+data B95(string Text)
+union U95(A95, B95)
+U95 Pick95(int k) => k > 95 ? A95(k) : B95("b{k}")
+int Of95(U95 u) => match u {
+    A95 a => a.N
+    B95 b => b.Text.Bytes.Count
+}
+data A96(int N)
+data B96(string Text)
+union U96(A96, B96)
+U96 Pick96(int k) => k > 96 ? A96(k) : B96("b{k}")
+int Of96(U96 u) => match u {
+    A96 a => a.N
+    B96 b => b.Text.Bytes.Count
+}
+data A97(int N)
+data B97(string Text)
+union U97(A97, B97)
+U97 Pick97(int k) => k > 97 ? A97(k) : B97("b{k}")
+int Of97(U97 u) => match u {
+    A97 a => a.N
+    B97 b => b.Text.Bytes.Count
+}
+data A98(int N)
+data B98(string Text)
+union U98(A98, B98)
+U98 Pick98(int k) => k > 98 ? A98(k) : B98("b{k}")
+int Of98(U98 u) => match u {
+    A98 a => a.N
+    B98 b => b.Text.Bytes.Count
+}
+data A99(int N)
+data B99(string Text)
+union U99(A99, B99)
+U99 Pick99(int k) => k > 99 ? A99(k) : B99("b{k}")
+int Of99(U99 u) => match u {
+    A99 a => a.N
+    B99 b => b.Text.Bytes.Count
+}
+data A100(int N)
+data B100(string Text)
+union U100(A100, B100)
+U100 Pick100(int k) => k > 100 ? A100(k) : B100("b{k}")
+int Of100(U100 u) => match u {
+    A100 a => a.N
+    B100 b => b.Text.Bytes.Count
+}
+data A101(int N)
+data B101(string Text)
+union U101(A101, B101)
+U101 Pick101(int k) => k > 101 ? A101(k) : B101("b{k}")
+int Of101(U101 u) => match u {
+    A101 a => a.N
+    B101 b => b.Text.Bytes.Count
+}
+data A102(int N)
+data B102(string Text)
+union U102(A102, B102)
+U102 Pick102(int k) => k > 102 ? A102(k) : B102("b{k}")
+int Of102(U102 u) => match u {
+    A102 a => a.N
+    B102 b => b.Text.Bytes.Count
+}
+data A103(int N)
+data B103(string Text)
+union U103(A103, B103)
+U103 Pick103(int k) => k > 103 ? A103(k) : B103("b{k}")
+int Of103(U103 u) => match u {
+    A103 a => a.N
+    B103 b => b.Text.Bytes.Count
+}
+data A104(int N)
+data B104(string Text)
+union U104(A104, B104)
+U104 Pick104(int k) => k > 104 ? A104(k) : B104("b{k}")
+int Of104(U104 u) => match u {
+    A104 a => a.N
+    B104 b => b.Text.Bytes.Count
+}
+data A105(int N)
+data B105(string Text)
+union U105(A105, B105)
+U105 Pick105(int k) => k > 105 ? A105(k) : B105("b{k}")
+int Of105(U105 u) => match u {
+    A105 a => a.N
+    B105 b => b.Text.Bytes.Count
+}
+data A106(int N)
+data B106(string Text)
+union U106(A106, B106)
+U106 Pick106(int k) => k > 106 ? A106(k) : B106("b{k}")
+int Of106(U106 u) => match u {
+    A106 a => a.N
+    B106 b => b.Text.Bytes.Count
+}
+data A107(int N)
+data B107(string Text)
+union U107(A107, B107)
+U107 Pick107(int k) => k > 107 ? A107(k) : B107("b{k}")
+int Of107(U107 u) => match u {
+    A107 a => a.N
+    B107 b => b.Text.Bytes.Count
+}
+data A108(int N)
+data B108(string Text)
+union U108(A108, B108)
+U108 Pick108(int k) => k > 108 ? A108(k) : B108("b{k}")
+int Of108(U108 u) => match u {
+    A108 a => a.N
+    B108 b => b.Text.Bytes.Count
+}
+data A109(int N)
+data B109(string Text)
+union U109(A109, B109)
+U109 Pick109(int k) => k > 109 ? A109(k) : B109("b{k}")
+int Of109(U109 u) => match u {
+    A109 a => a.N
+    B109 b => b.Text.Bytes.Count
+}
+data A110(int N)
+data B110(string Text)
+union U110(A110, B110)
+U110 Pick110(int k) => k > 110 ? A110(k) : B110("b{k}")
+int Of110(U110 u) => match u {
+    A110 a => a.N
+    B110 b => b.Text.Bytes.Count
+}
+data A111(int N)
+data B111(string Text)
+union U111(A111, B111)
+U111 Pick111(int k) => k > 111 ? A111(k) : B111("b{k}")
+int Of111(U111 u) => match u {
+    A111 a => a.N
+    B111 b => b.Text.Bytes.Count
+}
+data A112(int N)
+data B112(string Text)
+union U112(A112, B112)
+U112 Pick112(int k) => k > 112 ? A112(k) : B112("b{k}")
+int Of112(U112 u) => match u {
+    A112 a => a.N
+    B112 b => b.Text.Bytes.Count
+}
+data A113(int N)
+data B113(string Text)
+union U113(A113, B113)
+U113 Pick113(int k) => k > 113 ? A113(k) : B113("b{k}")
+int Of113(U113 u) => match u {
+    A113 a => a.N
+    B113 b => b.Text.Bytes.Count
+}
+data A114(int N)
+data B114(string Text)
+union U114(A114, B114)
+U114 Pick114(int k) => k > 114 ? A114(k) : B114("b{k}")
+int Of114(U114 u) => match u {
+    A114 a => a.N
+    B114 b => b.Text.Bytes.Count
+}
+data A115(int N)
+data B115(string Text)
+union U115(A115, B115)
+U115 Pick115(int k) => k > 115 ? A115(k) : B115("b{k}")
+int Of115(U115 u) => match u {
+    A115 a => a.N
+    B115 b => b.Text.Bytes.Count
+}
+data A116(int N)
+data B116(string Text)
+union U116(A116, B116)
+U116 Pick116(int k) => k > 116 ? A116(k) : B116("b{k}")
+int Of116(U116 u) => match u {
+    A116 a => a.N
+    B116 b => b.Text.Bytes.Count
+}
+data A117(int N)
+data B117(string Text)
+union U117(A117, B117)
+U117 Pick117(int k) => k > 117 ? A117(k) : B117("b{k}")
+int Of117(U117 u) => match u {
+    A117 a => a.N
+    B117 b => b.Text.Bytes.Count
+}
+data A118(int N)
+data B118(string Text)
+union U118(A118, B118)
+U118 Pick118(int k) => k > 118 ? A118(k) : B118("b{k}")
+int Of118(U118 u) => match u {
+    A118 a => a.N
+    B118 b => b.Text.Bytes.Count
+}
+data A119(int N)
+data B119(string Text)
+union U119(A119, B119)
+U119 Pick119(int k) => k > 119 ? A119(k) : B119("b{k}")
+int Of119(U119 u) => match u {
+    A119 a => a.N
+    B119 b => b.Text.Bytes.Count
+}
+data A120(int N)
+data B120(string Text)
+union U120(A120, B120)
+U120 Pick120(int k) => k > 120 ? A120(k) : B120("b{k}")
+int Of120(U120 u) => match u {
+    A120 a => a.N
+    B120 b => b.Text.Bytes.Count
+}
+data A121(int N)
+data B121(string Text)
+union U121(A121, B121)
+U121 Pick121(int k) => k > 121 ? A121(k) : B121("b{k}")
+int Of121(U121 u) => match u {
+    A121 a => a.N
+    B121 b => b.Text.Bytes.Count
+}
+data A122(int N)
+data B122(string Text)
+union U122(A122, B122)
+U122 Pick122(int k) => k > 122 ? A122(k) : B122("b{k}")
+int Of122(U122 u) => match u {
+    A122 a => a.N
+    B122 b => b.Text.Bytes.Count
+}
+data A123(int N)
+data B123(string Text)
+union U123(A123, B123)
+U123 Pick123(int k) => k > 123 ? A123(k) : B123("b{k}")
+int Of123(U123 u) => match u {
+    A123 a => a.N
+    B123 b => b.Text.Bytes.Count
+}
+data A124(int N)
+data B124(string Text)
+union U124(A124, B124)
+U124 Pick124(int k) => k > 124 ? A124(k) : B124("b{k}")
+int Of124(U124 u) => match u {
+    A124 a => a.N
+    B124 b => b.Text.Bytes.Count
+}
+data A125(int N)
+data B125(string Text)
+union U125(A125, B125)
+U125 Pick125(int k) => k > 125 ? A125(k) : B125("b{k}")
+int Of125(U125 u) => match u {
+    A125 a => a.N
+    B125 b => b.Text.Bytes.Count
+}
+data A126(int N)
+data B126(string Text)
+union U126(A126, B126)
+U126 Pick126(int k) => k > 126 ? A126(k) : B126("b{k}")
+int Of126(U126 u) => match u {
+    A126 a => a.N
+    B126 b => b.Text.Bytes.Count
+}
+data A127(int N)
+data B127(string Text)
+union U127(A127, B127)
+U127 Pick127(int k) => k > 127 ? A127(k) : B127("b{k}")
+int Of127(U127 u) => match u {
+    A127 a => a.N
+    B127 b => b.Text.Bytes.Count
+}
+data A128(int N)
+data B128(string Text)
+union U128(A128, B128)
+U128 Pick128(int k) => k > 128 ? A128(k) : B128("b{k}")
+int Of128(U128 u) => match u {
+    A128 a => a.N
+    B128 b => b.Text.Bytes.Count
+}
+data A129(int N)
+data B129(string Text)
+union U129(A129, B129)
+U129 Pick129(int k) => k > 129 ? A129(k) : B129("b{k}")
+int Of129(U129 u) => match u {
+    A129 a => a.N
+    B129 b => b.Text.Bytes.Count
+}
+mut total = 0
+match SameBuild.Read<U0>(SameBuild.Write(Pick0(60))) {
+    U0 u => total = total + Of0(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U1>(SameBuild.Write(Pick1(60))) {
+    U1 u => total = total + Of1(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U2>(SameBuild.Write(Pick2(60))) {
+    U2 u => total = total + Of2(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U3>(SameBuild.Write(Pick3(60))) {
+    U3 u => total = total + Of3(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U4>(SameBuild.Write(Pick4(60))) {
+    U4 u => total = total + Of4(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U5>(SameBuild.Write(Pick5(60))) {
+    U5 u => total = total + Of5(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U6>(SameBuild.Write(Pick6(60))) {
+    U6 u => total = total + Of6(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U7>(SameBuild.Write(Pick7(60))) {
+    U7 u => total = total + Of7(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U8>(SameBuild.Write(Pick8(60))) {
+    U8 u => total = total + Of8(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U9>(SameBuild.Write(Pick9(60))) {
+    U9 u => total = total + Of9(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U10>(SameBuild.Write(Pick10(60))) {
+    U10 u => total = total + Of10(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U11>(SameBuild.Write(Pick11(60))) {
+    U11 u => total = total + Of11(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U12>(SameBuild.Write(Pick12(60))) {
+    U12 u => total = total + Of12(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U13>(SameBuild.Write(Pick13(60))) {
+    U13 u => total = total + Of13(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U14>(SameBuild.Write(Pick14(60))) {
+    U14 u => total = total + Of14(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U15>(SameBuild.Write(Pick15(60))) {
+    U15 u => total = total + Of15(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U16>(SameBuild.Write(Pick16(60))) {
+    U16 u => total = total + Of16(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U17>(SameBuild.Write(Pick17(60))) {
+    U17 u => total = total + Of17(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U18>(SameBuild.Write(Pick18(60))) {
+    U18 u => total = total + Of18(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U19>(SameBuild.Write(Pick19(60))) {
+    U19 u => total = total + Of19(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U20>(SameBuild.Write(Pick20(60))) {
+    U20 u => total = total + Of20(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U21>(SameBuild.Write(Pick21(60))) {
+    U21 u => total = total + Of21(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U22>(SameBuild.Write(Pick22(60))) {
+    U22 u => total = total + Of22(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U23>(SameBuild.Write(Pick23(60))) {
+    U23 u => total = total + Of23(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U24>(SameBuild.Write(Pick24(60))) {
+    U24 u => total = total + Of24(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U25>(SameBuild.Write(Pick25(60))) {
+    U25 u => total = total + Of25(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U26>(SameBuild.Write(Pick26(60))) {
+    U26 u => total = total + Of26(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U27>(SameBuild.Write(Pick27(60))) {
+    U27 u => total = total + Of27(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U28>(SameBuild.Write(Pick28(60))) {
+    U28 u => total = total + Of28(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U29>(SameBuild.Write(Pick29(60))) {
+    U29 u => total = total + Of29(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U30>(SameBuild.Write(Pick30(60))) {
+    U30 u => total = total + Of30(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U31>(SameBuild.Write(Pick31(60))) {
+    U31 u => total = total + Of31(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U32>(SameBuild.Write(Pick32(60))) {
+    U32 u => total = total + Of32(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U33>(SameBuild.Write(Pick33(60))) {
+    U33 u => total = total + Of33(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U34>(SameBuild.Write(Pick34(60))) {
+    U34 u => total = total + Of34(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U35>(SameBuild.Write(Pick35(60))) {
+    U35 u => total = total + Of35(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U36>(SameBuild.Write(Pick36(60))) {
+    U36 u => total = total + Of36(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U37>(SameBuild.Write(Pick37(60))) {
+    U37 u => total = total + Of37(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U38>(SameBuild.Write(Pick38(60))) {
+    U38 u => total = total + Of38(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U39>(SameBuild.Write(Pick39(60))) {
+    U39 u => total = total + Of39(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U40>(SameBuild.Write(Pick40(60))) {
+    U40 u => total = total + Of40(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U41>(SameBuild.Write(Pick41(60))) {
+    U41 u => total = total + Of41(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U42>(SameBuild.Write(Pick42(60))) {
+    U42 u => total = total + Of42(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U43>(SameBuild.Write(Pick43(60))) {
+    U43 u => total = total + Of43(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U44>(SameBuild.Write(Pick44(60))) {
+    U44 u => total = total + Of44(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U45>(SameBuild.Write(Pick45(60))) {
+    U45 u => total = total + Of45(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U46>(SameBuild.Write(Pick46(60))) {
+    U46 u => total = total + Of46(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U47>(SameBuild.Write(Pick47(60))) {
+    U47 u => total = total + Of47(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U48>(SameBuild.Write(Pick48(60))) {
+    U48 u => total = total + Of48(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U49>(SameBuild.Write(Pick49(60))) {
+    U49 u => total = total + Of49(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U50>(SameBuild.Write(Pick50(60))) {
+    U50 u => total = total + Of50(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U51>(SameBuild.Write(Pick51(60))) {
+    U51 u => total = total + Of51(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U52>(SameBuild.Write(Pick52(60))) {
+    U52 u => total = total + Of52(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U53>(SameBuild.Write(Pick53(60))) {
+    U53 u => total = total + Of53(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U54>(SameBuild.Write(Pick54(60))) {
+    U54 u => total = total + Of54(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U55>(SameBuild.Write(Pick55(60))) {
+    U55 u => total = total + Of55(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U56>(SameBuild.Write(Pick56(60))) {
+    U56 u => total = total + Of56(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U57>(SameBuild.Write(Pick57(60))) {
+    U57 u => total = total + Of57(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U58>(SameBuild.Write(Pick58(60))) {
+    U58 u => total = total + Of58(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U59>(SameBuild.Write(Pick59(60))) {
+    U59 u => total = total + Of59(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U60>(SameBuild.Write(Pick60(60))) {
+    U60 u => total = total + Of60(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U61>(SameBuild.Write(Pick61(60))) {
+    U61 u => total = total + Of61(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U62>(SameBuild.Write(Pick62(60))) {
+    U62 u => total = total + Of62(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U63>(SameBuild.Write(Pick63(60))) {
+    U63 u => total = total + Of63(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U64>(SameBuild.Write(Pick64(60))) {
+    U64 u => total = total + Of64(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U65>(SameBuild.Write(Pick65(60))) {
+    U65 u => total = total + Of65(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U66>(SameBuild.Write(Pick66(60))) {
+    U66 u => total = total + Of66(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U67>(SameBuild.Write(Pick67(60))) {
+    U67 u => total = total + Of67(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U68>(SameBuild.Write(Pick68(60))) {
+    U68 u => total = total + Of68(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U69>(SameBuild.Write(Pick69(60))) {
+    U69 u => total = total + Of69(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U70>(SameBuild.Write(Pick70(60))) {
+    U70 u => total = total + Of70(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U71>(SameBuild.Write(Pick71(60))) {
+    U71 u => total = total + Of71(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U72>(SameBuild.Write(Pick72(60))) {
+    U72 u => total = total + Of72(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U73>(SameBuild.Write(Pick73(60))) {
+    U73 u => total = total + Of73(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U74>(SameBuild.Write(Pick74(60))) {
+    U74 u => total = total + Of74(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U75>(SameBuild.Write(Pick75(60))) {
+    U75 u => total = total + Of75(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U76>(SameBuild.Write(Pick76(60))) {
+    U76 u => total = total + Of76(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U77>(SameBuild.Write(Pick77(60))) {
+    U77 u => total = total + Of77(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U78>(SameBuild.Write(Pick78(60))) {
+    U78 u => total = total + Of78(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U79>(SameBuild.Write(Pick79(60))) {
+    U79 u => total = total + Of79(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U80>(SameBuild.Write(Pick80(60))) {
+    U80 u => total = total + Of80(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U81>(SameBuild.Write(Pick81(60))) {
+    U81 u => total = total + Of81(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U82>(SameBuild.Write(Pick82(60))) {
+    U82 u => total = total + Of82(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U83>(SameBuild.Write(Pick83(60))) {
+    U83 u => total = total + Of83(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U84>(SameBuild.Write(Pick84(60))) {
+    U84 u => total = total + Of84(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U85>(SameBuild.Write(Pick85(60))) {
+    U85 u => total = total + Of85(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U86>(SameBuild.Write(Pick86(60))) {
+    U86 u => total = total + Of86(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U87>(SameBuild.Write(Pick87(60))) {
+    U87 u => total = total + Of87(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U88>(SameBuild.Write(Pick88(60))) {
+    U88 u => total = total + Of88(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U89>(SameBuild.Write(Pick89(60))) {
+    U89 u => total = total + Of89(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U90>(SameBuild.Write(Pick90(60))) {
+    U90 u => total = total + Of90(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U91>(SameBuild.Write(Pick91(60))) {
+    U91 u => total = total + Of91(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U92>(SameBuild.Write(Pick92(60))) {
+    U92 u => total = total + Of92(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U93>(SameBuild.Write(Pick93(60))) {
+    U93 u => total = total + Of93(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U94>(SameBuild.Write(Pick94(60))) {
+    U94 u => total = total + Of94(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U95>(SameBuild.Write(Pick95(60))) {
+    U95 u => total = total + Of95(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U96>(SameBuild.Write(Pick96(60))) {
+    U96 u => total = total + Of96(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U97>(SameBuild.Write(Pick97(60))) {
+    U97 u => total = total + Of97(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U98>(SameBuild.Write(Pick98(60))) {
+    U98 u => total = total + Of98(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U99>(SameBuild.Write(Pick99(60))) {
+    U99 u => total = total + Of99(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U100>(SameBuild.Write(Pick100(60))) {
+    U100 u => total = total + Of100(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U101>(SameBuild.Write(Pick101(60))) {
+    U101 u => total = total + Of101(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U102>(SameBuild.Write(Pick102(60))) {
+    U102 u => total = total + Of102(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U103>(SameBuild.Write(Pick103(60))) {
+    U103 u => total = total + Of103(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U104>(SameBuild.Write(Pick104(60))) {
+    U104 u => total = total + Of104(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U105>(SameBuild.Write(Pick105(60))) {
+    U105 u => total = total + Of105(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U106>(SameBuild.Write(Pick106(60))) {
+    U106 u => total = total + Of106(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U107>(SameBuild.Write(Pick107(60))) {
+    U107 u => total = total + Of107(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U108>(SameBuild.Write(Pick108(60))) {
+    U108 u => total = total + Of108(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U109>(SameBuild.Write(Pick109(60))) {
+    U109 u => total = total + Of109(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U110>(SameBuild.Write(Pick110(60))) {
+    U110 u => total = total + Of110(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U111>(SameBuild.Write(Pick111(60))) {
+    U111 u => total = total + Of111(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U112>(SameBuild.Write(Pick112(60))) {
+    U112 u => total = total + Of112(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U113>(SameBuild.Write(Pick113(60))) {
+    U113 u => total = total + Of113(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U114>(SameBuild.Write(Pick114(60))) {
+    U114 u => total = total + Of114(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U115>(SameBuild.Write(Pick115(60))) {
+    U115 u => total = total + Of115(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U116>(SameBuild.Write(Pick116(60))) {
+    U116 u => total = total + Of116(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U117>(SameBuild.Write(Pick117(60))) {
+    U117 u => total = total + Of117(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U118>(SameBuild.Write(Pick118(60))) {
+    U118 u => total = total + Of118(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U119>(SameBuild.Write(Pick119(60))) {
+    U119 u => total = total + Of119(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U120>(SameBuild.Write(Pick120(60))) {
+    U120 u => total = total + Of120(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U121>(SameBuild.Write(Pick121(60))) {
+    U121 u => total = total + Of121(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U122>(SameBuild.Write(Pick122(60))) {
+    U122 u => total = total + Of122(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U123>(SameBuild.Write(Pick123(60))) {
+    U123 u => total = total + Of123(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U124>(SameBuild.Write(Pick124(60))) {
+    U124 u => total = total + Of124(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U125>(SameBuild.Write(Pick125(60))) {
+    U125 u => total = total + Of125(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U126>(SameBuild.Write(Pick126(60))) {
+    U126 u => total = total + Of126(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U127>(SameBuild.Write(Pick127(60))) {
+    U127 u => total = total + Of127(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U128>(SameBuild.Write(Pick128(60))) {
+    U128 u => total = total + Of128(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U129>(SameBuild.Write(Pick129(60))) {
+    U129 u => total = total + Of129(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+mut read = 0
+written = SameBuild.Write(Pick129(60))
+for at in 0..<written.Count {
+    mut changed = written
+    changed[at] = byte((int(changed[at]) + 1) % 256)
+    match SameBuild.Read<U129>(changed) {
+        U129 => read = read + 1
+        OtherBuild => read = read
+        Invalid => read = read
+    }
+}
+
+print("{total} {read}")
+
+//// counted
+// expect: output
+// | 3810 3
+// build: test
+
+// the bytes of a union with a tag of two bytes give its value back (H13, D9)
+data A0(int N)
+data B0(string Text)
+union U0(A0, B0)
+U0 Pick0(int k) => k > 0 ? A0(k) : B0("b{k}")
+int Of0(U0 u) => match u {
+    A0 a => a.N
+    B0 b => b.Text.Bytes.Count
+}
+data A1(int N)
+data B1(string Text)
+union U1(A1, B1)
+U1 Pick1(int k) => k > 1 ? A1(k) : B1("b{k}")
+int Of1(U1 u) => match u {
+    A1 a => a.N
+    B1 b => b.Text.Bytes.Count
+}
+data A2(int N)
+data B2(string Text)
+union U2(A2, B2)
+U2 Pick2(int k) => k > 2 ? A2(k) : B2("b{k}")
+int Of2(U2 u) => match u {
+    A2 a => a.N
+    B2 b => b.Text.Bytes.Count
+}
+data A3(int N)
+data B3(string Text)
+union U3(A3, B3)
+U3 Pick3(int k) => k > 3 ? A3(k) : B3("b{k}")
+int Of3(U3 u) => match u {
+    A3 a => a.N
+    B3 b => b.Text.Bytes.Count
+}
+data A4(int N)
+data B4(string Text)
+union U4(A4, B4)
+U4 Pick4(int k) => k > 4 ? A4(k) : B4("b{k}")
+int Of4(U4 u) => match u {
+    A4 a => a.N
+    B4 b => b.Text.Bytes.Count
+}
+data A5(int N)
+data B5(string Text)
+union U5(A5, B5)
+U5 Pick5(int k) => k > 5 ? A5(k) : B5("b{k}")
+int Of5(U5 u) => match u {
+    A5 a => a.N
+    B5 b => b.Text.Bytes.Count
+}
+data A6(int N)
+data B6(string Text)
+union U6(A6, B6)
+U6 Pick6(int k) => k > 6 ? A6(k) : B6("b{k}")
+int Of6(U6 u) => match u {
+    A6 a => a.N
+    B6 b => b.Text.Bytes.Count
+}
+data A7(int N)
+data B7(string Text)
+union U7(A7, B7)
+U7 Pick7(int k) => k > 7 ? A7(k) : B7("b{k}")
+int Of7(U7 u) => match u {
+    A7 a => a.N
+    B7 b => b.Text.Bytes.Count
+}
+data A8(int N)
+data B8(string Text)
+union U8(A8, B8)
+U8 Pick8(int k) => k > 8 ? A8(k) : B8("b{k}")
+int Of8(U8 u) => match u {
+    A8 a => a.N
+    B8 b => b.Text.Bytes.Count
+}
+data A9(int N)
+data B9(string Text)
+union U9(A9, B9)
+U9 Pick9(int k) => k > 9 ? A9(k) : B9("b{k}")
+int Of9(U9 u) => match u {
+    A9 a => a.N
+    B9 b => b.Text.Bytes.Count
+}
+data A10(int N)
+data B10(string Text)
+union U10(A10, B10)
+U10 Pick10(int k) => k > 10 ? A10(k) : B10("b{k}")
+int Of10(U10 u) => match u {
+    A10 a => a.N
+    B10 b => b.Text.Bytes.Count
+}
+data A11(int N)
+data B11(string Text)
+union U11(A11, B11)
+U11 Pick11(int k) => k > 11 ? A11(k) : B11("b{k}")
+int Of11(U11 u) => match u {
+    A11 a => a.N
+    B11 b => b.Text.Bytes.Count
+}
+data A12(int N)
+data B12(string Text)
+union U12(A12, B12)
+U12 Pick12(int k) => k > 12 ? A12(k) : B12("b{k}")
+int Of12(U12 u) => match u {
+    A12 a => a.N
+    B12 b => b.Text.Bytes.Count
+}
+data A13(int N)
+data B13(string Text)
+union U13(A13, B13)
+U13 Pick13(int k) => k > 13 ? A13(k) : B13("b{k}")
+int Of13(U13 u) => match u {
+    A13 a => a.N
+    B13 b => b.Text.Bytes.Count
+}
+data A14(int N)
+data B14(string Text)
+union U14(A14, B14)
+U14 Pick14(int k) => k > 14 ? A14(k) : B14("b{k}")
+int Of14(U14 u) => match u {
+    A14 a => a.N
+    B14 b => b.Text.Bytes.Count
+}
+data A15(int N)
+data B15(string Text)
+union U15(A15, B15)
+U15 Pick15(int k) => k > 15 ? A15(k) : B15("b{k}")
+int Of15(U15 u) => match u {
+    A15 a => a.N
+    B15 b => b.Text.Bytes.Count
+}
+data A16(int N)
+data B16(string Text)
+union U16(A16, B16)
+U16 Pick16(int k) => k > 16 ? A16(k) : B16("b{k}")
+int Of16(U16 u) => match u {
+    A16 a => a.N
+    B16 b => b.Text.Bytes.Count
+}
+data A17(int N)
+data B17(string Text)
+union U17(A17, B17)
+U17 Pick17(int k) => k > 17 ? A17(k) : B17("b{k}")
+int Of17(U17 u) => match u {
+    A17 a => a.N
+    B17 b => b.Text.Bytes.Count
+}
+data A18(int N)
+data B18(string Text)
+union U18(A18, B18)
+U18 Pick18(int k) => k > 18 ? A18(k) : B18("b{k}")
+int Of18(U18 u) => match u {
+    A18 a => a.N
+    B18 b => b.Text.Bytes.Count
+}
+data A19(int N)
+data B19(string Text)
+union U19(A19, B19)
+U19 Pick19(int k) => k > 19 ? A19(k) : B19("b{k}")
+int Of19(U19 u) => match u {
+    A19 a => a.N
+    B19 b => b.Text.Bytes.Count
+}
+data A20(int N)
+data B20(string Text)
+union U20(A20, B20)
+U20 Pick20(int k) => k > 20 ? A20(k) : B20("b{k}")
+int Of20(U20 u) => match u {
+    A20 a => a.N
+    B20 b => b.Text.Bytes.Count
+}
+data A21(int N)
+data B21(string Text)
+union U21(A21, B21)
+U21 Pick21(int k) => k > 21 ? A21(k) : B21("b{k}")
+int Of21(U21 u) => match u {
+    A21 a => a.N
+    B21 b => b.Text.Bytes.Count
+}
+data A22(int N)
+data B22(string Text)
+union U22(A22, B22)
+U22 Pick22(int k) => k > 22 ? A22(k) : B22("b{k}")
+int Of22(U22 u) => match u {
+    A22 a => a.N
+    B22 b => b.Text.Bytes.Count
+}
+data A23(int N)
+data B23(string Text)
+union U23(A23, B23)
+U23 Pick23(int k) => k > 23 ? A23(k) : B23("b{k}")
+int Of23(U23 u) => match u {
+    A23 a => a.N
+    B23 b => b.Text.Bytes.Count
+}
+data A24(int N)
+data B24(string Text)
+union U24(A24, B24)
+U24 Pick24(int k) => k > 24 ? A24(k) : B24("b{k}")
+int Of24(U24 u) => match u {
+    A24 a => a.N
+    B24 b => b.Text.Bytes.Count
+}
+data A25(int N)
+data B25(string Text)
+union U25(A25, B25)
+U25 Pick25(int k) => k > 25 ? A25(k) : B25("b{k}")
+int Of25(U25 u) => match u {
+    A25 a => a.N
+    B25 b => b.Text.Bytes.Count
+}
+data A26(int N)
+data B26(string Text)
+union U26(A26, B26)
+U26 Pick26(int k) => k > 26 ? A26(k) : B26("b{k}")
+int Of26(U26 u) => match u {
+    A26 a => a.N
+    B26 b => b.Text.Bytes.Count
+}
+data A27(int N)
+data B27(string Text)
+union U27(A27, B27)
+U27 Pick27(int k) => k > 27 ? A27(k) : B27("b{k}")
+int Of27(U27 u) => match u {
+    A27 a => a.N
+    B27 b => b.Text.Bytes.Count
+}
+data A28(int N)
+data B28(string Text)
+union U28(A28, B28)
+U28 Pick28(int k) => k > 28 ? A28(k) : B28("b{k}")
+int Of28(U28 u) => match u {
+    A28 a => a.N
+    B28 b => b.Text.Bytes.Count
+}
+data A29(int N)
+data B29(string Text)
+union U29(A29, B29)
+U29 Pick29(int k) => k > 29 ? A29(k) : B29("b{k}")
+int Of29(U29 u) => match u {
+    A29 a => a.N
+    B29 b => b.Text.Bytes.Count
+}
+data A30(int N)
+data B30(string Text)
+union U30(A30, B30)
+U30 Pick30(int k) => k > 30 ? A30(k) : B30("b{k}")
+int Of30(U30 u) => match u {
+    A30 a => a.N
+    B30 b => b.Text.Bytes.Count
+}
+data A31(int N)
+data B31(string Text)
+union U31(A31, B31)
+U31 Pick31(int k) => k > 31 ? A31(k) : B31("b{k}")
+int Of31(U31 u) => match u {
+    A31 a => a.N
+    B31 b => b.Text.Bytes.Count
+}
+data A32(int N)
+data B32(string Text)
+union U32(A32, B32)
+U32 Pick32(int k) => k > 32 ? A32(k) : B32("b{k}")
+int Of32(U32 u) => match u {
+    A32 a => a.N
+    B32 b => b.Text.Bytes.Count
+}
+data A33(int N)
+data B33(string Text)
+union U33(A33, B33)
+U33 Pick33(int k) => k > 33 ? A33(k) : B33("b{k}")
+int Of33(U33 u) => match u {
+    A33 a => a.N
+    B33 b => b.Text.Bytes.Count
+}
+data A34(int N)
+data B34(string Text)
+union U34(A34, B34)
+U34 Pick34(int k) => k > 34 ? A34(k) : B34("b{k}")
+int Of34(U34 u) => match u {
+    A34 a => a.N
+    B34 b => b.Text.Bytes.Count
+}
+data A35(int N)
+data B35(string Text)
+union U35(A35, B35)
+U35 Pick35(int k) => k > 35 ? A35(k) : B35("b{k}")
+int Of35(U35 u) => match u {
+    A35 a => a.N
+    B35 b => b.Text.Bytes.Count
+}
+data A36(int N)
+data B36(string Text)
+union U36(A36, B36)
+U36 Pick36(int k) => k > 36 ? A36(k) : B36("b{k}")
+int Of36(U36 u) => match u {
+    A36 a => a.N
+    B36 b => b.Text.Bytes.Count
+}
+data A37(int N)
+data B37(string Text)
+union U37(A37, B37)
+U37 Pick37(int k) => k > 37 ? A37(k) : B37("b{k}")
+int Of37(U37 u) => match u {
+    A37 a => a.N
+    B37 b => b.Text.Bytes.Count
+}
+data A38(int N)
+data B38(string Text)
+union U38(A38, B38)
+U38 Pick38(int k) => k > 38 ? A38(k) : B38("b{k}")
+int Of38(U38 u) => match u {
+    A38 a => a.N
+    B38 b => b.Text.Bytes.Count
+}
+data A39(int N)
+data B39(string Text)
+union U39(A39, B39)
+U39 Pick39(int k) => k > 39 ? A39(k) : B39("b{k}")
+int Of39(U39 u) => match u {
+    A39 a => a.N
+    B39 b => b.Text.Bytes.Count
+}
+data A40(int N)
+data B40(string Text)
+union U40(A40, B40)
+U40 Pick40(int k) => k > 40 ? A40(k) : B40("b{k}")
+int Of40(U40 u) => match u {
+    A40 a => a.N
+    B40 b => b.Text.Bytes.Count
+}
+data A41(int N)
+data B41(string Text)
+union U41(A41, B41)
+U41 Pick41(int k) => k > 41 ? A41(k) : B41("b{k}")
+int Of41(U41 u) => match u {
+    A41 a => a.N
+    B41 b => b.Text.Bytes.Count
+}
+data A42(int N)
+data B42(string Text)
+union U42(A42, B42)
+U42 Pick42(int k) => k > 42 ? A42(k) : B42("b{k}")
+int Of42(U42 u) => match u {
+    A42 a => a.N
+    B42 b => b.Text.Bytes.Count
+}
+data A43(int N)
+data B43(string Text)
+union U43(A43, B43)
+U43 Pick43(int k) => k > 43 ? A43(k) : B43("b{k}")
+int Of43(U43 u) => match u {
+    A43 a => a.N
+    B43 b => b.Text.Bytes.Count
+}
+data A44(int N)
+data B44(string Text)
+union U44(A44, B44)
+U44 Pick44(int k) => k > 44 ? A44(k) : B44("b{k}")
+int Of44(U44 u) => match u {
+    A44 a => a.N
+    B44 b => b.Text.Bytes.Count
+}
+data A45(int N)
+data B45(string Text)
+union U45(A45, B45)
+U45 Pick45(int k) => k > 45 ? A45(k) : B45("b{k}")
+int Of45(U45 u) => match u {
+    A45 a => a.N
+    B45 b => b.Text.Bytes.Count
+}
+data A46(int N)
+data B46(string Text)
+union U46(A46, B46)
+U46 Pick46(int k) => k > 46 ? A46(k) : B46("b{k}")
+int Of46(U46 u) => match u {
+    A46 a => a.N
+    B46 b => b.Text.Bytes.Count
+}
+data A47(int N)
+data B47(string Text)
+union U47(A47, B47)
+U47 Pick47(int k) => k > 47 ? A47(k) : B47("b{k}")
+int Of47(U47 u) => match u {
+    A47 a => a.N
+    B47 b => b.Text.Bytes.Count
+}
+data A48(int N)
+data B48(string Text)
+union U48(A48, B48)
+U48 Pick48(int k) => k > 48 ? A48(k) : B48("b{k}")
+int Of48(U48 u) => match u {
+    A48 a => a.N
+    B48 b => b.Text.Bytes.Count
+}
+data A49(int N)
+data B49(string Text)
+union U49(A49, B49)
+U49 Pick49(int k) => k > 49 ? A49(k) : B49("b{k}")
+int Of49(U49 u) => match u {
+    A49 a => a.N
+    B49 b => b.Text.Bytes.Count
+}
+data A50(int N)
+data B50(string Text)
+union U50(A50, B50)
+U50 Pick50(int k) => k > 50 ? A50(k) : B50("b{k}")
+int Of50(U50 u) => match u {
+    A50 a => a.N
+    B50 b => b.Text.Bytes.Count
+}
+data A51(int N)
+data B51(string Text)
+union U51(A51, B51)
+U51 Pick51(int k) => k > 51 ? A51(k) : B51("b{k}")
+int Of51(U51 u) => match u {
+    A51 a => a.N
+    B51 b => b.Text.Bytes.Count
+}
+data A52(int N)
+data B52(string Text)
+union U52(A52, B52)
+U52 Pick52(int k) => k > 52 ? A52(k) : B52("b{k}")
+int Of52(U52 u) => match u {
+    A52 a => a.N
+    B52 b => b.Text.Bytes.Count
+}
+data A53(int N)
+data B53(string Text)
+union U53(A53, B53)
+U53 Pick53(int k) => k > 53 ? A53(k) : B53("b{k}")
+int Of53(U53 u) => match u {
+    A53 a => a.N
+    B53 b => b.Text.Bytes.Count
+}
+data A54(int N)
+data B54(string Text)
+union U54(A54, B54)
+U54 Pick54(int k) => k > 54 ? A54(k) : B54("b{k}")
+int Of54(U54 u) => match u {
+    A54 a => a.N
+    B54 b => b.Text.Bytes.Count
+}
+data A55(int N)
+data B55(string Text)
+union U55(A55, B55)
+U55 Pick55(int k) => k > 55 ? A55(k) : B55("b{k}")
+int Of55(U55 u) => match u {
+    A55 a => a.N
+    B55 b => b.Text.Bytes.Count
+}
+data A56(int N)
+data B56(string Text)
+union U56(A56, B56)
+U56 Pick56(int k) => k > 56 ? A56(k) : B56("b{k}")
+int Of56(U56 u) => match u {
+    A56 a => a.N
+    B56 b => b.Text.Bytes.Count
+}
+data A57(int N)
+data B57(string Text)
+union U57(A57, B57)
+U57 Pick57(int k) => k > 57 ? A57(k) : B57("b{k}")
+int Of57(U57 u) => match u {
+    A57 a => a.N
+    B57 b => b.Text.Bytes.Count
+}
+data A58(int N)
+data B58(string Text)
+union U58(A58, B58)
+U58 Pick58(int k) => k > 58 ? A58(k) : B58("b{k}")
+int Of58(U58 u) => match u {
+    A58 a => a.N
+    B58 b => b.Text.Bytes.Count
+}
+data A59(int N)
+data B59(string Text)
+union U59(A59, B59)
+U59 Pick59(int k) => k > 59 ? A59(k) : B59("b{k}")
+int Of59(U59 u) => match u {
+    A59 a => a.N
+    B59 b => b.Text.Bytes.Count
+}
+data A60(int N)
+data B60(string Text)
+union U60(A60, B60)
+U60 Pick60(int k) => k > 60 ? A60(k) : B60("b{k}")
+int Of60(U60 u) => match u {
+    A60 a => a.N
+    B60 b => b.Text.Bytes.Count
+}
+data A61(int N)
+data B61(string Text)
+union U61(A61, B61)
+U61 Pick61(int k) => k > 61 ? A61(k) : B61("b{k}")
+int Of61(U61 u) => match u {
+    A61 a => a.N
+    B61 b => b.Text.Bytes.Count
+}
+data A62(int N)
+data B62(string Text)
+union U62(A62, B62)
+U62 Pick62(int k) => k > 62 ? A62(k) : B62("b{k}")
+int Of62(U62 u) => match u {
+    A62 a => a.N
+    B62 b => b.Text.Bytes.Count
+}
+data A63(int N)
+data B63(string Text)
+union U63(A63, B63)
+U63 Pick63(int k) => k > 63 ? A63(k) : B63("b{k}")
+int Of63(U63 u) => match u {
+    A63 a => a.N
+    B63 b => b.Text.Bytes.Count
+}
+data A64(int N)
+data B64(string Text)
+union U64(A64, B64)
+U64 Pick64(int k) => k > 64 ? A64(k) : B64("b{k}")
+int Of64(U64 u) => match u {
+    A64 a => a.N
+    B64 b => b.Text.Bytes.Count
+}
+data A65(int N)
+data B65(string Text)
+union U65(A65, B65)
+U65 Pick65(int k) => k > 65 ? A65(k) : B65("b{k}")
+int Of65(U65 u) => match u {
+    A65 a => a.N
+    B65 b => b.Text.Bytes.Count
+}
+data A66(int N)
+data B66(string Text)
+union U66(A66, B66)
+U66 Pick66(int k) => k > 66 ? A66(k) : B66("b{k}")
+int Of66(U66 u) => match u {
+    A66 a => a.N
+    B66 b => b.Text.Bytes.Count
+}
+data A67(int N)
+data B67(string Text)
+union U67(A67, B67)
+U67 Pick67(int k) => k > 67 ? A67(k) : B67("b{k}")
+int Of67(U67 u) => match u {
+    A67 a => a.N
+    B67 b => b.Text.Bytes.Count
+}
+data A68(int N)
+data B68(string Text)
+union U68(A68, B68)
+U68 Pick68(int k) => k > 68 ? A68(k) : B68("b{k}")
+int Of68(U68 u) => match u {
+    A68 a => a.N
+    B68 b => b.Text.Bytes.Count
+}
+data A69(int N)
+data B69(string Text)
+union U69(A69, B69)
+U69 Pick69(int k) => k > 69 ? A69(k) : B69("b{k}")
+int Of69(U69 u) => match u {
+    A69 a => a.N
+    B69 b => b.Text.Bytes.Count
+}
+data A70(int N)
+data B70(string Text)
+union U70(A70, B70)
+U70 Pick70(int k) => k > 70 ? A70(k) : B70("b{k}")
+int Of70(U70 u) => match u {
+    A70 a => a.N
+    B70 b => b.Text.Bytes.Count
+}
+data A71(int N)
+data B71(string Text)
+union U71(A71, B71)
+U71 Pick71(int k) => k > 71 ? A71(k) : B71("b{k}")
+int Of71(U71 u) => match u {
+    A71 a => a.N
+    B71 b => b.Text.Bytes.Count
+}
+data A72(int N)
+data B72(string Text)
+union U72(A72, B72)
+U72 Pick72(int k) => k > 72 ? A72(k) : B72("b{k}")
+int Of72(U72 u) => match u {
+    A72 a => a.N
+    B72 b => b.Text.Bytes.Count
+}
+data A73(int N)
+data B73(string Text)
+union U73(A73, B73)
+U73 Pick73(int k) => k > 73 ? A73(k) : B73("b{k}")
+int Of73(U73 u) => match u {
+    A73 a => a.N
+    B73 b => b.Text.Bytes.Count
+}
+data A74(int N)
+data B74(string Text)
+union U74(A74, B74)
+U74 Pick74(int k) => k > 74 ? A74(k) : B74("b{k}")
+int Of74(U74 u) => match u {
+    A74 a => a.N
+    B74 b => b.Text.Bytes.Count
+}
+data A75(int N)
+data B75(string Text)
+union U75(A75, B75)
+U75 Pick75(int k) => k > 75 ? A75(k) : B75("b{k}")
+int Of75(U75 u) => match u {
+    A75 a => a.N
+    B75 b => b.Text.Bytes.Count
+}
+data A76(int N)
+data B76(string Text)
+union U76(A76, B76)
+U76 Pick76(int k) => k > 76 ? A76(k) : B76("b{k}")
+int Of76(U76 u) => match u {
+    A76 a => a.N
+    B76 b => b.Text.Bytes.Count
+}
+data A77(int N)
+data B77(string Text)
+union U77(A77, B77)
+U77 Pick77(int k) => k > 77 ? A77(k) : B77("b{k}")
+int Of77(U77 u) => match u {
+    A77 a => a.N
+    B77 b => b.Text.Bytes.Count
+}
+data A78(int N)
+data B78(string Text)
+union U78(A78, B78)
+U78 Pick78(int k) => k > 78 ? A78(k) : B78("b{k}")
+int Of78(U78 u) => match u {
+    A78 a => a.N
+    B78 b => b.Text.Bytes.Count
+}
+data A79(int N)
+data B79(string Text)
+union U79(A79, B79)
+U79 Pick79(int k) => k > 79 ? A79(k) : B79("b{k}")
+int Of79(U79 u) => match u {
+    A79 a => a.N
+    B79 b => b.Text.Bytes.Count
+}
+data A80(int N)
+data B80(string Text)
+union U80(A80, B80)
+U80 Pick80(int k) => k > 80 ? A80(k) : B80("b{k}")
+int Of80(U80 u) => match u {
+    A80 a => a.N
+    B80 b => b.Text.Bytes.Count
+}
+data A81(int N)
+data B81(string Text)
+union U81(A81, B81)
+U81 Pick81(int k) => k > 81 ? A81(k) : B81("b{k}")
+int Of81(U81 u) => match u {
+    A81 a => a.N
+    B81 b => b.Text.Bytes.Count
+}
+data A82(int N)
+data B82(string Text)
+union U82(A82, B82)
+U82 Pick82(int k) => k > 82 ? A82(k) : B82("b{k}")
+int Of82(U82 u) => match u {
+    A82 a => a.N
+    B82 b => b.Text.Bytes.Count
+}
+data A83(int N)
+data B83(string Text)
+union U83(A83, B83)
+U83 Pick83(int k) => k > 83 ? A83(k) : B83("b{k}")
+int Of83(U83 u) => match u {
+    A83 a => a.N
+    B83 b => b.Text.Bytes.Count
+}
+data A84(int N)
+data B84(string Text)
+union U84(A84, B84)
+U84 Pick84(int k) => k > 84 ? A84(k) : B84("b{k}")
+int Of84(U84 u) => match u {
+    A84 a => a.N
+    B84 b => b.Text.Bytes.Count
+}
+data A85(int N)
+data B85(string Text)
+union U85(A85, B85)
+U85 Pick85(int k) => k > 85 ? A85(k) : B85("b{k}")
+int Of85(U85 u) => match u {
+    A85 a => a.N
+    B85 b => b.Text.Bytes.Count
+}
+data A86(int N)
+data B86(string Text)
+union U86(A86, B86)
+U86 Pick86(int k) => k > 86 ? A86(k) : B86("b{k}")
+int Of86(U86 u) => match u {
+    A86 a => a.N
+    B86 b => b.Text.Bytes.Count
+}
+data A87(int N)
+data B87(string Text)
+union U87(A87, B87)
+U87 Pick87(int k) => k > 87 ? A87(k) : B87("b{k}")
+int Of87(U87 u) => match u {
+    A87 a => a.N
+    B87 b => b.Text.Bytes.Count
+}
+data A88(int N)
+data B88(string Text)
+union U88(A88, B88)
+U88 Pick88(int k) => k > 88 ? A88(k) : B88("b{k}")
+int Of88(U88 u) => match u {
+    A88 a => a.N
+    B88 b => b.Text.Bytes.Count
+}
+data A89(int N)
+data B89(string Text)
+union U89(A89, B89)
+U89 Pick89(int k) => k > 89 ? A89(k) : B89("b{k}")
+int Of89(U89 u) => match u {
+    A89 a => a.N
+    B89 b => b.Text.Bytes.Count
+}
+data A90(int N)
+data B90(string Text)
+union U90(A90, B90)
+U90 Pick90(int k) => k > 90 ? A90(k) : B90("b{k}")
+int Of90(U90 u) => match u {
+    A90 a => a.N
+    B90 b => b.Text.Bytes.Count
+}
+data A91(int N)
+data B91(string Text)
+union U91(A91, B91)
+U91 Pick91(int k) => k > 91 ? A91(k) : B91("b{k}")
+int Of91(U91 u) => match u {
+    A91 a => a.N
+    B91 b => b.Text.Bytes.Count
+}
+data A92(int N)
+data B92(string Text)
+union U92(A92, B92)
+U92 Pick92(int k) => k > 92 ? A92(k) : B92("b{k}")
+int Of92(U92 u) => match u {
+    A92 a => a.N
+    B92 b => b.Text.Bytes.Count
+}
+data A93(int N)
+data B93(string Text)
+union U93(A93, B93)
+U93 Pick93(int k) => k > 93 ? A93(k) : B93("b{k}")
+int Of93(U93 u) => match u {
+    A93 a => a.N
+    B93 b => b.Text.Bytes.Count
+}
+data A94(int N)
+data B94(string Text)
+union U94(A94, B94)
+U94 Pick94(int k) => k > 94 ? A94(k) : B94("b{k}")
+int Of94(U94 u) => match u {
+    A94 a => a.N
+    B94 b => b.Text.Bytes.Count
+}
+data A95(int N)
+data B95(string Text)
+union U95(A95, B95)
+U95 Pick95(int k) => k > 95 ? A95(k) : B95("b{k}")
+int Of95(U95 u) => match u {
+    A95 a => a.N
+    B95 b => b.Text.Bytes.Count
+}
+data A96(int N)
+data B96(string Text)
+union U96(A96, B96)
+U96 Pick96(int k) => k > 96 ? A96(k) : B96("b{k}")
+int Of96(U96 u) => match u {
+    A96 a => a.N
+    B96 b => b.Text.Bytes.Count
+}
+data A97(int N)
+data B97(string Text)
+union U97(A97, B97)
+U97 Pick97(int k) => k > 97 ? A97(k) : B97("b{k}")
+int Of97(U97 u) => match u {
+    A97 a => a.N
+    B97 b => b.Text.Bytes.Count
+}
+data A98(int N)
+data B98(string Text)
+union U98(A98, B98)
+U98 Pick98(int k) => k > 98 ? A98(k) : B98("b{k}")
+int Of98(U98 u) => match u {
+    A98 a => a.N
+    B98 b => b.Text.Bytes.Count
+}
+data A99(int N)
+data B99(string Text)
+union U99(A99, B99)
+U99 Pick99(int k) => k > 99 ? A99(k) : B99("b{k}")
+int Of99(U99 u) => match u {
+    A99 a => a.N
+    B99 b => b.Text.Bytes.Count
+}
+data A100(int N)
+data B100(string Text)
+union U100(A100, B100)
+U100 Pick100(int k) => k > 100 ? A100(k) : B100("b{k}")
+int Of100(U100 u) => match u {
+    A100 a => a.N
+    B100 b => b.Text.Bytes.Count
+}
+data A101(int N)
+data B101(string Text)
+union U101(A101, B101)
+U101 Pick101(int k) => k > 101 ? A101(k) : B101("b{k}")
+int Of101(U101 u) => match u {
+    A101 a => a.N
+    B101 b => b.Text.Bytes.Count
+}
+data A102(int N)
+data B102(string Text)
+union U102(A102, B102)
+U102 Pick102(int k) => k > 102 ? A102(k) : B102("b{k}")
+int Of102(U102 u) => match u {
+    A102 a => a.N
+    B102 b => b.Text.Bytes.Count
+}
+data A103(int N)
+data B103(string Text)
+union U103(A103, B103)
+U103 Pick103(int k) => k > 103 ? A103(k) : B103("b{k}")
+int Of103(U103 u) => match u {
+    A103 a => a.N
+    B103 b => b.Text.Bytes.Count
+}
+data A104(int N)
+data B104(string Text)
+union U104(A104, B104)
+U104 Pick104(int k) => k > 104 ? A104(k) : B104("b{k}")
+int Of104(U104 u) => match u {
+    A104 a => a.N
+    B104 b => b.Text.Bytes.Count
+}
+data A105(int N)
+data B105(string Text)
+union U105(A105, B105)
+U105 Pick105(int k) => k > 105 ? A105(k) : B105("b{k}")
+int Of105(U105 u) => match u {
+    A105 a => a.N
+    B105 b => b.Text.Bytes.Count
+}
+data A106(int N)
+data B106(string Text)
+union U106(A106, B106)
+U106 Pick106(int k) => k > 106 ? A106(k) : B106("b{k}")
+int Of106(U106 u) => match u {
+    A106 a => a.N
+    B106 b => b.Text.Bytes.Count
+}
+data A107(int N)
+data B107(string Text)
+union U107(A107, B107)
+U107 Pick107(int k) => k > 107 ? A107(k) : B107("b{k}")
+int Of107(U107 u) => match u {
+    A107 a => a.N
+    B107 b => b.Text.Bytes.Count
+}
+data A108(int N)
+data B108(string Text)
+union U108(A108, B108)
+U108 Pick108(int k) => k > 108 ? A108(k) : B108("b{k}")
+int Of108(U108 u) => match u {
+    A108 a => a.N
+    B108 b => b.Text.Bytes.Count
+}
+data A109(int N)
+data B109(string Text)
+union U109(A109, B109)
+U109 Pick109(int k) => k > 109 ? A109(k) : B109("b{k}")
+int Of109(U109 u) => match u {
+    A109 a => a.N
+    B109 b => b.Text.Bytes.Count
+}
+data A110(int N)
+data B110(string Text)
+union U110(A110, B110)
+U110 Pick110(int k) => k > 110 ? A110(k) : B110("b{k}")
+int Of110(U110 u) => match u {
+    A110 a => a.N
+    B110 b => b.Text.Bytes.Count
+}
+data A111(int N)
+data B111(string Text)
+union U111(A111, B111)
+U111 Pick111(int k) => k > 111 ? A111(k) : B111("b{k}")
+int Of111(U111 u) => match u {
+    A111 a => a.N
+    B111 b => b.Text.Bytes.Count
+}
+data A112(int N)
+data B112(string Text)
+union U112(A112, B112)
+U112 Pick112(int k) => k > 112 ? A112(k) : B112("b{k}")
+int Of112(U112 u) => match u {
+    A112 a => a.N
+    B112 b => b.Text.Bytes.Count
+}
+data A113(int N)
+data B113(string Text)
+union U113(A113, B113)
+U113 Pick113(int k) => k > 113 ? A113(k) : B113("b{k}")
+int Of113(U113 u) => match u {
+    A113 a => a.N
+    B113 b => b.Text.Bytes.Count
+}
+data A114(int N)
+data B114(string Text)
+union U114(A114, B114)
+U114 Pick114(int k) => k > 114 ? A114(k) : B114("b{k}")
+int Of114(U114 u) => match u {
+    A114 a => a.N
+    B114 b => b.Text.Bytes.Count
+}
+data A115(int N)
+data B115(string Text)
+union U115(A115, B115)
+U115 Pick115(int k) => k > 115 ? A115(k) : B115("b{k}")
+int Of115(U115 u) => match u {
+    A115 a => a.N
+    B115 b => b.Text.Bytes.Count
+}
+data A116(int N)
+data B116(string Text)
+union U116(A116, B116)
+U116 Pick116(int k) => k > 116 ? A116(k) : B116("b{k}")
+int Of116(U116 u) => match u {
+    A116 a => a.N
+    B116 b => b.Text.Bytes.Count
+}
+data A117(int N)
+data B117(string Text)
+union U117(A117, B117)
+U117 Pick117(int k) => k > 117 ? A117(k) : B117("b{k}")
+int Of117(U117 u) => match u {
+    A117 a => a.N
+    B117 b => b.Text.Bytes.Count
+}
+data A118(int N)
+data B118(string Text)
+union U118(A118, B118)
+U118 Pick118(int k) => k > 118 ? A118(k) : B118("b{k}")
+int Of118(U118 u) => match u {
+    A118 a => a.N
+    B118 b => b.Text.Bytes.Count
+}
+data A119(int N)
+data B119(string Text)
+union U119(A119, B119)
+U119 Pick119(int k) => k > 119 ? A119(k) : B119("b{k}")
+int Of119(U119 u) => match u {
+    A119 a => a.N
+    B119 b => b.Text.Bytes.Count
+}
+data A120(int N)
+data B120(string Text)
+union U120(A120, B120)
+U120 Pick120(int k) => k > 120 ? A120(k) : B120("b{k}")
+int Of120(U120 u) => match u {
+    A120 a => a.N
+    B120 b => b.Text.Bytes.Count
+}
+data A121(int N)
+data B121(string Text)
+union U121(A121, B121)
+U121 Pick121(int k) => k > 121 ? A121(k) : B121("b{k}")
+int Of121(U121 u) => match u {
+    A121 a => a.N
+    B121 b => b.Text.Bytes.Count
+}
+data A122(int N)
+data B122(string Text)
+union U122(A122, B122)
+U122 Pick122(int k) => k > 122 ? A122(k) : B122("b{k}")
+int Of122(U122 u) => match u {
+    A122 a => a.N
+    B122 b => b.Text.Bytes.Count
+}
+data A123(int N)
+data B123(string Text)
+union U123(A123, B123)
+U123 Pick123(int k) => k > 123 ? A123(k) : B123("b{k}")
+int Of123(U123 u) => match u {
+    A123 a => a.N
+    B123 b => b.Text.Bytes.Count
+}
+data A124(int N)
+data B124(string Text)
+union U124(A124, B124)
+U124 Pick124(int k) => k > 124 ? A124(k) : B124("b{k}")
+int Of124(U124 u) => match u {
+    A124 a => a.N
+    B124 b => b.Text.Bytes.Count
+}
+data A125(int N)
+data B125(string Text)
+union U125(A125, B125)
+U125 Pick125(int k) => k > 125 ? A125(k) : B125("b{k}")
+int Of125(U125 u) => match u {
+    A125 a => a.N
+    B125 b => b.Text.Bytes.Count
+}
+data A126(int N)
+data B126(string Text)
+union U126(A126, B126)
+U126 Pick126(int k) => k > 126 ? A126(k) : B126("b{k}")
+int Of126(U126 u) => match u {
+    A126 a => a.N
+    B126 b => b.Text.Bytes.Count
+}
+data A127(int N)
+data B127(string Text)
+union U127(A127, B127)
+U127 Pick127(int k) => k > 127 ? A127(k) : B127("b{k}")
+int Of127(U127 u) => match u {
+    A127 a => a.N
+    B127 b => b.Text.Bytes.Count
+}
+data A128(int N)
+data B128(string Text)
+union U128(A128, B128)
+U128 Pick128(int k) => k > 128 ? A128(k) : B128("b{k}")
+int Of128(U128 u) => match u {
+    A128 a => a.N
+    B128 b => b.Text.Bytes.Count
+}
+data A129(int N)
+data B129(string Text)
+union U129(A129, B129)
+U129 Pick129(int k) => k > 129 ? A129(k) : B129("b{k}")
+int Of129(U129 u) => match u {
+    A129 a => a.N
+    B129 b => b.Text.Bytes.Count
+}
+mut total = 0
+match SameBuild.Read<U0>(SameBuild.Write(Pick0(60))) {
+    U0 u => total = total + Of0(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U1>(SameBuild.Write(Pick1(60))) {
+    U1 u => total = total + Of1(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U2>(SameBuild.Write(Pick2(60))) {
+    U2 u => total = total + Of2(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U3>(SameBuild.Write(Pick3(60))) {
+    U3 u => total = total + Of3(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U4>(SameBuild.Write(Pick4(60))) {
+    U4 u => total = total + Of4(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U5>(SameBuild.Write(Pick5(60))) {
+    U5 u => total = total + Of5(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U6>(SameBuild.Write(Pick6(60))) {
+    U6 u => total = total + Of6(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U7>(SameBuild.Write(Pick7(60))) {
+    U7 u => total = total + Of7(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U8>(SameBuild.Write(Pick8(60))) {
+    U8 u => total = total + Of8(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U9>(SameBuild.Write(Pick9(60))) {
+    U9 u => total = total + Of9(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U10>(SameBuild.Write(Pick10(60))) {
+    U10 u => total = total + Of10(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U11>(SameBuild.Write(Pick11(60))) {
+    U11 u => total = total + Of11(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U12>(SameBuild.Write(Pick12(60))) {
+    U12 u => total = total + Of12(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U13>(SameBuild.Write(Pick13(60))) {
+    U13 u => total = total + Of13(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U14>(SameBuild.Write(Pick14(60))) {
+    U14 u => total = total + Of14(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U15>(SameBuild.Write(Pick15(60))) {
+    U15 u => total = total + Of15(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U16>(SameBuild.Write(Pick16(60))) {
+    U16 u => total = total + Of16(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U17>(SameBuild.Write(Pick17(60))) {
+    U17 u => total = total + Of17(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U18>(SameBuild.Write(Pick18(60))) {
+    U18 u => total = total + Of18(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U19>(SameBuild.Write(Pick19(60))) {
+    U19 u => total = total + Of19(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U20>(SameBuild.Write(Pick20(60))) {
+    U20 u => total = total + Of20(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U21>(SameBuild.Write(Pick21(60))) {
+    U21 u => total = total + Of21(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U22>(SameBuild.Write(Pick22(60))) {
+    U22 u => total = total + Of22(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U23>(SameBuild.Write(Pick23(60))) {
+    U23 u => total = total + Of23(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U24>(SameBuild.Write(Pick24(60))) {
+    U24 u => total = total + Of24(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U25>(SameBuild.Write(Pick25(60))) {
+    U25 u => total = total + Of25(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U26>(SameBuild.Write(Pick26(60))) {
+    U26 u => total = total + Of26(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U27>(SameBuild.Write(Pick27(60))) {
+    U27 u => total = total + Of27(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U28>(SameBuild.Write(Pick28(60))) {
+    U28 u => total = total + Of28(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U29>(SameBuild.Write(Pick29(60))) {
+    U29 u => total = total + Of29(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U30>(SameBuild.Write(Pick30(60))) {
+    U30 u => total = total + Of30(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U31>(SameBuild.Write(Pick31(60))) {
+    U31 u => total = total + Of31(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U32>(SameBuild.Write(Pick32(60))) {
+    U32 u => total = total + Of32(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U33>(SameBuild.Write(Pick33(60))) {
+    U33 u => total = total + Of33(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U34>(SameBuild.Write(Pick34(60))) {
+    U34 u => total = total + Of34(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U35>(SameBuild.Write(Pick35(60))) {
+    U35 u => total = total + Of35(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U36>(SameBuild.Write(Pick36(60))) {
+    U36 u => total = total + Of36(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U37>(SameBuild.Write(Pick37(60))) {
+    U37 u => total = total + Of37(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U38>(SameBuild.Write(Pick38(60))) {
+    U38 u => total = total + Of38(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U39>(SameBuild.Write(Pick39(60))) {
+    U39 u => total = total + Of39(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U40>(SameBuild.Write(Pick40(60))) {
+    U40 u => total = total + Of40(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U41>(SameBuild.Write(Pick41(60))) {
+    U41 u => total = total + Of41(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U42>(SameBuild.Write(Pick42(60))) {
+    U42 u => total = total + Of42(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U43>(SameBuild.Write(Pick43(60))) {
+    U43 u => total = total + Of43(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U44>(SameBuild.Write(Pick44(60))) {
+    U44 u => total = total + Of44(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U45>(SameBuild.Write(Pick45(60))) {
+    U45 u => total = total + Of45(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U46>(SameBuild.Write(Pick46(60))) {
+    U46 u => total = total + Of46(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U47>(SameBuild.Write(Pick47(60))) {
+    U47 u => total = total + Of47(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U48>(SameBuild.Write(Pick48(60))) {
+    U48 u => total = total + Of48(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U49>(SameBuild.Write(Pick49(60))) {
+    U49 u => total = total + Of49(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U50>(SameBuild.Write(Pick50(60))) {
+    U50 u => total = total + Of50(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U51>(SameBuild.Write(Pick51(60))) {
+    U51 u => total = total + Of51(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U52>(SameBuild.Write(Pick52(60))) {
+    U52 u => total = total + Of52(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U53>(SameBuild.Write(Pick53(60))) {
+    U53 u => total = total + Of53(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U54>(SameBuild.Write(Pick54(60))) {
+    U54 u => total = total + Of54(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U55>(SameBuild.Write(Pick55(60))) {
+    U55 u => total = total + Of55(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U56>(SameBuild.Write(Pick56(60))) {
+    U56 u => total = total + Of56(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U57>(SameBuild.Write(Pick57(60))) {
+    U57 u => total = total + Of57(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U58>(SameBuild.Write(Pick58(60))) {
+    U58 u => total = total + Of58(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U59>(SameBuild.Write(Pick59(60))) {
+    U59 u => total = total + Of59(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U60>(SameBuild.Write(Pick60(60))) {
+    U60 u => total = total + Of60(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U61>(SameBuild.Write(Pick61(60))) {
+    U61 u => total = total + Of61(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U62>(SameBuild.Write(Pick62(60))) {
+    U62 u => total = total + Of62(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U63>(SameBuild.Write(Pick63(60))) {
+    U63 u => total = total + Of63(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U64>(SameBuild.Write(Pick64(60))) {
+    U64 u => total = total + Of64(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U65>(SameBuild.Write(Pick65(60))) {
+    U65 u => total = total + Of65(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U66>(SameBuild.Write(Pick66(60))) {
+    U66 u => total = total + Of66(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U67>(SameBuild.Write(Pick67(60))) {
+    U67 u => total = total + Of67(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U68>(SameBuild.Write(Pick68(60))) {
+    U68 u => total = total + Of68(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U69>(SameBuild.Write(Pick69(60))) {
+    U69 u => total = total + Of69(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U70>(SameBuild.Write(Pick70(60))) {
+    U70 u => total = total + Of70(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U71>(SameBuild.Write(Pick71(60))) {
+    U71 u => total = total + Of71(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U72>(SameBuild.Write(Pick72(60))) {
+    U72 u => total = total + Of72(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U73>(SameBuild.Write(Pick73(60))) {
+    U73 u => total = total + Of73(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U74>(SameBuild.Write(Pick74(60))) {
+    U74 u => total = total + Of74(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U75>(SameBuild.Write(Pick75(60))) {
+    U75 u => total = total + Of75(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U76>(SameBuild.Write(Pick76(60))) {
+    U76 u => total = total + Of76(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U77>(SameBuild.Write(Pick77(60))) {
+    U77 u => total = total + Of77(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U78>(SameBuild.Write(Pick78(60))) {
+    U78 u => total = total + Of78(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U79>(SameBuild.Write(Pick79(60))) {
+    U79 u => total = total + Of79(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U80>(SameBuild.Write(Pick80(60))) {
+    U80 u => total = total + Of80(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U81>(SameBuild.Write(Pick81(60))) {
+    U81 u => total = total + Of81(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U82>(SameBuild.Write(Pick82(60))) {
+    U82 u => total = total + Of82(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U83>(SameBuild.Write(Pick83(60))) {
+    U83 u => total = total + Of83(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U84>(SameBuild.Write(Pick84(60))) {
+    U84 u => total = total + Of84(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U85>(SameBuild.Write(Pick85(60))) {
+    U85 u => total = total + Of85(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U86>(SameBuild.Write(Pick86(60))) {
+    U86 u => total = total + Of86(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U87>(SameBuild.Write(Pick87(60))) {
+    U87 u => total = total + Of87(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U88>(SameBuild.Write(Pick88(60))) {
+    U88 u => total = total + Of88(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U89>(SameBuild.Write(Pick89(60))) {
+    U89 u => total = total + Of89(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U90>(SameBuild.Write(Pick90(60))) {
+    U90 u => total = total + Of90(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U91>(SameBuild.Write(Pick91(60))) {
+    U91 u => total = total + Of91(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U92>(SameBuild.Write(Pick92(60))) {
+    U92 u => total = total + Of92(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U93>(SameBuild.Write(Pick93(60))) {
+    U93 u => total = total + Of93(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U94>(SameBuild.Write(Pick94(60))) {
+    U94 u => total = total + Of94(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U95>(SameBuild.Write(Pick95(60))) {
+    U95 u => total = total + Of95(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U96>(SameBuild.Write(Pick96(60))) {
+    U96 u => total = total + Of96(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U97>(SameBuild.Write(Pick97(60))) {
+    U97 u => total = total + Of97(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U98>(SameBuild.Write(Pick98(60))) {
+    U98 u => total = total + Of98(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U99>(SameBuild.Write(Pick99(60))) {
+    U99 u => total = total + Of99(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U100>(SameBuild.Write(Pick100(60))) {
+    U100 u => total = total + Of100(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U101>(SameBuild.Write(Pick101(60))) {
+    U101 u => total = total + Of101(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U102>(SameBuild.Write(Pick102(60))) {
+    U102 u => total = total + Of102(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U103>(SameBuild.Write(Pick103(60))) {
+    U103 u => total = total + Of103(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U104>(SameBuild.Write(Pick104(60))) {
+    U104 u => total = total + Of104(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U105>(SameBuild.Write(Pick105(60))) {
+    U105 u => total = total + Of105(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U106>(SameBuild.Write(Pick106(60))) {
+    U106 u => total = total + Of106(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U107>(SameBuild.Write(Pick107(60))) {
+    U107 u => total = total + Of107(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U108>(SameBuild.Write(Pick108(60))) {
+    U108 u => total = total + Of108(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U109>(SameBuild.Write(Pick109(60))) {
+    U109 u => total = total + Of109(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U110>(SameBuild.Write(Pick110(60))) {
+    U110 u => total = total + Of110(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U111>(SameBuild.Write(Pick111(60))) {
+    U111 u => total = total + Of111(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U112>(SameBuild.Write(Pick112(60))) {
+    U112 u => total = total + Of112(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U113>(SameBuild.Write(Pick113(60))) {
+    U113 u => total = total + Of113(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U114>(SameBuild.Write(Pick114(60))) {
+    U114 u => total = total + Of114(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U115>(SameBuild.Write(Pick115(60))) {
+    U115 u => total = total + Of115(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U116>(SameBuild.Write(Pick116(60))) {
+    U116 u => total = total + Of116(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U117>(SameBuild.Write(Pick117(60))) {
+    U117 u => total = total + Of117(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U118>(SameBuild.Write(Pick118(60))) {
+    U118 u => total = total + Of118(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U119>(SameBuild.Write(Pick119(60))) {
+    U119 u => total = total + Of119(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U120>(SameBuild.Write(Pick120(60))) {
+    U120 u => total = total + Of120(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U121>(SameBuild.Write(Pick121(60))) {
+    U121 u => total = total + Of121(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U122>(SameBuild.Write(Pick122(60))) {
+    U122 u => total = total + Of122(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U123>(SameBuild.Write(Pick123(60))) {
+    U123 u => total = total + Of123(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U124>(SameBuild.Write(Pick124(60))) {
+    U124 u => total = total + Of124(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U125>(SameBuild.Write(Pick125(60))) {
+    U125 u => total = total + Of125(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U126>(SameBuild.Write(Pick126(60))) {
+    U126 u => total = total + Of126(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U127>(SameBuild.Write(Pick127(60))) {
+    U127 u => total = total + Of127(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U128>(SameBuild.Write(Pick128(60))) {
+    U128 u => total = total + Of128(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+match SameBuild.Read<U129>(SameBuild.Write(Pick129(60))) {
+    U129 u => total = total + Of129(u)
+    OtherBuild => total = total - 100000
+    Invalid => total = total - 100000
+}
+mut read = 0
+written = SameBuild.Write(Pick129(60))
+for at in 0..<written.Count {
+    mut changed = written
+    changed[at] = byte((int(changed[at]) + 1) % 256)
+    match SameBuild.Read<U129>(changed) {
+        U129 => read = read + 1
+        OtherBuild => read = read
+        Invalid => read = read
+    }
+}
+
+print("{total} {read}")
+
+//// fenced
+// expect: output
+// | 19110
+// build: test
+
+// the characters of a string let go once of the text they read
+class Shelf(mut List<string> Names, mut string Text) {
+    pub void Turn() {
+        Swapped(mut Names)
+        Longer(mut Text)
+    }
+}
+
+data Row(List<string> Names, int Id)
+
+void Swapped(mut List<string> items) {
+    items.Reverse()
+}
+
+void Longer(mut string t) {
+    t = "{t}é"
+}
+
+string Grown(string seed, int times) {
+    mut grown = seed
+    for i in 0..<times {
+        grown = "{grown}{seed}{i % 10}"
+    }
+
+    return grown
+}
+
+int Sum(string s) {
+    mut sum = 0
+    for c in s.Chars {
+        if c == '!' {
+            break
+        }
+
+        if c == 'b' {
+            continue
+        }
+
+        sum = sum + "{c}".Bytes.Count
+    }
+
+    return sum
+}
+
+bool Holds(string s, char sought) {
+    for c in s.Chars {
+        if c == sought {
+            return true
+        }
+    }
+
+    return false
+}
+
+int Walk(int seed) {
+    text = Grown("aé€😀", seed)
+    mut all = Sum("{text}b!{text}") + text.Chars.Count
+    for at in 0..<text.Chars.Count {
+        if text.Chars[at] == '😀' {
+            all = all + at
+        }
+    }
+
+    mut held = Grown("{seed}é", 3).Chars
+    kept = held
+    held.Reverse()
+    held.Add('!')
+    all = all + kept.Count + held.Count
+    if Holds(Grown("xy", seed), 'y') {
+        all = all + 1
+    }
+
+    mut tb = TextBuilder()
+    tb.Append(Grown("ü", seed))
+    for c in tb.Chars {
+        if tb.Bytes.Count < 200 {
+            tb.Append("{c}+")
+        }
+    }
+
+    all = all + tb.Chars.Count
+    string? maybe = seed % 2 == 0 ? Grown("z", 2) : null
+    all = all + (maybe?.Chars.Count ?? 7)
+    return all
+}
+
+int Turned(int seed) {
+    mut names = [Grown("n", 1), "b{seed}", Grown("m", 2)]
+    before = names
+    row = Row(names, seed)
+    names.Reverse()
+    mut shelf = Shelf(names, "t{seed}")
+    shelf.Turn()
+    shelf.Turn()
+    shelf.Turn()
+    mut one = ["a{seed}"]
+    alone = one
+    one.Reverse()
+    found = before.IndexOf(["b{seed}", Grown("m", 2)]) ?? 9
+    return found + shelf.Names[0].Bytes.Count + row.Names[0].Bytes.Count + shelf.Text.Chars.Count + alone.Count + names[2].Bytes.Count
+}
+
+mut total = 0
+mut round = 0
+while round < 60 {
+    total = total + Walk(round % 12) + Turned(round % 10)
+    round = round + 1
+}
+
+print(total)
+
+//// counted
+// expect: output
+// | 95550
+// build: test
+
+// the characters of a string let go once of the text they read
+class Shelf(mut List<string> Names, mut string Text) {
+    pub void Turn() {
+        Swapped(mut Names)
+        Longer(mut Text)
+    }
+}
+
+data Row(List<string> Names, int Id)
+
+void Swapped(mut List<string> items) {
+    items.Reverse()
+}
+
+void Longer(mut string t) {
+    t = "{t}é"
+}
+
+string Grown(string seed, int times) {
+    mut grown = seed
+    for i in 0..<times {
+        grown = "{grown}{seed}{i % 10}"
+    }
+
+    return grown
+}
+
+int Sum(string s) {
+    mut sum = 0
+    for c in s.Chars {
+        if c == '!' {
+            break
+        }
+
+        if c == 'b' {
+            continue
+        }
+
+        sum = sum + "{c}".Bytes.Count
+    }
+
+    return sum
+}
+
+bool Holds(string s, char sought) {
+    for c in s.Chars {
+        if c == sought {
+            return true
+        }
+    }
+
+    return false
+}
+
+int Walk(int seed) {
+    text = Grown("aé€😀", seed)
+    mut all = Sum("{text}b!{text}") + text.Chars.Count
+    for at in 0..<text.Chars.Count {
+        if text.Chars[at] == '😀' {
+            all = all + at
+        }
+    }
+
+    mut held = Grown("{seed}é", 3).Chars
+    kept = held
+    held.Reverse()
+    held.Add('!')
+    all = all + kept.Count + held.Count
+    if Holds(Grown("xy", seed), 'y') {
+        all = all + 1
+    }
+
+    mut tb = TextBuilder()
+    tb.Append(Grown("ü", seed))
+    for c in tb.Chars {
+        if tb.Bytes.Count < 200 {
+            tb.Append("{c}+")
+        }
+    }
+
+    all = all + tb.Chars.Count
+    string? maybe = seed % 2 == 0 ? Grown("z", 2) : null
+    all = all + (maybe?.Chars.Count ?? 7)
+    return all
+}
+
+int Turned(int seed) {
+    mut names = [Grown("n", 1), "b{seed}", Grown("m", 2)]
+    before = names
+    row = Row(names, seed)
+    names.Reverse()
+    mut shelf = Shelf(names, "t{seed}")
+    shelf.Turn()
+    shelf.Turn()
+    shelf.Turn()
+    mut one = ["a{seed}"]
+    alone = one
+    one.Reverse()
+    found = before.IndexOf(["b{seed}", Grown("m", 2)]) ?? 9
+    return found + shelf.Names[0].Bytes.Count + row.Names[0].Bytes.Count + shelf.Text.Chars.Count + alone.Count + names[2].Bytes.Count
+}
+
+mut total = 0
+mut round = 0
+while round < 300 {
+    total = total + Walk(round % 12) + Turned(round % 10)
+    round = round + 1
+}
+
+print(total)
+
+//// fenced
+// expect: output
+// | 202213
+// build: test
+
+// what a statement holds beside a change of its variable is let go of once (M4, M7, D21, J11, T19, R1)
+data Stepped((int) => int Step, int Ups) {
+    pub mut int Up((int) => int given) {
+        Step = given
+        Ups = Ups + 1
+        return Ups
+    }
+
+    pub int Now() => Step(Ups)
+}
+
+data Lost(string Why)
+data Slot(void | Lost At, int Id)
+data Tree<T>(T Value, List<Tree<T>> Below)
+
+string Long(int i) => "{i % 10}{string.Join("", [RowOf(i), RowOf(i + 1)])}"
+
+string RowOf(int i) {
+    mut row = "row {i % 10} of the list, "
+    for k in 0..<12 {
+        row = "{row}{row}"
+    }
+
+    return row
+}
+
+(int) => int Made(int i) {
+    text = Long(i)
+    return x => x + text.Bytes.Count
+}
+
+int Keep((int) => int f, int n) => f(1) + n
+
+int KeepOf(Stepped s, int n) => s.Now() + n
+
+int Swap(mut (int) => int f, int i) {
+    f = Made(i)
+    return 1
+}
+
+int SwapOf(mut Stepped s, int i) {
+    s = Stepped(Made(i), i)
+    return 2
+}
+
+void | Lost Find(int i) {
+    if i % 3 > 0 {
+        return Lost(Long(i))
+    }
+}
+
+int Sizes(Tree<string> t) {
+    mut sum = t.Value.Bytes.Count
+    for b in t.Below {
+        sum = sum + Sizes(b)
+    }
+
+    return sum
+}
+
+int Round(int i) {
+    mut sum = 0
+    mut f = Made(i)
+    sum = sum + Keep(f, Swap(mut f, i + 1))
+    sum = sum + f(1) + Swap(mut f, i + 2) + f(2)
+    mut s = Stepped(Made(i), i)
+    sum = sum + KeepOf(s, SwapOf(mut s, i))
+    sum = sum + s.Now() + s.Up(Made(i + 3)) + s.Now()
+    sum = sum + KeepOf(s, s.Up(f))
+    sum = sum + (i % 2 == 0 ? Keep(s.Step, SwapOf(mut s, i)) : s.Up(f) + s.Ups)
+    fs = [f, s.Step]
+    sum = sum + fs[1](Swap(mut f, 1)) + fs.Count
+    q = Slot(Find(i), i)
+    mut all = List<void | Lost>()
+    all.Add(Find(i))
+    all.Add(q.At)
+    kept = all
+    all[0] = Find(i + 1)
+    for one in all {
+        match one {
+            void => sum = sum + 1
+            Lost l => sum = sum + l.Why.Bytes.Count
+        }
+    }
+
+    sum = sum + kept.Count
+    t = Tree(Long(i), [Tree(Long(i + 1), []), Tree("a", [Tree(Long(i), [])])])
+    sum = sum + Sizes(t) + Sizes(t.Below[1])
+    return sum
+}
+
+mut total = 0
+for i in 0..<60 {
+    total = (total + Round(i)) % 1000003
+}
+
+print(total)
+
+//// counted
+// expect: output
+// | 506985
+// build: test
+
+// what a statement holds beside a change of its variable is let go of once (M4, M7, D21, J11, T19, R1)
+data Stepped((int) => int Step, int Ups) {
+    pub mut int Up((int) => int given) {
+        Step = given
+        Ups = Ups + 1
+        return Ups
+    }
+
+    pub int Now() => Step(Ups)
+}
+
+data Lost(string Why)
+data Slot(void | Lost At, int Id)
+data Tree<T>(T Value, List<Tree<T>> Below)
+
+string Long(int i) => "{i % 10}{string.Join("", [RowOf(i), RowOf(i + 1)])}"
+
+string RowOf(int i) {
+    mut row = "row {i % 10} of the list, "
+    for k in 0..<12 {
+        row = "{row}{row}"
+    }
+
+    return row
+}
+
+(int) => int Made(int i) {
+    text = Long(i)
+    return x => x + text.Bytes.Count
+}
+
+int Keep((int) => int f, int n) => f(1) + n
+
+int KeepOf(Stepped s, int n) => s.Now() + n
+
+int Swap(mut (int) => int f, int i) {
+    f = Made(i)
+    return 1
+}
+
+int SwapOf(mut Stepped s, int i) {
+    s = Stepped(Made(i), i)
+    return 2
+}
+
+void | Lost Find(int i) {
+    if i % 3 > 0 {
+        return Lost(Long(i))
+    }
+}
+
+int Sizes(Tree<string> t) {
+    mut sum = t.Value.Bytes.Count
+    for b in t.Below {
+        sum = sum + Sizes(b)
+    }
+
+    return sum
+}
+
+int Round(int i) {
+    mut sum = 0
+    mut f = Made(i)
+    sum = sum + Keep(f, Swap(mut f, i + 1))
+    sum = sum + f(1) + Swap(mut f, i + 2) + f(2)
+    mut s = Stepped(Made(i), i)
+    sum = sum + KeepOf(s, SwapOf(mut s, i))
+    sum = sum + s.Now() + s.Up(Made(i + 3)) + s.Now()
+    sum = sum + KeepOf(s, s.Up(f))
+    sum = sum + (i % 2 == 0 ? Keep(s.Step, SwapOf(mut s, i)) : s.Up(f) + s.Ups)
+    fs = [f, s.Step]
+    sum = sum + fs[1](Swap(mut f, 1)) + fs.Count
+    q = Slot(Find(i), i)
+    mut all = List<void | Lost>()
+    all.Add(Find(i))
+    all.Add(q.At)
+    kept = all
+    all[0] = Find(i + 1)
+    for one in all {
+        match one {
+            void => sum = sum + 1
+            Lost l => sum = sum + l.Why.Bytes.Count
+        }
+    }
+
+    sum = sum + kept.Count
+    t = Tree(Long(i), [Tree(Long(i + 1), []), Tree("a", [Tree(Long(i), [])])])
+    sum = sum + Sizes(t) + Sizes(t.Below[1])
+    return sum
+}
+
+mut total = 0
+for i in 0..<500 {
+    total = (total + Round(i)) % 1000003
+}
+
+print(total)
+
+//// fenced
+// expect: output
+// | 389391
+// build: test
+// allow: keywords
+
+// what a statement holds beside a change of its variable is let go of once (M4, M7, D21, J11, T19, R1)
+keyword counted <block body> {
+    body
+    1
+}
+
+keyword wide <int n> {
+    text = Long(n)
+    text
+}
+
+class Keeper(mut string Text) {
+    pub int Take(string a, string b) {
+        Text = b
+        return a.Bytes.Count + b.Bytes.Count
+    }
+
+    pub int Both(int i) => Take(Text, wide i)
+}
+
+string Long(int i) => "{i % 10}{string.Join("", [RowOf(i), RowOf(i + 1)])}"
+
+string RowOf(int i) {
+    mut row = "row {i % 10} of the list, "
+    for k in 0..<12 {
+        row = "{row}{row}"
+    }
+
+    return row
+}
+
+int Join(string a, int n, string b) => a.Bytes.Count + n + b.Bytes.Count
+
+string | ParseError Read(int i) {
+    n = int.Parse(i % 2 == 0 ? "4" : "x")
+    return Long(n)
+}
+
+int Round(int i) {
+    mut sum = 0
+    mut word = Long(i)
+    got = counted {
+        word = Long(i + 1)
+    } + Join(word, 1 + (wide i).Bytes.Count, wide i)
+    sum = sum + got + word.Bytes.Count
+    sum = sum + [wide i, wide (i + 1), word].Count + (i % 2 == 0 ? (wide i) : (wide 3)).Bytes.Count
+    k = Keeper(Long(i))
+    sum = sum + k.Both(i) + k.Text.Bytes.Count
+    some = Read(i) else {
+        ParseError => wide 2
+    }
+    sum = sum + some.Bytes.Count + (wide i).Bytes.Count
+    again = counted {
+        word = wide 7
+    } == 2 || (wide i) == word
+    if again {
+        sum = 0
+    }
+
+    return sum + word.Bytes.Count
+}
+
+mut total = 0
+for i in 0..<60 {
+    total = (total + Round(i)) % 1000003
+}
+
+print(total)
+
+//// counted
+// expect: output
+// | 244916
+// build: test
+// allow: keywords
+
+// what a statement holds beside a change of its variable is let go of once (M4, M7, D21, J11, T19, R1)
+keyword counted <block body> {
+    body
+    1
+}
+
+keyword wide <int n> {
+    text = Long(n)
+    text
+}
+
+class Keeper(mut string Text) {
+    pub int Take(string a, string b) {
+        Text = b
+        return a.Bytes.Count + b.Bytes.Count
+    }
+
+    pub int Both(int i) => Take(Text, wide i)
+}
+
+string Long(int i) => "{i % 10}{string.Join("", [RowOf(i), RowOf(i + 1)])}"
+
+string RowOf(int i) {
+    mut row = "row {i % 10} of the list, "
+    for k in 0..<12 {
+        row = "{row}{row}"
+    }
+
+    return row
+}
+
+int Join(string a, int n, string b) => a.Bytes.Count + n + b.Bytes.Count
+
+string | ParseError Read(int i) {
+    n = int.Parse(i % 2 == 0 ? "4" : "x")
+    return Long(n)
+}
+
+int Round(int i) {
+    mut sum = 0
+    mut word = Long(i)
+    got = counted {
+        word = Long(i + 1)
+    } + Join(word, 1 + (wide i).Bytes.Count, wide i)
+    sum = sum + got + word.Bytes.Count
+    sum = sum + [wide i, wide (i + 1), word].Count + (i % 2 == 0 ? (wide i) : (wide 3)).Bytes.Count
+    k = Keeper(Long(i))
+    sum = sum + k.Both(i) + k.Text.Bytes.Count
+    some = Read(i) else {
+        ParseError => wide 2
+    }
+    sum = sum + some.Bytes.Count + (wide i).Bytes.Count
+    again = counted {
+        word = wide 7
+    } == 2 || (wide i) == word
+    if again {
+        sum = 0
+    }
+
+    return sum + word.Bytes.Count
+}
+
+mut total = 0
+for i in 0..<500 {
+    total = (total + Round(i)) % 1000003
+}
+
+print(total)

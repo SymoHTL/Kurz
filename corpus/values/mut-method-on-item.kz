@@ -1,0 +1,22 @@
+// expect: output
+// | [Point { X = 6, Y = 2 }, Point { X = 3, Y = 4 }]
+// | [Point { X = 1, Y = 2 }, Point { X = 3, Y = 4 }]
+// | 13 13
+// rules: M5
+
+data Point(int X, int Y) {
+    pub mut int Move(int dx) {
+        X = X + dx
+        return X
+    }
+}
+
+mut ps = [Point(1, 2), Point(3, 4)]
+before = ps
+ps[0].Move(5)
+print(ps)
+print(before)
+
+// the argument reads the item as the call finds it
+moved = ps[0].Move(ps[0].X + 1)
+print("{moved} {ps[0].X}")

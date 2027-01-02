@@ -1,0 +1,52 @@
+// expect: throws check-failed at 42
+// | test "reverse" ... FAILED (seed 0)
+// |     check-failed "Reversed(xs).Count == xs.Count (0 == 1)" at tests/test-inputs-smallest.kz:42
+// |     input: ([0]), the smallest found, at input 2 of 100
+// |     help: add `rows ([0])` to the test
+// |     help: `kurz test --seed 0 --filter "reverse" tests/test-inputs-smallest.kz` repeats this run
+// | test "ages" ... FAILED (seed 0)
+// |     check-failed "ages.Count == 0 || limit < 1.5" at tests/test-inputs-smallest.kz:46
+// |     input: ((() => { mut v1 = Map<string, sbyte>() v1[""] = 0 return v1 })(), 2.0), the smallest found, at input 5 of 100
+// |     help: add `rows ((() => {
+// |     mut v1 = Map<string, sbyte>()
+// |     v1[""] = 0
+// |     return v1
+// |     })(), 2.0)` to the test
+// |     help: `kurz test --seed 0 --filter "ages" tests/test-inputs-smallest.kz` repeats this run
+// | test "small" (1) ... ok
+// |     n is 1
+// | test "small" ... FAILED (seed 0)
+// |     check-failed "n < 1000 (1000 < 1000)" at tests/test-inputs-smallest.kz:51
+// |     input: (1000), the smallest found, at input 5 of 100
+// |     help: add `(1000)` to the rows of the test
+// |     help: `kurz test --seed 0 --filter "small" tests/test-inputs-smallest.kz` repeats this run
+// |     n is 1000
+// | 4 tests: 1 passed, 3 failed, 0 not run
+// command: test
+// rules: Y6, Y17
+
+// the first input that fails is made smaller, a list by its items and a number towards 0, and stands in the lines of its test as a row to
+// add to the source; the seed of a case is 0, so that it draws the same inputs in every run
+List<int> Reversed(List<int> xs) {
+    mut ys = List<int>()
+    mut i = xs.Count - 1
+    while i > 0 {
+        ys.Add(xs[i])
+        i = i - 1
+    }
+
+    return ys
+}
+
+test "reverse" (List<int> xs) {
+    check Reversed(xs).Count == xs.Count
+}
+
+test "ages" (Map<string, sbyte> ages, double limit) {
+    check ages.Count == 0 || limit < 1.5
+}
+
+test "small" (int n) rows (1) {
+    print("n is {n}")
+    check n < 1000
+}

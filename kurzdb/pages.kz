@@ -1,0 +1,1364 @@
+// Nothing is written before an opening took a state: there was none, or it failed, or the disk refused a force or a head since, so that it may hold
+// the state or not.
+data Stopped
+
+// A state that is held, with the number of the hold, which no other hold of the same store has, one after another opening among them.
+data View(State At, long Number)
+
+// A state that is held for an actor which reads the pages by itself, and the pages that were written since the last one it was shown, or `null` for all. `Once`
+// is the last commit in it whose caller waits for the disk, or 0 where nobody does.
+data Shown(View View, List<long>? Anew, long Once = 0L)
+
+// the pages that commits wrote when there had been so many holds
+data Renewed(long Holds, List<long> Pages)
+
+// how many bytes one read or one write of pages that stand side by side has at most
+int MostAtOnce() => 1024 * 1024
+
+// The pages of one file, one writer's. No change goes to a page of the state that was forced last, of the one that a force is under way for, or of one that is
+// held, and a commit is the write of a head. The head of another commit can be on the disk and name a page that was written again: its list of the pages that
+// the commits since the last force wrote says so to an opening.
+// Pages 1 to 3 are the heads; the state that was forced last stands in `forcedSlot` and is what an opening falls back to, so neither its
+// head nor a page it uses is written before another state is forced. A force can be under way beside the commits (`BeginForce`): up to its end an
+// opening may find the state that it is for, or the one that was forced before it, and the commits made meanwhile write the third head.
+// `NewBytes` is the size of a page in a file that is made; one that is there says its own.
+// `CacheBytes` is the memory for pages that were read or written, so that a page that is used often is read and held to its checksum once.
+// `NewRoom` bytes at the end of each page are no part of its content in a file that is made: zeros, which no checksum covers.
+// `MostPages` and `MostWait` bound what a failure of the power takes of the commits that did not wait for the disk: how many pages those may have written
+// that the disk does not have, and how old the oldest of them may be. The commit that reaches one of the two forces, so at 0 each does.
+// `MostBeside` bounds what a commit puts beside its head, in the bytes that its page has room for. At 0 it writes a page of the map and one of the list each time.
+class Pages(Disk On, int NewBytes, long CacheBytes = 64L * 1024L * 1024L, int NewRoom = 0, int MostPages = 1000, duration MostWait = 1s, int MostBeside = 2048) {
+    mut int size = NewBytes
+    mut int room = NewRoom
+    mut State state = State(0L, NoPage(), NoPage(), 0L, NoPage(), 0L, FixedPages(false))
+    // where its head stands
+    mut long standsIn = 1L
+    // the last commit that was made to wait for the disk
+    mut long awaited = 0L
+    mut long forcedSlot = 1L
+    // its commit, and -1 before the first opening
+    mut long forced = -1L
+    mut PageRef forcedRoot = NoPage()
+    // the map of the state being made
+    mut Space space = NewSpace(NewBytes - NewRoom)
+    // the pages of the current state's list of written pages
+    mut List<PageRef> chain = []
+    // the state whose force is under way, or `null`
+    mut UnderWay? under = null
+    // whether a force began beside the commits of which nobody said how it ended, and this handle has not asked the disk since
+    mut bool unsaid = false
+    // The pages written since the last state that was forced, and that the current state still uses: those up to the state whose force is under way, and the
+    // others.
+    mut List<PageRef> writtenBefore = []
+    mut List<PageRef> written = []
+    // How many pages the commits since that state wrote, also those that the current state does not use any more, whether another one stands in their place or not.
+    mut int unforced = 0
+    // when the oldest of these commits was made, or `null` where the disk has all
+    mut instant? oldest = null
+    // the same of those after the state whose force is under way
+    mut instant? oldestAfter = null
+    // the pages the state being made wrote
+    mut List<PageRef> fresh = []
+    // Pages of the state being made that stand side by side in the file, from page `sideAt` on, and that the disk does not have: they go there in one write,
+    // since a call costs more than its bytes. Where the disk refuses that write they stay here, for the one after it.
+    mut Bytes side = Bytes()
+    mut long sideAt = 0L
+    // the states that are held, the oldest first, and how many there ever were
+    mut List<View> views = []
+    mut long holds = 0L
+    mut bool stopped = true
+    mut Cache cache = Cache(0)
+    // what encrypts the pages, or `null` where they stand in the clear
+    mut Cipher? cipher = null
+    // What was written lately, the oldest first, at most `MostRenewed` pages: all since the hold behind `renewedFrom`. Nobody keeps it, -1, up to the first
+    // time that it is asked for.
+    mut List<Renewed> renewed = []
+    mut int renewedPages = 0
+    mut long renewedFrom = -1L
+    // how many pages the file had as `Show` says
+    mut long shown = 0L
+
+    pub State Current => state
+
+    // Pages take at most so many bytes of memory here from now on, where the opening gave them another number.
+    pub void Keep(long bytes) {
+        cache.Keep(int(bytes / MemoryOf(PageBytes)))
+    }
+
+    // the most that the pages in memory can take
+    pub long Kept => long(cache.Most) * MemoryOf(PageBytes)
+
+    // The root of the state that the disk has, whatever a failure of the power takes. It can be read up to the next force, since no page of it is written
+    // before.
+    pub PageRef Forced => forcedRoot
+
+    // that a head or a force was refused, so that nobody knows which state the disk has up to the next opening
+    pub bool IsStopped => stopped
+
+    // Holds the current state, that of the last commit and not the one being made: its pages stay as they are up to its release, whatever commits
+    // follow, and `ReadOnly` reads them. Another opening ends every hold, one after a refused force too, and who reads on calls this again.
+    pub View Hold() {
+        holds = holds + 1L
+        v = View(state, holds)
+        views.Add(v)
+        return v
+    }
+
+    // Holds the state of a hold once more.
+    pub View HoldAgain(View of) requires Holds(of) {
+        holds = holds + 1L
+        v = View(of.At, holds)
+        mut at = views.Count
+        while at > 0 && views[at - 1].At.Commit > of.At.Commit {
+            at = at - 1
+        }
+
+        views.Insert(at, v)
+        return v
+    }
+
+    // The newest hold, for an actor that reads the pages by itself and was shown the hold of the number `last` before, or 0. What it has in memory of a page
+    // that was written since is of no use, and the checksum of a reference does not tell it for certain: one page in 4 billion that are written has that of
+    // what stood there before.
+    pub Shown ShownTo(View v, long last) requires v.Number == holds {
+        mut List<long>? anew = null
+        if renewedFrom < 0L {
+            renewedFrom = holds - 1L
+        } else if last > renewedFrom {
+            mut pages = List<long>()
+            for r in renewed {
+                if r.Holds >= last {
+                    pages.AddRange(r.Pages)
+                }
+            }
+
+            anew = pages
+        }
+
+        return Shown(v, anew, v.At.Commit >= awaited ? Awaited : 0L)
+    }
+
+    // The state, which `ShownTo` gave in another actor, can be read here up to `Release`.
+    pub void Show(Shown s) requires stopped {
+        anew = s.Anew
+        if anew == null {
+            cache = Cache(cache.Most)
+        } else {
+            for page in anew {
+                cache.Forget(page)
+            }
+        }
+
+        shown = s.View.At.Pages > shown ? s.View.At.Pages : shown
+        views.Add(s.View)
+    }
+
+    // The state is read no more. Each hold is let go of once, and none that another opening ended.
+    pub void Release(View v) requires Holds(v) {
+        for i in 0..<views.Count {
+            if views[i] == v {
+                views.RemoveAt(i)
+                break
+            }
+        }
+
+        Reclaim()
+    }
+
+    // The pages that no state uses any more are free: none that an opening can fall back to, the one whose force is under way among them, and none that is
+    // held.
+    void Reclaim() {
+        oldestHeld = views.Count > 0 ? views[0].At.Commit : state.Commit
+        u = under
+        space.Free(u != null && u.Commit < oldestHeld ? u.Commit : oldestHeld)
+    }
+
+    pub bool Holds(View v) => views.Contains(v)
+
+    // how many states are held
+    pub int Held => views.Count
+
+    // how many pages wait for that
+    pub int Waiting => space.Waiting
+
+    // the bytes that the content of a page may have
+    pub int PageBytes => size - room
+
+    // the pages the current state holds, those of the map, of the list and those whose places are fixed among them
+    pub long InUse() => space.UsedFrom(0L)
+
+    // how many of them the store needs for itself
+    pub long Own() => FixedPages(cipher != null) + long(space.Own + chain.Count)
+
+    // how many of those in use stand on this page or behind it
+    pub long UsedFrom(long page) => space.UsedFrom(page)
+
+    // The next commit writes what the store needs for itself at another place, where it stands on this page or behind it. Gives whether any of it does.
+    pub bool Away(long page) {
+        ofMap = space.Away(page)
+        // the list of written pages is made anew by each commit
+        return ofMap || (from r in chain any r.Page >= page)
+    }
+
+    // the bytes of the disk's file
+    pub long | IoError Length() => On.Size()
+
+    // The disk's file ends behind the last page that any state uses, those that are held among them, but for a few that are not worth the commit. That commit
+    // says how long the file is and stands on the disk first, so what is cut off belongs to no state an opening can take. Where the cut is refused, or the
+    // power goes before it, the file is longer than it says, which harms nothing, and the next call cuts it.
+    pub void | Stopped | IoError | Damaged Trim() {
+        if stopped {
+            return Stopped
+        }
+
+        if space.End() + 8L < space.Count {
+            space.Shorten()
+            Commit(state.Root, true)
+        }
+
+        length = space.Count * long(size)
+        if On.Size() > length {
+            On.Cut(length)
+        }
+    }
+
+    // the pages that a reference can name
+    long Reach => space.Count > shown ? space.Count : shown
+
+    // The page that `r` names, from memory where it is there with the checksum that `r` has.
+    pub Bytes | IoError | Damaged Read(PageRef r) => Look(r).Content
+
+    // as `Read`, and whether memory knows its content as that of a node
+    pub Checked | IoError | Damaged Look(PageRef r) {
+        // memory knows pages of a state that was given up, too
+        Inside(r, Reach)
+        held = cache.At(r.Page)
+        if held != null && held.Sum == r.Sum {
+            return held
+        }
+
+        page = Checked(r.Sum, ReadIn(r, Reach))
+        cache.Put(r.Page, page)
+        return page with { FromDisk = true }
+    }
+
+    // What `Look` gave for the page that `r` names was found to be a node. So it is held to the form of one once for as long as it is in memory.
+    pub void IsNode(PageRef r, Bytes content) {
+        cache.Put(r.Page, Checked(r.Sum, content, true))
+    }
+
+    // that a file of so many pages has this one, and that it is none of the first ones, whose places are fixed
+    void | Damaged Inside(PageRef r, long pages) {
+        if r.Page < FixedPages(cipher != null) || r.Page >= pages {
+            return Damaged(r.Page, "no page of the file")
+        }
+    }
+
+    Bytes | IoError | Damaged ReadIn(PageRef r, long pages) {
+        Inside(r, pages)
+        waits = r.Page >= sideAt && r.Page < sideAt + long(side.Count / size)
+        at = waits ? int(r.Page - sideAt) * size : 0
+        content = Content(r, waits ? side[at..<at + Used] : On.Read(r.Page * long(size), Used))
+        if content == null {
+            return Damaged(r.Page, "not what was written")
+        }
+
+        return content
+    }
+
+    // the bytes of a page that its content takes, encrypted or not
+    int Used => cipher == null ? PageBytes : PageBytes + CoverBytes()
+
+    // The content of the page that `r` names, where these are the first `Used` bytes of it and are what was written, or `null`.
+    Bytes? Content(PageRef r, Bytes bytes) {
+        if bytes.Count < Used {
+            return null
+        }
+
+        c = cipher
+        if c == null {
+            return Crc32.Hash(bytes) == r.Sum ? bytes : null
+        }
+
+        // the page as it stood before a later write opens with the key too, and its tag is another
+        return UintAt(bytes, PageBytes) == r.Sum ? c.Decrypt(r.Page, bytes) : null
+    }
+
+    // A new page with this content, zeros after it. One whose write was refused is of no use to the state being made. `isNode` says that `Content` of a node
+    // made it.
+    pub PageRef | Stopped | IoError Write(Bytes content, bool isNode = false) requires content.Count <= PageBytes {
+        // a refused head may name pages that are free here
+        if stopped {
+            return Stopped
+        }
+
+        whole = Filled(content, PageBytes)
+        r = Placed(whole)
+        // a list that grew has room for up to twice its items, and a part of a list has room for its own
+        cache.Put(r.Page, Checked(r.Sum, whole[0..<PageBytes], isNode))
+        return r
+    }
+
+    PageRef | IoError Placed(Bytes content) {
+        page = space.Take()
+        return WriteAt(page, content) else {
+            IoError e => {
+                space.Drop(page)
+                return e
+            }
+        }
+    }
+
+    // Writes a content that no node takes to pages of its own, in its order, and where it is longer than one the list that names them, as a commit has
+    // one. Where a write is refused the state being made uses none of them. They do not come into memory, where one long content would take the place
+    // of many nodes.
+    pub OnOwn | Stopped | IoError WriteApart(Bytes content) requires content.Count > 0 {
+        if stopped {
+            return Stopped
+        }
+
+        // so that only pages of this content stand there where a write of them is refused
+        Send()
+        before = fresh.Count
+        last = SentParts(content) else {
+            IoError e => {
+                Forget()
+                for r in fresh[before..<fresh.Count] {
+                    Drop(r)
+                }
+
+                return e
+            }
+        }
+
+        mut named = Bytes()
+        PutUint(mut named, uint(content.Count))
+        PutRef(mut named, last)
+        return OnOwn(named, fresh[before..<fresh.Count])
+    }
+
+    // Writes those pages of a content that stand on `goal` or behind it at other places, as they are, but only the ones from the `from`th up to the `to`th, and
+    // its list anew from the first page on that changes, where `was` are the pages of both. So a content of many pages moves where a few are free, and in parts.
+    // It lets go of what it wrote anew. Where it meets an error the state being made has to be given up, which frees what this call wrote; `WriteApart` frees
+    // that by itself, since a block goes on after it.
+    pub OnOwn | Stopped | IoError | Damaged MoveApart(Bytes named, Listed was, long goal, int from, int to) {
+        if stopped {
+            return Stopped
+        }
+
+        before = fresh.Count
+        mut names = was.Names
+        // how many names stand in front of the first one that changes
+        mut same = names.Count
+        for i in from..<to {
+            r = names[i]
+            if r.Page >= goal {
+                same = i < same ? i : same
+                names[i] = Placed(ReadIn(r, Reach))
+                Drop(r)
+            }
+        }
+
+        mut last = names[0]
+        if names.Count > 1 {
+            each = RefsIn(PageBytes) - 1
+            mut kept = 0
+            while kept < was.Pages.Count && was.Pages[kept].Page < goal && (kept + 1) * each <= same {
+                kept = kept + 1
+            }
+
+            list = WriteList(names[kept * each..<names.Count], kept == 0 ? NoPage() : was.Pages[kept - 1])
+            last = list[list.Count - 1]
+            for r in was.Pages[kept..<was.Pages.Count] {
+                Drop(r)
+            }
+        }
+
+        // a read of a content asks the disk for its pages
+        Send()
+        mut moved = named[0..<4]
+        PutRef(mut moved, last)
+        return OnOwn(moved, fresh[before..<fresh.Count])
+    }
+
+    PageRef | IoError SentParts(Bytes content) {
+        last = Parts(content)
+        Send()
+        return last
+    }
+
+    // gives the last page of the list, or the one page of a content that fits in it, which needs no list
+    PageRef | IoError Parts(Bytes content) {
+        if content.Count <= PageBytes {
+            return Placed(content)
+        }
+
+        mut names = List<PageRef>()
+        mut at = 0
+        while at < content.Count {
+            to = content.Count - at > PageBytes ? at + PageBytes : content.Count
+            names.Add(Placed(content[at..<to]))
+            at = to
+        }
+
+        list = WriteList(names, NoPage())
+        return list[list.Count - 1]
+    }
+
+    // The pages of the content that `named` names, in its order, and those of their list.
+    pub Listed | IoError | Damaged PagesOf(Bytes named) {
+        last = RefAt(named, 4)
+        count = (long(UintAt(named, 0)) + long(PageBytes) - 1L) / long(PageBytes)
+        // so a file says no more of a content than it has room for
+        if count == 0L || count > Reach || UintAt(named, 0) > 2147483647U {
+            return Damaged(last.Page, "a content of a length that no file has")
+        }
+
+        if count == 1L {
+            Inside(last, Reach)
+            return Listed([], [last])
+        }
+
+        return ListAt(last, count, last.Page, Reach, full: true)
+    }
+
+    // The content that `named` names, each page held to its checksum. Those that stand one behind the other are read at once, up to 1 MiB.
+    pub Bytes | IoError | Damaged ReadApart(Bytes named) {
+        names = PagesOf(named).Names
+        length = int(UintAt(named, 0))
+        mut content = Bytes()
+        mut i = 0
+        while i < names.Count {
+            mut n = 1
+            while i + n < names.Count && names[i + n].Page == names[i].Page + long(n) && (n + 1) * size <= MostAtOnce() {
+                n = n + 1
+            }
+
+            run = On.Read(names[i].Page * long(size), n * size)
+            for k in 0..<n {
+                r = names[i + k]
+                part = run.Count < k * size + Used ? null : Content(r, run[k * size..<k * size + Used])
+                if part == null {
+                    return Damaged(r.Page, "not what was written")
+                }
+
+                left = length - content.Count
+                content.AddRange(left < part.Count ? part[0..<left] : part)
+            }
+
+            i = i + n
+        }
+
+        return content
+    }
+
+    PageRef | IoError WriteAt(long page, Bytes content) {
+        whole = Filled(content, PageBytes)
+        cache.Forget(page)
+        c = cipher
+        text = c == null ? whole : c.Encrypt(page, whole)
+        if side.Count > 0 && (page != sideAt + long(side.Count / size) || side.Count + size > MostAtOnce()) {
+            Send()
+        }
+
+        if side.Count == 0 {
+            sideAt = page
+        }
+
+        side.AddRange(Filled(text, size))
+        // a tag is a checksum too: its first bytes stand for it
+        r = PageRef(page, c == null ? Crc32.Hash(whole) : UintAt(text, PageBytes))
+        fresh.Add(r)
+        return r
+    }
+
+    // Has the disk write the pages that it does not have.
+    void | IoError Send() {
+        if side.Count > 0 {
+            On.Write(sideAt * long(size), side)
+            side = Bytes()
+        }
+    }
+
+    // The pages that the disk does not have go nowhere, and memory does not say any more what was on them.
+    void Forget() {
+        for i in 0..<side.Count / size {
+            cache.Forget(sideAt + long(i))
+        }
+
+        side = Bytes()
+    }
+
+    // What a head's page has at `at`, a head or a mark, written and read as the pages are; bytes that this store did not write there are none.
+    void | IoError WritePart(long page, int at, Bytes part) {
+        c = cipher
+        On.Write(page * long(size) + long(at), c == null ? part : c.Encrypt(page, part))
+    }
+
+    Bytes | IoError ReadPart(long page, int at, int count) {
+        c = cipher
+        bytes = On.Read(page * long(size) + long(at), c == null ? count : count + CoverBytes())
+        return c == null ? bytes : c.Decrypt(page, bytes) ?? Bytes()
+    }
+
+    // how many bytes of content can stand beside a head, and how many this store puts there
+    int BesideMost => cipher == null ? BesideRoom(size) : BesideRoom(size) > CoverBytes() ? BesideRoom(size) - CoverBytes() : 0
+
+    int BesideMine => MostBeside < BesideMost ? MostBeside : BesideMost
+
+    // What is to stand beside the head in this page, and the checksum by which that head names it, as a page has one.
+    Nearby Near(long slot, Bytes content) {
+        if content.Count == 0 {
+            return Nearby(content, content, 0U)
+        }
+
+        c = cipher
+        text = c == null ? content : c.Encrypt(slot, content)
+        return Nearby(content, text, c == null ? Crc32.Hash(content) : UintAt(text, content.Count))
+    }
+
+    // Writes a head and what stands beside it, in one write.
+    void | IoError WriteHead(long slot, State s, Nearby beside) {
+        c = cipher
+        mut bytes = c == null ? Head(s) : c.Encrypt(slot, Head(s))
+        if beside.Text.Count > 0 {
+            bytes = Filled(bytes, BesideAt())
+            bytes.AddRange(beside.Text)
+        }
+
+        On.Write(slot * long(size), bytes)
+    }
+
+    // What stands beside the head of this state, held to the checksum that the head has.
+    Nearby | IoError | Damaged BesideOf(State s, long slot) {
+        most = long(BesideMost)
+        if long(s.Turned) > most || (s.Written.Page == 0L && s.WrittenCount > most) || BesideCount(s) > most {
+            return Damaged(slot, "more beside a head than its page has room for")
+        }
+
+        count = int(BesideCount(s))
+        if count == 0 {
+            return Nearby(Bytes(), Bytes(), 0U)
+        }
+
+        c = cipher
+        length = count + (c == null ? 0 : CoverBytes())
+        text = On.Read(slot * long(size) + long(BesideAt()), length)
+        if text.Count == length && (c == null ? Crc32.Hash(text) : UintAt(text, count)) == s.Beside {
+            content = c == null ? text : c.Decrypt(slot, text)
+            if content != null {
+                return Nearby(content, text, s.Beside)
+            }
+        }
+
+        return Damaged(slot, "not what was written beside a head")
+    }
+
+    // The state being made does not use the page.
+    pub void Drop(PageRef r) {
+        if r.Page != 0L {
+            space.Drop(r.Page)
+        }
+    }
+
+    // The state being made is given up: its pages are free again, and those it dropped stay the current state's.
+    pub void Undo() {
+        space.Undo()
+        fresh.Clear()
+        Forget()
+    }
+
+    // The state with this root stands: `force` where the call returns once the disk has it. One that does not ask for it waits all the same where it reaches
+    // `MostPages` or `MostWait`, but with `beside`, where the caller has the disk asked by another handle and holds it to `IsDue`. Where a write fails the
+    // state before it stands on. No opening takes the largest number, which only a file that somebody forged comes to.
+    pub void | Stopped | IoError | Damaged Commit(PageRef root, bool force, bool beside = false) {
+        if stopped {
+            Undo()
+            return Stopped
+        }
+
+        if state.Commit == long.MaxValue - 1L {
+            Undo()
+            return Damaged(standsIn, "a head with a number that no commit comes after")
+        }
+
+        Make(root) else {
+            IoError e => {
+                Undo()
+                return e
+            }
+        }
+
+        awaited = force ? state.Commit : awaited
+        if !beside && (force || IsDue) {
+            Force()
+        }
+    }
+
+    // the last commit whose caller waits for the disk, or 0 where it has all of these
+    pub long Awaited => awaited > forced ? awaited : 0L
+
+    // whether the disk has this commit of the opening under way
+    pub bool IsForced(long commit) => forced >= commit
+
+    // whether the commits that the disk does not have reach `MostPages` or `MostWait`
+    pub bool IsDue => unforced >= MostPages || ForceIn() == 0s
+
+    // How long it is up to the time when the oldest commit that the disk does not have is `MostWait` old, 0 from then on, or `null` where the disk has all.
+    // Between two commits the store does nothing, so who runs it has to ask this after a commit and to call `Force` at that time. The keeper of a store does
+    // so when its clock calls it (`Clock`), and who uses the pages without them has to do it.
+    pub duration? ForceIn() {
+        since = oldest
+        if since == null {
+            return null
+        }
+
+        left = MostWait - since.Elapsed
+        return left > 0s ? left : 0s
+    }
+
+    void | IoError Make(PageRef root) {
+        // the current state's list is of no use to this one
+        for r in chain {
+            Drop(r)
+        }
+
+        // The map takes a page of 4 KiB or more of each commit, and what changed in it since it was written is a few numbers, up to half of what stands beside
+        // a head: the other half is for the names, which are fewer after each force.
+        if space.Moves || space.Turned().Count * TurnedBytes() > BesideMine / 2 {
+            space.Save((page, content) => WriteAt(page, content))
+        }
+
+        // A page that a commit after the last force wrote and this state does not use is taken again by one after this, so on the list it would make this
+        // state look damaged once another write stands there.
+        first = from r in writtenBefore where space.Uses(r.Page)
+        mut others = written
+        others.AddRange(fresh)
+        others = from r in others where space.Uses(r.Page)
+        mut names = first
+        names.AddRange(others)
+        // before the pages of a list of its own are taken, which an opening counts as used
+        turned = space.Turned()
+        mut list = List<PageRef>()
+        mut near = names
+        if turned.Count * TurnedBytes() + names.Count * RefBytes() > BesideMine {
+            list = WriteList(names, NoPage())
+            near = []
+        }
+
+        // a head never names a page that the disk does not have
+        Send()
+        slot = NextSlot()
+        beside = Near(slot, Beside(turned, near))
+        last = list.Count == 0 ? NoPage() : list[list.Count - 1]
+        next = State(state.Commit + 1L, root, space.Map, space.MapBits, last, long(names.Count), space.Count, uint(turned.Count), beside.Sum)
+        WriteHead(slot, next, beside) else {
+            IoError e => {
+                stopped = true
+                return e
+            }
+        }
+
+        state = next
+        standsIn = slot
+        others.AddRange(list)
+        writtenBefore = first
+        written = others
+        chain = list
+        // those of the map and of the list are among them
+        unforced = unforced + fresh.Count
+        oldest = oldest ?? instant.Now
+        oldestAfter = oldestAfter ?? instant.Now
+        if renewedFrom >= 0L {
+            Renew(from r in fresh select r.Page)
+        }
+
+        fresh.Clear()
+        space.Settle(state.Commit)
+        Reclaim()
+    }
+
+    // Where the head of the next state goes: over that of the current one, as long as an opening falls back to neither it nor the one whose force is under way.
+    long NextSlot() {
+        u = under
+        for slot in [standsIn, 1L, 2L, 3L] {
+            if slot != forcedSlot && (u == null || u.Slot != slot) {
+                return slot
+            }
+        }
+
+        throw "three heads, and two of them in use"
+    }
+
+    void Renew(List<long> pages) {
+        renewed.Add(Renewed(holds, pages))
+        renewedPages = renewedPages + pages.Count
+        while renewedPages > MostRenewed() {
+            renewedFrom = renewed[0].Holds
+            renewedPages = renewedPages - renewed[0].Pages.Count
+            renewed.RemoveAt(0)
+        }
+    }
+
+    // Writes the list of these pages, itself not on it: a chain, each page with the place of the one written before it first, behind the page `last` of a list
+    // that has others. Gives its pages.
+    List<PageRef> | IoError WriteList(List<PageRef> names, PageRef last) {
+        mut list = List<PageRef>()
+        mut before = last
+        mut i = 0
+        while i < names.Count {
+            mut page = Bytes()
+            PutRef(mut page, before)
+            mut n = 1
+            while n < RefsIn(PageBytes) && i < names.Count {
+                PutRef(mut page, names[i])
+                n = n + 1
+                i = i + 1
+            }
+
+            before = Placed(page)
+            list.Add(before)
+        }
+
+        return list
+    }
+
+    // The disk has the current state once this returns.
+    pub void | Stopped | IoError Force() {
+        if stopped {
+            return Stopped
+        }
+
+        // the disk has it, and the head that is of no use is still the other one
+        if state.Commit == forced {
+            return
+        }
+
+        On.Force() else {
+            IoError e => {
+                stopped = true
+                return e
+            }
+        }
+
+        was = forcedSlot
+        forcedSlot = standsIn
+        // one that is under way beside this is for a state before it
+        under = null
+        unsaid = false
+        writtenBefore.Clear()
+        written.Clear()
+        unforced = 0
+        oldest = null
+        space.Forced(state.Commit)
+        NoteForced(state.Commit, state.Root, was)
+        Reclaim()
+    }
+
+    // The force of the current state begins, which the disk is asked for by another handle on the file while commits go on here. Gives the commit that `EndForce`
+    // is told once the disk has it, or -1 where it has it already. One that is under way counts no more: nobody says how it ended.
+    pub long | Stopped BeginForce() requires !space.IsMade {
+        if stopped {
+            return Stopped
+        }
+
+        if state.Commit == forced {
+            return -1L
+        }
+
+        unsaid = unsaid || under != null
+        under = UnderWay(state.Commit, state.Root, standsIn, unforced)
+        writtenBefore.AddRange(written)
+        written.Clear()
+        oldestAfter = null
+        space.BeginForce()
+        return state.Commit
+    }
+
+    // The disk has the state of this commit, whose force `BeginForce` began, unless another one began or ended since. That is so where nobody said how one
+    // before it ended only once this handle has asked the disk too: the system tells a refusal once to each handle that was open then, and takes the pages for
+    // written after that, so a handle that was opened behind it hears nothing. This one is older than all that was written.
+    pub void | Stopped | IoError EndForce(long commit) requires !space.IsMade {
+        u = under
+        if u == null || u.Commit != commit {
+            return
+        }
+
+        if unsaid {
+            return Force()
+        }
+
+        was = forcedSlot
+        forcedSlot = u.Slot
+        under = null
+        if stopped {
+            // it refused a head after that, and the next opening takes no older one than this
+            forced = commit
+            forcedRoot = u.Root
+            return
+        }
+
+        writtenBefore.Clear()
+        unforced = unforced - u.Unforced
+        oldest = oldestAfter
+        space.EndForce(commit)
+        NoteForced(commit, u.Root, was)
+        Reclaim()
+    }
+
+    // The disk refused a force that was under way beside this, so nobody knows which state it has up to the next opening. The system says so once to each
+    // handle on the file: this one hears it here, and not as it opens the store again.
+    pub void Stop() {
+        stopped = true
+        under = null
+        On.Force() else {
+            IoError => return
+        }
+    }
+
+    // The bytes of the current state's head as they stand on the disk, and where: another handle that reads them there is one on the same file.
+    pub Bytes | IoError HeadThere() => On.Read(HeadAt, HeadBytes() + (cipher == null ? 0 : CoverBytes()))
+
+    pub long HeadAt => standsIn * long(size)
+
+    // Says in the file that the disk has the state of this commit, so that an opening that finds it damaged says so: without it that looks as a power
+    // failure before the force, and the state before it would be taken without a word. It stands in the page `page` of a head which is of no use
+    // since this force, so a mark written in part harms nothing. The commit stands whether the mark does or not.
+    void NoteForced(long commit, PageRef root, long page) {
+        forced = commit
+        forcedRoot = root
+        WritePart(page, MarkAt(size), Mark(commit, forcedSlot)) else {
+            IoError => return
+        }
+    }
+
+    // what the page of this head says that the disk had
+    Marked | IoError NotedIn(long slot) => MarkOf(ReadPart(slot, MarkAt(size), MarkBytes()))
+
+    // Opens a store in the clear, as `OpenAs` does, for which an encrypted one is as damaged as any file it cannot read.
+    pub void | IoError | Damaged Open() {
+        OpenAs(Plain) else {
+            WrongKey => throw "no key was given"
+            NotEncrypted => throw "no key was given"
+            KeyNeeded => return Damaged(0L, "an encrypted store, and no key was given")
+        }
+    }
+
+    // Opens the disk's file with the key of its program, or `Plain`, and makes an empty one, or one whose making was cut, a file with no commit,
+    // encrypted where a key is given. It is made in its place: a file under another name, moved here once it is whole, would go over one that
+    // another program makes in the meantime. None is made that no opening takes.
+    pub void | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded OpenAs(Secret<Bytes> | Plain | StoreKey key) requires Fits(key) {
+        stopped = true
+        cipher = null
+        length = On.Size()
+        if length <= MostNew(NewBytes) && PartOfNew(On.Read(0L, int(length)), NewBytes) {
+            match key {
+                Plain => {
+                    whole = NewFile(NewBytes, NewRoom)
+                    On.Write(long(NewBytes), whole[NewBytes..<whole.Count])
+                    On.Force()
+                    On.Write(0L, whole[0..<NewBytes])
+                }
+                Secret<Bytes> k => {
+                    whole = NewEncrypted(k, NewBytes)
+                    On.Write(long(KeysAt()), whole[KeysAt()..<whole.Count])
+                    On.Force()
+                    On.Write(0L, whole[0..<KeysAt()])
+                }
+                // of a store that was open: there is none any more
+                StoreKey => { }
+            }
+        }
+
+        Unlock(key)
+        Load()
+    }
+
+    // Opens the store again after the disk refused a head or a force, with what encrypts it: which state the disk has is seen then.
+    pub void | IoError | Damaged OpenAgain() requires stopped {
+        Load()
+    }
+
+    // Opens the file of a store for an actor that reads it and writes nothing, beside the one that commits. What there is to read `Show` says.
+    pub void | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded OpenToRead(Secret<Bytes> | Plain | StoreKey key) requires stopped && Fits(key) {
+        Unlock(key)
+    }
+
+    // the key of its own that the store has its pages under, or `null` where they stand in the clear
+    pub StoreKey? Key() {
+        c = cipher
+        return c == null ? null : StoreKey(c.Key)
+    }
+
+    // what the first page says of all the others, and the key they are encrypted with
+    void | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Unlock(Secret<Bytes> | Plain | StoreKey key) {
+        first = On.Read(0L, FirstBytes())
+        wrong = Foreign(first)
+        match key {
+            Plain => {
+                if wrong != "" {
+                    return Damaged(0L, wrong)
+                }
+
+                if CipherOf(first) != InClear() {
+                    return KeyNeeded
+                }
+
+                Take(first)
+            }
+            Secret<Bytes> k => {
+                if wrong == "" && CipherOf(first) == InClear() {
+                    return NotEncrypted
+                }
+
+                bytes = wrong == "" ? PageOf(first) : SizeByCopy()
+                if bytes == 0 {
+                    return Damaged(0L, wrong)
+                }
+
+                keys = KeysIn(bytes).Keys
+                own = keys.Of(k) > 0 ? keys.Own(k, keys.Of(k)) : null
+                if own == null {
+                    return WrongKey
+                }
+
+                Take(keys.Page)
+                cipher = Cipher(Secret(own))
+            }
+            // No slot is asked, so the heads say whether the file is still that store's.
+            StoreKey k => {
+                bytes = wrong == "" ? PageOf(first) : SizeByCopy()
+                if bytes == 0 {
+                    return Damaged(0L, wrong)
+                }
+
+                if wrong == "" && CipherOf(first) == InClear() {
+                    return NotEncrypted
+                }
+
+                Take(KeysIn(bytes).Keys.Page)
+                cipher = Cipher(k.Own)
+                for slot in 1..Heads() {
+                    if ReadPart(long(slot), 0, HeadBytes()).Count > 0 {
+                        return
+                    }
+                }
+
+                return WrongKey
+            }
+        }
+    }
+
+    // whether a file that is made with this key is one that an opening takes
+    bool Fits(Secret<Bytes> | Plain | StoreKey key) => match key {
+        Plain => Foreign(First(NewBytes, NewRoom)) == ""
+        Secret<Bytes> k => k.Count == KeyBytes() && Foreign(First(NewBytes, CoverBytes(), WithAes())) == ""
+        StoreKey => true
+    }
+
+    // the pages are as these first bytes say
+    void Take(Bytes first) {
+        size = PageOf(first)
+        room = RoomOf(first)
+        cache = Cache(int(CacheBytes / MemoryOf(PageBytes)))
+    }
+
+    // the bytes of a page as the copy of the first one says them, which is looked for wherever it can stand, or 0
+    int | IoError SizeByCopy() {
+        mut bytes = LeastEncrypted()
+        while bytes <= 65536 {
+            copy = Keys(On.Read(CopyPage() * long(bytes), KeysEnd()))
+            if copy.Whole && PageOf(copy.Page) == bytes {
+                return bytes
+            }
+
+            bytes = bytes * 2
+        }
+
+        return 0
+    }
+
+    FoundKeys | IoError | Damaged KeysIn(int pageBytes) {
+        first = Keys(On.Read(0L, KeysEnd()))
+        copy = Keys(On.Read(CopyPage() * long(pageBytes), KeysEnd()))
+        if !first.Whole && !copy.Whole {
+            return Damaged(0L, "the keys are damaged, and their copy is too")
+        }
+
+        inCopy = copy.Whole && (!first.Whole || copy.Changes >= first.Changes)
+        return FoundKeys(inCopy ? copy : first, inCopy, first.Whole && copy.Whole && copy.Changes > first.Changes)
+    }
+
+    // Writes the keys where the disk may lack them, for the force of this opening: into the first page, since after a force that failed the system's memory
+    // alone may have the last change there (S31), or into the copy where that is damaged. A copy that is newer than the first page may be there in memory
+    // alone too, and is forced before the page is written.
+    void | IoError | Damaged KeysAnew() {
+        kept = KeysIn(size)
+        if kept.Newer {
+            On.Write(CopyPage() * long(size), kept.Keys.Page)
+            On.Force()
+        }
+
+        On.Write(kept.InCopy ? 0L : CopyPage() * long(size), kept.Keys.Page)
+    }
+
+    // Once this returns, `key` opens the store too. A key that does already is no second time one of its keys. After a failure it does or not, and a
+    // new opening goes on.
+    pub void | Stopped | IoError | Damaged | NotEncrypted | KeysFull AddKey(Secret<Bytes> key) requires key.Count == KeyBytes() {
+        if stopped {
+            return Stopped
+        }
+
+        c = cipher
+        if c == null {
+            return NotEncrypted
+        }
+
+        keys = KeysIn(size).Keys
+        if keys.Of(key) > 0 {
+            return
+        }
+
+        if keys.Free == 0 {
+            return KeysFull
+        }
+
+        WriteKeys(WithSlot(keys.Page, keys.Free, Slot(key, c.Key, keys.Page[0..<FirstBytes()])))
+    }
+
+    // Once this returns, `key` opens the store no more, and after a failure it does or not. The pages stay as they are, so who has the key and a copy of
+    // the first page from before reads what is written after it too.
+    pub void | Stopped | IoError | Damaged | NotEncrypted | WrongKey | LastKey RemoveKey(Secret<Bytes> key) requires key.Count == KeyBytes() {
+        if stopped {
+            return Stopped
+        }
+
+        if cipher == null {
+            return NotEncrypted
+        }
+
+        keys = KeysIn(size).Keys
+        slot = keys.Of(key)
+        if slot == 0 {
+            return WrongKey
+        }
+
+        if keys.Count() == 1 {
+            return LastKey
+        }
+
+        WriteKeys(WithSlot(keys.Page, slot, Filled(Bytes(), SlotBytes())))
+    }
+
+    // Both places of the keys after a change, the copy first. Whether the disk has it is not known where one of these is refused, and an opening finds out.
+    // The commits that did not wait go to the disk before it, so that an opening can fall back to them.
+    void | Stopped | IoError WriteKeys(Bytes keys) {
+        Force()
+        stopped = true
+        for page in [CopyPage(), 0L] {
+            On.Write(page * long(size), keys)
+            On.Force()
+        }
+
+        stopped = false
+    }
+
+    // The newest state on the disk that is whole: each page on its list is read. The state is forced before anything is written on it,
+    // since a program that ended without a force left it with the system alone, and the pages it dropped are taken again after this. Where none
+    // stands, the page named is one of the commit the disk had, and not of a later one, which a failure of the power damages.
+    void | IoError | Damaged Load() {
+        // the heads that are whole, the newest first
+        mut heads = List<Standing>()
+        mut gone = 0L
+        // What this store forced before it stopped is as good as a note, which the disk may have refused. So no page of a commit that waited is written once
+        // more, where the power could take it.
+        mut noted = Marked(forced, forcedSlot)
+        for i in 1..Heads() {
+            slot = long(i)
+            s = HeadOf(ReadPart(slot, 0, HeadBytes()))
+            if s == null {
+                gone = gone == 0L ? slot : gone
+            } else {
+                mut at = heads.Count
+                while at > 0 && heads[at - 1].At.Commit < s.Commit {
+                    at = at - 1
+                }
+
+                heads.Insert(at, Standing(s, slot))
+            }
+
+            n = NotedIn(slot)
+            noted = n.Commit > noted.Commit ? n : noted
+        }
+
+        // the pages at the end that no commit wrote are not in the file, and a head can say any number
+        there = On.Size() / long(size)
+        mut wrong = Damaged(noted.Commit >= 0L ? noted.Slot : gone == 0L ? 1L : gone, "a damaged head")
+        mut passed = List<long>()
+        for i in 0..<heads.Count {
+            s = heads[i].At
+            slot = heads[i].Slot
+            // a state before the one the disk had is none a failure of the power leaves
+            if s.Commit < noted.Commit {
+                continue
+            }
+
+            found = Look(s, slot, there) else {
+                Damaged d => {
+                    wrong = noted.Commit < 0L || s.Commit == noted.Commit ? d : wrong
+                    passed.Add(slot)
+                    continue
+                }
+            }
+
+            if cipher != null {
+                KeysAnew()
+            }
+
+            // no note says that the disk has it, and where a force failed the system may take pages for written that it holds in memory alone:
+            // it writes them to the disk only where they are written anew (S31). The state of an older head stands meanwhile. Where none does, a page of
+            // it was written since, or its head, which began once the disk had this state, and a write here could take the only one.
+            if s.Commit > noted.Commit && AnyWhole(heads[i + 1..<heads.Count], there, noted.Commit) {
+                Anew(s, slot, found)
+            }
+
+            // A head that was passed over names a page the disk lost. A change that writes there what stood there would make its state whole.
+            for page in passed {
+                On.Write(page * long(size), Filled(Bytes(), HeadBytes()))
+            }
+
+            On.Force()
+            Stand(s, slot, found)
+            NoteForced(s.Commit, s.Root, slot == 1L ? 2L : 1L)
+            stopped = false
+            return
+        }
+
+        return Damaged(wrong.Page, "{(noted.Commit < 0L ? "no state is whole" : "the last commit is damaged, and the disk had it")}: {wrong.Why}")
+    }
+
+    // Whether one of these states is whole and none before the one the disk had (`noted`), so that an opening can fall back to it.
+    bool | IoError AnyWhole(List<Standing> heads, long there, long noted) {
+        for h in heads {
+            if h.At.Commit < noted {
+                continue
+            }
+
+            Look(h.At, h.Slot, there) else {
+                Damaged => continue
+            }
+            return true
+        }
+
+        return false
+    }
+
+    // The map of a state and its list, where every page its commit wrote is there and the map says so of each. The state stands in the head `slot`.
+    Found | IoError | Damaged Look(State s, long slot, long there) {
+        beside = BesideOf(s, slot)
+        mut turned = List<long>()
+        for i in 0..<int(s.Turned) {
+            turned.Add(LongAt(beside.Content, i * TurnedBytes()))
+        }
+
+        list = s.Written.Page == 0L ? Listed([], NamesBeside(s, beside.Content)) : ListAt(s.Written, s.WrittenCount, slot, there)
+        map = MapOf(s, slot, there, turned)
+        for r in list.Names {
+            ReadIn(r, there)
+            if !map.Uses(r.Page) {
+                return Damaged(r.Page, "a page in use that the map calls free")
+            }
+        }
+
+        if s.Root.Page != 0L && !map.Uses(s.Root.Page) {
+            return Damaged(s.Root.Page, "a page in use that the map calls free")
+        }
+
+        return Found(map, list, beside)
+    }
+
+    // the names on the list of a state whose head has them beside it
+    List<PageRef> NamesBeside(State s, Bytes beside) {
+        mut names = List<PageRef>()
+        for i in 0..<int(s.WrittenCount) {
+            names.Add(RefAt(beside, int(s.Turned) * TurnedBytes() + i * RefBytes()))
+        }
+
+        return names
+    }
+
+    // Writes what the disk may lack of the state once more, as it stands there: the pages of the list and those it names, and the head. The first page can
+    // be missing in a file with no commit alone, since the opening before the first one forced it, and is written in no other: a write that the power cuts
+    // can take it. That of an encrypted store has a copy, and `KeysAnew` writes it.
+    void | IoError | Damaged Anew(State s, long slot, Found found) {
+        if s.Commit == 0L && cipher == null {
+            On.Write(0L, First(size, room))
+        }
+
+        for refs in [found.List.Names, found.List.Pages] {
+            for r in refs {
+                // as it stands: encrypted once more it would have another tag
+                bytes = On.Read(r.Page * long(size), Used)
+                if Content(r, bytes) == null {
+                    return Damaged(r.Page, "not what was written")
+                }
+
+                On.Write(r.Page * long(size), Filled(bytes, size))
+            }
+        }
+
+        WriteHead(slot, s, found.Beside)
+    }
+
+    // The pages of the list that ends with `last`, and the `count` pages it names, both in the order they were written. `says` is the page that the two
+    // stand on. With `full` each page but the last one written has as many names as it takes.
+    Listed | IoError | Damaged ListAt(PageRef last, long count, long says, long there, bool full = false) {
+        mut pages = List<PageRef>()
+        mut names = List<PageRef>()
+        mut at = last
+        while at.Page != 0L {
+            // each names one page or more, so a chain that goes round ends here
+            if long(names.Count) >= count {
+                return Damaged(says, "a list longer than what names it says")
+            }
+
+            page = ReadIn(at, there)
+            pages.Add(at)
+            before = names.Count
+            for i in 1..<RefsIn(PageBytes) {
+                r = RefAt(page, (RefsIn(PageBytes) - i) * RefBytes())
+                if r.Page != 0L {
+                    Inside(r, there)
+                    names.Add(r)
+                }
+            }
+
+            if names.Count == before {
+                return Damaged(at.Page, "a page of the list that names none")
+            }
+
+            // the last one takes what is left, and who writes the list anew from one of its pages on counts on the others
+            if full && at != last && names.Count - before < RefsIn(PageBytes) - 1 {
+                return Damaged(at.Page, "a page of the list with room for more names, and another one behind it")
+            }
+
+            at = RefAt(page, 0)
+        }
+
+        if long(names.Count) != count {
+            return Damaged(says, "a list of another length than what names it says")
+        }
+
+        // it was read from its end
+        pages.Reverse()
+        names.Reverse()
+        return Listed(pages, names)
+    }
+
+    Space | IoError | Damaged MapOf(State s, long slot, long there, List<long> turned) {
+        if s.MapBits > there {
+            return Damaged(slot, "a map longer than the file")
+        }
+
+        refs = RefsIn(PageBytes)
+        bits = int(s.MapBits)
+        pages = s.Pages < there ? s.Pages : there
+        if s.MapBits * long(BitsIn(PageBytes)) >= pages + long(BitsIn(PageBytes)) || bits > refs * refs {
+            return Damaged(slot, "a map longer than the file")
+        }
+
+        mut tops = List<PageRef>()
+        mut places = List<PageRef>()
+        mut root = NoPage()
+        if bits > refs {
+            root = s.Map
+            page = ReadIn(root, there)
+            for t in 0..<(bits + refs - 1) / refs {
+                tops.Add(RefAt(page, t * RefBytes()))
+            }
+        } else if bits > 1 {
+            tops.Add(s.Map)
+        } else if bits == 1 {
+            places.Add(s.Map)
+        }
+
+        for t in 0..<tops.Count {
+            page = ReadIn(tops[t], there)
+            mut i = 0
+            while i < refs && places.Count < bits {
+                places.Add(RefAt(page, i * RefBytes()))
+                i = i + 1
+            }
+        }
+
+        mut content = Bytes()
+        for r in places {
+            content.AddRange(ReadIn(r, there))
+        }
+
+        map = bits == 0 ? NewSpace(PageBytes, cipher != null) : Space(PageBytes, int(FixedPages(cipher != null)))
+        map.Grow(pages)
+        map.Read(Placement(places, bits, tops, root), content)
+        for page in turned {
+            if page < FixedPages(cipher != null) || page >= pages {
+                return Damaged(slot, "a page beside a head that the file does not have")
+            }
+        }
+
+        map.TurnAll(turned)
+        wrong = map.Wrong()
+        if wrong >= 0L {
+            return Damaged(wrong, wrong < pages ? "a page in use that the map calls free" : "a page in use past the end of the file")
+        }
+
+        return map
+    }
+
+    void Stand(State s, long slot, Found found) {
+        map = found.Map
+        chain = found.List.Pages
+        // the list was written after the map, which does not know its pages
+        for r in chain {
+            map.Use(r.Page)
+        }
+
+        map.Settle(s.Commit)
+        space = map
+        views.Clear()
+        renewed.Clear()
+        renewedPages = 0
+        renewedFrom = -1L
+        state = s
+        awaited = 0L
+        standsIn = slot
+        forcedSlot = slot
+        under = null
+        unsaid = false
+        writtenBefore.Clear()
+        written.Clear()
+        unforced = 0
+        oldest = null
+        fresh.Clear()
+        Forget()
+    }
+}
+
+// how many pages that were written are kept by their numbers for those who read by themselves, and behind that they forget all they have
+int MostRenewed() => 4096
+
+// A state whose force is under way, where its head stands, and how many of the pages that wait for a force are its own.
+data UnderWay(long Commit, PageRef Root, long Slot, int Unforced)
+
+// a head that is whole, and its page
+data Standing(State At, long Slot)
+
+// the pages of a list, and those that it names, which hold the content
+data Listed(List<PageRef> Pages, List<PageRef> Names)
+
+// A content that was written to pages of its own: what names it, `ApartBytes` long, and the pages it took.
+data OnOwn(Bytes Named, List<PageRef> Pages)
+
+// What stands beside a head: its content, its bytes on the disk, and the checksum by which the head names it.
+data Nearby(Bytes Content, Bytes Text, uint Sum)
+
+data Found(Space Map, Listed List, Nearby Beside)

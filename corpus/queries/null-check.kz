@@ -1,0 +1,11 @@
+// expect: output
+// | [Linz, Wien]
+// rules: Q2
+
+data User(string Name, string? City)
+
+users = [User("Ann", "Wien"), User("Bob", null), User("Cid", "Linz")]
+
+// a check in `where` holds in the clauses after it, as one holds after `&&`
+List<string> cities = from u in users where u.City != null order by u.City select u.City
+print(cities)

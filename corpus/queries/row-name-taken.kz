@@ -1,0 +1,7 @@
+// expect: error redeclared at 6
+// rules: Q2
+
+x = 3
+// the name of a row is a new name, as a loop's is
+print(from x in [1, 2] select x)
+print(x)

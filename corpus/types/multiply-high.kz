@@ -1,0 +1,32 @@
+// expect: output
+// | 18446744073709551614 1
+// | 1 0
+// | 0 18446744073709551615
+// | -1 -1
+// | 0 1
+// | 4611686018427387904 0
+// | -4611686018427387904 -9223372036854775808
+// | 4
+// rules: T42, T12
+
+// the upper half and, by `*%`, the lower one: together the product of 128 bits
+void Unsigned(ulong a, ulong b) {
+    print("{ulong.MultiplyHigh(a, b)} {a *% b}")
+}
+
+void Signed(long a, long b) {
+    print("{long.MultiplyHigh(a, b)} {a *% b}")
+}
+
+Unsigned(ulong.MaxValue, ulong.MaxValue)
+// 2^32 times 2^32 is the first power of 2 that needs the upper half, and one less than it needs none
+Unsigned(4294967296, 4294967296)
+Unsigned(4294967295, 4294967297)
+// with signs, the upper half of a small negative product is all ones
+Signed(-1, 1)
+Signed(-1, -1)
+Signed(long.MinValue, long.MinValue)
+Signed(long.MinValue, long.MaxValue)
+// a shorter integer widens, as for every parameter
+uint five = 5
+print(ulong.MultiplyHigh(ulong.MaxValue, b: five))

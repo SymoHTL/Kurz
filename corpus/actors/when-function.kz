@@ -1,0 +1,6 @@
+// expect: error syntax at 4
+// rules: U67
+
+int Half(int n) when n > 0 => n / 2
+
+print(Half(4))

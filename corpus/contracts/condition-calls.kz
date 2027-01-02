@@ -1,0 +1,31 @@
+// expect: output
+// | 2
+// | 1
+// | 4
+// | 2
+// | 2
+// rules: I3
+
+actor Counter {
+    mut int seen = 0
+
+    pub int Next() {
+        seen = seen + 1
+        return seen
+    }
+}
+
+bool Bump(mut int n) {
+    n = n + 1
+    return true
+}
+
+int Twice(int n, Counter counter, mut int count) requires counter.Next() > 0 requires Bump(mut count) => n * 2
+
+c = spawn Counter()
+mut calls = 0
+print(Twice(1, c, mut calls))
+print(calls)
+print(Twice(2, c, mut calls))
+print(calls)
+print(c.Next() - 1)

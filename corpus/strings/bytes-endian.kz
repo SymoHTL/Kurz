@@ -1,0 +1,39 @@
+// expect: output
+// | [4, 3, 2, 1]
+// | [4, 3, 2, 1, 1, 2, 3, 4]
+// | [254, 255, 255, 254]
+// | 28
+// | 16909060
+// | 16909060
+// | 67305985
+// | -2
+// | 65534
+// | -5000000000
+// | 1.5
+// rules: X17
+
+// an `int` is four bytes, the lowest first or the highest first
+mut row = Bytes()
+row.AddLittleEndian(16909060)
+print(row)
+row.AddBigEndian(16909060)
+print(row)
+
+// the number's type says how many bytes it adds
+mut two = Bytes()
+two.AddLittleEndian(short(-2))
+two.AddBigEndian(ushort(65534))
+print(two)
+row.AddLittleEndian(uint(7))
+row.AddBigEndian(-5000000000L)
+row.AddLittleEndian(1.5.Bits)
+print(row.Count)
+
+// read back from a place in the list, in the order they were put there or in the other one
+print(int.FromLittleEndian(row, 0))
+print(int.FromBigEndian(row, 4))
+print(int.FromBigEndian(row, 0))
+print(short.FromLittleEndian(two, 0))
+print(ushort.FromBigEndian(two, 2))
+print(long.FromBigEndian(row, 12))
+print(double.FromBits(ulong.FromLittleEndian(row, 20)))

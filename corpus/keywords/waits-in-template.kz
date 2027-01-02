@@ -1,0 +1,75 @@
+// expect: output
+// | 70
+// | side of 4
+// | side of 4
+// | 30
+// | done
+// | fell: fail 1
+// | gave up
+// | 40
+// allow: keywords
+// rules: J4, U46
+
+// a `parallel` block, an `attempt` and a `retry` stand in a template as in any other code, and each use runs its own, with what the use
+// wrote in its slots
+int Work(int w) {
+    if w < 3 {
+        throw "fail {w}"
+    }
+
+    return w * 10
+}
+
+keyword sums <int a> and <int b> {
+    parallel {
+        x = Work(a)
+        y = Work(b)
+    }
+
+    print(x + y)
+}
+
+keyword beside <block a> or <block b> {
+    parallel {
+        a
+        b
+    }
+}
+
+keyword guarded <detached block job> {
+    attempt {
+        job
+    } else {
+        Crashed c => print("fell: {c.Reason}")
+    }
+}
+
+keyword tried <int n> {
+    got = retry 2 {
+        Work(n)
+    } else {
+        0
+    }
+
+    print(got == 0 ? "gave up" : "{got}")
+}
+
+k = 4
+sums 3 and k
+beside {
+    print("side of {k}")
+} or {
+    print("side of {k}")
+}
+
+guarded {
+    print(Work(3))
+    print("done")
+}
+
+guarded {
+    print(Work(1))
+}
+
+tried 2
+tried k

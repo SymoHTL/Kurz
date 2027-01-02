@@ -1,0 +1,15 @@
+// expect: error per-run-mutable at 11
+// rules: Y15
+
+// the list holds instances that a test could change, and tests share a value for the run and never a state
+class Counter() {
+    pub mut int Seen = 0
+}
+
+data Counters(List<Counter> All)
+
+per run Counters counters = Counters([Counter()])
+
+test "reads" {
+    check counters.All.Count == 1
+}

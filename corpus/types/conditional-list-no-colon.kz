@@ -1,0 +1,7 @@
+// expect: error type-mismatch at 6
+// rules: T40, N5
+
+// with no `:` after it a `?` before a `[` is `?[`, an index of what stands before it, and `5` has no items
+n = 7
+x = n > 5 ? [1]
+print(x)

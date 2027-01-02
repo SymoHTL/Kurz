@@ -1,0 +1,375 @@
+// What the code of a query sees of a table: each query is written here as the compiler would write it.
+
+data Buyer2([Key] int Id, string Name, string? City)
+data Sold2([Key] int Id, int By, bool Paid, long Cents, string? Note)
+data Market(Table<int, Buyer2> Buyers, Table<int, Sold2> Orders)
+
+// how many rows, the sum of the cents of the paid ones over so many cents, and the key and the name of the buyer of the first few in the order of the walk
+data Total(int Rows, long Cents, string Said)
+
+vouch pure Total | StoreFailed TotalIn(Inside t, TableWays ways, string orders, string buyers, Bounds<int> between, long over, int most) {
+    c = t.Rows<int, Sold2>(orders, ways, between)
+    mut sum = 0L
+    mut rows = 0
+    mut said = ""
+    while c.Move() {
+        rows = rows + 1
+        if c.Field<bool>(2) {
+            cents = c.Field<long>(3)
+            sum = sum + (cents > over ? cents : 0L)
+        }
+
+        if rows <= most {
+            buyer = t.Find<int, Buyer2>(buyers, ways, c.Field<int>(1))
+            whole = c.Row()
+            key = c.Key()
+            note = c.Field<string?>(4)
+            check(whole.Id == key && whole.Note == note)
+            said = "{said}{key}:{buyer?.Name ?? "nobody"} "
+        }
+    }
+
+    return Total(rows, sum, said)
+}
+
+vouch pure Total | StoreFailed TotalOf(Market m, Bounds<int> between, long over, int most) {
+    here = m.Orders.On.Here()
+    known = m.Orders.On.Known()
+    orders = m.Orders.Name
+    buyers = m.Buyers.Name
+    if here != null && known != null {
+        return TotalIn(here, known, orders, buyers, between, over, most)
+    }
+
+    mut tried = 0
+    while true {
+        return m.Orders.On.Asked(tried).Ask<Total>((inside, ways) => TotalIn(inside, ways, orders, buyers, between, over, most)) within (Patience()) else {
+            Waits => {
+                tried = tried + 1
+                continue
+            }
+            StoreFailed f => return f
+        }
+    }
+}
+
+Sold2 SoldAt(int i) => Sold2(i, i % 7, i % 3 != 0, long(i), i % 5 == 0 ? null : LongText(i))
+
+// one in eleven is so long that it stands on pages of its own
+string LongText(int i) {
+    mut b = Bytes()
+    for k in 0..<(i % 11 == 0 ? 5000 : i % 40) {
+        b.Add(byte(97 + (i + k) % 26))
+    }
+
+    return string.FromUtf8Lossy(b)
+}
+
+// the same by a loop over the rows as the list has them
+Total HandMade(List<Sold2> rows, Bounds<int> b, long over, int most) {
+    mut sum = 0L
+    mut count = 0
+    mut said = ""
+    for k in 0..<rows.Count {
+        o = rows[b.Back ? rows.Count - 1 - k : k]
+        low = b.From
+        high = b.To
+        if low != null && (o.Id < low || b.After && o.Id == low) || high != null && (o.Id > high || !b.With && o.Id == high) {
+            continue
+        }
+
+        count = count + 1
+        if o.Paid && o.Cents > over {
+            sum = sum + o.Cents
+        }
+
+        if count <= most {
+            buyer = o.By == 6 ? "nobody" : "buyer {o.By}"
+            said = "{said}{o.Id}:{buyer} "
+        }
+    }
+
+    return Total(count, sum, said)
+}
+
+test "a query sees the rows of its range as a list has them, outside of a block, in one that reads and in one that writes" within 60s {
+    Gone("query-a.db")
+    store = OpenedAs<Market>("query-a.db")
+    m = store.Tables()
+    for i in 0..<6 {
+        m.Buyers.Put(Buyer2(i, "buyer {i}", null), wait: false) else {
+            else => throw "no row"
+        }
+    }
+    mut rows = List<Sold2>()
+    for i in 0..<300 {
+        rows.Add(SoldAt(i * 2))
+    }
+
+    store.Begin().Write(tx => {
+        for r in rows {
+            tx.Orders.Put(r)
+        }
+
+        return 0
+    }, wait: false) else {
+        else => throw "no commit"
+    }
+
+    mut seen = 0
+    for back in [false, true] {
+        for ends in [false, true] {
+            for from in FewKeys() {
+                for to in FewKeys() {
+                    b = Bounds<int>(from, !ends, to, ends, back)
+                    want = HandMade(rows, b, 150L, 3)
+                    check((TotalOf(m, b, 150L, 3) else { StoreFailed f => throw ToldBy(f) }) == want)
+                    check((store.Begin().Read(s => TotalOf(s, b, 150L, 3)) else { StoreFailed f => throw ToldBy(f) }) == want)
+                    seen = seen + want.Rows
+                }
+            }
+        }
+    }
+
+    check(seen > 3000)
+
+    // a block that writes sees its own rows, put, written over and gone
+    b = Bounds<int>(null, false, null, false, false)
+    mut mine = from o in rows where o.Id != 4
+    mine[0] = mine[0] with { Paid = true, Cents = 900L }
+    mine.Insert(1, Sold2(1, 3, true, 1000L, "new"))
+    changed = mine
+    given = store.Begin().Write(tx => {
+        tx.Orders.Put(changed[0])
+        tx.Orders.Put(changed[1])
+        tx.Orders.Delete(4)
+        return TotalOf(tx, b, 150L, 4)
+    }) else {
+        else => throw "no commit"
+    }
+    check(given == HandMade(changed, b, 150L, 4))
+    Gone("query-a.db")
+}
+
+List<int?> FewKeys() => [null, 0, 1, 101, 300, 598, 700]
+
+// the types of a program before that one: a field had another type, and one was not there
+data SoldBefore([Key] int Id, int By, bool Paid, int Cents)
+data MarketBefore(Table<int, Buyer2> Buyers, Table<int, SoldBefore> Orders)
+
+test "a query reads each row by the layout that it was written with" within 60s {
+    Gone("query-d.db")
+    Gone("query-e.db")
+    before = OpenedAs<MarketBefore>("query-d.db").Tables()
+    mut rows = List<Sold2>()
+    for i in 0..<30 {
+        s = SoldAt(i * 2) with { Note = null }
+        rows.Add(s)
+        before.Orders.Put(SoldBefore(s.Id, s.By, s.Paid, int(s.Cents)), wait: false) else {
+            else => throw "no row"
+        }
+    }
+
+    m = OpenedAs<Market>(Copied("query-d.db", "query-e.db")).Tables()
+    for i in 0..<6 {
+        m.Buyers.Put(Buyer2(i, "buyer {i}", null), wait: false) else {
+            else => throw "no row"
+        }
+    }
+    // each second row of a part of them is written anew, and new ones stand between others and behind them
+    for i in 10..<40 {
+        if i % 2 == 0 {
+            s = SoldAt(i * 2)
+            m.Orders.Put(s, wait: false) else {
+                else => throw "no row"
+            }
+            if i < rows.Count {
+                rows[i] = s
+            } else {
+                rows.Add(s)
+            }
+        }
+    }
+
+    for back in [false, true] {
+        for from in FewKeys() {
+            b = Bounds<int>(from, false, 71, true, back)
+            check((TotalOf(m, b, 10L, 30) else { StoreFailed f => throw ToldBy(f) }) == HandMade(rows, b, 10L, 30))
+        }
+    }
+
+    Gone("query-d.db")
+    Gone("query-e.db")
+}
+
+// Puts a row from outside of a block at its first call, and counts the calls.
+actor Intruder(Store<Market> Of, Sold2 Row) {
+    mut int asked = 0
+
+    pub int Puts() {
+        asked = asked + 1
+        if asked == 1 {
+            Of.Tables().Orders.Put(Row, wait: false) else {
+                else => throw "no row"
+            }
+        }
+
+        return asked
+    }
+}
+
+vouch pure int PutMeanwhile(Intruder other) => other.Puts()
+
+test "a query for one key sees the row as its block has it, and the block runs again where another one changed that row, and only there" within 60s {
+    Gone("query-one.db")
+    store = OpenedAs<Market>("query-one.db")
+    m = store.Tables()
+    for id in [2, 4, 8, 9] {
+        m.Orders.Put(SoldAt(id), wait: false) else {
+            else => throw "no row"
+        }
+    }
+
+    // the row of the store, none, one that the block put, one that it wrote over, with a value on pages of its own, and one that it deleted
+    wide = SoldAt(4) with { Paid = true, Cents = 700L, Note = LongText(11) }
+    check(LongText(11).Bytes.Count == 5000)
+    saw = store.Begin().Write(tx => {
+        tx.Orders.Put(SoldAt(5))
+        tx.Orders.Put(wide)
+        tx.Orders.Delete(8)
+        mut found = List<string>()
+        for id in [2, 3, 5, 4, 8, 2] {
+            for back in [false, true] {
+                got = TotalOf(tx, Bounds<int>(id, false, id, true, back), 600L, 0)
+                found.Add("{id}: {got.Rows} {got.Cents}")
+            }
+        }
+
+        return found
+    }, wait: false) else {
+        else => throw "no commit"
+    }
+    check(saw == ["2: 1 0", "2: 1 0", "3: 0 0", "3: 0 0", "5: 1 0", "5: 1 0", "4: 1 700", "4: 1 700", "8: 0 0", "8: 0 0", "2: 1 0", "2: 1 0"])
+
+    // asked for 7, which nobody has, and for 9, which stands there
+    for asked in [7, 9] {
+        for id in [6, 7, 9, 10] {
+            m.Orders.Put(SoldAt(9), wait: false) else {
+                else => throw "no row"
+            }
+            m.Orders.Delete(7, wait: false) else {
+                else => throw "no row"
+            }
+            other = spawn Intruder(store, SoldAt(id) with { Paid = true, Cents = 5000L })
+            cents = store.Begin().Write(tx => {
+                seen = TotalOf(tx, Bounds<int>(asked, false, asked, true, false), 4000L, 0)
+                tx.Buyers.Put(Buyer2(PutMeanwhile(other), "", null))
+                return seen.Cents
+            }, wait: false) else {
+                else => throw "no commit"
+            }
+            check(cents == (id == asked ? 5000L : 0L))
+            check(other.Puts() == (id == asked ? 3 : 2))
+        }
+    }
+
+    Gone("query-one.db")
+}
+
+test "a block that went over a range runs again where another one put a row into it, and only there" within 60s {
+    Gone("query-b.db")
+    store = OpenedAs<Market>("query-b.db")
+    m = store.Tables()
+    for id in [2, 4, 8, 10] {
+        m.Orders.Put(SoldAt(id), wait: false) else {
+            else => throw "no row"
+        }
+    }
+
+    // behind the bounds, on them and between them, where 9 is in none
+    b = Bounds<int>(2, true, 9, false, false)
+    for back in [false, true] {
+        for id in [1, 2, 3, 7, 9, 11] {
+            m.Orders.Put(SoldAt(id == 2 ? 2 : 12), wait: false) else {
+                else => throw "no row"
+            }
+            there = m.Orders.Range(0, 100) else {
+                StoreFailed f => throw ToldBy(f)
+            }
+            before = HandMade(there, b, 0L, 0).Rows
+            other = spawn Intruder(store, SoldAt(id) with { Cents = 5000L })
+            rows = store.Begin().Write(tx => {
+                seen = TotalOf(tx, b with { Back = back }, 0L, 0)
+                tx.Buyers.Put(Buyer2(PutMeanwhile(other), "", null))
+                return seen.Rows
+            }, wait: false) else {
+                else => throw "no commit"
+            }
+            inside = id == 3 || id == 7
+            check(rows == before + (inside ? 1 : 0))
+            check(other.Puts() == (inside ? 3 : 2))
+            if id != 2 {
+                m.Orders.Delete(id, wait: false) else {
+                    else => throw "no row"
+                }
+            }
+        }
+    }
+
+    Gone("query-b.db")
+}
+
+// what stands in the place of a row, and what a query says that reads two of its fields or the whole of it
+data OddRow(Bytes Row, string Why, string Whole)
+
+string WhyNot(Store<Market> store, int most, bool changes) {
+    b = Bounds<int>(null, false, null, false, false)
+    if changes {
+        store.Begin().Write(tx => TotalOf(tx, b, 0L, most), wait: false) else {
+            StoreFailed f => return f.Why
+            else => return "no commit"
+        }
+        return ""
+    }
+
+    TotalOf(store.Tables(), b, 0L, most) else {
+        StoreFailed f => return f.Why
+    }
+    return ""
+}
+
+test "a query ends at a row that cannot be read, where it reads that part of it" within 60s {
+    Gone("query-c.db")
+    store = OpenedAs<Market>("query-c.db")
+    m = store.Tables()
+    for id in 0..<4 {
+        m.Orders.Put(SoldAt(id), wait: false) else {
+            else => throw "no row"
+        }
+    }
+
+    whole = RowBytes(SoldAt(2), 0, WayBetween<Sold2, Sold2>())
+    mut noted = whole
+    noted[whole.Count - 3] = 7
+    mut other = whole
+    other[1] = 9
+    mut spoiled = whole
+    spoiled[whole.Count - 1] = 255
+    fixed = whole.Count - 3
+    unmarked = "a value without the mark that says whether it is null"
+    all = [OddRow(whole, "", ""), OddRow(other, "a layout that its table does not have", "a layout that its table does not have"),
+        OddRow(whole[0..<1], "no number of a layout", "no number of a layout"), OddRow(whole[0..<2], "a value cut short", "a value cut short"),
+        OddRow(whole[0..<fixed - 1], "a value cut short", "a value cut short"), OddRow(whole[0..<fixed], "", unmarked), OddRow(noted, "", unmarked),
+        OddRow(spoiled, "", "a text that is no UTF-8")]
+    for changes in [false, true] {
+        for odd in all {
+            store.Singles[0].Put("Orders", KeyBytes(2), odd.Row, false, false) within (Patience()) else {
+                else => throw "no row"
+            }
+            check(WhyNot(store, 0, changes) == (odd.Why == "" ? "" : "a row of Orders: {odd.Why}"))
+            check(WhyNot(store, 10, changes) == (odd.Whole == "" ? "" : "a row of Orders: {odd.Whole}"))
+        }
+    }
+
+    Gone("query-c.db")
+}

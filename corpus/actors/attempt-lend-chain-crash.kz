@@ -1,0 +1,41 @@
+// expect: output
+// | crashed: no end
+// | [inner, outer]
+// rules: U71, U17
+
+// what a call of the same chain puts into the lent field while the block runs stays there where the block crashes
+actor Notes {
+    mut List<string>? notes = null
+
+    pub string Write(Friend other, bool ends) {
+        me = this
+        return attempt lend notes {
+            mut all = notes ?? List<string>()
+            all.Add("outer")
+            if !ends {
+                other.Ask(me)
+                throw "no end"
+            }
+
+            notes = all
+            return "[{string.Join(", ", all)}]"
+        } else {
+            Crashed c => "crashed: {c.Reason}"
+        }
+    }
+
+    pub void Inner() {
+        attempt lend notes { notes = ["inner"] } else {
+            Crashed => print("no")
+        }
+    }
+}
+
+actor Friend {
+    pub void Ask(Notes from) => from.Inner()
+}
+
+friend = spawn Friend()
+notes = spawn Notes()
+print(notes.Write(friend, false))
+print(notes.Write(friend, true))

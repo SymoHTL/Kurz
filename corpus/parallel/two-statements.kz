@@ -1,0 +1,20 @@
+// expect: output
+// | 5
+// | 7
+// rules: Z1, Z2
+
+int Sum(int x, int y) {
+    parallel {
+        a = x * 2
+        b = y + 1
+    }
+    return a + b
+}
+
+// the block is no scope: the names its statements declare stand after it
+parallel {
+    c = 2
+    d = 3
+}
+print(c + d)
+print(Sum(2, 2))

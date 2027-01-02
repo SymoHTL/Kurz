@@ -1,0 +1,99 @@
+// ---- the parallel view of a list, `xs.Parallel()` (Z9 to Z14) ----------------------------------------------------------------------------
+
+// The verdict on a program that reads `v`, the view of a list of two numbers, in the expression.
+string ReadBy(string read) => AtOnce("xs = [1, 2]\nprint({read.Replace("v", "xs.Parallel()")})\n")
+
+// The same of a program whose second statement is a call on the view.
+string DoneBy(string call) => AtOnce("xs = [1, 2]\nxs.Parallel(){call}\n")
+
+test "a parallel view stands before `ForEach`, as the source of a query and as the collection of a `for` loop (Z9)" {
+    check(DoneBy(".ForEach(x => print(x))") == "ok")
+    check(DoneBy(".ForEach(action: x => print(x))") == "ok")
+    check(DoneBy(".ForEach((int x) => \{\n    y = x + 1\n    print(y)\n})") == "ok")
+    check(AtOnce("xs = [1, 2]\nfor x in xs.Parallel() \{\n    print(x)\n}\n") == "ok")
+    for read in ["from x in v where x > 1 sum x", "from x in v order by x descending select \"n\{x}\" take 1", "from x in v any x > 1", "(from x in v max x) ?? 0", "from x in v aggregate \"\", (a, b) => \"\{a}\{b}\""] {
+        check(ReadBy(read) == "ok")
+    }
+
+    check(AtOnce("class Tray(mut List<int> Xs)\nt = Tray([1, 2])\nt.Xs.Parallel().ForEach(x => print(x))\nt.Xs.Add(3)\nprint(t.Xs)\n") == "ok")
+    // a method `Parallel` of the program's own is that type's
+    check(AtOnce("class Tray(int Id) \{\n    pub List<int> Parallel() => [Id]\n}\nprint(Tray(4).Parallel())\n") == "ok")
+}
+
+test "a parallel view has no member but `ForEach`, and none that a query took the place of (Z9, V10)" {
+    for call in [".Where(x => x > 1)", ".Where()", ".Select(x => x)", ".OrderBy(x => x)", ".Sum()", ".Min()", ".Max()", ".Any()", ".All(x => x > 1)", ".Aggregate(0, (a, b) => a + b)", ".ToList()", ".Count()", ".Contains(1)", ".Sort()", ".Parallel()"] {
+        check("{call}: {DoneBy(call)}" == "{call}: a.kz 2 unknown-name")
+    }
+}
+
+test "a call that does not fit `ForEach` or `Parallel` (Z9, D11, F11)" {
+    for call in [".ForEach(body: x => print(x))", ".ForEach()", ".ForEach(x => print(x), 1)"] {
+        check(DoneBy(call) == "a.kz 2 argument-mismatch")
+    }
+
+    for call in [".ForEach((a, b) => print(a))", ".ForEach((string x) => print(x))"] {
+        check(DoneBy(call) == "a.kz 2 type-mismatch")
+    }
+
+    check(DoneBy(".ForEach(x => x + 1)") == "a.kz 2 syntax")
+    check(ReadBy("v.ForEach(x => print(x))") == "a.kz 2 syntax")
+    check(AtOnce("xs = [1, 2]\nxs.Parallel(1).ForEach(x => print(x))\n") == "a.kz 2 argument-mismatch")
+    check(AtOnce("xs = [1, 2]\nfor x in xs.Parallel(1) \{\n    print(x)\n}\n") == "a.kz 2 argument-mismatch")
+}
+
+test "a body takes a mutable instance only after `copy` (Z12)" {
+    cart = "class Cart(mut int Items)\n\nint Read(Cart c) => c.Items\n\n"
+    items = "{cart}carts = [Cart(1)]\n"
+    one = "{cart}one = Cart(2)\n"
+    check(AtOnce("{items}carts.Parallel().ForEach(c => print(Read(copy c)))\n") == "ok")
+    check(AtOnce("{items}carts.Parallel().ForEach(c => print(c.Items))\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{one}[1].Parallel().ForEach(x => print(Read(copy one) + x))\n") == "ok")
+    check(AtOnce("{one}[1].Parallel().ForEach(x => print(Read(copy one) + Read(one) + x))\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("ns = [1]\nmut n = 0\nns.Parallel().ForEach(x => \{\n    n = n + x\n})\nprint(n)\n") == "a.kz 4 capture-assign")
+}
+
+test "each clause of a query is held to `copy`, and a row that goes on whole is read by none (Z12)" {
+    items = "class Cart(mut int Items, int Id) equal by Id\nint Read(Cart c) => c.Items\nint Both(int a, Cart c) => a + c.Items\ncarts = [Cart(1, 2)]\nprint(Both(0, carts[0]))\n"
+    for read in ["from c in carts.Parallel() sum Read(copy c)", "(from c in carts.Parallel())[0].Items", "from c in carts.Parallel() count", "(from c in carts.Parallel() let k = 1 order by k select c).Count", "(from c in carts.Parallel() select c last) == null", "from c in carts.Parallel() select Cart(Read(copy c), 1) aggregate 0, (a, b) => a + b.Items"] {
+        check("{read}: {AtOnce("{items}print({read})\n")}" == "{read}: ok")
+    }
+
+    for ending in ["sum c.Items", "where c.Items > 0 count", "order by c.Items select 1 count", "any c.Items > 0", "max c.Items", "let d = c sum d.Items", "select c.Items aggregate 0, (a, b) => a + b"] {
+        check("{ending}: {AtOnce("{items}print(from c in carts.Parallel() {ending})\n")}" == "{ending}: a.kz 6 capture-needs-word")
+    }
+
+    // the row's value, read by the word alone
+    for ending in ["aggregate 0, (a, b) => a + b.Items", "aggregate 0, (a, b) => a + 1", "aggregate 0, Both", "select c aggregate 0, (a, b) => a + b.Items", "select c count", "select c any", "take 1 select c count"] {
+        check("{ending}: {AtOnce("{items}print(from c in carts.Parallel() {ending})\n")}" == "{ending}: a.kz 6 capture-needs-word")
+    }
+
+    check(AtOnce("{items}print((from c in carts.Parallel() distinct).Count)\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{items}print((from c in carts.Parallel() select c distinct).Count)\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{items}print(from c in carts.Parallel()\n    select c\n    count)\n") == "a.kz 7 capture-needs-word")
+    check(AtOnce("{items}print(from c in carts.Parallel()\n    aggregate 0,\n    (a, b) => a + 1)\n") == "a.kz 7 capture-needs-word")
+}
+
+test "an argument of a call changes no list the view holds, and a start value stands in front of the view (M7, Z11)" {
+    makes = "(int) => void Make(mut List<int> ys) \{\n    ys.Clear()\n    return (int x) => print(x)\n}\n\nmut xs = [1, 2]\n"
+    check(AtOnce("{makes}xs.Parallel().ForEach(Make(mut xs))\n") == "a.kz 7 changed-while-held")
+    check(AtOnce("{makes}zs = [3]\nzs.Parallel().ForEach(Make(mut xs))\n") == "a.kz 8 not supported")
+    zero = "int Zero(mut List<int> ys) \{\n    ys.Clear()\n    return 0\n}\n\nmut xs = [1, 2]\n"
+    check(AtOnce("{zero}print(from x in xs.Parallel() where x > 0 aggregate Zero(mut xs), (a, b) => a + b)\n") == "ok")
+    check(AtOnce("{zero}xs.Parallel().ForEach(x => print(x + Zero(mut xs)))\n") == "a.kz 7 capture-assign")
+}
+
+test "where this compiler does not read a parallel view (Z9, Z10, Z12)" {
+    check(AtOnce("xs = [1, 2]\nv = xs.Parallel()\nprint(v.Sum())\n") == "a.kz 2 not supported")
+    check(ReadBy("v") == "a.kz 2 not supported")
+    check(ReadBy("v.Count") == "a.kz 2 not supported")
+    check(AtOnce("xs = [1, 2]\nf = (int x) => print(x)\nxs.Parallel().ForEach(f)\n") == "a.kz 3 not supported")
+    shelf = "class Shelf(mut int Limit) \{\n    pub void Over(List<int> xs) \{\n        xs.Parallel().ForEach(x => print("
+    for body in ["x + Limit", "x + this.Limit", "\"\{x} \{this.Limit}\""] {
+        check(AtOnce("{shelf}{body}))\n    }\n}\nShelf(1).Over([1, 2])\n") == "a.kz 3 not supported")
+    }
+
+    // a body in generic code, whose item may be a type parameter's
+    each = "void Say<T>(T y) \{\n    print(\"one\")\n}\n\nvoid Each<T>(List<T> ys) \{\n    ys.Parallel().ForEach(y => "
+    check(AtOnce("{each}Say(y))\n}\n\nSay(1)\nEach([1, 2])\n") == "a.kz 6 not supported")
+    check(AtOnce("{each}print(\"one\"))\n}\n\nSay(1)\nEach([1, 2])\n") == "ok")
+}

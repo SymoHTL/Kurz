@@ -1,0 +1,70 @@
+// `SameBuild` (H13, H14): the types that have bytes, the error of the others, and what names a build.
+
+test "a value that crosses with no word has bytes (H14)" {
+    for type in ["int", "bool", "char", "string", "decimal", "Bytes", "instant", "duration?", "List<int?>", "Map<string, List<double>>", "Pair<int, string>", "Shape", "Level", "Rights", "int | string"] {
+        declared = "data Pair<A, B>(A First, B Second)\ndata Shape(string Name)\ndata Dot(int At) : Shape\nenum Level \{ Low, High }\nflags Rights \{ Read, Write }\n"
+        check(Verdict("{declared}void F({type} value) \{\n    print(SameBuild.Write(value).Count)\n    match SameBuild.Read<{type}>(Bytes()) \{\n        else => print(1)\n    }\n}\nprint(1)\n") == "ok true")
+    }
+}
+
+test "a type that means nothing to another process has none, wherever it stands (H14)" {
+    declared = "interface Face \{\n    int At()\n}\nactor Desk \{\n    pub int Go() => 1\n}\nclass Box(mut int N)\ndata Pair<A, B>(A First, B Second)\ndata Held(Secret<int> Of)\nunion Tree(int, List<Tree>, Held)\n"
+    for type in ["Face", "Desk", "Box", "() => int", "Secret<string>", "File", "Command", "Sha256"] {
+        for whole in [type, "List<{type}>", "Map<string, {type}>", "Pair<int, {type}>", "Pair<Pair<int, int>, Pair<int, {type}>>"] {
+            check(Verdict("{declared}void F({whole} value) \{\n    print(SameBuild.Write(value).Count)\n}\nprint(1)\n") == "12 no-bytes")
+        }
+    }
+
+    check(Verdict("{declared}void F(Tree value) \{\n    print(SameBuild.Write(value).Count)\n}\nprint(1)\n") == "12 no-bytes")
+    // whether an instance that crosses with no word has bytes is open (§14)
+    check(Verdict("class Box(int N)\nprint(SameBuild.Write(Box(1)).Count)\n") == "2 not supported")
+}
+
+test "generic code is right for the types that have bytes, and the error stands at the call that gives another (H14, T33)" {
+    size = "int Size<T>(T value) => SameBuild.Write(value).Count\nint Twice<T>(T value) => Size(value) * 2\n"
+    check(Verdict("{size}print(Twice(1))\nprint(Twice(\"a\"))\n") == "ok true")
+    check(Verdict("{size}f = () => 1\nprint(Twice(1))\nprint(Twice(f))\n") == "5 no-bytes")
+    check(ErrorText("{size}f = () => 1\nprint(Twice(f))\n").Contains("`SameBuild.Write` has no bytes for `() => int`"))
+    told = "bool Reads<T>(Bytes from) => match SameBuild.Read<T>(from) \{\n    OtherBuild => false\n    Invalid => false\n    else => true\n}\nprint(Reads<int>(Bytes()))\n"
+    check(Verdict(told) == "ok true" && Verdict("{told}print(Reads<int | Invalid>(Bytes()))\n") == "7 no-bytes")
+    check(ErrorText("{told}print(Reads<int | Invalid>(Bytes()))\n").Contains("`Reads`: `SameBuild.Read` of "))
+    // each instance of a type that derives, by the field that leads to the part
+    marked = "data Shape(string Name)\ndata Marked<T>(T Mark) : Shape\nprint(Marked(\"a\", 1).Mark)\nprint(Marked(\"b\", Secret(\"c\")).Name)\nprint(SameBuild.Write(Shape(\"d\")).Count)\n"
+    check(Verdict(marked) == "5 no-bytes" && ErrorText(marked).Contains("`Marked.Mark` holds"))
+}
+
+test "the calls name their type and take one argument (H13)" {
+    check(Verdict("print(SameBuild.Write<long>(1) == SameBuild.Write(1L))\n") == "ok true")
+    check(Verdict("print(SameBuild.Write<int>(1L))\n") == "1 narrowing-conversion")
+    check(Verdict("print(SameBuild.Write<int, int>(1))\n") == "1 syntax")
+    check(Verdict("print(SameBuild.Write())\n") == "1 argument-mismatch")
+    check(Verdict("print(SameBuild.Write(1, 2))\n") == "1 argument-mismatch")
+    check(Verdict("print(SameBuild.Write(null))\n") == "1 type-mismatch")
+    check(Verdict("print(SameBuild.Write((int n) => n))\n") == "1 cannot-infer")
+    check(Verdict("print(SameBuild.Copy(1))\n") == "1 unknown-name")
+    for read in ["SameBuild.Read(Bytes()) 1 cannot-infer", "SameBuild.Read<void>(Bytes()) 1 void-type-argument", "SameBuild.Read<int>(\"a\") 1 type-mismatch", "SameBuild.Read<int | Invalid>(Bytes()) 1 no-bytes", "SameBuild.Read<OtherBuild>(Bytes()) 1 no-bytes"] {
+        at = read.IndexOf(" 1 ") ?? 0
+        check(Verdict("match {read.Substring(0, at)} \{\n    else => print(1)\n}\n") == read.Substring(at + 1, read.Bytes.Count - at - 1))
+    }
+}
+
+test "a build is named by its sources, the compiler, the target and the kind of build, and by no path (H13)" {
+    rt = Unbuilt() with { Ir = "; clang: /a/clang\n; object: 12 /a/rt.o\ndefine void @f() \{\n".Bytes }
+    // the runtime's text is the target's
+    sources = [Source("/a/main.kz", "print(1)\n".Bytes, "App"), Source("/a/b.kz", "int B() => 1\n".Bytes, "App")]
+    named = BuildName(sources, rt, false)
+    check(named.Bytes.Count == 64)
+    check(BuildName([Source("/other/main.kz", "print(1)\n".Bytes, "App"), Source("/other/b.kz", "int B() => 1\n".Bytes, "App")], rt, false) == named)
+    check(BuildName(sources, rt with { Ir = "; clang: /b/clang\n; object: 34 /b/rt.o\ndefine void @f() \{\n".Bytes }, false) == named)
+    check(BuildName(sources, rt, true) != named)
+    check(BuildName(sources, rt with { Ir = "define void @g() \{\n".Bytes }, false) != named)
+    check(BuildName([sources[0], Source("/a/b.kz", "int B() => 2\n".Bytes, "App")], rt, false) != named)
+    check(BuildName([sources[0], Source("/a/c.kz", "int B() => 1\n".Bytes, "App")], rt, false) != named)
+    check(BuildName([Source("/a/main.kz", "print(1)\nint".Bytes, "App"), Source("/a/b.kz", " B() => 1\n".Bytes, "App")], rt, false) != named)
+
+    // a program of one file is one build under any name, the library's file beside it
+    library = Source("std.kz", "pub int One() => 1\n".Bytes, "std")
+    alone = BuildName([Source("a.kz", "print(1)\n".Bytes, ""), library], rt, false)
+    check(BuildName([Source("b/c.kz", "print(1)\n".Bytes, ""), library], rt, false) == alone)
+    check(BuildName([Source("a.kz", "print(1)\n".Bytes, ""), Source("std.kz", "pub int One() => 2\n".Bytes, "std")], rt, false) != alone)
+}

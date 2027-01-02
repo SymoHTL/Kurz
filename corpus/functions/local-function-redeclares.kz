@@ -1,0 +1,12 @@
+// expect: error redeclared at 6
+// rules: F20
+
+int Next(int n) {
+    int More(int step) {
+        n = step + 1
+        return n
+    }
+    return More(n)
+}
+
+print(Next(1))

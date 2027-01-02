@@ -1,0 +1,8 @@
+// expect: throws index-out-of-range at 8
+// | []
+// rules: M9
+
+xs = [3, 1, 2]
+n = -1
+print(xs[xs.Count..])
+print(xs[n..])

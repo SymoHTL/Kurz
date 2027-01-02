@@ -1,0 +1,1127 @@
+// What a program opens and holds: a store with the tables of its type. The actors behind it are the keeper with its clock, the workers that run the blocks,
+// and those that run each call that stands in no block as a block of its own.
+
+// how many blocks run at the same time, and how many calls that stand in none
+int MostBlocks() => 32
+int MostSingles() => 4
+
+
+// a worker that was taken, and which time of all it was
+data Lease(int Who, long Time)
+
+// None is free. Those that were taken a while ago may have no block: their program never gave them one.
+data NoneFree(List<Lease> Old)
+
+// Which workers have no block. A block takes one for itself, as a query takes a connection from a pool, since a worker cannot let a second one of the same
+// chain wait: that call would run on top of the block it waits for.
+actor FreeWorkers(int Count) {
+    mut List<Lease?> taken = List<Lease?>()
+    mut List<instant> since = List<instant>()
+    mut long times = 0L
+
+    // The first one that is free, so that a program with few blocks at a time has their pages in few caches.
+    pub int | NoneFree Take() {
+        while taken.Count < Count {
+            taken.Add(null)
+            since.Add(instant.Now)
+        }
+
+        times = times + 1L
+        mut old = List<Lease>()
+        for i in 0..<Count {
+            t = taken[i]
+            if t == null {
+                taken[i] = Lease(i, times)
+                since[i] = instant.Now
+                return i
+            }
+
+            if instant.Now - since[i] > 1s {
+                old.Add(t)
+            }
+        }
+
+        return NoneFree(old)
+    }
+
+    // The worker has no block, whoever took it.
+    pub void Free(int who) {
+        if who < taken.Count {
+            taken[who] = null
+        }
+    }
+
+    // It had none for this one, who may have been gone since.
+    pub void Idle(Lease t) {
+        if taken[t.Who] == t {
+            taken[t.Who] = null
+        }
+    }
+}
+
+// The error of the store that a run of a block met first, as the block's worker has to know it.
+class FirstError {
+    pub mut Stopped | IoError | Damaged | Missing First = Missing
+    pub mut bool Failed = false
+
+    pub StoreFailed Stops() {
+        Meets(Stopped)
+        return OfStop()
+    }
+
+    pub StoreFailed Fails(IoError e) {
+        Meets(e)
+        return OfDisk(e)
+    }
+
+    pub StoreFailed Hurts(Damaged d) {
+        Meets(d)
+        return OfDamage(d)
+    }
+
+    void Meets(Stopped | IoError | Damaged error) {
+        if !Failed {
+            First = error
+            Failed = true
+        }
+    }
+}
+
+// The tables as a block sees them.
+class InBlock(Tx Of, FirstError Out, bool OnlyRead, Map<string, List<RowIndex>> Indexes, TableWays Ways) : Place() {
+    pub override Inside? Here() => Inside(Of, Out)
+    pub override TableWays? Known() => Ways
+
+    TxRows | StoreFailed At(string table) {
+        return Of.In(table) else {
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    TxRows | StoreFailed ToWrite(string table) {
+        if OnlyRead {
+            throw "a `Read` changes nothing: a block that does goes to `Write`"
+        }
+
+        return At(table)
+    }
+
+    pub override ManySaid | StoreFailed Change(string table, List<RowChange> them) {
+        return ChangeRows(Of, ToWrite(table), Indexes, table, them) else {
+            Stopped => return Out.Stops()
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    pub override Bytes | Missing | StoreFailed Get(string table, Bytes key) {
+        return At(table).Get(key) else {
+            Stopped => return Out.Stops()
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    pub override List<Bytes> | StoreFailed Range(string table, Bytes from, Bytes to, bool back, int most) {
+        return RowsOf(At(table), from, to, back, most) else {
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    pub override void | Taken | NoSuchRow | StoreFailed | Unsure Put(string table, Bytes key, Bytes row, bool wait) {
+        PutRow(Of, ToWrite(table), IndexesFor(Indexes, table), key, row) else {
+            Stopped => return Out.Stops()
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    pub override bool | Taken | NoSuchRow | StoreFailed | Unsure Insert(string table, Bytes key, Bytes row, bool wait) {
+        ToWrite(table)
+        Get(table, key) else {
+            Missing => {
+                Put(table, key, row, wait)
+                return true
+            }
+        }
+        return false
+    }
+
+    pub override bool | StillUsed | StoreFailed | Unsure Delete(string table, Bytes key, bool wait) {
+        return DeleteRow(Of, ToWrite(table), Indexes, table, key) else {
+            Stopped => return Out.Stops()
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    pub override Reply | StoreFailed | Unsure Add(string table, Bytes key, Bytes change, bool wait) {
+        return ToWrite(table).Add(key, change) else {
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    // The block has read the row, and nothing changes it in between. It has the same values as before, so its entries in the indexes are those that are there.
+    pub override void | StoreFailed | Unsure Renew(string table, Bytes key, Bytes was, Bytes row) {
+        ToWrite(table).Put(key, row)
+    }
+
+    TxLog | StoreFailed Log(string name) => TxLog(Of.Block, At(name))
+
+    pub override void | StoreFailed | Unsure Append(string log, Bytes entry, bool wait) {
+        ToWrite(log)
+        Log(log).Add(entry)
+    }
+
+    pub override List<Logged> | StoreFailed Entries(string log, ulong from, int most) {
+        return EntriesOf(Log(log), from, most) else {
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+
+    pub override ulong | StoreFailed LastOf(string log) {
+        return Log(log).Last() else {
+            Stopped => return Out.Stops()
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+    }
+}
+
+List<Logged> | IoError | Damaged EntriesOf(TxLog log, ulong from, int most) {
+    walk = log.From(from)
+    mut found = List<Logged>()
+    while found.Count < most {
+        found.Add(walk.Next() else {
+            Missing => break
+        })
+    }
+
+    return found
+}
+
+List<Bytes> | IoError | Damaged RowsOf(TxRows rows, Bytes from, Bytes to, bool back, int most) {
+    walk = rows.Walk(from, to, back)
+    mut found = List<Bytes>()
+    while found.Count < most {
+        row = walk.Next() else {
+            Missing => break
+        }
+        found.Add(row.Value)
+    }
+
+    return found
+}
+
+bool Freed(FreeWorkers from, int who) {
+    send from.Free(who)
+    return true
+}
+
+// What a worker keeps from one block to the next, and how it runs them.
+class BlockWork<S>(FreeWorkers From, int Who, BlockRunner Runs, TableWays Ways, Map<string, List<RowIndex>> Indexes, (Place, TableWays) => S Tables) {
+    pub R | StoreFailed Read<R: Crosses>(pure (S) => R | StoreFailed block) {
+        given = Turns<R>(s => block(s), true, false) else {
+            GivenUp => throw "a block that nobody gave up"
+            Unsure => throw "a block that changes nothing"
+            StoreFailed f => {
+                send From.Free(Who)
+                return f
+            }
+        }
+        send From.Free(Who)
+        return given
+    }
+
+    pub R | GivenUp | StoreFailed | Unsure Write<R: Crosses>(pure (S) => R | GivenUp | StoreFailed | Unsure block, bool wait) {
+        given = Turns<R>(block, false, wait) else {
+            GivenUp => {
+                send From.Free(Who)
+                return GivenUp
+            }
+            StoreFailed f => {
+                send From.Free(Who)
+                return f
+            }
+            Unsure => {
+                send From.Free(Who)
+                return Unsure
+            }
+        }
+        send From.Free(Who)
+        return given
+    }
+
+    pub void | FileExists | StoreFailed Copy(CopyTask t) {
+        Copies(t.Path, t.Key) else {
+            FileExists => {
+                send From.Free(Who)
+                return FileExists
+            }
+            StoreFailed f => {
+                send From.Free(Who)
+                return f
+            }
+        }
+        send From.Free(Who)
+    }
+
+    void | FileExists | StoreFailed Copies(string path, Secret<Bytes> | Plain key) {
+        mut tx = Runs.Begin(false) else {
+            Waits => throw "a worker takes one copy: write each one right behind a `Begin()` of its own"
+            Stopped => return OfStop()
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+        while true {
+            CopyFile(tx.Whole(), path, key) else {
+                FileExists => {
+                    Runs.GiveUp()
+                    return FileExists
+                }
+                NotCopied n => {
+                    Runs.GiveUp()
+                    return StoreFailed(StoreFault.Disk, "the copy `{path}`: {WordsOf(n)}")
+                }
+                IoError e => {
+                    tx = Again(e)
+                    continue
+                }
+                // Where the store was opened again meanwhile, nobody holds the state any more, and the copy begins anew with the one there is now.
+                Damaged d => {
+                    tx = Again(d)
+                    continue
+                }
+            }
+            Runs.GiveUp()
+            return
+        }
+    }
+
+    // What its pages may take, where another worker began to have blocks or this one had none for a while.
+    pub void Keep(Portion p) {
+        Runs.Keep(p)
+    }
+
+    pub long Kept() => Runs.Kept()
+
+    // the keeper asks for the state that this one keeps
+    pub void LetGo() {
+        Runs.LetGo()
+    }
+
+    R | GivenUp | StoreFailed | Unsure Turns<R>((S) => R | GivenUp | StoreFailed | Unsure block, bool reads, bool wait) {
+        mut tx = Runs.Begin(!reads) else {
+            Waits => throw "a worker takes one block: write each one right behind a `Begin()` of its own"
+            Stopped => return OfStop()
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+        while true {
+            met = FirstError()
+            given = block(Tables(InBlock(tx, met, reads, Indexes, Ways), Ways)) else {
+                GivenUp => {
+                    tx = After(met) else {
+                        Missing => return GivenUp
+                    }
+                    continue
+                }
+                Unsure => {
+                    tx = After(met) else {
+                        Missing => return Unsure
+                    }
+                    continue
+                }
+                StoreFailed f => {
+                    tx = After(met) else {
+                        // this store did not fail, so the error is the block's own
+                        Missing => return f
+                    }
+                    continue
+                }
+            }
+            if met.Failed {
+                tx = After(met) else {
+                    Missing => return given
+                }
+                continue
+            }
+
+            tx = Runs.End(wait) else {
+                Through => return given
+                Unsure => return Unsure
+                Stopped => return OfStop()
+                IoError e => return OfDisk(e)
+                Damaged d => return OfDamage(d)
+            }
+        }
+    }
+
+    // The run after one that the store failed in, or what the caller hears of that, whatever the block made of the error: what it saw then is no state of the
+    // store. `Missing` where the store did not fail, and then the block is given up.
+    Tx | Missing | StoreFailed After(FirstError met) {
+        match met.First {
+            Missing => {
+                return Runs.EndUnsaved() else {
+                    Through => return Missing
+                    Stopped => return OfStop()
+                    IoError e => return OfDisk(e)
+                    Damaged d => return OfDamage(d)
+                }
+            }
+            Stopped => return Again(Stopped)
+            IoError e => return Again(e)
+            Damaged d => return Again(d)
+        }
+    }
+
+    Tx | StoreFailed Again(Stopped | IoError | Damaged why) {
+        return Runs.Fails(why) else {
+            Stopped => return OfStop()
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+    }
+}
+
+// What a block that did not crash came to.
+data ReadSaid<R>(R | StoreFailed Said)
+data WriteSaid<R>(R | GivenUp | StoreFailed | Unsure Said)
+data CopyMade(bool Done, StoreFailed? Failed)
+
+BlockWork<S> HeldWork<S>(BlockWork<S>? work) {
+    if work == null {
+        throw "a worker without what it keeps"
+    }
+
+    return work
+}
+
+// Runs one block after the other, each on the state that the store has as it begins. `KurzDb.Open` makes some, and `Begin` gives one that no other block has.
+// A block is code of the program. It runs in a child of this actor, on what this one lends it, so that a crash of the block takes that and nothing else: the
+// caller gets the crash at its call, and the block after it finds this worker there, with no restart and no pause.
+pub actor StoreWorker<S>(Keeper Of, FreeWorkers From, int Who, Map<string, TableLayouts> Layouts, () => Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Reads, (Place, TableWays) => S Tables,
+    () => Map<string, List<RowIndex>> Has, Forcer? Forces = null) {
+    // a crash of this actor itself, by a time limit that ended in the middle of a block, took the block with it, and the keeper lets go of what it holds for that one
+    long life = Cleared(Of, Who)
+    bool free = Freed(From, Who)
+    // What the blocks need: made as the first one begins, and as the first one after a crash does. No message sees that a block has it, since each waits for the
+    // end of the block (U17).
+    mut BlockWork<S>? work = null
+
+    // Runs this block on one state of the store. It changes nothing, and gets no error of the store: one ends it, and comes out here. The block is `pure`, since
+    // it can run more than once, and since a table of outside would show it another state.
+    pub R | StoreFailed Read<R: Crosses>(pure (S) => R | StoreFailed block) {
+        Starts()
+        given = attempt lend work { ReadSaid<R>(HeldWork<S>(work).Read<R>(block)) } else {
+            Crashed c => {
+                Clears()
+                fail c
+            }
+        }
+        return given.Said
+    }
+
+    // Runs this block, and saves what it changed: all of it or, where it gives back `GivenUp`, nothing. One that met another block in a row runs again from
+    // its start. With `wait` its changes are on the disk by the end of the call, and without it a failure of the power can take those of the last `mostUnforced` (`KurzDb.Open`).
+    pub R | GivenUp | StoreFailed | Unsure Write<R: Crosses>(pure (S) => R | GivenUp | StoreFailed | Unsure block, bool wait = true) {
+        Starts()
+        given = attempt lend work { WriteSaid<R>(HeldWork<S>(work).Write<R>(block, wait)) } else {
+            Crashed c => {
+                Clears()
+                fail c
+            }
+        }
+        return given.Said
+    }
+
+    // Writes the state that the store has as this begins into a file of its own: `CopyTo`.
+    pub void | FileExists | StoreFailed Copy(CopyTask t) {
+        Starts()
+        given = attempt lend work {
+            HeldWork<S>(work).Copy(t) else {
+                FileExists => return CopyMade(false, null)
+                StoreFailed f => return CopyMade(false, f)
+            }
+            return CopyMade(true, null)
+        } else {
+            Crashed c => {
+                Clears()
+                fail c
+            }
+        }
+        failed = given.Failed
+        if failed != null {
+            return failed
+        }
+
+        if !given.Done {
+            return FileExists
+        }
+    }
+
+    // It stands apart from the block, which takes a copy of every name that it uses.
+    void Starts() {
+        if work != null {
+            return
+        }
+
+        attempt lend work {
+            work = BlockWork<S>(From, Who, BlockRunner(Of, Who, Reads, () => FieldAdder(), Forces), TableWays(Layouts), Has(), Tables)
+        } else {
+            Crashed c => throw "a worker that cannot begin: {c.Reason}"
+        }
+    }
+
+    // The block crashed, and what was lent to it is gone. The keeper gives up what it holds for the run, and the worker is free.
+    void Clears() {
+        Cleared(Of, Who)
+        send From.Free(Who)
+    }
+
+    // What its pages may take, where another worker began to have blocks or this one had none for a while. It is never more than they take already: each block
+    // that begins at the keeper gets the part with it. So one that nothing was made for yet, or whose block crashed, has nothing to do here.
+    pub void Keep(Portion p) {
+        attempt lend work {
+            work?.Keep(p)
+        } else {
+            Crashed c => throw "a worker that keeps no pages: {c.Reason}"
+        }
+    }
+
+    pub long Kept() {
+        return attempt lend work { work?.Kept() ?? 0L } else {
+            Crashed c => throw "a worker that keeps no pages: {c.Reason}"
+        }
+    }
+
+    // The keeper asks for the state that this one keeps. In the middle of a run the state is the run's, and where nothing is kept, the keeper holds nothing.
+    pub void LetGo() {
+        attempt lend work {
+            work?.LetGo()
+        } else {
+            Crashed c => throw "a worker that lets go of no state: {c.Reason}"
+        }
+    }
+
+    // Asked where no worker is free. It comes to this after a block.
+    pub void Idle(Lease t) {
+        send From.Idle(t)
+    }
+}
+
+// the row of a key, where there is one
+data Answer(Bytes? Row)
+
+// What the store has of each table, or the one that does not fit it.
+data Registered(Map<string, TableLayouts> Tables, Misfit? Wrong)
+
+// that the row went in, that its key was there, or the field that stood against it: its value is another row's, or it names a row that is not there
+data PutSaid(bool Done, string? Taken, string? Unnamed)
+
+// whether the row was there and went, or the row of another table that names it
+data DeleteSaid(bool Done, StillUsed? By)
+
+// The answer of a call that can change something, and what the disk has to have before the caller goes by it, or `null`. The caller waits for that itself
+// (`Outside.Lasts`), so that the actor is free for the calls of others meanwhile, and all of them share a force.
+data Served<R>(R Said, Awaited? Once)
+
+// Runs the calls that stand in no block, each as a block of its own. It is no `StoreWorker`, so that a function which a block runs may make one. Where another
+// call of the same branch of a chain is in the middle of one here, it says `Waits`. `Has` gives the indexes of the tables that it writes to, in each life of the actor.
+actor Single(Keeper Of, int Who, () => Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded Reads, () => Map<string, List<RowIndex>> Has,
+    Map<string, TableLayouts> Layouts, Forcer? Forces = null) {
+    BlockRunner runs = BlockRunner(Of, Who, Reads, () => FieldAdder(), Forces)
+    Map<string, List<RowIndex>> indexes = Has()
+    TableWays ways = TableWays(Layouts)
+
+    pub Answer | Waits | StoreFailed | Unsure Get(string table, Bytes key) => Run(table, (tx, rows) => {
+        row = rows.Get(key) else {
+            Missing => return Answer(null)
+        }
+        return Answer(row)
+    }, false, false)
+
+    pub List<Bytes> | Waits | StoreFailed | Unsure Range(string table, Bytes from, Bytes to, bool back, int most) =>
+        Run(table, (tx, rows) => RowsOf(rows, from, to, back, most), false, false)
+
+    // with `anew` alone where no row has this key
+    pub Served<PutSaid> | Waits | StoreFailed | Unsure Put(string table, Bytes key, Bytes row, bool anew, bool wait) {
+        its = IndexesFor(indexes, table)
+        return Serve(table, (tx, rows) => {
+            if anew && IsThere(rows, key) {
+                return PutSaid(false, null, null)
+            }
+
+            PutRow(tx, rows, its, key, row) else {
+                Taken t => return PutSaid(false, t.Field, null)
+                NoSuchRow n => return PutSaid(false, null, n.Field)
+            }
+            return PutSaid(true, null, null)
+        }, wait)
+    }
+
+    // Runs a question on the state that the store has as it begins. One that met an error runs again where the store was opened again meanwhile. `body` takes a
+    // second value for the reason that the one of `Run` does.
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, TableWays) => R | StoreFailed body) => Run<R>(LayoutsTable(), (tx, rows) => AnswerOf<R>(tx, ways, body), false, false) else {
+        Unsure => throw "a call that changes nothing"
+    }
+
+    // Runs a question for the rows to change and changes them, as one block.
+    pub Served<ManySaid> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, TableWays) => List<RowChange> | StoreFailed finds, bool wait) {
+        all = indexes
+        return Serve(table, (tx, rows) => ChangeRows(tx, rows, all, table, AnswerOf<List<RowChange>>(tx, ways, finds)), wait)
+    }
+
+    pub Served<DeleteSaid> | Waits | StoreFailed | Unsure Delete(string table, Bytes key, bool wait) {
+        all = indexes
+        return Serve(table, (tx, rows) => {
+            done = DeleteRow(tx, rows, all, table, key) else {
+                StillUsed s => return DeleteSaid(false, s)
+            }
+            return DeleteSaid(done, null)
+        }, wait)
+    }
+
+    // one round of the upkeep of the indexes, whose commit asks for no force: where the power takes it, the opening after that does it again
+    pub UpkeepRound | Waits | StoreFailed | Unsure Tend(int most) {
+        all = indexes
+        return Run(IndexesTable(), (tx, rows) => Upkeep(tx, all, most), false)
+    }
+
+    pub Served<Reply> | Waits | StoreFailed | Unsure Add(string table, Bytes key, Bytes change, bool wait) =>
+        Serve(table, (tx, rows) => rows.Add(key, change), wait)
+
+    // whether the row still was `was`
+    pub bool | Waits | StoreFailed | Unsure Renew(string table, Bytes key, Bytes was, Bytes row) => Run(table, (tx, rows) => {
+        there = rows.Get(key) else {
+            Missing => return false
+        }
+        if there != was {
+            return false
+        }
+
+        rows.Put(key, row)
+        return true
+    }, false)
+
+    pub Served<bool> | Waits | StoreFailed | Unsure Append(string log, Bytes entry, bool wait) => Serve(log, (tx, rows) => {
+        TxLog(tx.Block, rows).Add(entry)
+        return true
+    }, wait)
+
+    pub List<Logged> | Waits | StoreFailed | Unsure Entries(string log, ulong from, int most) =>
+        Run(log, (tx, rows) => EntriesOf(TxLog(tx.Block, rows), from, most), false, false)
+
+    pub ulong | Waits | StoreFailed | Unsure LastOf(string log) => Run(log, (tx, rows) => TxLog(tx.Block, rows).Last(), false, false)
+
+    // What the store has of these tables once what is new of them is there, and with `keep` puts it there, all of it or none.
+    pub Registered | Waits | StoreFailed | Unsure Register(List<TableWanted> all, bool keep = true) => Run(LayoutsTable(), (tx, rows) => RegisteredIn(rows, all, keep), true)
+
+    // as at a worker
+    pub void Keep(Portion p) {
+        runs.Keep(p)
+    }
+
+    pub long Kept() => runs.Kept()
+
+    pub void LetGo() {
+        runs.LetGo()
+    }
+
+    pub void Leave() {
+        runs.Leave()
+    }
+
+    // as `Run`, where the caller waits for the disk
+    Served<R> | Waits | StoreFailed | Unsure Serve<R>(string table, (Tx, TxRows) => R | Stopped | IoError | Damaged body, bool wait) {
+        said = Runs(table, body, wait, true, true) else {
+            Stopped => return OfStop()
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+        return Served<R>(said, runs.Left())
+    }
+
+    // `body` takes a second value, the rows of the table, by which `call-loop` tells it from the block of a program (U56): that one may make a call that ends here
+    R | Waits | StoreFailed | Unsure Run<R>(string table, (Tx, TxRows) => R | Stopped | IoError | Damaged body, bool wait, bool changes = true) {
+        return Runs(table, body, wait, changes) else {
+            Stopped => return OfStop()
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+    }
+
+    R | Waits | Unsure | Stopped | IoError | Damaged Runs<R>(string table, (Tx, TxRows) => R | Stopped | IoError | Damaged body, bool wait, bool changes,
+        bool leaves = false) {
+        mut tx = runs.Begin(changes)
+        while true {
+            given = On(tx, table, body) else {
+                Stopped => {
+                    tx = runs.Fails(Stopped)
+                    continue
+                }
+                IoError e => {
+                    tx = runs.Fails(e)
+                    continue
+                }
+                Damaged d => {
+                    tx = runs.Fails(d)
+                    continue
+                }
+            }
+            tx = runs.End(wait, leaves) else {
+                Through => return given
+            }
+        }
+    }
+}
+
+R | Stopped | IoError | Damaged On<R>(Tx tx, string table, (Tx, TxRows) => R | Stopped | IoError | Damaged body) => body(tx, tx.In(table))
+
+Damaged KeyAlone(string table) => Damaged(-1L, "the table {table} has a key and no layout")
+
+// what the code of a query gives on this state
+R | Stopped | IoError | Damaged AnswerOf<R>(Tx tx, TableWays ways, pure (Inside, TableWays) => R | StoreFailed body) {
+    met = FirstError()
+    return body(Inside(tx, met), ways) else {
+        StoreFailed f => {
+            match met.First {
+                Missing => throw f.Why
+                Stopped => return Stopped
+                IoError e => return e
+                Damaged d => return d
+            }
+        }
+    }
+}
+
+// The layouts of a table count from 0, and its key stands before them. The key goes in with the first layout, so that a file which has one of the two alone is
+// damaged.
+Registered | Stopped | IoError | Damaged RegisteredIn(TxRows rows, List<TableWanted> all, bool keep) {
+    mut tables = Map<string, TableLayouts>()
+    mut fresh = List<TableWanted>()
+    for w in all {
+        mut keyed = true
+        known = rows.Get(LayoutPlace(w.Table, -1)) else {
+            Missing => {
+                keyed = false
+                w.Key
+            }
+        }
+        if known != w.Key {
+            name = KeyNameIn(known) else {
+                NoKey n => return Damaged(-1L, "the key of the table {w.Table}: {n.Why}")
+            }
+            // a key that stands alone is damage, whichever it is
+            rows.Get(LayoutPlace(w.Table, 0)) else {
+                Missing => return KeyAlone(w.Table)
+            }
+            return Registered(tables, Misfit(w.Table, name, KeyChanged(known, w.Key)))
+        }
+
+        mut layouts = List<Bytes>()
+        mut own = -1
+        while true {
+            layout = rows.Get(LayoutPlace(w.Table, layouts.Count)) else {
+                Missing => break
+            }
+            if !keyed {
+                return Damaged(-1L, "the table {w.Table} has a layout and no key")
+            }
+
+            if layouts.Count == Large() {
+                return Damaged(-1L, "the table {w.Table} has more than {Large()} layouts")
+            }
+
+            m = MisfitOf(layout, w)
+            if m != null {
+                return Registered(tables, m)
+            }
+
+            own = layout == w.Own ? layouts.Count : own
+            layouts.Add(layout)
+        }
+
+        if keyed && layouts.Count == 0 {
+            return KeyAlone(w.Table)
+        }
+
+        if own < 0 {
+            if layouts.Count == Large() {
+                throw "a table with {Large()} layouts takes no other one"
+            }
+
+            fresh.Add(w)
+            own = layouts.Count
+            layouts.Add(w.Own)
+        }
+
+        tables[w.Table] = TableLayouts(layouts, own)
+    }
+
+    if !keep {
+        return Registered(tables, null)
+    }
+
+    for w in fresh {
+        n = tables[w.Table]?.Own ?? 0
+        if n == 0 {
+            rows.Put(LayoutPlace(w.Table, -1), w.Key)
+        }
+
+        rows.Put(LayoutPlace(w.Table, n), w.Own)
+    }
+
+    return Registered(tables, null)
+}
+
+// Why the rows of this layout are none of the program's type, or `null` where they are.
+Misfit? | Damaged MisfitOf(Bytes layout, TableWanted w) {
+    stored = LayoutFrom(layout) else {
+        NoKey n => return Damaged(-1L, "a layout of the table {w.Table}: {n.Why}")
+    }
+    own = LayoutFrom(w.Own) else {
+        NoKey n => throw n.Why
+    }
+    WayTo(stored, own, w.Table, "") else {
+        Misfit m => return m
+    }
+    return null
+}
+
+// `key` is not what the file has, `was`, and one of the two may be a journal's.
+string KeyChanged(Bytes was, Bytes key) {
+    if was == NoKeyBytes() {
+        return "the file has a journal of this name, and the type a table, which takes another name"
+    }
+
+    if key == NoKeyBytes() {
+        return "the file has a table of this name, and the type a journal, which takes another name"
+    }
+
+    return "the key of its rows was this field, with another type or another name now, and a key does not change"
+}
+
+// The name of the key's field as the file has it, which is empty for a journal.
+string | NoKey KeyNameIn(Bytes key) {
+    r = KeyReader(key)
+    count = r.Number(2) else {
+        NoKey n => return n
+    }
+    if int(count) > key.Count - 2 {
+        return NoKey("the name of its field is longer than what the file has of it")
+    }
+
+    return TextOf(key[2..<2 + int(count)])
+}
+
+// Gives the one of the thread that this runs on. So the calls of one caller go to the same one, which keeps the state and the pages of the call before, and
+// those that run at the same time mostly to different ones, since a call waits for the one before it at the same actor. Where that one said `Waits` so often
+// (`tried`), it is the one so many further on: it can be at work for this very caller, and is not done before this call ends.
+class Around(List<Single> All) {
+    pub virtual Single Next(int tried = 0) => All[int((PlaceOfThread() + long(tried)) % long(All.Count))]
+}
+
+// The tables of a program that is in no block.
+class Outside(Around Singles, Keeper Of, Forcer? Forces = null) : Place() {
+    // Whether the disk has what the answer of a call stands on. Where it is in no more, the call runs again.
+    pub override bool | Unsure Lasts(Awaited? once) {
+        if once == null {
+            return true
+        }
+
+        OnDisk(Of, Forces, once) else {
+            NotIn => return false
+            Unsure => return Unsure
+        }
+        return true
+    }
+
+    pub override Single Asked(int tried) {
+        PauseBefore(tried)
+        return Singles.Next(tried)
+    }
+
+    pub override Bytes | Missing | StoreFailed Get(string table, Bytes key) {
+        pause = Pause()
+        while true {
+            a = Singles.Next(pause.Taken).Get(table, key) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                Unsure => throw "a call that changes nothing"
+                StoreFailed f => return f
+            }
+            row = a.Row
+            if row == null {
+                return Missing
+            }
+            return row
+        }
+    }
+
+    pub override List<Bytes> | StoreFailed Range(string table, Bytes from, Bytes to, bool back, int most) {
+        pause = Pause()
+        while true {
+            return Singles.Next(pause.Taken).Range(table, from, to, back, most) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                Unsure => throw "a call that changes nothing"
+                StoreFailed f => return f
+            }
+        }
+    }
+
+    pub override void | Taken | NoSuchRow | StoreFailed | Unsure Put(string table, Bytes key, Bytes row, bool wait) {
+        WentIn(table, key, row, false, wait)
+    }
+
+    pub override bool | Taken | NoSuchRow | StoreFailed | Unsure Insert(string table, Bytes key, Bytes row, bool wait) => WentIn(table, key, row, true, wait)
+
+    bool | Taken | NoSuchRow | StoreFailed | Unsure WentIn(string table, Bytes key, Bytes row, bool anew, bool wait) {
+        pause = Pause()
+        while true {
+            served = Singles.Next(pause.Taken).Put(table, key, row, anew, wait) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+            if !Lasts(served.Once) {
+                continue
+            }
+
+            said = served.Said
+            field = said.Taken
+            if field != null {
+                return Taken(field)
+            }
+
+            unnamed = said.Unnamed
+            if unnamed != null {
+                return NoSuchRow(unnamed)
+            }
+
+            return said.Done
+        }
+    }
+
+    pub override bool | StillUsed | StoreFailed | Unsure Delete(string table, Bytes key, bool wait) {
+        pause = Pause()
+        while true {
+            served = Singles.Next(pause.Taken).Delete(table, key, wait) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+            if !Lasts(served.Once) {
+                continue
+            }
+
+            said = served.Said
+            used = said.By
+            if used != null {
+                return used
+            }
+
+            return said.Done
+        }
+    }
+
+    pub override Reply | StoreFailed | Unsure Add(string table, Bytes key, Bytes change, bool wait) {
+        pause = Pause()
+        while true {
+            served = Singles.Next(pause.Taken).Add(table, key, change, wait) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+            if Lasts(served.Once) {
+                return served.Said
+            }
+        }
+    }
+
+    pub override void | StoreFailed | Unsure Renew(string table, Bytes key, Bytes was, Bytes row) {
+        pause = Pause()
+        while true {
+            Singles.Next(pause.Taken).Renew(table, key, was, row) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+            return
+        }
+    }
+
+    pub override void | StoreFailed | Unsure Append(string log, Bytes entry, bool wait) {
+        pause = Pause()
+        while true {
+            served = Singles.Next(pause.Taken).Append(log, entry, wait) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+            }
+            if Lasts(served.Once) {
+                return
+            }
+        }
+    }
+
+    pub override List<Logged> | StoreFailed Entries(string log, ulong from, int most) {
+        pause = Pause()
+        while true {
+            return Singles.Next(pause.Taken).Entries(log, from, most) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                Unsure => throw "a call that changes nothing"
+                StoreFailed f => return f
+            }
+        }
+    }
+
+    pub override ulong | StoreFailed LastOf(string log) {
+        pause = Pause()
+        while true {
+            return Singles.Next(pause.Taken).LastOf(log) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                Unsure => throw "a call that changes nothing"
+                StoreFailed f => return f
+            }
+        }
+    }
+
+    pub override void | StoreFailed Cut(string log, ulong number, bool wait) {
+        CutLog(Of, log, number, wait) else {
+            Stopped => return OfStop()
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+    }
+}
+
+// Where a copy goes, and the key it gets, which `CopyTo` has held to its length: a program that has a `StoreWorker` cannot make one of these.
+data CopyTask(string Path, Secret<Bytes> | Plain Key)
+
+// here, since a contract that fails in an actor of the store ends that one too
+void HeldTo(Secret<Bytes> key) {
+    if key.Count != KeyBytes() {
+        throw "a key of {key.Count} bytes, and one of a store has {KeyBytes()}"
+    }
+}
+
+// An open store. It goes to other actors as any value does, and each of them takes tables of its own from it. `Encrypted` says whether its file is.
+pub data Store<S>(Keeper Keeper, List<Single> Singles, List<StoreWorker<S>> Workers, FreeWorkers FreeWorkers, Map<string, TableLayouts> Layouts,
+    Forcer? Forces = null, bool Encrypted = false) {
+    // The tables for calls that stand in no block: each one reads what is there now, or is saved by itself. What is there now is the last state that needs the
+    // disk no more: a change that is on its way there is not seen, and nothing waits for it. So after a time limit that cut the call of a change, a look can say
+    // that the row is not there, and it is there a moment after. A look in a block of `Write` is right, since the end of the block is held to what others changed.
+    pub S Tables() => TablesOf<S>(Outside(Around(Singles), Keeper, Forces), TableWays(Layouts))
+
+    // Makes the file as short as what stands in it, and says how long it was and is, in bytes. The store does so at this call alone. It takes a while and
+    // reads all tables; blocks go on meanwhile, and what they hold and write can keep the file longer.
+    pub Shrunk | StoreFailed Compact() {
+        return AllCompacted(Keeper) else {
+            Stopped => return OfStop()
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+    }
+
+    // Writes a copy of the store into a new file at `path`, encrypted with `key`, or `Plain` for one that anybody who has the file may read, which an encrypted
+    // store has none of: `KeyNeeded`. Its rows come out in the clear only by a program that says so for each table, which reads them and puts them into a store
+    // of its own, `for p in shop.People.Range(0, 1000) { plain.People.Put(p, wait: false) }`, where `plain` was opened `Plain`. The copy is the store as
+    // it is now, with the changes that did not wait for the disk; blocks go on meanwhile, and their changes are not in it. The store's file can grow by what
+    // they write, since none of it takes the place of a page that the copy still reads. The copy has the rows alone, without the free pages, and opens with
+    // this one key. Where the path has something already nothing is written over. Up to the end the copy is the file at `path` with `.part` behind its name,
+    // so what stands at `path` is whole, and on the disk by the end of the call. The call takes an hour at most.
+    pub void | FileExists | KeyNeeded | StoreFailed CopyTo(string path, Secret<Bytes> | Plain key) {
+        match key {
+            Plain => {
+                if Encrypted {
+                    return KeyNeeded
+                }
+            }
+            Secret<Bytes> k => HeldTo(k)
+        }
+        Begin().Copy(CopyTask(path, key)) within (Patience())
+    }
+
+    // Lets this key open the store too, beside those that do, on the disk by the end of the call. One that does already takes no second place. Where the call
+    // fails nobody knows whether it does: the same call once more does no harm.
+    pub void | NotEncrypted | KeysFull | StoreFailed AddKey(Secret<Bytes> key) {
+        HeldTo(key)
+        pause = Pause()
+        while true {
+            Keeper.AddKey(key) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                NotEncrypted => return NotEncrypted
+                KeysFull => return KeysFull
+                Stopped => return OfStop()
+                IoError e => return OfKeys(e)
+                Damaged d => return OfDamage(d)
+            }
+            return
+        }
+    }
+
+    // Lets this key open the store no more, on the disk by the end of the call; this program goes on with the store, also where it opened it with the key.
+    // Whoever has the key and an older copy of the file reads what is written after this too: after a leak, `CopyTo` a new file with another key. Where the
+    // call fails nobody knows whether the key is gone, and once more it says `WrongKey` where it is.
+    pub void | NotEncrypted | WrongKey | LastKey | StoreFailed RemoveKey(Secret<Bytes> key) {
+        HeldTo(key)
+        pause = Pause()
+        while true {
+            Keeper.RemoveKey(key) within (Patience()) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                NotEncrypted => return NotEncrypted
+                WrongKey => return WrongKey
+                LastKey => return LastKey
+                Stopped => return OfStop()
+                IoError e => return OfKeys(e)
+                Damaged d => return OfDamage(d)
+            }
+            return
+        }
+    }
+
+    // One worker, for the block that is written right behind this: `store.Begin().Write(tx => ...)`. It waits where all of them have a block.
+    pub StoreWorker<S> Begin() {
+        pause = Pause()
+        while true {
+            who = FreeWorkers.Take() else {
+                NoneFree n => {
+                    for t in n.Old {
+                        send Workers[t.Who].Idle(t)
+                    }
+
+                    pause.Once()
+                    continue
+                }
+            }
+            return Workers[who]
+        }
+    }
+}

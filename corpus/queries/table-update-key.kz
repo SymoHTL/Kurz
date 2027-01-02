@@ -1,0 +1,80 @@
+// expect: error update-key at 78
+// rules: Q15
+
+data KeyAttribute : Attribute
+data IndexAttribute : Attribute
+data StoreFailed
+data Unsure
+data Waits
+data Ways
+
+// what a query calls of the package of a store: these cursors have no rows
+class Cursor<K, V> {
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+class IndexCursor<K, V, P> {
+    pub bool Move() => false
+    pub P Value() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+data RowChange(int Key, bool Stays)
+data Said(int Rows) {
+    pub pure int Deleted<V>() => Rows
+    pub pure int Updated<V>() => Rows
+}
+data Served<R>(R Said, int? Once)
+
+class Inside {
+    pub pure RowChange Goes<K>(int key) => RowChange(key, false)
+    pub pure RowChange Comes<K, V>(string table, Ways ways, int key, V row) => RowChange(key, true)
+
+    pub pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, Ways ways, K? from, bool after, K? to, bool itself, bool back) {
+        return Cursor<K, V>()
+    }
+
+    pub pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, Ways ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) {
+        return IndexCursor<K, V, P>()
+    }
+}
+
+actor Worker {
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, Ways) => R | StoreFailed body) => body(Inside(), Ways)
+
+    pub Served<Said> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, Ways) => List<RowChange> | StoreFailed finds, bool wait) {
+        return Served<Said>(Said(finds(Inside(), Ways).Count), null)
+    }
+}
+
+class Place {
+    pub Inside? Here() => null
+    pub Ways? Known() => null
+    pub Worker Asked(int tried) => spawn Worker()
+    pub Said | StoreFailed Change(string table, List<RowChange> them) => Said(them.Count)
+    pub bool | Unsure Lasts(int? once) => true
+}
+
+data Table<K, V>([Queried] Place On, string Name)
+
+data User([Key] int Id, string Name, [Index] int Age)
+data Shop(Table<int, User> Users)
+
+shop = Shop(Table<int, User>(Place(), "Users"))
+
+// a row keeps its key: another one is another row
+print((from u in shop.Users where u.Id == 3 update u with { Id = 4, Age = 30 }) else {
+    else => -1
+})

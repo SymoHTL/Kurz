@@ -1,0 +1,182 @@
+// ---- methods with type parameters of their own (section 4, T19) ----------------------------------------------------------------------------
+
+// A class, a `data` type and a generic one of each on the first fifteen lines, whose program goes on with `body` on the sixteenth.
+string Owning(string body) => "class Box(int N) \{\n    pub T Same<T>(T value) => value\n    pub List<T> Two<T>(T value) => [Same(value), value]\n    T Hidden<T>(T value) => value\n    pub List<T> None<T>() => List<T>()\n}\ndata Point(int X) \{\n    pub T Give<T>(T value) => value\n    pub mut T Move<T>(int more, T value) \{\n        X = X + more\n        return value\n    }\n}\ndata Pair<A, B>(A First, B Second) \{ pub C Fold<C>((A, B) => C run) => run(First, Second) }\nclass Cell<T>(T item) \{ pub Cell<U> Put<U>(U other) => Cell(other) }\n{body}"
+
+test "a call of a method with type parameters of its own gives them by its arguments or writes them, a function for each list of them (section 4, T19, T27)" {
+    program = Owning("print(Box(1).Same(\"a\"))\nprint(Box(1).Two(2).Count)\nprint(Box(1).None<bool>().Count)\nprint(Pair(1, \"a\").Fold<string>((a, b) => \"\{a}\{b}\"))\nprint(Point(1).Give([3])[0])\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"f.Box.Same<string>.") && Writes(program, "@\"f.Box.Same<int>.") && Writes(program, "@\"f.Box.Two<int>.") && Writes(program, "@\"f.Pair<int, string>.Fold<string>."))
+    // a method no call names is not made, and neither is one on its text
+    check(!Writes(program, "f.Box.Hidden") && !Writes(program, "f.Point.Move") && !Writes(program, "Same<T>") && !Writes(program, "f.Box.Same."))
+    check(Verdict(Owning("print(1)\n")) == "ok true" && !Writes(Owning("print(1)\n"), "@\"f.Box"))
+    check(Verdict(Owning("print(Box(1).None().Count)\n")) == "16 cannot-infer")
+    check(Verdict(Owning("print(Box(1).Same<string>(2))\n")) == "16 type-mismatch")
+    check(Verdict(Owning("print(Box(1).Same<int, int>(2))\n")) == "16 syntax")
+    check(Verdict(Owning("print(Box(1).Same())\n")) == "16 argument-mismatch")
+    check(Verdict(Owning("print(Box(1).Hidden(2))\n")) == "16 not-visible")
+    check(Verdict(Owning("int x = Box(1).Same(\"a\")\nprint(x)\n")) == "16 type-mismatch")
+}
+
+test "a method with type parameters of its own takes and changes its value as another does (D16, M5, M7)" {
+    check(Verdict(Owning("mut p = Point(1)\nx = p.Move(2, \"a\")\nprint(\"\{x} \{p}\")\n")) == "ok true")
+    check(Verdict(Owning("p = Point(1)\nx = p.Move(2, \"a\")\nprint(\"\{x} \{p}\")\n")) == "17 mut-required")
+    check(Verdict(Owning("data Hold(Point P)\nmut h = Hold(Point(1))\nh.P.Move(2, true)\nprint(h)\n")) == "ok true")
+    for type in ["class Box(int n)", "data Box(int N)"] {
+        check(Verdict("{type} \{\n    pub static T Same<T>(T v) => v\n    pub static int Twice(int v) => Same<int>(v) + Same(v)\n    pub int Of() => Same(1)\n}\nprint(Box.Same<string>(\"s\"))\nprint(Box.Twice(2) + Box(1).Of())\n") == "ok true")
+        check(Verdict("{type} \{\n    pub static T Same<T>(T v) => v\n}\nprint(Box(1).Same(2))\n") == "4 static-mismatch")
+    }
+
+    // a `static` one of a generic `data` type with type parameters of its own is not read, as a `static` one of a generic class is not
+    check(Verdict("data Box<K>(K Key) \{\n    pub static T Same<T>(T v) => v\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data Box<K>(K Key) \{\n    pub static int One() => 1\n}\nprint(1)\n") == "ok true")
+    check(Verdict(Owning("Box? b = Box(1)\nprint(b?.Same(\"a\") ?? \"none\")\nprint([Box(1)][0].Same(2))\n")) == "ok true")
+}
+
+test "a method with type parameters of its own in a generic type has both, and one named as the type's is redeclared (T19, V9)" {
+    check(Verdict(Owning("print(Cell(1).Put(\"a\").Put([2]) == Cell([3]))\n")) == "ok true")
+    check(Writes(Owning("c = Cell(1).Put(\"a\").Put(true)\nprint(1 == 1 && c == c)\n"), "@\"f.Cell<string>.Put<bool>."))
+    // the caller's own `C` is not the method's
+    check(Verdict(Owning("C Of<C>(C c) => Pair(c, 1).Fold<C>((a, b) => a)\nprint(Of(\"a\"))\n")) == "ok true")
+    check(Verdict(Owning("Cell<U> Of<U>(U c) => Cell(c).Put([c]).Put(c)\nprint(Of(\"a\") == Of(\"b\"))\n")) == "ok true")
+    check(Verdict("class Box<T>(T item) \{\n    pub T Put<T>(T other) => other\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("data Box<T>(T Item) \{\n    pub T Put<T>(T other) => other\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("T = 1\nclass Box(int n) \{\n    pub T Put<T>(T other) => other\n}\nprint(T)\n") == "3 redeclared")
+    check(Verdict("T = 1\ndata Box<T>(T Item) \{\n    pub U Put<U>(U other) => other\n}\nprint(T)\n") == "ok true")
+    // the copies its text makes of the other methods of its class are none of its body's (T33)
+    check(Verdict("class Slot<T>(mut T Value) \{\n    pub T Get() => Value\n    pub U Turn<U>((T) => U run) => run(Value)\n}\nprint(Slot(Slot(\"a\")).Get().Turn<int>(s => 1))\n") == "ok true")
+    // its body reads the fields and the methods of its type beside a call of a function that reads its type
+    kind = "string Name<T>(T x) => match T.Kind \{\n    TypeKind.Int => \"int\"\n    else => \"other\"\n}\n"
+    check(Verdict("{kind}data Pair<A>(A Left) \{\n    pub A Same() => Left\n    pub List<A> Both<U>(U x) \{\n        print(Name(1))\n        return [Left, Same(), this.Left]\n    }\n}\nprint(Pair(7).Both(\"a\"))\n") == "ok true")
+}
+
+test "the body of a method with type parameters of its own is checked on its text, called or not (T19, Q1)" {
+    check(Verdict("class Box(int n) \{\n    pub int Bad<T>(T value) => value\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class Box(int n) \{\n    pub T Bad<T>(T value) => missing\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("data Box(int N) \{\n    pub string Show<T>(T value) => \"\{value}\"\n}\nprint(1)\n") == "2 no-text")
+    check(Verdict("data Box<K>(K Key) \{\n    pub K Bad<T>(T value) => value\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class Box<K>(K key) \{\n    pub K Bad<T>(T value) => value\n}\nprint(1)\n") == "2 type-mismatch")
+    // F12: and so is the default of a parameter
+    for type in ["class Box(int n)", "data Box(int N)", "data Box<K>(K Key)"] {
+        check(Verdict("{type} \{\n    pub T Bad<T>(T value, int n2 = \"a\") => value\n}\nprint(1)\n") == "2 type-mismatch")
+        check(Verdict("{type} \{\n    pub T Good<T>(T value, int n2 = 2) => value\n}\nprint(Box(1).Good(\"a\"))\n") == "ok true")
+    }
+    limited = "interface Shape \{\n    int Area()\n}\nclass Sum(int n) \{\n    pub int Of<T: Shape>(T s) => s.Area() + n\n}\nclass Sq(int s) : Shape \{\n    pub int Area() => s * s\n}\n"
+    check(Verdict("{limited}print(Sum(1).Of(Sq(2)))\n") == "ok true")
+    check(Verdict("{limited}print(Sum(1).Of(2))\n") == "10 type-mismatch")
+}
+
+test "a method with type parameters of its own that reads its type is checked in its copies, and one that makes a larger type without end is growing-type-argument (T33, T34)" {
+    kinds = "string At<T>() => match T.Kind \{\n        TypeKind.Int => \"int\"\n        TypeKind.String => \"text\"\n    }\n"
+    check(Verdict("class Box(int n) \{\n    pub {kinds}}\nprint(Box(1).At<int>())\nprint(Box(1).At<string>())\n") == "ok true")
+    check(Verdict("class Box(int n) \{\n    pub {kinds}}\nprint(Box(1).At<bool>())\n") == "7 kind-not-read")
+    for type in ["class Box(int n)", "data Box(int N)"] {
+        check(Verdict("{type} \{\n    pub static {kinds}\n    pub string Both() => \"\{At<int>()}\{At<string>()}\"\n}\nprint(Box.At<int>())\nprint(Box(1).Both())\n") == "ok true")
+        check(Verdict("{type} \{\n    pub static {kinds}}\nprint(Box.At<bool>())\n") == "7 kind-not-read")
+    }
+
+    check(Verdict("data Box<K>(K Key) \{\n    pub {kinds}\n    pub string Both<T>() => \"\{At<K>()}\{At<T>()}\"\n}\nprint(Box(1).Both<string>())\n") == "ok true")
+    check(Verdict("data Box<K>(K Key) \{\n    pub {kinds}\n    pub string Both<T>() => \"\{At<K>()}\{At<T>()}\"\n}\nprint(Box(1).Both<bool>())\n") == "9 kind-not-read")
+    check(Verdict("class Box(int n) \{\n    pub int Deep<T>(T v, int m) => m == 0 ? n : Deep([v], m - 1)\n}\nprint(1)\n") == "2 growing-type-argument")
+    check(Verdict("class Box(int n) \{\n    pub int Same<T>(T v, int m) => m == 0 ? n : Same(\"a\", m - 1)\n}\nprint(Box(1).Same(2, 3))\n") == "ok true")
+    // in a generic class the method's own type parameter grows as a function's does, and the class's as the class does
+    grown = "class Box<T>(T item) \{\n    pub int Go<U>(U x, int n) => n == 0 ? 0 : CALL\n}\nprint(1)\n"
+    check(Verdict(grown.Replace("CALL", "Go([x], n - 1)")) == "2 growing-type-argument" && Verdict(grown.Replace("CALL", "Go(item, n - 1)")) == "ok true")
+    check(Verdict(grown.Replace("CALL", "Box([item]).Go(x, n - 1)")) == "2 not supported")
+    // the type a method gives, called on a value that a test shows not null, as on one that is never null (N3)
+    maybe = "data Tool(int N) \{\n    pub List<U> Listed<U>(U x) => [x]\n    pub U Same<U>(U x) => x\n}\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        Tool? t = Tool(2)\n        if t != null \{\n            Deep(t.GIVEN(x), n)\n        }\n    }\n}\nprint(1)\n"
+    check(Verdict(maybe.Replace("GIVEN", "Listed")) == "9 growing-type-argument" && Verdict(maybe.Replace("GIVEN", "Same")) == "ok true")
+}
+
+test "a call in the template of a keyword of a method that reads its type is checked for a type made of the type slot (T33, J8)" {
+    tool = "data Tool(int N) \{\n    pub int Deep<U>(U x) \{\n        for f in U.Fields \{\n            print(f.Name)\n        }\n        return N\n    }\n}\nkeyword deeper <type K> <K v> \{\n    Tool(1).Deep(GIVEN)\n}\n"
+    check(Verdict("{tool.Replace("GIVEN", "[v]")}print(1)\n") == "10 kind-not-read")
+    // the type slot itself is no type, and each use says what it stands for
+    check(Verdict("{tool.Replace("GIVEN", "v")}print(1)\n") == "ok true")
+    check(Verdict("data P(int A)\n{tool.Replace("GIVEN", "v")}print(deeper P(1))\n") == "ok true")
+}
+
+test "a method with type parameters of its own is inherited, hidden by none and picked beside another of its name (K7, F12, F13)" {
+    bases = "class A(int n) \{\n    pub int F<T>(T x) => n\n}\n"
+    check(Verdict("{bases}class B(int n) : A \{\n    pub int G() => F(\"x\")\n}\nprint(B(3).G() + B(3).F([1]))\n") == "ok true")
+    check(Verdict("{bases}class B(int n) : A \{\n    pub int F<T>(T x) => 1\n}\nprint(1)\n") == "5 hides-member")
+    check(Verdict("interface Shape \{\n    int Area(int x)\n}\nclass Sq : Shape \{\n    pub T Area<T>(T x) => x\n}\nprint(1)\n") == "4 missing-member")
+    both = "class Two(int n) \{\n    pub string Say<T>(T x) => \"any\"\n    pub string Say(int x) => \"int\"\n}\n"
+    check(Writes("{both}print(Two(1).Say(1))\n", "f.Two.Say.3") && !Writes("{both}print(Two(1).Say(1))\n", "Say<int>"))
+    check(Writes("{both}print(Two(1).Say(\"a\"))\n", "Say<string>") && Writes("{both}print(Two(1).Say<int>(1))\n", "Say<int>"))
+}
+
+test "of methods of one name with type parameters of their own, one of a base and one of a class derived from it, a call runs the one its arguments fit (F12, F13, K7)" {
+    two = "class A \{\n    pub T Pick<T>(T a) => a\n}\nclass B : A \{\n    pub T Pick<T>(T a, T c) => c\n}\nb = B()\n"
+    check(Writes("{two}print(b.Pick(1))\n", "A.Pick<int>") && !Writes("{two}print(b.Pick(1))\n", "B.Pick<int>"))
+    check(Writes("{two}print(b.Pick(1, 2))\n", "B.Pick<int>") && !Writes("{two}print(b.Pick(1, 2))\n", "A.Pick<int>"))
+    check(Verdict("{two}print(b.Pick<int>(1) + b.Pick<int>(1, 2))\n") == "ok true")
+    check(Verdict("{two}print(b.Pick(1, 2, 3))\n") == "8 argument-mismatch" && Verdict("{two}print(b.Pick(1, \"a\"))\n") == "8 argument-mismatch")
+    // an argument's own error comes before the one that none fits
+    fits = "class A \{\n    pub int Pick<T>(T p, List<T> q) => 1\n    pub int Pick(string p, int q) => 2\n}\na = A()\n"
+    check(Verdict("{fits}print(a.Pick(\"a\", nope))\n") == "6 unknown-name" && Verdict("{fits}print(a.Pick(\"a\", [nope]))\n") == "6 unknown-name")
+    check(Verdict("{two}print(b.Pick<int>(\"a\"))\n") == "8 argument-mismatch")
+    plain = "class A \{\n    pub int Pick(string s) => 7\n}\nclass B : A \{\n    pub T Pick<T>(T a, T c) => c\n}\n"
+    check(Verdict("{plain}print(B().Pick(\"x\") + B().Pick(1, 2))\n") == "ok true")
+    lists = "class A \{\n    pub int Pick<T>(T a) => 1\n}\nclass B : A \{\n    pub int Pick<T>(List<T> a) => 2\n}\nb = B()\n"
+    check(Verdict("{lists}print(b.Pick(1))\n") == "ok true" && Verdict("{lists}print(b.Pick([1]))\n") == "8 ambiguous-call")
+}
+
+test "a call whose arguments give a method's own type parameter no type is cannot-infer, in a class, a `data` type and a generic class (T27)" {
+    for type in ["class B(int N)", "data B(int N)", "class B<U>(U N)"] {
+        check(Verdict("{type} \{\n    pub T Pick<T>(T a, T c) => c\n}\nprint(B(1).Pick(1, \"a\"))\n") == "4 cannot-infer")
+        check(Verdict("{type} \{\n    pub int Pick<T>(int a) => a\n}\nprint(B(1).Pick(1))\n") == "4 cannot-infer")
+        check(Verdict("{type} \{\n    pub T Pick<T>(List<T> a) => a[0]\n}\nprint(B(1).Pick(1))\n") == "4 cannot-infer")
+        check(Verdict("{type} \{\n    pub T Pick<T>(T a, T c) => c\n}\nprint(B(1).Pick(1, 2))\n") == "ok true")
+    }
+
+    check(Verdict("class B \{\n    pub static T Pick<T>(T a, T c) => c\n}\nprint(B.Pick(1, \"a\"))\n") == "4 cannot-infer")
+}
+
+test "what stage 1 does not read of a method with type parameters of its own is said so (D24, K7, U2, T19, T33, T35)" {
+    for member in ["pub virtual T Same<T>(T v) => v", "pub override T Same<T>(T v) => v", "pub int Same<const int N>() => N"] {
+        check(Verdict("class Box(int n) \{\n    {member}\n}\nprint(1)\n") == "2 not supported")
+        check(Verdict("data Box(int N) \{\n    {member}\n}\nprint(1)\n") == "2 not supported")
+    }
+
+    check(Verdict("actor Desk \{\n    pub virtual T Same<T>(T v) => v\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("actor Desk \{\n    T Same<T>(T v) => v\n    pub int Ask() => Same(2)\n}\nd = spawn Desk()\nprint(d.Ask())\n") == "ok true")
+    check(Verdict("interface Shape \{\n    T Same<T>(T v)\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class Box<K>(K key) \{\n    pub string At<T>(T v) => match T.Kind \{\n        else => \"a\"\n    }\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data Box(int N) \{\n    pub bool Equals<T>(T other) => true\n}\nprint(1)\n") == "2 not supported")
+    // each by a text that names it
+    check(ErrorText("interface Shape \{\n    T Same<T>(T v)\n}\nprint(1)\n").Contains("a method of an interface with type parameters of its own"))
+    check(ErrorText("data A(int X)\ndata B(int X)\nunion U(A, B) \{\n    pub T Same<T>(T v) => v\n}\nprint(1)\n").Contains("a method of a named union with type parameters of its own"))
+}
+
+test "a method with type parameters of its own is named `Text` as any, is no `Equals`, and stands beside another of its name with other parameters (T19, A4, K8, F12)" {
+    check(Verdict("class Box(int n) \{\n    pub string Text<T>() => \"a\"\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data Box(int N) \{\n    pub string Text<T>() => \"a\"\n}\nprint(1)\n") == "ok true")
+    check(Verdict("class Box(int n) \{\n    pub bool Equals<T>(T other) => true\n}\nprint(1)\n") == "2 equals-method")
+    check(Verdict("class Box(int n) \{\n    pub int Say<T>(T a) => 1\n    pub int Say<T>(T a, int b) => 2\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data Box(int N) \{\n    pub T Same<T>(T v) => v\n    pub T Same<T>(T w) => w\n}\nprint(1)\n") == "3 duplicate-function")
+    check(Verdict("class Box(int n) \{\n    pub T Same<T>(T v) => v\n    pub int Plain(int x) => x\n}\nprint(Box(1).Plain<int>(2))\n") == "5 syntax")
+}
+
+test "a lambda given to a method takes the type parameter of the code around the call, and its result gives the method's own (T27, T19)" {
+    box = "int Small<J>(J v) => 1\nclass Box<T>(T Item) \{\n    pub U Turn<U>((T) => U f) => f(Item)\n}\n"
+    check(Verdict("{box}int M<T>(T item) => Small(Box(item).Turn(x => 5))\nprint(M(true))\n") == "ok true")
+    check(Verdict("{box}int M<T>(T item) \{\n    y = Box(item).Turn(x => \"a\")\n    return Small(y)\n}\nprint(M(true))\n") == "ok true")
+    check(Verdict("{box}int M<T>(T item) \{\n    xs = [Box(item).Turn(x => 5)]\n    return xs[0]\n}\nprint(M(true))\n") == "ok true")
+    check(Verdict("{box.Replace("class", "data")}int M<T>(T item) => Small(Box(item).Turn(x => 5))\nprint(M(true))\n") == "ok true")
+}
+
+test "a constant type parameter may have the name of a type, which the code of its function does not see (T35, V10)" {
+    three = "int F<const int Node>(int n) => n + Node\nprint(F<3>(4))\n"
+    check(Verdict("data Node(int X)\n{three}print(Node(3).X)\n") == "ok true")
+    check(Verdict("class Node(int X)\n{three}print(Node(3).X)\n") == "ok true")
+    check(Verdict("enum Node \{ Red, Green }\n{three}print(Node.Red)\n") == "ok true")
+    check(Verdict("union Node(int, string)\n{three}") == "ok true")
+    check(Verdict("data Node(int X)\nint F<const int Node>(Node n) => n.X + Node\nprint(F<3>(Node(4)))\n") == "2 unknown-name")
+}
+
+test "of two methods of a generic class that an instance makes alike, a call takes the one its text picks (F13, T19)" {
+    two = "class W<T>(T V) \{\n    pub int One(T x) => 1\n    pub int One(int x) => 2\n    pub int All() => One(V) + One(5) * 10\n    pub int Both() => this.One(V) + this.One(5) * 10\n}\n"
+    check(Verdict("{two}print(W(1).All())\nprint(W(1).Both())\nprint(W(\"a\").All())\n") == "ok true")
+    check(Verdict("{two}int F<T>(W<T> w, T x) => w.One(x) + w.One(5) * 10\nprint(F(W(1), 1))\nprint(F(W(\"a\"), \"b\"))\n") == "ok true")
+}

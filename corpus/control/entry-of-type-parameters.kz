@@ -1,0 +1,25 @@
+// expect: output
+// | 4
+// | [4, 5]
+// | Entry { Key = a, Value = 2 }
+// rules: C6
+
+// the entry of a loop over a map of type parameters is one of the types the call gives them, and so is one the code makes
+V Last<V>(Map<string, V> given, V none) {
+    mut last = none
+    for e in given {
+        last = e.Value
+    }
+
+    return last
+}
+
+Entry<K, V> Paired<K, V>(K key, V value) => Entry(key, value)
+
+mut ages = Map<string, int>()
+ages["a"] = 4
+print(Last(ages, 0))
+mut lists = Map<string, List<int>>()
+lists["a"] = [4, 5]
+print(Last(lists, [0]))
+print(Paired("a", 2))

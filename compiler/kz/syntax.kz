@@ -1,0 +1,401 @@
+// ---- the tree -------------------------------------------------------------------------------------------------------------
+
+// A type of the subset (T1): a primitive by its word, `int`, `string`, `duration` or `void` among them, the empty name where no type is written or
+// none is known; a name the parser read where a type stands, before the checker finds the type it names; and a `data` type or an
+// `enum` of the file (D1, D12), by its name; and a union (D9, D22), by its key (Shape), the cases of a written union joined by
+// `|` where the parser reads them; and a list (M9), by the name of its item's type (ItemOf), and a map, by the names of its key's and its value's, which hold no type of the tree, so that
+// no type of the tree reaches a union through them; and a `weak` reference to an instance (R3), by the name of its class; and a raw
+// pointer (R10, R14), by the name of the type it points to, `void` for the untyped one; and the type of a C function (R17), by a name of
+// its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts); and a view of a word (R19), by the name of
+// the word's type, `long*` for an `AtomicPtr<long>` (AtomName); and a vector (R18), by the name of its lanes' type and its bits; and
+// the type of a function (F7), by a name of its own, `f(int, string:bool)` (FunctionNamed); and the reference to an actor (U2), by the name
+// of the actor, whose state is the instance `DataOf` names.
+data Prim(string Name)
+data Named(string Name)
+data DataOf(string Name)
+data EnumOf(string Name)
+data UnionOf(string Key)
+data ListOf(string Key)
+data MapOf(string Key, string Value)
+data WeakOf(string Target)
+data PtrOf(string Key)
+data CFunOf(string Key)
+data AtomOf(string Word)
+data VectorOf(string Lane, int Bits)
+data FunOf(string Key)
+data ActorOf(string Name)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf, AtomOf, VectorOf, FunOf, ActorOf)
+
+Type NoType() => Prim("")
+
+Type IntType() => Prim("int")
+
+Type LongType() => Prim("long")
+
+Type BoolType() => Prim("bool")
+
+Type StringType() => Prim("string")
+
+// T21: one code point, an `i32` of its number.
+Type CharType() => Prim("char")
+
+Type VoidType() => Prim("void")
+
+Type ByteType() => Prim("byte")
+
+Type ULongType() => Prim("ulong")
+
+Type InstantType() => Prim("instant")
+
+Type DurationType() => Prim("duration")
+
+Type LongDurationType() => Prim("longduration")
+
+// T29: a span of time, a `duration` or a `longduration`.
+bool IsSpan(Type type) => type == DurationType() || type == LongDurationType()
+
+Type LongTimestampType() => Prim("longtimestamp")
+
+// T29: a time of the wall clock, a `timestamp` or a `longtimestamp`.
+bool IsStamp(Type type) => type == TimestampType() || type == LongTimestampType()
+
+// T29: a time type of 128 bits, beside which the narrow one of its pair widens.
+bool IsWideTime(Type type) => type == LongDurationType() || type == LongTimestampType()
+
+// T29: whether a time value widens into a type, its sign extended: a `duration` into a `longduration`, a `timestamp` into a
+// `longtimestamp`.
+bool TimeWidens(Type from, Type to) => (from == DurationType() && to == LongDurationType()) || (from == TimestampType() && to == LongTimestampType())
+
+Type TimestampType() => Prim("timestamp")
+
+Type DoubleType() => Prim("double")
+
+Type FloatType() => Prim("float")
+
+// T2, T26: a floating-point type, `double` or `float`.
+bool IsReal(Type type) => type == DoubleType() || type == FloatType()
+
+Type DecimalType() => Prim("decimal")
+
+// T2, T30: C#'s System.Decimal, two words of 64 bits (ExactIr).
+bool IsDecimal(Type type) => type == DecimalType()
+
+// T2: a number type that is no integer: a floating-point type or `decimal`.
+bool IsFraction(Type type) => IsReal(type) || IsDecimal(type)
+
+// L11: the type of a real literal no type reaches, `float` for the suffix `f`, `decimal` for `m` and `double` for the others.
+Type OwnRealType(Num n) {
+    if n.Suffix == "m" {
+        return DecimalType()
+    }
+
+    if n.Suffix == "f" {
+        return FloatType()
+    }
+
+    return DoubleType()
+}
+
+// M9: `Bytes`, a second name of `List<byte>`.
+Type BytesType() => ListOf("byte")
+
+// X5, X6: `List<string>`, the type `Split` gives and `string.Join` takes.
+Type TextsType() => ListOf("string")
+
+Type RecordType(string id) => DataOf(id)
+
+Type EnumType(string id) => EnumOf(id)
+
+// The name of a type, as a message writes it; a list of bytes `Bytes`, as the C# compiler names it, and a map `Map<K, V>` (M9).
+string TypeName(Type type) {
+    mut name = ""
+    match type {
+        Prim p => name = p.Name
+        Named n => name = n.Name
+        DataOf d => name = d.Name
+        EnumOf x => name = x.Name
+        UnionOf u => name = u.Key
+        ListOf l => name = ListName(l.Key)
+        MapOf m => name = "Map<{m.Key}, {m.Value}>"
+        WeakOf w => name = "weak {w.Target}?"
+        PtrOf p => name = "{p.Key}*"
+        CFunOf f => name = f.Key
+        AtomOf a => name = AtomName(a.Word)
+        VectorOf v => name = "Vector{v.Bits}<{v.Lane}>"
+        FunOf f => name = f.Key
+        ActorOf a => name = a.Name
+    }
+
+    return name
+}
+
+// N1: the type of `null`, a case of no value.
+Type NullType() => Prim("null")
+
+// T40 (issue K1184): what a conditional or a `match` weighs whose values have no type in common, which take the type that stands around them
+// (OwnOrApart); no expression has it.
+Type ApartType() => Prim("apart")
+
+string ListName(string item) {
+    if item == "byte" {
+        return "Bytes"
+    }
+
+    return "List<{item}>"
+}
+
+// A number literal: an integer's value and its suffix, or a real's digits as written, a `-` before them where one stood directly
+// before the literal, and its suffix, `f`, `d`, `m` or none (RealDigits); an integer's digits are "". `Past` holds the decimal digits of
+// an integer past the range of a `long`, a `-` before them where it is negative, whose `Value` is 0, and is "" for every other.
+data Num(int Line, long Value, string Suffix, string Digits, string Past)
+data Str(int Line, string Value)
+data Truth(int Line, bool Value)
+// T21: a `char` literal, its code point in decimal digits.
+data Letter(int Line, string Point)
+// A name; `Constant` where it is that of a type parameter of the function around it that holds a constant (T35).
+data Name(int Line, string Id, bool Constant = false)
+data Call(int Line, string Callee, List<Expr> Args)
+data Unary(int Line, string Op, Expr Operand)
+// M12: `Compound` in the value of `target += right`, whose left side is the target read, and which has the target's type.
+data Infix(int Line, string Op, Expr Left, Expr Right, bool Compound = false)
+data Member(int Line, Expr Target, string Id)
+// T40: `c ? a : b`, at the line of the `?`; `Spares` on the right of `??`, where it goes without the `null` of the type around it (AfterNull).
+data Either(int Line, Expr Condition, Expr Then, Expr Else, bool Spares = false, int ThenCounted = 0, int ElseCounted = 0)
+// C11, C12: `loop { ... }` used as a value, with its label or the empty string; `Spares` on the right of `??`, as an `Either`'s.
+data Endless(int Line, string Label, List<Stmt> Body, bool Spares = false, int Counted = 0)
+
+// An arm of a `match` or of a postfix `else` (C4, C9, O5): a type, with a name for the value as that type or none (Kind 0); a
+// literal or a value of an enum (Kind 1); or `else`, with a name for what no arm before it matched or none (Kind 2); its body, a
+// block, `Braced` where it is written in braces, or the value it gives, a statement's or an expression's.
+data MatchArm(int Line, int Kind, Type Type, Expr Value, string Bind, Block Body, Expr Result, bool Braced, int Counted = 0, int Gives = 0)
+// C9: a `match` used as a value; `Spares` on the right of `??`, as an `Either`'s.
+data MatchExpr(int Line, Expr Subject, List<MatchArm> Arms, bool Spares = false)
+
+// O5: a call with a postfix `else`: the line of the `else` and its arms, read as arms of `match`.
+data Rescue(int Line, Call Target, List<MatchArm> Arms)
+
+// L6, X13: a string literal with holes, its parts in their order (LexString), each hole the source of its expression, which the
+// emitter reads (ParseHole). A hole is kept as its source, so that no type of the tree but those before holds an `Expr`: the C#
+// compiler's check of the program in `compiler/kz` grows with the ways its types reach `Expr`, and a list of them in `Member` and parts that hold one
+// in `Str` took it from 7 to 86 seconds.
+data Interp(int Line, List<Part> Parts)
+// F7: a lambda: its parameters, each of the type NoType where it writes none, and its body, the statements of its block, or, with no
+// braces, the `return` of its expression alone, which this compiler makes. The statements stand in it with no `Block` around them, the
+// shape of those tried that the C# compiler checks this file in the least time with. U28: one that `Decides` is the block of `on crash`.
+data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body, bool Decides = false, string Names = "", int Counted = 0)
+// J11: a use of a keyword as an expression: the statements before the last of what it stands for, the last, whose value it has, and a name of
+// its own, by which it is found in its statement (IsFirst).
+data KeywordValue(int Line, Expansion Use, Expr Last, string Id, int Counted = 0)
+union Expr(Num, Str, Truth, Letter, Name, Call, Unary, Infix, Member, MatchExpr, Rescue, Interp, Lambda, Either, Endless, KeywordValue)
+
+// A1, A17: `print` writes to standard output (1), `eprint` to standard error (2).
+data Print(int Line, Expr Value, int Fd, int Counted = 0)
+// E9: `Body` is true of the call after the `=>` of a `void` function or of a lambda that gives nothing, which is no statement of its own.
+data Run(int Line, Call Target, bool Body = false, int Counted = 0)
+data Assign(int Line, string Id, Expr Value, int Counted = 0)
+data SetField(int Line, string Root, List<string> Path, Expr Value, int Counted = 0)
+data Declare(int Line, bool Mut, Type Type, string Id, Expr Value, bool Slot = false, int Counted = 0) // `Slot` for the variable of a keyword's expression slot (J5)
+// `Counted` stands beside the line, where it makes an `if` no larger: ParseIf and EmitIf hold copies of one in the frame of every `if` inside another.
+data If(int Line, int Counted, Expr Condition, Block Then, Block Else)
+// C5, C11, C12: a `while` (`Kind` 0) and a `loop`, read as a `while true`, that is a statement (1) or gives a value (2), with its label or the
+// empty string.
+data While(int Line, Expr Condition, Block Body, string Label, int Kind, int Counted = 0)
+// S16: `Arms` holds the arms of the `else` after its block and `ElseLine` that word's line, 0 with none. Q3: `Fills` is, for the loop over the
+// second source of a `join`, the number in the name of the first of the three variables in front of it that keep its rows (RoomTaken), else 0.
+data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body, string Label, List<MatchArm> Arms, int ElseLine, int Counted = 0, int Fills = 0)
+data Break(int Line, string Label, bool Valued, Expr Value, int Counted = 0)
+data Continue(int Line, string Label, int Counted = 0)
+// F3, F2: `Arrow` where the value is the body after `=>` of a function whose result has `void` as its first case (O10), `Body` where it is that of any other function.
+data Return(int Line, bool Valued, Expr Value, bool Arrow = false, bool Body = false, int Counted = 0)
+// O6, O7: `throw` and its value, or bare, the case an arm of `else` took.
+data Throw(int Line, bool Valued, Expr Value, int Counted = 0)
+// J11, F3: `Uses` is false of a block in which the parser made no use of a keyword as an expression, each of which takes a name of its own
+// (Fresh), so that the flow reads no expression of it (FlowAfter). `Counted` is the number of its text in a build that counts what runs (Y26, CountedTexts), 0 in
+// any other, as it is in each node that has one. An `if` holds two blocks, and a statement stands in the frame of every function that recurses through the
+// statements (issue K958), so what a block of a function alone needs stands in the function and in CountedText.
+data Block(List<Stmt> Items, bool Uses = true, int Counted = 0)
+data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms, int Counted = 0)
+data Handle(int Line, Rescue Value, bool Body = false, int Counted = 0)
+// R7: a `raw` block.
+data RawBlock(int Line, Block Body, int Counted = 0)
+
+// U38: `within d { ... }`, its bound and the block whose waits its deadline bounds.
+data Deadline(int Line, Expr Bound, Block Body, bool Lifts = false, int Counted = 0) // `without deadline { ... }` where it `Lifts`, whose bound nobody reads (U70)
+// Z1: `parallel { ... }`, its statements, and for each the names its tokens hold, as an `attempt`'s block has them (NamesWritten), and those it
+// declares at its own level (Z2).
+data Together(int Line, List<Stmt> Items, List<List<string>> Names, List<List<string>> Declares, int Counted = 0)
+// J4, E5: what a use of a keyword stands for, the use's block where the template runs it, or the block after an `allow` mark: a block of its own scope.
+// `Free` holds the names the template leaves free (J7), `Names` those the use gives the name slots its template declares at its outermost level,
+// and `Top` whether the use declares them at the top level (J17); `Word` is the keyword of a use.
+data Expansion(int Line, Block Body, List<string> Free, List<string> Reads, List<string> Types, int Given, List<string> Names, bool Top, List<SlotCall> Calls, int Counted = 0, int Template = 0, string Word = "")
+// J11: the expression a keyword's template ends in, `Used` where a use as a statement stands around it.
+data Gives(int Line, Expr Value, bool Used, int Counted = 0)
+// R11: an `asm`: its templates and its operands in their order.
+data Asm(int Line, List<AsmPiece> Templates, List<AsmOperand> Operands, int Counted = 0)
+// A template of an `asm`, its escapes read.
+data AsmPiece(int Line, string Text, bool Over = false)
+// An operand of an `asm`: its name, "" where it has none, its word, the words in the parentheses after it, `Listed` where these stand, its
+// value and its place after `=>`, each where it has one, and the block that stands in their place, where one does.
+data AsmOperand(int Line, string Id, string Word, bool Listed, List<AsmWord> Words, List<Expr> Values, List<Block> Body)
+// A word in the parentheses of an operand, `reg`, or a string there, `"eax"`.
+data AsmWord(int Line, string Text, bool Quoted)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Expansion, Gives, Asm, Deadline, Together)
+
+// A parameter, with its default value where it is `Defaulted` (F12).
+data Param(int Line, Type Type, string Id, bool Mut, bool Defaulted = false, Expr Default = Truth(0, false), bool Moves = false)
+// A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
+// outside its class where it is `pub` (F9). A test has its bound of time (Y16), and a method of an actor the one its declaration gives the calls
+// of it (U41), `true` where it writes none. A method with type parameters of its own has their count in `Own`, until a call gives them types
+// (OwnCopy). One that a block declares has the place where it stood in `Place` (F20). `Declared` is -1 for a form of a function of the library (MathCall).
+data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub, bool Property, Expr Bound = Truth(0, true), int Own = 0, int Declared = 0, BlockPlace? Place = null)
+
+// A field of a `data` type's primary constructor (D1), or of a class's, which `mut` lets a program assign (K1); or of a `data` type's
+// body (`Body`, D16), after the primary constructor's, which its initializer gives, read outside its type where it is `Pub` (F9) and
+// assigned where it is `Mut`; or of a class's body (K7), as a `data` type's. One of a primary constructor has a default value where it is
+// `Defaulted` (D11).
+data Field(int Line, Type Type, string Id, bool Mut, bool Body, bool Pub, bool Defaulted = false, Expr Default = Truth(0, false))
+
+// K7, K18: a `static` field of the class `Owner`, its written type, `void` where it writes none, and the value after its `=` where it
+// is `Valued`.
+data Static(int Line, string Owner, string Id, Type Type, bool Mut, bool Pub, bool Valued, Expr Value)
+
+// R13: state outside a function, `static mut` or, where it is `Thread`, `thread static mut`, its written type, `void` where it writes none,
+// and the value after its `=` where it is `Valued`.
+data State(int Line, string Id, Type Type, bool Thread, bool Pub, bool Valued, Expr Value)
+
+// Y15: a value for the run, `per run Config config = Load()`: the declaration after the words, and its name. `Given` is NoType but in a program with
+// the swaps of a set of `mock`s (Y9), which reads the value and computes none: the type it has in the program as it is written.
+data RunValue(int Line, string Id, Stmt Code, Type Given)
+
+// K18, K20: the value of a `static` field once it is read (StaticValue): the value, and the expression another one's initial value
+// reads in its place (Constants), or `First` where it is no constant, which the field's first read computes (FirstRead).
+data Constancy(bool Read, Value Value, Expr Constant, bool First = false)
+
+// A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1), which may have none; the
+// names its `equal by` gives, none where it has no such clause (K8, K15), and what the declaration says of its base (K6), whose fields and
+// clause come first in `Fields` and `Clause` where the declarations are read (InheritFields).
+data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Clause, Heir Kin)
+
+// K6, K7, K10: the base a class names after `:`, "" for none, and its line; whether the class lists fields in parentheses, and whether
+// arguments are `Given` after the base's name, and these; the fields it lists, which InheritFields sets; and the names of its methods
+// marked `virtual` and `override`, of an interface (`Face`) those of its methods; the interfaces it names (Resolved); whether it is
+// `closed` (K21); the lines of its members marked `internal` (Public), and those of its methods marked `prot` alone (IsProt); the clauses
+// after an actor's name (ParseActorClauses, U1); and whether it is an actor (U1), and what its body says of `attempt lend` and `fail` (U71, U72).
+data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed, List<int> Inner, List<int> Below, List<Expr> Clauses, Lending Lent, bool Actor = false)
+
+// K6: a type a class names after `:`, and whether arguments are `Given` after it.
+data Upper(string Id, int Line, bool Given)
+
+// A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18); a name of a `flags` type
+// (D13), with the number written for it (D19), the line of that number, and what its declarations read of it (Bits): the error its
+// number gives where the type has at most 31 names, or none where `Wrong`'s id is "", and the expression of a number that the parser does not
+// know, alone (NumberRead).
+data Choice(int Line, string Id, bool Numbered, long Number, int At, Fail Wrong, List<Expr>? Read = null)
+
+// An `enum` (D12), or a `flags` type (D13), whose values are sets of its names, an `i32` of their bits (D19).
+data Enumeration(int Line, string Id, List<Choice> Values, bool Flags)
+
+// A named union (D22): its name and its cases, each a type with its line.
+data Alias(int Line, string Id, List<Param> Cases)
+
+// A file read: its declarations, its top-level code, its tests (Y1), each read as a `void` function of no parameters, and whether
+// the top-level code names `args` (S13).
+data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<Static> Statics, List<State> States, CBlocks C, List<Generic> Generics, List<Expansion> Namings, List<ImplBlock> Impls, List<TestEntry> Entries, List<RunValue> Runs, List<FieldTag> Tags, List<CaseWhen> Whens, List<SpreadName> Spread, List<KeptQuery> Queries, bool Moves = false, bool Attempts = false, bool Splits = false, bool Logs = false, bool Spawns = false, Map<string, string>? Stands = null)
+
+// Y1, Y12, Y16 to Y18: what `stage1 test` reads of a test beside its function, which stands at the same place among the program's tests: its line
+// among the program's, its name as written, its quotes included, and as its value, its tags, and the reason of its `skip`, null where it has none;
+// its place among the tests of the program, and which part of the test it is (Y17);
+// its snapshots (Y20); and, filled by the build, its bound in nanoseconds, its file and its line there (F10), and whether a run of `--changed` leaves it out (Y23); and the sample of documentation it stands for, null for a test (Y19).
+data TestEntry(int Line, string Written, string Name, List<string> Tags, string? Skip, int Test, TestPart Part, List<SnapshotEntry> Snapshots, long Bound = 0, string File = "", int Own = 0, int Program = 0, bool Left = false, string Reach = "", DocSample? Sample = null)
+
+// Y20: a `check snapshot(value)` of a test: its line among the program's, the places in its file where the value ends, where the stored text starts, or where
+// one goes, and where it ends, whether the text stands there, and that text, null where none does; the value as written; and, filled by the build
+// (SnapshotsRead), its number among the program's, its file as the words of a run name it, its line there, the file of a text with a line feed, what keeps
+// that file from being read, "" where nothing does, and the path the test's file was read from, "" where it is `File`.
+data SnapshotEntry(int Line, int After, int Start, int End, bool Literal, string? Stored, string Value, int Number = 0, string File = "", int Own = 0, string Path = "", string Problem = "", string From = "")
+
+// Y17: the parts of a test, each an entry of its own: the whole of one without parameters; a row, by its place among the rows and its text as the source
+// writes it; the inputs made for the parameters, the entry after the rows; and the line in place of them where a type has no generator, which it
+// names.
+union TestPart(WholeTest, OneRow, Inputs, NoInputs)
+
+data WholeTest
+
+data OneRow(int At, string Text)
+
+data Inputs(int At)
+
+data NoInputs(int At, string Type)
+
+// Y17: a row of a test: the line it starts on, its values as a call's arguments, and its text as the source writes it, on one line.
+data TestRow(int Line, List<Expr> Args, string Text)
+
+// Y16 to Y18, Y27: what the words after a test's name say; it has no rows where `rows` is not among them.
+data TestWord(Expr Bound, List<string> Tags, string? Skip, List<TestRow> Rows)
+
+// Section 4 with K21: an `impl` block, the interface and the class it names, and the words that stand alone in its methods, each with a
+// line it stands on (BlockWords).
+data ImplBlock(int Line, string Face, string Target, Map<string, int> Words)
+
+// R16: the C functions of a file: the lines of its blocks `extern "C"`, their declarations, and the lines of the file's own functions
+// written `extern "C"` or `naked`, those of the `naked` ones among them (R12), and those of the ones written with both words.
+data CBlocks(List<int> Lines, List<CFunction> Functions, List<int> Own, List<int> Naked, List<int> Both)
+
+// R16: a declaration of a block of C functions, the library after `in` of its block, "" where it names none; `Variadic` where its last
+// parameter is `...`.
+data CFunction(int Line, Type Type, string Id, List<CParam> Params, bool Variadic, string Library)
+
+// R16: a parameter of a C declaration, with its default value where it is `Defaulted`.
+data CParam(int Line, Type Type, string Id, bool Mut, bool Defaulted, Expr Default)
+
+int LineOf(Expr x) {
+    mut line = 0
+    match x {
+        Num a => line = a.Line
+        Str a => line = a.Line
+        Truth a => line = a.Line
+        Letter a => line = a.Line
+        Name a => line = a.Line
+        Call a => line = a.Line
+        Unary a => line = a.Line
+        Infix a => line = a.Line
+        Member a => line = a.Line
+        MatchExpr a => line = a.Line
+        Rescue a => line = a.Line
+        Interp a => line = a.Line
+        Lambda a => line = a.Line
+        Either a => line = a.Line
+        Endless a => line = a.Line
+        KeywordValue a => line = a.Line
+    }
+
+    return line
+}
+
+int StatementLine(Stmt s) {
+    mut line = 0
+    match s {
+        Print a => line = a.Line
+        Run a => line = a.Line
+        Assign a => line = a.Line
+        SetField a => line = a.Line
+        Declare a => line = a.Line
+        If a => line = a.Line
+        While a => line = a.Line
+        For a => line = a.Line
+        Break a => line = a.Line
+        Continue a => line = a.Line
+        Return a => line = a.Line
+        MatchStmt a => line = a.Line
+        Handle a => line = a.Line
+        Throw a => line = a.Line
+        RawBlock a => line = a.Line
+        Deadline a => line = a.Line
+        Together a => line = a.Line
+        Expansion a => line = a.Line
+        Gives a => line = a.Line
+        Asm a => line = a.Line
+    }
+
+    return line
+}

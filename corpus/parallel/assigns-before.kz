@@ -1,0 +1,10 @@
+// expect: error capture-assign at 8
+// rules: Z4
+
+// a statement runs beside the others and assigns no variable declared before the block
+mut total = 0
+parallel {
+    a = 2
+    total = 3
+}
+print(total + a)

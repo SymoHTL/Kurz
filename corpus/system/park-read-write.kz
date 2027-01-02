@@ -1,0 +1,103 @@
+// expect: output
+// | wrote 33554432, read 1
+// threads: 1
+// rules: S10, U17
+
+// a read waits in the poller on a connection that sends nothing, and a write of the same connection, made by a call that a `send` of
+// the read's method brings, waits until that method ended (U17) and then in the poller too, for room in buffers nobody reads: the
+// descriptor's one registration takes the read's interest first and the write's after it (S10), so that the read takes the byte the
+// top-level code writes and the write goes on as that code reads; a registration that kept the read's interest alone would leave the
+// write to end `TimedOut` at its bound of 5 seconds (S9)
+actor Helper {
+    pub void Poke(Duplex d, int total) {
+        d.Write(total)
+    }
+}
+
+actor Duplex {
+    mut TcpStream? held = null
+    mut string wrote = "none"
+    mut string read = "none"
+
+    pub string Connect(int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return "connect {e.Kind}"
+        }
+
+        held = stream
+        return "connected"
+    }
+
+    pub void Read(Helper helper, int total) {
+        stream = held
+        if stream == null {
+            return
+        }
+
+        send helper.Poke(this, total)
+        mut buffer = Bytes()
+        read = match stream.Read(mut buffer, 1) {
+            int n => "read {n}"
+            IoError e => "{e.Kind} {e.Code}"
+        }
+    }
+
+    pub void Write(int total) {
+        stream = held
+        if stream == null {
+            return
+        }
+
+        piece = "0123456789abcdef".Bytes
+        mut chunk = Bytes()
+        while chunk.Count < 65536 {
+            chunk.AddRange(piece)
+        }
+
+        mut written = 0
+        while written < total {
+            stream.Write(chunk) else {
+                IoError e => {
+                    wrote = "{e.Kind} {e.Code}"
+                    return
+                }
+            }
+
+            written = written + chunk.Count
+        }
+
+        wrote = "wrote {written}"
+    }
+
+    pub string Result() => "{wrote}, {read}"
+}
+
+void | IoError Main() {
+    total = 33554432
+    listener = TcpListener.Bind("127.0.0.1:0")
+    d = spawn Duplex()
+    h = spawn Helper()
+    connected = d.Connect(listener.Port)
+    if connected != "connected" {
+        print(connected)
+        return
+    }
+
+    server = listener.Accept()
+    send d.Read(h, total)
+
+    // the one thread runs the read meanwhile, up to its wait
+    Environment.Sleep(20ms)
+    server.Write("x".Bytes)
+    mut got = 0
+    while got < total {
+        mut buffer = Bytes()
+        got = got + server.Read(mut buffer, 65536)
+    }
+
+    print(d.Result())
+}
+
+Main() else {
+    IoError e => print(e)
+}

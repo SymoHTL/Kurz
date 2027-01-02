@@ -1,0 +1,27 @@
+// expect: output
+// | 7
+// | shelf of 2
+// | 0
+// rules: K21, T19
+
+closed interface Kept {
+    int Size()
+}
+
+class Shelf<T>(T First, int Room) : Kept {
+    pub int Size() => Room
+}
+
+class Empty : Kept {
+    pub int Size() => 0
+}
+
+// an arm takes one instance of a generic class, so that the `match` needs an `else`
+string Said(Kept kept) => match kept {
+    Shelf<string> s => "shelf of {s.Room}"
+    else => "{kept.Size()}"
+}
+
+print(Said(Shelf(1, 7)))
+print(Said(Shelf("c", 2)))
+print(Said(Empty()))

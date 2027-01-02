@@ -1,0 +1,882 @@
+// ---- the values for the run (Y15) ----------------------------------------------------------------------------------------------
+//
+// `per run Config config = Load()` at the top level of a file, as the C# compiler reads it (`ParseRunValue`), checks it (`CheckRunValues`) and writes
+// it (`EmitRunValues`): every command checks the declaration, and the build of `stage1 test` alone computes the value, once, before the first test. One
+// start of the program writes each value as bytes into the file `KURZ_VALUES` names and runs no test; the process of a test reads its own copy of each.
+
+// Whether `per run` stands before a word on its line; each of the two words is a name everywhere else (L18).
+bool OpensRunValue(Cursor c) {
+    if !IsWord(Peek(c), "per") || !IsWord(PeekAt(c, 1), "run") {
+        return false
+    }
+
+    declares = PeekAt(c, 2)
+    return declares.Kind == Tk.Word && declares.Line == Peek(c).Line
+}
+
+// The declaration of a variable with its value and without `mut`, its type written or not, after the two words.
+RunValue | Fail ParseRunValue(Cursor c) {
+    line = Peek(c).Line
+    Take(c)
+    Take(c)
+    another = Fail(line, "syntax", "`per run` stands before the declaration of a variable with its value and without `mut`, `per run Config config = Load()` (Y15)")
+    if IsWord(Peek(c), "test") && IsString(PeekAt(c, 1)) {
+        return another
+    }
+
+    met = ChangesSoFar(c.Words)
+    code = ParseStatement(c)
+    DeclaredMet(c.Words, met)
+    mut id = ""
+    match code {
+        Declare d => {
+            id = d.Mut ? "" : d.Id
+        }
+        Assign a => id = a.Id
+        else => id = ""
+    }
+
+    if id == "" {
+        return another
+    }
+
+    return RunValue(line, id, code, NoType())
+}
+
+// ---- the names ----
+
+// Whether the name is one of a value for the run that the program declares, whose name nothing else took before it.
+bool IsRunName(Emit e, string id) => e.CountAt.ContainsKey(RunMark(id))
+
+string RunMark(string id) => "run value {id}"
+
+// Whether the variable is a value for the run as a test reads it: a global that is never `mut`, and that a `move` does not end, as a parameter not
+// written `move`.
+bool IsRunValue(Var v) => v.Kind == 1 && v.Depth == 0 && v.Slot.StartsWith("@\"v.")
+
+// What a name that no function declares is, for its errors: a value for the run, or a variable of the top-level code (F16).
+string ReservedKind(Emit e, string id) => IsRunName(e, id) ? "a value for the run" : "a top-level variable"
+
+Fail RunUnseen(string id, int line) => Fail(line, "unknown-name", "`{id}` is a value for the run, which the tests and the values for the run declared after it read, and no other code (Y15, V10)")
+
+// The names of the values, in the order of the files and of the declarations in each: one whose name is taken already is `redeclared` and declares
+// nothing. The names of the top-level code's variables join them, since a value's code, read before that code, sees none of them (F16).
+void | Fail RunsNamed(Emit e, Program program, bool recovers) {
+    if program.Runs.Count == 0 {
+        return
+    }
+
+    for r in program.Runs {
+        clash = RunClash(e, program.Main.Items, r.Id)
+        if clash != "" {
+            taken = Fail(r.Line, "redeclared", "`{r.Id}` is already declared: the value for the run at {Lined(e.Files, r.Line)} declares a name {clash} (Y15, V9)")
+            if !recovers {
+                e.CountAt["code read"] = 1 // the errors of the code are said beside it (Erring)
+                return taken
+            }
+
+            Noted(e, taken)
+            continue
+        }
+
+        e.CountAt[RunMark(r.Id)] = r.Line
+        e.TopNames[r.Id] = 1
+        TypeSlotNamed(e, r.Id)
+    }
+
+    TopNamed(e, program.Main.Items)
+}
+
+// F16, Z2: the names the outermost level of the top-level code declares, a statement of a `parallel` block of it among them.
+void TopNamed(Emit e, List<Stmt> items) {
+    for s in items {
+        match s {
+            Assign a => {
+                if !IsRunName(e, a.Id) {
+                    e.TopNames[a.Id] = 1
+                }
+            }
+            Declare d => e.TopNames[d.Id] = 1
+            Together t => TopNamed(e, t.Items)
+            else => continue
+        }
+    }
+}
+
+// What takes the name of a value already, as the end of its `redeclared`; "" where nothing does.
+string RunClash(Emit e, List<Stmt> main, string id) {
+    if e.Names.Made.ContainsKey(id) {
+        return "that a use of a keyword declares"
+    }
+
+    if DeclaresType(e, id) && !(e.GenericAt.ContainsKey(id) && !e.Generics[e.GenericAt[id] ?? 0].Data) || e.UnionAt.ContainsKey(id) {
+        return "that a type declares"
+    }
+
+    if FindFunction(e, id) >= 0 || e.CAt.ContainsKey(id) || e.GenericAt.ContainsKey(id) {
+        return "that a function declares"
+    }
+
+    for v in e.StateVars {
+        if v.Id == id && IsState(v) {
+            return "that state outside a function declares"
+        }
+    }
+
+    if DeclaresAtTop(main, id) {
+        return "that a top-level variable declares"
+    }
+
+    if id == "args" {
+        return "that the program's arguments take"
+    }
+
+    if e.Sees.ContainsKey(id) || InPrelude(id) || id == "print" || id == "eprint" {
+        return "every file sees"
+    }
+
+    if CacheAt(e, id) >= 0 {
+        return "that the cache at {Lined(e.Files, e.States[CacheAt(e, id)].Line)} declares"
+    }
+
+    return IsRunName(e, id) ? "that the value for the run at {Lined(e.Files, e.CountAt[RunMark(id)] ?? 0)} declares" : ""
+}
+
+// The values read so far in sight of the code that starts: a test's, a row's or that of a value after them.
+void RunsInSight(Emit e) {
+    for v in e.StateVars {
+        if IsRunValue(v) {
+            e.VarAt[v.Id] = e.Vars.Count
+            e.Vars.Add(v)
+        }
+    }
+}
+
+// ---- the check ----
+
+// The values, in the order the run computes them, each read as the declaration of a variable is, in a scope of its own that sees the values before it
+// and no variable of the top-level code (F16). Where the program runs tests, their code stands between the start's two ways (RunsBegun, RunsEnded); in any
+// other build it is checked and leaves the module.
+void | Fail RunsRead(Emit e, Program program, bool emits, ulong seed, bool recovers) {
+    if program.Runs.Count == 0 {
+        return
+    }
+
+    around = e.VarAt
+    vars = e.Vars
+    returns = e.Returns
+    names = e.TopNames
+    code = e.Code
+    body = e.Body
+    allocas = e.Allocas
+    lines = e.AsmLine
+    if !emits {
+        e.Code = ""
+        e.Body = ""
+        e.Allocas = ""
+        e.CountAt["in test"] = 1 // (LeavesWithTest)
+    }
+
+    start = emits ? RunsBegun(e, seed) : RunStart("", "", "", "")
+    e.InFunction = true
+    e.Returns = VoidType()
+    for r in program.Runs {
+        if (e.CountAt[RunMark(r.Id)] ?? 0) != r.Line {
+            continue // its name is another's
+        }
+
+        StatesInSight(e)
+        RunsInSight(e)
+        mut others = names
+        others.Remove(r.Id)
+        e.TopNames = others
+        type = recovers ? RunReread(e, r) : RunRead(e, r)
+        e.TopNames = names
+        e.StateVars.Add(Var(r.Id, type, false, 1, r.Line, 0, "@\"v.{r.Id}\"", type == NoType(), true))
+        if emits && type != NoType() {
+            RunWritten(e, type, start)
+        }
+    }
+
+    e.InFunction = false
+    e.Returns = returns
+    e.Vars = vars
+    e.VarAt = around
+    e.Known = Map<string, int>()
+    if emits {
+        RunsEnded(e, start)
+    } else {
+        e.Code = code
+        e.Body = body
+        e.Allocas = allocas
+        e.AsmLine = lines
+        e.CountAt["in test"] = 0
+    }
+}
+
+// One value read, and kept in its global with a count of its own; its type.
+Type | Fail RunRead(Emit e, RunValue r) {
+    At(e, r.Line)
+    if r.Given != NoType() {
+        // Y9: in the program with the swaps of a set of `mock`s, whose code cannot make the value: no run enters it here, since the run computed the
+        // values with the real types
+        Line(e, "  call void {Fn(e, "rt.common.ValuesFailed.")}(i64 0)")
+        return Resolve(e, Named(TypeName(r.Given)), r.Line)
+    }
+
+    Push(e)
+    mut code = List<Stmt>()
+    code.Add(r.Code)
+    EmitBlock(e, Block(code), "", "")
+    at = Find(e, r.Id)
+    if at < 0 {
+        Pop(e)
+        return NoType() // E1: the errors of the code are the ones said
+    }
+
+    v = e.Vars[at]
+    v.Read = true // its reads are those of the tests' variable
+    At(e, r.Line)
+    RunType(e, v.Type, r)
+    held = Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {v.Slot}"), false)
+    Retained(e, held)
+    Line(e, "  store {Ir(v.Type)} {held.Ir}, ptr @\"v.{r.Id}\"")
+    Pop(e)
+    return v.Type
+}
+
+// E1: every error of a value's code. One whose reading reports an error is taken all the same with the type it has written, or else in doubt, so that its uses
+// report nothing more.
+Type RunReread(Emit e, RunValue r) {
+    before = Saved(e)
+    met = e.Wrongs.Count
+    e.Recovers = 2
+    e.Doubt = DoubtAtStart(e, 0)
+    mut type = NoType()
+    mut last = Fail(0, "", "")
+    match RunRead(e, r) {
+        Type t => type = t
+        Fail f => last = f
+    }
+
+    e.Recovers = 0
+    e.Doubt = Map<string, int>()
+    if last.Line != 0 && e.Wrongs.Count == met {
+        Noted(e, last)
+    }
+
+    if e.Wrongs.Count > met {
+        Rewound(e, before)
+    }
+
+    return type
+}
+
+// E1: the values without a type, which a statement that names one is not read for.
+Map<string, int> RunsInDoubt(Emit e) {
+    mut doubt = Map<string, int>()
+    for v in e.StateVars {
+        if IsRunValue(v) && v.Type == NoType() {
+            doubt[v.Id] = 0
+        }
+    }
+
+    return doubt
+}
+
+// A value for the run is of a `data` type, and reaches nothing the tests could share: an instance of a class with a `mut` field is `per-run-mutable`, and
+// a value that is immutable and holds an identity, which bytes do not carry to another process, is `per-run-identity`.
+void | Fail RunType(Emit e, Type type, RunValue r) {
+    if !IsData(type) || IsClass(e, type) || IsFace(e, TypeName(type)) {
+        return Fail(r.Line, "type-mismatch", "a value for the run takes a `data` type, and `{r.Id}` is {Article(type)} (Y15)")
+    }
+
+    mut walked = Map<string, int>()
+    mut shared = List<string>()
+    SharedByTests(e, type, mut walked, mut shared)
+    for part in shared {
+        if part.StartsWith("mut ") {
+            return Fail(r.Line, "per-run-mutable", "`{Written(type)}` reaches {After(part, 4)}, and tests share a value for the run and never a state (Y15)")
+        }
+    }
+
+    for part in shared {
+        return Fail(r.Line, "per-run-identity", "`{Written(type)}` holds {After(part, 4)}, which the run cannot hand to a test's process as bytes (Y15)")
+    }
+}
+
+// What a value of the type reaches that the tests cannot share, in the order met, a line for each part: `mut ` with an instance that has a `mut` field,
+// and `own ` with a value that has an identity; through the items of a list, the keys and values of a map, the cases of a union and the fields of a
+// `data` value and of an instance, those of a type derived from it among them (D6, K6).
+void SharedByTests(Emit e, Type type, mut Map<string, int> walked, mut List<string> found) {
+    name = TypeName(type)
+    if walked.ContainsKey(name) {
+        return
+    }
+
+    walked[name] = 1
+    match type {
+        Prim => {
+            if IsResource(type) || type == BuilderType() {
+                found.Add("own {Article(type)}")
+            }
+        }
+        DataOf => {
+            r = TheRecord(e, name)
+            if r.Kin.Face {
+                found.Add("own {Article(type)}")
+                return
+            }
+
+            if r.Class {
+                found.Add("own an instance of the class `{Written(type)}`")
+            }
+
+            for f in r.Fields {
+                if r.Class && f.Mut {
+                    found.Add("mut an instance of `{name}`, whose field `{f.Id}` is `mut`")
+                }
+
+                SharedByTests(e, f.Type, mut walked, mut found)
+            }
+
+            for x in e.Records {
+                if x.Kin.Base == name {
+                    SharedByTests(e, RecordType(x.Id), mut walked, mut found)
+                }
+            }
+        }
+        UnionOf => {
+            for c in CasesOf(e, type) {
+                SharedByTests(e, c, mut walked, mut found)
+            }
+        }
+        ListOf => SharedByTests(e, ItemType(e, type), mut walked, mut found)
+        MapOf => {
+            SharedByTests(e, KeyOfMap(e, type), mut walked, mut found)
+            SharedByTests(e, ValueOfMap(e, type), mut walked, mut found)
+        }
+        WeakOf w => SharedByTests(e, RecordType(w.Target), mut walked, mut found)
+        PtrOf => found.Add("own {Article(type)}")
+        CFunOf => found.Add("own {Article(type)}")
+        AtomOf => found.Add("own {Article(type)}")
+        FunOf => found.Add("own {Article(type)}")
+        ActorOf => found.Add("own {Article(type)}")
+        else => return
+    }
+}
+
+// V5: a value for the run that no test and no value after it reads, once every test was read; the errors, in the order of the declarations, and none in a
+// build that warns of each.
+List<Fail> RunsUnread(Emit e, Program program) {
+    mut unread = List<Fail>()
+    for r in program.Runs {
+        for v in e.StateVars {
+            if IsRunValue(v) && v.Line == r.Line && !v.Read && r.Given == NoType() {
+                text = "`{r.Id}` is never read: no test reads this value for the run (Y15, V5)"
+                if WarnsUnread(e, r.Line) {
+                    LintsUnread(e, r.Line, r.Id, text)
+                } else {
+                    unread.Add(Fail(r.Line, "unused-variable", text))
+                }
+            }
+        }
+    }
+
+    return unread
+}
+
+// The types of the values, in the order of the declarations, once every one is read (Finished).
+List<Type> RunTypes(Emit e) {
+    mut types = List<Type>()
+    for v in e.StateVars {
+        if IsRunValue(v) {
+            types.Add(v.Type)
+        }
+    }
+
+    return types
+}
+
+// ---- the start ----
+
+// The global of each value, after the module's types, since clang refuses a global of a type defined after it.
+void RunGlobals(Emit e) {
+    if !e.CountAt.ContainsKey("runs tests") {
+        return
+    }
+
+    for v in e.StateVars {
+        if IsRunValue(v) {
+            Global(e, "{v.Slot} = internal global {Ir(v.Type)} zeroinitializer\n")
+        }
+    }
+}
+
+// What the code around the values holds: the way of the process, 0 where it computes them, 1 where it writes them too and 2 where it reads them, the file's
+// text of the environment, the slot of the file written, and the label of the way that reads.
+data RunStart(string Mode, string Path, string File, string Takes)
+
+// The start before the first value, as the C# emitter's `EmitRunValues` writes it: a process with `KURZ_VALUES`, the path of the run's file, and `KURZ_TEST`
+// at `values` opens the file for the values it computes; one with that path and a test's index reads them, behind them (RunsEnded); and one without the
+// path computes them for itself, so that a test's process started by hand needs no file.
+RunStart RunsBegun(Emit e, ulong seed) {
+    test = Setting(e, "KURZ_TEST")
+    asked = Setting(e, "KURZ_VALUES").Split(", %kz.str ")
+    mode = Got(e, "call i32 {Fn(e, "rt.common.ValuesMode.")}({test}, {asked[0]}, i64 {RunSeed(e, seed)}, i1 {e.Rt.Ordered})")
+    file = NewSlot(e, "i32")
+    Line(e, "  store i32 -1, ptr {file}")
+    opens = Label(e)
+    takes = Label(e)
+    makes = Label(e)
+    Line(e, "  switch i32 {mode}, label %{makes} [ i32 1, label %{opens} i32 2, label %{takes} ]")
+    Open(e, opens)
+    path = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {asked[1]})")
+    // for the account of the run alone, since a value can hold what only it reads
+    opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenOwnFile.")}(ptr {path})")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {path}, %kz.str {asked[1]})")
+    FailsBelow(e, opened, "0", "ValuesFailed")
+    Line(e, "  store i32 {Got(e, "trunc i64 {opened} to i32")}, ptr {file}")
+    Line(e, "  br label %{makes}")
+    Open(e, makes)
+    return RunStart(mode, asked[1], file, takes)
+}
+
+// The value the code before it made, last among the values, written to the file as bytes where the process writes them.
+void RunWritten(Emit e, Type type, RunStart start) {
+    writes = Label(e)
+    kept = Label(e)
+    slot = e.StateVars[e.StateVars.Count - 1].Slot
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {start.Mode}, 1")}, label %{writes}, label %{kept}")
+    Open(e, writes)
+    Line(e, "  call void {Fn(e, "rt.common.ValueStart.")}()")
+    Line(e, "  call void {OtherHelper(e, "value.put", type)}(ptr {slot})")
+    Line(e, "  call void {Fn(e, "rt.common.ValueDrain.")}(i64 0)")
+    size = Got(e, "call i64 {Fn(e, "rt.common.ValueEnd.")}()")
+    file = Got(e, "load i32, ptr {start.File}")
+    bytes = Got(e, "call ptr {Fn(e, "rt.common.ValueBytes.")}()")
+    FailsBelow(e, Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {file}, ptr {bytes}, i64 {size})"), size, "ValuesFailed")
+    Line(e, "  br label %{kept}")
+    Open(e, kept)
+}
+
+// The end of the start: the process that wrote the values ends with 0, and one that reads them takes each from the file, in the same order.
+void RunsEnded(Emit e, RunStart start) {
+    ends = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {start.Mode}, 1")}, label %{ends}, label %{done}")
+    Open(e, ends)
+    FailsBelow(e, Got(e, "call i64 {Fn(e, "rt.sys.CloseFile.")}(i32 {Got(e, "load i32, ptr {start.File}")})"), "0", "ValuesFailed")
+    Line(e, "  call void {Fn(e, "rt.common.Finish.")}()")
+    Line(e, "  unreachable")
+    Open(e, start.Takes)
+    list = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {list}")
+    path = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {start.Path})")
+    read = Got(e, "call i64 {Fn(e, "file.read.all")}(ptr {path}, ptr {list})")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {path}, %kz.str {start.Path})")
+    FailsBelow(e, read, "0", "ValuesFailed")
+    block = Got(e, "load ptr, ptr {list}") // null for an empty file, whose first value is cut short
+    items = ItemsOf(e, block)
+    Line(e, "  call void {Fn(e, "rt.common.ValuesFrom.")}(ptr {items}, i64 {Got(e, "zext i32 {ListCount(e, block)} to i64")})")
+    for v in e.StateVars {
+        if IsRunValue(v) && v.Type != NoType() {
+            Line(e, "  call void {Fn(e, "rt.common.ValueNext.")}()") // past the count of the value's bytes, which the runner reads
+            Line(e, "  call void {OtherHelper(e, "value.take", v.Type)}(ptr {v.Slot})")
+            Line(e, "  call void {Fn(e, "rt.common.ValueDrain.")}(i64 0)")
+        }
+    }
+
+    Released(e, Value(BytesType(), block, false))
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// The count of the items in a list's block.
+string ItemsIn(Emit e, string block) => Got(e, "zext i32 {Got(e, "load i32, ptr {Got(e, "getelementptr i8, ptr {block}, i64 8")}")} to i64")
+
+// ---- the bytes ----
+//
+// A value that holds no block stands as its bytes in memory, a string, a list and a map as their count and what they hold, a block of a `data` value as the
+// number of its type and its fields, and a union as its tag and its case. The insides of a list, of a map and of a block wait on the runtime's work list
+// (`ValueLater`), taken last first by the writer and by the reader alike, so that a chain of any length takes no stack deeper than the nesting of the
+// types in it, but for one through the keys of maps, each read whole for its hash.
+
+// The body of a function of OtherHelper of the kind `value`: it writes or reads what stands at `%a0`.
+void ValueBody(Emit e, string key) {
+    kind = key.Split(".")[1]
+    type = KeyType(e, After(key, kind.Bytes.Count + 7))
+    if kind == "makeblock" {
+        TakeBlock(e, type)
+        Close(e, "define internal ptr @\"stage1.{key}\"() \{")
+        return
+    }
+
+    match kind {
+        "put" => PutValue(e, type)
+        "take" => TakeValue(e, type)
+        "putitems" => EachItem(e, ItemType(e, type), "value.put")
+        "takeitems" => EachItem(e, ItemType(e, type), "value.take")
+        "putentries" => PutEntries(e, type)
+        "putentry" => PutEntry(e, type)
+        "takeentry" => TakeEntry(e, type)
+        "setentry" => SetTaken(e, type)
+        "putblock" => PutBlock(e, type)
+        "putfields" => EachField(e, type, "value.put")
+        else => EachField(e, type, "value.take")
+    }
+
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{key}\"(ptr %a0) \{")
+}
+
+void BytesPut(Emit e, string from, string count) {
+    Line(e, "  call void {Fn(e, "rt.common.ValuePut.")}(ptr {from}, i64 {count})")
+}
+
+void BytesTaken(Emit e, string into, string count) {
+    Line(e, "  call void {Fn(e, "rt.common.ValueTake.")}(ptr {into}, i64 {count})")
+}
+
+void NumberPut(Emit e, string value, int bits) {
+    slot = NewSlot(e, "i{bits}")
+    Line(e, "  store i{bits} {value}, ptr {slot}")
+    BytesPut(e, slot, "{bits / 8}")
+}
+
+string NumberTaken(Emit e, int bits) {
+    slot = NewSlot(e, "i{bits}")
+    BytesTaken(e, slot, "{bits / 8}")
+    return Got(e, "load i{bits}, ptr {slot}")
+}
+
+// The block put on the work list with the function that writes or reads what it holds.
+void ValueLater(Emit e, string block, string fill) {
+    Line(e, "  call void {Fn(e, "rt.common.ValueLater.")}(ptr {block}, ptr {fill})")
+}
+
+// The place of a union's case in the slot of the union: its room, or the whole slot of one laid out as an address (N1, Niche).
+string CasePlace(Emit e, Type type) => Niche(e, type) != "" ? "%a0" : Got(e, "getelementptr {Ir(type)}, ptr %a0, i32 0, i32 1")
+
+// The value in the slot `%a0` written, the insides of its lists and blocks left on the work list.
+void PutValue(Emit e, Type type) {
+    if !Counted(e, type) {
+        BytesPut(e, "%a0", StructSize(e, Ir(type)))
+        return
+    }
+
+    if type == StringType() {
+        text = Got(e, "load %kz.str, ptr %a0")
+        count = Got(e, "and i64 {Got(e, "extractvalue %kz.str {text}, 1")}, 9223372036854775807") // without the mark of a block (T15)
+        NumberPut(e, count, 64)
+        BytesPut(e, Got(e, "extractvalue %kz.str {text}, 0"), count)
+        return
+    }
+
+    done = Label(e)
+    if IsUnion(type) {
+        value = Value(type, Got(e, "load {Ir(type)}, ptr %a0"), false)
+        NumberPut(e, Tag(e, value), 8)
+        cases = CasesOf(e, type)
+        labels = ByCase(e, value, cases)
+        for i in 0..<cases.Count {
+            Open(e, labels[i])
+            if !IsEmpty(cases[i]) {
+                Line(e, "  call void {OtherHelper(e, "value.put", cases[i])}(ptr {CasePlace(e, type)})")
+            }
+
+            Line(e, "  br label %{done}")
+        }
+
+        Open(e, done)
+        return
+    }
+
+    if IsData(type) {
+        if IsBlock(e, type) {
+            Line(e, "  call void {OtherHelper(e, "value.putblock", Family(e, type))}(ptr {Got(e, "load ptr, ptr %a0")})")
+            return
+        }
+
+        fields = FieldsOf(e, type)
+        for i in 0..<fields.Count {
+            Line(e, "  call void {OtherHelper(e, "value.put", fields[i].Type)}(ptr {Got(e, "getelementptr {Ir(type)}, ptr %a0, i32 0, i32 {i}")})")
+        }
+
+        return
+    }
+
+    // a list or a map, whose address is null where it holds nothing
+    block = Got(e, "load ptr, ptr %a0")
+    none = Label(e)
+    some = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{none}, label %{some}")
+    Open(e, none)
+    NumberPut(e, "0", 64)
+    Line(e, "  br label %{done}")
+    Open(e, some)
+    if IsMap(type) {
+        NumberPut(e, Got(e, "zext i32 {Got(e, "call i32 {Fn(e, "std.MapCount.")}(ptr {block})")} to i64"), 64)
+        Line(e, "  call void {OtherHelper(e, "value.putentries", type)}(ptr {block})")
+    } else {
+        count = ItemsIn(e, block)
+        NumberPut(e, count, 64)
+        item = ItemType(e, type)
+        if Counted(e, item) {
+            ValueLater(e, block, OtherHelper(e, "value.putitems", type))
+        } else {
+            BytesPut(e, Got(e, "getelementptr i8, ptr {block}, i64 16"), Got(e, "mul i64 {count}, {StructSize(e, Ir(item))}"))
+        }
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// What PutValue wrote read into the slot `%a0`, which holds nothing before.
+void TakeValue(Emit e, Type type) {
+    if !Counted(e, type) {
+        BytesTaken(e, "%a0", StructSize(e, Ir(type)))
+        return
+    }
+
+    done = Label(e)
+    if IsUnion(type) {
+        TakeCase(e, type, done)
+        Open(e, done)
+        return
+    }
+
+    if IsData(type) {
+        if IsBlock(e, type) {
+            Line(e, "  store ptr {Got(e, "call ptr {OtherHelper(e, "value.makeblock", Family(e, type))}()")}, ptr %a0")
+            return
+        }
+
+        fields = FieldsOf(e, type)
+        for i in 0..<fields.Count {
+            Line(e, "  call void {OtherHelper(e, "value.take", fields[i].Type)}(ptr {Got(e, "getelementptr {Ir(type)}, ptr %a0, i32 0, i32 {i}")})")
+        }
+
+        return
+    }
+
+    count = NumberTaken(e, 64)
+    none = Label(e)
+    some = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {count}, 0")}, label %{none}, label %{some}")
+    Open(e, none)
+    if type == StringType() {
+        Line(e, "  store %kz.str {Constant(e, "")}, ptr %a0")
+    } else {
+        Line(e, "  store ptr null, ptr %a0")
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, some)
+    if type == StringType() {
+        part = Got(e, "call ptr {Fn(e, "rt.common.ValuePart.")}(i64 {count})")
+        bytes = Got(e, "call ptr {Fn(e, "rt.common.CopyBytes.")}(ptr {part}, i64 {count})")
+        marked = Got(e, "or i64 {count}, -9223372036854775808") // the mark of a block (T15)
+        text = Got(e, "insertvalue %kz.str {Got(e, "insertvalue %kz.str undef, ptr {bytes}, 0")}, i64 {marked}, 1")
+        Line(e, "  store %kz.str {text}, ptr %a0")
+    } else if IsMap(type) {
+        Line(e, "  store ptr null, ptr %a0")
+        taken = Allocated(e, TakenIr(e, type))
+        Line(e, "  store ptr %a0, ptr {taken}")
+        Line(e, "  store i64 {count}, ptr {Got(e, "getelementptr {TakenIr(e, type)}, ptr {taken}, i32 0, i32 1")}")
+        ValueLater(e, taken, OtherHelper(e, "value.takeentry", type))
+    } else {
+        item = ItemType(e, type)
+        size = Got(e, "mul i64 {count}, {StructSize(e, Ir(item))}")
+        block = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {Got(e, "add i64 16, {size}")})")
+        items = Got(e, "trunc i64 {count} to i32")
+        Line(e, "  store i64 1, ptr {block}")
+        Line(e, "  store i32 {items}, ptr {Got(e, "getelementptr i8, ptr {block}, i64 8")}")
+        Line(e, "  store i32 {items}, ptr {Got(e, "getelementptr i8, ptr {block}, i64 12")}")
+        Line(e, "  store ptr {block}, ptr %a0")
+        if Counted(e, item) {
+            ValueLater(e, block, OtherHelper(e, "value.takeitems", type))
+        } else {
+            BytesTaken(e, Got(e, "getelementptr i8, ptr {block}, i64 16"), size)
+        }
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+string Allocated(Emit e, string ir) => Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {StructSize(e, ir)})")
+
+// A union read: its tag, stored where the union is not laid out as an address, and the case of that tag.
+void TakeCase(Emit e, Type type, string done) {
+    tag = NumberTaken(e, 8)
+    niche = Niche(e, type)
+    if niche == "" {
+        Line(e, "  store i8 {tag}, ptr {Got(e, "getelementptr {Ir(type)}, ptr %a0, i32 0, i32 0")}")
+    }
+
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    cases = CasesOf(e, type)
+    for c in cases {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i8 {TagOf(e, c)}, label %{label}"
+    }
+
+    Line(e, "  switch i8 {tag}, label %{other} [{arms} ]")
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        if !IsEmpty(cases[i]) {
+            Line(e, "  call void {OtherHelper(e, "value.take", cases[i])}(ptr {CasePlace(e, type)})")
+        } else if niche != "" {
+            Line(e, "  store {Ir(type)} {niche}, ptr %a0")
+        }
+
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}
+
+// The items of the list's block `%a0`, each written or read by the function of the kind.
+void EachItem(Emit e, Type item, string kind) {
+    count = ItemsIn(e, "%a0")
+    items = Got(e, "getelementptr i8, ptr %a0, i64 16")
+    index = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {index}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Got(e, "load i64, ptr {index}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {i}, {count}")}, label %{body}, label %{done}")
+    Open(e, body)
+    Line(e, "  call void {OtherHelper(e, kind, item)}(ptr {Got(e, "getelementptr {Ir(item)}, ptr {items}, i64 {i}")})")
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {index}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+}
+
+// The fields of the block `%a0` that holds the type, in their order.
+void EachField(Emit e, Type type, string kind) {
+    fields = FieldsOf(e, type)
+    for i in 0..<fields.Count {
+        Line(e, "  call void {OtherHelper(e, kind, fields[i].Type)}(ptr {FieldAt(e, type, "%a0", i)})")
+    }
+}
+
+// The entries of the map's block `%a0` left on the work list. The last put on goes first, and the reader takes the entries in the order written.
+void PutEntries(Emit e, Type type) {
+    each = OpenSlots(e, "%a0", type, false, Label(e))
+    ValueLater(e, each.Slot, OtherHelper(e, "value.putentry", type))
+    CloseSlots(e, each)
+}
+
+// The entry in the map's slot `%a0`: its key whole, with what it left on the work list, since the reader hashes the key before it takes the value, and its
+// value, what that holds left on the list, so that a chain through the values of maps takes no stack at each of its maps.
+void PutEntry(Emit e, Type type) {
+    KeyWhole(e, KeyOfMap(e, type), "value.put", EntryAt(e, type, "%a0", 0))
+    Line(e, "  call void {OtherHelper(e, "value.put", ValueOfMap(e, type))}(ptr {EntryAt(e, type, "%a0", 1)})")
+}
+
+// A key written or read with what it left on the work list, a stack deeper for a chain through the keys of maps alone.
+void KeyWhole(Emit e, Type key, string kind, string place) {
+    mark = Got(e, "call i64 {Fn(e, "rt.common.ValueMark.")}()")
+    Line(e, "  call void {OtherHelper(e, kind, key)}(ptr {place})")
+    Line(e, "  call void {Fn(e, "rt.common.ValueDrain.")}(i64 {mark})")
+}
+
+// The block a map is read by while its entries come: the place of the map, the count of the entries that are left, and a key and a value. It is on the heap,
+// since what the value holds is read from the work list after the call that reads the value ended.
+string TakenIr(Emit e, Type type) => "\{ ptr, i64, {Ir(KeyOfMap(e, type))}, {Ir(ValueOfMap(e, type))} }"
+
+string TakenAt(Emit e, Type type, int part) => Got(e, "getelementptr {TakenIr(e, type)}, ptr %a0, i32 0, i32 {part}")
+
+// The key and the value of the map's next entry read into the block `%a0` (TakenIr), the key whole; what sets the entry waits under what the value left on the
+// work list.
+void TakeEntry(Emit e, Type type) {
+    KeyWhole(e, KeyOfMap(e, type), "value.take", TakenAt(e, type, 2))
+    ValueLater(e, "%a0", OtherHelper(e, "value.setentry", type))
+    Line(e, "  call void {OtherHelper(e, "value.take", ValueOfMap(e, type))}(ptr {TakenAt(e, type, 3)})")
+}
+
+// The entry in the block `%a0`, whole now, set in its map as `map[key] = value` sets it, under the hash of this process, and the entry after it left on the
+// work list, or the block given back.
+void SetTaken(Emit e, Type type) {
+    key = Ir(KeyOfMap(e, type))
+    value = Ir(ValueOfMap(e, type))
+    map = Got(e, "load ptr, ptr {TakenAt(e, type, 0)}")
+    Line(e, "  call void {OtherHelper(e, "map.set", type)}(ptr {map}, {key} {Got(e, "load {key}, ptr {TakenAt(e, type, 2)}")}, {value} {Got(e, "load {value}, ptr {TakenAt(e, type, 3)}")})")
+    left = Got(e, "sub i64 {Got(e, "load i64, ptr {TakenAt(e, type, 1)}")}, 1")
+    more = Label(e)
+    all = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{all}, label %{more}")
+    Open(e, more)
+    Line(e, "  store i64 {left}, ptr {TakenAt(e, type, 1)}")
+    ValueLater(e, "%a0", OtherHelper(e, "value.takeentry", type))
+    Line(e, "  br label %{done}")
+    Open(e, all)
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {StructSize(e, TakenIr(e, type))})")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// D6: the types a block may hold where the type stands: those of its relation, or the type alone.
+List<Type> HeldKinds(Emit e, Type type) => IsKin(e, type) ? Kinds(e, type) : One(type)
+
+// D6: the block `%a0` written as the number of the type it holds, its fields left on the work list.
+void PutBlock(Emit e, Type type) {
+    NumberPut(e, NumberIn(e, "%a0"), 32)
+    kinds = HeldKinds(e, type)
+    labels = ByKind(e, "%a0", kinds)
+    done = Label(e)
+    for i in 0..<kinds.Count {
+        Open(e, labels[i])
+        if FieldsOf(e, kinds[i]).Count > 0 {
+            ValueLater(e, "%a0", OtherHelper(e, "value.putfields", kinds[i]))
+        }
+
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+}
+
+// D6, D8: a block made for the type whose number was written, its fields read from the work list; of a type without fields, its one value.
+void TakeBlock(Emit e, Type type) {
+    number = NumberTaken(e, 32)
+    kinds = HeldKinds(e, type)
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for k in kinds {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {TagOf(e, k)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {number}, label %{other} [{arms} ]")
+    for i in 0..<kinds.Count {
+        Open(e, labels[i])
+        id = TypeName(kinds[i])
+        if FieldsOf(e, kinds[i]).Count == 0 {
+            Line(e, "  ret ptr {Unit(id)}")
+            continue
+        }
+
+        block = Allocated(e, BlockIr(id))
+        Line(e, "  store i64 1, ptr {block}")
+        Line(e, "  store i32 {number}, ptr {Got(e, "getelementptr {BlockIr(id)}, ptr {block}, i32 0, i32 1")}")
+        ValueLater(e, block, OtherHelper(e, "value.takefields", kinds[i]))
+        Line(e, "  ret ptr {block}")
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}

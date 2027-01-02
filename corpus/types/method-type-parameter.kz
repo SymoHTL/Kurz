@@ -1,0 +1,62 @@
+// expect: output
+// | a
+// | 4
+// | 2
+// | s begin sum 1
+// | s end sum
+// | 9
+// | n3
+// | x
+// | 5
+// | 8
+// | [a, b]
+// | k
+// rules: T19
+
+class Shop(string name) {
+    mut int runs = 0
+
+    pub T Same<T>(T value) => value
+
+    pub List<T> Two<T>(T value) => [Same(value), value]
+
+    pub static List<T> Both<T>(T one, T other) => [one, other]
+
+    pub T Within<T>(string what, () => T run) {
+        runs = runs + 1
+        print("{name} begin {what} {runs}")
+        made = run()
+        print("{name} end {what}")
+        return made
+    }
+}
+
+class Box<T>(T item) {
+    pub U Map<U>((T) => U run) => run(item)
+
+    pub Box<U> Put<U>(U other) => Box(other)
+}
+
+data Counter(int N) {
+    pub static T Kept<T>(T value) => value
+
+    pub mut T Step<T>(int more, T value) {
+        N = N + more
+        return value
+    }
+}
+
+shop = Shop("s")
+print(shop.Same("a"))
+print(shop.Same<int>(4))
+print(shop.Two(true).Count)
+print(shop.Within<int>("sum", () => 4 + 5))
+box = Box(3)
+print(box.Map<string>(x => "n{x}"))
+print(box.Put("x").Map<string>(x => x))
+mut counter = Counter(3)
+five = counter.Step(5, 5)
+print(five)
+print(counter.N)
+print(Shop.Both("a", "b"))
+print(Counter.Kept("k"))

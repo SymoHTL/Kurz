@@ -1,0 +1,41 @@
+// expect: output
+// | [3] 6
+// | [3] 6
+// | 7
+// rules: N3, M4
+
+// a `mut` field of a class instance held by a nullable variable or field that a test knows not null is assigned, an item written
+// into its list, and a field in a value it holds assigned, in the instance every reference reaches; the variable need not be
+// `mut`, as for an instance that is not nullable
+data Point(int X)
+
+class Holder {
+    pub mut List<int> Items = [1]
+    pub mut Point At = Point(0)
+}
+
+class Room {
+    pub mut Holder? In = null
+
+    pub void Move(int x) {
+        if In != null {
+            In.At.X = x
+        }
+    }
+}
+
+h = Holder()
+Holder? k = h
+if k != null {
+    k.Items = [2]
+    k.Items[0] = 3
+    k.At.X = 6
+}
+print("{h.Items} {h.At.X}")
+print("{k.Items} {k.At.X}")
+
+room = Room()
+room.Move(5)
+room.In = h
+room.Move(7)
+print(h.At.X)

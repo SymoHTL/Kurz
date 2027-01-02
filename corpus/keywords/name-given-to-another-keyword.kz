@@ -1,0 +1,63 @@
+// expect: output
+// | 5
+// | 5!
+// | 5
+// | 6
+// | 1
+// | 5
+// | 5!
+// | 5
+// | 6
+// | 9
+// | 5
+// | 5!
+// | 5
+// | 6
+// | in 9
+// | 5
+// | 7
+// allow: keywords
+// rules: J7
+
+// a template gives a name of its own to another keyword's name slot, which that keyword's template declares
+keyword named as <name v> <block body> {
+    v = 5
+    print(v)
+    body
+}
+
+// it gives the name of its own slot on
+keyword passed as <name x> <block body> {
+    named as x {
+        print("{x}!")
+        body
+    }
+}
+
+keyword outer <block body> {
+    passed as w {
+        print(w)
+        print(w + 1)
+        body
+    }
+}
+
+outer {
+    print(1)
+}
+
+if true {
+    w = 9
+    outer {
+        print(w)
+        outer {
+            print("in {w}")
+        }
+    }
+}
+
+if true {
+    named as w {
+        print(w + 2)
+    }
+}

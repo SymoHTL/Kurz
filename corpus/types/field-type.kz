@@ -1,0 +1,22 @@
+// expect: output
+// | Tag { Key = 7, Note = Ann }
+// | 8
+// | Tag { Key = Graz, Note = a town }
+// | true false
+// rules: T33
+
+data KeyAttribute : Attribute
+
+data User([Key] int Id, string Name)
+data Town([Key] string Name, int People)
+
+// holds what `V` has as its key: an `int` of a `User`, a `string` of a `Town`
+data Tag<V>(V.FieldType<KeyAttribute> Key, string Note)
+
+bool IsAt<V>(V.FieldType<KeyAttribute> key, Tag<V> tag) => tag.Key == key
+
+ann = Tag<User>(7, "Ann")
+print(ann)
+print(ann.Key + 1)
+print(Tag<Town>("Graz", "a town"))
+print("{IsAt(7, ann)} {IsAt(8, ann)}")

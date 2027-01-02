@@ -1,0 +1,14 @@
+// expect: output
+// | 1 5
+// rules: K14
+
+// empty parentheses are a primary constructor, so that a further one calls it first
+class Tally() {
+    pub mut int Count = 1
+
+    pub Tally(int count) : this() {
+        Count = count
+    }
+}
+
+print("{Tally().Count} {Tally(5).Count}")

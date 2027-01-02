@@ -1,0 +1,531 @@
+// ---- a run of `test --changed` (chapter 20, Y23) ---------------------------------------------------------------------------------
+//
+// The tests that reach what differs from `HEAD`: each whose text (ReachText) no test of the program there has, and every test, with a `note:` that says why,
+// where that cannot be told. What `HEAD` holds is asked of Git as the C# compiler's `Git` asks: each question is one process with fixed arguments and no
+// shell, and nothing the repository's own settings name runs, no monitor of the file system, no filter of `.gitattributes`, no hook, since no question writes
+// the index, and no transport, so that a commit cut short is not fetched.
+
+// What `--changed` reads of version control: whether `HEAD` holds a commit, the program there, null where it holds none, with the text of its `project.kz`, the
+// other files of the program's folder that differ, and those Git was told not to compare.
+data HeadState(bool Commit, List<Source>? Program, Bytes Project, List<string> Others, List<string> Untold, string Home = "")
+
+// The `git` that is asked, and what a hook of Git set for the repository it runs in, each path from the root; none for a submodule, whose are its own.
+data GitRepository(string Git, Map<string, string> Places, bool Windows)
+
+data GitAnswer(int Code, Bytes Output, string Error)
+
+// The files under a folder that differ from `HEAD`, and those whose changes Git was told not to look for, by their paths from it.
+data GitFiles(Map<string, int> Differing, Map<string, int> Untold)
+
+// What Git, or this command for it, says of a question it does not answer, and what the person can do.
+Fail GitRefused(string note, string help = "run `git status` in the program's folder") => Fail(0, help, note)
+
+// The `git` of `PATH`, "" where none is there: by its whole path, since Windows looks for a bare name in the folder of the program first, and a folder of
+// `PATH` that is not from the root would be one of the current folder, which can hold a `git` of the repository.
+string FoundGit(bool windows) {
+    path = EnvironmentText("PATH")
+    for folder in (path == "" && windows ? EnvironmentText("Path") : path).Split(windows ? ";" : ":") {
+        if !IsFromRoot(folder, windows) {
+            continue
+        }
+
+        found = PathWithin(folder, windows ? "git.exe" : "git", windows)
+        if IsPlainFile(found) {
+            return found
+        }
+    }
+
+    return ""
+}
+
+// Whether a path names one place whatever the current folder and drive are.
+bool IsFromRoot(string path, bool windows) {
+    if !windows {
+        return path.StartsWith("/")
+    }
+
+    text = path.Replace("/", "\\")
+    return text.StartsWith("\\\\") || (text.Bytes.Count > 2 && text.Bytes[1] == 58 && text.Bytes[2] == 92)
+}
+
+// Git with these words in the folder, whatever the environment of this command says of a repository.
+Command GitCommand(GitRepository g, string folder, List<string> words) {
+    mut asked = Command.New(g.Git).Args(["--no-pager", "-c", "core.fsmonitor=false"]).Args(words).Dir(folder).Timeout(2min)
+    // the words a missing repository is told by, and neither a lock, a transport, a commit fetched nor a question to the terminal
+    asked = asked.Env("LC_ALL", "C").Env("GIT_OPTIONAL_LOCKS", "0").Env("GIT_ALLOW_PROTOCOL", "none").Env("GIT_NO_LAZY_FETCH", "1").Env("GIT_TERMINAL_PROMPT", "0")
+    asked = asked.Env("GIT_LITERAL_PATHSPECS", "1").EnvRemove("GIT_PREFIX")
+    for name in PlacesOfGit() {
+        place = g.Places[name]
+        asked = place == null ? asked.EnvRemove(name) : asked.Env(name, place)
+    }
+
+    return asked
+}
+
+GitAnswer | Fail AskGit(GitRepository g, string folder, List<string> words) {
+    match GitCommand(g, folder, words).Output() {
+        ProcessOutput o => return GitAnswer(0, o.Stdout, string.FromUtf8Lossy(o.Stderr))
+        ExitError x => return GitAnswer(x.Output.Status.Code, x.Output.Stdout, string.FromUtf8Lossy(x.Output.Stderr))
+        IoError x => return GitRefused(x.Kind == IoKind.TimedOut ? "`{g.Git}` gave no answer within 120 s and was ended" : "{x}")
+    }
+}
+
+List<string> PlacesOfGit() => ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"]
+
+// The repository of the command's own folder. A hook of Git names it by paths from the folder it runs in, which is this command's and not the program's; the work
+// tree of a `GIT_DIR` that is set alone is the one its settings name, as those of a submodule do, else the current folder.
+GitRepository GitHere(string git, bool windows) {
+    mut places = Map<string, string>()
+    for name in PlacesOfGit() {
+        place = EnvironmentText(name)
+        if place != "" {
+            places[name] = WholePath(place, windows)
+        }
+    }
+
+    made = GitRepository(git, places, windows)
+    if !places.ContainsKey("GIT_DIR") || places.ContainsKey("GIT_WORK_TREE") {
+        return made
+    }
+
+    mut top = ""
+    match AskGit(made, ".", ["rev-parse", "--show-toplevel"]) {
+        GitAnswer a => top = a.Code == 0 ? WithoutEnd(string.FromUtf8Lossy(a.Output)) : ""
+        Fail => top = ""
+    }
+    places["GIT_WORK_TREE"] = top == "" ? CurrentFolder(windows) : top
+    return made with { Places = places }
+}
+
+// A line of Git's without the line feed it ends in.
+string WithoutEnd(string line) => line.EndsWith("\n") ? line.Substring(0, line.Bytes.Count - 1) : line
+
+Bytes | Fail GitSaid(GitRepository g, string folder, List<string> words) {
+    asked = AskGit(g, folder, words)
+    if asked.Code == 0 {
+        return asked.Output
+    }
+
+    return GitRefused(asked.Error.Trim() == "" ? "git ended with exit code {asked.Code}" : asked.Error)
+}
+
+// The names of an answer that ends each with a NUL byte; one that is no UTF-8 is read with U+FFFD in place of its bytes.
+List<string> GitNames(Bytes output) {
+    mut names = List<string>()
+    for name in string.FromUtf8Lossy(output).Split("\0") {
+        if name != "" {
+            names.Add(name)
+        }
+    }
+
+    return names
+}
+
+// Whether `PATH` has a `git`, the failure written where not.
+bool HasGit(bool windows) {
+    if FoundGit(windows) != "" {
+        return true
+    }
+
+    Failure("changed (git was not found)", "no folder of PATH holds it", "install Git, or run `kurz test` without --changed")
+    return false
+}
+
+// The state of `HEAD` for the program whose files are `sources` and whose `project.kz` is `project`; null with the failure written.
+HeadState? HeadRead(ProgramPath program, List<Source> sources, Bytes project, bool windows) {
+    if !HasGit(windows) {
+        return null
+    }
+
+    match HeadAsked(GitHere(FoundGit(windows), windows), program, sources, project) {
+        HeadState state => return state
+        Fail f => {
+            if f.Id == "" {
+                Failure("changed (no Git repository)", "--changed runs the tests that reach what differs from HEAD", "run it on a program in a Git repository, or run `kurz test` without --changed")
+            } else {
+                Failure("changed (git failed)", f.Text.Trim().Replace("\n", "\n    "), "{f.Id}, or run `kurz test` without --changed")
+            }
+
+            return null
+        }
+    }
+}
+
+// The state, or why there is none, a failure with no help where no repository holds the program's folder.
+HeadState | Fail HeadAsked(GitRepository g, ProgramPath program, List<Source> sources, Bytes project) {
+    home = HomeOf(program, g.Windows)
+    asked = AskGit(g, home, ["rev-parse", "--show-prefix"])
+    if asked.Code != 0 && asked.Error.ToLower().Contains("not a git repository") {
+        return Fail(0, "", "")
+    }
+
+    GitSaid(g, home, ["rev-parse", "--show-prefix"])
+    commit = AskGit(g, home, ["rev-parse", "--verify", "--quiet", "HEAD^\{commit}"])
+    if commit.Code != 0 {
+        return HeadState(false, null, Bytes(), List<string>(), List<string>())
+    }
+
+    files = FilesDiffering(g, home)
+    mut differing = files.Differing
+    for name, one in files.Untold {
+        differing[name] = 1
+    }
+
+    there = HeadProgram(g, program, sources, project, differing)
+    mut others = BesideProgram(program, files.Differing, g.Windows)
+    mut untold = BesideProgram(program, files.Untold, g.Windows)
+    for folder in sources[0].Outside ?? List<OutsideFolder>() {
+        // S43: a folder outside is asked where it stands, in a repository of its own where it has one, and every file of it is one beside the program
+        found = FilesDiffering(g with { Places = Map<string, string>() }, folder.Path)
+        others.AddRange(SeenOutside(folder, found.Differing))
+        untold.AddRange(SeenOutside(folder, found.Untold))
+    }
+
+    return there with { Others = others, Untold = untold, Home = home }
+}
+
+// Those of the files of a folder outside, by their paths from it, whose change a run sees, each behind the folder's name and in their order: none of a name
+// that starts with a dot and no copy an editor keeps.
+List<string> SeenOutside(OutsideFolder folder, Map<string, int> files) {
+    mut seen = List<string>()
+    for file, one in files {
+        mut told = !file.EndsWith("~")
+        for part in file.Split("/") {
+            told = told && !part.StartsWith(".")
+        }
+
+        if told {
+            seen.Add("{folder.Name}/{file}")
+        }
+    }
+
+    seen.Sort()
+    return seen
+}
+
+// The folder of the program, the one that holds the file where it is one.
+string HomeOf(ProgramPath program, bool windows) {
+    if program.Folder {
+        return ProgramName(program)
+    }
+
+    folder = program.Path.Substring(0, LastPart(program.Path, windows))
+    return folder == "" ? "." : folder
+}
+
+// Whether the program is read from the file of that name, its path from the program's folder, in which a folder that holds a `project.kz` is another project
+// (F10).
+bool ReadsFile(ProgramPath program, string name, bool windows) {
+    if !program.Folder {
+        return IsSamePart(name, After(program.Path, LastPart(program.Path, windows)), windows)
+    }
+
+    parts = name.Split("/")
+    for k in 1..<parts.Count {
+        if IsPlainFile(PathWithin(program.Path, "{string.Join("/", parts[0..<k])}/{ProjectFile()}", windows)) {
+            return false
+        }
+    }
+
+    return IsProjectName(name, windows) || SourcesAmong([name], windows).Count > 0
+}
+
+// The sources of a folder's program among the files, by their paths from it, in their order (FilesOfProgram): none of another project inside it, none with a
+// name on its path that starts with a dot, and not `project.kz`.
+List<string> SourcesAmong(List<string> files, bool windows) {
+    mut projects = List<string>()
+    for file in files {
+        at = LastPart(file, windows)
+        if at > 0 && IsProjectName(After(file, at), windows) {
+            projects.Add(file.Substring(0, at))
+        }
+    }
+
+    mut found = List<string>()
+    for file in files {
+        mut own = file.EndsWith(".kz") && !IsProjectName(After(file, LastPart(file, windows)), windows)
+        for part in file.Split("/") {
+            own = own && !part.StartsWith(".")
+        }
+
+        for project in projects {
+            own = own && !file.StartsWith(project)
+        }
+
+        if own {
+            found.Add(file)
+        }
+    }
+
+    found.Sort()
+    return found
+}
+
+// Those of the files, by their paths from the program's folder with `/` between their names, that stand beside the program's own and that a test can read, in
+// their order: none of a name that starts with a dot, no copy an editor keeps, `users.kz~`, and not what a build makes there.
+List<string> BesideProgram(ProgramPath program, Map<string, int> files, bool windows) {
+    built = ExecutableFor(program, windows, windows)
+    name = After(built, LastPart(built, windows))
+    mut stem = name.Bytes.Count
+    for i in 0..<name.Bytes.Count {
+        stem = name.Bytes[i] == 46 ? i : stem
+    }
+
+    mut beside = List<string>()
+    for file, one in files {
+        mut told = !file.EndsWith("~") && !ReadsFile(program, file, windows) && !IsSamePart(file, name, windows) && !IsSamePart(file, "{name.Substring(0, stem)}.pdb", windows)
+        for part in file.Split("/") {
+            told = told && !part.StartsWith(".")
+        }
+
+        if told {
+            beside.Add(file)
+        }
+    }
+
+    beside.Sort()
+    return beside
+}
+
+// The files under the folder that differ from `HEAD` in the index or the working tree, or are untracked and not ignored, and beside them those whose changes Git
+// was told not to look for (`update-index --assume-unchanged`, `--skip-worktree`). A submodule is asked on its own, since its settings are its own.
+GitFiles | Fail FilesDiffering(GitRepository g, string folder) {
+    mut settings = List<string>()
+    filters = AskGit(g, folder, ["config", "-z", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"])
+    if filters.Code != 0 && filters.Code != 1 { // 1 where no setting has such a name
+        return GitRefused(filters.Error.Trim() == "" ? "git ended with exit code {filters.Code}" : filters.Error)
+    }
+
+    for name in GitNames(filters.Output) {
+        if name.Contains("=") {
+            return GitRefused("the setting `{name}` names a program, and no option of git can leave it out", "give that filter a name with no `=` in the settings of Git")
+        }
+
+        if name.Contains("\uFFFD") {
+            return GitRefused("the setting `{name}` names a program, and its name is no UTF-8", "give that filter a name in UTF-8 in the settings of Git")
+        }
+
+        settings.AddRange(["-c", name.ToLower().EndsWith(".required") ? "{name}=false" : "{name}="])
+    }
+
+    prefix = WithoutEnd(string.FromUtf8Lossy(GitSaid(g, folder, ["rev-parse", "--show-prefix"])))
+    settings.AddRange(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty", "--", "."])
+    mut found = Map<string, int>()
+    for line in GitNames(GitSaid(g, folder, settings)) {
+        // `XY name`, the name from the top of the repository
+        if line.Bytes.Count > 3 && After(line, 3).StartsWith(prefix) {
+            found[After(line, 3 + prefix.Bytes.Count)] = 1
+        }
+    }
+
+    mut untold = Map<string, int>()
+    for line in GitNames(GitSaid(g, folder, ["ls-files", "-z", "-v", "-s", "--", "."])) {
+        // `H 100644 <hash> 0<tab>name`
+        name = After(line, (line.IndexOf("\t") ?? 0) + 1)
+        full = PathWithin(folder, name, g.Windows)
+        mark = line.Bytes[0]
+        skipped = mark == 83 || mark == 115 // `S`, a file that `--skip-worktree` marks, which need not be there, as in a sparse checkout
+        if (skipped || mark >= 97 && mark <= 122) && (!skipped || IsThere(full)) {
+            untold[name] = 1
+        }
+
+        if After(line, 2).StartsWith("160000 ") {
+            if name.Contains("\uFFFD") {
+                return GitRefused("the name of the submodule `{name}` is no UTF-8", "give the folder of that submodule a name in UTF-8")
+            }
+
+            if IsThere("{full}/.git") {
+                inner = FilesDiffering(g with { Places = Map<string, string>() }, full)
+                for file, one in inner.Differing {
+                    found["{name}/{file}"] = 1
+                }
+
+                for file, one in inner.Untold {
+                    untold["{name}/{file}"] = 1
+                }
+            }
+        }
+    }
+
+    for name, one in found {
+        untold.Remove(name)
+    }
+
+    return GitFiles(found, untold)
+}
+
+// The program at `HEAD`, null where it holds none; a file that does not differ is the one of the working tree.
+HeadState | Fail HeadProgram(GitRepository g, ProgramPath program, List<Source> sources, Bytes project, Map<string, int> differing) {
+    home = HomeOf(program, g.Windows)
+    mut blobs = Map<string, string>()
+    mut names = List<string>()
+    for line in GitNames(GitSaid(g, home, program.Folder ? ["ls-tree", "-z", "-r", "HEAD"] : ["ls-tree", "-z", "HEAD"])) { // F10: the folders inside it too
+        // `100644 blob <hash><tab>name`
+        tab = line.IndexOf("\t") ?? 0
+        words = line.Substring(0, tab).Split(" ")
+        if words.Count == 3 && words[1] == "blob" { // no folder or submodule whose name ends with `.kz`
+            name = After(line, tab + 1)
+            blobs[name] = words[0].StartsWith("100") ? words[2] : "link {words[2]}"
+            if program.Folder || ReadsFile(program, name, g.Windows) {
+                names.Add(name)
+            }
+        }
+    }
+
+    names = program.Folder ? SourcesAmong(names, g.Windows) : names
+    names.Sort()
+    none = HeadState(true, null, Bytes(), List<string>(), List<string>())
+    if names.Count == 0 || (program.Folder && !blobs.ContainsKey(ProjectFile())) {
+        return none
+    }
+
+    mut files = List<Source>()
+    if !program.Folder {
+        names = names[0..<1]
+    }
+
+    for name in names {
+        shown = program.Folder ? PathWithin(program.Path, name, g.Windows) : program.Path
+        mut Bytes? now = null
+        for s in sources {
+            if s.Folder == "" && s.Path == shown {
+                now = s.Text
+            }
+        }
+
+        files.Add(Source(shown, BlobOf(g, home, name, blobs[name] ?? "", differing, now), "", program.Folder ? InnerFolder(ProgramPath("", true), name, g.Windows) : ""))
+    }
+
+    there = program.Folder ? BlobOf(g, home, ProjectFile(), blobs[ProjectFile()] ?? "", differing, project) : Bytes()
+    return none with { Program = files, Project = there }
+}
+
+// The text of a file at `HEAD`: `now`, that of the working tree, where it does not differ and is no link, since no commit holds what a link leads to under
+// its name.
+Bytes | Fail BlobOf(GitRepository g, string home, string name, string blob, Map<string, int> differing, Bytes? now) {
+    if now != null && !differing.ContainsKey(name) && !blob.StartsWith("link ") {
+        return now
+    }
+
+    return GitSaid(g, home, ["cat-file", "blob", blob.StartsWith("link ") ? After(blob, 5) : blob])
+}
+
+// The text of the `project.kz` of a program that is a folder, which a test can read, and nothing for one of a file.
+Bytes ProjectText(ProgramPath program, bool windows) {
+    if !program.Folder {
+        return Bytes()
+    }
+
+    return File.ReadAll(PathWithin(program.Path, ProjectFile(), windows)) else {
+        IoError => Bytes() // the program was read a moment before (ReadProgram)
+    }
+}
+
+// ---- the tests that run ----
+
+// The tests, each that no change reaches left out (Picks), with why every one runs where that cannot be told, "" where it was.
+data TestsReached(List<TestEntry> Tests, string Why)
+
+// Why every test runs, whatever a program at `HEAD` holds; "" where one stands there to compare.
+string AllRun(HeadState head) {
+    if !head.Commit {
+        return "HEAD holds no commit"
+    }
+
+    if head.Others.Count > 0 {
+        return "{head.Others[0]}{(head.Others.Count == 1 ? " differs" : " and {head.Others.Count - 1} more differ")} from HEAD, and a test can read any file of the folder"
+    }
+
+    if head.Untold.Count > 0 {
+        return "Git was told not to compare {head.Untold[0]}{(head.Untold.Count == 1 ? "" : " and {head.Untold.Count - 1} more")}, and a test can read any file of the folder"
+    }
+
+    return head.Program == null ? "HEAD does not hold the program" : ""
+}
+
+// The tests of the program `sources` against those of the program at `HEAD`, which is built as this one is, its lints and its errors said nowhere; one that a
+// build does not take, or whose `project.kz` holds a line that the build does not read, runs every test.
+TestsReached ReachedOf(HeadState head, List<Source> sources, Bytes project, List<TestEntry> tests, List<string> allow, Runtime runtime, ulong seed) {
+    why = AllRun(head)
+    mut there = head.Program ?? List<Source>()
+    if why != "" {
+        return TestsReached(tests, why)
+    }
+
+    broken = TestsReached(tests, "the program at HEAD does not compile")
+    lines = ProjectRead(head.Project, head.Home, runtime.Windows) else {
+        Fail => return broken
+    }
+    mut granted = allow // R7: those of the command, and with them those the `project.kz` at `HEAD` gives
+    GrantsAdded(mut granted, lines.Grants)
+    for i in 0..<there.Count {
+        there[i] = there[i] with { Outside = lines.Outside }
+    }
+
+    mut own = 0
+    mut same = true
+    for s in sources {
+        if s.Folder != "" {
+            there.Add(s)
+        } else {
+            same = same && own < there.Count && there[own].Folder == "" && there[own].Path == s.Path && there[own].Text == s.Text
+            own = own + 1
+        }
+    }
+
+    same = same && there.Count == sources.Count
+    mut before = tests
+    if !same {
+        made = Targeted(there, runtime.Build == "release", granted, runtime, seed, null, Errors(List<Fail>())) else {
+            Fail => return broken
+        }
+        before = made.Tests
+        before.AddRange(SamplesOf(there, false))
+    }
+
+    old = ReachRead(there, head.Project) else {
+        Fail => return broken
+    }
+    now = ReachRead(sources, project) else {
+        Fail => return broken
+    }
+    mut texts = Map<string, int>()
+    for test in before {
+        texts[ReachText(old, test)] = 1
+    }
+
+    mut reached = List<TestEntry>()
+    for test in tests {
+        text = ReachText(now, test)
+        reached.Add(test with { Left = text != "" && texts.ContainsKey(text) })
+    }
+
+    return TestsReached(reached, "")
+}
+
+// The tests of a run of `--changed`, once the program compiled and before clang builds it; null where none runs, its line written.
+List<TestEntry>? ChangedTests(HeadState head, List<Source> sources, Bytes project, List<TestEntry> tests, TestChoice choice, List<string> allow, Runtime runtime, ulong seed) {
+    found = ReachedOf(head, sources, project, tests, allow, runtime, seed)
+    if found.Why != "" {
+        eprint("note: every test runs: {found.Why}")
+    }
+
+    mut reached = 0
+    mut picked = 0
+    for test in found.Tests {
+        reached = reached + (test.Left ? 0 : 1)
+        picked = picked + (Picks(choice, test) ? 1 : 0)
+    }
+
+    if picked > 0 {
+        return found.Tests
+    }
+
+    if reached == 0 {
+        eprint("error: no test reaches a change since HEAD\n  help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test")
+    } else {
+        eprint("error: no picked test reaches a change since HEAD\n  note: {reached} that --filter, --only and --exclude leave out {(reached == 1 ? "does" : "do")}\n  help: run `kurz test --changed` without them")
+    }
+
+    return null
+}

@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: T40
+
+// the condition is a `bool`: an `int` is no condition
+n = 7
+print(n ? 1 : 2)

@@ -1,0 +1,10 @@
+// expect: throws index-out-of-range at 9
+// | 0
+// rules: X15
+
+n = 0
+tb = TextBuilder(n)
+print(tb.Bytes.Count)
+// the line under the error line names the capacity: `capacity -1 is negative`
+less = TextBuilder(n - 1)
+print(less.Bytes.Count)

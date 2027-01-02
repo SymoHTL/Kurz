@@ -1,0 +1,18 @@
+// expect: output
+// | Plain { N = 3 }
+// rules: D6
+
+data Plain(int N)
+
+data Sub<U>(U X) : Plain
+
+void Show(Plain p) {
+    print(p)
+}
+
+// nothing calls it, and it alone names this `Sub`
+void Unreached() {
+    Show(Sub<int>(1, 2))
+}
+
+Show(Plain(3))

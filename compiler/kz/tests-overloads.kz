@@ -1,0 +1,325 @@
+// ---- how a call of a name with more than one function weighs its arguments (F13, O4, M11) -------------------------------------------
+
+string Finding() => "data NotFound\nint | NotFound Find(int id) \{\n    if id == 1 \{\n        return 10\n    }\n    return NotFound\n}\n"
+
+test "a lambda fits a function by the count of its parameters, and says nothing against an exact fit (F13, F11)" {
+    each = "void Each((int) => void f) \{\n    f(1)\n}\nvoid Each((int, int) => void f) \{\n    f(1, 2)\n}\n"
+    check(Writes("{each}Each((a) => print(a))\n", "call void @\"f.Each.1\"("))
+    check(Writes("{each}Each((a, b) => print(a + b))\n", "call void @\"f.Each.4\"("))
+    check(Verdict("{each}Each(() => print(1))\n") == "7 argument-mismatch")
+    check(Verdict("void Each((int) => void f) \{\n    f(1)\n}\nvoid Each((string) => void f) \{\n    f(\"x\")\n}\nEach((a) => print(1))\n") == "7 ambiguous-call")
+    // the other argument picks
+    other = "void Each((int) => void f, int n) \{\n    f(n)\n}\nvoid Each((int) => void f, long n) \{\n    f(2)\n}\n"
+    check(Writes("{other}Each((a) => print(a), 7)\n", "call void @\"f.Each.1\"(") && Writes("{other}Each((a) => print(a), 7L)\n", "call void @\"f.Each.4\"("))
+    check(Writes("void Each(((int) => void)? f) \{\n    print(1)\n}\nvoid Each(int f) \{\n    print(f)\n}\nEach((a) => print(a))\n", "call void @\"f.Each.1\"("))
+}
+
+test "a lambda picks the function its body builds for, and one that takes its value before one that takes none (F13, F7)" {
+    pair = "void Do(() => void f) \{\n    f()\n}\nvoid Do(() => int f) \{\n    print(f())\n}\nint Four() => 4\n"
+    none = "call void @\"f.Do.1\"("
+    value = "call void @\"f.Do.4\"("
+    check(Writes("{pair}Do(() => Four())\n", value) && Writes("{pair}Do(() => 5)\nprint(Four())\n", value))
+    check(Writes("{pair}Do(() => \{\n    return Four()\n})\n", value) && Writes("{pair}Do(() => \{\n    Four()\n})\n", none))
+    check(Writes("{pair}Do(() => print(Four()))\n", none) && Writes("{pair}() => void quiet = () => Four()\nDo(quiet)\n", none))
+    // the value a `return` gives fits no `void` result, a call's among them, whose own error goes first (F3, F4)
+    dropped = "{Finding()}int Four() => 4\nvoid Say(int n) \{\n    return "
+    check(Verdict("{dropped}Four()\n}\nSay(1)\n") == "10 type-mismatch" && Verdict("{dropped}print(n)\n}\nSay(Four())\n") == "10 type-mismatch")
+    check(Verdict("{dropped}Find(n)\n}\nSay(Four())\n") == "10 unlisted-case" && Verdict("{dropped}n.hash\n}\nSay(Four())\n") == "10 unknown-name")
+    // before the function without type parameters, and not before one that uses no default
+    generic = "void Do(() => void f) \{\n    f()\n}\nT Do<T>(() => T f) => f()\nint Four() => 4\n"
+    check(Writes("{generic}print(Do(() => Four()))\n", "call i32 @\"f.Do<int>.") && Writes("{generic}Do(() => \{\n    Four()\n})\n", none))
+    check(Writes("void Do(() => void f) \{\n    f()\n}\nvoid Do(() => int f, int n = 0) \{\n    print(f() + n)\n}\nint Four() => 4\nDo(() => Four())\n", none))
+    cross = "void Do(() => int f, () => void g) \{\n    print(f())\n    g()\n}\nvoid Do(() => void f, () => int g) \{\n    print(g())\n    f()\n}\nint Four() => 4\n"
+    check(Verdict("{cross}Do(() => Four(), () => Four())\n") == "10 ambiguous-call")
+}
+
+test "a call of a name with several functions stands as an argument of another such call, with the result of the one it picks (F13)" {
+    two = "int V(int n) => n + 1\nstring V(string s) => \"<\{s}>\"\nint R(string s) => 1\nstring R(int n) => \"n\"\n"
+    check(Verdict("{two}int a = R(V(\"x\"))\nstring b = R(V(1))\nint c = R(R(V(V(4))))\nprint(\"\{a} \{b} \{c}\")\n") == "ok true")
+    check(Verdict("{two}string a = R(V(\"x\"))\nprint(a)\n") == "5 type-mismatch")
+    // the inner call's own error stands alone
+    check(Verdict("{two}print(R(V(true)))\n") == "5 argument-mismatch")
+    check(Verdict("{two}held = 1 > 2 ? V(1) : V(2)\nint kept = held\nprint(kept)\n") == "ok true")
+    // the functions of one result give it whichever of them is picked, and one that lists cases gives its success
+    same = "string W(int n) => \"i\"\nstring W(string s) => s\nint R(string s) => 1\nstring R(int n) => \"n\"\n"
+    check(Verdict("{same}int a = R(W(1))\nprint(a)\n") == "ok true")
+    check(Verdict("int | ParseError V(string s) => int.Parse(s)\nint | ParseError V(int n) => n\nint R(string s) => 1\nstring R(int n) => \"n\"\nstring a = R(V(\"1\") else \{ ParseError => 0 })\nprint(a)\n") == "ok true")
+    check(Verdict("void V(int n) \{\n    print(n)\n}\nvoid V(string s) \{\n    print(s)\n}\nint R(string s) => 1\nint R(int n) => 2\nprint(R(V(1)))\n") == "9 syntax")
+}
+
+test "a call of a method of several of its name stands so too, on an instance, by the name of its type and by its name alone (F12, F13, K7)" {
+    r = "int R(string s) => 1\nstring R(int n) => \"n\"\n"
+    c = "class C(int N) \{\n    pub int F(int x) => x + N\n    pub string F(string s) => s\n    pub static int G(int x) => x\n    pub static string G(string s) => s\n"
+    check(Verdict("{r}{c}}\nstring a = R(C(1).F(2))\nint b = R(C(1).F(\"q\"))\nstring d = R(C.G(2))\nint f = R(C.G(\"q\"))\nprint(\"\{a} \{b} \{d} \{f}\")\n") == "ok true")
+    check(Verdict("{r}{c}    pub string A() => R(F(1))\n    pub int B() => R(F(\"q\"))\n    pub static string D() => R(G(1))\n    pub static int E() => R(G(\"q\"))\n}\nprint(C(1).A())\n") == "ok true")
+    check(Verdict("{r}{c}    pub int A() => R(F(1))\n}\nprint(C(1).A())\n") == "8 type-mismatch")
+    check(Verdict("{r}{c}}\nprint(R(C(1).F(true)))\n") == "9 argument-mismatch")
+    check(Verdict("{r}data D(int N) \{\n    pub int F(int x) => x + N\n    pub string F(string s) => s\n}\nstring a = R(D(1).F(2))\nint b = R(D(1).F(\"q\"))\nprint(\"\{a} \{b}\")\n") == "ok true")
+}
+
+test "a call in generic code picks among the functions of a name on its text, and by its types where it may hand one to a function that reads it (F13, T19, T33)" {
+    two = "string Of(int n) => \"int\"\nstring Of<T>(T x) => \"any\"\n"
+    // in the copy for `int`, `x` takes the function its text picked, and `3` the other one
+    both = "{two}string Both<T>(T x) => \"\{Of(x)}\{Of(3)}\"\nprint(Both(1))\n"
+    check(Verdict(both) == "ok true")
+    check(Writes(both, "@\"f.Of<int>.2\"(i32 %t2)") && Writes(both, "@\"f.Of.1\"(i32 3)"))
+    check(Verdict("{two}class Box<T>(T Value) \{\n    pub string Both() => \"\{Of(Value)}\{Of(3)}\"\n}\nprint(Box(1).Both())\n") == "ok true")
+    reads = "string Kind<T>(T x) => match T.Kind \{\n    TypeKind.Int => \"int\"\n    else => \"other\"\n}\n"
+    told = "{reads}string Told(int n) => \"int\"\nstring Told<T>(T x) => Kind(x)\nstring Tell<T>(T x) => Told(x)\n"
+    check(Verdict("{told}print(Tell(1))\nprint(Tell(\"a\"))\n") == "ok true" && !Writes("{told}print(Tell(1))\n", "@\"f.Told<int>."))
+    // a function with a limit hands its type on as one without
+    check(Verdict("{told.Replace("Tell<T>", "Tell<T: Crosses>")}print(Tell(1))\nprint(Tell(\"a\"))\n") == "ok true")
+    // one that hands its type on to such a function, by the one function of the name that takes the arguments, is read in its copies alone, whatever
+    // its text would say
+    only = "{reads}string Told(string b) => b\nstring Told<T>(T x, int n) => \"\{Kind(x)}\{n}\"\nstring Tell<T: Crosses>(T x) \{\n    same = x == x\n"
+    check(Verdict("{only}    return same ? Told<T>(x, 1) : \"\"\n}\nprint(Tell(1))\nprint(Tell(\"a\"))\nprint(Told(\"b\"))\n") == "ok true")
+    check(Verdict("{only}    return same ? Told(x, 1) : \"\"\n}\nprint(Tell(1))\n") == "ok true")
+    // what a text hands on behind an error of it is not known
+    check(Verdict("{only}    return same ? Told(\"c\") : \"\"\n}\nprint(Tell(1))\n") == "9 not supported")
+    // a value of a type parameter with a limit is one of the limit's type and of no nearer one, whatever class a copy stands for
+    shaped = "interface Shape \{\n    int Area()\n}\nclass Square(int S) : Shape \{\n    pub int Area() => S * S\n}\n"
+    pair = "{shaped}int P(Shape s) => 1\nint P(Square s) => 2\n"
+    limited = "{pair}int F<T: Shape>(T x, Square q) => P(x) * 10 + P(q)\nprint(F(Square(3), Square(4)))\n"
+    check(Verdict(limited) == "ok true" && Writes(limited, "@\"f.P.7\"(") && Writes(limited, "@\"f.P.8\"("))
+    check(WritesWithin("{pair}class Box<T: Shape>(T Value) \{\n    pub int Say() => P(Value)\n}\nprint(Box(Square(3)).Say())\n", "define internal i32 @\"f.Box<Square>.Say.", "@\"f.P.7\"("))
+    check(Verdict("{shaped}class Pen(int W) \{\n    pub int Draw(Shape s) => W\n    pub int Draw(Square s) => 0 - W\n}\nint F<T: Shape>(Pen p, T x) => p.Draw(x)\nprint(F(Pen(1), Square(3)))\n") == "ok true")
+    // a lambda without a written type, whose body picks; two of one line that look alike and pick two functions are not told apart
+    run = "{two}string Run<T>(T x, (T) => string f) => f(x)\nstring Both<T>(T x) => "
+    check(Verdict("{run}Run(x, a => Of(a))\nprint(Both(1))\n") == "ok true")
+    check(Verdict("{run}\"\{Run(x, a => Of(a))}\{Run(3, a => Of(a))}\"\nprint(Both(1))\n") == "4 not supported")
+}
+
+test "a field or a method stands before a function of its name, and a `data` type before a method of another type (V9, D3, T19)" {
+    place = "class Place(string Name) \{\n    pub void Put(string s) => print(\"\{Name}\{s}\")\n}\n"
+    check(Verdict("{place}data Table<K>(Place On) \{\n    pub void Put(K key) => On.Put(\"k\")\n}\nint On<T>(T x) => 1\nTable<int>(Place(\"a\")).Put(On(1))\n") == "ok true")
+    read = "data Read<T>(T Value)\nclass Shop(int N) \{\n    pub R Read<R: Crosses>((int) => R f) => f(N)\n}\nT Next<T>(int r) => match T.Kind \{\n    TypeKind.Short => short(r)\n    else => throw \"none\"\n}\n"
+    value = "Read<T> ValueOf<T>(int r, bool b) \{\n    match T.Kind \{\n        TypeKind.Short => return Read<T>(b ? Next<T>(r) : short(r + 1))\n        else => throw \"no row\"\n    }\n}\n"
+    check(Verdict("{read}{value}print(ValueOf<short>(3, true).Value)\nprint(Shop(3).Read(n => n + 1))\n") == "ok true")
+}
+
+test "an argument whose type its form does not tell is read apart for it, once for a call inside another one (T27, F13, issue K1159)" {
+    same = "T Same<T>(T x) => x\nint? Found() => 3\nint n = 5\nshort s = 3\nprint(\"\{n} \{s}\")\n"
+    for argument in ["~n", "-s", "Found() ?? 3", "[1, 2][0..<1]", "[~n, 2]", "[[1, 2][0..<1]]"] {
+        check(Verdict("{same}print(Same({argument}))\n") == "ok true")
+    }
+
+    mut nest = "n"
+    for i in 0..<20 {
+        nest = "Same(~{nest})"
+    }
+
+    check(Verdict("{same}print({nest})\n") == "ok true")
+    // and so is the error of one, which each call around it would read three times more
+    list = "List<T> One<T>(List<T> xs) => xs\n"
+    check(Verdict("{list}print({Nest(12, "One([", "nothing", "])")})\n") == "2 unknown-name")
+    check(Verdict("{same}print({Nest(20, "Same(", "int.Parse(3)", ")")})\n") == "6 type-mismatch")
+    // the cases of a call that nothing handles may be the parameter's
+    check(Verdict("int | ParseError Read(string s) => int.Parse(s)\nT Same<T>(T x) => x\nprint(Same(Read(\"1\") + 1))\n") == "3 not supported")
+}
+
+test "a parameter of a generic class's method has a default, a constant of its type on the text of the class (F12, T19)" {
+    a = "class A<T>(T N) \{\n    pub int F(int x, int y = 4) => x + y\n    pub T? G(T? x = null) => x\n    pub T Of(bool twice = false) => N\n}\n"
+    check(Verdict("{a}one = A<int>(3)\nprint(\"\{one.F(1)} \{one.F(1, 2)} \{one.F(1, y: 3)} \{one.Of()} \{one.G() ?? 5}\")\nprint(A<string>(\"q\").G(\"x\") ?? \"none\")\n") == "ok true")
+    check(Writes("{a}print(A<int>(3).F(1))\n", ", i32 1, i32 4)"))
+    check(Verdict("{a}print(A<int>(3).F())\n") == "6 argument-mismatch")
+    check(Verdict("class A<T>(T N) \{\n    pub int F(int x = \"a\") => x\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class A<T>(T N) \{\n    pub T F(T x = 1) => x\n}\nprint(A<int>(3).F())\n") == "2 type-mismatch")
+    check(Verdict("class A<T>(T N, int M) \{\n    pub int F(int x = M) => x\n}\nprint(A<int>(3, 4).F())\n") == "2 default-not-constant")
+    check(Verdict("class A<T>(T N) \{\n    pub int F(A<T> other = this) => 1\n}\nprint(A<int>(3).F())\n") == "2 default-not-constant")
+    check(Verdict("class A<T>(T N) \{\n    pub int F(int x, int y = 1) => x + y\n    pub int F(string s, int y = 1) => y\n}\na = A<int>(3)\nprint(a.F(1) + a.F(\"abc\"))\n") == "ok true")
+    check(Verdict("actor A<T>(int N) \{\n    pub int F(int x = 5) => x + N\n}\na = spawn A<string>(3)\nprint(a.F() + a.F(2))\n") == "ok true")
+}
+
+test "of several functions a lambda fits, the one whose result is nearest to what its body gives wins (F13, F14)" {
+    size = "void Of(() => long f) \{\n    print(f())\n}\nvoid Of(() => int f) \{\n    print(f())\n}\nint five = 5\n"
+    check(Writes("{size}Of(() => five)\n", "call void @\"f.Of.4\"(") && Writes("{size}Of(() => 6)\nprint(five)\n", "call void @\"f.Of.4\"("))
+    check(Writes("{size}Of(() => 6L)\nprint(five)\n", "call void @\"f.Of.1\"("))
+    narrow = "void Of(() => long f) \{\n    print(f())\n}\nvoid Of(() => short f) \{\n    print(f())\n}\n"
+    check(Writes("{narrow}Of(() => 6)\n", "call void @\"f.Of.1\"("))
+    own = "data User(string Name)\ndata Order(int Number)\nvoid Of((User) => string f) \{\n    print(f(User(\"a\")))\n}\nvoid Of((Order) => int f) \{\n    print(f(Order(1)))\n}\n"
+    check(Writes("{own}Of(x => x.Name)\n", "call void @\"f.Of.3\"(") && Writes("{own}Of(x => x.Number)\n", "call void @\"f.Of.6\"("))
+    check(Verdict("data NotFound\nvoid Of(() => int f) \{\n    print(f())\n}\nvoid Of(() => int | NotFound f) \{\n    print(1)\n}\nOf(() => 5)\n") == "8 ambiguous-call")
+    lists = "void Of(() => List<long> f) \{\n    print(f().Count)\n}\nvoid Of(() => List<int> f) \{\n    print(f().Count)\n}\nint five = 5\n"
+    check(Writes("{lists}Of(() => [6])\nprint(five)\n", "call void @\"f.Of.4\"(") && Writes("{lists}Of(() => [6L])\nprint(five)\n", "call void @\"f.Of.1\"("))
+    check(Writes("{size}Of(() => five > 4 ? 1 : 2)\n", "call void @\"f.Of.4\"("))
+    // another argument picks before the lambda does
+    check(Writes("void At(long n, () => int f) \{\n    print(f() + int(n))\n}\nvoid At(int n, () => void f) \{\n    f()\n    print(n)\n}\nint Four() => 4\nk = 1\nAt(k, () => Four())\n", "call void @\"f.At.4\"("))
+}
+
+test "a lambda that fits no function has the error its body has under each, else the call is argument-mismatch (F13, E1)" {
+    pair = "void Do(() => void f) \{\n    f()\n}\nvoid Do(() => int f) \{\n    print(f())\n}\n"
+    check(Verdict("{pair}Do(() => \"four\")\n") == "7 argument-mismatch" && Verdict("{pair}Do(() => nothing)\n") == "7 unknown-name")
+    user = "data User(string Name)\nvoid Of((User) => string f) \{\n    print(f(User(\"a\")))\n}\nvoid Of((User) => int f) \{\n    print(f(User(\"a\")))\n}\n"
+    check(Verdict("{user}Of(x => x.Nope)\n") == "8 unknown-name")
+    // the error a body meets first decides
+    two = "data User(string Name)\ndata Order(int Number)\nvoid Of((User) => int f) \{\n    print(f(User(\"a\")))\n}\nvoid Of((Order) => int f) \{\n    print(f(Order(1)))\n}\n"
+    check(Verdict("{two}Of(u => \{\n    x = u.Name\n    print(x)\n    return nothing\n})\n") == "9 argument-mismatch")
+    alike = "void Of(int n, () => int f) \{\n    print(f() + n)\n}\nvoid Of(long n, () => int f) \{\n    print(f())\n    print(n)\n}\nshort s = 1\n"
+    check(Verdict("{alike}Of(s, () => \"x\")\n") == "9 ambiguous-call")
+    // the text says what picks one where the functions left differ at the lambda, and nowhere else
+    check(ErrorText("{alike}Of(s, () => 5)\n").EndsWith("(F13)"))
+    wide = "void Of(() => long f) \{\n    print(f())\n}\nvoid Of(() => double f) \{\n    print(f())\n}\n"
+    check(Verdict("{wide}Of(() => 5)\n") == "7 ambiguous-call" && !ErrorText("{wide}Of(() => 5)\n").EndsWith("(F13)"))
+}
+
+test "a lambda with written types fits a union by its own type (F13, F7, D9)" {
+    step = "union Step((int) => int, string)\n"
+    show = "{step}void Show(Step s) \{\n    print(1)\n}\nvoid Show(int n) \{\n    print(n)\n}\n"
+    check(Writes("{show}Show((int n) => n + 1)\n", "call void @\"f.Show.2\"("))
+    check(Writes("{show}Show((int n) => \{\n    if n > 1 \{\n        return 2\n    }\n    return n\n})\n", "call void @\"f.Show.2\"("))
+    // another result, another parameter and another count are no value of the union
+    check(Verdict("{show}Show((int n) => \"a\")\n") == "8 argument-mismatch" && Verdict("{show}Show((bool b) => 1)\n") == "8 argument-mismatch")
+    check(Verdict("{show}Show((int n, int k) => n)\n") == "8 argument-mismatch")
+    // a lambda without the types has none of its own, and the union gives it none before the pick
+    check(Verdict("{show}Show(n => n + 1)\n") == "8 argument-mismatch")
+    // E1: the error of the body stands alone
+    check(Verdict("{show}Show((int n) => missing)\n") == "8 unknown-name" && Verdict("{show}Show((bool b) => missing)\n") == "8 argument-mismatch")
+    // F13: the function that takes the lambda's type itself is the exact one, in either order
+    plain = "void Show((int) => int f) \{\n    print(f(1))\n}\n"
+    check(Writes("{show}{plain}Show((int n) => n + 1)\n", "call void @\"f.Show.8\"("))
+    check(Writes("{step}{plain}void Show(Step s) \{\n    print(1)\n}\nShow((int n) => n + 1)\n", "call void @\"f.Show.2\"("))
+    // of two unions the one that has the type as a case, and with it in both neither
+    other = "union Other((int) => string, bool)\nvoid Show(Other o) \{\n    print(2)\n}\n"
+    check(Writes("{show}{other}Show((int n) => \"a\")\n", "call void @\"f.Show.9\"("))
+    check(Verdict("{show}{other}Show((int n) => missing)\n") == "12 ambiguous-call")
+    check(Verdict("{show}union Third((int) => int, bool)\nvoid Show(Third t) \{\n    print(3)\n}\nShow((int n) => n)\n") == "12 ambiguous-call")
+    // a union in a union, `T?` around a union, a method, a `base` call and a `mut` parameter, which wants its word at the call (M7)
+    check(Writes("{step}union Outer(Step, bool)\nvoid Show(Outer o) \{\n    print(1)\n}\nvoid Show(int n) \{\n    print(n)\n}\nShow((int n) => n + 1)\n", "call void @\"f.Show.3\"("))
+    check(Writes("{step}void Show(Step? s) \{\n    print(1)\n}\nvoid Show(int n) \{\n    print(n)\n}\nShow((int n) => n + 1)\n", "call void @\"f.Show.2\"("))
+    check(Verdict("{step}class Machine(int N) \{\n    pub void Run(Step s) \{\n        print(1)\n    }\n    pub void Run(int n) \{\n        print(n)\n    }\n}\nMachine(1).Run((int n) => n + 1)\n") == "ok true")
+    machine = "{step}class Machine(int N) \{\n    pub Machine(Step s) : this(3) \{\n        print(1)\n    }\n}\n"
+    check(Verdict("{machine}class Fast(int Speed) : Machine((int n) => n + Speed)\nprint(Fast(1).N)\n") == "ok true")
+    check(Verdict("{machine}class Fast(int Speed) : Machine((bool b) => Speed)\nprint(Fast(1).N)\n") == "7 argument-mismatch")
+    check(Verdict("{step}void Show(mut Step s) \{\n    print(1)\n}\nvoid Show(int n) \{\n    print(n)\n}\nShow((int n) => n + 1)\n") == "8 mut-at-call")
+}
+
+// A chain of 61 unions, a line for each, from the third on with the two before it as its cases: a walk of every path reads the first one some
+// 10^12 times.
+string UnionChain(string first) {
+    mut lines = ["union U0({first}, string)", "union U1(U0, bool)"]
+    for i in 2..60 {
+        lines.Add("union U{i}(U{i - 1}, U{i - 2})")
+    }
+
+    return "{string.Join("\n", lines)}\n"
+}
+
+test "a union that several cases of another list is asked once (F13, D9)" {
+    take = "void Take(U60 v) \{\n    print(1)\n}\n"
+    other = "void Take(int n) \{\n    print(n)\n}\n"
+    number = "{UnionChain("int")}{take}"
+    called = "{UnionChain("(int) => int")}{take}"
+    // no value of a union but one of its first
+    check(Verdict("{number}Take((int x) => x)\n") == "65 type-mismatch" && Verdict("{number}Take([5])\n") == "65 type-mismatch")
+    check(Verdict("{number}Take(5)\n") == "ok true")
+    // the pick among functions reads the function types of the whole chain
+    check(Writes("{called}{other}Take((int x) => x)\n", "call void @\"f.Take.62\"(") && Writes("{called}{other}Take(5)\n", "call void @\"f.Take.65\"("))
+    check(Verdict("{number}{other}Take((bool x) => x)\n") == "68 argument-mismatch")
+}
+
+test "lambdas with written types inside one another are read for the pick as often as the square of their depth (F13, F7)" {
+    // issue K1109: each once for the type of its own and under the union at every reading of the body around it, as issue K1086 holds the others
+    show = "union Step((int) => int, string)\nint Show(Step s) => 1\nint Show(int n) => n\n"
+    for levels in [1, 2, 3, 4] {
+        check(BodiesRead("{show}print({Nest(levels, "Show((int v#) => ", "5", ")")})\n") == levels + levels * (levels + 1) / 2)
+        check(Verdict("{show}print({Nest(levels, "Show((int v#) => ", "\n    nothing", ")")})\n") == "5 unknown-name")
+    }
+}
+
+test "an operation of an integer and a literal with a suffix or a fraction is weighed by both types, in either order (F13, L10, T9, T23)" {
+    sized = "void Show(int n) \{\n    print(n)\n}\nvoid Show(decimal n) \{\n    print(n)\n}\ni = 2\n"
+    check(Writes("{sized}Show(i + 1)\n", "call void @\"f.Show.1\"("))
+    longer = "void Show(int n) \{\n    print(n)\n}\nvoid Show(long n) \{\n    print(n)\n}\ni = 2\n"
+    check(Writes("{longer}Show(i + 2L)\n", "call void @\"f.Show.4\"(") && Writes("{longer}Show(2L * i)\n", "call void @\"f.Show.4\"("))
+    check(Writes("{longer}Show(i + ~2)\n", "call void @\"f.Show.1\"(") && Writes("{longer}Show((1 << 2) + i)\n", "call void @\"f.Show.1\"("))
+    check(Writes("{longer}Show(i + 2)\n", "call void @\"f.Show.1\"(") && Verdict("{longer}Show(i + 3000000000)\n") == "8 constant-overflow")
+    real = "void Show(int n) \{\n    print(n)\n}\nvoid Show(double n) \{\n    print(n)\n}\ni = 2\n"
+    check(Writes("{real}Show(i + 1.5)\n", "call void @\"f.Show.4\"(") && Writes("{real}Show(1.5 * i)\n", "call void @\"f.Show.4\"("))
+    check(Writes("{real}d = 1.5\nShow(d + i)\n", "call void @\"f.Show.4\"(") && Writes("{real}d = 1.5\nShow(i * d)\n", "call void @\"f.Show.4\"("))
+    check(Writes("{sized}Show(i + 1.5m)\n", "call void @\"f.Show.4\"(") && Writes("{sized}Show(1.5m * i)\n", "call void @\"f.Show.4\"("))
+    check(Writes("{sized}d = 1.5m\nShow(d + 1)\nprint(i)\n", "call void @\"f.Show.4\"(") && Writes("{sized}d = 1.5m\nShow(2.5 - d)\nprint(i)\n", "call void @\"f.Show.4\"("))
+}
+
+test "a call with cases beside its success is weighed whole by the parameter that keeps them (F13, O4)" {
+    keeping = "{Finding()}void Show(int n) \{\n    print(n)\n}\nvoid Show(int | NotFound x) \{\n    print(1)\n}\n"
+    check(Writes("{keeping}Show(Find(1))\n", "call void @\"f.Show.11\"(") && Writes("{keeping}Show(5)\n", "call void @\"f.Show.8\"("))
+    // the exact fit is read first, and the case of the call leaves the function around it
+    first = "{Finding()}void Show(int n) \{\n    print(n)\n}\nvoid Show(long | NotFound x) \{\n    print(1)\n}\n"
+    check(Verdict("{first}Show(Find(1))\n") == "14 unlisted-case")
+    check(Writes("{first}int | NotFound Run() \{\n    Show(Find(1))\n    return 1\n}\nprint(Run() else \{ NotFound => 0 })\n", "call void @\"f.Show.8\"("))
+    check(Verdict("{Finding()}void Show(long n) \{\n    print(n)\n}\nvoid Show(long | NotFound x) \{\n    print(1)\n}\nShow(Find(1))\n") == "14 ambiguous-call")
+    check(Verdict("{Finding()}void Show(bool n) \{\n    print(n)\n}\nvoid Show(string x) \{\n    print(1)\n}\nShow(Find(1))\n") == "14 argument-mismatch")
+    // E1: the argument's own error stands alone
+    check(Verdict("{Finding()}void Show(long | NotFound n) \{\n    print(1)\n}\nvoid Show(double | NotFound x) \{\n    print(1)\n}\nShow(Find(1, 2))\n") == "14 argument-mismatch")
+}
+
+test "a call that gives a nullable value fits a parameter that takes it (F13, N1)" {
+    maybe = "int? Maybe(int n) \{\n    if n > 1 \{\n        return n\n    }\n    return null\n}\n"
+    check(Writes("{maybe}void Show(int? n) \{\n    print(1)\n}\nvoid Show(int n) \{\n    print(2)\n}\nShow(Maybe(1))\n", "call void @\"f.Show.7\"("))
+    check(Verdict("{maybe}void Show(long n) \{\n    print(1)\n}\nvoid Show(string s) \{\n    print(2)\n}\nShow(Maybe(1))\n") == "13 argument-mismatch")
+}
+
+test "a list literal is weighed by its items (F13, M11, L17)" {
+    sum = "void Sum(List<int> xs) \{\n    print(1)\n}\nvoid Sum(List<long> xs) \{\n    print(2)\n}\n"
+    check(Writes("{sum}Sum([1, 2])\n", "call void @\"f.Sum.1\"(") && Writes("{sum}Sum([1L, 2])\n", "call void @\"f.Sum.4\"("))
+    check(Writes("{sum}n = 4L\nSum([n, 1])\n", "call void @\"f.Sum.4\"("))
+    small = "void Sum(List<byte> xs) \{\n    print(1)\n}\nvoid Sum(List<string> xs) \{\n    print(2)\n}\n"
+    check(Writes("{small}Sum([1, 2])\n", "call void @\"f.Sum.1\"(") && Verdict("{small}Sum([1, 300])\n") == "7 argument-mismatch")
+    // one with no type of its own has its own error where not one function alone fits
+    check(Verdict("{small}Sum([])\n") == "7 cannot-infer" && Verdict("{small}Sum([1, \"a\"])\n") == "7 cannot-infer")
+    check(Writes("void Sum(List<byte> xs) \{\n    print(1)\n}\nvoid Sum(string s) \{\n    print(2)\n}\nSum([])\n", "call void @\"f.Sum.1\"("))
+    check(Verdict("void Sum(List<long> xs) \{\n    print(1)\n}\nvoid Sum(List<double> xs) \{\n    print(2)\n}\nSum([1, 2])\n") == "7 ambiguous-call")
+    // the type itself, and no union that holds it, is the exact fit
+    check(Writes("void Sum(List<int>? xs) \{\n    print(1)\n}\nvoid Sum(List<int> xs) \{\n    print(2)\n}\nSum([1, 2])\n", "call void @\"f.Sum.4\"("))
+    check(Writes("void Sum(List<List<int>> xs) \{\n    print(1)\n}\nvoid Sum(List<int> xs) \{\n    print(2)\n}\nSum([[1]])\n", "call void @\"f.Sum.1\"("))
+    check(Verdict("{sum}n = 3\nSum([n, \"a\"])\n") == "8 type-mismatch")
+}
+
+test "a list literal whose items take their type from the list is read under the type of each parameter (F13, M11, N6, F7)" {
+    nulls = "void Sum(List<int?> xs) \{\n    print(1)\n}\nvoid Sum(List<string?> xs) \{\n    print(2)\n}\n"
+    check(Writes("{nulls}Sum([1, null])\n", "call void @\"f.Sum.1\"(") && Writes("{nulls}Sum([null, \"a\"])\n", "call void @\"f.Sum.4\"("))
+    check(Verdict("{nulls}Sum([null])\n") == "7 type-mismatch")
+    maps = "void Each(List<(int) => int> xs) \{\n    print(xs.Count)\n}\nvoid Each(List<(int) => string> xs) \{\n    print(0 - xs.Count)\n}\n"
+    check(Writes("{maps}Each([x => x + 1])\n", "call void @\"f.Each.1\"(") && Writes("{maps}Each([x => \"a\"])\n", "call void @\"f.Each.4\"("))
+    check(Writes("{maps}Each([(int x) => x])\n", "call void @\"f.Each.1\"(") && Verdict("{maps}Each([x => nothing])\n") == "7 cannot-infer")
+    rows = "void Rows(List<List<string>> xs) \{\n    print(1)\n}\nvoid Rows(List<List<long>> xs) \{\n    print(2)\n}\n"
+    check(Writes("{rows}Rows([[1], []])\n", "call void @\"f.Rows.4\"(") && Verdict("{rows}Rows([[], []])\n") == "7 cannot-infer")
+    check(Verdict("string Of<T>(List<List<T>> n) => \"lists\"\nstring Of(string n) => n\nprint(Of([[1], [2]]))\nprint(Of([[\"a\"]]))\n") == "ok true")
+}
+
+test "a path from a variable is no arm (C4, C9)" {
+    check(Verdict("data P(int X)\np = P(1)\nn = 1\nmatch n \{\n    p.X => print(1)\n    else => print(0)\n}\n") == "5 syntax")
+}
+
+test "lambdas alone give a list literal no type, and take the one another item gives it (M11, T27, F7)" {
+    check(Verdict("xs = [(int x) => x]\nprint(xs.Count)\n") == "1 cannot-infer")
+    any = "int Of<T>(List<T> n) => n.Count\n"
+    check(Verdict("{any}print(Of([(int x) => x]))\n") == "2 cannot-infer" && Verdict("{any}print(Of([[(int x) => x]]))\n") == "2 cannot-infer")
+    check(Verdict("int Of<T>(List<(T) => T> n) => n.Count\nprint(Of([x => x + 1]))\n") == "2 cannot-infer")
+    check(Verdict("int Of<T>(List<(T) => T> n) => n.Count\nint Of(string s) => 1\nprint(Of([(int x) => x]))\n") == "3 cannot-infer")
+    check(Verdict("{any}f = (int x) => x\nprint(Of([f, (int y) => y + 1]))\nprint(Of([f, y => y + 1]))\n") == "ok true")
+}
+
+test "an item call of a list literal is weighed whole by the item type that keeps its cases (F13, O4, O9)" {
+    lists = "{Finding()}void Show(List<int> xs) \{\n    print(1)\n}\nvoid Show(List<int | NotFound> xs) \{\n    print(2)\n}\n"
+    check(Writes("{lists}Show([Find(1)])\n", "call void @\"f.Show.11\"("))
+    // in top-level code the item's other case has nowhere to go, so that the first function does not fit
+    check(Writes("{lists}Show([Find(1), 2])\n", "call void @\"f.Show.11\"("))
+    check(Writes("{lists}int | NotFound Run() \{\n    Show([Find(1), 2])\n    return 1\n}\nprint(Run() else \{ NotFound => 0 })\n", "call void @\"f.Show.8\"("))
+    check(Verdict("{Finding()}void Show(List<int> xs) \{\n    print(1)\n}\nvoid Show(List<string> xs) \{\n    print(2)\n}\nShow([Find(1)])\n") == "14 argument-mismatch")
+}
+
+test "a call of a method gives its type before it is read (F13, K7, X7, T27)" {
+    box = "class Box(int V) \{\n    pub int Get() => this.V\n    pub static string Name() => \"box\"\n    pub int | ParseError Read(string s) => int.Parse(s)\n}\nvoid Show(int n) \{\n    print(n)\n}\nvoid Show(string s) \{\n    print(s)\n}\nvoid Show(int | ParseError x) \{\n    print(1)\n}\nb = Box(3)\n"
+    check(Verdict("{box}Show(b.Get())\n") == "ok true")
+    check(Writes("{box}Show(b.Get())\n", "call void @\"f.Show.6\"("))
+    check(Writes("{box}Show(Box.Name())\nprint(b.Get())\n", "call void @\"f.Show.9\"("))
+    check(Writes("{box}Show(b.Read(\"4\"))\n", "call void @\"f.Show.12\"("))
+    check(Verdict("{box}Show(b.Get(nothing))\n") == "16 argument-mismatch")
+    // a field named as a type gives the type of its own method, whether the type has a `static` one of the name or none (K7)
+    held = "{box}class Rate(int N) \{\n    pub string Get() => \"r\"\n}\nclass Plan(int N) \{\n    pub static int Get() => 7\n}\nclass Bare(int N)\n"
+    check(Writes("{held}class H(Rate Plan) \{\n    pub void Go() \{\n        Show(Plan.Get())\n    }\n}\nH(Rate(1)).Go()\nprint(b.Get())\n", "call void @\"f.Show.9\"("))
+    check(Writes("{held}class H(Rate Bare) \{\n    pub void Go() \{\n        Show(Bare.Get())\n    }\n}\nH(Rate(1)).Go()\nprint(b.Get())\n", "call void @\"f.Show.9\"("))
+    check(Writes("{held}Show(Plan.Get())\nprint(b.Get())\n", "call void @\"f.Show.6\"("))
+    check(Verdict("{box}T Same<T>(T x) => x\nprint(Same(b.Get()) + 1)\n") == "ok true")
+}

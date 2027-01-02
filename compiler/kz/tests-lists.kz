@@ -1,0 +1,452 @@
+test "a list is made, changed through a mut variable, read by its count, an item, a part and its members, walked and printed" {
+    check(Verdict("mut xs = [1, 2]\nxs.Add(3)\nxs[0] = 4\nxs.Insert(0, 5)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs[0..1])\nprint(xs.Contains(2))\nxs.Clear()\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("mut ys = List<string>()\nys.Add(\"a\")\nfor y in ys \{\n    print(y)\n}\nprint(ys == [\"a\"])\nprint(ys)\n") == "ok true")
+    check(Verdict("data P(List<int> Xs)\nunion U(int, List<long>)\nU u = [1]\nprint(P([1]))\nprint(u)\nList<List<int>> m = [[1], []]\nprint(m[0][0])\n") == "ok true")
+    check(Verdict("mut xs = List<List<int> | string>()\nxs.Add(\"a\")\nxs.Add([1, 2])\nprint(xs)\n") == "ok true")
+    check(Verdict("List<int> | string a = [1]\nxs = [a]\nprint(xs)\n") == "ok true")
+    // a union whose key starts with a map case is read as the union, not as a map, which a `match` of its item would not take
+    // (KeyType)
+    check(Verdict("Map<string, int> | string a = \"s\"\nxs = [a]\nfor b in xs \{\n    match b \{\n        string s => print(s)\n        else => print(0)\n    }\n}\n") == "ok true")
+    check(!Writes("List<int> | string a = [1]\nxs = [a]\nprint(xs)\n", "getelementptr void"))
+    check(Writes("xs = [1, 2]\nprint(xs)\n", " = call ptr @\"std.ListAllocate.\"(i64 2, i64 4, ptr "))
+    check(Writes("xs = [1, 2]\nprint(xs)\n", " = call %kz.str @\"rt.common.ListText.\"(ptr "))
+    check(Writes("xs = [\"a\"]\nprint(xs[0..<1])\n", " = call ptr @\"std.ListOf.\"(ptr "))
+    check(Writes("xs = [1]\nprint(xs == [1])\n", " = call i32 @\"std.ListCount.\"(ptr "))
+}
+
+test "a literal takes the list type that stands there, else its items give it, and where neither does it is cannot-infer" {
+    check(Verdict("x = []\nprint(x)\n") == "1 cannot-infer")
+    check(Verdict("x = [1, \"a\"]\nprint(x)\n") == "1 cannot-infer")
+    // literals alone take the type they have in common, two integer types that no third holds none
+    check(Writes("print([1, 2.5])\n", "store double 0x3FF0000000000000") && Writes("print([1, 5000000000])\n", "store i64 1, ptr"))
+    check(Verdict("print([1.5m, 2.5])\n") == "1 cannot-infer" && Verdict("print([18446744073709551615, -1])\n") == "1 cannot-infer")
+    // a list literal and a lambda take the type the others give; lists alone have one type or none
+    check(Verdict("xs = [1.5]\nprint([[2], xs].Count)\n") == "ok true" && Writes("xs = [1.5]\nprint([[2], xs].Count)\n", "store double 0x4000000000000000"))
+    check(Verdict("f = (int n) => n\nprint([n => n * 2, f].Count)\n") == "ok true" && Verdict("print([[1], [2.5]])\n") == "1 cannot-infer")
+    check(Verdict("xs = [1.5]\ni = 3\nprint([xs, [i]].Count)\n") == "ok true")
+    check(Verdict("xs = [[1.5]]\nprint([xs, [[2], [3, 4.5]]].Count)\n") == "ok true" && Verdict("print([\n    [[1]],\n    [[2], [3, 4.5]],\n])\n") == "3 type-mismatch" && Verdict("print([[[2], [3, 4.5]]])\n") == "1 cannot-infer")
+    // an item that is no literal gives the type, under which the literals are read, the ones before it too
+    check(Writes("long l = 5\nprint([1, l])\n", "store i64 1, ptr") && Verdict("byte b = 5\nprint([1, b])\n") == "ok true")
+    check(Verdict("byte b = 5\nprint([\n    300,\n    b,\n])\n") == "3 constant-overflow" && Verdict("i = 3\nprint([\n    1.5,\n    i,\n])\n") == "3 type-mismatch")
+    check(Verdict("x = 1.5\nprint([x, \"a\"])\n") == "2 type-mismatch" && Verdict("i = 3\nlong l = 5\nprint([i, l])\n") == "3 cannot-infer")
+    // a literal beside a value takes the value's type, whichever stands first, and two values have none together
+    for items in ["1, s", "s, true", "\"a\", n", "n, \"a\""] {
+        check(Verdict("n = 5\ns = \"b\"\nprint(n)\nprint(s)\nprint([{items}])\n") == "5 type-mismatch")
+    }
+
+    check(Verdict("n = 5\ns = \"b\"\nprint([n, s])\n") == "3 cannot-infer")
+    // T27: a lambda gives none, and is read under the type of the items beside it
+    check(Verdict("x = [() => 1]\nprint(x.Count)\n") == "1 cannot-infer" && Verdict("print([[], (int n) => n].Count)\n") == "1 cannot-infer" && Verdict("x = [[() => 1]]\nprint(x.Count)\n") == "1 cannot-infer")
+    check(Verdict("x = [\n    2,\n    () => 1,\n]\nprint(x.Count)\n") == "3 type-mismatch" && Verdict("f = () => 1\nx = [f, () => 2]\nprint(x.Count)\n") == "ok true")
+    check(Verdict("List<() => int> x = [() => 1]\nprint(x.Count)\n") == "ok true")
+    // parentheses around a lambda change nothing: the items are read as the arguments of a call are (M11, issue K1461)
+    check(Verdict("x = [\n    (() => 1)]\nprint(x.Count)\n") == "1 cannot-infer" && Verdict("x = [() => 2, (() => 1)]\nprint(x[0]())\n") == "1 cannot-infer")
+    check(Verdict("x = [(n => 1)]\nprint(x.Count)\n") == "1 cannot-infer" && Verdict("List<(int) => int> x = [(n => n + 1)]\nprint(x[0](1))\n") == "ok true")
+    check(Verdict("f = (int n) => 1\nx = [f, (n => 2), ((int n) => 3)]\nprint(x.Count)\n") == "ok true" && Verdict("x = [1, ((int n) => 1)]\nprint(x.Count)\n") == "1 type-mismatch")
+    // a list of lambdas alone gives no type either, and takes that of the items beside it, whichever stands first
+    check(Verdict("f = (int n) => 1\nx = [[f], [n => n + 2]]\nprint(x[1][0](5))\ny = [[n => n + 3], [], [f]]\nprint(y[0][0](5))\nz = [[[f]], [[(int n) => 2]]]\nprint(z.Count)\n") == "ok true")
+    given = "K Last<K>(List<List<K>> a) => a[1][0]\nint Held<K>(List<K> a) => a.Count\nf = (int n) => 1\n"
+    check(Verdict("{given}print(Last([[f], [n => n + 2]])(5))\nprint(Held([[n => 2], [f], []]))\nprint(Held([[[f]], [[n => 2]]]))\n") == "ok true")
+    check(Verdict("int Held<K>(List<K> a) => a.Count\nprint(Held([[n => 2], 1]))\n") == "2 cannot-infer" && Verdict("int Of<T>(T v) => 1\nprint(Of([[(int n) => n]]))\n") == "2 cannot-infer")
+    check(Verdict("{given}print(Held([[n => 2], f]))\n") == "4 cannot-infer" && Verdict("{given}print(Held([[f], [n => \"a\"]]))\n") == "4 type-mismatch")
+    check(Verdict("x = [[n => 2]]\nprint(x.Count)\n") == "1 cannot-infer" && Verdict("x = [[n => 2], 1]\nprint(x.Count)\n") == "1 cannot-infer")
+    check(Verdict("x = [[1], [n => 2]]\nprint(x.Count)\n") == "1 type-mismatch" && Verdict("f = (int n) => 1\nx = [[f], [n => \"a\"]]\nprint(x.Count)\n") == "2 type-mismatch")
+    // an item that is `[]`, or a list of such alone, takes the type the other items give
+    check(Verdict("x = [[1, 2], []]\nprint(x)\ny = [[], [1]]\nprint(y)\nz = [[[]], [[\"a\"]], []]\nprint(z)\n") == "ok true")
+    check(Verdict("x = [[]]\nprint(x)\n") == "1 cannot-infer" && Verdict("x = [\n    [\n        [],\n    ],\n    [],\n]\nprint(x)\n") == "3 cannot-infer")
+    check(Verdict("x = [\n    1,\n    [],\n]\nprint(x)\n") == "3 cannot-infer" && Verdict("x = [\n    [],\n    [1],\n    [[]],\n]\nprint(x)\n") == "4 cannot-infer")
+    check(Verdict("x = [\n    [],\n    [1],\n    [\"a\"],\n]\nprint(x)\n") == "1 cannot-infer" && Verdict("x = [\n    1,\n    [],\n    \"a\",\n]\nprint(x)\n") == "3 cannot-infer")
+    check(Verdict("x = [\n    [],\n    [1, \"a\"],\n]\nprint(x)\n") == "2 cannot-infer" && Verdict("x = [\n    [1, \"a\"],\n    [],\n]\nprint(x)\n") == "2 cannot-infer")
+    check(Verdict("x = [[\n    []], nope]\nprint(x)\n") == "2 cannot-infer" && Verdict("x = [[], nope]\nprint(x)\n") == "1 cannot-infer")
+    check(Verdict("x = [\n    [],\n    nope,\n]\nprint(x)\n") == "2 cannot-infer" && Verdict("x = [\n    nope,\n    [],\n]\nprint(x)\n") == "2 unknown-name")
+    check(Verdict("List<int> xs = []\nprint(xs)\n") == "ok true")
+    check(Verdict("union U(int, List<int>)\nU u = [1]\nprint(u)\n") == "ok true")
+    check(Verdict("List<int> xs = [\"a\"]\nprint(xs)\n") == "1 type-mismatch")
+    check(Verdict("Bytes b = [1, 300]\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("a = [1]\nb = [..a]\nprint(b)\n") == "2 syntax")
+    check(!Writes("List<int> xs = []\nprint(xs)\n", "std.ListAllocate."))
+    check(Verdict("b = byte(5)\nxs = [b, 1]\nprint(xs)\n") == "ok true")
+    check(Verdict("b = byte(5)\nxs = [b, 300]\nprint(xs)\n") == "2 constant-overflow")
+}
+
+test "a part of a list leaves one of its ends out, and the end that is written is an integer (M9)" {
+    head = "xs = [1, 2]\n"
+    check(Verdict("{head}print(xs[1..])\nprint(xs[..<1])\nprint(xs[\n    1..\n])\nprint([xs][0..][0][..<1L])\n") == "ok true")
+    check(Verdict("{head}print(xs[true..])\n") == "2 type-mismatch" && Verdict("{head}print(xs[..<\"a\"])\n") == "2 type-mismatch")
+    check(Verdict("int? Find() => null\n\nxs = [1]\nn = Find()\nprint(xs[n..])\n") == "5 nullable-unchecked")
+    check(Verdict("print(\"abc\"[1..])\n") == "1 string-index" && Verdict("print(5[..<1])\n") == "1 type-mismatch")
+    check(Verdict("{head}print(xs[..1])\nprint(xs[\n    ..\n    0\n])\n") == "ok true" && Verdict("{head}print(xs[..true])\n") == "2 type-mismatch")
+    check(ErrorText("{head}print(xs[..])\n") == "a range in an index has a start or an end; `ys = xs` gives a list of its own already (M9, M3)")
+    check(ErrorText("{head}print(xs[..<])\n") == "a range in an index has a start or an end; `ys = xs` gives a list of its own already (M9, M3)")
+    for part in ["^1", "^2..", "..^1", "0..^1"] {
+        check(ErrorText("{head}print(xs[{part}])\n") == "`^` counts no position from the end: write `xs[xs.Count - 1]` for `xs[^1]` and `xs[..<xs.Count - 1]` for `xs[..^1]` (M9)")
+    }
+
+    check(ErrorText("{head}print(xs[1..<])\n") == "a range of `..<` has an end; the items of a list from a position on are `xs[a..]` (M9, C8)")
+    check(ErrorText("for i in 0..< \{\n    print(i)\n}\n") == "a range of `..<` has an end; the items of a list from a position on are `xs[a..]` (M9, C8)")
+    for range in ["0..", "..5", "..<5"] {
+        check(ErrorText("for i in {range} \{\n    print(i)\n}\n") == "a range with an open end stands in an index alone, as in `xs[a..]`: write both ends (C8, M9)")
+    }
+
+    for start in ["x = ..5", "print(F(..<3))"] {
+        check(ErrorText("{start}\n") == "a range with an open end stands in an index alone, as in `xs[a..]`: write both ends (C8, M9)")
+    }
+}
+
+test "an end of a part of an operator that binds less tightly than the range stands in parentheses (C8, T18)" {
+    head = "xs = [1, 2]\nc = true\nint? n = xs.Count > 5 ? null : 0\n"
+    for part in ["c ? 1 : 0..<2", "c ? 1 : 0..", "n ?? 1..<2", "0..<c ? 1 : 2", "0..n ?? 1", "..<c ? 1 : 2", "..n ?? 0", "1 | 0..", "0..<1 & 3", "(c) ? 1 : 0..", "[1, 0][0] ^ (1).."] {
+        check(Verdict("{head}print(xs[{part}])\nprint(n)\nprint(c)\n") == "4 syntax")
+    }
+
+    for part in ["(c ? 1 : 0)..<2", "(c ? 1 : 0)..", "0..<(c ? 1 : 2)", "..<(n ?? 2)", "..(n ?? 0)", "0 + 1..<1 << 1", "(n ?? (0))..", "[0, 1][c ? 1 : 0]..", "c ? 1 : 0"] {
+        check(Verdict("{head}print(xs[{part}])\nprint(n)\nprint(c)\n") == "ok true")
+    }
+}
+
+test "a for over a value that is no list and an index that is no integer are type-mismatch, a list's member given another count argument-mismatch" {
+    check(Verdict("for x in 5 \{\n    print(x)\n}\n") == "1 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs[true])\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs.Insert(0)\nprint(xs)\n") == "2 argument-mismatch")
+    check(Verdict("x = List<int>(5, 6)\nprint(x)\n") == "1 argument-mismatch")
+    check(Verdict("x = List<Nope>(5)\nprint(x)\n") == "1 unknown-name")
+    check(Verdict("byte | string x = 5\nprint(x)\n") == "ok true")
+    check(Verdict("xs = [1]\nxs.Add()\nprint(xs)\n") == "2 argument-mismatch")
+}
+
+// The text of a program's failure, as `stage1 check` writes it after the line and the id.
+string Said(string text) {
+    mut said = ""
+    match StrictIr([Source("t.kz", text.Bytes, "")], Granted(), Unbuilt()) {
+        Bytes ir => said = "ok {ir.Count > 0}"
+        Fail f => said = f.Text
+    }
+
+    return said
+}
+
+test "`Bytes` made with an argument names itself, and a list with two its one parameter, as the C# compiler does" {
+    check(Verdict("x = Bytes(5)\nprint(x)\n") == "1 argument-mismatch" && Said("x = Bytes(5)\nprint(x)\n").Contains("`Bytes()`"))
+    check(Verdict("x = List<int>(5, 6)\nprint(x)\n") == "1 argument-mismatch" && Said("x = List<int>(5, 6)\nprint(x)\n").Contains("passes 2 arguments to 1 parameter"))
+}
+
+test "a list's member or a conversion given a value of another type is type-mismatch, a literal past a byte beside one constant-overflow" {
+    check(Verdict("mut xs = [1]\nxs.AddRange([\"a\"])\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs.AddRange(5)\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs.Contains(\"a\"))\n") == "2 type-mismatch")
+    check(Verdict("print(int(\"5\"))\n") == "1 type-mismatch")
+    check(Verdict("print(int(1, 2))\n") == "1 argument-mismatch")
+    check(Verdict("byte b = 1\nprint(b + 300)\n") == "2 constant-overflow")
+    check(Verdict("byte b = 1\nprint(255 == b)\n") == "ok true")
+}
+
+test "a change of a list through a variable without mut is mut-required, and a write of its item assign-immutable" {
+    check(Verdict("xs = [1]\nxs.Add(2)\nprint(xs)\n") == "2 mut-required")
+    check(Verdict("print(F([1]))\nint F(List<int> xs) \{\n    xs.Clear()\n    return 1\n}\n") == "3 mut-required")
+    check(Verdict("xs = [1]\nxs[0] = 2\nprint(xs)\n") == "2 assign-immutable")
+    check(Verdict("xs = [1]\nxs[0] = \"a\"\nprint(xs)\n") == "2 assign-immutable")
+    check(Verdict("xs = [1]\nxs.Add(\"a\")\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs[0] = 2\nprint(xs)\n") == "ok true")
+}
+
+test "a list or a map at the end of a path of data fields is changed in its place, a block on the way copied where another value holds it (M4, M5, M3)" {
+    small = "data P(List<int> L, Map<string, int> M)\ndata Q(int N, P In)\nmut q = Q(1, P([3, 1], Map<string, int>()))\n"
+    check(Verdict("{small}q.In.L.Add(2)\nq.In.L[0] = 5\nq.In.L.Sort()\nq.In.M[\"a\"] = 1\nq.In.M.Remove(\"a\")\nprint(q)\n") == "ok true")
+    large = "data P(List<int> L, P? Rest)\nmut p = P([1], null)\np.L.Add(2)\nprint(p)\n"
+    check(Verdict(large) == "ok true" && Writes(large, " @\"stage1.own.") && !Writes("data P(List<int> L)\nmut p = P([1])\np.L.Add(2)\nprint(p)\n", " @\"stage1.own."))
+    // from a variable without `mut`, and past a field its initializer alone gives (D16)
+    fixed = "data P(List<int> L, Map<string, int> M)\np = P([1], Map<string, int>())\n"
+    check(Verdict("{fixed}p.L.Add(2)\nprint(p)\n") == "3 mut-required" && Verdict("{fixed}p.L[0] = 2\nprint(p)\n") == "3 assign-immutable")
+    check(Verdict("{fixed}p.M.Clear()\nprint(p)\n") == "3 mut-required" && Verdict("{fixed}p.M[\"a\"] = 2\nprint(p)\n") == "3 assign-immutable")
+    check(Verdict("{fixed}p.L[0] = \"a\"\nprint(p)\n") == "3 assign-immutable")
+    given = "data P(int N) \{\n    pub List<int> L = [1]\n}\nmut p = P(1)\n"
+    check(Verdict("{given}p.L.Add(2)\nprint(p.L)\n") == "5 mut-required" && Verdict("{given}p.L[0] = 2\nprint(p.L)\n") == "5 assign-immutable")
+    // M7: the list is in use while the call beside it changes it
+    check(Verdict("data P(List<int> L)\nint Two(List<int> a, int b) => a.Count + b\nmut p = P([1])\nprint(Two(p.L, p.L.RemoveAt(0)))\n") == "4 changed-while-held")
+    // X9: `Reverse` changes the list through its place, whose block it copies where another value holds it
+    check(Verdict("mut xs = [1, 2]\nxs.Reverse()\nprint(xs)\n") == "ok true" && Verdict("xs = [1, 2]\nxs.Reverse()\nprint(xs)\n") == "2 mut-required" && Verdict("mut xs = [1, 2]\nxs.Reverse(1)\nprint(xs)\n") == "2 argument-mismatch")
+    turned = "void Turn(mut List<string> xs) \{\n    xs.Reverse()\n}\nmut ys = [\"a\"]\nTurn(mut ys)\nprint(ys)\n"
+    check(WritesWithin(turned, "define internal void @\"f.Turn.1\"(", "  call void @\"stage1.list.reverse.List<string>\"(ptr "))
+    check(WritesWithin(turned, "define internal void @\"stage1.list.reverse.List<string>\"(", "  call void @\"stage1.list.own.List<string>\"(ptr %a0)"))
+    // M7, F15: a sort whose function reads the variable the path starts from, and one whose function does not
+    sorted = "data P(List<int> L)\nmut p = P([3, 1])\nn = 2\np.L.SortBy(x => HERE)\nprint(p)\n"
+    check(Verdict(sorted.Replace("HERE", "p.L.Count % n")) == "4 changed-while-held" && Verdict(sorted.Replace("HERE", "x % n")) == "ok true")
+    check(Verdict("mut List<int>? xs = [3, 1]\nif xs != null \{\n    xs.SortBy(x => Size(xs))\n}\nint Size(List<int>? l) => 1\n") == "3 changed-while-held")
+    // in a value that a field of an instance holds, which has to be `mut` (K2)
+    box = "data P(List<int> L)\nclass Box(MUT P Held)\nb = Box(P([1]))\nb.Held.L.Add(1)\nprint(b.Held)\n"
+    check(Verdict(box.Replace("MUT ", "mut ")) == "ok true" && Verdict(box.Replace("MUT ", "")) == "4 mut-required")
+}
+
+test "a list or a map a field of this holds is changed in a mut method of a data type, by the field's name alone and through this (D16, M4, M5)" {
+    p = "data P(List<int> L, Map<string, int> M, TextBuilder T, List<int>? O, P2 In) \{\n    pub mut void Go(int x) \{\n        HERE\n    }\n}\ndata P2(List<int> L)\nprint(1)\n"
+    for change in ["L.Add(x)", "this.L.Add(x)", "L[0] = x", "this.L[0] = x", "L.Sort()", "L.SortBy(y => 0 - y)", "L.Insert(0, L.Count)", "M[\"a\"] = x", "this.M[\"a\"] = x", "M.Remove(\"a\")", "M.Clear()", "T.Append(\"a\")", "O?.Add(x)", "In.L.Add(x)", "this.In.L[0] = x"] {
+        check(Verdict(p.Replace("HERE", change)) == "ok true")
+        // a method without `mut` changes nothing of the value it was called on
+        still = change.Contains("] = ") ? "3 assign-immutable" : "3 mut-required"
+        check(Verdict(p.Replace("HERE", change).Replace("pub mut", "pub")) == still)
+    }
+
+    check(Verdict(p.Replace("HERE", "O.Add(x)")) == "3 nullable-unchecked" && Verdict(p.Replace("HERE", "L[0] = \"a\"")) == "3 type-mismatch")
+    // the change is made in the place the method was given
+    own = "data P(List<string> L) \{\n    pub mut void Go(string x) \{\n        L.Add(x)\n    }\n}\nmut p = P([\"a\"])\np.Go(\"b\")\nprint(p)\n"
+    check(WritesWithin(own, "define internal void @\"f.P.Go.2\"(", " = getelementptr %\"stage1.d.P\", ptr %"))
+    // D16: past a field its initializer alone gives
+    given = "data P(int N) \{\n    pub List<int> L = [N]\n    pub mut void Go() \{\n        HERE\n    }\n}\nprint(1)\n"
+    check(Verdict(given.Replace("HERE", "L.Add(1)")) == "4 mut-required" && Verdict(given.Replace("HERE", "L[0] = 1")) == "4 assign-immutable")
+    check(Verdict(given.Replace("HERE", "L.Add(1)").Replace("pub List", "mut List")) == "ok true")
+    // T19: in a generic type
+    check(Verdict("data Rows<T>(List<T> All) \{\n    pub mut void Add(T one) \{\n        All.Add(one)\n    }\n}\nmut r = Rows<int>([])\nr.Add(1)\nprint(r)\n") == "ok true")
+    // M9: a field that is no list and no map has no item to write, in a method with `mut` and in one without
+    other = "data P(int N, string S, P2 In) \{\n    pub mut void Go() \{\n        HERE\n    }\n}\ndata P2(int N)\nprint(1)\n"
+    for written in ["N[0] = 1", "this.N[0] = 1", "S[0] = \"a\"", "this.S[0] = \"a\"", "In.N[0] = 1", "this.In.N[0] = 1"] {
+        check(Verdict(other.Replace("HERE", written)) == "3 not supported" && Verdict(other.Replace("HERE", written).Replace("pub mut", "pub")) == "3 not supported")
+    }
+
+    // a map at the end of a path
+    maps = "data P2(Map<string, int> M)\ndata P(P2 In) \{\n    pub mut void Go() \{\n        HERE\n    }\n}\nprint(1)\n"
+    for change in ["In.M[\"a\"] = 1", "this.In.M[\"a\"] = 1", "In.M.Remove(\"a\")", "this.In.M.Clear()"] {
+        check(Verdict(maps.Replace("HERE", change)) == "ok true")
+        still = change.Contains("] = ") ? "4 assign-immutable" : "4 mut-required"
+        check(Verdict(maps.Replace("HERE", change).Replace("pub mut", "pub")) == still)
+    }
+}
+
+test "a list or a map a field of this holds is changed-while-held where the expression around the change reads it (M7, D16)" {
+    p = "int Two(Map<int, int> a, int? b) => a.Count + (b ?? 0)\nint Of(P a, int? b) => (b ?? 0)\nint On(() => int f, int? b) => f() + (b ?? 0)\ndata P(Map<int, int> M, List<int> L, int N) \{\n    int Size(int? b) => M.Count + (b ?? 0)\n    pub mut void Go(int x) \{\n        n = HERE\n        print(n)\n    }\n}\nprint(1)\n"
+    for held in ["Two(M, M.Remove(x))", "Two(this.M, M.Remove(x))", "Two(M, this.M.Remove(x))", "Of(this, M.Remove(x))", "Size(M.Remove(x))", "this.Size(M.Remove(x))", "On(() => M.Count, M.Remove(x))", "On(() => Size(1), M.Remove(x))", "On(() => 1 + Size(1) * 2, M.Remove(x))", "On(() => this.Size(1), M.Remove(x))"] {
+        check(Verdict(p.Replace("HERE", held)) == "7 changed-while-held")
+    }
+
+    // a method named alone reads `this`, whatever it does with it, and a `static` one reads none of its fields, nor holds one it takes as `mut`
+    fixed = p.Replace("int Size(", "static int Zero() => 4\n    static int Cut(mut int n) \{\n        n = 1\n        return n\n    }\n    int Size(")
+    for free in ["On(() => Zero(), M.Remove(x))", "Cut(mut N)"] {
+        check(Verdict(fixed.Replace("HERE", free)) == "ok true")
+    }
+
+    // a list, by a member and after `mut`, whichever way the read and the change name it, and at the end of a path
+    lists = "int Two(List<int> a, int b) => a.Count + b\nint Use(List<int> a, mut List<int> b) => a.Count + b.Count\ndata P2(List<int> L)\ndata P(List<int> L, P2 In) \{\n    pub mut int Go() => HERE\n}\nprint(1)\n"
+    for held in ["Two(L, this.L.RemoveAt(0))", "Two(this.L, L.RemoveAt(0))", "Two(In.L, this.In.L.RemoveAt(0))", "Two(this.In.L, In.L.RemoveAt(0))", "Use(L, mut this.L)", "Use(this.L, mut L)", "Use(In.L, mut this.In.L)", "Use(this.In.L, mut In.L)"] {
+        check(Verdict(lists.Replace("HERE", held)) == "5 changed-while-held")
+    }
+
+    for free in ["Two(L, In.L.RemoveAt(0))", "Use(In.L, mut this.L)"] {
+        check(Verdict(lists.Replace("HERE", free)) == "ok true")
+    }
+
+    // F15: the list keeps a lambda that reads it
+    check(Verdict("data P(List<() => int> Fs) \{\n    pub mut void Go() \{\n        Fs.Add(() => Fs.Count)\n    }\n}\nprint(1)\n") == "3 changed-while-held")
+    // a change in the arm of a postfix `else`: a member, a write of an item and an assignment
+    arm = "data Miss\nint | Miss Seek(int n) \{\n    if n == 1 \{\n        return 1\n    }\n\n    return Miss\n}\nbool Has(List<int> l, int n) => l.Count > n\ndata P(List<int> L, List<int> K) \{\n    pub mut bool Go() \{\n        found = Has(READ, Seek(2) else \{\n            Miss => \{\n                HERE\n                1\n            }\n        })\n        return found\n    }\n}\nprint(1)\n"
+    for change in ["L.Clear()", "this.L.Clear()", "L[0] = 3", "this.L[0] = 3", "L = [3]"] {
+        check(Verdict(arm.Replace("READ", "L").Replace("HERE", change)) == "14 changed-while-held")
+        check(Verdict(arm.Replace("READ", "this.L").Replace("HERE", change)) == "14 changed-while-held")
+    }
+
+    // another field, and a number read before the change
+    for free in ["L.Count + (M.Remove(x) ?? 0)", "M.Count + (M.Remove(x) ?? 0)", "N + (this.M.Remove(x) ?? 0)"] {
+        check(Verdict(p.Replace("HERE", free)) == "ok true")
+    }
+}
+
+test "a field of this and a path from it are passed as mut in a mut method of a data type (M7, D16)" {
+    p = "void Up(mut int n) \{\n    n = n + 1\n}\nvoid Put(mut List<int> to) \{\n    to.Add(1)\n}\nvoid Two(mut List<int> a, mut List<int> b) \{\n    a.Add(1)\n}\ndata P2(List<int> L)\ndata P(int N, List<int> L, P2 In) \{\n    pub mut void Go() \{\n        HERE\n    }\n}\nprint(1)\n"
+    for given in ["Up(mut N)", "Up(mut this.N)", "Put(mut L)", "Put(mut In.L)", "Put(mut this.In.L)", "Two(mut L, mut In.L)"] {
+        check(Verdict(p.Replace("HERE", given)) == "ok true")
+        check(Verdict(p.Replace("HERE", given).Replace("pub mut", "pub")) == "13 mut-required")
+    }
+
+    check(Verdict(p.Replace("HERE", "Two(mut L, mut this.L)")) == "13 mut-at-call" && Verdict(p.Replace("HERE", "Two(mut this.In, mut In.L)")) == "13 type-mismatch")
+    check(Verdict(p.Replace("HERE", "Up(mut L)")) == "13 type-mismatch")
+    // D16: a field of the body without `mut`, past which the method changes nothing
+    body = "void Up(mut int n) \{\n    n = n + 1\n}\ndata P(int N) \{\n    pub int M = N\n    pub mut void Go() \{\n        HERE\n    }\n}\nprint(1)\n"
+    for given in ["Up(mut M)", "Up(mut this.M)"] {
+        check(Verdict(body.Replace("HERE", given)) == "7 mut-required" && Verdict(body.Replace("HERE", given).Replace("pub int", "pub mut int")) == "ok true")
+    }
+
+    // a map, by its name, through `this` and at the end of a path
+    maps = "void Put(mut Map<string, int> to) \{\n    to[\"a\"] = 1\n}\ndata P2(Map<string, int> M)\ndata P(Map<string, int> M, P2 In) \{\n    pub mut void Go() \{\n        HERE\n    }\n}\nprint(1)\n"
+    for given in ["Put(mut M)", "Put(mut this.M)", "Put(mut In.M)", "Put(mut this.In.M)"] {
+        check(Verdict(maps.Replace("HERE", given)) == "ok true" && Verdict(maps.Replace("HERE", given).Replace("pub mut", "pub")) == "7 mut-required")
+    }
+
+    // R1: the block the place stands in takes a count from `this` and from a `mut` parameter, which code outside reaches, and none from a
+    // variable of the function
+    block = "void Up(mut int n) \{\n    n = n + 1\n}\ndata W(int N, W? Rest) \{\n    pub mut void Go() \{\n        Up(mut N)\n    }\n}\nvoid Lent(mut W w) \{\n    Up(mut w.N)\n}\nvoid Own() \{\n    mut w = W(1, null)\n    Up(mut w.N)\n    print(w.N)\n}\nmut w1 = W(1, null)\nw1.Go()\nLent(mut w1)\nOwn()\n"
+    check(Verdict(block) == "ok true")
+    held = "  call void @\"stage1.retain.W\"(%\"stage1.d.W\" %t"
+    check(WritesWithin(block, "define internal void @\"f.W.Go.5\"(", held) && WritesWithin(block, "define internal void @\"f.Lent.9\"(", held))
+    check(WritesWithin(block, "define internal void @\"f.Own.12\"(", "@\"f.Up.1\"(") && !WritesWithin(block, "define internal void @\"f.Own.12\"(", held))
+}
+
+test "a list or a map is changed through a value a test showed not null, and nullable-unchecked without one or after a call that ended it (N2, N3, N9)" {
+    // through a value on the way, by a member and by a write of an item
+    inner = "data P(List<int> L)\ndata Q(P? In)\nmut q = Q(P([1]))\nif q.In != null \{\n    q.In.L"
+    check(Verdict("{inner}.Add(3)\n}\nprint(q)\n") == "ok true" && Verdict("{inner}[0] = 3\n}\nprint(q)\n") == "ok true")
+    held = "mut List<int>? xs = [1]\nif xs != null \{\n    xs"
+    check(Verdict("{held}.Add(3)\n    xs[0] = 2\n}\nprint(xs)\n") == "ok true")
+    field = "class Bag(mut List<int>? L, mut Map<string, int>? M)\nb = Bag([1], null)\nif b.L != null \{\n    b.L"
+    check(Verdict("{field}.Add(3)\n    b.L[0] = 2\n}\nprint(b.L)\n") == "ok true")
+    // without a test
+    check(Verdict("mut List<int>? xs = null\nxs.Add(3)\n") == "2 nullable-unchecked" && Verdict("mut List<int>? xs = null\nxs[0] = 3\n") == "2 nullable-unchecked")
+    check(Verdict("data P(List<int> L)\ndata Q(P? In)\nmut q = Q(P([1]))\nq.In.L.Add(3)\nprint(q)\n") == "4 nullable-unchecked")
+    bag = "class Bag(mut List<int>? L, mut Map<string, int>? M)\nb = Bag([1], null)\n"
+    check(Verdict("{bag}b.L.Add(3)\n") == "3 nullable-unchecked" && Verdict("{bag}b.M[\"a\"] = 3\n") == "3 nullable-unchecked")
+    // N9: a call in the argument or the value can set the field, or the variable it takes as `mut`, to `null`
+    check(Verdict("int Drop(Bag it) \{\n    it.L = null\n    return 1\n}\n{field}.Add(Drop(b))\n}\n") == "8 nullable-unchecked")
+    check(Verdict("int Drop(mut List<int>? it) \{\n    it = null\n    return 1\n}\n{held}[0] = Drop(mut xs)\n}\n") == "7 nullable-unchecked")
+    // from a variable or a field without `mut`
+    check(Verdict("List<int>? Get() => [1]\nxs = Get()\nif xs != null \{\n    xs.Add(1)\n}\n") == "4 mut-required")
+    check(Verdict("class Bag(List<int>? L)\nb = Bag([1])\nif b.L != null \{\n    b.L.Add(1)\n}\n") == "4 mut-required")
+}
+
+test "an item or a part outside the list raises index-out-of-range, a part whose end lies before its start reversed-range" {
+    check(Verdict("xs = [1]\nprint(xs[3..1])\n") == "2 reversed-range")
+    check(Writes("xs = [1]\nn = 1\nprint(xs[n])\n", "c\"index-out-of-range\""))
+    check(Writes("xs = [1]\nn = 1\nprint(xs[n])\n", " = icmp uge i64 "))
+    check(Writes("xs = [1]\nn = 1\nprint(xs[0..<n])\n", "c\"reversed-range-at-run-time\""))
+    check(Writes("mut xs = [1]\nxs.Insert(1, 2)\nprint(xs)\n", " = icmp ugt i32 "))
+    check(!Writes("xs = [1]\nprint(xs.Count)\n", "index-out-of-range"))
+}
+
+test "a change of a block other values hold copies it first, and an Add grows a block it alone holds" {
+    program = "mut xs = [1]\nxs.Add(2)\nprint(xs)\n"
+    check(Writes(program, " = call i1 @\"std.ListShared.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.ListCopy.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.ListGrow.\"(ptr "))
+    check(Writes("mut xs = [1]\nxs[0] = 2\nprint(xs)\n", " = call ptr @\"std.ListCopy.\"(ptr "))
+    check(!Writes("mut xs = [1]\nprint(xs[0])\n", "std.ListCopy."))
+}
+
+test "a block is marked only where the code a call runs can reach an instance (M3, issues K891, K1202)" {
+    kept = "k.Old = k.Items"
+    head = "data Leaf(int N) \{\n    pub mut void Add("
+    rest = "\n        N = N + 5\n    }\n}\nclass Keep(mut List<Leaf?> Items, mut List<Leaf?> Old)\nkeep = Keep([Leaf(1)], [])\n"
+    shown = "print(keep.Items.Count)\nkeep.Old = keep.Items\n"
+    check(Writes("{head}Keep k) \{\n        {kept}{rest}keep.Items[0]?.Add(keep)\n{shown}", BlockMark()))
+    check(Writes("{head}Keep k) \{\n        k.Items[0] = Leaf(3){rest}keep.Items[0]?.Add(keep)\nprint(keep.Items.Count)\n", BlockMark()))
+    check(!Writes("{head}int k) \{\n        print(k){rest}keep.Items[0]?.Add(1)\n{shown}", BlockMark()))
+}
+
+test "a read beside which no code of the program runs takes no count of what stands on its way (M3, R1, issue K1211)" {
+    head = "data Cell(int N, string Name)\nclass Store(mut List<Cell> Cells, mut Map<string, int> By, mut string? Title) \{\n    pub int Size => Cells.Count\n}\nint Said(Store s) => 0\nint Of(Store s, int i) => "
+    rest = "\nprint(Of(Store([Cell(1, \"a\")], Map<string, int>(), null), 0))\n"
+    of = "define internal i32 @\"f.Of."
+    for read in ["s.Cells[i].N * 2 + s.Cells.Count", "s.Cells[s.Cells.Count - 1].Name.Bytes.Count", "s.Cells[i].Name == s.Cells[0].Name ? 1 : 2", "s.Title == null ? 1 : 2", "s.By[\"a\"] == null ? 1 : 2"] {
+        check(Verdict("{head}{read}{rest}") == "ok true")
+        check(!WritesWithin("{head}{read}{rest}", of, "etain"))
+        check(!WritesWithin("{head}{read}{rest}", of, "elease"))
+    }
+
+    for read in ["s.Cells[Said(s)].N * 2", "s.Cells[s.Size - 1].N", "s.Cells.Count + Said(s) + s.Cells.Count > i && s.Cells[Said(s)].Name == \"a\" ? 1 : 2"] {
+        check(WritesWithin("{head}{read}{rest}", of, "etain"))
+    }
+}
+
+test "a statement leaves an item to a list of the function's own, and counts one that other code can let go of (R1, M7, issue K1417)" {
+    head = "class Shape(mut int N, string Id) \{\n    pub int Area(int k) => N * k\n}\nclass Keep(mut List<Shape> All) \{\n    pub int Of(int i) => All[i].Area(2)\n}\nint Long(string s) => s.Bytes.Count\n"
+    rest = "\nprint(Of([Shape(1, \"a\")], [\"b\"], [[\"c\"]], 0))\nprint(Keep([Shape(2, \"d\")]).Of(0))\n"
+    of = "define internal i32 @\"f.Of."
+    for read in ["xs[i].Area(2)", "xs[i].Area(xs[0].N)", "Long(ss[i])", "Long(deep[i][0])", "Long(deep[i][0]) + Long(ss[xs[i].Area(0)])"] {
+        program = "{head}int Of(List<Shape> xs, List<string> ss, List<List<string>> deep, int i) => {read}{rest}"
+        check(Verdict(program) == "ok true")
+        check(!WritesWithin(program, of, "etain") && !WritesWithin(program, of, "elease"))
+        check(WritesWithin(program, "define internal i32 @\"f.Keep.Of.", "etain"))
+    }
+
+    // what goes on past the statement, or to code that can change the list, has a count of its own
+    for body in ["    x = xs[i]\n    return x.N\n", "    match xs[i] \{\n        Shape x => return x.N\n    }\n"] {
+        program = "{head}int Of(List<Shape> xs, List<string> ss, List<List<string>> deep, int i) \{\n{body}}{rest}"
+        check(Verdict(program) == "ok true")
+        check(WritesWithin(program, of, "etain"))
+    }
+}
+
+test "a branch hands on what an address it read may lead into, and takes no place where its value holds none (R15, issue K1281)" {
+    head = "class Holder(mut List<byte> Buf, int N)\nh = Holder([5, 6], 3)\nother = Holder([7, 8], 4)\nprint(other.N)\nraw \{\n    print("
+    place = "alloca \{ i1, "
+    for read in ["*(h.N == 3 ? h.Buf.Pointer : other.Buf.Pointer)", "*(match h.N \{\n        3 => h.Buf.Pointer\n        else => other.Buf.Pointer\n    })", "*(loop \{\n        break h.Buf.Pointer\n    })"] {
+        check(Verdict("{head}{read})\n}\n") == "ok true")
+        check(Writes("{head}{read})\n}\n", place))
+    }
+
+    // one place for each list, whatever number of branches hands it on
+    check(TimesWritten("{head}*(h.N == 3 ? (h.N == 4 ? other.Buf.Pointer : h.Buf.Pointer) : other.Buf.Pointer))\n}\n", place) == 3)
+    for read in ["h.N == 3 ? int(*h.Buf.Pointer) : 0", "(h.N == 3 ? h : other).N", "*h.Buf.Pointer"] {
+        check(Verdict("{head}{read})\n}\n") == "ok true")
+        check(!Writes("{head}{read})\n}\n", place))
+    }
+}
+
+test "a place is written down only where a call can meet a null, and a change counts the calls only where one can run (D16, N5, issues K1202, K1203)" {
+    head = "data Leaf(int N) \{\n    pub mut void Add("
+    rest = "\n        N = N + 5\n    }\n}\nclass Keep(mut List<Leaf?> Items)\nkeep = Keep([Leaf(1), Leaf(2)])\nkeep.Items[0]?.Add("
+    calls = ", 1099511627775\n"
+    set_null = "{head}Keep k) \{\n        k.Items[1] = null{rest}keep)\n"
+    written = "{head}Keep k) \{\n        k.Items[1] = Leaf(3){rest}keep)\n"
+    apart = "{head}int k) \{\n        print(k){rest}1)\nkeep.Items[1] = null\n"
+    check(Writes(set_null, calls))
+    check(Writes(set_null, "std.PlacesHeld."))
+    check(Writes(written, calls))
+    check(!Writes(written, "std.PlacesHeld."))
+    check(!Writes(apart, calls))
+    check(!Writes(apart, "std.PlacesHeld."))
+}
+
+test "an Add and the copy before a write of an item are one function for each type of list, however many uses it has" {
+    program = "mut xs = [1]\nxs.Add(2)\nxs.Add(3)\nmut ys = [\"a\"]\nys.Add(\"b\")\nxs[0] = 4\nxs[1] = 5\nmut b = Bytes()\nb.Add(1)\nprint(xs)\nprint(ys)\nprint(b)\n"
+    for head in ["void @\"stage1.list.add.List<int>\"(ptr %a0, i32 %a1)", "void @\"stage1.list.add.List<string>\"(ptr %a0, %kz.str %a1)", "void @\"stage1.list.add.Bytes\"(ptr %a0, i8 %a1)", "ptr @\"stage1.list.room.List<int>\"(ptr %a0) noinline cold", "void @\"stage1.list.own.List<int>\"(ptr %a0)", "ptr @\"stage1.list.copy.List<int>\"(ptr %a0) noinline cold"] {
+        check(TimesWritten(program, "define internal {head} \{\n") == 1)
+    }
+
+    check(TimesWritten(program, "  call void @\"stage1.list.add.List<int>\"(ptr ") == 2)
+    check(TimesWritten(program, "  call void @\"stage1.list.own.List<int>\"(ptr ") == 2)
+    check(!WritesWithin(program, "define internal void @\"stage1.list.add.List<int>\"(", "std.ListGrow."))
+}
+
+test "what a function holds is let go of once where cases leave it, however many they are, at a call and at its `else` (O3, O5)" {
+    types = "data A(int X)\ndata B(int X)\n"
+    one = "int | A One(int n) => n > 1 ? A(n) : n\n"
+    two = "int | A | B Two(int n) => n > 1 ? A(n) : n > 0 ? B(n) : n\n"
+    held = "    mut xs = [\"\{n}\"]\n"
+    let_go = "  call void @\"stage1.release.List<string>\"("
+    passed = TimesWritten("{types}{one}int | A Read(int n) \{\n{held}    m = One(n)\n    return m + xs.Count\n}\nprint(1)\n", let_go)
+    check(passed > 1)
+    check(TimesWritten("{types}{two}int | A | B Read(int n) \{\n{held}    m = Two(n)\n    return m + xs.Count\n}\nprint(1)\n", let_go) == passed)
+    // the cases no arm of an `else` takes
+    left = "int | A | B | string Three(int n) => n > 2 ? \"c\" : n > 1 ? A(n) : n > 0 ? B(n) : n\n"
+    check(TimesWritten("{types}{left}int | A | B Read(int n) \{\n{held}    m = Three(n) else \{\n        string => 3\n    }\n    return m + xs.Count\n}\nprint(1)\n", let_go) == passed)
+}
+
+test "the other members that change a list or search it are one function for each type of list too (X9, X11, M9)" {
+    head = "mut xs = [\"a\", \"b\"]\nys = [\"c\"]\n"
+    twice = "xs.AddRange(ys)\nxs.AddRange(ys)\nxs.Insert(0, \"d\")\nxs.Insert(1, \"e\")\nprint(xs.RemoveAt(0))\nprint(xs.RemoveAt(1))\nxs.Reverse()\nxs.Reverse()\nprint(xs.IndexOf(\"b\"))\nprint(xs.Contains(\"c\"))\nprint(xs.IndexOf(ys))\nprint(xs.IndexOf(xs))\nxs.Clear()\nxs.Clear()\n"
+    program = "{head}{twice}print(xs)\n"
+    for made in ["void @\"stage1.list.range.List<string>\"(ptr", "void @\"stage1.list.insert.List<string>\"(ptr", "%kz.str @\"stage1.list.remove.List<string>\"(ptr", "void @\"stage1.list.reverse.List<string>\"(ptr", "i32 @\"stage1.list.find.List<string>\"(ptr", "i32 @\"stage1.list.run.List<string>\"(ptr", "void @\"stage1.list.clear.List<string>\"(ptr"] {
+        check(TimesWritten(program, "define internal {made} ") == 1)
+        check(TimesWritten(program, "call {made} ") == 2)
+    }
+
+    // the position is tested where the call stands, with its line, and the function moves the items
+    check(WritesWithin("void Put(mut List<int> xs) \{\n    xs.Insert(3, 4)\n}\nmut ys = [1]\nPut(mut ys)\nprint(ys)\n", "define internal void @\"f.Put.1\"(", " = icmp ugt i32 "))
+    check(!WritesWithin(program, "define internal void @\"stage1.list.insert.List<string>\"(", " = icmp ugt i32 "))
+    // a run of bytes is found by the string's search and has no function of its own (X9)
+    check(TimesWritten("b = \"abc\".Bytes\nprint(b.IndexOf(\"c\".Bytes))\n", "stage1.list.run.") == 0)
+}
+
+// Whether the search of a list of the type for the item calls `search` of the library where the list holds `fewest` items or more.
+bool SearchedAs(string type, string item, string search, int fewest) {
+    program = "mut xs = List<{type}>()\nxs.Add({item})\nprint(xs.IndexOf({item}) ?? -1)\nprint(xs.Contains({item}))\n"
+    head = "define internal i32 @\"stage1.list.find.List<{type}>\"("
+    tested = WritesWithin(program, head, " = icmp slt i32 ") && WritesWithin(program, head, ", {fewest}\n")
+    return Verdict(program) == "ok true" && tested && WritesWithin(program, head, " = call i64 @\"std.{search}.\"(ptr ")
+}
+
+test "a list of numbers of 2, 4 or 8 bytes or of chars is searched by the library's vectors from 64 bytes on, and no other list (X9, X14, R18)" {
+    check(SearchedAs("short", "short(1)", "FindShort", 32) && SearchedAs("ushort", "ushort(1)", "FindShort", 32))
+    check(SearchedAs("int", "1", "FindInt", 16) && SearchedAs("uint", "1U", "FindInt", 16) && SearchedAs("char", "'a'", "FindInt", 16))
+    check(SearchedAs("long", "1L", "FindLong", 8) && SearchedAs("ulong", "1UL", "FindLong", 8))
+    // an enum, whose number is as wide as an `int`, a `double`, whose `==` is not that of its bits, and a string
+    for other in ["enum Way \{\n    Up,\n    Down\n}\nprint([Way.Up].Contains(Way.Down))\n", "print([1.0].Contains(2.0))\n", "print([\"a\"].Contains(\"b\"))\n"] {
+        check(Verdict(other) == "ok true" && !Writes(other, "@\"std.FindInt.") && !Writes(other, "@\"std.FindLong."))
+    }
+}

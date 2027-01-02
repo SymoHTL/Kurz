@@ -1,0 +1,25 @@
+// expect: throws actor-gone at 25
+// threads: 1
+// rules: U46, U51
+
+actor Counter per node on crash stop {
+    mut int count = 0
+
+    pub void Fail() {
+        throw "counter fails"
+    }
+
+    pub int Add(int n) => count + n
+}
+
+// `Fail` ends the instance while the caller lives on
+int Ended() => attempt {
+    Counter.Fail()
+    return 1
+} else {
+    Crashed => 2
+}
+
+// the call reads the instance it reaches before its arguments, and one of them ends that instance, so that its message finds none; the
+// name starts no fresh one for it
+print(Counter.Add(Ended()))

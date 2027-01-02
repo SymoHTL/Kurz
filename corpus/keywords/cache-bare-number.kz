@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 5
+// rules: J16
+
+// a duration written as a bare number is no duration
+cache users<int, string> for 5
+print(1)

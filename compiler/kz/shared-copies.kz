@@ -1,0 +1,100 @@
+// ---- the copies of one call (U12) ------------------------------------------------------------------------------------------------
+
+// U12: the arguments after `copy` of one call, whose copies share what two of them reach: how many of them may hold a block, the session
+// they are made in, "" before the first of them, and the slots of those made, by the places of their parameters.
+class Sharing(int Count) {
+    pub mut string Session = ""
+    pub mut Map<int, Value> Slots = Map<int, Value>()
+}
+
+// U12: the arguments of a call for the parameters at `places`.
+Sharing SharedBy(Emit e, List<Expr> args, List<int> places, List<Param> parameters) {
+    mut types = List<Type>()
+    for k in places {
+        types.Add(parameters[k].Type)
+    }
+
+    return SharedAmong(e, args, types)
+}
+
+// U12: the arguments of a call, in the order written, for parameters of the types `types`.
+Sharing SharedAmong(Emit e, List<Expr> args, List<Type> types) {
+    mut count = 0
+    for i in 0..<args.Count {
+        if IsCopy(args[i]) && Counted(e, types[i]) {
+            count = count + 1
+        }
+    }
+
+    return Sharing(count)
+}
+
+// The type of the entry a region holds for a session under way: a way out of the call before its last copy ends the session (Released).
+Type SessionType() => Named("copy session")
+
+// The value of an argument for the parameter at the place `at`, or the slot of its copy where the call makes several (CopiedIn).
+Value | Fail Argued(Emit e, Sharing s, int at, Expr x, Type want) {
+    LambdaFits(e, x, want)
+    if s.Count < 2 || !IsCopy(x) {
+        return Given(e, x, want)
+    }
+
+    v = CopiedIn(e, s, at, CallIn(x), want)
+    return IsLate(v) ? v : Suited(e, v, want, LineOf(x))
+}
+
+// U12: the value of the argument `c` after `copy` in a call that makes several, as the C# emitter's `CopiedLate` makes it: the copy stands
+// in a slot, "late " before its name, which the call reads after its last copy (CopiesRead), since that one points the `weak` references
+// the slots hold. The region holds the slot under the session, so that a way out ends the session before it lets go of the copies.
+Value | Fail CopiedIn(Emit e, Sharing s, int at, Call c, Type want) {
+    v = CopyTaken(e, c, want)
+    if !Instanced(e, v.Type) {
+        return v
+    }
+
+    NotedCopy(e, c.Line, v.Type)
+    if s.Session == "" {
+        s.Session = Session(e, "null", s.Count)
+        e.Held.Add(Value(SessionType(), s.Session, false))
+    }
+
+    late = Value(v.Type, "late {CrossedPlace(e, v, s.Session)}", false)
+    e.Held.Insert(HeldPlace(e, s.Session), late)
+    s.Slots[at] = late
+    return late
+}
+
+// Whether a value is a copy its call has not read (CopiedIn).
+bool IsLate(Value v) => v.Ir.StartsWith("late ")
+
+// The place among the held values of the one with the name `ir` in the IR, the last of them.
+int HeldPlace(Emit e, string ir) {
+    mut i = e.Held.Count - 1
+    while i >= 0 && e.Held[i].Ir != ir {
+        i = i - 1
+    }
+
+    return i
+}
+
+// U12: the copies of a call that has its last argument, by the places of their parameters: the session ended, by its last copy or, where a
+// word `copy` stood before a value that reaches no instance, here, and each copy read from its slot, a loose value of the region, as the
+// C# emitter's `ReadLate` reads them.
+Map<int, Value> CopiesRead(Emit e, Sharing s) {
+    mut read = Map<int, Value>()
+    if s.Session == "" {
+        return read
+    }
+
+    e.Held.RemoveAt(HeldPlace(e, s.Session))
+    if s.Slots.Count < s.Count {
+        Line(e, "  call void {Fn(e, "rt.common.CopyAbort.")}(ptr {s.Session})")
+    }
+
+    for at, late in s.Slots {
+        e.Held.RemoveAt(HeldPlace(e, late.Ir))
+        read[at] = Loose(e, Value(late.Type, Got(e, "load {Ir(late.Type)}, ptr {After(late.Ir, 5)}"), false))
+    }
+
+    return read
+}

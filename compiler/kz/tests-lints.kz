@@ -1,0 +1,181 @@
+// The checks of lints.kz: what is a lint, at which line and how often, and what a mark silences (E5 to E8).
+
+// The lints of a program, each as its line and its id, in the order they are written; its first error where it has one.
+string LintsOf(string text) {
+    mut said = List<string>()
+    match Linkable([Source("t.kz", text.Bytes, ""), Source("std/std.kz", RetryLibrary().Bytes, Std())], false, Granted(), Unbuilt()) {
+        Module m => {
+            for l in m.Lints {
+                said.Add("{l.Line} {l.Id}")
+            }
+        }
+        Fail f => return "error {f.Line} {f.Id} {f.Text}"
+    }
+
+    return string.Join(", ", said)
+}
+
+// The texts of the lints of a program.
+string LintTexts(string text) {
+    mut said = List<string>()
+    match Linkable([Source("t.kz", text.Bytes, ""), Source("std/std.kz", RetryLibrary().Bytes, Std())], false, Granted(), Unbuilt()) {
+        Module m => {
+            for l in m.Lints {
+                said.Add(l.Text)
+            }
+        }
+        Fail f => return "error {f.Line} {f.Id} {f.Text}"
+    }
+
+    return string.Join("\n", said)
+}
+
+test "a call of a function of Md5 is a lint, once for each call and once for all copies of generic code (H5, T19)" {
+    check(LintsOf("print(Md5.Hash(\"a\".Bytes).Count)\nprint(1)\nprint(Md5.Hash(\"a\".Bytes).Count + Md5.Hash(\"b\".Bytes).Count)\n") == "1 md5-insecure, 3 md5-insecure, 3 md5-insecure")
+    check(LintsOf("print(Sha256.Hash(\"a\".Bytes).Count)\n") == "")
+    generic = "T Same<T>(T x) \{\n    print(Md5.Hash(\"a\".Bytes).Count + Md5.Hash(\"b\".Bytes).Count)\n    return x\n}\n"
+    check(LintsOf("{generic}print(1)\n") == "2 md5-insecure, 2 md5-insecure")
+    check(LintsOf("{generic}print(Same(1))\nprint(Same(\"a\"))\nprint(Same(true))\n") == "2 md5-insecure, 2 md5-insecure")
+    // a loop whose body is read again
+    check(LintsOf("mut n = 0\nwhile n < 2 \{\n    n = n + Md5.Hash(\"a\".Bytes).Count\n}\nprint(n)\n") == "3 md5-insecure")
+}
+
+// The line and the id of the first error of a program in a release build, or "ok".
+string InRelease(string text) => match Compile("t.kz", text.Bytes, true, Granted(), Unbuilt()) {
+    Bytes => "ok"
+    Fail f => "{f.Line} {f.Id}"
+}
+
+test "a variable nothing reads is a lint of the default build, once for each declaration in the text, and an error of a release build (V5)" {
+    check(LintsOf("print(1)\nx = 1\n") == "2 unused-variable" && LintTexts("x = 1\nprint(1)\n") == "`x` is never read (V5)")
+    check(InRelease("print(1)\nx = 1\n") == "2 unused-variable" && InRelease("x = 1\nprint(x)\n") == "ok")
+    check(LintsOf("c = true\nif c \{ a = 1 } else \{ a = 2 }\n") == "2 unused-variable, 2 unused-variable")
+    check(LintsOf("x = Md5.Hash(\"a\".Bytes)\n") == "1 md5-insecure, 1 unused-variable")
+    // T19, T20: the copies of generic code, and a lambda that two overloads read
+    check(LintsOf("void Of<T>(T x) \{\n    y = 1\n}\nOf(1)\nOf(\"a\")\n") == "2 unused-variable")
+    check(LintsOf("void Do(() => int f) => print(f())\nvoid Do(() => string f) => print(f())\nDo(() => \{\n    x = 4\n    return 5\n})\n") == "4 unused-variable")
+    // J7: the one of a template where the keyword is declared, and none at a use, in another template among them
+    once = "keyword once <block body> \{\n    left = 5\n    body\n}\n"
+    check(LintsOf("{once}print(0)\n") == "2 unused-variable" && LintsOf("{once}once \{\n    print(1)\n}\nonce \{\n    print(2)\n}\n") == "2 unused-variable")
+    outer = "keyword outer <block body> \{\n    once \{\n        mine = 2\n        body\n    }\n}\n"
+    check(LintsOf("{once}{outer}outer \{\n    own = 3\n}\nprint(0)\n") == "2 unused-variable, 7 unused-variable, 12 unused-variable")
+    // J7: the one of a name slot at each use that leaves it out, and none where a template holds such a use and is used
+    hold = "keyword hold <int n> [as <name v>] <block body> \{\n    v = n\n    body\n}\n"
+    check(LintsOf("{hold}hold 5 \{\n    print(1)\n}\nhold 6 as w \{\n    print(w)\n}\nhold 7 as w \{\n    print(1)\n}\n") == "5 unused-variable, 11 unused-variable")
+    check(LintsOf("{hold}c = true\nif c \{ hold 7 \{ print(3) } } else \{ hold 8 \{ print(4) } }\n") == "6 unused-variable, 6 unused-variable")
+    check(LintsOf("{hold}keyword outer <block body> \{\n    hold 5 \{\n        body\n    }\n}\nouter \{\n    print(1)\n}\n") == "6 unused-variable")
+    // J4: a block the template places twice
+    check(LintsOf("keyword twice <block body> \{\n    body\n    body\n}\ntwice \{\n    x = 3\n}\nprint(0)\n") == "6 unused-variable")
+    // E5, E6: a mark silences the lint and no error of a release build
+    check(LintsOf("allow unused-variable x = 1\nallow unused-variable y = 2\nprint(y)\n") == "2 allow-unneeded")
+    check(InRelease("allow unused-variable x = 1\nprint(1)\n") == "1 unused-variable")
+}
+
+test "a use of a cache whose value holds a list or a map is a lint, through fields, cases and derived classes (J16)" {
+    check(LintsOf("cache a<int, string> for 1h\ncache b<int, List<int>> for 1h\ncache c<int, int> for 1h\nprint(cached a[1] \{ \"a\" })\nprint(cached b[1] \{ [1] }.Count)\nprint(cached c[1] \{ 2 })\n") == "5 cache-copies")
+    check(LintsOf("data Page(string Name, Map<string, int> Counts)\ncache pages<int, Page> for 1h\nprint(cached pages[1] \{ Page(\"p\", Map<string, int>()) }.Name)\n") == "3 cache-copies")
+    check(LintsOf("class Animal(int N)\nclass Dog(int N, List<int> Xs) : Animal(N)\ncache animals<int, Animal> for 1h\nprint(cached animals[1] \{ Animal(1) }.N)\n") == "4 cache-copies")
+    check(LintsOf("class Animal(int N)\nclass Dog(int N, int M) : Animal(N)\ncache animals<int, Animal> for 1h\nprint(cached animals[1] \{ Animal(1) }.N)\n") == "")
+}
+
+test "a move in the body of a retry is one lint for a variable, whose text says where a block around the retry took it (J14, U47)" {
+    cart = "class Cart(mut int Items)\nint Take(move Cart c) => c.Items\na = Cart(1)\n"
+    check(LintsOf("{cart}n = retry 2 \{ Take(move a) } else \{ 0 }\nprint(n + a.Items)\n") == "4 move-copies")
+    check(LintTexts("{cart}n = retry 2 \{ Take(move a) } else \{ 0 }\nprint(n + a.Items)\n").Contains("reads as `copy a`"))
+    check(LintTexts("{cart}n = attempt \{\n    m = retry 2 \{ Take(move a) } else \{ 0 }\n    return m\n} else \{ Crashed => 0 }\nprint(n)\n").Contains("from the one the block around the `retry` took with `a`"))
+    check(LintsOf("{cart}n = attempt \{ Take(move a) } else \{ Crashed => 0 }\nprint(n)\n") == "")
+    // J2, J7: a variable of a template, whose two readings at its declaration are one lint, has the name the template gives it
+    unless = "class Cart(mut int Items)\nint Take(move Cart c) => c.Items\nkeyword unless <bool ok> <block body> [else <block other>] \{\n    if !ok \{\n        body\n    } [else \{\n        other\n    }]\n    a = Cart(1)\n    n = retry 2 \{ Take(move a) } else \{ 0 }\n    print(n)\n}\nunless 2 > 1 \{\n    print(1)\n}\n"
+    check(LintsOf(unless) == "10 move-copies, 13 move-copies")
+    for said in LintTexts(unless).Split("\n") {
+        check(said.StartsWith("`move a` in the body of a `retry` reads as `copy a`,"))
+    }
+}
+
+test "a vouch before a call on no loop is a lint, in code that runs alone, and two on one loop keep each other (U59)" {
+    counter = "actor Counter \{\n    pub int Get() => 3\n}\nc = spawn Counter()\n"
+    check(LintsOf("{counter}print(vouch c.Get())\nprint(c.Get())\n") == "5 vouch-unneeded")
+    check(LintTexts("{counter}print(vouch c.Get())\n").StartsWith("`vouch` before the call of `Counter.Get` covers no loop"))
+    check(LintsOf("{counter}print(c.Get())\nvoid Never(Counter d) \{\n    print(vouch d.Get())\n}\n") == "")
+    check(LintsOf("actor A(B Other) \{\n    pub int One(A me) => vouch Other.Two(me)\n    pub int Last() => 1\n}\nactor B \{\n    pub int Two(A a) => vouch a.One(a)\n}\nfirst = spawn A(spawn B())\nprint(first.Last())\n") == "")
+}
+
+test "a lint of a block the build reads more than once is one lint, and none where one copy needs its vouch (H5, J4, J14, T33, U59)" {
+    hash = "print(Md5.Hash(\"a\".Bytes).Count)"
+    tail = "} else \{\n    print(0)\n}\n"
+    check(LintsOf("retry 2 \{\n    {hash}\n{tail}") == "2 md5-insecure")
+    check(LintsOf("retry 2 \{\n    print(Md5.Hash(\"a\".Bytes).Count + Md5.Hash(\"b\".Bytes).Count)\n{tail}") == "2 md5-insecure, 2 md5-insecure")
+    check(LintsOf("retry 2 \{\n    print(\"\{Md5.Hash(\"a\".Bytes).Count}\")\n{tail}") == "2 md5-insecure")
+    check(LintsOf("cache users<int, List<int>> for 5min\nretry 2 \{\n    print(cached users[1] \{ [1, 2] }.Count)\n{tail}") == "3 cache-copies")
+    twice = "keyword twice <block body> \{\n    body\n    body\n}\n"
+    check(LintsOf("{twice}twice \{\n    {hash}\n}\n") == "6 md5-insecure")
+    // a call that the template writes itself is the lint of each use
+    check(LintsOf("keyword digest <string text> \{\n    print(Md5.Hash(text.Bytes).Count)\n}\ndigest \"a\"\ndigest \"b\"\n").EndsWith("4 md5-insecure, 5 md5-insecure"))
+    check(LintsOf("data Row(int A, int B, int C)\nvoid Show<T>(T row) \{\n    for f in T.Fields \{\n        print(Md5.Hash(f.Name.Bytes).Count)\n    }\n}\nShow(Row(1, 2, 3))\n") == "4 md5-insecure")
+    server = "actor Server \{\n    pub int Get() => 1\n    pub int Turn(Server other) => 2\n}\n"
+    ask = "int Ask<T>(T value, Server to) \{\n    n = T.Kind == TypeKind.Int ? 1 : 2\n    return n + vouch to.Get()\n}\ns = spawn Server()\nprint(Ask(1, s))\nprint(s.Turn(spawn Server()))\n"
+    check(LintsOf("{server}{ask}") == "7 vouch-unneeded")
+    check(LintsOf("{server}{ask}print(Ask(\"a\", s))\n") == "7 vouch-unneeded")
+    check(LintsOf("{server.Replace("=> 2", "=> Ask(\"a\", other)")}{ask}") == "")
+    // two on one line, of which a loop needs one
+    both = "actor Leaf \{\n    pub int Turn() => 1\n}\nactor Two \{\n    pub int Turn(Two? other, Leaf leaf) => other == null ? 0 : vouch other.Turn(null, leaf) + vouch leaf.Turn()\n}\n"
+    check(LintsOf("{both}print(spawn Two().Turn(spawn Two(), spawn Leaf()))\n") == "5 vouch-unneeded")
+    check(LintsOf("{server}{twice}s = spawn Server()\ntwice \{\n    print(vouch s.Get())\n}\n") == "11 vouch-unneeded")
+}
+
+test "a mark silences its lints on its lines, in a block of another too, and an id that silenced none is a lint (E5, E6)" {
+    hash = "print(Md5.Hash(\"a\".Bytes).Count)"
+    check(LintsOf("allow md5-insecure {hash}\n{hash}\n") == "2 md5-insecure")
+    check(LintsOf("allow md5-insecure \{\n    {hash}\n    {hash}\n}\n{hash}\n") == "5 md5-insecure")
+    check(LintsOf("allow md5-insecure print([\n    1,\n    Md5.Hash(\"a\".Bytes).Count,\n].Count)\n") == "")
+    check(LintsOf("allow md5-insecure print(1)\n{hash}\n") == "1 allow-unneeded, 2 md5-insecure")
+    check(LintsOf("allow md5-insecure, cache-copies {hash}\n") == "1 allow-unneeded")
+    check(LintTexts("allow cache-copies print(1)\n").Contains("is raised in its statement"))
+    check(LintTexts("allow cache-copies \{\n    print(1)\n}\n").Contains("is raised in its block"))
+    // the outer block's mark covers what stands after the inner one
+    check(LintsOf("allow md5-insecure \{\n    allow cache-copies print(1)\n    {hash}\n}\n") == "2 allow-unneeded")
+    check(LintsOf("allow md5-insecure \{\n    allow md5-insecure {hash}\n}\n") == "")
+}
+
+test "a call alone on a line that gives a value and changes nothing outside is a lint, once for the copies of generic code (E9)" {
+    twice = "int Twice(int x) => x * 2\n"
+    check(LintsOf("{twice}Twice(2)\nprint(Twice(3))\n") == "2 unused-value")
+    check(LintTexts("{twice}Twice(2)\n").Contains("changes nothing else"))
+    check(LintsOf("int Says(int x) \{\n    print(x)\n    return x\n}\nSays(2)\n") == "")
+    check(LintsOf("class Box(mut int N) \{\n    pub int Up() \{\n        N = N + 1\n        return N\n    }\n}\nb = Box(1)\nb.Up()\nprint(b.N)\n") == "")
+    // a `mut` method of a `data` type on an item of a list of its own, named alone or past a field
+    unit = "data Unit(int N) \{\n    pub mut int Add(int n) \{\n        N = N + n\n        return N\n    }\n}\ndata Lot(List<Unit> Units)\n"
+    check(LintsOf("{unit}data Yard(List<Unit> Units, Lot Of) \{\n    pub mut void Go() \{\n        Units[0].Add(1)\n        Of.Units[0].Add(2)\n    }\n}\nmut y = Yard([Unit(1)], Lot([Unit(2)]))\ny.Go()\nprint(y)\n") == "")
+    check(LintTexts("int Must(int x) \{\n    if x < 0 \{\n        throw \"below\"\n    }\n\n    return x\n}\nMust(3)\n").Contains("can only fail"))
+    // a `throw` in a lambda counts where the call runs the lambda, and not where it makes it alone
+    key = "x => \{\n        if x > 5 \{\n            throw \"no\"\n        }\n\n        return x\n    }"
+    check(LintTexts("(int) => int Maker(int n) \{\n    return {key}\n}\nMaker(3)\n").Contains("changes nothing else"))
+    check(LintTexts("int Count(List<int> xs) \{\n    mut ys = xs\n    ys.SortBy({key})\n    return ys.Count\n}\nCount([1])\n").Contains("can only fail"))
+    generic = "{twice}T Same<T>(T x) \{\n    Twice(1)\n    return x\n}\n"
+    check(LintsOf("{generic}print(Same(1))\nprint(Same(\"a\"))\n") == "3 unused-value")
+    // of two methods of a name in a generic type the second prints, and the first one does nothing
+    both = "data Box<T>(T Held) \{\n    pub int Of(T held) => 1\n    pub int Of(List<T> held) \{\n        print(\"x\")\n        return 2\n    }\n}\n"
+    check(LintsOf("{both}Box<int>(1).Of([1])\n") == "")
+    check(LintsOf("{both}Box<int>(1).Of(1)\n") == "8 unused-value")
+    // a call through a limit is one of each type that meets it, in a copy and in an instance of a generic class too
+    says = "interface Says \{\n    int Say()\n}\nclass Quiet : Says \{\n    pub int Say() => 1\n}\n"
+    loud = "class Loud : Says \{\n    pub int Say() \{\n        print(2)\n        return 2\n    }\n}\n"
+    kinds = "int Of<T : Says>(T x) \{\n    x.Say()\n    return 1\n}\nprint(Of(Quiet()))\n"
+    held = "class Box<T : Says>(T X) \{\n    pub int Use() \{\n        X.Say()\n        return 1\n    }\n}\nprint(Box(Quiet()).Use())\n"
+    check(LintsOf("{says}{kinds}") == "8 unused-value")
+    check(LintsOf("{says}{loud}{kinds}") == "")
+    check(LintsOf("{says}{held}") == "9 unused-value")
+    check(LintsOf("{says}{loud}{held}") == "")
+    check(LintsOf("{twice}allow unused-value Twice(2)\nallow unused-value print(1)\n") == "3 allow-unneeded")
+    // a call that a template writes itself is the lint of each use and none of the declaration, and one in a block it holds twice is one lint (H5)
+    check(LintsOf("{twice}keyword noted <int n> \{\n    Twice(n)\n    print(n)\n}\nnoted 1\nnoted 2\n") == "6 unused-value, 7 unused-value")
+    check(LintsOf("{twice}keyword both <block body> \{\n    body\n    body\n}\nboth \{\n    Twice(1)\n}\n") == "7 unused-value")
+    // a call that asks the disk and leaves it as it was is warned at, and one that changes it is not
+    for asks in ["File.Exists(\"a\") else \{ IoError => false }", "File.Kind(\"a\") else \{ IoError => FileKind.Other }", "File.LinkTarget(\"a\") else \{ IoError => null }", "File.GetUnixFileMode(\"a\") else \{ IoError => UnixFileMode.None }", "Directory.List(\"a\") else \{ IoError => List<string>() }"] {
+        check(LintsOf("{asks}\n") == "1 unused-value")
+    }
+
+    check(LintsOf("File.CreateSymbolicLink(\"a\", \"b\") else \{ IoError => print(1) }\nFile.SetUnixFileMode(\"a\", UnixFileMode.None) else \{ IoError => print(1) }\n") == "")
+    // a mark in generic code that nothing calls, whose calls are read in no copy
+    check(LintsOf("{twice}T Same<T>(T x) \{\n    allow unused-value Twice(1)\n    return x\n}\nprint(1)\n") == "")
+}

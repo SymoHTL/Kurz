@@ -1,0 +1,29 @@
+// expect: output
+// | test "a benchmark" ... ok
+// |     note: under `kurz test` a benchmark runs once, and nothing is timed
+// | 1 test: 1 passed, 0 failed, 0 not run
+// command: test
+// rules: Y28
+
+// under `kurz test` the lambda of a benchmark runs once, nothing is timed, and the line of a time is not printed
+actor Counter {
+    mut int runs = 0
+
+    pub void Add() {
+        runs = runs + 1
+    }
+
+    pub int Runs() => runs
+}
+
+test "a benchmark" {
+    c = spawn Counter()
+    Bench.Run("a value", () => {
+        c.Add()
+        return 1
+    })
+    Bench.Run("no value", () => {
+        c.Add()
+    })
+    check c.Runs() == 2
+}

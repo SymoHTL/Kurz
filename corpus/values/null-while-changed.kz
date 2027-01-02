@@ -1,0 +1,124 @@
+// expect: output
+// | the call goes on: a! 2 marks, its place: none
+// | a new value there: the method writes in it: new!
+// | in the caller too: c!# 2 marks, its place: none
+// | a value in a block: d!, its place: none
+// | in a value that goes: e! 2 marks, its place: none
+// | an item: f! 2 marks, its place: none
+// | an entry: g! 2 marks, its place: none
+// | passed on as `mut`: its place: none
+// | left by a return: 7, its place: none
+// rules: M5, N5, D16
+
+// A `mut` method keeps the value it was called on where code it calls sets the place to `null`: what it writes from then on is lost, until the
+// place is given a new value.
+data Unit(string Name, List<int> Marks) {
+    pub mut void Gone(World w, string what) {
+        w.Clear()
+        Name = "{Name}!"
+        Marks.Add(2)
+        print("{what}: {Name} {Marks.Count} marks, its place: {w.Shown()}")
+    }
+
+    // D16: a value that is set there meanwhile is what the method writes in, as in a place that never held a `null`
+    pub mut void Changed(World w) {
+        w.One = null
+        Name = "lost"
+        w.One = Unit("new", [])
+        Name = "{Name}!"
+    }
+
+    pub mut void Twice(World w) {
+        w.One?.Marked(w)
+        Name = "{Name}#"
+        print("in the caller too: {Name} {Marks.Count} marks, its place: {w.Shown()}")
+    }
+
+    pub mut void Marked(World w) {
+        w.One = null
+        Name = "{Name}!"
+        Marks.Add(2)
+    }
+
+    pub mut int Left(World w) {
+        w.One = null
+        Name = "{Name}!"
+        return Marks.Count + 6
+    }
+}
+
+// a value that holds one of its own type stands in a block
+data Node(string Name, Node? Next) {
+    pub mut void Cut(World w) {
+        w.Root = null
+        Name = "{Name}!"
+        print("a value in a block: {Name}, its place: {w.Root?.Name ?? "none"}")
+    }
+}
+
+data Pair(Unit? Left, int N) {
+    pub mut void Go(World w) {
+        Left?.Gone(w, "in a value that goes")
+    }
+}
+
+class World(mut Unit? One) {
+    pub mut Node? Root = null
+    pub mut Pair Both = Pair(null, 0)
+    pub mut List<Unit?> Units = []
+    pub mut Map<string, Unit?> Named = Map<string, Unit?>()
+    pub mut int Way = 0
+
+    pub void Clear() {
+        if Way == 0 {
+            One = null
+        } else if Way == 1 {
+            Both = Pair(null, 1)
+        } else if Way == 2 {
+            Units[0] = null
+        } else {
+            Named["a"] = null
+        }
+    }
+
+    pub void PassOn() {
+        Pass(mut One, this)
+    }
+
+    pub string Shown() => (Way == 0 ? One : Way == 1 ? Both.Left : Way == 2 ? Units[0] : Named["a"])?.Name ?? "none"
+}
+
+void Pass(mut Unit? unit, World w) {
+    unit?.Marked(w)
+}
+
+world = World(Unit("a", [1]))
+world.One?.Gone(world, "the call goes on")
+world.One = Unit("b", [1])
+world.One?.Changed(world)
+print("a new value there: the method writes in it: {world.Shown()}")
+world.One = Unit("c", [1])
+world.One?.Twice(world)
+
+world.Root = Node("d", null)
+world.Root?.Cut(world)
+
+world.Way = 1
+world.Both = Pair(Unit("e", [1]), 0)
+world.Both.Go(world)
+
+world.Way = 2
+world.Units = [Unit("f", [1])]
+world.Units[0]?.Gone(world, "an item")
+
+world.Way = 3
+world.Named["a"] = Unit("g", [1])
+world.Named["a"]?.Gone(world, "an entry")
+
+world.Way = 0
+world.One = Unit("h", [1])
+world.PassOn()
+print("passed on as `mut`: its place: {world.Shown()}")
+
+world.One = Unit("i", [1])
+print("left by a return: {world.One?.Left(world)}, its place: {world.Shown()}")

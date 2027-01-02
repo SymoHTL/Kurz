@@ -1,0 +1,23 @@
+// expect: output
+// | 8
+// | 2
+// rules: Z5
+
+class Cart(mut int Items)
+
+data Box(int Size)
+
+int Grow(Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// a value crosses with no word, and `copy` gives a statement a deep copy of the instance
+cart = Cart(2)
+box = Box(5)
+parallel {
+    n = Grow(copy cart)
+    m = box.Size
+}
+print(n + m)
+print(cart.Items)

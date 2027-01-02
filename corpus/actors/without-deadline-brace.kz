@@ -1,0 +1,7 @@
+// expect: error braces-required at 4
+// rules: U70
+
+without deadline
+{
+    print("runs to its end")
+}

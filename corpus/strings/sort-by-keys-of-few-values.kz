@@ -1,0 +1,143 @@
+// expect: output
+// | int: true
+// | short: true
+// | byte: true
+// | long at its least: true
+// | ulong past the largest long: true
+// | char: true
+// | enum: true
+// | duration: true
+// | keys far apart: true
+// | the least and the largest long: true
+// | long items: true
+// | items of 16 bytes: true
+// | items of 24 bytes: true
+// | strings by their length: [a, d, bb, ee, ccc, fff]
+// | in order already: true
+// rules: X8
+
+enum Level {
+    Low = -1,
+    Mid = 0,
+    High = 7
+}
+
+data Two(long At, long Other)
+
+data Three(long At, long Other, long Third)
+
+ulong Drawn(mut ulong state) {
+    state = state *% 6364136223846793005UL +% 1442695040888963407UL
+    return state >> 33
+}
+
+// whether the positions stand in the order of their numbers, those of one number in the order of the list
+bool InOrder(List<int> places, List<int> numbers) {
+    for i in 1..<places.Count {
+        before = numbers[places[i - 1]]
+        here = numbers[places[i]]
+        if before > here || (before == here && places[i - 1] > places[i]) {
+            return false
+        }
+    }
+
+    return places.Count == numbers.Count
+}
+
+List<int> Numbers(int count, int least, int span) {
+    mut state = 11UL
+    mut out = List<int>()
+    for i in 0..<count {
+        out.Add(least + int(Drawn(mut state) % ulong(span)))
+    }
+
+    return out
+}
+
+bool Held(string kind) {
+    letters = ['a', 'k', 'z', 'ä', 'ö', 'ü', 'ω']
+    levels = [Level.Low, Level.Mid, Level.High]
+    mut times = [-20ns]
+    while times.Count < 40 {
+        times.Add(times[times.Count - 1] + 1ns)
+    }
+
+    for count in [2, 20, 21, 300, 2000] {
+        numbers = match kind {
+            "int" => Numbers(count, -9, 19)
+            "short" => Numbers(count, -200, 400)
+            "byte" => Numbers(count, 100, 156)
+            "char" => Numbers(count, 0, 7)
+            "enum" => Numbers(count, 0, 3)
+            "keys far apart" => Numbers(count, -1000000000, 2000000000)
+            else => Numbers(count, 0, 40)
+        }
+        mut xs = List<int>()
+        for i in 0..<count {
+            xs.Add(i)
+        }
+
+        match kind {
+            "short" => xs.SortBy(x => short(numbers[x]))
+            "byte" => xs.SortBy(x => byte(numbers[x]))
+            "long at its least" => xs.SortBy(x => -9223372036854775807L + long(numbers[x]))
+            "ulong past the largest long" => xs.SortBy(x => 9223372036854775790UL + ulong(numbers[x]))
+            "the least and the largest long" => xs.SortBy(x => (numbers[x] < 20 ? long.MinValue : long.MaxValue - 40) + long(numbers[x]))
+            "char" => xs.SortBy(x => letters[numbers[x]])
+            "enum" => xs.SortBy(x => levels[numbers[x]])
+            "duration" => xs.SortBy(x => times[numbers[x]])
+            else => xs.SortBy(x => numbers[x])
+        }
+        if !InOrder(xs, numbers) {
+            return false
+        }
+    }
+
+    return true
+}
+
+for kind in ["int", "short", "byte", "long at its least", "ulong past the largest long", "char", "enum", "duration", "keys far apart", "the least and the largest long"] {
+    print("{kind}: {Held(kind)}")
+}
+
+drawn = Numbers(500, 5, 30)
+mut longs = List<long>()
+mut twos = List<Two>()
+mut threes = List<Three>()
+for i in 0..<500 {
+    longs.Add(long(i))
+    twos.Add(Two(long(i), 1L))
+    threes.Add(Three(long(i), 1L, 2L))
+}
+
+longs.SortBy(x => drawn[int(x)])
+twos.SortBy(x => drawn[int(x.At)])
+threes.SortBy(x => drawn[int(x.At)])
+mut first = List<int>()
+mut second = List<int>()
+mut third = List<int>()
+for i in 0..<500 {
+    first.Add(int(longs[i]))
+    second.Add(int(twos[i].At))
+    third.Add(int(threes[i].At))
+}
+
+print("long items: {InOrder(first, drawn)}")
+print("items of 16 bytes: {InOrder(second, drawn)}")
+print("items of 24 bytes: {InOrder(third, drawn)}")
+
+// more than 20 strings, of which the first two of each length are printed
+mut words = List<string>()
+for round in 0..<9 {
+    words.AddRange(round == 0 ? ["ccc", "a", "bb"] : round == 1 ? ["d", "fff", "ee"] : ["g", "hh", "iii"])
+}
+
+words.SortBy(w => w.Bytes.Count)
+print("strings by their length: {[words[0], words[1], words[9], words[10], words[18], words[19]]}")
+mut rising = List<int>()
+for i in 0..<100 {
+    rising.Add(i)
+}
+
+rising.SortBy(x => x / 7)
+print("in order already: {InOrder(rising, rising)}")

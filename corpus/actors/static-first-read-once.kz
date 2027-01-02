@@ -1,0 +1,49 @@
+// expect: output
+// | computing
+// | [1500000, 1500000, 1500000, 1500000, 1500000, 1500000, 1500000, 1500000]
+// | [words, of the table]
+// rules: K18, K20, U60
+
+// many actors read a field at once, on several threads: one of them computes its value, and the others wait for it and share it
+class Table {
+    pub static List<string> Words = Made()
+
+    static List<string> Made() {
+        print("computing")
+        mut n = 0
+        for i in 0..<3000000 {
+            n = n + i % 2
+        }
+
+        return ["words", "of the table", "{n}"]
+    }
+}
+
+actor Reader {
+    mut List<string> seen = []
+
+    pub void Read() {
+        seen = Table.Words
+    }
+
+    pub string Last() => seen[2]
+}
+
+mut readers = List<Reader>()
+for i in 0..<8 {
+    readers.Add(spawn Reader())
+}
+
+for r in readers {
+    send r.Read()
+}
+
+mut last = List<string>()
+for r in readers {
+    last.Add(r.Last())
+}
+
+print(last)
+mut words = Table.Words
+words.RemoveAt(2)
+print(words)

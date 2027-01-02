@@ -1,0 +1,44 @@
+// expect: output
+// | node for name 1
+// | 2 nodes
+// rules: C11
+
+closed data Node
+data Name(int At) : Node
+data Truth(bool Value) : Node
+
+string Told(Node node, long n) => match node {
+    Name x => "node for name {x.At}"
+    Truth t => "node for {t.Value}"
+}
+
+string Told(string s, int n) => s
+
+// the breaks of a `loop` give a `Name` or a `Truth`, and the place that takes the value says that both are a `Node`: the parameter of one of two
+// functions, and the type of the items beside it
+string First(List<int> xs, int over) {
+    mut at = 0
+    return Told(loop {
+        if at == xs.Count {
+            break Truth(false)
+        }
+
+        if xs[at] > over {
+            break Name(xs[at])
+        }
+
+        at = at + 1
+    }, 1L)
+}
+
+print(First([1], 0))
+
+Node last = Truth(true)
+nodes = [loop {
+    if First([], 0) == "" {
+        break Name(1)
+    }
+
+    break Truth(false)
+}, last]
+print("{nodes.Count} nodes")

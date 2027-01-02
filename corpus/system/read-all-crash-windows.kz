@@ -1,0 +1,143 @@
+// expect: output
+// | 1
+// | CalleeCrashed
+// | done
+// | read running, more handles: true
+// | read ended, more handles: false
+// allow: raw native
+// system: windows
+// threads: 1
+// rules: S10, U20
+
+// `read-all-crash.kz` on Windows: the crash of a child of `Napper` escalates (U25) while `Outer`'s `File.ReadAll` waits on the pool of threads for
+// blocking calls for its read of a named pipe, and the fall closes the handle that call opened, which no `File` holds, at the end of the read the pool
+// still makes, once the top-level code wrote a byte to the pipe and closed its end (issue K808). While the read runs the process has that handle and the
+// pipe's other end more than before, and after it none, counted again while there are more, 100 ms apart, at most 100 times. `Reader`'s whole read of
+// a file before the count makes the pool's threads. The pipe's name holds the number of the process, since a name of a pipe is the whole machine's
+extern "C" {
+    int GetHandleInformation(byte* handle, uint* information)
+    uint GetCurrentProcessId()
+    byte* CreateNamedPipeA(byte* name, uint open, uint mode, uint instances, uint outSize, uint inSize, uint timeout, byte* security)
+    int WriteFile(void* file, byte* from, uint count, uint* written, void* overlapped)
+    int CloseHandle(void* handle)
+}
+
+actor Child {
+    pub void Boom() {
+        Environment.Sleep(500ms)
+        throw "boom"
+    }
+}
+
+actor Napper {
+    pub int Outer(string path) {
+        child = spawn Child() on crash escalate
+        send child.Boom()
+        bytes = File.ReadAll(path) else {
+            IoError e => return -e.Code
+        }
+
+        return bytes.Count
+    }
+}
+
+actor Caller(Napper N) {
+    pub void Go(string path) {
+        print(N.Outer(path))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Reader {
+    pub int Size() {
+        bytes = File.ReadAll("read-all-crash-windows.txt") else {
+            IoError e => return -1
+        }
+
+        return bytes.Count
+    }
+}
+
+// the handles the process holds open: each is a multiple of 4, this small process has far fewer than 4096 of them, and `GetHandleInformation` fails for one not open
+int Count() {
+    mut count = 0
+    raw {
+        mut uint information = 0
+        for i in 1..4096 {
+            if GetHandleInformation(Ptr<byte>(long(i) * 4), &information) != 0 {
+                count = count + 1
+            }
+        }
+    }
+
+    return count
+}
+
+// the handles more than `before`, read again 100 ms apart while there are more, at most 100 times
+int Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more > 0 && tries < 100 {
+        Environment.Sleep(100ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
+// the end that writes of a new pipe with this name, a handle as a number
+long Writer(string path) {
+    mut name = path.Bytes
+    name.Add(0)
+    mut long end = 0
+    raw {
+        end = long(CreateNamedPipeA(name.Pointer, 2, 0, 1, 4096, 4096, 0, null))
+    }
+
+    return end
+}
+
+// a byte into the pipe, whose end is closed behind it
+void Written(long end) {
+    mut byte one = 120
+    mut uint sent = 0
+    raw {
+        WriteFile(Ptr<void>(end), &one, 1, &sent, null)
+        CloseHandle(Ptr<void>(end))
+    }
+}
+
+void | IoError Main() {
+    File.WriteAll("read-all-crash-windows.txt", "k".Bytes)
+    reader = spawn Reader()
+    print(reader.Size())
+    napper = spawn Napper()
+    c = spawn Caller(napper) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    mut uint own = 0
+    raw {
+        own = GetCurrentProcessId()
+    }
+
+    path = "\\\\.\\pipe\\kurz-read-all-crash-{own}"
+    before = Count()
+    end = Writer(path)
+    send c.Go(path)
+    print(c.Done())
+    print("read running, more handles: {Count() - before > 1}")
+    Written(end)
+    print("read ended, more handles: {Settled(before) > 0}")
+    File.Delete("read-all-crash-windows.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+}

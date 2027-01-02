@@ -1,0 +1,65 @@
+// expect: output
+// | End: CallTimeout
+// | Break: CallTimeout
+// | Continue: CallTimeout
+// | 7
+// | Return: CallTimeout
+// | no row
+// | Error: CallTimeout
+// rules: U70, U49
+
+enum Way { End, Break, Continue, Return, Error }
+
+data NoRow
+
+int | NoRow Row(Way way) {
+    if way == Way.Error {
+        return NoRow
+    }
+
+    return 7
+}
+
+// at each way out of the block the limit around it counts again, so that the wait after it ends at once: the one of the function, or, where
+// the function is left with its result or with its case, the caller's
+int | NoRow Left(Way way) {
+    for i in 1..2 {
+        without deadline {
+            Environment.Sleep(60ms)
+            row = Row(way)
+            if way == Way.Break {
+                break
+            }
+
+            if way == Way.Continue {
+                continue
+            }
+
+            if way == Way.Return {
+                return row
+            }
+        }
+    }
+
+    Environment.Sleep(5s)
+    return 0
+}
+
+for way in [Way.End, Way.Break, Way.Continue, Way.Return, Way.Error] {
+    text = attempt {
+        within 40ms {
+            match Left(way) {
+                int row => print(row)
+                NoRow => print("no row")
+            }
+
+            Environment.Sleep(5s)
+        }
+
+        return "waited"
+    } else {
+        Crashed c => "{c.Reason.Kind}"
+    }
+
+    print("{way}: {text}")
+}

@@ -1,0 +1,922 @@
+//// The build report writes a line for each cache and cache copies warns where a hit copies a list or a map (CacheTests)
+-- report.kz
+data Page(string Name, Map<string, int> Counts)
+
+int Bound() => 7
+
+cache users<int, string> for 5min idle 1min max 5000
+cache pages<string, Page> for 1h
+cache names<int, List<string>> for 1h max Bound()
+
+print(cached users[1] { "a" })
+allow cache-copies print(cached pages["p"] { Page("p", Map<string, int>()) }.Name)
+allow cache-copies print(cached names[1] { ["a"] }.Count)
+\
+$ kurz build <root>/report.kz -o <root>/report
++ report
+$ kurz build --report <root>/report.kz -o <root>/report
+| cache users (line 5): key int, value string, bound 5000 entries; a hit copies the value
+| cache pages (line 6): key string, value Page, bound 10000 entries; a hit copies the value
+| cache names (line 7): key int, value List<string>, bound computed at start; a hit copies the value
+//// A case runs in a directory of its own with nothing on its standard input (CaseRunnerTests)
+-- cases/reads.kz
+// expect: output
+// | 0 lines
+
+void | IoError | InvalidUtf8 Main() {
+    mut count = 0
+    for line in Stdin.Lines() {
+        count = count + line.Bytes.Count
+    }
+
+    File.WriteAll("made-by-a-case.txt", Bytes())
+    print("{count} lines")
+}
+
+Main() else {
+    IoError e => print(e)
+    InvalidUtf8 e => print(e)
+}
+$ kurz test <root>/cases
+| test "reads.kz" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A crash by call timeout fails no case that expects it and another crash does (CaseRunnerTests)
+-- cases/cut.kz
+// expect: throws call-timeout at 23
+// threads: 1
+// rules: U36
+
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+actor Early {
+    pub void Fall() {
+        own = spawn Napper()
+        print(own.Nap(5s) within 1ms)
+    }
+}
+
+e = spawn Early()
+send e.Fall()
+Environment.Sleep(50ms)
+n = spawn Napper()
+print(n.Nap(5s) within 20ms)
+-- cases/sound.kz
+// expect: output
+// threads: 1
+// rules: U36
+
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+actor Early {
+    pub void Fall() {
+        own = spawn Napper()
+        print(own.Nap(5s) within 1ms)
+    }
+}
+
+e = spawn Early()
+send e.Fall()
+Environment.Sleep(50ms)
+-- cases/thrown.kz
+// expect: throws call-timeout at 23
+// threads: 1
+// rules: U36
+
+actor Napper {
+    pub int Nap(duration d) {
+        Environment.Sleep(d)
+        return 1
+    }
+}
+
+actor Early {
+    pub void Fall() {
+
+        throw "b crashed: call-timeout at a.kz:1"
+    }
+}
+
+e = spawn Early()
+send e.Fall()
+Environment.Sleep(50ms)
+n = spawn Napper()
+print(n.Nap(5s) within 20ms)
+$ kurz test --seed 5 <root>/cases
+| test "cut.kz" ... ok
+| test "sound.kz" ... FAILED
+|     expected nothing on standard error, got:
+|         <time> Error Early{chain=<id>}: Kurz.Actor: Early#1 crashed: call-timeout at sound.kz:15
+|         <time> Error Napper{chain=<id>}: Kurz.Actor: Napper#2 crashed: call-timeout at sound.kz:7
+| test "thrown.kz" ... FAILED
+|     expected call-timeout at thrown.kz:23, got <time> Error Early{chain=<id>}: Kurz.Actor: Early#1 crashed: thrown "b crashed: call-timeout at a.kz:1" at thrown.kz:15
+| 3 tests: 1 passed, 2 failed, 0 not run
+? 1
+//// A file named alone is read by its header (CaseRunnerTests)
+-- cases/comment.kz
+// expects a sum
+test "adds" {
+    check 1 + 1 == 2
+}
+-- cases/compiles.kz
+// expect: error assign-immutable at 4
+
+x = 4
+print(x)
+-- cases/denied.kz
+// expect: output
+// | 9
+// allow: native
+
+print(8)
+-- cases/inner/throws.kz
+// expect: throws thrown at 4
+
+x = 4
+throw "no {x}"
+-- cases/nine.kz
+// expect: output
+// | 9
+
+print(4 + 5)
+-- cases/raw.kz
+// expect: output
+// | 104
+// allow: raw
+
+b = "hi".Bytes
+raw {
+    print(b.Pointer[0])
+}
+$ kurz test <root>/cases/nine.kz
+| test "<root>/cases/nine.kz" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test --allocator fenced <root>/cases/inner/throws.kz
+| test "<root>/cases/inner/throws.kz" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test <root>/cases/compiles.kz
+| test "<root>/cases/compiles.kz" ... FAILED
+|     expected: error assign-immutable at 4
+|     got: the program compiles
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ kurz test <root>/cases/comment.kz
+| test "adds" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test <root>/cases/denied.kz
+| test "<root>/cases/denied.kz" ... FAILED
+|     output line 1: expected "9", got "8"
+|     the line `// allow: native` grants nothing outside the corpus: a grant is one of the package's `project.kz`
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ kurz test <root>/cases/raw.kz
+| test "<root>/cases/raw.kz" ... FAILED
+|     the program does not compile:
+|         <root>/cases/raw.kz:6: raw-not-allowed: a `raw` block needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (R7)
+|     the line `// allow: raw` grants nothing outside the corpus: a grant is one of the package's `project.kz`
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A file of a program in the folder is named from the folder (CaseRunnerTests)
+-- cases/shop/main.kz
+test "two" {
+    check 1 == 2
+}
+-- cases/shop/project.kz
+-- cases/yard/main.kz
+x = 4
+x = 5
+-- cases/yard/project.kz
+$ kurz test <root>/cases
+| test shop: "two" ... FAILED (seed <seed>)
+|     check-failed "1 == 2 (1 == 2)" at shop/main.kz:2
+| test "yard" ... FAILED
+|     the program does not compile:
+|         yard/main.kz:2: assign-immutable: `x` was declared without `mut` (V7)
+| 2 tests: 0 passed, 2 failed, 0 not run
+? 1
+//// A folder or a choice with no case to run is a failure (CaseRunnerTests)
+-- cases/notes.txt
+x
+\
+$ kurz test <root>/cases
+! error: no case in the folder
+!   note: <root>/cases holds no .kz file and no project.kz
+!   help: put a case file in the folder, or a project.kz beside the files of a program
+? 1
+-- cases/a.kz
+// expect: output
+// | 1
+// system: windows
+
+print(1)
+$ kurz test <root>/cases
+| test "a.kz" ... not run (system: windows)
+| 1 test: 0 passed, 0 failed, 1 not run
+! error: no case of <root>/cases runs here
+!   note: each is for another system or another kind of build
+? 1
+$ kurz test --filter zzz <root>/cases
+| 1 test: 0 passed, 0 failed, 1 not run
+! error: no test matches the filter (zzz)
+? 1
+-- cases/math.kz
+test "slow" tags slow {
+    check 1 == 1
+}
+$ kurz test --exclude slow <root>/cases
+| test "a.kz" ... not run (system: windows)
+| 2 tests: 0 passed, 0 failed, 2 not run
+! error: no case of <root>/cases runs here
+!   note: the options leave 1 out, and the rest are for another system or another kind of build
+? 1
+$ kurz test <root>/cases/math.kz
+| test "slow" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A program in the folder has the grants of its own project file (CaseRunnerTests)
+-- cases/given/main.kz
+test "reads" {
+    b = "hi".Bytes
+    raw {
+        check b.Pointer[0] == 104
+    }
+}
+-- cases/given/project.kz
+allow raw
+-- cases/lacks/main.kz
+test "reads" {
+    b = "hi".Bytes
+    raw {
+        check b.Pointer[0] == 104
+    }
+}
+-- cases/lacks/project.kz
+$ kurz test <root>/cases
+| test given: "reads" ... ok
+| test "lacks" ... FAILED
+|     the program does not compile:
+|         lacks/main.kz:3: raw-not-allowed: a `raw` block needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (R7)
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+//// Each option of a build reaches the build of a case (CaseRunnerTests)
+-- cases/grows.kz
+// expect: output
+// | 100000
+
+mut xs = List<int>()
+for i in 1..100000 {
+    xs.Add(i)
+}
+
+print(xs.Count)
+-- cases/lint.kz
+// expect: output
+// | 16
+
+print(Md5.Hash(Bytes()).Count)
+$ kurz test --lines --jobs 1 <root>/cases
+| test "grows.kz" ... ok
+| test "lint.kz" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+$ kurz test --allocator counted --limit 200000 --filter grows <root>/cases
+| test "grows.kz" ... FAILED
+|     output line 1: expected "100000", got the end of the output
+|     expected exit code 0, got 1
+|     expected nothing on standard error, got:
+|         error: allocation-failed (262160 bytes)
+| 2 tests: 0 passed, 1 failed, 1 not run
+? 1
+$ kurz test --warnings-as-errors <root>/cases
+| test "grows.kz" ... ok
+| test "lint.kz" ... FAILED
+|     the program does not compile:
+|         lint.kz:4: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+$ kurz test --cpu no-such-cpu <root>/cases
+! error: clang <version> knows no x86-64 CPU named `no-such-cpu`
+!   note: `clang --target=x86_64-pc-linux-gnu --print-supported-cpus` lists the ones it knows
+!   help: name one of those, or native
+? 1
+//// Rows that run alone in a folder of cases fail neither their file nor the run (CaseRunnerTests)
+-- cases/math.kz
+class Cart(int n) {
+    pub int Items() => n
+}
+
+test "cart" (Cart cart) rows (Cart(1)) {
+    check cart.Items() == 1
+}
+-- cases/tested.kz
+// expect: output
+// | test "cart" (Cart(1)) ... ok
+// | test "cart" ... no inputs (`Cart` has no generator)
+// | 2 tests: 1 passed, 0 failed, 1 not run
+// command: test
+
+class Cart(int n) {
+    pub int Items() => n
+}
+
+test "cart" (Cart cart) rows (Cart(1)) {
+    check cart.Items() == 1
+}
+$ kurz test <root>/cases
+| test math.kz: "cart" (Cart(1)) ... ok
+| test math.kz: "cart" ... no inputs (`Cart` has no generator)
+| test "tested.kz" ... ok
+| 3 tests: 2 passed, 0 failed, 1 not run
+$ kurz test --format json <root>/cases
+| {"type":"test","name":"math.kz: cart (Cart(1))","result":"passed","ms":<n>,"seed":"<seed>","output":""}
+| {"type":"test","name":"math.kz: cart","result":"skipped","ms":<n>,"seed":"<seed>","output":"no inputs (`Cart` has no generator)","inputs":0}
+| {"type":"test","name":"tested.kz","result":"passed","ms":<n>,"seed":"0","output":""}
+| {"type":"summary","name":"<root>/cases","result":"passed","ms":<n>,"seed":"<seed>","output":"3 tests: 2 passed, 0 failed, 1 not run"}
+-- cases/math.kz
+class Cart(int n) {
+    pub int Items() => n
+}
+
+test "cart" (Cart cart) rows (Cart(1)) {
+    check cart.Items() == 2
+}
+$ kurz test <root>/cases
+| test math.kz: "cart" (Cart(1)) ... FAILED (seed <seed>)
+|     check-failed "cart.Items() == 2 (1 == 2)" at math.kz:6
+| test math.kz: "cart" ... no inputs (`Cart` has no generator)
+| test "tested.kz" ... ok
+| 3 tests: 1 passed, 1 failed, 1 not run
+? 1
+//// The rows of a test in a folder of cases are tests of their file (CaseRunnerTests)
+-- cases/math.kz
+test "adds" (int a, int b) rows (1, 1), (1, 2) {
+    check a == b
+}
+-- cases/tested.kz
+// expect: output
+// | test "a" (1) ... ok
+// | test "a" ... ok (100 inputs)
+// | 2 tests: 2 passed, 0 failed, 0 not run
+// command: test
+
+test "a" (int a) rows (1) {
+    check a == a
+}
+$ kurz test --seed 5 <root>/cases
+| test math.kz: "adds" (1, 1) ... ok
+| test math.kz: "adds" (1, 2) ... FAILED (seed 5)
+|     check-failed "a == b (1 == 2)" at math.kz:2
+| test math.kz: "adds" ... FAILED (seed 5)
+|     check-failed "a == b (1 == 0)" at math.kz:2
+|     input: (1, 0), the smallest found, at input <n> of 100
+|     help: add `(1, 0)` to the rows of the test
+|     help: `kurz test --seed 5 --filter "adds" <root>/cases/math.kz` repeats this run
+| test "tested.kz" ... ok
+| 4 tests: 2 passed, 2 failed, 0 not run
+? 1
+$ kurz test --seed 5 --format json <root>/cases
+| {"type":"test","name":"math.kz: adds (1, 1)","result":"passed","ms":<n>,"seed":"5","output":""}
+| {"type":"test","name":"math.kz: adds (1, 2)","result":"failed","ms":<n>,"seed":"5","output":"check-failed \"a == b (1 == 2)\" at math.kz:2\n"}
+| {"type":"test","name":"math.kz: adds","result":"failed","ms":<n>,"seed":"5","output":"check-failed \"a == b (1 == 0)\" at math.kz:2\ninput: (1, 0), the smallest found, at input <n> of 100\nhelp: add `(1, 0)` to the rows of the test\nhelp: `kurz test --seed 5 --filter \"adds\" <root>/cases/math.kz` repeats this run\n","inputs":8,"input":"(1, 0)"}
+| {"type":"test","name":"tested.kz","result":"passed","ms":<n>,"seed":"0","output":""}
+| {"type":"summary","name":"<root>/cases","result":"failed","ms":<n>,"seed":"5","output":"4 tests: 2 passed, 2 failed, 0 not run"}
+? 1
+//// A command line ends at the first word that breaks a rule (CommandTests)
+$ kurz test --seed x missing.kz --release
+! error: seed (x)
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests)
+$ kurz test --seed 1 --seed x a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 2
+$ kurz exec print(1) --cpu native
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 3
+$ kurz --verbose
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 4
+$ kurz run a.kz --cpu
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 5
+$ kurz exec print(1) --timings
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 6
+$ kurz build --report copies --report copies
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 7
+$ kurz build --format json a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 8
+$ kurz exec --cpu print(1)
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 9
+$ kurz test --filter a --filter b a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 10
+$ kurz runtime-ir -o rt.ll --object a.o --object b.o
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 11
+$ kurz test a.kz --seed
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 12
+$ kurz build a.kz --cpu
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 13
+$ kurz run --target linux-arm64 a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 14
+$ kurz runtime-ir --object rt.o
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 15
+$ kurz exec --release
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 16
+$ kurz test a.kz --format json
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 17
+$ kurz test --limit 0 a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 18
+$ kurz test --fine-timers a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 19
+$ kurz run --cpu native --cpu native a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 20
+$ kurz runtime-ir
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 21
+$ kurz runtime-ir --lines -o rt.ll
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 22
+$ kurz test a.kz --accept
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 23
+$ kurz 
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 24
+$ kurz exec print(1) a -- b
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 25
+$ kurz test --limit 1 a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 26
+$ kurz exec --seed 1 print(1)
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 27
+$ kurz runtime-ir -o a.ll -o b.ll
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 28
+$ kurz test a.kz --cpu
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 29
+$ kurz test --release --release a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 30
+$ kurz runtime-ir -o rt.ll --object
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 31
+$ kurz runtime-ir --release
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 32
+$ kurz test --target linux-arm64 a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 33
+$ kurz --version --release
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 34
+$ kurz build
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 35
+$ kurz build --seed 1 a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 36
+$ kurz build --report copies --report copies a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 37
+$ kurz test --allocator fenced
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 38
+$ kurz run a.kz --allocator
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 39
+$ kurz build a.kz -o
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 40
+$ kurz build --allocator fenced --allocator counted a.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 41
+$ kurz runtime-ir --release --release -o rt.ll
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 42
+$ kurz exec --allocator counted
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 43
+$ kurz exec --warnings-as-errors
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A command line the command cannot read gets the usage and exit 1 (CommandTests) 44
+$ kurz test a.kz --release
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1

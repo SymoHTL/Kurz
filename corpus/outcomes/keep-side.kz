@@ -1,0 +1,66 @@
+// expect: output
+// | too long
+// | too long
+// | cut
+// | too long
+// | too long
+// | too long
+// | too long
+// | too long
+// | whole
+// | whole
+// | cut
+// | whole
+// | whole
+// | whole
+// | whole
+// | whole
+// rules: O4, T40
+
+data TooLong
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+void Show(string | TooLong shown) {
+    match shown {
+        string s => print(s)
+        TooLong => print("too long")
+    }
+}
+
+class Page(mut string | TooLong Title)
+
+// a side of `c ? a : b` keeps the cases of its call wherever the call alone would: here at a `return`
+string | TooLong Titled(bool cut) => cut ? Cut("longer") : "whole"
+
+void Tell(bool cut) {
+    string | TooLong title = cut ? Cut("longer") : "whole"
+    Show(title)
+
+    page = Page(cut ? Cut("longer") : "whole")
+    Show(page.Title)
+    page.Title = cut ? Cut("cut") : Cut("cut")
+    Show(page.Title)
+
+    Show(Titled(cut))
+    Show(cut ? Cut("longer") : "whole")
+
+    List<string | TooLong> titles = [cut ? Cut("longer") : "whole", "last"]
+    Show(titles[0])
+
+    mut named = Map<int, string | TooLong>()
+    named[1] = cut ? Cut("longer") : "whole"
+    match named[1] {
+        string s => print(s)
+        TooLong => print("too long")
+        null => print("none")
+    }
+
+    match cut ? Cut("longer") : "whole" {
+        string s => print(s)
+        TooLong => print("too long")
+    }
+}
+
+Tell(true)
+Tell(false)

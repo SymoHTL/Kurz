@@ -1,0 +1,19 @@
+// expect: output
+// | 12
+// | short
+// | too long
+// rules: O12
+
+// a condition can read the kind of a type, and any other member of a type that a copy knows
+data TooLong
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+string | TooLong when (T.Kind == TypeKind.String) Short<T>(T value) => match T.Kind {
+    TypeKind.String => Cut(value)
+    else => "{value}"
+}
+
+print(Short(12))
+print(Short("short") else { TooLong => "too long" })
+print(Short("longer") else { TooLong => "too long" })

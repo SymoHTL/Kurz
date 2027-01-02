@@ -1,0 +1,16 @@
+// expect: output
+// | 5
+// | 5
+// | hi
+// | 7
+// rules: K1
+
+class Box<T>(T value) {
+    pub T Get() => value
+}
+
+print(Box<int>(5).Get())
+print(Box(5).Get())
+print(Box("hi").Get())
+b = Box(Box(7))
+print(b.Get().Get())

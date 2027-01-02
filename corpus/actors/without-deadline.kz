@@ -1,0 +1,32 @@
+// expect: output
+// | kept 3
+// | the caller's bound passed: CallTimeout
+// | kept 7
+// rules: U70, U49
+
+// an actor many share finishes what it began, though the caller that asked for it has left: the caller gets `call-timeout` on time
+actor Store {
+    mut int kept = 0
+
+    pub void Keep(int n, duration pause) {
+        kept = kept + n
+        without deadline {
+            Environment.Sleep(pause)
+        }
+    }
+
+    pub int Kept() => kept
+}
+
+s = spawn Store()
+s.Keep(1, 1ms)
+s.Keep(2, 1ms)
+print("kept {s.Kept()}")
+attempt {
+    within 200ms { s.Keep(4, 400ms) }
+} else {
+    Crashed c => print("the caller's bound passed: {c.Reason.Kind}")
+}
+
+// with a wait outside the block the actor would crash at the caller's bound, and stand anew with 0
+print("kept {s.Kept()}")

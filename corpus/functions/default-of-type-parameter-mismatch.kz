@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 4
+// rules: F12, T1
+
+T Or<T>(T value, T other = 5) => value
+
+print(Or(3))

@@ -1,0 +1,32 @@
+// expect: output
+// | value 2
+// | no value
+// | crashed
+// | 2
+// | 0
+// rules: U46
+
+int? Half(int n) {
+    xs = [0, 1, 2]
+    return n % 2 == 0 ? xs[n / 2] : null
+}
+
+// a written type keeps the block's `int?` whole as the first case, beside `Crashed`
+int? | Crashed<RuntimeError> Try(int n) => attempt { Half(n) }
+
+string Name(int n) => match Try(n) {
+    int half => "value {half}"
+    null => "no value"
+    Crashed<RuntimeError> c => "crashed"
+}
+
+print(Name(4))
+print(Name(3))
+print(Name(8))
+
+for n in [4, 3] {
+    match Try(n) {
+        int? half => print(half ?? 0)
+        Crashed<RuntimeError> c => print("crashed")
+    }
+}

@@ -1,0 +1,22 @@
+// expect: output
+// | 5
+// | 7
+// | x
+// rules: U1
+
+actor Cell<T: Crosses>(T start) {
+    mut T value = start
+
+    pub T Get() => value
+
+    pub void Put(T v) {
+        value = v
+    }
+}
+
+a = spawn Cell<int>(5)
+print(a.Get())
+a.Put(7)
+print(a.Get())
+b = spawn Cell("x")
+print(b.Get())

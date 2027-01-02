@@ -1,0 +1,6 @@
+// expect: error syntax at 6
+// rules: Q7
+
+xs = [1, 2, 3]
+// the rows end at `select`, which only `take`, `skip`, `distinct` and an ending word follow
+print(from x in xs select x * 2 where x > 1)

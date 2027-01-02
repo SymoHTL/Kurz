@@ -1,0 +1,101 @@
+// The messages that blocks save with their rows, for receivers outside of the store: a log, whose entries stand there up to the commit after their delivery
+// that strikes them off.
+
+// what goes out
+data Message(ulong Number, string To, Bytes Content)
+
+// no field of a program's type can have its name
+string MessagesTable() => "the messages"
+
+// The bytes of a message in its table: how many its receiver has, in 4 bytes, the receiver, and the content up to the end.
+Bytes MessageRow(string to, Bytes content) {
+    mut b = Bytes()
+    AddNumber(mut b, ulong(to.Bytes.Count), 4)
+    b.AddRange(to.Bytes)
+    b.AddRange(content)
+    return b
+}
+
+Message | NoKey MessageFrom(Row row) {
+    r = KeyReader(row.Value)
+    count = r.Number(4)
+    if count > ulong(row.Value.Count - r.At) {
+        return NoKey("a receiver cut short")
+    }
+
+    end = r.At + int(count)
+    return Message(KeyFrom<ulong>(row.Key), TextOf(row.Value[r.At..<end]), row.Value[end..<row.Value.Count])
+}
+
+// What a store has to deliver. Who delivers it takes messages, brings them to their receivers and strikes them off.
+class Outbox(Pages On) {
+    // The messages behind this number, in order: at most `most`, whose rows have at most `mostBytes` bytes, but one where there is one. The disk has them once
+    // this returns. Where one went out and the power then took its commit, its receiver would know of something that never happened, and the message that
+    // gets its number after that would be a repeat to the receiver, which drops it.
+    pub List<Message> | Stopped | IoError | Damaged Behind(ulong number, int most, int mostBytes) requires most > 0 && mostBytes >= 0 {
+        table = Tables(On, On.Current.Root, true).Of(MessagesTable())
+        mut from = KeyBytes(number)
+        // no key stands between that one and this
+        from.Add(0)
+        walk = Walk(table, from, Bytes())
+        mut found = List<Message>()
+        mut left = mostBytes
+        while found.Count < most {
+            row = walk.Next() else {
+                Missing => break
+            }
+
+            if found.Count > 0 && row.Value.Count > left {
+                break
+            }
+
+            left = left - row.Value.Count
+            message = MessageFrom(row) else {
+                NoKey n => return Damaged(table.Top.Ref.Page, "a message, here or under this page: {n.Why}")
+            }
+            found.Add(message)
+        }
+
+        // The commits that forced may have given the disk all of them, and to read that is much less than a force. No opening finds a state from before one.
+        if found.Count > 0 && found[found.Count - 1].Number > LastNumber(Tables(On, On.Forced, true).Of(MessagesTable())) {
+            On.Force()
+        }
+
+        return found
+    }
+
+    // Strikes off these messages, which were delivered. The commit does not wait for the disk: where the power takes it they go out once more under the same
+    // numbers, by which a receiver knows them. A number that was struck off before, or that no message has, is nothing. No table of a program changes, so no
+    // block loses by it or waits for it, and it waits for none, a last run among them.
+    pub void | Stopped | IoError | Damaged Strike(List<ulong> numbers) {
+        root = Without(numbers) else {
+            Stopped => {
+                On.Undo()
+                return Stopped
+            }
+            IoError e => {
+                On.Undo()
+                return e
+            }
+            Damaged d => {
+                On.Undo()
+                return d
+            }
+        }
+
+        if root != On.Current.Root {
+            On.Commit(root, false)
+        }
+    }
+
+    // the root of a state without these messages, that of the current one where it has none of them
+    PageRef | Stopped | IoError | Damaged Without(List<ulong> numbers) {
+        tables = Tables(On, On.Current.Root)
+        table = tables.Of(MessagesTable())
+        for n in numbers {
+            table.Delete(KeyBytes(n))
+        }
+
+        return tables.Save()
+    }
+}

@@ -1,0 +1,12 @@
+// expect: error type-mismatch at 12
+// rules: T33
+
+data KeyAttribute : Attribute
+data Pair([Key] int One, [Key] int Other)
+
+data Tag<V>(V.FieldType<KeyAttribute> Key)
+
+void Show<V>(V row, Tag<V>? tag) {
+}
+
+Show(Pair(1, 2), null)

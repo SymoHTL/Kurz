@@ -1,0 +1,27 @@
+// expect: output
+// | 3
+// | 5
+// | 9
+// | small
+// allow: keywords
+// rules: J2, J5, F7
+
+// an expression slot of a function type gives the lambda of a use its types, whatever the name of the slot, and a name with a capital is a slot's
+// as any other is
+keyword ask <() => int f> {
+    print(f())
+}
+
+keyword apply <(int) => int f> "to" <int Count> {
+    print(f(Count + 1))
+}
+
+keyword tell <(int, string) => string f> {
+    print(f(1, "small"))
+}
+
+n = 4
+ask () => 3
+ask () => n + 1
+apply x => x * 3 to 2
+tell (i, s) => i > 1 ? "big" : s

@@ -1,0 +1,8 @@
+// expect: error unknown-name at 8
+// rules: T19
+
+data Box<T>(T Item) {
+    pub T Get() => Item
+}
+
+print(Box<int>.Missing())

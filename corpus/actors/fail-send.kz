@@ -1,0 +1,26 @@
+// expect: output
+// | 2
+// rules: U72, U9
+
+// nobody waits for a message that was sent, so that nobody gets its crash, and the actor goes on
+actor Runner {
+    mut int calls = 0
+
+    pub void Run(int n) {
+        calls = calls + 1
+        attempt {
+            if n < 0 {
+                throw "no {n}"
+            }
+        } else {
+            Crashed c => fail c
+        }
+    }
+
+    pub int Calls() => calls
+}
+
+runner = spawn Runner()
+send runner.Run(-1)
+send runner.Run(1)
+print(runner.Calls())

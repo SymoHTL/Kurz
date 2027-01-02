@@ -1,0 +1,11 @@
+// expect: error capture-assign at 8
+// rules: J15
+
+// the body takes what it captures by value, as a lambda does, so that an assignment of a `mut` variable of the top-level code in it
+// is the error, at the assignment
+mut x = 0
+every 10ms {
+    x = x + 1
+}
+
+print(x)

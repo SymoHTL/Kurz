@@ -1,0 +1,35 @@
+// expect: output
+// | 1000 499500
+// | [0 20, 1 21, 1 31, 2 22]
+// | [3 three, 1 one]
+// | [2, 3, 4]
+// | []
+// | [1 0, 2 0]
+// | [1 2, 2 1]
+// rules: Q3
+
+data Order(int Id, int? Buyer)
+
+data Buyer(int Id, int Orders)
+
+// a list as the second source, each of whose rows is the partner of one row
+orders = from i in 0..<1000 select Order(i, 999 - i)
+print("{from n in 0..<1000 join o in orders on o.Buyer == n count} {from n in 0..<1000 join o in orders on o.Buyer == n sum o.Id}")
+
+// rows of one key, and rows with a key of `null`, which have no partner
+few = [Order(20, 0), Order(21, 1), Order(22, 2), Order(31, 1), Order(40, null)]
+print(from n in 0..2 join o in few on o.Buyer == n select "{n} {o.Id}")
+
+// a map and a range as the second source
+mut words = Map<int, string>()
+words[1] = "one"
+words[3] = "three"
+print(from n in [3, 2, 1] join w in words on w.Key == n select "{n} {w.Value}")
+print(from n in 0..9 join m in 2..4 on m == n select m)
+
+// a second source with no row
+print(from n in 0..9 join m in 5..<5 on m == n select m)
+print(from n in 1..2 join o? in List<Order>() on o.Buyer == n select "{n} {o?.Id ?? 0}")
+
+// a query as the second source
+print(from n in 1..9 join b in (from o in few group by id = o.Buyer ?? -1 select Buyer(id, count)) on b.Id == n select "{n} {b.Orders}")

@@ -1,0 +1,10 @@
+// expect: error field-unassigned at 7
+// rules: K18, K20
+
+// a field whose text reads another one adds no error to that of the other's declaration, and hides none
+class Sign {
+    pub static string Text = "{Sign.Size}px"
+    pub static int Size
+}
+
+print(Sign.Text)

@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 10
+// allow: keywords
+// rules: J5
+
+keyword both <type K> <K a> and <K b> {
+    List<K> xs = [a, b]
+    print(xs.Count)
+}
+
+both 1 and "a"

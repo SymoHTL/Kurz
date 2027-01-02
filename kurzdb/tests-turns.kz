@@ -1,0 +1,1393 @@
+// Blocks that run again where they lost, wait for rows that are held, and stand in line at a crowded one, until each has gone in once.
+
+enum Deed { Get, Put, Delete, Add, Open, Next, Last }
+
+// What a program does at one point, which hangs on all that it has read so far.
+data Act(Deed Deed, Bytes Key, Bytes To, int By, bool Back)
+
+uint Mixed(uint a, uint b) {
+    mut both = Bytes()
+    PutUint(mut both, a)
+    PutUint(mut both, b)
+    return Crc32.Hash(both)
+}
+
+uint MixedIn(uint so, Bytes bytes) => Mixed(so, Crc32.Hash(bytes))
+
+// A block's program: `Steps` calls and one more that writes down what it read, at a row of its own. One key in `Hot` calls is one of the two crowded ones.
+data Program(int Number, uint Seed, int Steps, int Hot) {
+    pub Act At(int i, uint so, bool walks) {
+        if i == Steps {
+            mut said = Bytes()
+            PutUint(mut said, so)
+            return Act(Deed.Last, KeyAt(1000 + Number), said, 0, false)
+        }
+
+        draws = Draws(Mixed(Mixed(Seed, uint(i)), so) >> 2)
+        key = KeyAt(draws.Below(Hot) == 0 ? draws.Below(2) : 2 + draws.Below(30))
+        kind = draws.Below(12)
+        if walks && draws.Below(2) == 0 {
+            return Act(Deed.Next, key, key, 0, false)
+        }
+
+        if kind < 4 {
+            return Act(Deed.Get, key, key, 0, false)
+        }
+
+        if kind < 7 {
+            return Act(Deed.Put, key, [byte(so & 7U)], 0, false)
+        }
+
+        if kind < 8 {
+            return Act(Deed.Delete, key, key, 0, false)
+        }
+
+        if kind < 11 {
+            return Act(Deed.Add, key, key, draws.Below(4) - 1, false)
+        }
+
+        return Act(Deed.Open, KeyAt(draws.Below(20)), KeyAt(draws.Below(40)), 0, draws.Below(2) == 0)
+    }
+}
+
+// The program on a plain list, as the one block that runs.
+void RunAlone(Program p, Model table) {
+    mut so = 0U
+    mut List<Row> rows = []
+    mut walks = false
+    mut at = 0
+    for i in 0..p.Steps {
+        a = p.At(i, so, walks)
+        there = table.From(a.Key, 1)
+        has = there.Count > 0 && there[0].Key == a.Key
+        match a.Deed {
+            Deed.Get => so = has ? MixedIn(so, there[0].Value) : Mixed(so, 1U)
+            Deed.Put => table.Put(a.Key, a.To)
+            Deed.Last => table.Put(a.Key, a.To)
+            Deed.Delete => so = Mixed(so, table.Delete(a.Key) ? 2U : 3U)
+            Deed.Add => {
+                if !has {
+                    so = Mixed(so, 4U)
+                    continue
+                }
+
+                next = Summing().After(Sum(a.By, 0), there[0].Value) else {
+                    else => {
+                        so = Mixed(so, 5U)
+                        continue
+                    }
+                }
+                table.Put(a.Key, next)
+                so = Mixed(so, 6U)
+            }
+            Deed.Open => {
+                rows = ByModel(Call(Kind.Walk, 0, a.Key, a.To, 0, 0, 1000, a.Back), [table]).Rows
+                walks = true
+                at = 0
+            }
+            Deed.Next => {
+                more = at < rows.Count
+                so = more ? MixedIn(MixedIn(so, rows[at].Key), rows[at].Value) : Mixed(so, 7U)
+                // one in two asks a walk again that was at its end
+                walks = more || so % 2U == 0U
+                at = at + 1
+            }
+        }
+    }
+}
+
+// A program under way: a block at one of its calls, or a turn that has not come. It runs `There`, or in the actor that commits.
+class Runner(Program Of, Reader? There) {
+    pub mut Block? Block = null
+    pub mut Turn? Turn = null
+    pub mut BlockWalk? Walk = null
+    pub mut int At = 0
+    pub mut uint So = 0U
+    pub mut int Runs = 0
+    pub mut bool Waits = false
+}
+
+class TurnsRun {
+    pub mut string Wrong = ""
+    pub mut int Programs = 0
+    pub mut int Second = 0
+    pub mut int Third = 0
+    pub mut int Fourth = 0
+    pub mut int WaitsAtStart = 0
+    pub mut int WaitsAtRow = 0
+    pub mut int WaitsAtEnd = 0
+    pub mut int Moves = 0
+    pub mut int Refused = 0
+    pub mut int Reopened = 0
+    pub mut int Found = 0
+    // blocks in other actors that asked for a crowded row, and those that read a state which another opening had ended
+    pub mut int Asked = 0
+    pub mut int Ended = 0
+}
+
+Block | Waits BeginsAt(Desk desk, Runner r) {
+    turn = r.Turn
+    reader = r.There
+    if reader == null {
+        return turn == null ? desk.Of.Begin() : desk.Of.Start(turn)
+    }
+
+    return reader.Begin(turn == null ? desk.Begin(reader.Last) : desk.Start(turn, reader.Last))
+}
+
+void | Waits | IoError | Damaged ComesTo(Desk desk, Runner r, Block b, Bytes key, TurnsRun run) {
+    reader = r.There
+    if reader == null {
+        desk.Of.Come(b, "t", key)
+        return
+    }
+
+    if reader.Asks(b, "t", key) {
+        run.Asked = run.Asked + 1
+        reader.Come(b, desk.Come(reader.So(b), "t", key, reader.Last))
+    }
+}
+
+// Ends these, which run all in the actor that commits or none of them.
+List<Ending> | Stopped | IoError | Damaged EndsAt(Desk desk, List<Runner> all, bool force) {
+    mut blocks = List<Block>()
+    mut runs = List<Brought>()
+    for r in all {
+        b = r.Block
+        reader = r.There
+        if b != null && reader != null {
+            runs.Add(reader.So(b))
+        } else if b != null {
+            blocks.Add(b)
+        }
+    }
+
+    if runs.Count == 0 {
+        return desk.Of.End(blocks, force)
+    }
+
+    ends = desk.End(runs, force)
+    for i in 0..<all.Count {
+        b = all[i].Block
+        reader = all[i].There
+        if b != null && reader != null {
+            reader.End(b, ends[i])
+        }
+    }
+
+    return ends
+}
+
+// One call of the program. `Waits` leaves it where it was.
+void | Waits | Stopped | IoError | Damaged OneCall(Desk desk, Runner r, Block b, TurnsRun run) {
+    a = r.Of.At(r.At, r.So, r.Walk != null)
+    rows = b.In("t")
+    match a.Deed {
+        Deed.Get => {
+            before = b.Of.Number
+            ComesTo(desk, r, b, a.Key, run)
+            run.Moves = run.Moves + (b.Of.Number == before ? 0 : 1)
+            value = rows.Get(a.Key) else {
+                Missing => {
+                    r.So = Mixed(r.So, 1U)
+                    r.At = r.At + 1
+                    return
+                }
+            }
+
+            r.So = MixedIn(r.So, value)
+        }
+        Deed.Put => rows.Put(a.Key, a.To)
+        Deed.Last => rows.Put(a.Key, a.To)
+        Deed.Delete => {
+            gone = rows.Delete(a.Key)
+            r.So = Mixed(r.So, gone ? 2U : 3U)
+        }
+        Deed.Add => {
+            answer = rows.Add(a.Key, Sum(a.By, 0))
+            r.So = Mixed(r.So, answer == Reply.NoRow ? 4U : answer == Reply.TooFar ? 5U : 6U)
+        }
+        Deed.Open => r.Walk = rows.Rows(a.Key, a.To, a.Back)
+        Deed.Next => {
+            walk = r.Walk
+            if walk == null {
+                throw "no walk"
+            }
+
+            row = walk.Next() else {
+                Missing => {
+                    r.So = Mixed(r.So, 7U)
+                    if r.So % 2U == 1U {
+                        r.Walk = null
+                    }
+
+                    r.At = r.At + 1
+                    return
+                }
+            }
+
+            r.So = MixedIn(MixedIn(r.So, row.Key), row.Value)
+        }
+    }
+
+    r.At = r.At + 1
+}
+
+// A disk that refuses one request to come, the read, or the write or force, that `Reads` or `Changes` count down to. Such a write is done all the same where
+// `Does`, as a disk may have it whose answer was lost.
+class DoubtfulDisk(TestDisk Under) : Disk {
+    pub mut int Reads = -1
+    pub mut int Changes = -1
+    pub mut bool Does = false
+
+    pub Bytes | IoError Read(long at, int count) {
+        Reads = Reads - 1
+        return Reads == -1 ? IoError(IoKind.Other, 5, "") : Under.Read(at, count)
+    }
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Changes = Changes - 1
+        if Changes != -1 || Does {
+            Under.Write(at, bytes)
+        }
+
+        if Changes == -1 {
+            return IoError(IoKind.Other, 5, "")
+        }
+    }
+
+    pub void | IoError Force() {
+        Changes = Changes - 1
+        if Changes == -1 {
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Changes = Changes - 1
+        if Changes != -1 || Does {
+            Under.Cut(at)
+        }
+
+        if Changes == -1 {
+            return IoError(IoKind.Other, 5, "")
+        }
+    }
+}
+
+// `count` programs, `side` of them under way at a time, each call at a drawn one, on a disk that refuses a request now and then where `errors` says so. They
+// run in the actor that commits, or in one of `apart` others that read by themselves.
+TurnsRun | Stopped | IoError | Damaged TurnsBy(uint seed, int count, int side, int steps, int hot, bool errors, int apart) {
+    draws = Draws(seed * 104729U + 7U)
+    run = TurnsRun()
+    disk = DoubtfulDisk(TestDisk(Bytes(), Recorded()))
+    // a seed says all that happens, so nothing hangs on the time that this takes
+    pages = Pages(disk, 512, 0, MostWait: 1days)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    desk = Desk(pages, writers)
+    mut List<Reader> readers = []
+    for n in 0..<apart {
+        readers.Add(ReaderOn(disk))
+    }
+
+    first = writers.Begin()
+    store = Model()
+    for n in 0..<32 {
+        first.In("t").Put(KeyAt(n), [byte(n % 5)])
+        store.Put(KeyAt(n), [byte(n % 5)])
+    }
+
+    writers.End([first], false)
+    mut going = List<Runner>()
+    mut stuck = 0
+    while run.Programs < count || going.Count > 0 {
+        if going.Count < side && run.Programs < count {
+            at = apart == 0 ? 0 : draws.Below(apart + 1)
+            going.Add(Runner(Program(run.Programs, Mixed(seed, uint(run.Programs)), 1 + draws.Below(steps), hot), at == 0 ? null : readers[at - 1]))
+            run.Programs = run.Programs + 1
+        }
+
+        i = draws.Below(going.Count)
+        mut r = going[i]
+        if r.Waits {
+            // asked again at any time, but one that waits is no progress
+            stuck = stuck + 1
+            if stuck > 2000 {
+                run.Wrong = "seed {seed}: nobody goes on"
+                return run
+            }
+        }
+
+        disk.Reads = errors && draws.Below(8) == 0 ? draws.Below(4) : -1
+        block = r.Block
+        if block == null {
+            r.Block = BeginsAt(desk, r) else {
+                Waits => {
+                    run.WaitsAtStart = run.WaitsAtStart + (r.Waits ? 0 : 1)
+                    r.Waits = true
+                    continue
+                }
+            }
+
+            r.Waits = false
+            r.Runs = r.Runs + 1
+            r.At = 0
+            r.So = 0U
+            r.Walk = null
+            stuck = 0
+            continue
+        }
+
+        if block.Stands && r.At <= r.Of.Steps {
+            OneCall(desk, r, block, run) else {
+                Waits => {
+                    run.WaitsAtRow = run.WaitsAtRow + (r.Waits ? 0 : 1)
+                    r.Waits = true
+                    continue
+                }
+                IoError => {
+                    run.Refused = run.Refused + 1
+                    continue
+                }
+                Damaged d => {
+                    if pages.Holds(block.Of) {
+                        return d
+                    }
+
+                    // the store was opened again meanwhile, so what is read of this state says nothing
+                    run.Ended = run.Ended + 1
+                    r.At = r.Of.Steps + 1
+                    continue
+                }
+            }
+            r.Waits = false
+            stuck = 0
+            continue
+        }
+
+        // it is at its end, with others that are there or alone
+        mut ending = [i]
+        for k in 0..<going.Count {
+            other = going[k].Block
+            if k != i && other != null && other.Stands && going[k].At > going[k].Of.Steps && (going[k].There == null) == (r.There == null) && draws.Below(2) == 0 {
+                ending.Add(k)
+            }
+        }
+
+        disk.Changes = errors && draws.Below(6) == 0 ? draws.Below(9) : -1
+        disk.Does = draws.Below(2) == 0
+        ends = EndsAt(desk, (from k in ending select going[k]), draws.Below(4) == 0) else {
+            IoError => {
+                disk.Reads = -1
+                disk.Changes = -1
+                run.Refused = run.Refused + 1
+                if !pages.IsStopped {
+                    continue
+                }
+
+                // these have ended, and the row that a program writes last says whether it is in
+                pages.Open()
+                run.Reopened = run.Reopened + 1
+                for k in ending {
+                    mut u = going[k]
+                    b = u.Block
+                    if b != null && u.There != null {
+                        b.Drop()
+                    }
+
+                    own = KeyAt(1000 + u.Of.Number)
+                    there = Tables(pages, pages.Current.Root).Of("t").From(own, 1)
+                    u.Block = null
+                    u.Turn = null
+                    u.Waits = false
+                    u.Runs = 0
+                    if there.Count > 0 && there[0].Key == own {
+                        RunAlone(u.Of, store)
+                        u.At = -1
+                        run.Found = run.Found + 1
+                    }
+                }
+
+                going = StillGoing(going)
+                continue
+            }
+        }
+
+        disk.Reads = -1
+        disk.Changes = -1
+        for k in 0..<ending.Count {
+            mut e = going[ending[k]]
+            match ends[k].How {
+                How.Waits => {
+                    run.WaitsAtEnd = run.WaitsAtEnd + (e.Waits ? 0 : 1)
+                    e.Waits = true
+                }
+                How.Lost => {
+                    e.Block = null
+                    e.Turn = ends[k].Again
+                    e.Waits = false
+                    stuck = 0
+                }
+                How.Went => {
+                    RunAlone(e.Of, store)
+                    e.Block = null
+                    e.At = -1
+                    stuck = 0
+                    run.Second = run.Second + (e.Runs == 2 ? 1 : 0)
+                    run.Third = run.Third + (e.Runs == 3 ? 1 : 0)
+                    run.Fourth = run.Fourth + (e.Runs == 4 ? 1 : 0)
+                    if e.Runs > 4 {
+                        run.Wrong = "seed {seed}: a block of {e.Runs} runs"
+                        return run
+                    }
+                }
+            }
+        }
+
+        going = StillGoing(going)
+        said = Differs(pages, ["t"], [store], TablesRun())
+        if said != "" {
+            run.Wrong = "seed {seed}, after {run.Programs - going.Count} programs, against one after the other: {said}"
+            return run
+        }
+    }
+
+    if writers.Waiting != 0 {
+        run.Wrong = "seed {seed}: {writers.Waiting} places are left in the line"
+    }
+
+    if (from r in readers any r.Own.Held > 0) {
+        run.Wrong = "seed {seed}: a block that ended is still held where it ran"
+    }
+
+    pages.Commit(pages.Current.Root, true)
+    if pages.Waiting > 0 {
+        run.Wrong = "seed {seed}: {pages.Waiting} pages wait where no state is held"
+    }
+
+    return run
+}
+
+List<Runner> StillGoing(List<Runner> all) => from r in all where r.At >= 0
+
+TurnsRun TurnsFor(uint seed, int count, int side, int steps, int hot, bool errors, int apart = 0) {
+    run = TurnsRun()
+    return TurnsBy(seed, count, side, steps, hot, errors, apart) else {
+        Stopped => {
+            run.Wrong = "seed {seed}: stopped"
+            run
+        }
+        IoError e => {
+            run.Wrong = "seed {seed}: {e}"
+            run
+        }
+        Damaged d => {
+            run.Wrong = "seed {seed}: {d.Why} at page {d.Page}"
+            run
+        }
+    }
+}
+
+test "programs that lose run again until each went in once, as if one ran after the other" within 60s {
+    mut fourth = 0
+    mut refused = 0
+    mut reopened = 0
+    mut found = 0
+    for seed in 1..4 {
+        for ran in [TurnsFor(uint(seed), 400, 6, 8, 4, false), TurnsFor(uint(seed), 400, 8, 12, 2, true), TurnsFor(uint(seed), 400, 3, 20, 1000, true)] {
+            check(ran.Wrong == "")
+            check(ran.Second >= 50)
+            check(ran.Third >= 3)
+            check(ran.WaitsAtStart >= 50)
+            check(ran.WaitsAtRow >= 30)
+            check(ran.WaitsAtEnd >= 30)
+            check(ran.Moves >= 30)
+            fourth = fourth + ran.Fourth
+            refused = refused + ran.Refused
+            reopened = reopened + ran.Reopened
+            found = found + ran.Found
+        }
+    }
+
+    check(fourth >= 3)
+    check(refused >= 1000)
+    check(reopened >= 10)
+    check(found >= 5)
+}
+
+// The calls of one turn, on a store with the rows 0 to 19 of the table "t", each with the byte 0.
+Writers | Stopped | IoError | Damaged TwentyRows() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    b = writers.Begin()
+    for n in 0..<20 {
+        Sets(b, n, 0)
+    }
+
+    writers.End([b], false)
+    return writers
+}
+
+// the byte of the row, or -1
+int | IoError | Damaged Saw(Block b, int n) {
+    value = b.In("t").Get(KeyAt(n)) else {
+        Missing => return -1
+    }
+    return int(value[0])
+}
+
+void | IoError | Damaged Sets(Block b, int n, int v) {
+    b.In("t").Put(KeyAt(n), [byte(v)])
+}
+
+How | Stopped | IoError | Damaged HowItEnds(Writers w, Block b) => w.End([b], false)[0].How
+
+// another block adds 1 to this row and goes in
+void | Stopped | IoError | Damaged OneMore(Writers w, int n) {
+    b = w.Begin()
+    Sets(b, n, Saw(b, n) + 1)
+    if HowItEnds(w, b) != How.Went {
+        throw "the row {n} is held"
+    }
+}
+
+// the turn that a block gets which is no longer as it was
+Turn | Stopped | IoError | Damaged TurnOf(Writers w, Block b) {
+    e = w.End([b], false)[0]
+    if e.How != How.Lost {
+        throw "a block did not lose"
+    }
+
+    t = e.Again
+    if t == null {
+        throw "a block that lost has no turn"
+    }
+
+    return t
+}
+
+// a block that read the row `n` and put the row `to`, and lost, since another one changed `n`
+Turn | Stopped | IoError | Damaged LostAtRow(Writers w, int n, int to) {
+    a = w.Begin()
+    Saw(a, n)
+    Sets(a, to, 100)
+    OneMore(w, n)
+    return TurnOf(w, a)
+}
+
+// the block of a turn that has come
+Block Started(Writers w, Turn t) {
+    return w.Start(t) else {
+        Waits => throw "a turn that has come waits"
+    }
+}
+
+bool HasToWait(Writers w, Turn t) {
+    b = w.Start(t) else {
+        Waits => return true
+    }
+
+    w.Drop(b)
+    return false
+}
+
+// what each of these says of itself, or "" where all is as it has to be
+string Each(List<string> said) {
+    for s in said {
+        if s != "" {
+            return s
+        }
+    }
+
+    return ""
+}
+
+string Unless(string what, bool holds) => holds ? "" : what
+
+// Who changes a row that a second run holds waits, and nobody else does.
+string | Stopped | IoError | Damaged SecondRun() {
+    w = TwentyRows()
+    t = LostAtRow(w, 1, 5)
+    // nobody holds the row before the turn begins
+    OneMore(w, 1)
+    a = Started(w, t)
+    wants = w.Begin()
+    Sets(wants, 1, 50)
+    other = w.Begin()
+    Sets(other, 2, 50)
+    reads = w.Begin()
+    Saw(reads, 1)
+    Sets(reads, 6, 50)
+    puts = w.Begin()
+    Sets(puts, 5, 50)
+    looks = w.Begin()
+    Saw(looks, 1)
+    adds = w.Begin()
+    adds.In("t").Add(KeyAt(1), Sum(1, 0))
+    elsewhere = w.Begin()
+    elsewhere.In("u").Put(KeyAt(1), [1])
+    ends = from e in w.End([wants, other, reads, puts, looks, adds, elsewhere], false) select e.How
+    Saw(a, 1)
+    Sets(a, 5, 60)
+    still = HowItEnds(w, wants)
+    own = HowItEnds(w, a)
+    after = HowItEnds(w, wants)
+    HowItEnds(w, adds)
+    z = w.Begin()
+    return Each([
+        Unless("the ends beside a second run", ends == [How.Waits, How.Went, How.Went, How.Went, How.Went, How.Waits, How.Went]),
+        Unless("a run", t.Run == 2),
+        Unless("the row was not held up to the end", still == How.Waits),
+        Unless("the second run lost", own == How.Went),
+        Unless("who waited did not go in", after == How.Went),
+        Unless("the rows", Saw(z, 1) == 51 && Saw(z, 2) == 50 && Saw(z, 5) == 60),
+        Unless("a place is left", w.Waiting == 0)
+    ])
+}
+
+// A range that a run walked over is held as far as it came, with the rows that are not there.
+string | Stopped | IoError | Damaged Ranges(bool back) {
+    w = TwentyRows()
+    a = w.Begin()
+    // the rows 5 to 8, or 14 to 11
+    walk = back ? a.In("t").Rows(KeyAt(2), KeyAt(15), true) : a.In("t").Rows(KeyAt(5), KeyAt(18))
+    Given(walk, 4)
+    Sets(a, 0, 1)
+    low = back ? 11 : 5
+    OneMore(w, low + 1)
+    b = Started(w, TurnOf(w, a))
+    mut said = List<bool>()
+    for key in [KeyAt(low - 1), [0, byte(low - 1), 5], KeyAt(low), [0, byte(low + 1), 5], KeyAt(low + 3), [0, byte(low + 3), 5], KeyAt(low + 4)] {
+        c = w.Begin()
+        c.In("t").Put(key, [1])
+        waits = HowItEnds(w, c) == How.Waits
+        said.Add(waits)
+        if waits {
+            w.Drop(c)
+        }
+    }
+
+    w.Drop(b)
+    return said == [false, false, true, true, true, back, false] ? "" : "back: {back}, the changes that wait: {said}"
+}
+
+// A block that waits at its end has read all it wants, so a turn that changes such a row does not wait for it; and it goes in before those that came to the
+// line after it, and behind those that came before it.
+string | Stopped | IoError | Damaged AtItsEnd() {
+    w = TwentyRows()
+    a = w.Begin()
+    b = w.Begin()
+    for x in [a, b] {
+        Saw(x, 1)
+        Sets(x, 5, 1)
+    }
+
+    OneMore(w, 1)
+    t = TurnOf(w, a)
+    u = TurnOf(w, b)
+    first = Started(w, t)
+    c = w.Begin()
+    Saw(c, 8)
+    Sets(c, 1, 30)
+    held = HowItEnds(w, c)
+    // `c` would lose by it
+    changes = LostAtRow(w, 9, 8)
+    beside = HasToWait(w, changes)
+    HowItEnds(w, first)
+    // nobody holds the row now, and `u` was there before
+    behind = HowItEnds(w, c)
+    second = Started(w, u)
+    HowItEnds(w, second)
+    goes = HowItEnds(w, c)
+    return Each([
+        Unless("the change did not wait", held == How.Waits),
+        Unless("a turn begins that changes a row which one at its end has read", beside),
+        Unless("the change went in before a turn that was there before it", behind == How.Waits),
+        Unless("the change did not go in", goes == How.Went),
+        Unless("the turn after it does not begin", !HasToWait(w, changes))
+    ])
+}
+
+// A block waits at its end for a row that a second run holds. That run changes a row which the block has read, goes in before it all the same, and the block
+// loses by it.
+string | Stopped | IoError | Damaged HolderPasses() {
+    w = TwentyRows()
+    holder = Started(w, LostAtRow(w, 1, 5))
+    b = w.Begin()
+    Saw(b, 8)
+    Sets(b, 1, 30)
+    waits = HowItEnds(w, b)
+    Sets(holder, 8, 31)
+    went = HowItEnds(w, holder)
+    return Each([
+        Unless("the block did not wait", waits == How.Waits),
+        Unless("who holds a row waited for one at its end", went == How.Went),
+        Unless("the block that was passed did not lose", HowItEnds(w, b) == How.Lost)
+    ])
+}
+
+// Two at their end wait for a row that a third one holds, all of which have read it. When that is over neither the one that came second goes in before the
+// first nor a new one that wants the same, though they are ended first.
+string | Stopped | IoError | Damaged NotPassed() {
+    w = TwentyRows()
+    holder = Started(w, LostAtRow(w, 1, 5))
+    a = w.Begin()
+    b = w.Begin()
+    c = w.Begin()
+    d = w.Begin()
+    for x in [a, b, c, d] {
+        Saw(x, 1)
+        Sets(x, 1, 30)
+    }
+
+    // one that read nothing which another one changes, and changes nothing that another one read
+    e = w.Begin()
+    Sets(e, 9, 1)
+    wait = HowItEnds(w, a) == How.Waits && HowItEnds(w, b) == How.Waits
+    free = HowItEnds(w, holder) == How.Went
+    second = HowItEnds(w, b)
+    new1 = HowItEnds(w, c)
+    other = HowItEnds(w, e)
+    // those that end together go in in this order too
+    both = w.End([a, d], false)
+    return Each([
+        Unless("they do not wait", wait && free),
+        Unless("the second one went in before the first", second == How.Waits),
+        Unless("a new one went in before both", new1 == How.Waits),
+        Unless("one with other rows waits", other == How.Went),
+        Unless("the first one did not go in", both[0].How == How.Went),
+        Unless("those behind it have not lost", both[1].How == How.Lost && HowItEnds(w, b) == How.Lost && HowItEnds(w, c) == How.Lost)
+    ])
+}
+
+// Two that hold a row each and change the one of the other: the first to end loses at once, and the other one goes in.
+string | Stopped | IoError | Damaged NoRing() {
+    w = TwentyRows()
+    t = LostAtRow(w, 1, 5)
+    u = LostAtRow(w, 2, 6)
+    a = Started(w, t)
+    b = Started(w, u)
+    Saw(a, 1)
+    Sets(a, 2, 70)
+    Saw(b, 2)
+    Sets(b, 1, 71)
+    again = TurnOf(w, a)
+    went = HowItEnds(w, b)
+    // its third run holds what both runs before read
+    c = Started(w, again)
+    x = w.Begin()
+    Sets(x, 1, 72)
+    waits = HowItEnds(w, x)
+    Saw(c, 1)
+    Sets(c, 2, 73)
+    return Each([
+        Unless("who holds a row waited for the other one", went == How.Went),
+        Unless("the third run", again.Run == 3 && waits == How.Waits && HowItEnds(w, c) == How.Went),
+        Unless("who waited for the third run", HowItEnds(w, x) == How.Went && w.Waiting == 0)
+    ])
+}
+
+// A turn waits for one that holds a row which it changes, and for one that changes a row which it reads. A third run holds what the first one read alone.
+string | Stopped | IoError | Damaged BothWays() {
+    w = TwentyRows()
+    t = LostAtRow(w, 1, 5)
+    changes = LostAtRow(w, 2, 1)
+    reads = LostAtRow(w, 5, 6)
+    beside = LostAtRow(w, 7, 8)
+    a = Started(w, t)
+    waits = [HasToWait(w, changes), HasToWait(w, reads), HasToWait(w, beside)]
+    Saw(a, 12)
+    Sets(a, 5, 60)
+    OneMore(w, 12)
+    // the turn after a second loss stands behind those that wait, which are given up here
+    behind = TurnOf(w, a)
+    barred = HasToWait(w, behind)
+    w.Forget(changes)
+    w.Forget(reads)
+    third = Started(w, behind)
+    mut held = List<How>()
+    for n in [1, 12, 13] {
+        x = w.Begin()
+        Sets(x, n, 90)
+        held.Add(HowItEnds(w, x))
+    }
+
+    return Each([
+        Unless("who waits for a turn: {waits}", waits == [true, true, false]),
+        Unless("the third run", barred && third.Run == 3),
+        Unless("what is held for it", held == [How.Waits, How.Waits, How.Went])
+    ])
+}
+
+// A fourth run has the store alone: it waits for all before it, and all others wait for it.
+string | Stopped | IoError | Damaged LastRun() {
+    w = TwentyRows()
+    holder = Started(w, LostAtRow(w, 10, 11))
+    mut t = LostAtRow(w, 1, 5)
+    for n in 2..3 {
+        b = Started(w, t)
+        // a row that the run before did not read
+        Saw(b, n)
+        Sets(b, 5, 80)
+        OneMore(w, n)
+        t = TurnOf(w, b)
+    }
+
+    behind = HasToWait(w, t)
+    after = LostAtRow(w, 12, 13)
+    before = HasToWait(w, after)
+    Saw(holder, 10)
+    Sets(holder, 11, 1)
+    went = HowItEnds(w, holder)
+    last = Started(w, t)
+    x = w.Begin()
+    x.In("u").Put(KeyAt(1), [1])
+    waits = HowItEnds(w, x)
+    looks = w.Begin()
+    Saw(looks, 5)
+    looked = HowItEnds(w, looks)
+    beside = HasToWait(w, after)
+    Saw(last, 4)
+    Sets(last, 5, 81)
+    return Each([
+        Unless("the fourth run is {t.Run}", t.Run == 4),
+        Unless("who holds a row lost to a run that waits", went == How.Went),
+        Unless("a turn that came behind the last run began before it", before),
+        Unless("the last run did not wait for who holds a row", behind),
+        Unless("a change of another table did not wait", waits == How.Waits),
+        Unless("who changes nothing waited", looked == How.Went),
+        Unless("a turn began beside the last run", beside),
+        Unless("the last run lost", HowItEnds(w, last) == How.Went),
+        Unless("who waited", HowItEnds(w, x) == How.Went && !HasToWait(w, after) && w.Waiting == 0)
+    ])
+}
+
+// Two that lost at one row come one after the other, in the order they lost, and a change that waits for the first goes in between them.
+string | Stopped | IoError | Damaged InOrder() {
+    w = TwentyRows()
+    a = w.Begin()
+    b = w.Begin()
+    for x in [a, b] {
+        Saw(x, 1)
+        Sets(x, 1, 10)
+    }
+
+    OneMore(w, 1)
+    t = TurnOf(w, a)
+    c = w.Begin()
+    Sets(c, 1, 20)
+    first = Started(w, t)
+    waits = HowItEnds(w, c)
+    u = TurnOf(w, b)
+    held = HasToWait(w, u)
+    Sets(first, 1, Saw(first, 1) + 1)
+    went = HowItEnds(w, first)
+    between = HasToWait(w, u)
+    goes = HowItEnds(w, c)
+    second = Started(w, u)
+    said = Saw(second, 1)
+    Sets(second, 1, said + 1)
+    return Each([
+        Unless("the change did not wait", waits == How.Waits),
+        Unless("the second turn began beside the first", held),
+        Unless("the first turn lost", went == How.Went),
+        Unless("the second turn began before the change that came ahead of it", between),
+        Unless("the change did not go in", goes == How.Went),
+        Unless("the second turn saw {said}", said == 20 && HowItEnds(w, second) == How.Went && w.Waiting == 0)
+    ])
+}
+
+// Additions to a row do not wait for each other, and who puts it waits for one that is held.
+string | Stopped | IoError | Damaged Additions() {
+    w = TwentyRows()
+    mut turns = List<Turn>()
+    for n in 1..2 {
+        a = w.Begin()
+        a.In("t").Add(KeyAt(7), Sum(1, 0))
+        Saw(a, n)
+        OneMore(w, n)
+        turns.Add(TurnOf(w, a))
+    }
+
+    first = Started(w, turns[0])
+    second = Started(w, turns[1])
+    adds = w.Begin()
+    adds.In("t").Add(KeyAt(7), Sum(3, 0))
+    puts = w.Begin()
+    Sets(puts, 7, 100)
+    ends = from e in w.End([adds, puts], false) select e.How
+    for b in [first, second] {
+        b.In("t").Add(KeyAt(7), Sum(1, 0))
+    }
+
+    own = from e in w.End([second, first, puts], false) select e.How
+    z = w.Begin()
+    return Each([
+        Unless("the ends beside two that add", ends == [How.Went, How.Waits]),
+        Unless("the ends of those that add", own == [How.Went, How.Went, How.Went]),
+        Unless("the row", Saw(z, 7) == 100 && w.Waiting == 0)
+    ])
+}
+
+// so many blocks lost at this row, by the usual number it counts as crowded, and none of them runs again
+void | Stopped | IoError | Damaged MadeCrowded(Writers w, int n, int count = 4) {
+    for i in 0..<count {
+        w.Forget(LostAtRow(w, n, 5))
+    }
+}
+
+// whether the block may read the row now, and stands in the line for it or goes on without
+bool | IoError | Damaged MayRead(Writers w, Block b, int n) {
+    w.Come(b, "t", KeyAt(n)) else {
+        Waits => return false
+    }
+
+    return true
+}
+
+// Blocks that read a crowded row and change it go in one after the other, each in its first run. One that read something before which is another one now
+// has lost, and one that comes to a row at which nobody lost stands in no line.
+string | Stopped | IoError | Damaged AtCrowdedRow() {
+    w = TwentyRows()
+    MadeCrowded(w, 3, 3)
+    quiet = w.Begin()
+    MayRead(w, quiet, 3)
+    none = w.Waiting
+    MadeCrowded(w, 3, 1)
+    w.Come(quiet, "u", KeyAt(3)) else {
+        Waits => return "it waits at a row of another table"
+    }
+    beside = w.Waiting
+    mut blocks = List<Block>()
+    for i in 0..<4 {
+        b = w.Begin()
+        Saw(b, 10 + i)
+        Sets(b, 15, i)
+        blocks.Add(b)
+    }
+
+    // the last one read a row that changes while it waits
+    first = MayRead(w, blocks[0], 3)
+    mut others = 0
+    for i in 1..<4 {
+        others = others + (MayRead(w, blocks[i], 3) ? 1 : 0)
+    }
+
+    places = w.Waiting
+    // one that changes the row without a read of it waits too
+    blind = w.Begin()
+    Sets(blind, 3, 77)
+    barred = HowItEnds(w, blind)
+    w.Drop(blind)
+    OneMore(w, 13)
+    mut said = List<int>()
+    mut ends = List<How>()
+    mut lines = List<int>()
+    for i in 0..<4 {
+        for k in i + 1..<4 {
+            others = others + (MayRead(w, blocks[k], 3) ? 1 : 0)
+        }
+
+        if !MayRead(w, blocks[i], 3) {
+            return "the block {i} waits, and nobody is before it"
+        }
+
+        lines.Add(w.Waiting)
+        n = Saw(blocks[i], 3)
+        said.Add(n)
+        Sets(blocks[i], 3, n + 10)
+        ends.Add(HowItEnds(w, blocks[i]))
+    }
+
+    z = w.Begin()
+    return Each([
+        Unless("a place at a row at which three lost, or at one of another table", none == 0 && beside == 0),
+        Unless("the places as each one read: {lines}", lines == [4, 3, 2, 0]),
+        Unless("the first one waits", first),
+        Unless("{others} went on beside the one before them", others == 0),
+        Unless("{places} places", places == 4),
+        Unless("a change of the row beside the one that has it", barred == How.Waits),
+        Unless("the rows they saw: {said}", said == [4, 14, 24, 4]),
+        Unless("the ends", ends == [How.Went, How.Went, How.Went, How.Lost]),
+        Unless("the row", Saw(z, 3) == 34 && Saw(z, 15) == 2 && w.Waiting == 1)
+    ])
+}
+
+// A block that goes on from a newer state: its walks go on behind the row they gave last, with the rows as they are now, and its own changes stand.
+string | Stopped | IoError | Damaged GoesOn(bool back, int given, bool apart = false) {
+    w = TwentyRows()
+    f = w.Begin()
+    f.In("t").Put(Bytes(), [9])
+    w.End([f], false)
+    MadeCrowded(w, 19)
+    desk = Desk(w.On, w)
+    r = Runner(Program(0, 0U, 0, 1), apart ? ReaderOn(w.On.On) : null)
+    b = BeginsAt(desk, r) else {
+        Waits => return "a first run waits"
+    }
+    r.Block = b
+    rows = b.In("t")
+    Sets(b, 4, 44)
+    // two that the store does not have: where the walk gave one of them, it has read the row behind it ahead
+    rows.Put([0, 3, 5], [35])
+    rows.Put([0, 16, 5], [165])
+    rows.Add(KeyAt(8), Sum(2, 0))
+    walk = rows.Rows(Bytes(), Bytes(), back)
+    mut keys = List<Bytes>()
+    mut values = List<Bytes>()
+    for i in 0..<given {
+        row = walk.Next() else {
+            Missing => return "the walk ended"
+        }
+
+        keys.Add(row.Key)
+        values.Add(row.Value)
+    }
+
+    // rows that the walk has not given yet: one is changed, one goes and one comes; and where it gave them all, or all but one, a row of another table
+    near = given < 8
+    c = w.Begin()
+    if near {
+        Sets(c, 9, 99)
+        c.In("t").Delete(KeyAt(10))
+        c.In("t").Put([0, 11, 5], [55])
+        c.In("t").Add(KeyAt(8), Sum(5, 0))
+    } else {
+        c.In("u").Put(KeyAt(1), [1])
+    }
+
+    c.In("v").Put(KeyAt(1), [7])
+    w.End([c], false)
+    old = b.Of.Number
+    ComesTo(desk, r, b, KeyAt(19), TurnsRun()) else {
+        Waits => return "nobody is before it"
+    }
+
+    while true {
+        row = walk.Next() else {
+            Missing => break
+        }
+
+        keys.Add(row.Key)
+        values.Add(row.Value)
+    }
+
+    mut all = List<Bytes>()
+    mut told = List<Bytes>()
+    all.Add(Bytes())
+    told.Add([9])
+    for n in 0..<20 {
+        if n != 10 || !near {
+            all.Add(KeyAt(n))
+            told.Add([byte(n == 4 ? 44 : n == 8 ? (near ? 7 : 2) : n == 9 && near ? 99 : n == 19 ? 4 : 0)])
+        }
+
+        if n == 11 && near {
+            all.Add([0, 11, 5])
+            told.Add([55])
+        }
+
+        if n == 3 || n == 16 {
+            all.Add([0, byte(n), 5])
+            told.Add([byte(n * 10 + 5)])
+        }
+    }
+
+    if back {
+        all.Reverse()
+        told.Reverse()
+    }
+
+    eight = Saw(b, 8)
+    anew = b.In("v").Get(KeyAt(1)) else {
+        Missing => []
+    }
+    return Each([
+        Unless("it did not go on from another state", b.Of.Number != old),
+        Unless("the keys of the walk, back: {back}, {given} before", keys == all),
+        Unless("the rows of the walk, back: {back}, {given} before", values == told),
+        Unless("the row it added to is {eight}", eight == (near ? 7 : 2)),
+        Unless("a table that it had not read", anew.Count == 1 && anew[0] == 7),
+        Unless("it lost", EndsAt(desk, [r], false)[0].How == How.Went && w.Waiting == 0)
+    ])
+}
+
+// another block changes a row of another table, and this one goes on from the state it leaves
+void | Stopped | IoError | Damaged MovesOn(Writers w, Block b) {
+    c = w.Begin()
+    c.In("u").Put(KeyAt(1), [1])
+    w.End([c], false)
+    old = b.Of.Number
+    if !MayRead(w, b, 3) || b.Of.Number == old {
+        throw "it did not go on from another state"
+    }
+}
+
+// the row that the walk gives next, by the second byte of its key
+string | Damaged Told(BlockWalk walk) {
+    row = walk.Next() else {
+        Missing => return "the end"
+        IoError => return "refused"
+        Damaged d => return d
+    }
+    return "{row.Key[1]}"
+}
+
+// A walk that was at its end stays there in another state, though the block deleted the last row, and asks the disk for nothing more. All of the range counts
+// for the block.
+string | Stopped | IoError | Damaged StaysAtItsEnd(bool back) {
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 512, 0)
+    pages.Open()
+    w = Writers(pages, Summing())
+    a = w.Begin()
+    for n in 0..<20 {
+        Sets(a, n, 0)
+    }
+
+    w.End([a], false)
+    MadeCrowded(w, 3)
+    b = w.Begin()
+    b.In("t").Delete(KeyAt(back ? 0 : 19))
+    walk = b.In("t").Rows(Bytes(), Bytes(), back)
+    mut told = List<string>()
+    while told.Count == 0 || told[told.Count - 1] != "the end" {
+        told.Add(Told(walk))
+    }
+
+    MovesOn(w, b)
+    disk.Reads = 0
+    after = Told(walk)
+    disk.Reads = -1
+    c = w.Begin()
+    c.In("t").Put(back ? Bytes() : KeyAt(25), [25])
+    went = HowItEnds(w, c)
+    return Each([
+        Unless("the walk gave {told.Count - 1} rows", told.Count == 20),
+        Unless("behind its end, back: {back}, stands {after}", after == "the end"),
+        Unless("a row came into the range", went == How.Went && HowItEnds(w, b) == How.Lost)
+    ])
+}
+
+// Where the disk refuses a read behind rows that the block deleted, 80 of 200 from this one on, and the block then goes on from another state, the walk gives
+// none of them. "refused" where that was right and the disk had so many reads to refuse one of them.
+string | Stopped | IoError | Damaged GoesOnRefused(bool back, int first, int reads) {
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 512, 0)
+    pages.Open()
+    w = Writers(pages, Summing())
+    a = w.Begin()
+    // 23 of them fill a page
+    mut value = Bytes()
+    for i in 0..<16 {
+        value.Add(0)
+    }
+
+    for n in 0..<200 {
+        a.In("t").Put(KeyAt(n), value)
+    }
+
+    w.End([a], false)
+    MadeCrowded(w, 3)
+    b = w.Begin()
+    for n in first..<first + 80 {
+        b.In("t").Delete(KeyAt(n))
+    }
+
+    walk = b.In("t").Rows(Bytes(), Bytes(), back)
+    for i in 0..<(back ? 120 - first : first) {
+        Told(walk)
+    }
+
+    disk.Reads = reads
+    mut next = Told(walk)
+    refused = next == "refused"
+    disk.Reads = -1
+    if refused {
+        MovesOn(w, b)
+        next = Told(walk)
+    }
+
+    right = back ? (first == 0 ? "the end" : "{first - 1}") : (first == 120 ? "the end" : "{first + 80}")
+    return next == right ? (refused ? "refused" : "") : "behind the rows from {first} on that it deleted, back: {back}, after {reads} reads, stands {next}"
+}
+
+// A row counts as crowded until blocks came to it a number of times and did not have to wait.
+string | Stopped | IoError | Damaged Calms(int losses, int should) {
+    w = TwentyRows()
+    MadeCrowded(w, 3, losses)
+    if w.Crowded.Count != 1 {
+        return "{w.Crowded.Count} rows are crowded"
+    }
+
+    mut came = 0
+    while came < 1000 {
+        b = w.Begin()
+        old = b.Of.Number
+        MayRead(w, b, 3)
+        if w.Waiting == 0 {
+            return Unless("after {losses} that lost it is quiet after {came}", came == should && w.Crowded.Count == 0)
+        }
+
+        if b.Of.Number != old {
+            return "it takes a state that it has"
+        }
+
+        // who comes behind the one that made the row quiet needs no place
+        waits = w.Begin()
+        if MayRead(w, waits, 3) {
+            return Unless("after {losses} that lost it is quiet with the block {came + 1}", came + 1 == should && w.Waiting == 1 && w.Crowded.Count == 0)
+        }
+
+        w.Drop(b)
+        if !MayRead(w, waits, 3) {
+            return "nobody is before it"
+        }
+
+        w.Drop(waits)
+        came = came + 1
+    }
+
+    return "it stays crowded"
+}
+
+// Who holds rows goes on at a crowded row from the state it has, and keeps its place, though something else it read is another one now.
+string | Stopped | IoError | Damaged HolderComes() {
+    w = TwentyRows()
+    a = Started(w, LostAtRow(w, 1, 5))
+    Saw(a, 12)
+    OneMore(w, 12)
+    MadeCrowded(w, 3)
+    old = a.Of.Number
+    goes = MayRead(w, a, 3)
+    return Unless("a holder at a crowded row", goes && a.Of.Number == old && w.Waiting == 1)
+}
+
+// what a program does wrong with a turn, by its number
+string | Stopped | IoError | Damaged WrongTurn(int kind) {
+    w = TwentyRows()
+    t = LostAtRow(w, 1, 5)
+    if kind == 1 {
+        Started(w, t)
+        Started(w, t)
+    }
+
+    if kind == 2 {
+        w.Forget(t)
+        Started(w, t)
+    }
+
+    b = Started(w, t)
+    HowItEnds(w, b)
+    if kind == 3 {
+        MayRead(w, b, 1)
+    }
+
+    if kind == 4 {
+        w.Drop(b)
+    }
+
+    if kind == 5 {
+        w.Forget(t)
+    }
+
+    return "fine"
+}
+
+enum Scene { SecondRun, BothWays, Ranges, Additions, AtItsEnd, HolderPasses, NotPassed, NoRing, LastRun, InOrder, AtCrowdedRow, Calms, HolderComes, Forward, Backward, ForwardApart, BackwardApart, WalkEnded, WalkRefused, Wrong }
+
+string | Stopped | IoError | Damaged Played(Scene s, int n) => match s {
+    Scene.SecondRun => SecondRun()
+    Scene.BothWays => BothWays()
+    Scene.Ranges => Ranges(n == 1)
+    Scene.Additions => Additions()
+    Scene.AtItsEnd => AtItsEnd()
+    Scene.HolderPasses => HolderPasses()
+    Scene.NotPassed => NotPassed()
+    Scene.NoRing => NoRing()
+    Scene.LastRun => LastRun()
+    Scene.InOrder => InOrder()
+    Scene.AtCrowdedRow => AtCrowdedRow()
+    Scene.Calms => Calms(n, n > 64 ? 320 : 64)
+    Scene.HolderComes => HolderComes()
+    Scene.Forward => GoesOn(false, n)
+    Scene.Backward => GoesOn(true, n)
+    Scene.ForwardApart => GoesOn(false, n, true)
+    Scene.BackwardApart => GoesOn(true, n, true)
+    // backward where `n` is odd; of a refused walk it says too which rows are deleted and after how many reads
+    Scene.WalkEnded => StaysAtItsEnd(n % 2 == 1)
+    Scene.WalkRefused => GoesOnRefused(n % 2 == 1, n / 2 % 3 * 60, n / 6)
+    Scene.Wrong => WrongTurn(n)
+}
+
+string PlayedOut(Scene s, int n = 0) {
+    return Played(s, n) else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+}
+
+test "who wants a row that a second run holds waits, and nobody else does" {
+    check(PlayedOut(Scene.SecondRun) == "")
+    check(PlayedOut(Scene.Ranges, 0) == "")
+    check(PlayedOut(Scene.Ranges, 1) == "")
+    check(PlayedOut(Scene.Additions) == "")
+    check(PlayedOut(Scene.AtItsEnd) == "")
+}
+
+test "who holds a row does not wait for another one, and the fourth run has the store alone" {
+    check(PlayedOut(Scene.NoRing) == "")
+    check(PlayedOut(Scene.HolderPasses) == "")
+    check(PlayedOut(Scene.BothWays) == "")
+    check(PlayedOut(Scene.LastRun) == "")
+}
+
+test "those that want the same row get it in the order they came" {
+    check(PlayedOut(Scene.InOrder) == "")
+    check(PlayedOut(Scene.NotPassed) == "")
+    check(PlayedOut(Scene.AtCrowdedRow) == "")
+    check(PlayedOut(Scene.Calms, 4) == "")
+    check(PlayedOut(Scene.Calms, 130) == "")
+    check(PlayedOut(Scene.HolderComes) == "")
+}
+
+test "a block that waited at a row goes on from the state it finds" {
+    for given in [0, 1, 2, 3, 4, 5, 6, 7, 22, 23] {
+        check(PlayedOut(Scene.Forward, given) == "")
+        check(PlayedOut(Scene.Backward, given) == "")
+    }
+
+    for back in 0..<2 {
+        check(PlayedOut(Scene.WalkEnded, back) == "")
+        for first in 0..<3 {
+            mut reads = 0
+            while PlayedOut(Scene.WalkRefused, 6 * reads + 2 * first + back) == "refused" {
+                reads = reads + 1
+            }
+
+            // the rows it deleted stand on more than one page
+            check(reads > 1)
+            check(PlayedOut(Scene.WalkRefused, 6 * reads + 2 * first + back) == "")
+        }
+    }
+}
+
+test "a turn is begun once, and a block that ended comes to no row" {
+    contracts = ["", "Writers.Start", "Writers.Start", "Writers.Come", "Writers.Drop", "Writers.Forget"]
+    for kind in 0..<contracts.Count {
+        said = attempt {
+            PlayedOut(Scene.Wrong, kind)
+        } else {
+            Crashed c => "{c.Reason}"
+        }
+
+        check(kind == 0 ? said == "fine" : said.Contains(contracts[kind]))
+    }
+}

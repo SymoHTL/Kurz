@@ -1,0 +1,31 @@
+// expect: output
+// | -7 3 1024 true false
+// | 3 0.75 1.75
+// | 2s 500ms
+// | Read | Write
+// | -1 3 1024 true false
+// rules: F12
+
+flags Rights { Read, Write, Run }
+
+void Whole(int a = -(3 + 4), int b = 7 / 2, long c = 1L << 10, bool d = 1 < 2 && !false, bool e = 'b' < 'a') {
+    print("{a} {b} {c} {d} {e}")
+}
+
+void Real(double a = 1.5 * 2, double b = 3.0 / 4.0, decimal c = 1.5m + 0.25m) {
+    print("{a} {b} {c}")
+}
+
+void Time(duration a = 2s, duration b = 1s - 500ms) {
+    print("{a} {b}")
+}
+
+void Set(Rights r = Rights.Read | Rights.Write) {
+    print(r)
+}
+
+Whole()
+Real()
+Time()
+Set()
+Whole(a: -1)

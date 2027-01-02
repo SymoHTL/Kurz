@@ -1,0 +1,34 @@
+// expect: output
+// | 1
+// | 4
+// rules: K21
+
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int | Shape Find(int id) {
+    if id == 1 {
+        return Dot()
+    }
+    return Square(2)
+}
+
+int Size(int id) {
+    v = Find(id) else {
+        Dot d => d.Area()
+        Square q => q.Area()
+    }
+    return v
+}
+
+print(Size(1))
+print(Size(2))

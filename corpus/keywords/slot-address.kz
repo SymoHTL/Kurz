@@ -1,0 +1,39 @@
+// expect: output
+// | 5
+// | 6
+// | 7
+// allow: raw keywords
+// rules: J5, R15
+
+// the list whose address a use gives an expression slot lives as an argument's does: to the end of the use, and to the end of the statement
+// around a use that is an expression, though the template or the call gives its holder another list and uses the memory again
+class Holder(mut List<byte> Buf)
+
+data View(byte* At, int Count)
+
+keyword at <byte* p> {
+    p
+}
+
+keyword first <View v> after <Holder to> {
+    print(First(v.At, to))
+}
+
+List<byte> Four(int n) => [byte(n), 1, 1, 1]
+
+int First(byte* p, Holder to) {
+    to.Buf = Four(100)
+    made = [Four(101), Four(102)]
+    raw {
+        return int(*p) + made.Count - 2
+    }
+}
+
+h = Holder(Four(5))
+raw {
+    print(First(at h.Buf.Pointer, h))
+    h.Buf = Four(6)
+    first View(h.Buf.Pointer, 4) after h
+    h.Buf = Four(7)
+    print(First(at (at h.Buf.Pointer), h))
+}

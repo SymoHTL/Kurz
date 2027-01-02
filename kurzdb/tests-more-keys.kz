@@ -1,0 +1,239 @@
+// The keys of an open store as a program changes them.
+
+string Added(Store<Hall> store, Secret<Bytes> key) {
+    store.AddKey(key) else {
+        NotEncrypted => return "not encrypted"
+        KeysFull => return "full"
+        StoreFailed f => return ToldBy(f)
+    }
+    return "added"
+}
+
+string TakenAway(Store<Hall> store, Secret<Bytes> key) {
+    store.RemoveKey(key) else {
+        NotEncrypted => return "not encrypted"
+        WrongKey => return "none of its keys"
+        LastKey => return "the last one"
+        StoreFailed f => return ToldBy(f)
+    }
+    return "gone"
+}
+
+test "a key that was added opens the store, and one that was taken away does not, while the store goes on" within 60s {
+    store = HallBy("keys-a.db", 1)
+    check(Added(store, KeyOfTests(2)) == "added")
+    for n in 1..3 {
+        check(PeopleAt(Copied("keys-a.db", "keys-b{n}.db"), n) == (n == 3 ? "another key" : "Ann10 Ben20"))
+        Gone("keys-b{n}.db")
+    }
+
+    // the one that the store was opened with
+    check(TakenAway(store, KeyOfTests(1)) == "gone")
+    for n in 1..2 {
+        check(PeopleAt(Copied("keys-a.db", "keys-c{n}.db"), n) == (n == 1 ? "another key" : "Ann10 Ben20"))
+        Gone("keys-c{n}.db")
+    }
+
+    // nearly all of them open the file now
+    for w in store.Workers {
+        check(PeopleBy(w) == "2")
+    }
+
+    Fine(() => {
+        store.Tables().People.Put(Person(3, "Cid", 30))
+    })
+    check(PeopleOf(store) == "Ann10 Ben20 Cid30")
+    check(PeopleAt(Copied("keys-a.db", "keys-d.db"), 2) == "Ann10 Ben20 Cid30")
+    Gone("keys-a.db")
+    Gone("keys-d.db")
+}
+
+test "a store has one to six keys, and says which change it cannot make" within 60s {
+    store = HallBy("keys-e.db", 1)
+    check(TakenAway(store, KeyOfTests(1)) == "the last one")
+    check(TakenAway(store, KeyOfTests(2)) == "none of its keys")
+    for round in 0..<2 {
+        // the second time each of them is there
+        for n in 1..6 {
+            check(Added(store, KeyOfTests(n)) == "added")
+        }
+
+        check(Added(store, KeyOfTests(7)) == "full")
+    }
+
+    for n in 1..5 {
+        check(TakenAway(store, KeyOfTests(n)) == "gone")
+        check(TakenAway(store, KeyOfTests(n)) == "none of its keys")
+    }
+
+    check(TakenAway(store, KeyOfTests(6)) == "the last one")
+    check(Added(store, KeyOfTests(7)) == "added")
+    Gone("keys-e.db")
+
+    clear = HallBy("keys-f.db", 0)
+    check(Added(clear, KeyOfTests(1)) == "not encrypted")
+    check(TakenAway(clear, KeyOfTests(1)) == "not encrypted")
+    check(PeopleOf(clear) == "Ann10 Ben20")
+    Gone("keys-f.db")
+}
+
+// what a call with a key of 31 bytes ends in
+string OfShort(Store<Hall> store, int which) {
+    key = Secret(Filled(Bytes(), 31))
+    return attempt { which == 0 ? Added(store, key) : which == 1 ? TakenAway(store, key) : CopyShort(store, key) } else {
+        Crashed c => "{c.Reason}"
+    }
+}
+
+string CopyShort(Store<Hall> store, Secret<Bytes> key) {
+    store.CopyTo("keys-h.db", key) else {
+        FileExists => return "there"
+        KeyNeeded => return "a key is needed"
+        StoreFailed f => return ToldBy(f)
+    }
+    return "copied"
+}
+
+test "a key of another length ends the call that has it, and no actor of the store" within 60s {
+    store = HallBy("keys-g.db", 1)
+    Gone("keys-h.db")
+    Gone("keys-h.db.part")
+    for which in 0..2 {
+        check(OfShort(store, which).Contains("a key of 31 bytes, and one of a store has 32"))
+    }
+
+    check(!IsFile("keys-h.db") && !IsFile("keys-h.db.part"))
+    check(PeopleOf(store) == "Ann10 Ben20")
+    check(Added(store, KeyOfTests(2)) == "added")
+    Gone("keys-g.db")
+}
+
+string OpenSaid(Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded opened) {
+    match opened {
+        Pages p => return "open"
+        IoError e => return "{e}"
+        Damaged d => return d.Why
+        WrongKey => return "another key"
+        NotEncrypted => return "not encrypted"
+        KeyNeeded => return "a key is needed"
+    }
+}
+
+// what the keeper's opening of the file says with the key 1, and what a worker's says while the keeper has it
+string Both(string path, KeyRing ring) {
+    kept = OpenSaid(ToKeep(path, ring, KeyOfTests(1), 0L, 1s))
+    return "{kept}, {OpenSaid(ToRead(path, ring, KeyOfTests(1)))}"
+}
+
+test "a keeper that opens the file once more goes by the store's own key" within 60s {
+    Gone("keys-i.db")
+    ring = spawn KeyRing()
+    check(Both("keys-i.db", ring) == "open, open")
+    pages = ToKeep("keys-i.db", ring, KeyOfTests(1), 0L, 1s) else {
+        else => throw "it does not open"
+    }
+    pages.AddKey(KeyOfTests(2)) else {
+        else => throw "no key more"
+    }
+    pages.RemoveKey(KeyOfTests(1)) else {
+        else => throw "no key less"
+    }
+    now = Copied("keys-i.db", "keys-k.db")
+    check(Both(now, spawn KeyRing()) == "another key, another key")
+    check(Both(now, ring) == "open, open")
+
+    // its first page alone is damaged, whose copy has the size of a page
+    mut bytes = FileOf(now)
+    bytes[3] = 0
+    File.WriteAll("keys-l.db", bytes) else {
+        IoError e => throw "{e}"
+    }
+    check(Both("keys-l.db", ring) == "open, open")
+
+    // another store in its place, one in the clear, and none
+    HallBy("keys-m.db", 1)
+    check(Both(Copied("keys-m.db", "keys-n.db"), ring) == "another key, another key")
+    HallBy("keys-o.db", 0)
+    check(Both(Copied("keys-o.db", "keys-p.db"), ring) == "not encrypted, not encrypted")
+    Gone("keys-q.db")
+    said = Both("keys-q.db", ring)
+    check(!said.Contains("open"))
+    for letter in ["i", "k", "l", "m", "n", "o", "p", "q"] {
+        Gone("keys-{letter}.db")
+    }
+}
+
+// what the keeper says to one more key, the second of the tests, or to its going
+string Changed(Keeper keeper, bool adds) {
+    if adds {
+        keeper.AddKey(KeyOfTests(2)) else {
+            IoError => return "refused"
+            else => return "another error"
+        }
+        return "done"
+    }
+
+    keeper.RemoveKey(KeyOfTests(2)) else {
+        IoError => return "refused"
+        WrongKey => return "none of its keys"
+        else => return "another error"
+    }
+    return "done"
+}
+
+// the keeper of a new store on this disk that is opened with the first key of the tests
+Keeper Locked(Platter disk) {
+    keeper = spawn Keeper(() => {
+        pages = Pages(FarDisk(disk), UsualPage())
+        pages.OpenAs(KeyOfTests(1))
+        return pages
+    }, () => Summing())
+    check(Opening(keeper) == "open")
+    return keeper
+}
+
+test "a program hears that the keys may be changed or not where the disk refused, and what to do" within 60s {
+    disk = spawn Platter()
+    store = Store<Hall>(Locked(disk), [], [], spawn FreeWorkers(0), Map<string, TableLayouts>())
+    text = "Disk: the keys of the file may be changed or not, so make this call again: "
+    disk.Refuse(0, false)
+    check(Added(store, KeyOfTests(2)).StartsWith(text))
+    disk.Refuse(-1, false)
+    check(Added(store, KeyOfTests(2)) == "added")
+    disk.Refuse(0, false)
+    check(TakenAway(store, KeyOfTests(2)).StartsWith(text))
+    disk.Refuse(-1, false)
+    said = TakenAway(store, KeyOfTests(2))
+    check(said == "gone" || said == "none of its keys")
+}
+
+test "a keeper whose disk refused a change of the keys goes on, and the change can be asked for again" within 60s {
+    mut refused = 0
+    for adds in [true, false] {
+        mut at = 0
+        mut said = "refused"
+        while said == "refused" {
+            disk = spawn Platter()
+            keeper = Locked(disk)
+            if !adds {
+                check(Changed(keeper, true) == "done")
+            }
+
+            disk.Refuse(at, false)
+            said = Changed(keeper, adds)
+            disk.Refuse(-1, false)
+            if said == "refused" {
+                refused = refused + 1
+                again = Changed(keeper, adds)
+                check(again == "done" || (!adds && again == "none of its keys"))
+            }
+
+            check(Opening(keeper) == "open")
+            at = at + 1
+        }
+
+        check(said == "done")
+    }
+
+    check(refused >= 8)
+}

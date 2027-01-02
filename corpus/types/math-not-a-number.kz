@@ -1,0 +1,20 @@
+// expect: output
+// | NaN NaN NaN
+// | -0 0
+// | -0 0
+// | true false false
+// | false true false
+// | true true false
+// rules: T43
+
+// what is no number goes on through the smaller and the greater of two, and stays between two bounds
+double none = double.FromBits(0x7FF8000000000000UL)
+double endless = double.MaxValue * 2.0
+print("{double.Min(none, 1)} {double.Max(1, none)} {double.Clamp(none, 0, 1)}")
+// -0 stands below 0
+print("{double.Min(0.0, -0.0)} {double.Max(-0.0, 0.0)}")
+print("{float.Min(0.0f, -0.0f)} {float.Max(-0.0f, 0.0f)}")
+
+print("{double.IsNaN(none)} {double.IsNaN(endless)} {double.IsNaN(1.5)}")
+print("{double.IsInfinity(none)} {double.IsInfinity(-endless)} {double.IsInfinity(double.MaxValue)}")
+print("{double.IsFinite(0.0)} {float.IsFinite(float.MaxValue)} {double.IsFinite(none)}")

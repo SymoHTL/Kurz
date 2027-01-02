@@ -1,0 +1,334 @@
+// The mistakes in the text of a program (text-errors.kz), each program with the errors that the C# compiler gives for the same text, made by it.
+
+test "what no rule gives a meaning is a mistake of its own on each line, and the lexer goes on behind it (E1, L1)" {
+    check(AllErrors("a = 1 ` 2\nt = \"abd\nc = 'ab'\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("x = 1 `` 2 ` 3\ny = 1 # 2\n") == "1 syntax, 1 syntax, 2 syntax")
+    check(AllErrors("x = \"a\\q\"\ny = \"\\z\"\nz = 1x\n") == "1 unknown-escape, 2 unknown-escape, 3 syntax")
+    check(AllErrors("x = 0b\ny = 1_\nz = 'a\nprint(1)\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("x = \"\"\"\n  a\n b\n  \"\"\"\ny = \"abd\n") == "3 block-indentation, 5 syntax")
+    check(AllErrors("x = \"a \{1 b\"\ny = 1 ` 2\n") == "1 syntax, 2 syntax")
+    check(AllErrors("x = \"\"\"\n  a\n") == "1 syntax")
+    check(AllErrors("x = r\"a\ny = \"b\n") == "1 syntax, 2 syntax")
+    check(AllErrors("x = 1;\ny = `\n") == "1 semicolon, 2 syntax")
+    // text beside the quotes that open a block, with more than three that close it (L13), and `r#`, which opens none (L20)
+    check(AllErrors("x = \"\"\"\"\n    abc\n    \"\"\"\"\ny = 1 2\n") == "1 syntax, 4 syntax")
+    check(AllErrors("x = \"\"\"a\n b\n\"\"\"\"\" 3\ny = 1 2\n") == "1 syntax, 4 syntax")
+    check(AllErrors("x = \"\"\"abc\"\"\"\"\"\" + 1 2\ny = 1 2\n") == "1 syntax, 2 syntax")
+    check(AllErrors("x = F(r\"\"\"a\n b\n\"\"\"\", 1)\ny = 1 2\n") == "1 syntax, 4 syntax")
+    check(AllErrors("x = \"\"\"\n  a\n  \"\"\"\"\ny = 1 2\n") == "3 syntax, 4 syntax")
+    check(AllErrors("x = r#\"\"\"a\n b\n\"\"\"#\ny = 1 2\n") == "1 syntax, 3 syntax")
+    check(AllErrors("x = 1 ` 2 +\n") == "1 syntax")
+    check(AllErrors("print(1`)\nprint(2))\n") == "1 syntax, 2 syntax")
+}
+
+test "what stands behind a label without a loop, and behind a word before a function of a block, is read (E1, C12, F20)" {
+    check(AllErrors("x: print(1)\nprint(y\n") == "1 label-not-loop, 2 syntax")
+    check(AllErrors("here:\nprint(1)\nprint(z\n") == "1 label-not-loop, 3 syntax")
+    check(AllErrors("x: y: print(1)\n") == "1 label-not-loop, 1 label-not-loop")
+    check(AllErrors("x: loop \{\n    break x\n} + 1\nprint(y\n") == "1 label-not-loop, 4 syntax")
+    check(AllErrors("x: print(1)\nprint(y)\n") == "1 label-not-loop")
+    check(AllErrors("void G() \{\n    pub int F() => 1\n    print(F(\n}\nG()\n") == "2 syntax, 4 syntax")
+    check(AllErrors("void G() \{\n    static pub int F() => 1\n    print(y\n}\nG()\n") == "2 syntax, 4 syntax")
+    check(AllErrors("void G() \{\n    override int F() => 1\n    virtual int H() => 1\n    print(y\n}\nG()\n") == "2 syntax, 3 syntax, 5 syntax")
+    check(AllErrors("void G() \{\n    mut int F() => 1\n    print(y\n}\nG()\n") == "2 syntax, 4 syntax")
+    check(AllErrors("void G() \{\n    pub int F() => 1\n    print(F() + y)\n}\nG()\n") == "2 syntax")
+}
+
+test "a test whose `skip` has no reason is one mistake, with its block (E1, Y18)" {
+    check(AllErrors("test \"a\" skip \{\n    check 1 +\n}\nx = 1 2\n") == "1 syntax, 4 syntax")
+    check(AllErrors("test \"a\" skip \"\" \{\n    check true\n}\nx = 1 2\n") == "1 syntax, 4 syntax")
+    check(AllErrors("test \"a\" skip\nx = 1 2\n") == "1 syntax, 2 syntax")
+}
+
+test "behind a statement with a mistake the one on the line after it is read (E1, E4)" {
+    check(AllErrors("int A() \{\n    return 1 +\n}\n\nint B() \{\n    return )\n}\n\nprint(A() + B())\n") == "3 syntax, 6 syntax")
+    check(AllErrors("x = 1 +\n}\ny = )\n") == "2 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("x = )\ny = ]\nz = 1 2\nprint(1)\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("x = F(1, 2\ny = 1 2\n") == "2 syntax")
+    check(AllErrors("x = F(1, 2\n)\ny = 1 2\n") == "3 syntax")
+    check(AllErrors("print(1))\nprint(2))\n") == "1 syntax, 2 syntax")
+    check(AllErrors("x = 1 2; y = 3 4\nz = 5 6\n") == "1 syntax, 2 syntax")
+    check(AllErrors("1 = = 2\nx = 3\n= 4\n") == "1 syntax, 3 syntax")
+    check(AllErrors("x = [1, 2\ny = 3 4\n") == "2 syntax")
+    check(AllErrors("x = 1\n.Foo 2\ny = 3 4\n") == "2 syntax, 3 syntax")
+}
+
+test "a mistake within a block takes its statement alone, and one in a head its block too (E1, C1)" {
+    check(AllErrors("if true \{\n    x = 1 2\n    y = 3 4\n}\nz = 5 6\n") == "2 syntax, 3 syntax, 5 syntax")
+    check(AllErrors("if ) \{\n    x = 1 2\n}\nz = 5 6\n") == "1 syntax, 4 syntax")
+    check(AllErrors("if ) \{\n    x = 1 2\n} else \{\n    y = 1 2\n}\nz = 5 6\n") == "1 syntax, 6 syntax")
+    check(AllErrors("while 1 2 \{\n    x = 3 4\n}\nfor i 3 \{\n}\nz = 5 6\n") == "1 braces-required, 4 syntax, 6 syntax")
+    check(AllErrors("if true\n    print(1)\nz = 5 6\n") == "1 braces-required, 3 syntax")
+    check(AllErrors("if true\n\{\n    x = 1 2\n}\nz = 5 6\n") == "1 braces-required, 3 syntax, 5 syntax")
+    check(AllErrors("match 1 \{\n    1 => 2 3\n    2 = 4\n    else => print(1)\n}\nz = 5 6\n") == "2 syntax, 3 syntax, 6 syntax")
+    check(AllErrors("loop \{\n    loop \{\n        x = 1 2\n    }\n    y = 3 4\n}\n") == "3 syntax, 5 syntax")
+    check(AllErrors("x = match 1 \{\n    1 => 2 3\n    else => )\n}\n") == "2 syntax, 3 syntax")
+    check(AllErrors("f = () => \{\n    x = 1 2\n    return 3 4\n}\n") == "2 syntax, 3 syntax")
+    check(AllErrors("if true \{\n    x = 1 2\n") == "2 syntax, 2 syntax")
+    check(AllErrors("if true \{\n    x = (1\n}\ny = 3 4\n") == "3 syntax, 4 syntax")
+}
+
+test "a mistake in a member takes that member alone (E1, K1)" {
+    check(AllErrors("class A() \{\n    pub int X = 1 2\n    pub int F() \{\n        return 1 2\n    }\n    pub G() => 1\n}\nz = 5 6\n") == "2 syntax, 4 syntax, 6 syntax, 8 syntax")
+    check(AllErrors("data A(int X) \{\n    int F() => 1 2\n    int G() => )\n}\n") == "2 syntax, 3 syntax")
+    check(AllErrors("interface I \{\n    int F() 2\n    int G(\n}\nz = 5 6\n") == "2 braces-required, 4 syntax, 5 syntax")
+    check(AllErrors("enum E \{ A, B C }\nz = 5 6\n") == "1 syntax, 2 syntax")
+    check(AllErrors("union U(int, 3)\nz = 5 6\n") == "1 syntax, 2 syntax")
+    check(AllErrors("data A(int X, )\ndata B(int)\nz = 5 6\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("class A() : \{\n}\nz = 5 6\n") == "1 syntax, 3 syntax")
+    check(AllErrors("actor A \{\n    pub int F() => 1 2\n    pub int G( => 3\n}\n") == "2 syntax, 3 syntax")
+    check(AllErrors("int F(int a b) => 1\nint G() = 2\n") == "1 syntax, 2 braces-required")
+    check(AllErrors("extern \"C\" \{\n    int abs(int n) 3\n    int )\n}\nz = 5 6\n") == "2 syntax, 3 syntax, 5 syntax")
+}
+
+test "a core word in a name's place is the name, and a `;` the end of its statement, so that what stands behind them is read (E1, L5, L12)" {
+    check(AllErrors("x = 1; y = 3 4\nz = 5 6\n") == "1 semicolon, 1 syntax, 2 syntax")
+    check(AllErrors("x = 1;; ; y = 2\nz = 5 6;\n") == "1 semicolon, 2 syntax")
+    check(AllErrors("a  class = 1 2\nz = 5 6\n") == "1 reserved-word, 1 syntax, 2 syntax")
+    check(AllErrors("for in xs \{\n    print(1)\n}\nz = 5 6\n") == "1 reserved-word, 1 syntax, 4 syntax")
+    check(AllErrors("int class() => 1 2\nclass if \{\n    int x = )\n}\n") == "1 reserved-word, 1 syntax, 2 reserved-word, 3 syntax")
+    check(AllErrors("if true \{\n    x = 1; }\ny = 1 2\n") == "2 semicolon, 3 syntax")
+    check(AllErrors("match 1 \{\n    int class => 2 3\n    else => print(1)\n}\n") == "2 reserved-word, 2 syntax")
+    check(AllErrors("match 1 \{\n    int class 2\n    else => print(1)\n}\ny = 1 2\n") == "2 syntax, 5 syntax")
+}
+
+test "a function that a block declares is read on as one of the file, and one of a template is told once for all its uses (E1, F20)" {
+    check(AllErrors("void F() \{\n    int G(int n) => n 2\n    x = 3 4\n    print(G(1) 2)\n}\ny = 5 6\n") == "2 syntax, 3 syntax, 4 syntax, 6 syntax")
+    check(AllErrors("void F() \{\n    int G(int n) \{\n        return n 2\n    }\n    x = 3 4\n}\nvoid H() \{\n    int K(int n) \{\n        y = n 2\n        return n\n    }\n    print(K(1))\n}\ny = 5 6\n") == "3 syntax, 5 syntax, 9 syntax, 14 syntax")
+    check(AllErrors("void F() \{\n    int G(int n) \{\n        x = n 2\n        y = )\n        return n\n    }\n    print(G(1))\n}\n") == "3 syntax, 4 syntax")
+    check(AllErrors("y = 1 2\nvoid F() \{\n    int G(int n) => n\n    print(G(1))\n}\nz = 5 6\n") == "1 syntax, 6 syntax")
+    check(AllErrors("y = 1 2\nvoid F() \{\n    int G(int n) => n\n    print(G(1) 2)\n}\nz = 5 6\n") == "1 syntax, 4 syntax, 6 syntax")
+    template = "keyword pick <block body> \{\n    int G(int n) => n 2\n    body\n    print(G(1))\n}\n"
+    uses = "pick \{\n    print(1)\n}\npick \{\n    print(2)\n}\n"
+    check(AllErrors("{template}{uses}y = 1 2\n") == "2 syntax, 12 syntax")
+    check(AllErrors("{uses}{template}y = 1 2\n") == "8 syntax, 12 syntax")
+    // a mistake in the block of a use is one of that use, and so is one of a function the block declares, with the words of the template's too
+    check(AllErrors("keyword pick <block body> \{\n    int G(int n) => n 2\n    body\n    print(G(1))\n}\npick \{\n    print(1 2)\n}\npick \{\n    int H(int n) => n 2\n    print(H(3))\n}\ny = 1 2\n") == "2 syntax, 7 syntax, 10 syntax, 13 syntax")
+}
+
+test "a `vouch` before the `pure` of a function in a block is told beside the other mistakes, and one before a method is none (E1, F19, F20)" {
+    check(AllErrors("int F() \{\n    vouch pure int C() => 3\n    pub int A() => 1\n    return 1\n}\nprint(F())\n") == "2 syntax, 3 syntax")
+    check(AllErrors("int F() \{\n    vouch pure int C() => 3\n    return C()\n}\nprint(F())\nx = = 1\n") == "2 syntax, 6 syntax")
+    check(AllErrors("class A() \{\n    pub vouch pure int C() => 3\n}\nvouch pure int D() => 4\nprint(A().C() + D())\nx = = 1\n") == "6 syntax")
+}
+
+test "a wrong keyword is told once, its uses are passed over, and the keywords behind a mistake are found (E1, J1, J2)" {
+    check(AllErrors("y = 1 2\nkeyword pick <block body> \{\n    body\n}\nz = 1 2\nkeyword pack <block body> \{\n    body\n}\npick \{\n    print(1 2)\n}\npack \{\n    print(1 2)\n}\n") == "1 syntax, 5 syntax, 10 syntax, 13 syntax")
+    check(AllErrors("keyword pick <block body> \{\n    body\n    x = )\n}\npick \{\n    print(1)\n}\npick \{\n    print(1)\n}\ny = 1 2\n") == "3 syntax, 11 syntax")
+    check(AllErrors("pick \{\n    print(1)\n}\ny = 1 2\nkeyword pick <block body> \{\n    x = )\n    body\n}\ny = 1 2\n") == "4 syntax, 6 syntax, 9 syntax")
+    check(AllErrors("keyword pick <int n> \{\n    print(n\n}\ny = 1 2\n") == "2 syntax, 4 syntax")
+    check(AllErrors("int note(int n) => n\nkeyword pick <block body> \{\n    body\n    print([note(+)].Count)\n}\ny = 1 2\n") == "4 syntax, 6 syntax")
+    check(AllErrors("int note(int n) => n\nkeyword pick <block body> \{\n    body\n    print(note(\n(}\ny = 1 2\n") == "5 syntax, 6 syntax")
+    check(AllErrors("xs = [1]\nprint(from x in xs select \{ A = = x, A = 2 })\ny = 1 2\n") == "2 syntax, 3 syntax")
+    check(AllErrors("print(1)\nmatch\ny = 1 2\n") == "3 syntax")
+    check(AllErrors("sum = [1]}Count + 2\ny = 1 2\n") == "1 syntax, 2 syntax")
+    check(AllErrors("enum Level \{ Low = 1, High = 2 + 3 .\n\nprint(1)\n") == "3 syntax")
+}
+
+test "a mistake that the end of its line shows is one of that line, and a file that ends early leaves each of its blocks open (E1, C1)" {
+    check(AllErrors("List<int> a\nList<int> b\ny = 1 2\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("int F() \{\n    List<int> a\n    return 1 2\n}\n") == "2 syntax, 3 syntax")
+    check(AllErrors("x = 1 ? 2\ny = a ? : 3\nz = 1 2\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("data \nclass \nz = 1 2\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("if true \{\n    if true \{\n        x = 1 2\n") == "3 syntax, 3 syntax, 3 syntax")
+    check(AllErrors("class A() \{\n    pub void F() \{\n        if true \{\n            x = 1 +\n") == "4 syntax, 4 syntax, 4 syntax, 4 syntax")
+    check(AllErrors("pub int F() => 1 }\ny = 1 2\n") == "1 syntax, 2 syntax")
+    check(AllErrors("}\n}\nx = 1 2\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("for x in [1] \{\n    print(x)\n}}\ny = 1 2\n") == "3 syntax, 4 syntax")
+    check(AllErrors("x = \"a \{1 +} b\"\ny = \"\{)}\"\nz = 1 2\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("class P() \{\n    void Print()\n    \{\n        print(1 2)\n    }\n}\n") == "3 syntax")
+}
+
+test "no error of the meaning stands beside a mistake of the text, and each of them where the text is right (E1)" {
+    check(AllErrors("x = nope\ny = 1 2\nz = nada\n") == "2 syntax")
+    check(AllErrors("break\nx = 1 2\n") == "2 syntax")
+    check(AllErrors("x = 99999999999999999999\ny = nope\nprint(x)\n") == "1 constant-overflow, 2 unknown-name")
+    check(AllErrors("data A(void X)\ny = 1 2\n") == "2 syntax")
+}
+
+test "an `else` on a line of its own is one mistake, and the block behind it is read (E1, C2)" {
+    check(AllErrors("while true \{\n}\nelse \{\n}\n") == "3 syntax")
+    check(AllErrors("if (1 == 1)\n\{\n    print(1)\n}\nelse if (2 == 1)\n\{\n    print(1)\n}\nelse\n\{\n    print(2)\n}\n") == "1 braces-required, 5 braces-required")
+    check(AllErrors("else \{\n    print(1)\n}\n") == "1 syntax")
+    looped = "xs = [1]\nfor x in xs \{\n    print(x)\n}\n"
+    check(AllErrors("{looped}else if 1 == 1 \{\n    print(2 3)\n}\ny = 1 2\n") == "5 syntax, 5 braces-required, 8 syntax")
+    check(AllErrors("{looped}\n\nelse if 1 == 1 \{\n    print(2)\n} else \{\n    print(4 5)\n}\ny = 1 2\n") == "7 syntax, 7 braces-required, 12 syntax")
+    check(AllErrors("x = 1\nelse if x == 1 \{\n    print(x y)\n}\nelse \{\n    print(y x)\n}\n") == "2 syntax, 3 syntax, 5 syntax, 6 syntax")
+    check(AllErrors("if 1 == 1 \{\n    print(1)\n}\nelse \{\n    print(2 3)\n}\nfor i in 0..3 \{\n    print(i)\n}\nelse \{\n    Foo f => print(f g)\n}\n") == "4 syntax, 5 syntax, 10 syntax, 11 syntax")
+}
+
+test "what a program of another language writes is told at each of its lines (E1)" {
+    check(AllErrors("var x = 1\nvar y = 2 3\nprint(x)\n") == "2 syntax")
+    check(AllErrors("let x = 1\nconst int y = 2\nprint(x + y)\n") == "2 syntax")
+    check(AllErrors("for (int i = 0; i < 3; i++) \{\n    print(i)\n}\nx = 1 2\n") == "1 syntax, 4 syntax")
+    check(AllErrors("foreach (x in [1, 2]) \{\n    print(x)\n}\ny = )\n") == "1 syntax, 4 syntax")
+    check(AllErrors("x = new List<int>()\ny = new Foo(1)\nprint(x)\n") == "1 syntax, 2 syntax")
+    check(AllErrors("try \{\n    print(1)\n} catch (Exception e) \{\n    print(2)\n}\nz = 1 2\n") == "1 syntax, 3 syntax, 6 syntax")
+    check(AllErrors("switch (x) \{\n    case 1:\n        print(1)\n        break\n    default:\n        print(2)\n}\nz = 1 2\n") == "1 syntax, 8 syntax")
+    check(AllErrors("public class A \{\n    private int x;\n    public A(int x) \{ this.x = x; }\n}\n") == "1 syntax")
+    check(AllErrors("namespace Foo \{\n    class A(int X)\n}\n") == "1 syntax")
+    check(AllErrors("async Task<int> F() \{\n    return await G()\n}\nprint(F())\n") == "1 reserved-word, 1 syntax")
+    check(AllErrors("int F(int a, int b = 2, ) => a\nprint(F(1,))\n") == "1 syntax, 2 syntax")
+    check(AllErrors("x = a ?? throw new Foo()\ny = a ??= 2\n") == "1 syntax, 2 syntax")
+    check(AllErrors("x = 1\nx++\nx--\nx ** 2\n") == "2 syntax, 3 syntax")
+    check(AllErrors("while (true)\n\{\n    break;\n}\ndo \{\n    print(1)\n} while (true)\n") == "1 braces-required, 3 semicolon, 5 syntax, 7 braces-required")
+    check(AllErrors("if x == 1 print(1)\nif x = 1 \{\n    print(2)\n}\n") == "1 braces-required, 2 braces-required")
+    check(AllErrors("if x == 1 && \{\n    print(1)\n}\nprint(2)\ny = 1 +\n") == "1 syntax, 5 syntax")
+    check(AllErrors("print(\"a\" + \"b\"\nprint(\"c\")\nprint(\"d\"))\n") == "2 syntax")
+    check(AllErrors("data P(int X int Y)\nprint(P(1, 2))\nq = P(1 2)\n") == "1 syntax, 3 syntax")
+    check(AllErrors("data P(\n    int X,\n    int Y,\n)\nprint(P(1, 2) .X 3)\n") == "4 syntax, 5 syntax")
+    check(AllErrors("enum Color \{ Red Green }\nenum Shape \{ Round, Square }\nprint(Color.Red 1)\n") == "1 syntax, 3 syntax")
+    check(AllErrors("match x \{\n    1 => print(1)\n    2 => print(2) print(3)\n    _ => print(4)\n}\n") == "3 syntax")
+    check(AllErrors("match x \{\n    case 1: print(1)\n    else: print(2)\n}\ny = 1 2\n") == "2 syntax, 3 syntax, 5 syntax")
+    check(AllErrors("fn add(a: int, b: int) -> int \{\n    a + b\n}\nprint(add(1, 2))\n") == "1 syntax")
+    check(AllErrors("def add(a, b):\n    return a + b\nprint(add(1, 2))\n") == "1 syntax")
+    check(AllErrors("function add(a, b) \{\n    return a + b;\n}\nprint(add(1, 2));\n") == "1 syntax, 4 semicolon")
+    check(AllErrors("x = [1, 2, 3\ny = \{1: 2}\nprint(x)\n") == "2 syntax")
+    check(AllErrors("x = (1, 2\nprint(x)\ny = 1 2\n") == "1 syntax, 3 syntax")
+    check(AllErrors("string s = 'hello'\nstring t = \"a\\d\"\nprint(s, t)\n") == "1 syntax, 2 unknown-escape")
+    check(AllErrors("x = \"unclosed\ny = 2\nprint(\"also \{y)\n") == "1 syntax, 3 syntax")
+    check(AllErrors("x = $\"a \{1}\"\ny = @\"b\"\nz = \"\"\"c\"\"\"\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("/* a comment */\nx = 1\n/** doc */\ny = 1 2\n") == "1 syntax, 3 syntax, 4 syntax")
+    check(AllErrors("# a comment\nx = 1 -- other\ny = 1 2\n") == "1 syntax, 3 syntax")
+    check(AllErrors("print(1); print(2);\nprint(3)\nx = 1; y = 2\n") == "1 semicolon, 1 semicolon, 3 semicolon")
+    check(AllErrors("Func<int, int> f = x => x + 1\ng = (x) => \{ return x }\nh = x -> x\n") == "3 syntax")
+    check(AllErrors("import foo\nfrom foo import bar\nx = 1 2\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("class A \{\n    int X \{ get; set; }\n    int Y => 1 2\n}\n") == "2 syntax, 3 syntax")
+    check(AllErrors("class A(int X) \{\n    pub int Get() \{ return X }\n    pub int Two() => X +\n    pub int Three() => X 3\n}\nprint(A(1).Get())\n") == "4 syntax")
+    check(AllErrors("class A(int X) : B, C \{\n    pub override string ToString() \{\n        return \"a\" \"b\"\n    }\n\n    void Foo( \{\n    }\n}\n") == "3 syntax, 6 syntax")
+    check(AllErrors("x = if a \{ 1 } else \{ 2 }\ny = a ? 1\nz = a ? 1 : \n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("return 1 2\nthrow\nbreak 3\ncontinue x y\n") == "1 syntax, 4 syntax")
+    check(AllErrors("x = 1 == 2 == 3\ny = 1 < 2 < 3\nz = !\n") == "3 syntax")
+    check(AllErrors("x = 0x\ny = 1.2.3\nz = 1e\nw = 1__0\n") == "1 syntax, 2 syntax, 3 syntax")
+    check(AllErrors("x.y.\nprint(1)\nz = x.\n") == "1 syntax, 3 syntax")
+    check(AllErrors("goto end\nlock (x) \{ }\nusing (var f = Open()) \{ }\nyield return 1\n") == "1 syntax, 2 syntax, 3 syntax, 4 syntax")
+}
+
+test "each file of a program is read on behind its first mistake, and a keyword of one is found in the others (E1, F10, J1)" {
+    words = Source("a.kz", "keyword twice <block body> \{\n    body\n    body\n}\nx = 1 2\n".Bytes, "")
+    // the line of the second file is counted on from the six of the first
+    uses = Source("b.kz", "twice \{\n    print(1 2)\n}\ny = )\n".Bytes, "")
+    check(AllOf([words, uses], Granted()) == "5 syntax, 8 syntax, 10 syntax")
+}
+
+test "a core word before the sign of a value is a name that names nothing, and one that is declared is told once (L12, V10)" {
+    for word in ["mut", "void", "weak", "asm"] {
+        check("{word}: {AllErrors("{word}.Add(1)\n")}" == "{word}: 1 unknown-name")
+    }
+
+    for text in ["mut(1)", "mut[0] = 1", "mut + 1", "void(1)", "weak(1)", "weak[0] = 1"] {
+        check("{text}: {AllErrors("{text}\n")}" == "{text}: 1 unknown-name")
+    }
+
+    check(AllErrors("mut = 1\nmut.Add(1)\n") == "1 reserved-word")
+}
+
+test "a mistake has the words of the C# compiler (E3)" {
+    said = WordsOf("x = 1 ` 2\nif x == 1 \{\n}\nelse \{\n}\nfor i in 0..3 \{\n}\nelse \{\n    Foo f => x\n}\nint while = 2\ny = \"\{)}\"\nz = true ? 1\nF(\n")
+    check(said == [
+        "1: ``` has no meaning here",
+        "4: `else` follows the closing brace of the `if` block on the same line",
+        "8: `else` follows the closing brace of the loop's block on the same line",
+        "11: `while` is a core word and cannot be a name after the type",
+        "12: `)` closes no open bracket inside the interpolation",
+        "13: expected the `:` of `c ? a : b` (T40), found line break",
+        "14: expected an expression, found end of file",
+    ])
+}
+
+test "a line that starts as a declaration and is none, and a member, a type, a clause and a slot that are missing, have the words of the C# compiler (E3, E4)" {
+    for row in [
+        "void noteint v) \{\n}\n=>> 1: a statement ends where its line ends; found `noteint`",
+        "short | int = 3\n=>> 1: only a variable, a path, an index or what a pointer points to can be assigned",
+        "print print(b)\n=>> 1: expected the name of the parameter, found `)`",
+        "print \"a\"\n=>> 1: a statement ends where its line ends; found `\"a\"`",
+        "print[2)\n=>> 1: expected `]`, found `)`",
+        "print+(1)\n=>> 1: `print` is a function, and no value stands here (F11)",
+        "mut int 5\n=>> 1: a statement ends where its line ends; found `int`",
+        "int int Drop(int b) \{\n}\n=>> 1: a statement ends where its line ends; found `int`",
+        "void | IoError | >ExitError Run() \{\n}\n=>> 1: expected an expression, found `>`",
+        "int |  Count(File f) \{\n}\n=>> 1: expected `)`, found `f`",
+        "List<K> > xs = [1]\n=>> 1: expected an expression, found `>`",
+        "class Shop( N) \{\n}\n=>> 1: expected the name of the parameter, found `)`",
+        "x = ;\n=>> 1: expected an expression, found `;`",
+        "match 3 \{\n    + => 1\n}\n=>> 2: expected a type, found `+`",
+        "actor Store , \{\n}\n=>> 1: expected a clause after the actor's name, `per`, `yield`, `inbox`, `stack` or `on crash`, or its body (U1), found `,`",
+        "int Size<T T>(T value) => 1\n=>> 1: expected `>`, found `T`",
+        "int F((int, int) a) => 1\n=>> 1: a type in parentheses is one type, or the parameters of a function type before `=>`",
+        "actor Runner \{\n    \{\n}\n=>> 2: expected a member of `Runner`, found `\{`: the body of a method opens on the line of its signature (C1, E4)",
+        "class Box \{\n    \{\n}\n=>> 2: expected a member of `Box`, found `\{`: the body of a method opens on the line of its signature (C1, E4)",
+        "interface Shape \{\n    \{\n}\n=>> 2: expected a member of `Shape`, found `\{`: the body of a method opens on the line of its signature (C1, E4)",
+        "data P(int A) \{\n    \{\n}\n=>> 2: expected a member of `P`, found `\{`: the body of a method opens on the line of its signature (C1, E4)",
+        "string Text([) => \"a\"\n=>> 1: expected a type, found `[`: an attribute stands only before a field in the parentheses of a `data` type (D25)",
+        "test \{\n}\n=>> 1: a statement ends where its line ends; found `\{`",
+        "test 5 \{\n}\n=>> 1: a statement ends where its line ends; found `5`",
+        "test \"a\" within \{\n}\n=>> 1: expected a number literal after `within`, `test \"x\" within 10min \{ ... }` (Y16), found `\{`",
+        "actor Counter\nint count = 0\n=>> 1: the body of `Counter` takes a block between braces",
+        "string? Emailint id) \{\n}\n=>> 1: expected the `:` of `c ? a : b` (T40), found `id`",
+        "x = (int) 5\n=>> 1: a statement ends where its line ends; found `5`",
+        "x = int 5\n=>> 1: a statement ends where its line ends; found `5`",
+        "users<int, string> for 5min max 0\n=>> 1: a statement ends where its line ends; found `,`",
+        "union ((int) => int, string)\n=>> 1: expected `)`, found `=>`",
+        "x = (int)y\n=>> 1: a statement ends where its line ends; found `y`",
+        "x = Map<int, string>\n=>> 1: a statement ends where its line ends; found `,`",
+        "x = Map<Plain, , int>()\n=>> 1: a statement ends where its line ends; found `,`",
+        "x = List<>()\n=>> 1: expected an expression, found `>`",
+        "x = Map<int>()\n=>> 1: `Map` takes two type arguments (M9, T17; E4 for another count)",
+        "x = List<int, int>()\n=>> 1: `List` takes one type argument (M9, T17; E4 for a second one)",
+        "print print(a.B)\n=>> 1: expected the name of the parameter, found `)`",
+        "print print(a + b)\n=>> 1: expected the name of the parameter, found `+`",
+        "print else (1)\n=>> 1: `else` is a core word and cannot be a name after the type",
+        "print;(1)\n=>> 1: there is no `;`: a statement ends where its line ends",
+        "void ;Draw(int s) \{\n}\n=>> 1: there is no `;`: a statement ends where its line ends",
+        "int (int n) => n * 2\n=>> 1: expected `)`, found `n`",
+        "static int F() => 1\nprint(F())\n=>> 1: `static` has no meaning before a function of a file, which belongs to no type: leave it out (F9, K7)",
+        "print(\"a\") == 2)\n=>> 1: a statement ends where its line ends; found `)`",
+        "class A(int N) \{\n    pub List<int Items => items\n}\n=>> 2: expected `>`, found `Items`",
+        "naked Seven() \{\n}\n=>> 1: a statement ends where its line ends; found `Seven`",
+        "string (Bytes b) \{\n=>> 1: expected `)`, found `b`",
+        "int () \{\n=>> 1: a statement ends where its line ends; found `\{`",
+        "union U = X(int V)\n=>> 1: expected `)`, found `V`",
+        "union U \{\n}\n=>> 1: a statement ends where its line ends; found `U`",
+    ] {
+        text = row.Split("=>> ")[0]
+        check("{text}=>> {WordsOf(text)[0]}" == row)
+    }
+}
+
+test "a literal where a type is required, a dot behind one, and a member that `instant` lacks are told as the C# compiler tells them (T35, V10, E4, issue K1454)" {
+    none = "a literal stands where a type is required, among a call's type arguments (T35, T1)"
+    check(Said("ys = List<64>()\n") == none && Said("ys = Map<64, int>()\n") == none && Said("ys = SizeOf<64>()\n") == none && Verdict("ys = List<64>()\n") == "1 type-mismatch")
+    check(Said("ys = List<64>.FromRaw(p, 0)\n") == "expected an expression, found `.`" && Verdict("x = A<64>.F()\n") == "1 syntax")
+    check(Said("print(instant.Later)\n") == "`instant` has no member `Later` (V10)" && Said("print(instant.Later())\n") == "`instant` has no member `Later` (V10)")
+}
+
+List<string> WordsOf(string text) {
+    errors = Errors(List<Fail>())
+    match Linkable([Source("a.kz", text.Bytes, "")], false, Granted(), Unbuilt(), null, null, errors) {
+        Module => return ["ok"]
+        Fail f => {
+            if errors.All.Count == 0 {
+                return ["{f.Line}: {f.Text}"] // as the command does: what the parser says of a type is no mistake of the text
+            }
+        }
+    }
+
+    return from f in errors.All select "{f.Line}: {f.Text}"
+}
+
+test "an arm a value of an enum repeats, a property of a generic class beside another, and a union whose brace stands on the next line have the words of the C# compiler (C1, C4, V9)" {
+    check(Said("enum Color \{ Red, Blue }\nc = Color.Red\nmatch c \{\n    Color.Red => print(\"r\")\n    Color.Blue => print(\"b\")\n    Color.Red => print(\"again\")\n}\n") == "an earlier arm names the same value (C4, D12)")
+    check(Said("enum Color \{ Red, Blue }\nc = Color.Red\nmatch c \{\n    Color x => print(\"r\")\n    Color.Red => print(\"again\")\n}\n") == "the arm of `Color` above takes every value (C4, C9)")
+    check(Said("b = true\nmatch b \{\n    true => print(\"r\")\n    false => print(\"b\")\n    true => print(\"again\")\n}\n") == "an earlier arm names the same literal (C4)")
+    check(Said("class X<T>(T N) \{\n    pub int Total => 1\n    pub int Total => 2\n}\n\nprint(X(1).Total)\n") == "`Total` is a property of `X` already (V9)")
+    check(Said("class X<T>(T N) \{\n    pub int Total() => 1\n    pub int Total => 2\n}\n\nprint(X(1).Total)\n") == "`Total` is a method of `X` already (V9)")
+    check(Said("data Cat(int N)\nunion Pet()\n\{\n}\nprint(1)\n") == "the block of the body of a function opens on its line, not on the next (C1)")
+    check(Said("data Cat(int N)\nunion Pet(Cat dog)\n\{\n}\nprint(1)\n") == "the block of the body of a function opens on its line, not on the next (C1)")
+    check(Said("data Cat(int N)\nunion Pet()\nprint(1)\n") == "the body of a function takes a block between braces")
+    check(Said("enum Color\nprint(1)\n") == "the body of `Color` takes a block between braces")
+    check(Said("enum Color\n\{ Red }\nprint(1)\n") == "the body of `Color` opens on its own line")
+    check(Said("class A \{\n    pub A()\n    \{\n    }\n}\nprint(1)\n") == "the block of the constructor opens on its line, not on the next (C1)")
+    check(Said("class A \{\n    pub A()\n    int N => 1\n}\nprint(1)\n") == "the constructor takes a block between braces")
+    check(Said("s = \"abc\"\nprint(s.Substring(x => x))\n") == "the parameter `length` gets no argument and has no default (D11)")
+    check(Said("s = \"abc\"\nprint(s.Substring(x => x, 1, 2))\n") == "the call passes 3 arguments to 2 parameters (D11)")
+}

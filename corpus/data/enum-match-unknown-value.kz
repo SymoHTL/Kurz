@@ -1,0 +1,11 @@
+// expect: error unknown-name at 8
+// rules: O8, V10
+
+enum Plan { Free, Paid }
+
+int Of(Plan plan) => match plan {
+    Plan.Free => 0
+    Plan.Payed => 9
+}
+
+print(Of(Plan.Paid))

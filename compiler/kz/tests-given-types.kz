@@ -1,0 +1,36 @@
+// ---- the tests of the type a list literal or a union gives a type parameter, and of a use whose block leaves (T27, J2, J11) ----
+
+test "a list literal, a list of lists and a call's cases give a type parameter its type where a union or a nullable type names it (T27, M11, O4)" {
+    check(Verdict("List<T> Wide<T>(T | List<T> x) => List<T>()\n\nys = Wide([1, 2])\nprint(ys)\nys2 = Wide([\"a\"])\nprint(ys2)\n") == "ok true")
+    check(Verdict("int Wide<T>(List<T>? x, T y) => x?.Count ?? 0\n\nprint(Wide([1, 2], 4))\nprint(Wide([1, 2], 4L))\n") == "ok true")
+    check(Verdict("int Wide<T>(Map<string, T> | T x) => 1\n\nprint(Wide([1, 2]))\nprint(Wide([\"a\"]))\n") == "ok true")
+    check(Verdict("int Wide<T>(T | List<T> x) => 1\n\nprint(Wide([]))\n") == "3 cannot-infer")
+    check(Verdict("data Point(int X, int Y)\n\nA Choose<A>(A a, A b) => a\n\nvoid Show<T>(T x) \{\n    for f in T.Fields \{\n        print(Choose(f.Get(x), 1))\n    }\n}\n\nShow(Point(1, 2))\n") == "ok true")
+    check(Verdict("data Point(int X, long Y)\n\nA Choose<A>(A a, A b) => a\n\nvoid Show<T>(T x) \{\n    for f in T.Fields \{\n        print(Choose(f.Get(x), 1))\n        print(Choose(2, f.Get(x)))\n        print(Choose([f.Get(x)], [f.Get(x)]))\n    }\n}\n\nShow(Point(1, 2))\n") == "ok true")
+    check(Verdict("data Point(int X, string Y)\n\nA Choose<A>(A a, A b) => a\n\nvoid Show<T>(T x) \{\n    for f in T.Fields \{\n        print(Choose(f.Get(x), 1))\n    }\n}\n\nShow(Point(1, \"a\"))\n") == "7 type-mismatch")
+    check(Verdict("data N\ndata M\nvoid | N F() \{\n}\nvoid Show<T>(T a, void | N | T v) \{\n    print(1)\n}\nShow(3, F())\nShow(v: F(), a: 4)\n") == "ok true")
+    check(Verdict("data N\nvoid | N F(int n) \{\n    if n > 1 \{\n        return N\n    }\n}\nvoid Show<T>(T a, void | N | T v) \{\n    print(match v \{\n        void => \"void\"\n        N => \"N\"\n        else => \"T\"\n    })\n}\nShow(3, F(1))\nShow(\"a\", F(2))\nShow(3, 4)\n") == "ok true")
+    check(Verdict("data N\nvoid | N F() \{\n}\nvoid Show<T>(void | N | T v) \{\n    print(1)\n}\nShow(F())\n") == "7 cannot-infer")
+    check(Verdict("data N\ndata M\nvoid | N | M F(int n) \{\n    if n == 1 \{\n        return N\n    }\n\n    if n == 2 \{\n        return M\n    }\n}\nvoid Show<T>(T a, void | N | T v) \{\n    print(1)\n}\nShow(M, F(1))\nShow(3, F(2))\n") == "16 type-mismatch")
+    check(Verdict("keyword count <type K> <List<K> keys> \{\n    List<K> more = keys\n    print(more.Count)\n}\n\nkeyword hold <type K> <List<K?> xs> \{\n    List<K?> more = xs\n    print(more.Count + 1)\n}\n\ncount [null, 1]\nhold [null, 1, 2]\ncount [\"a\", null]\ncount [null, 1, 2L]\nhold [null, 1.5]\n") == "ok true")
+    check(Verdict("keyword count <type K> <List<K> keys> \{\n    print(keys.Count)\n}\n\ncount [null, null]\n") == "5 cannot-infer")
+    check(Verdict("keyword two <type K> <List<K> keys> and <K one> \{\n    mut List<K> all = keys\n    all.Add(one)\n    print(all.Count)\n}\n\ntwo [null, 1] and 5\n") == "7 type-mismatch")
+    check(Verdict("keyword two <type K> <List<K> keys> and <List<K> more> \{\n    mut List<K> all = keys\n    all.AddRange(more)\n    print(all.Count)\n}\n\ntwo [null, 1] and [null, 2]\n") == "ok true")
+    check(Verdict("keyword two <type K> <List<K?> keys> and <K one> \{\n    mut List<K?> all = keys\n    all.Add(one)\n    print(all.Count)\n}\n\nint k = 5\ntwo [null, 1] and k\ntwo [null, k] and 6\n") == "ok true")
+    check(Verdict("int Wide<T>(T | List<T> x) => match x \{\n    List<T> xs => xs.Count\n    else => 0\n}\n\nprint(Wide([1, 2]))\nprint(Wide([[1], [2]]))\nprint(Wide([[1, 2]]))\n") == "ok true")
+    check(Verdict("int Deep<T>(List<List<T>> x, T y) => x.Count\n\nprint(Deep([[1], [2]], 4))\nprint(Deep([[\"a\"], []], \"b\"))\n") == "ok true")
+    check(Verdict("int Deep<T>(List<List<T>> x, T y) => x.Count\n\nprint(Deep([[1], [2]], 4L))\n") == "3 narrowing-conversion")
+    check(Verdict("int Deep<T>(List<T> x) => x.Count\n\nprint(Deep([[1], [2]]))\nprint(Deep([[[1]], [[2]]]))\n") == "ok true")
+}
+
+test "a use as a value whose block leaves on every path gives none, and what holds it ends there (J11, F3)" {
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nint F(int a) \{\n    if a > 1 \{\n        return a\n    }\n\n    print(orZero \{\n        return a + 10\n    } + 1)\n}\n\nprint(F(5))\nprint(F(0))\n") == "ok true")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nint G(int a) \{\n    x = a > 3 ? orZero \{\n        return a + 10\n    } : 1\n}\n\nprint(G(1))\n") == "6 missing-return")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nint G(int a) \{\n    if orZero \{\n        return a + 10\n    } > 3 \{\n        print(\"no\")\n    }\n}\n\nint H(int a) \{\n    while orZero \{\n        return a + 20\n    } > 3 \{\n        print(\"no\")\n    }\n}\n\nprint(G(1))\nprint(H(1))\n") == "ok true")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nint K(int a) \{\n    xs = [1, orZero \{\n        return a + 30\n    }]\n    print(xs.Count)\n    return 4\n}\n\nprint(K(1))\n") == "ok true")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nint K(int a) \{\n    for i in 0..3 \{\n        print(\"\{i}\")\n        n = orZero \{\n            if i == 1 \{\n                break\n            } else \{\n                continue\n            }\n        }\n        print(n)\n    }\n\n    return 4\n}\n\nprint(K(1))\n") == "ok true")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nstring K(string a) \{\n    b = \"\{a}!\"\n    c = [b, a]\n    print(c.Count + orZero \{\n        return b\n    })\n}\n\nprint(K(\"x\"))\n") == "ok true")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nint K(bool a) \{\n    print(a && orZero \{\n        return 3\n    } > 1)\n}\n\nprint(K(true))\n") == "6 missing-return")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nkeyword twice <int n> \{\n    n + n\n}\n\nint K(bool a) \{\n    print(twice orZero \{\n        return 3\n    })\n}\n\nprint(K(true))\n") == "ok true")
+    check(Verdict("keyword orZero <block body> \{\n    body\n    0\n}\n\nvoid K(int a) \{\n    n = orZero \{\n        return\n    }\n    print(n)\n}\n\nK(1)\nprint(\"end\")\n") == "ok true")
+}

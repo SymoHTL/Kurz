@@ -1,0 +1,6 @@
+// expect: error reserved-word at 5
+// rules: J3
+
+// the word `retry` that ends its line starts no use, since neither `{` nor anything that starts an expression follows it on its line: it stands as a name, which a keyword's word cannot be
+x = retry
+print(x)

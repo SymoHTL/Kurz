@@ -1,0 +1,16 @@
+// expect: output
+// | 1
+// | 4
+// | 9
+// | [31, 41, 12, 22]
+// rules: Z11
+
+xs = [3, 1, 2]
+
+// the rows come in the order they finish, and `order by` sorts them by a key
+for n in from x in xs.Parallel() let y = x * x order by y select y {
+    print(n)
+}
+
+// rows of equal keys keep the order they finished in, so a second key gives them one that every run has
+print(from x in [41, 12, 31, 22].Parallel() order by x % 10, x)

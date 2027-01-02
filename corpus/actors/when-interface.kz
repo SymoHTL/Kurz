@@ -1,0 +1,6 @@
+// expect: error syntax at 5
+// rules: U67
+
+interface Queue {
+    int Take() when true
+}

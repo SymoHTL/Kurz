@@ -1,0 +1,6 @@
+// expect: error redeclared at 4
+// rules: H9
+
+data Tampered(int At)
+
+print(1)

@@ -1,0 +1,255 @@
+// How blocks end. Each is checked where it ends: where all that it read is as it was, its changes go in, and where not it lost, and its program runs it
+// again when its turn comes (`Start`). So what the store holds is what the blocks that went in give one after the other, in the order they ended in.
+
+// How a block ended: its changes are in, it lost, or it has to wait for a row that is held for another one, and to be ended again.
+enum How { Went, Lost, Waits }
+
+// `Again` is there where it lost, and `Number` is the place in the line of one that waits, or 0.
+data Ending(How How, Turn? Again, long Number)
+
+// `By` makes the changes that say what to do with a row.
+class Writers(Pages On, Adder By) {
+    Line line = Line()
+    Crowd crowd = Crowd()
+
+    // how many blocks hold rows or wait for some
+    pub int Waiting => line.Count
+
+    // the crowded rows, as `SlotOf` counts them
+    pub List<int> Crowded => crowd.Slots
+
+    pub Block Begin() => Block(On, On.Hold(), 1, [], By)
+
+    // the first run of a block that changes nothing, on a state that is held
+    pub Block BeginOn(View of) => Block(On, On.HoldAgain(of), 1, [], By)
+
+    // The next run of a block that lost, once the rows that its runs before read can be held for it, and otherwise it is asked again after another block ended.
+    pub Block | Waits Start(Turn t) requires line.Awaits(t.Number) {
+        if !line.Free(t.Number) {
+            return Waits
+        }
+
+        line.Hold(t.Number)
+        b = Block(On, On.Hold(), t.Run, t.Needs, By)
+        b.Number = t.Number
+        return b
+    }
+
+    // Asked by a block before it reads this row for the first time. Where many lost at it, the block waits here for those before it and then goes on from the
+    // state they left, as if it had begun there, where what it has read so far is the same. `Waits` is asked again after another block ended. A block that
+    // holds rows already goes on at once. One that has lost waits as any other does, and then goes on in the state it has.
+    pub void | Waits | IoError | Damaged Come(Block b, string table, Bytes key) requires b.Stands {
+        if line.Holds(b.Number) || (b.Number == 0L && !crowd.Is(table, key)) {
+            return
+        }
+
+        came = b.Number == 0L
+        if came {
+            // whoever reads such a row changes it as a rule
+            t = NotYet(key) with { Read = Known.All, Did = Did.Put }
+            b.Number = line.Enter(For.Rows, [Needed(table, [[t]], [])])
+        }
+
+        if !line.Free(b.Number) {
+            return Waits
+        }
+
+        if came {
+            crowd.Calm(table, key)
+        }
+
+        if b.Of.At.Commit != On.Current.Commit {
+            v = On.Hold()
+            moved = Moved(b, v) else {
+                IoError e => {
+                    On.Release(v)
+                    return e
+                }
+                Damaged d => {
+                    On.Release(v)
+                    return d
+                }
+            }
+
+            if !moved {
+                // it lost already, and goes on for the sake of the rows it still has to read, which are held for its next run
+                On.Release(v)
+                line.Leave(b.Number)
+                b.Number = 0L
+                return
+            }
+        }
+
+        line.Hold(b.Number)
+    }
+
+    bool | IoError | Damaged Moved(Block b, View v) {
+        if !b.Holds(ReadOnlyTables(On, v)) {
+            return false
+        }
+
+        b.Go(b.MoveTo(v))
+        return true
+    }
+
+    // Ends these blocks in this order, all of them in one commit, so that those that wait at the same time wait for one force. One went in where it did not lose
+    // to another one, those before it in the list among them. One that changes nothing goes in as it is, since all that it read is of one state. Where this
+    // meets an error none of them went in and each can be ended again, but where the disk refused the head or the force of the commit, which stops the store:
+    // then they have ended, and whether they are in is seen once it is opened again. Up to that each end of another block is `Stopped`, and after it that one
+    // lost.
+    // With `beside` the caller has the disk asked by another handle, as `Pages.Commit` has it.
+    pub List<Ending> | Stopped | IoError | Damaged End(List<Block> blocks, bool force, bool beside = false) requires EachOnce(blocks) {
+        if On.IsStopped {
+            return Stopped
+        }
+
+        tables = Tables(On, On.Current.Root)
+        made = Made(blocks, tables) else {
+            Stopped => {
+                On.Undo()
+                return Stopped
+            }
+            IoError e => {
+                On.Undo()
+                return e
+            }
+            Damaged d => {
+                On.Undo()
+                return d
+            }
+        }
+
+        if made.Changed {
+            On.Commit(made.Root, force, beside) else {
+                IoError e => {
+                    // one that may be in would meet its own changes at a second end, and say that it lost
+                    if On.IsStopped {
+                        for b in blocks {
+                            Drop(b)
+                        }
+                    }
+
+                    return e
+                }
+            }
+        }
+
+        mut ends = List<Ending>()
+        for i in 0..<blocks.Count {
+            ends.Add(Ended(blocks[i], made.Ends[i]))
+        }
+
+        return ends
+    }
+
+    Ending Ended(Block b, How how) {
+        if how == How.Waits {
+            if b.Number == 0L {
+                b.Number = line.Enter(For.Changes, b.Changed())
+            }
+
+            return Ending(how, null, b.Number)
+        }
+
+        line.Leave(b.Number)
+        b.Drop()
+        if how == How.Went {
+            return Ending(how, null, 0L)
+        }
+
+        for r in b.LostAt() {
+            crowd.Lost(r.Table, r.Key)
+        }
+
+        mut needs = b.Before
+        needs.AddRange(b.Needs())
+        run = b.Run + 1
+        return Ending(how, Turn(run, line.Enter(run > MostRuns() ? For.All : For.Rows, needs), needs), 0L)
+    }
+
+    // One call of `CutRows`, where no run holds a row that it could take, and `Waits` where one does. A block that read one of them and holds none loses.
+    pub Through | More | Waits | Stopped | IoError | Damaged Cut(string table, Bytes from, Bytes to, int most, bool force = false) requires most > 0 {
+        if On.IsStopped {
+            return Stopped
+        }
+
+        return line.Holding(table, from, to) ? Waits : CutRows(On, table, from, to, most, force)
+    }
+
+    // The block is given up, or the next run of one that lost.
+    pub void Drop(Block b) requires !b.Ended {
+        line.Leave(b.Number)
+        b.Drop()
+    }
+
+    // The program does not run the block again. A turn that was begun is a block, which ends or is dropped.
+    pub void Forget(Turn t) requires line.Awaits(t.Number) {
+        line.Leave(t.Number)
+    }
+
+    // whose number this is waits for no row any more and holds none
+    pub void Leave(long number) {
+        line.Leave(number)
+    }
+
+    Round | Stopped | IoError | Damaged Made(List<Block> blocks, Tables tables) {
+        mut ends = List<How>()
+        mut gone = List<long>()
+        mut changed = false
+        for b in blocks {
+            how = HowEnds(b, tables, gone)
+            if how == How.Went && b.Changes() {
+                b.ApplyTo(tables)
+                changed = true
+            }
+
+            if how != How.Waits {
+                gone.Add(b.Number)
+            }
+
+            ends.Add(how)
+        }
+
+        return Round(ends, changed, changed ? tables.Save() : On.Current.Root)
+    }
+
+    How | IoError | Damaged HowEnds(Block b, Tables tables, List<long> gone) {
+        if !b.Stands {
+            return How.Lost
+        }
+
+        if !b.Changes() {
+            return How.Went
+        }
+
+        if line.Count > 0 {
+            b.Place(tables)
+        }
+
+        // who holds a row does not wait for another one, and nobody waits who lost already
+        bars = line.Bars(b.Changed(), b.Number, gone)
+        if (bars && line.Holds(b.Number)) || !b.Holds(tables) {
+            return How.Lost
+        }
+
+        return bars ? How.Waits : How.Went
+    }
+}
+
+data Round(List<How> Ends, bool Changed, PageRef Root)
+
+bool EachOnce(List<Block> blocks) {
+    for i in 0..<blocks.Count {
+        for k in 0..<i {
+            if blocks[k].Of.Number == blocks[i].Of.Number {
+                return false
+            }
+        }
+
+        if blocks[i].Ended {
+            return false
+        }
+    }
+
+    return true
+}

@@ -1,0 +1,26 @@
+// expect: output
+// | Ada
+// rules: U67
+
+// what the condition shows holds in the method, as after an `if`
+actor Desk {
+    mut string? name = null
+
+    pub string Name() when name != null => name
+
+    pub void Set(string given) {
+        name = given
+    }
+}
+
+actor Asker(Desk desk) {
+    pub void Ask() => print(desk.Name())
+
+    pub void Done() { }
+}
+
+desk = spawn Desk()
+asker = spawn Asker(desk)
+send asker.Ask()
+desk.Set("Ada")
+asker.Done()

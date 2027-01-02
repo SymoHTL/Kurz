@@ -1,0 +1,19 @@
+// expect: error nullable-unchecked at 18
+// rules: N9
+
+// a `mut` method on a variable known not null, whose argument passes the variable as `mut`, takes its place after that call, which can set
+// it to `null`: the error it gets with the call on the line before it
+data P(int X) {
+    pub mut void Up(int n) {
+        X = X + n
+    }
+}
+int Cleared(mut P? p) {
+    p = null
+    return 3
+}
+
+mut P? one = P(1)
+if one != null {
+    one.Up(Cleared(mut one))
+}

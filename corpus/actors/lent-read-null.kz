@@ -1,0 +1,19 @@
+// expect: error lent-read at 14
+// rules: U71, U47
+
+// a comparison with `null` too: the block of an `attempt` reads a copy of each field it names, and a lent one is copied into no other block
+actor Desk {
+    mut List<int>? kept = null
+
+    pub int Lend() => attempt lend kept { 1 } else {
+        Crashed => 0
+    }
+
+    pub int Ask() {
+        return attempt {
+            return kept == null ? 0 : 1
+        } else {
+            Crashed => 2
+        }
+    }
+}

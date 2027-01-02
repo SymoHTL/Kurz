@@ -1,0 +1,39 @@
+// expect: output
+// | 3
+// | 3
+// | 5
+// | 3
+// | a 4, b b
+// | 6
+// rules: T27
+
+// what a lambda inside another gives is the type its own body has there
+data Pair(int A, string B)
+
+U Read<U>(() => U run) => run()
+
+U Turn<T, U>(T value, (T) => U change) => change(value)
+
+T Same<T>(T x) => Read(() => Read(() => x))
+
+string Shown<T>(T x) {
+    mut parts = List<string>()
+    for f in T.Fields {
+        value = Read(() => Read(() => f.Get(x)))
+        parts.Add(Read(() => Read(() => "{f.Name.ToLower()} {value}")))
+    }
+    return string.Join(", ", parts)
+}
+
+// two lambdas of one line, which nothing but their bodies tells apart, and two of one body, which see a `v` of another type each
+print(Read(() => Read(() => 1) + Read(() => "ab").Bytes.Count))
+print(Read(() => Turn(1, v => Read(() => v)) + Turn("ab", v => Read(() => v)).Bytes.Count))
+
+// each copy of a generic function has its own types, and each round of a loop over the fields its field's
+print(Same(4) + 1)
+print(Same("abc").Bytes.Count)
+print(Shown(Pair(4, "b")))
+
+// a `long` two lambdas down is a `long`
+long six = Read(() => Read(() => 6L))
+print(six)

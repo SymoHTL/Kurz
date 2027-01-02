@@ -1,0 +1,5 @@
+// expect: throws invalid-input at 5
+// rules: T43
+
+// a whole number to a power below 0 is a fraction
+print(int.Pow(2, -1))

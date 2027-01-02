@@ -1,0 +1,34 @@
+// expect: output
+// | []
+// | 0
+// | 0
+// | false
+// | true
+// | null
+// | null
+// | null
+// | null
+// | null
+// | null
+// | 7
+// rules: Q8
+
+none = List<int>()
+
+// no rows add up to 0, and all of them pass a condition, since there is none that fails it
+print(from x in none select x * 2)
+print(from x in none count)
+print(from x in none sum x)
+print(from x in none any x > 2)
+print(from x in none all x > 2)
+
+// no row gives a least, a greatest, an average, a first, a last or a fold, so each of these words gives a value that may be null
+print(from x in none min x)
+print(from x in none max x)
+print(from x in none average x)
+print(from x in none first)
+print(from x in none last)
+print(from x in none aggregate (a, b) => a * b)
+
+// a fold from a start value gives that value
+print(from x in none aggregate 7, (a, b) => a + b)

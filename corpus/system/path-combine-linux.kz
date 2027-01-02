@@ -1,0 +1,14 @@
+// expect: output
+// | data/shop.db
+// | data/../shop.db
+// | data\old
+// | .
+// system: linux
+// rules: S35
+
+print(Path.Combine("data", "shop.db"))
+print(Path.Combine("data", "../shop.db"))
+
+// a `\` is a character of a name
+print(Path.GetFileName("data\\old"))
+print(Path.GetDirectoryName("data\\old"))

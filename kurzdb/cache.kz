@@ -1,0 +1,179 @@
+// A page that was held to its checksum, or that this store wrote, with that checksum, and whether its content is known to be that of a node. `FromDisk`
+// says that it was read for the look that gave it, which no page in memory says.
+data Checked(uint Sum, Bytes Content, bool IsNode = false, bool FromDisk = false)
+
+// What a content of so many bytes takes in memory: a list has 16 bytes in front of its items, and the allocator gives out blocks of a multiple of 16 bytes up
+// to 224, and from there on four sizes in each doubling, each 16 bytes over a round one (`Class` in `std/std.kz`). One of 4,096 bytes takes 4,112.
+long MemoryOf(int contentBytes) {
+    asked = long(contentBytes) + 16L
+    if asked <= 224L {
+        return (asked + 15L) / 16L * 16L
+    }
+
+    mut apart = 32L
+    while 16L + apart * 8L < asked {
+        apart = apart * 2L
+    }
+
+    return 16L + (asked - 17L + apart) / apart * apart
+}
+
+// How the memory of a store is shared out: the actor that commits has one part, and each of the others that had a block lately has one as large.
+class Shares(long All) {
+    mut Map<int, instant> lately = Map<int, instant>()
+    mut long changes = 0L
+
+    // how often the parts changed
+    pub long Changes => changes
+
+    pub long Part => All / long(lately.Count + 1)
+
+    // This one has a block. Gives the others, whose parts are too large now, where it had none lately.
+    pub List<int> Begins(int who) {
+        mut others = List<int>()
+        if lately[who] == null {
+            changes = changes + 1L
+            for e in lately {
+                others.Add(e.Key)
+            }
+        }
+
+        lately[who] = instant.Now
+        return others
+    }
+
+    // Whether this one began none for so long. Its time begins anew then.
+    pub bool Renews(int who, duration since) {
+        at = lately[who]
+        if at == null || at.Elapsed <= since {
+            return false
+        }
+
+        lately[who] = instant.Now
+        return true
+    }
+
+    // Those that began none for so long and of which `has` says that they have none under way. Their parts go to the rest.
+    pub List<int> Rest(duration since, (int) => bool has) {
+        mut gone = List<int>()
+        for e in lately {
+            if e.Value.Elapsed > since && !has(e.Key) {
+                gone.Add(e.Key)
+            }
+        }
+
+        for who in gone {
+            lately.Remove(who)
+        }
+
+        changes = gone.Count > 0 ? changes + 1L : changes
+        return gone
+    }
+}
+
+// Pages in memory, at most `Most` of them, each in a place of a ring. One that is asked for has a mark from then on. Where all places are taken, a hand goes
+// round to find the one that makes way: it takes the mark of each page that has one and goes on, and the first page without one goes. So a page that is used
+// often stays, those that a long walk asks for once go before it, and a read keeps no list in order.
+class Cache(int First) {
+    mut int most = First
+    // in which place each page stands
+    mut Map<long, int> places = Map<long, int>()
+    mut List<long> pages = List<long>()
+    mut List<Checked> contents = List<Checked>()
+    mut List<bool> marks = List<bool>()
+    mut int hand = 0
+
+    pub int Most => most
+
+    pub int Count => pages.Count
+
+    // At most so many from now on. Where fewer fit than are there, those go that the hand finds.
+    pub void Keep(int count) {
+        most = count
+        while pages.Count > most {
+            place = Found()
+            Leave(place)
+            // the page that came into the place stood at the end of the ring, behind all others; where none came, the hand is at the first one already
+            if place < pages.Count {
+                On()
+            }
+        }
+    }
+
+    pub Checked? At(long page) {
+        place = places[page]
+        if place == null {
+            return null
+        }
+
+        marks[place] = true
+        return contents[place]
+    }
+
+    // The page has this content from now on.
+    pub void Put(long page, Checked content) {
+        if most < 1 {
+            return
+        }
+
+        there = places[page]
+        if there != null {
+            contents[there] = content
+            return
+        }
+
+        if pages.Count < most {
+            places[page] = pages.Count
+            pages.Add(page)
+            contents.Add(content)
+            marks.Add(false)
+            return
+        }
+
+        place = Found()
+        places.Remove(pages[place])
+        places[page] = place
+        pages[place] = page
+        contents[place] = content
+        On()
+    }
+
+    // The page has another content than memory says.
+    pub void Forget(long page) {
+        place = places[page]
+        if place != null {
+            Leave(place)
+        }
+    }
+
+    // the place of the page that makes way, where the hand stands then
+    int Found() {
+        while marks[hand] {
+            marks[hand] = false
+            On()
+        }
+
+        return hand
+    }
+
+    void On() {
+        hand = hand + 1 < pages.Count ? hand + 1 : 0
+    }
+
+    // The page of the last place comes into this one, so that no place is empty.
+    void Leave(int place) {
+        last = pages.Count - 1
+        places.Remove(pages[place])
+        if place < last {
+            places[pages[last]] = place
+            pages[place] = pages[last]
+            contents[place] = contents[last]
+            marks[place] = marks[last]
+        }
+
+        pages.RemoveAt(last)
+        contents.RemoveAt(last)
+        marks.RemoveAt(last)
+        hand = hand < last ? hand : 0
+    }
+}

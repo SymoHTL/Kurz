@@ -1,0 +1,200 @@
+// Tests of `constants.kz`: a type parameter that holds a constant (T35), and `const assert` (T37).
+
+string Takes(string held, string body, string calls) => "enum M \{ A, B }\nvoid F<const {held} N>() \{\n    {body}\n}\n{calls}\n"
+
+test "a call gives a constant type parameter a literal, a value of its enum or the constant of its own copy, passed on (T35)" {
+    check(Verdict(Takes("int", "print(N * 2 + 1)", "F<64>()\nF<-3>()")) == "ok true")
+    check(Verdict(Takes("bool", "print(!N)", "F<true>()\nF<false>()")) == "ok true")
+    check(Verdict(Takes("char", "print(\"\{N}\")", "F<'x'>()")) == "ok true")
+    check(Verdict(Takes("M", "print(N == M.A)", "F<M.A>()\nF<M.B>()")) == "ok true")
+    passed = "void G<const long L>() \{\n    print(L)\n}\nvoid F<const int N>() \{\n    G<N>()\n}\nF<2>()\n"
+    check(Verdict(passed) == "ok true")
+    check(Verdict("void G<const int L>() \{\n    print(L)\n}\nvoid F<const long N>() \{\n    G<N>()\n}\nF<2>()\n") == "5 type-mismatch")
+    // each constant has a copy of its own, named by it, which a trace shows
+    check(Writes(Takes("char", "print(N)", "F<'x'>()"), "F<'x'>") && Writes(Takes("M", "print(N)", "F<M.B>()"), "F<M.B>"))
+    // one that a name of the IR cannot hold stands there by its number, and in the line tables as the source writes it, with no zero byte
+    odd = Takes("char", "print(N)", "F<'\"'>()\nF<'\\''>()\nF<'\\0'>()\nF<'\\n'>()\nF<'\\\\'>()\nF<'\\x1f'>()\nF<' '>()\nF<'.'>()\nF<'/'>()")
+    for name in ["'u+0022'", "'u+005C''", "'u+005C0'", "'u+005Cn'", "'u+005Cu+005C'", "'u+005Cu001F'", "' '", "'.'", "'/'"] {
+        check(Writes(odd, "define internal void @\"f.F<{name}>.2\"("))
+    }
+
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!12 = !\{}\n".Bytes) {
+        Runtime tables => {
+            for name in ["'\\22'", "'\\5C''", "'\\5C0'", "'\\5Cn'", "'\\5C\\5C'", "'\\5Cu001F'", "' '"] {
+                check(WritesOn(odd, tables, "!DISubprogram(name: \"F<{name}>\", linkageName: \"f.F<"))
+            }
+
+            check(!WritesOn(odd, tables, "\\00"))
+        }
+        Fail => check(false)
+    }
+    check(Writes(Takes("int", "print(N)", "F<4>()\nF<5>()"), "F<4>") && Writes(Takes("int", "print(N)", "F<4>()\nF<5>()"), "F<5>"))
+}
+
+test "a constant of another type, a type and a constant in the other's place are errors at the call (T35, T1)" {
+    check(Verdict(Takes("int", "print(N)", "F<true>()")) == "5 type-mismatch")
+    check(Verdict(Takes("int", "print(N)", "F<string>()")) == "5 type-mismatch")
+    check(Verdict(Takes("int", "print(N)", "F<M.A>()")) == "5 type-mismatch")
+    check(Verdict(Takes("M", "print(N)", "F<M.C>()")) == "5 unknown-name")
+    check(Verdict(Takes("int", "print(N)", "F<3000000000>()")) == "5 constant-overflow")
+    check(Verdict(Takes("int", "print(N)", "F()")) == "5 cannot-infer")
+    check(Verdict(Takes("int", "print(N)", "F<1, 2>()")) == "5 syntax")
+    check(Verdict(Takes("long", "print(N)", "F<-9223372036854775808>()")) == "ok true")
+    check(Verdict("void F<T>(T x) \{\n    print(1)\n}\nF<4>(4)\n") == "4 type-mismatch")
+    // a constant inside a type that stands in its function
+    for type in ["N?", "N | string", "(N) => int"] {
+        check(Verdict(Takes("int", "{type} a = null", "F<3>()")) == "3 unknown-name")
+    }
+}
+
+test "a constant type parameter holds an integer, a bool, a char or an enum's value, and its default stands after those without one (T35)" {
+    check(Verdict(Takes("string", "print(1)", "print(2)")) == "2 syntax")
+    check(Verdict(Takes("double", "print(N)", "F<1>()")) == "2 syntax")
+    defaulted = "void F<T, const int N = 2>(T x) \{\n    print(N)\n}\n"
+    check(Verdict("{defaulted}F(\"a\")\nF<string>(\"b\")\nF<string, 9>(\"c\")\n") == "ok true")
+    check(Verdict("void F<const int N = 1, const int L>() \{\n    print(N + L)\n}\nF<1, 2>()\n") == "1 syntax")
+    check(Verdict("void F<const int N = 1, T>(T x) \{\n    print(N)\n}\nF(2)\n") == "1 syntax")
+    check(Verdict("data P<const int N>(int A)\nprint(1)\n") == "1 not supported")
+    // a default no call takes
+    check(Verdict("void F<const int N = true>() \{\n    print(N)\n}\nprint(1)\n") == "1 type-mismatch")
+}
+
+test "a constant is a value of its type that no code assigns, declares again or names as a type (T35, V9)" {
+    check(Verdict(Takes("int", "long l = N\n    print(l)", "F<4>()")) == "ok true")
+    check(Verdict(Takes("int", "byte b = N\n    print(b)", "F<4>()")) == "3 narrowing-conversion")
+    check(Verdict(Takes("int", "print(N * 1000000)", "F<4000>()")) == "3 constant-overflow")
+    check(Verdict(Takes("int", "x = 3\n    print(x / N)", "F<0>()")) == "4 constant-divide-by-zero")
+    check(Verdict(Takes("int", "print(byte(N))", "F<30>()")) == "ok true")
+    check(Verdict(Takes("int", "print(byte(N))", "F<300>()")) == "3 constant-overflow")
+    check(Verdict(Takes("int", "N = 3", "F<4>()")) == "3 redeclared")
+    up = "void Up(mut int n) \{\n    n = n + 1\n}\n"
+    check(Verdict("{up}{Takes("int", "Up(mut N)", "F<4>()")}") == "6 mut-required")
+    check(Verdict("{up}{Takes("int", "mut n = N\n    Up(mut n)\n    print(n)", "F<4>()")}") == "ok true")
+    check(Verdict("{up}Up(mut int.MaxValue)\n") == "4 mut-at-call")
+    check(Verdict("int Twice<const int M>(int M) => M * 2\nprint(1)\n") == "1 redeclared")
+    check(Verdict("void F<const int N>(N x) \{\n    print(1)\n}\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("void F<const int N>(List<N> x) \{\n    print(1)\n}\nprint(1)\n") == "1 type-mismatch")
+    // in a function's type it is no type argument, wherever it stands and whatever is around the function's type, and in the brackets of a type it is one
+    for type in ["(int, N, int) => int", "(N, int) => int", "(int, N) => int", "(int) => N", "List<(int, N, int) => int>", "List<(int) => N>"] {
+        check("{type} {Verdict("void F<const int N>({type} x) \{\n    print(1)\n}\nprint(1)\n")}" == "{type} 1 unknown-name")
+    }
+
+    for type in ["Map<int, N>", "Map<N, int>", "(int, List<N>, int) => int", "Map<(int) => int, N>"] {
+        check("{type} {Verdict("void F<const int N>({type} x) \{\n    print(1)\n}\nprint(1)\n")}" == "{type} 1 type-mismatch")
+    }
+}
+
+test "a line that starts with a constant type parameter and `*` is a product, and outside its function a pointer's declaration (T35, R10)" {
+    check(Verdict("int Area<const int N>(bool square) => match square \{\n    true => N * N\n    false => N\n}\nprint(Area<3>(true))\n") == "ok true")
+    check(Verdict("int Both<const int N, const int M>(int n) \{\n    x = match n > 1 \{\n        true => N * M\n        false => N * M + n\n    }\n    return x\n}\nprint(Both<2, 3>(1))\n") == "ok true")
+    // a product alone is no statement, and a pointer to what is no type none either
+    check(Verdict(Takes("int", "N * N", "F<3>()")) == "3 syntax")
+    check(Verdict(Takes("int", "N * p = 3", "F<3>()")) == "3 unknown-name")
+    // past the function the name is a type's again
+    check(Verdict("data Node(int X)\nint F<const int N>() => N * N\nvoid G() \{\n    Node* p\n}\nprint(F<3>())\nG()\n") == "4 syntax")
+}
+
+test "a `const assert` holds or stops the build at its line, or at the call outside every copy (T37)" {
+    check(Verdict("const assert(1 + 1 == 2 && !false, \"a\")\nprint(1)\n") == "ok true")
+    check(Verdict("print(1)\nconst assert('a' == 'b', \"a\")\n") == "2 const-assert-failed")
+    limit = "void F<const int N>() \{\n    const assert(N > 0 && N <= 64, \"\{N} is out of range\")\n    print(N)\n}\nvoid G<const int N>() \{\n    F<N>()\n}\n"
+    check(Verdict("{limit}G<64>()\n") == "ok true")
+    check(Verdict("{limit}G<64>()\nG<65>()\n") == "9 const-assert-failed")
+    check(ErrorText("{limit}G<65>()\n").Contains("65 is out of range"))
+    kind = "void F<T>(T x) \{\n    const assert(T.Kind == TypeKind.Int, \"\{T} is no int\")\n    print(1)\n}\n"
+    check(Verdict("{kind}F(1)\n") == "ok true")
+    check(Verdict("{kind}F(\"a\")\n") == "5 const-assert-failed")
+    check(ErrorText("{kind}F(\"a\")\n").Contains("string is no int"))
+    // the text names the copy that the call outside every copy makes, and the function that holds the `const assert`
+    inner = "int Inner<T>(T value) \{\n    const assert(T.Kind == TypeKind.Int, \"\{T} has no size\")\n    return 4\n}\n"
+    check(ErrorText("{inner}print(Inner(\"a\"))\n") == "`Inner<string>`: string has no size (the `const assert` in `Inner`, T37)")
+    // a type stands there as a message writes it
+    told = "void Told<T>() \{\n    const assert(false, \"\{T} is no key\")\n}\n"
+    check(ErrorText("{told}Told<int?>()\n") == "`Told<int?>`: int? is no key (the `const assert` in `Told`, T37)")
+    check(ErrorText("{told}Told<int | string>()\n") == "`Told<int | string>`: int | string is no key (the `const assert` in `Told`, T37)")
+    check(ErrorText("{told}Told<Map<string, (int) => bool>>()\n") == "`Told<Map<string, (int) => bool>>`: Map<string, (int) => bool> is no key (the `const assert` in `Told`, T37)")
+    pair = "data Pair<A, B>(A L, B R) \{\n    pub int Size() \{\n        const assert(A.Kind == TypeKind.Int, \"\{A} and \{B} make no pair\")\n        return 1\n    }\n}\n"
+    check(ErrorText("{pair}print(Pair<string?, List<int | string>>(\"a\", [1]).Size())\n") == "`Pair<string?, List<int | string>>.Size`: string? and List<int | string> make no pair (the `const assert` in `Pair.Size`, T37)")
+    check(ErrorText("{inner}int Outer<T>(T value) => Inner(value)\nprint(Outer(\"a\"))\n") == "`Outer<string>`: string has no size (the `const assert` in `Inner`, T37)")
+    check(ErrorText("{inner}int Mid<T>(T value) => Inner(value)\nint Outer<T>(T value) => Mid([value])\nprint(Outer(\"a\"))\n") == "`Outer<string>`: List<string> has no size (the `const assert` in `Inner`, T37)")
+    check(ErrorText("{inner}int Plain() => Inner(\"a\")\nprint(Plain())\n") == "`Inner<string>`: string has no size (the `const assert` in `Inner`, T37)")
+    // nothing of it is in the module
+    check(!Writes("const assert(true, \"nowhere\")\nprint(1)\n", "nowhere"))
+    // the type's name stands in the text of the `const assert` alone
+    check(Verdict("void F<T>(T x) \{\n    const assert((1 + 1) * 2 > 0, \"a\")\n    print(\"\{T}\")\n}\nF(1)\n") == "3 unknown-name")
+}
+
+test "no path goes on after a `const assert` that is false (T37, F3)" {
+    size = "int Size<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => return 4\n        else => const assert(false, \"\{T} has no size\")\n    }\n}\n"
+    check(Verdict("{size}print(Size(1))\n") == "ok true")
+    check(Verdict("{size}print(Size(1))\nprint(Size(\"a\"))\n") == "8 const-assert-failed")
+    check(Verdict("int Four() \{\n    const assert(1 > 2, \"never\")\n}\nprint(Four())\n") == "2 const-assert-failed")
+    check(Verdict("int Four() \{\n    const assert(1 < 2, \"always\")\n}\nprint(Four())\n") == "1 missing-return")
+    // the arm a copy takes, and a condition on the kind of its type
+    check(Verdict("int Size<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => return 4\n        else => print(1)\n    }\n}\nprint(Size(1))\n") == "ok true")
+    check(Verdict("int Size<T>(T value) \{\n    if T.Kind == TypeKind.Int \{\n        return 4\n    }\n}\nprint(Size(1))\n") == "ok true")
+    // one that a copy finds true goes on
+    check(Verdict("int Four<T>(T value) \{\n    const assert(T.Kind == TypeKind.Int, \"an int\")\n}\nprint(Four(1))\n") == "1 missing-return")
+    // in a method of a generic `data` type, and in a lambda
+    box = "data Box<T>(T Item) \{\n    pub int Size() \{\n        match T.Kind \{\n            TypeKind.Int => return 4\n            else => const assert(false, \"\{T} has no size\")\n        }\n    }\n}\n"
+    check(Verdict("{box}print(Box(1).Size())\n") == "ok true")
+    check(Verdict("{box}print(Box(\"a\").Size())\n") == "9 const-assert-failed")
+    check(Verdict("() => int run = () => \{\n    const assert(false, \"no\")\n}\nprint(run())\n") == "2 const-assert-failed")
+    // code that is read only where its end is reached: the assert's error is the one given, and a type without fields runs none of it
+    fields = "data None\ndata Some(int A)\nvoid F<T>(T v) \{\n    for f in T.Fields \{\n        const assert(false, \"\{T} must have no fields\")\n    }\n}\n"
+    check(Verdict("{fields}F(None)\nprint(1)\n") == "ok true")
+    check(Verdict("{fields}F(Some(1))\nprint(1)\n") == "8 const-assert-failed")
+    check(Verdict("data Fault(string Why)\nvoid | Fault Save() => Fault(\"disk\")\nSave() else \{\n    Fault f => const assert(false, \"no\")\n}\n") == "4 const-assert-failed")
+}
+
+test "a `const assert` on a variable, with a call, or without its text is an error, and its words are names elsewhere (T37)" {
+    check(Verdict("n = 3\nconst assert(n == 3, \"a\")\n") == "2 const-assert-failed")
+    check(Verdict("n = 3\nconst assert(true, \"a\{n}\")\n") == "2 const-assert-failed")
+    check(Verdict("int F() => 1\nconst assert(F() == 1, \"a\")\n") == "2 not supported")
+    check(Verdict("const assert(1, \"a\")\n") == "1 type-mismatch")
+    check(Verdict("const assert(true)\n") == "1 syntax")
+    check(Verdict("const assert(true, 3)\n") == "1 syntax")
+    check(Verdict("const = 3\nassert = 4\nprint(const + assert)\n") == "ok true")
+}
+
+test "a constant type parameter of a narrow integer type holds what fits it, and an operator on it is one of `int`s (T35, T12, F12)" {
+    for type in ["byte", "sbyte", "short", "ushort"] {
+        check(Verdict(Takes(type, "print(N + 1)", "F<1>()")) == "ok true")
+    }
+
+    check(Verdict(Takes("byte", "print(N)", "F<256>()")) == "5 constant-overflow")
+    check(Verdict(Takes("byte", "print(N)", "F<-1>()")) == "5 constant-overflow")
+    check(Verdict(Takes("byte", "const assert(N + N < 500, \"big\")\n    print(N)", "F<200>()")) == "ok true")
+    check(Verdict(Takes("byte", "const assert(N + N < 500, \"big\")\n    print(N)", "F<255>()")) == "6 const-assert-failed")
+    check(Verdict(Takes("byte", "const assert(N +% 1 == 0, \"big\")\n    print(N)", "F<255>()")) == "ok true")
+    check(Verdict("void G<const int L>() \{\n    print(L)\n}\nvoid F<const byte N>() \{\n    G<N>()\n}\nF<2>()\n") == "ok true")
+}
+
+test "the default of a constant type parameter is an expression in parentheses, or a value with a sign, that the build folds (T35, F12)" {
+    for default in ["(1 + 2)", "-(1 + 2)", "~5", "(int.MaxValue - 1)", "int.MaxValue"] {
+        check(Verdict("void F<const int N = {default}>() \{\n    print(N)\n}\nF()\nF<5>()\n") == "ok true")
+    }
+
+    check(Verdict("void F<const bool N = (1 < 2)>() \{\n    print(N)\n}\nF()\n") == "ok true")
+    check(Verdict("enum M \{ A, B }\nvoid F<const M N = (M.B)>() \{\n    print(N)\n}\nF()\n") == "ok true")
+    check(Verdict("void F<const byte N = (200 + 100)>() \{\n    print(N)\n}\nF()\n") == "1 constant-overflow")
+    check(Verdict("void F<const int N = (1.5)>() \{\n    print(N)\n}\nF()\n") == "1 type-mismatch")
+    check(Verdict("int G() => 1\nvoid F<const int N = (G())>() \{\n    print(N)\n}\nF()\n") == "2 default-not-constant")
+    check(Verdict("void F<const int N, const int M = (N + 1)>() \{\n    print(N + M)\n}\nF<1>()\n") == "1 unknown-name")
+}
+
+test "a `const assert` ends its statement as every other one, so that the statement around it lets go of what it holds (T37, R1, issue K1315)" {
+    program = "string Name(int n) => \"abc\{n}\"\nvoid Go(int n) \{\n    for c in Name(n).Bytes \{\n        const assert(true, \"t\")\n        print(c)\n    }\n}\nGo(1)\n"
+    check(Verdict(program) == "ok true")
+    check(WritesWithin(program, "define internal void @\"f.Go.", "call void @\"stage1.release.Bytes\"("))
+}
+
+test "a real literal is no type argument, so that a comparison with one starts no list of them (T35)" {
+    both = "bool F(bool a, bool b) => a && b\nx = 1.5\ny = 3\n"
+    for side in ["64.5", "-64.5", "1e3", "2f"] {
+        check("{side}: {Verdict("{both}print(F(x < {side}, y > (2)))\n")}" == "{side}: ok true")
+    }
+
+    // an integer is one, and the two comparisons are a call then, as in `kurz`
+    check(Verdict("bool F(bool a, bool b) => a && b\nx = 1\ny = 3\nprint(F(x < 64, y > (2)))\n") == "4 argument-mismatch")
+}

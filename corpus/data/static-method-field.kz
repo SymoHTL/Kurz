@@ -1,0 +1,10 @@
+// expect: error static-mismatch at 7
+// rules: D16
+
+data Money(int Cents) {
+    // a `static` method runs on no value, so there is no `Cents` in it
+    pub static Money Of(int units) => Money(units * 100)
+    pub static int Units() => Cents / 100
+}
+
+print(Money.Units())

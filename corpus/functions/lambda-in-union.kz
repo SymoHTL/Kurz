@@ -1,0 +1,31 @@
+// expect: output
+// | a function
+// | a function
+// | none
+// | a function
+// | a function
+// | text
+// rules: F7
+
+union Step((int) => int, string)
+
+data Pair(Step One, Step Two)
+
+void Show(Step step) {
+    match step {
+        string s => print(s)
+        else => print("a function")
+    }
+}
+
+// a lambda with written parameter types has a type of its own, a case of the union, wherever the union is required
+Show((int n) => n + 1)
+pair = Pair((int n) => n + 2, "none")
+Show(pair.One)
+Show(pair.Two)
+mut steps = List<Step>()
+steps.Add((int n) => n + 3)
+Show(steps[0])
+List<Step> more = [(int n) => n, "text"]
+Show(more[0])
+Show(more[1])

@@ -1,0 +1,94 @@
+// expect: output
+// | [0, 1]
+// | [0, 1, 0, 1, 2]
+// | gone
+// | [0]
+// | [a: [1]]
+// | [a: [1, 2]]
+// | [a: [1, 2, 3]]
+// | round of 4
+// | round of 4
+// | true true true
+// | false false false
+// rules: U71
+
+class Shape(string name) {
+    pub virtual string Text() => name
+}
+
+class Round(string name, int size) : Shape(name) {
+    pub override string Text() => "{name} of {size}"
+}
+
+// a list, a map and an instance of a derived class, each in a heap of its own while the actor holds it
+actor Holder {
+    mut List<int>? numbers = null
+    mut Map<string, List<string>>? rows = null
+    mut Shape? shape = null
+
+    pub string Count(int n) {
+        return attempt lend numbers {
+            mut all = numbers ?? List<int>()
+            for i in 0..<n {
+                all.Add(i)
+            }
+
+            numbers = all
+            if all.Count > 9 {
+                throw "too many"
+            }
+
+            return "{all}"
+        } else {
+            Crashed => "gone"
+        }
+    }
+
+    pub string Put(string key, string value) {
+        return attempt lend rows {
+            mut all = rows ?? Map<string, List<string>>()
+            mut row = all[key] ?? List<string>()
+            row.Add(value)
+            all[key] = row
+            rows = all
+            return "{all}"
+        } else {
+            Crashed => "gone"
+        }
+    }
+
+    pub string Draw(int size) {
+        return attempt lend shape {
+            if shape == null {
+                shape = Round("round", size)
+            }
+
+            drawn = shape ?? Shape("none")
+            return drawn.Text()
+        } else {
+            Crashed => "gone"
+        }
+    }
+
+    pub void Drop() {
+        numbers = null
+        rows = null
+        shape = null
+    }
+
+    pub string Holds() => "{numbers != null} {rows != null} {shape != null}"
+}
+
+holder = spawn Holder()
+print(holder.Count(2))
+print(holder.Count(3))
+print(holder.Count(5))
+print(holder.Count(1))
+print(holder.Put("a", "1"))
+print(holder.Put("a", "2"))
+print(holder.Put("a", "3"))
+print(holder.Draw(4))
+print(holder.Draw(5))
+print(holder.Holds())
+holder.Drop()
+print(holder.Holds())

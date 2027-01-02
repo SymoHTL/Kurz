@@ -1,0 +1,384 @@
+// ---- the changes `test --mutate` makes (chapter 20, Y21) ------------------------------------------------------------------
+//
+// As the C# compiler's `Mutants.cs` has them: an operator, a condition, a constant or a statement taken out, in the functions, the bodies of the types and
+// the values for the run of the program, one at a time. A test, a sample and the top-level code, which no test runs (Y2), stay as they are, and so does the
+// code of `std/`. The parser notes each place as it reads it (ChangeMet), since it alone knows which `<` compares and where a condition ends, by the texts
+// `--coverage` finds the holes of strings and the templates of keywords with. A change is made in the text of its file, whose lines all stay where they are
+// (Changed), and the program is read, checked and built anew from it, so that one place is one change wherever its code stands, in every use of a keyword
+// and every copy of a generic function.
+
+// What the parser met at `At`: a sign that has another, `!` or `-` taken out, `true`, `false`, a number, a string, the condition of `?`, of an `if` or a
+// `while`, or a statement. `From` and `To` are the bytes of the file the change replaces, for `&&` and `||` both sides of it.
+enum ChangeKind { Sign, Out, Constant, Number, Text, Side, Condition, Statement }
+
+data ChangeMet(ChangeKind Kind, int At, int From, int To)
+
+class ChangesMet(mut List<ChangeMet> All)
+
+// A change: the place of the file among the program's, that of the change in its bytes, the words of the lines that name it, and the bytes it replaces.
+data Mutant(int File, int At, string Words, int From, int To, string Put)
+
+// ---- what the parser notes ----
+
+// The change of what the tokens from `from` to `to` hold, at the token `at`; none for a token no file holds.
+void ChangeNoted(Cursor c, ChangeKind kind, int at, int from, int to) {
+    changes = c.Words.Counting?.Changes
+    if changes == null || c.Fills.ContainsKey(Std()) {
+        return
+    }
+
+    text = TextBetween(c, from, to)
+    place = (c.Written ?? c.Tokens)[at].At
+    if text.End > 0 && place >= 0 {
+        changes.All.Add(ChangeMet(kind, c.Words.Base + place, text.Start, text.End))
+    }
+}
+
+// The sign at the cursor, which stands between two values.
+void SignMet(Cursor c) {
+    ChangeNoted(c, ChangeKind.Sign, c.Pos, c.Pos, c.Pos)
+}
+
+// The `!` or the `-` before a value at the cursor.
+void PrefixMet(Cursor c) {
+    if !IsSign(Peek(c), "~") {
+        ChangeNoted(c, ChangeKind.Out, c.Pos, c.Pos, c.Pos)
+    }
+}
+
+// The literal `t`, the last token read.
+void LiteralMet(Cursor c, Token t) {
+    if c.Words.Counting?.Changes == null {
+        return
+    }
+
+    at = c.Pos - 1
+    if t.Kind == Tk.Number && !t.Size {
+        ChangeNoted(c, ChangeKind.Number, at, at, at)
+    } else if t.Kind == Tk.Text || t.Kind == Tk.Template {
+        ChangeNoted(c, ChangeKind.Text, at, at, at)
+    } else if IsWord(t, "true") || IsWord(t, "false") {
+        ChangeNoted(c, ChangeKind.Constant, at, at, at)
+    }
+}
+
+// The condition read from the token at `from` on, of an `if` or a `while`, or before the `?` at the cursor, where it is turned.
+void ConditionMet(Cursor c, int from, Expr condition) {
+    if c.Words.Counting?.Changes == null || !IsTurned(condition) {
+        return
+    }
+
+    if IsSign(Peek(c), "?") {
+        ChangeNoted(c, ChangeKind.Side, c.Pos, from, c.Pos - 1)
+    } else {
+        ChangeNoted(c, ChangeKind.Condition, from, from, c.Pos - 1)
+    }
+}
+
+// Whether a condition is turned: not where a change of its own does it, a comparison, a `!` or a constant.
+bool IsTurned(Expr condition) => match condition {
+    Infix b => b.Op == "&&" || b.Op == "||" || Others(b.Op).Count == 0
+    Unary u => u.Op != "!"
+    Truth t => false
+    else => true
+}
+
+// The statement read from the token at `from` on, where it is one that is taken out; behind the mark of an `allow` it is the statement after the mark, met before.
+void StatementMet(Cursor c, int from, Stmt s) {
+    if c.Words.Counting?.Changes != null && (TakenOut(s) || IsHeldWrite(c, from, s)) && !(IsWord(c.Tokens[from], "allow") && c.Tokens[from + 1].Kind == Tk.Word) {
+        ValueMet(c, from)
+    }
+}
+
+// The expression read from the token at `from` on, which stands as a statement, the value of an arm among them; a query stays, and a `cached` use.
+void ValueMet(Cursor c, int from) {
+    ahead = from - c.Pos
+    if !OpensQuery(c, ahead) && !(IsWord(PeekAt(c, ahead), "cached") && IsName(PeekAt(c, ahead + 1)) && IsSign(PeekAt(c, ahead + 2), "[")) {
+        ChangeNoted(c, ChangeKind.Statement, from, from, c.Pos - 1)
+    }
+}
+
+// M12: whether the statement is a `+=` or one of its kin with the variables of its line in front of it, the `if true` of CompoundWrite: the line is taken out whole, since the
+// calls of its value and of its indexes stand in those variables.
+bool IsHeldWrite(Cursor c, int from, Stmt s) => !IsWord(c.Tokens[from], "if") && match s {
+    If x => match x.Condition {
+        Truth t => t.Value
+        else => false
+    }
+    else => false
+}
+
+// Whether a statement is taken out: a call, a `send`, an assignment or another expression that stands as one.
+bool TakenOut(Stmt s) => match s {
+    Run r => !Has(["check", "advance ", "query$", "const assert", SnapshotWord()], r.Target.Callee)
+    Print p => true
+    Handle h => true
+    Assign a => true
+    SetField f => true
+    While w => w.Kind == 1
+    else => false
+}
+
+// How many changes are met, and those met since then forgotten: a test, the code of the top level, or a template that no function uses.
+int ChangesSoFar(Keywords words) => words.Counting?.Changes?.All.Count ?? 0
+
+void ChangesBack(Keywords words, int met) {
+    changes = words.Counting?.Changes
+    if changes != null && changes.All.Count > met {
+        changes.All = changes.All[0..<met]
+    }
+}
+
+// Of what was met since then in the declaration of a value for the run, the changes of its value alone: the declaration stands.
+void DeclaredMet(Keywords words, int met) {
+    changes = words.Counting?.Changes
+    if changes != null && changes.All.Count > met && changes.All[changes.All.Count - 1].Kind == ChangeKind.Statement {
+        changes.All.RemoveAt(changes.All.Count - 1)
+    }
+}
+
+// ---- the changes of a program ----
+
+// The changes of the program in the order of its source, those of one place in the order of the table of Y21.
+List<Mutant> | Fail MutantsOf(List<Source> sources) {
+    reader = TopReaderOf(sources)
+    counting = NothingCounted("")
+    counting.Changes = ChangesMet(List<ChangeMet>())
+    for i in 0..<sources.Count {
+        if sources[i].Folder == "" {
+            TopsRead(reader, i, counting)
+        }
+    }
+
+    met = counting.Changes?.All ?? List<ChangeMet>()
+    mut found = List<Mutant>()
+    for i in 0..<reader.Words.Count {
+        // J1, F10: a use of a keyword meets what its template holds in the file that declares it
+        first = reader.Words[i].Base
+        mut here = List<ChangeMet>()
+        for m in met {
+            if m.At >= first && m.At <= first + sources[i].Text.Count {
+                here.Add(m with { At = m.At - first, From = m.From - first, To = m.To - first })
+            }
+        }
+
+        found.AddRange(MutantsMet(i, sources[i].Text, here))
+    }
+
+    return found
+}
+
+// What the changes met make of the text of one file, each place and words once.
+List<Mutant> | Fail MutantsMet(int file, Bytes text, List<ChangeMet> met) {
+    mut ordered = met
+    ordered.SortBy(m => long(m.At) * 4 + (m.Kind == ChangeKind.Statement ? 0 : (m.Kind == ChangeKind.Condition ? 1 : 2)))
+    tokens = Lex(text, 1, MarkEnd(text))
+    mut made = List<Mutant>()
+    mut seen = Map<string, int>()
+    mut next = 0
+    for m in ordered {
+        while next < tokens.Count && (tokens[next].At < m.At && tokens[next].Kind != Tk.End) {
+            next = next + 1
+        }
+
+        for one in MutantsAt(file, text, tokens, next, m) {
+            key = "{one.At} {one.Words}"
+            if !seen.ContainsKey(key) {
+                seen[key] = 1
+                made.Add(one)
+            }
+        }
+    }
+
+    return made
+}
+
+// The changes at one place; `next` is the first token that starts there or after it, which in a hole of a string is the one behind the string.
+List<Mutant> MutantsAt(int file, Bytes text, List<Token> tokens, int next, ChangeMet m) {
+    written = TextOfBytes(text, m.From, m.To)
+    mut made = List<Mutant>()
+    match m.Kind {
+        ChangeKind.Sign => {
+            sign = SignAt(text, m.At)
+            after = m.At + sign.Bytes.Count
+            end = after < m.To && text[after] == 61 ? "=" : "" // M12: `+=` becomes `-=`
+            for to in Others(sign) {
+                made.Add(Mutant(file, m.At, "`{sign}{end}` changed to `{to}{end}`", m.From, m.To, "{SignPut(text, m, sign, to)}{end}"))
+            }
+        }
+        ChangeKind.Out => made.Add(Mutant(file, m.At, "`{written}` taken out", m.From, m.To, " "))
+        ChangeKind.Constant => {
+            to = written == "true" ? "false" : "true"
+            made.Add(Mutant(file, m.At, "`{written}` changed to `{to}`", m.From, m.To, to))
+        }
+        ChangeKind.Number => {
+            n = NumberWritten(written)
+            made.Add(Mutant(file, m.At, "`{n.Named}` changed to `{n.Put}`", m.From, m.To, "{n.Put}{n.Suffix}"))
+        }
+        ChangeKind.Text => {
+            put = written.Bytes.Count > 2 && written != "\"\"\"\"\"\"" ? "\"\"" : "\"mutant\""
+            made.Add(Mutant(file, m.At, "the string changed to `{put}`", m.From, m.To, OverLines(put, written)))
+        }
+        ChangeKind.Side => made.Add(Mutant(file, m.At, "the condition of `?` turned", m.From, m.To, "!({written})"))
+        ChangeKind.Condition => made.Add(Mutant(file, m.At, "the condition `{LineFrom(text, tokens, next, m.At, true)}` turned", m.From, m.To, "!({written})"))
+        ChangeKind.Statement => made.Add(StatementOut(file, text, tokens, next, m, written))
+    }
+
+    return made
+}
+
+string TextOfBytes(Bytes text, int from, int to) => string.FromUtf8Lossy(text[from..<to])
+
+// What a sign becomes; an ordered comparison takes the one that differs where the two sides are equal and the opposite, `==` and `!=` each other, so that
+// their condition needs no turn of its own.
+List<string> Others(string sign) => match sign {
+    "+" => ["-"]
+    "-" => ["+"]
+    "+%" => ["-%"]
+    "-%" => ["+%"]
+    "*" => ["/"]
+    "/" => ["*"]
+    "%" => ["*"]
+    "<" => ["<=", ">="]
+    "<=" => ["<", ">"]
+    ">" => [">=", "<="]
+    ">=" => [">", "<"]
+    "==" => ["!="]
+    "!=" => ["=="]
+    "&&" => ["||"]
+    "||" => ["&&"]
+    else => List<string>()
+}
+
+// The sign of the table that starts at a byte, the longest one.
+string SignAt(Bytes text, int at) {
+    if at + 2 <= text.Count {
+        two = TextOfBytes(text, at, at + 2)
+        if Others(two).Count > 0 || two == "*%" {
+            return two
+        }
+    }
+
+    return TextOfBytes(text, at, at + 1)
+}
+
+// The text with the sign changed. `&&` binds tighter than `||`, so that the whole stands in parentheses where it becomes an `||`, and the left side where it
+// becomes an `&&`, whose right side can hold no `||` of its own without them: the same two sides are asked in the same order.
+string SignPut(Bytes text, ChangeMet m, string sign, string to) {
+    if sign != "&&" && sign != "||" {
+        return to
+    }
+
+    left = TextOfBytes(text, m.From, m.At)
+    right = TextOfBytes(text, m.At + 2, m.To)
+    return to == "||" ? "({left}||{right})" : "({left})&&{right}"
+}
+
+// A number as the lines of a run name it, without `_` and its suffix, the one it changes to, and its suffix as it is written.
+data NumberChange(string Named, string Put, string Suffix)
+
+NumberChange NumberWritten(string written) {
+    plain = written.Replace("_", "")
+    bytes = plain.Bytes
+    based = bytes.Count > 2 && bytes[0] == 48 && (plain.StartsWith("0x") || plain.StartsWith("0X") || plain.StartsWith("0b") || plain.StartsWith("0B"))
+    hex = based && (bytes[1] == 120 || bytes[1] == 88)
+    mut end = based ? 2 : 0
+    while end < bytes.Count && (IsDigit(bytes[end]) || (hex && IsHex(bytes[end])) || (!based && InReal(bytes, end))) {
+        end = end + 1
+    }
+
+    digits = plain.Substring(based ? 2 : 0, end - (based ? 2 : 0))
+    mut zero = true
+    mut scaled = false // whether the digits are those of the exponent, which leaves a zero one
+    for b in digits.Bytes {
+        scaled = scaled || (!based && (b == 101 || b == 69))
+        zero = zero && (scaled || b == 48 || b == 46)
+    }
+
+    real = !based && (digits.Contains(".") || digits.Contains("e") || digits.Contains("E") || (end < bytes.Count && (bytes[end] == 102 || bytes[end] == 70 || bytes[end] == 100 || bytes[end] == 68 || bytes[end] == 109 || bytes[end] == 77)))
+    put = zero ? (real ? "1.0" : "1") : (real ? "0.0" : "0")
+    radix = hex ? "0x" : (based ? "0b" : "")
+    return NumberChange("{radix}{digits}", put, After(plain, end))
+}
+
+bool IsHex(byte b) => (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+
+// Whether the byte is the point of a real number, the `e` of its exponent or the sign after that.
+bool InReal(Bytes bytes, int at) {
+    b = bytes[at]
+    if b == 46 || b == 101 || b == 69 {
+        return true
+    }
+
+    return (b == 43 || b == 45) && at > 0 && (bytes[at - 1] == 101 || bytes[at - 1] == 69)
+}
+
+int LineEnds(string text) {
+    mut n = 0
+    for b in text.Bytes {
+        n = b == 10 ? n + 1 : n
+    }
+
+    return n
+}
+
+string Feeds(int n) {
+    mut text = ""
+    for i in 0..<n {
+        text = "{text}\n"
+    }
+
+    return text
+}
+
+// A value in the place of one that ran over several lines, in parentheses that end on the last of them (L4).
+string OverLines(string put, string written) => LineEnds(written) == 0 ? put : "({put}{Feeds(LineEnds(written))})"
+
+// The statement taken out: nothing where it starts a line or a block, an empty block where something before it asks for a statement, as an arm and an `allow`
+// do, and the label before a loop with it.
+Mutant StatementOut(int file, Bytes text, List<Token> tokens, int next, ChangeMet m, string written) {
+    words = "`{LineFrom(text, tokens, next, m.At, false)}` taken out"
+    lines = Feeds(LineEnds(written))
+    if next == 0 || next >= tokens.Count || tokens[next].At != m.At || Ends(tokens[next - 1]) || IsSign(tokens[next - 1], "\{") {
+        return Mutant(file, m.At, words, m.From, m.To, lines)
+    }
+
+    if next > 1 && IsSign(tokens[next - 1], ":") {
+        return Mutant(file, m.At, words, tokens[next - 2].At, m.To, lines)
+    }
+
+    return Mutant(file, m.At, words, m.From, m.To, "\{{lines}}")
+}
+
+// The code from a place to the end of its line, as the words of a change name it: without a comment after it, without the brace that closes a block around
+// it, and for the condition of an `if` or a `while` without the brace that opens its block.
+string LineFrom(Bytes text, List<Token> tokens, int next, int at, bool condition) {
+    mut end = at
+    mut depth = 0
+    mut i = next
+    while i < tokens.Count && !Ends(tokens[i]) && !text[end..<tokens[i].At].Contains(10) {
+        t = tokens[i]
+        opens = IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{")
+        closes = IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}")
+        if depth == 0 && (closes || (condition && IsSign(t, "\{") && !(i > 0 && (IsWord(tokens[i - 1], "with") || IsWord(tokens[i - 1], "else"))))) {
+            break
+        }
+
+        depth = depth + (opens ? 1 : (closes ? -1 : 0))
+        end = EndOf(t)
+        i = i + 1
+    }
+
+    return TextOfBytes(text, at, end)
+}
+
+// The files of the program with the change made, every line where it was.
+List<Source> Changed(List<Source> sources, Mutant m) {
+    mut changed = sources
+    text = sources[m.File].Text
+    mut put = text[0..<m.From]
+    put.AddRange(m.Put.Bytes)
+    put.AddRange(text[m.To..<text.Count])
+    changed[m.File] = sources[m.File] with { Text = put }
+    return changed
+}

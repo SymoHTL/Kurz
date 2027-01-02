@@ -1,0 +1,96 @@
+// The checks of vouch.kz: which calls the word `vouch` stands before, what it takes out of the graph of calls that wait, and where it is a name,
+// each as the C# checker reads it.
+
+// An actor `N` whose method `Ask` has the body, beside `One` with a result and `Set` without; the code after it.
+string Vouching(string body, string after) =>
+    "actor N(mut int n) \{\n    pub int Ask(N to) \{\n{body}\n    }\n\n    pub int One() => n\n\n    pub void Set(int k) \{\n        n = k\n    }\n}\ntop = spawn N(1)\n{after}\n"
+
+test "`vouch` before a call that waits takes it out of the graph, and with it the loops through it alone (U58, U56)" {
+    after = "print(top.Ask(spawn N(2)))"
+    check(Verdict(Vouching("        return to.One()", after)) == "3 call-loop")
+    for body in ["return vouch to.One()", "return 1 + vouch to.One()", "return -vouch to.One()", "return vouch to.One() within 1s", "vouch to.Set(3)\n        return 1", "vouch to.Set(3) within 1s\n        return 1", "xs = [to]\n        return vouch xs[0].One()", "(N) => int f = p => vouch p.One()\n        return f(to)", "print(\"\{vouch to.One()}\")\n        return 1"] {
+        check(Verdict(Vouching("        {body}", after)) == "ok true")
+    }
+
+    // the call beside it, and one in an argument, keep their loops
+    check(Verdict(Vouching("        return vouch to.One() + to.One()", after)) == "3 call-loop")
+    check(Verdict(Vouching("        vouch to.Set(to.One())\n        return 1", after)) == "3 call-loop")
+    check(Verdict(Vouching("        to.Set(vouch to.One())\n        return 1", after)) == "3 call-loop")
+}
+
+test "a call after `vouch` hands its arguments on as another call does (U57, U58)" {
+    pair = "actor A(B b) \{\n    pub int Go() => b.Back(this)\n    pub int Off(A o) => vouch b.Back(o)\n    pub int End() => 3\n}\nactor B \{\n    pub int Back(A up) => up.End()\n}\ntop = spawn A(spawn B())\nprint(top.Go())\n"
+    // `Back` gets another `A` from the call after the word too, so that its call of `End` is no callback
+    check(Verdict(pair) == "2 call-loop")
+    check(Verdict(pair.Replace("vouch b.Back(o)", "b.Back(this)")) == "ok true")
+}
+
+test "a call after `vouch` takes a postfix `else` (U58, O5)" {
+    said = "data Bad(int N)\nactor N(int n) \{\n    pub int Ask(N to) \{\n        x = vouch to.Try() else \{\n            Bad => 9\n        }\n        vouch to.Put() within 1s else \{\n            Bad b => print(b.N)\n        }\n        return x\n    }\n\n    pub int | Bad Try() => n\n\n    pub void | Bad Put() \{\n        return Bad(n)\n    }\n}\ntop = spawn N(1)\nprint(top.Ask(spawn N(2)))\n"
+    check(Verdict(said) == "ok true")
+    check(Verdict(said.Replace("vouch to.Try()", "to.Try()")) == "4 call-loop")
+}
+
+test "`vouch` before anything but a call that waits is syntax, once the call's own error is given (U58)" {
+    lead = "int Twice(int n) => n * 2\nclass C(int N) \{\n    pub int Get() => N\n}\nc = C(1)\nxs = [Twice(c.Get())]\n"
+    for call in ["Twice(3)", "c.Get()", "c.N", "c", "xs[0]", "xs.Contains(1)"] {
+        check(Verdict("{lead}print(vouch {call})\nprint(xs)\n") == "7 syntax")
+    }
+
+    check(Verdict("{lead}print(vouch c.Got())\nprint(xs)\n") == "7 unknown-name")
+    check(Verdict("actor A \{\n    pub int One() => 1\n    pub int Two() => vouch One()\n}\na = spawn A()\nprint(a.Two())\n") == "3 syntax")
+    check(Verdict("actor A \{\n    pub int One() => 1\n    pub int Two() => vouch this.One()\n}\na = spawn A()\nprint(a.Two())\n") == "3 syntax")
+    check(Verdict("actor A \{\n    pub int One() => 1\n}\na = vouch spawn A()\nprint(a.One())\n") == "4 syntax")
+    check(Verdict("actor A per node \{\n    pub int One() => 1\n}\nprint(vouch A.One())\n") == "4 syntax")
+    check(Verdict("actor A per node \{\n    pub int One() => 1\n}\nprint(vouch A.Two())\n") == "4 unknown-name")
+}
+
+test "`vouch` in a `send` is syntax, before a result the `send` would drop and a clause, after the message's own error (U58, U6)" {
+    check(Verdict(Vouching("        return 1", "send vouch top.Set(1)")) == "13 syntax")
+    check(Verdict(Vouching("        return 1", "send vouch top.One()")) == "13 syntax")
+    check(Verdict(Vouching("        return 1", "send vouch top.Set(1) within 1s")) == "13 syntax")
+    check(Verdict(Vouching("        return 1", "send vouch top.Two()")) == "13 unknown-name")
+    check(Verdict(Vouching("        return 1", "send top.One()")) == "13 send-result")
+}
+
+test "`vouch` is a name where no name, `this` or `spawn` follows it on its line (U58, L12)" {
+    check(Verdict("vouch = [1]\nprint(vouch.Count + vouch[0])\n") == "ok true")
+    check(Verdict("int vouch(int n) => n + 1\nprint(vouch(3))\n") == "ok true")
+    check(Verdict("mut vouch = 1\nvouch = vouch - 3\nprint(vouch)\n") == "ok true")
+}
+
+test "what stage 1 does not read of `vouch` is said so (U58)" {
+    check(Verdict(Vouching("        N? may = to\n        return vouch may?.One() ?? 0", "print(top.Ask(top))")) == "4 not supported")
+    check(Verdict("actor A \{\n    pub void Go() \{\n        vouch Tell()\n    }\n\n    pub void Tell() \{\n        print(1)\n    }\n}\na = spawn A()\na.Go()\n") == "3 not supported")
+}
+
+test "`pure` stands before a function and a method, `vouch pure` needs its grant, and the word is a name elsewhere (F19, R7, L18)" {
+    check(Verdict("print(1)\nvouch pure int Twice(int n) => n * 2\n") == "ok true" && VerdictWith("print(1)\nvouch pure int Twice(int n) => n * 2\n", []) == "2 raw-not-allowed")
+    check(Verdict("print(1)\npure int Twice(int n) => n * 2\n") == "ok true")
+    check(Verdict("data Two(int A)\npure Two Same(Two t) => t\nprint(1)\n") == "ok true")
+    check(Verdict("pure = 5\nprint(pure)\n") == "ok true")
+    check(Verdict("class Two(int A) \{\n    pub vouch pure int Of(int n) => A + n\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data Two(int A) \{\n    pub pure Two Same() => this\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data Two(int A) \{\n    pub pure List<int> Both() => [A, A]\n}\nprint(1)\n") == "ok true")
+}
+
+test "`vouch` before a name and a value or a body is a type that nothing declares, and before a call it is the word (U58, V10)" {
+    check(Verdict("vouch c = 2\nprint(c)\n") == "1 unknown-name" && Verdict("vouch F(int x) => 1\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("int F(int x) => x\nvouch F(1)\n") == "2 syntax")
+}
+
+test "`pure` is the type of a function's result where the name behind it is itself declared, and the word of a promise before a type (F19, L18)" {
+    lead = "data pure(int N)\n"
+    check(Verdict("{lead}pure Make(int n) => pure(n)\nprint(Make(3).N)\n") == "ok true")
+    check(Verdict("{lead}pure Made<T>(T x) => pure(1)\nprint(Made<int>(3).N)\n") == "ok true")
+    check(Verdict("{lead}pure Made<T>(List<List<T>> x) => pure(1)\nprint(Made<int>([[3]]).N)\n") == "ok true")
+    check(Verdict("pure = 1\nprint(pure)\n") == "ok true")
+    check(Verdict("print(1)\npure int Make(int n) => n\n") == "ok true" && Verdict("print(1)\npure void Make(int n) \{\n}\n") == "ok true")
+    for before in ["List<int>", "Map<int, List<int>>"] {
+        check(Verdict("print(1)\npure {before} Make(int n) => n\n") == "2 type-mismatch")
+    }
+
+    for before in ["Box", "Box<int>"] {
+        check(Verdict("print(1)\npure {before} Make(int n) => n\n") == "2 unknown-name")
+    }
+}

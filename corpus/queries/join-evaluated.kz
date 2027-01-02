@@ -1,0 +1,19 @@
+// expect: output
+// | left
+// | right
+// | [3, 1, 2]
+// | right
+// | []
+// rules: Q3
+
+List<int> Rows(string name) {
+    print(name)
+    return [3, 1, 2]
+}
+
+// the two sources are evaluated in the order they stand in
+print(from x in Rows("left") join y in Rows("right") on x == y select x)
+
+// the joined source is evaluated once, where no row reads it too
+none = List<int>()
+print(from x in none join y in Rows("right") on x == y select x)

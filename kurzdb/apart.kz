@@ -1,0 +1,156 @@
+// Blocks that run in other actors than the one that commits, so that they run on as many cores as there are. Actors share no memory but the numbers of
+// `newest.kz`: each one that runs blocks reads the pages by itself, from an opening of the file of its own, and what goes between it and the one that commits
+// are messages: the state that a block stands on, held for it over there, and at the end what it read and did.
+
+// What a block begins its run with. `Crowded` are the rows that it asks for before it reads them (`Desk.Come`), as `SlotOf` counts them.
+data Job(Shown On, long Number, int Run, List<Needed> Before, List<int> Crowded)
+
+// what a run read, did, sends and adds to logs up to now, on this state
+data Brought(View Of, long Number, int Run, List<Needed> Before, List<Needed> Needs, List<ToLog> ToLogs)
+
+// The answer to a block that asked for a row: its place in the line, or 0, whether it has to ask again after another block ended, and the state that it goes
+// on from where that is another one than it had, with all that it needs for it, so that nothing the disk refuses comes between.
+data Came(long Number, bool Waits, Shown? On, Move? Move)
+
+// The actor that commits, for those that run the blocks. `last` is the number of the hold that the one who asks was shown last, or 0 (`Reader.Last`).
+class Desk(Pages On, Writers Of) {
+    pub Job Begin(long last) => FirstOf(Of.Begin(), last)
+
+    // the same on a state that is held, for a block that changes nothing
+    pub Job BeginOn(View of, long last) => FirstOf(Of.BeginOn(of), last)
+
+    Job FirstOf(Block b, long last) => Job(On.ShownTo(b.Of, last), 0L, 1, [], Of.Crowded)
+
+    // the next run of a block that lost, as `Writers.Start` has it
+    pub Job | Waits Start(Turn t, long last) {
+        b = Of.Start(t)
+        return Job(On.ShownTo(b.Of, last), t.Number, t.Run, t.Needs, Of.Crowded)
+    }
+
+    // Asked by a block before it reads a crowded row for the first time, as `Writers.Come` has it. Where this meets an error the block has the place that it
+    // had before. One whose state is held no more, since the store was opened again, has lost and goes on up to its end.
+    pub Came | IoError | Damaged Come(Brought so, string table, Bytes key, long last) {
+        if !On.Holds(so.Of) {
+            Of.Leave(so.Number)
+            return Came(0L, false, null, null)
+        }
+
+        b = Back(so)
+        mut waits = false
+        Of.Come(b, table, key) else {
+            Waits => waits = true
+            IoError e => {
+                Unplace(b, so)
+                return e
+            }
+            Damaged d => {
+                Unplace(b, so)
+                return d
+            }
+        }
+
+        return b.Of.Number == so.Of.Number ? Came(b.Number, waits, null, null) : Came(b.Number, waits, On.ShownTo(b.Of, last), b.Moved)
+    }
+
+    void Unplace(Block b, Brought so) {
+        if so.Number == 0L {
+            Of.Leave(b.Number)
+        }
+    }
+
+    // Ends these runs, as `Writers.End` does. One whose state is held no more lost. That is said too of a run that is ended a second time, after
+    // it went in or after the disk refused the head or the force of its commit, so who hands them in ends none twice.
+    pub List<Ending> | Stopped | IoError | Damaged End(List<Brought> runs, bool force, bool beside = false) {
+        mut blocks = List<Block>()
+        for r in runs {
+            blocks.Add(Back(r))
+        }
+
+        return Of.End(blocks, force, beside)
+    }
+
+    // The block is given up, or read and changed nothing: its state is let go of, and its place in the line.
+    pub void Drop(View of, long number) {
+        Of.Leave(number)
+        if On.Holds(of) {
+            On.Release(of)
+        }
+    }
+
+    Block | IoError | Damaged Back(Brought r) {
+        b = Block(On, r.Of, r.Run, r.Before, Of.By)
+        b.Number = r.Number
+        b.Take(r)
+        return b
+    }
+}
+
+// An actor that runs blocks. `Own` is opened to read (`Pages.OpenToRead`). Where the store is opened again while a block runs here, the pages of its state are
+// free, and one that it reads can have another content: it hears `Damaged` though the file is whole. So who gets that asks the actor that commits whether the
+// state is still held, before a program is told.
+class Reader(Pages Own, Adder By) {
+    mut long last = 0L
+    mut long once = 0L
+
+    // the number of the hold that it was shown last
+    pub long Last => last
+
+    // the last commit in the state that it was shown last whose caller waits for the disk, or 0
+    pub long Once => once
+
+    pub Block Begin(Job e) {
+        Take(e.On)
+        b = Block(Own, e.On.View, e.Run, e.Before, By)
+        b.Number = e.Number
+        b.Crowded = e.Crowded
+        return b
+    }
+
+    // a run on a state that stayed here after the one before it
+    pub Block Again(View of) => Block(Own, of, 1, [], By)
+
+    // lets go of a state that stayed here
+    pub void Lets(View of) {
+        if Own.Holds(of) {
+            Own.Release(of)
+        }
+    }
+
+    void Take(Shown s) {
+        Own.Show(s)
+        // each is newer than the one before it, and a store that was opened by another actor counts anew
+        last = s.View.Number
+        once = s.Once
+    }
+
+    // whether the block has to ask with `Desk.Come` before it reads this row
+    pub bool Asks(Block b, string table, Bytes key) => b.Waits || (b.Number == 0L && b.Crowded.Contains(SlotOf(table, key)))
+
+    // The answer to that: the block goes on from the state that it says, or waits.
+    pub void | Waits Come(Block b, Came c) {
+        b.Number = c.Number
+        b.Waits = c.Waits
+        s = c.On
+        m = c.Move
+        if s != null && m != null {
+            Take(s)
+            b.Go(m)
+        }
+
+        if c.Waits {
+            return Waits
+        }
+    }
+
+    // what `Desk.End` said of the block
+    pub void End(Block b, Ending e) {
+        if e.How == How.Waits {
+            b.Number = e.Number
+        } else {
+            b.Drop()
+        }
+    }
+
+    // what a message says of the block: `Desk.Come` and `Desk.End` take it, and the second one ends the block there
+    pub Brought So(Block b) => Brought(b.Of, b.Number, b.Run, b.Before, b.Needs(), b.ToLogs)
+}

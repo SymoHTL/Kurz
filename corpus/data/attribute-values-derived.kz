@@ -1,0 +1,21 @@
+// expect: output
+// | Id is stored in id, from 1 on
+// | Name is stored in name
+// | Age is stored under no name
+// rules: D25
+
+data StoredAttribute(string As) : Attribute
+data CountedAttribute(long From = 1) : StoredAttribute
+
+data User([Counted("id")] int Id, [Stored("name")] string Name, int Age)
+
+void Show<T>() {
+    for f in T.Fields {
+        stored = f.Attribute<StoredAttribute>() // a `[Counted]` is a `StoredAttribute` too
+        place = stored == null ? "stored under no name" : "stored in {stored.As}"
+        counted = f.Attribute<CountedAttribute>()
+        print(counted == null ? "{f.Name} is {place}" : "{f.Name} is {place}, from {counted.From} on")
+    }
+}
+
+Show<User>()

@@ -1,0 +1,75 @@
+// Tests of the generic `data` types that derive from one without type parameters, `data Sub<U>(U X) : Plain` (derive.kz, generics.kz; D6, D7,
+// T19), and of the readings that give a value of the base what each instance the program makes brings (Generate, KinMet).
+
+string Kin(string rest) => "data Plain(int N)\ndata Sub<U>(U X) : Plain\n{rest}"
+
+test "an instance of a generic `data` type takes the fields of its base before its own (D7, T19)" {
+    check(Verdict(Kin("s = Sub<int>(1, 2)\nprint(s.N + s.X)\nPlain p = s\nprint(p)\nprint(s with \{ N = 3 })\n")) == "ok true")
+    check(Verdict(Kin("print(Sub<int>(1))\n")) == "3 argument-mismatch")
+    check(Verdict(Kin("print(Sub<int>(1, \"a\"))\n")) == "3 type-mismatch")
+    check(Verdict(Kin("print(Sub(1, \"a\").X)\nprint(Sub(1, 2).X)\n")) == "ok true")
+    check(Verdict(Kin("s = Sub<int>(1, 2)\nSub<string> t = s\nprint(t)\n")) == "4 type-mismatch")
+    check(Verdict("data Plain(int N)\ndata Sub<U>(U N) : Plain\nprint(1)\n") == "2 redeclared")
+}
+
+test "what stands after the `:` of a generic `data` type is one `data` type without type parameters (D6, T19)" {
+    check(Verdict("data Sub<U>(U X) : Nope\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("enum Color \{ Red }\ndata Sub<U>(U X) : Color\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("data Plain(int N)\ndata Sub<U>(U X) : Plain, Plain\nprint(1)\n") == "2 syntax")
+    check(Verdict("data Box<T>(T V)\ndata Sub<U>(U X) : Box<int>\nprint(1)\n") == "2 not supported")
+    check(Verdict(Kin("data Low(int L) : Sub\nprint(1)\n")) == "3 not supported")
+    check(Verdict("data Plain(int N)\ndata Sub<U>(U X) : Plain \{\n    pub U Get() => X\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("data Plain(int N)\ndata Sub<U>(U X) : Plain \{\n}\nprint(1)\n") == "ok true") // an empty body is none
+}
+
+test "an arm takes one instance, and a `match` over a `closed` base with a generic derived type needs `else` (C4, K21)" {
+    show = "void Show(Plain p) \{\n    match p \{\n        Sub<int> s => print(s.X)\n        Sub<string> s => print(s.X)\n        else => print(p.N)\n    }\n}\n"
+    check(Verdict(Kin("{show}Show(Sub<int>(1, 2))\nShow(Sub<bool>(1, true))\n")) == "ok true")
+    check(Verdict(Kin("print(match Sub<int>(1, 2) \{\n    Sub<string> s => 1\n    else => 2\n})\n")) == "4 type-mismatch")
+    shape = "closed data Shape(int N)\ndata Dot(int X) : Shape\ndata Many<T>(T Of) : Shape\n"
+    check(Verdict("{shape}int Of(Shape s) => match s \{\n    Dot d => 1\n    Many<int> m => 2\n}\nprint(Of(Dot(1, 2)))\n") == "4 match-not-exhaustive")
+    check(Verdict("{shape}int Of(Shape s) => match s \{\n    Dot d => 1\n    Many<int> m => 2\n    else => 3\n}\nprint(Of(Dot(1, 2)))\n") == "ok true")
+}
+
+test "the text and `==` of the base read every instance that the program surely makes (A7, D3, section 5)" {
+    box = Kin("class Box(int V)\nvoid Show(Plain p) \{\n    print(p)\n}\n")
+    check(Verdict("{box}Show(Plain(1))\n") == "ok true")
+    check(Verdict("{box}Show(Sub<Box>(1, Box(2)))\n") == "5 no-text")
+    // through a function that the top-level code calls, and in one that only this instance's making makes: the reading after it finds the second
+    check(Verdict("{box}Plain Make() => Sub<Box>(1, Box(2))\nShow(Make())\n") == "5 no-text")
+    check(Verdict("{box}Sub<List<T>> Twice<T>(T x) => Sub<List<T>>(1, [x])\nShow(Twice(1))\nShow(Twice(Box(1)))\n") == "5 no-text")
+    held = "Map<int, int> Empty() => Map<int, int>()\n"
+    check(Verdict(Kin("{held}print(Plain(1) == Plain(1))\nq = Sub<Map<int, int>>(1, Empty())\nprint(q.N)\n")) == "4 type-mismatch")
+}
+
+test "an instance that only code nothing calls makes brings no error of its own (section 5)" {
+    unused = Kin("class Box(int V)\nvoid Unused() \{\n    q = Sub<Box>(1, Box(2))\n    print(q.N)\n}\nprint(Plain(1))\n")
+    check(Verdict(unused) == "ok true")
+    check(Verdict(unused.Replace("print(Plain(1))", "print(Plain(1).N)")) == "ok true")
+    check(Verdict(unused.Replace("void Unused", "pub void Unused")) == "8 no-text")
+}
+
+test "a message that takes the base crosses as every instance that the program surely makes does (U12)" {
+    desk = Kin("class Box(mut int V)\nactor Desk \{\n    pub int Take(Plain p) => p.N\n}\nd = spawn Desk()\nPlain w = MADE\nprint(d.Take(w))\n")
+    check(Attempting(desk.Replace("MADE", "Sub<int>(1, 2)")) == "ok")
+    check(Attempting(desk.Replace("MADE", "Sub<Box>(1, Box(2))")) == "a.kz 9 send-needs-word")
+}
+
+test "a map's key of the base asks the limit `Key` of the declaration (M9, T19)" {
+    key = "mut m = Map<Plain, int>()\nm[Plain(1)] = 1\nprint(m.Count)\n"
+    check(Verdict(Kin(key)) == "3 type-mismatch")
+    check(Verdict("data Plain(int N)\ndata Sub<U: Key>(U X) : Plain\n{key}") == "ok true")
+    check(Verdict("data Plain(int N)\ndata Sub<U>(int X) : Plain\n{key}") == "ok true")
+    check(Verdict("data Plain(int N)\ndata Sub<U>(Map<int, int> X) : Plain\n{key}") == "3 type-mismatch")
+}
+
+test "a block of an `attempt` reads what an instance throws and what the text of one throws (O7, U46)" {
+    risky = Kin("int Risky(int n) \{\n    if n == 1 \{\n        throw Sub<string>(1, \"bad\")\n    }\n    return n\n}\n")
+    arms = "r = attempt \{ Risky(1) } else \{\n    Crashed c => match c.Reason \{\n        Sub<string> s => s.X.Bytes.Count\n        RuntimeError e => 0\n    }\n}\nprint(r)\n"
+    check(Attempting("{risky}{arms}") == "ok")
+    check(Attempting("{risky}{arms.Replace("Sub<string> s => s.X.Bytes.Count", "Sub<int> s => s.X")}") == "a.kz 11 type-mismatch")
+    loud = Kin("class Loud(int V) \{\n    pub string Text() \{\n        throw \"too loud\"\n    }\n}\nint Risky(int n) \{\n    PRINT\n    return n\n}\n")
+    said = arms.Replace("Sub<string> s => s.X.Bytes.Count", "string s => s.Bytes.Count")
+    check(Attempting("{loud.Replace("PRINT", "Plain p = Sub<Loud>(1, Loud(n))\n    print(p)")}{said}") == "ok")
+    check(Attempting("{loud.Replace("PRINT", "print(Plain(n))")}{said}") == "a.kz 14 type-mismatch")
+}

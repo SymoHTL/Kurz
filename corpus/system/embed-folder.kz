@@ -1,0 +1,24 @@
+// expect: output
+// | embed/hole.kz: true
+// | embed/missing.kz: true
+// | embed/outside.kz: true
+// | not found
+// rules: S43
+
+// a server that carries its files and looks a request's path up in them
+class Site {
+    static Map<string, List<byte>> Files = Directory.Embed("embed")
+
+    pub static string Get(string path) {
+        file = Files[path]
+        if file == null {
+            return "not found"
+        }
+
+        return "embed/{path}: {file.Count > 0}"
+    }
+}
+
+for path in ["hole.kz", "missing.kz", "outside.kz", "none.kz"] {
+    print(Site.Get(path))
+}

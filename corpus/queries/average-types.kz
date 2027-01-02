@@ -1,0 +1,16 @@
+// expect: output
+// | 0.75
+// | 1.65
+// | 1.5
+// rules: Q8
+
+List<float> fs = [0.5f, 1.0f]
+ds = [1.10m, 2.20m]
+
+// the average of `float` values is a `float`, of `decimal` values a `decimal` and of integers a `double`
+float? f = from x in fs average
+decimal? d = from x in ds average
+double? i = from x in [1, 2] average
+print(f)
+print(d)
+print(i)

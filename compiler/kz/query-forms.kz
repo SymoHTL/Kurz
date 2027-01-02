@@ -1,0 +1,1513 @@
+// ---- the loops of a query as they are read (Q1 to Q9) ------------------------------------------------------------------------------
+
+// Q1 to Q9: a query, whose clauses the parser wrote as loops (query-writer.kz). Their statements are read as any others; what stands here is what
+// no program can write: a variable in front of a loop whose type the first value that feeds it gives, the texts of the clauses' own errors, a value
+// that goes on from the variable read for the last time, and the calls behind `order by`, `sum` and the other words, whose names hold a `$`.
+//
+// A variable in front of the loops has no type where it is declared, and the code before its first value can leave the loops, which lets go of what
+// it holds from a round before. Both places are lines of their own in the function's text, `; start` and `; end` with the variable's place, which the
+// first value turns into the store of the empty value and the call that lets go of what the variable holds (CellTyped). A line whose variable no
+// value feeds stays, a comment of the IR.
+
+// What the clauses being read take from the code around them: the item type of the list the place around the query expects, to which the values of
+// its `select` are held (Q7); the names of the rows before a `group by`, in the clauses after it, the innermost query's last (Q6); by the list that
+// keeps a name's values across `order by`, the paths of fields from the name that the clauses before it found not null, each with its kind (N3, Q4);
+// and the sums of `float` values, which add as `double` (Q8).
+data Querying(Type Item, List<List<string>> Dropped, Map<string, string> Kept, Map<string, int> Floats, ViewRows Rows)
+
+// Z12: of the query over a parallel view whose clauses are read: the depth of the variables around it, none of which a clause changes, -1 up to the
+// loop that reads the view, since a start value of `aggregate` and a count of `take` are read once in front of it; the count of the loops around
+// it, which no jump of a clause leaves, -1 with no such query; the depth of the code around it; whether it is the query being read, and not one in a
+// clause of it; and the types of the names of its rows.
+data ViewRows(int Around, int Loops, int Depth, bool Own, Map<string, Type> Types)
+
+Querying NoQuerying() => Querying(NoType(), List<List<string>>(), Map<string, string>(), Map<string, int>(), NoRows())
+
+ViewRows NoRows() => ViewRows(-1, -1, -1, false, Map<string, Type>())
+
+// Z12, F11: whether a clause of a query over a parallel view is read, and the variable stands around the query.
+bool IsAround(Emit e, Var v) => e.Query.Rows.Around >= v.Depth && !v.Id.Contains("$")
+
+// Z12, F11: whether the code read changes no such variable, one a lambda takes or one around a query over a parallel view.
+bool IsKept(Emit e, Var v) => IsTaken(v) || IsAround(e, v)
+
+// Z12: a name of a row of a query over a parallel view, with its type.
+void RowOfView(Emit e, For f, string id, Type type) {
+    rows = e.Query.Rows
+    if rows.Own && f.RangeLine < 0 {
+        mut types = rows.Types
+        types[id] = type
+        e.Query = e.Query with { Rows = rows with { Types = types } }
+        ClausesFrom(e, f)
+    }
+}
+
+// Z12, F11: from a loop on that reads a view, itself or in a loop inside it, a clause changes nothing around the query.
+void ClausesFrom(Emit e, For f) {
+    rows = e.Query.Rows
+    if rows.Own && rows.Around < rows.Depth && (IsView(f.From) || ReadsView(f.Body)) {
+        e.Query = e.Query with { Rows = rows with { Around = rows.Depth } }
+    }
+}
+
+// Whether a loop among the statements, or in one of them, reads a parallel view.
+bool ReadsView(Block b) {
+    for s in b.Items {
+        mut reads = false
+        match s {
+            For f => reads = IsView(f.From) || ReadsView(f.Body)
+            If i => reads = ReadsView(i.Then) || ReadsView(i.Else)
+            else => continue
+        }
+
+        if reads {
+            return true
+        }
+    }
+
+    return false
+}
+
+string LeavesView() => "a `return`, `break` or `continue` that leaves a query over a parallel view (Z12)"
+
+// Whether the writer of the loops wrote the call as a value: `last$`, `at$`, `before$`, `sum$`, `mean$`, `average$` and `order$` with its keys.
+bool IsQueryCall(string callee) => callee.EndsWith("$") || callee.StartsWith("order$")
+
+// Whether a use gives the value of a query, and not that of a keyword.
+bool IsQueryValue(KeywordValue v) => v.Id.Contains("$")
+
+// Q10: whether an expression is a query, behind which an `else` can stand.
+bool IsQuery(Expr x) {
+    mut own = false
+    match x {
+        KeywordValue v => own = IsQueryValue(v)
+        else => own = false
+    }
+
+    return own
+}
+
+// Q9: whether a use is a query that changes the rows of its source.
+bool ChangesRows(KeywordValue v) => v.Id.StartsWith("delete$") || v.Id.StartsWith("update$")
+
+// Q1, Q10: a query as a value, a loose one of the region around it; one over a table of a store is a call, whose other cases leave the code (O3).
+Value | Fail QueryValue(Emit e, KeywordValue v, Type want) {
+    if OverTable(e, v.Id, v.Line).Id == "" {
+        return QueryRead(e, v, want)
+    }
+
+    asides = e.Asides
+    asides.Wanted = want
+    whole = EmitCall(e, Call(v.Line, AskedQuery(), [v]))
+    value = Unwrap(e, whole, v.Line) else {
+        Fail f => return f with { Text = WithHelp(f.Text, HandledBehind(CasesOf(e, whole.Type))) }
+    }
+
+    return Loose(e, value)
+}
+
+// Q1: a query's text written apart from the function's, which it joins once: each of its variables looks for its places in the text written so far
+// (CellTyped), which for a function of many queries is all of those before it (issue K1391).
+Value | Fail QueryRead(Emit e, KeywordValue v, Type want) {
+    mut text = e.Body
+    e.Body = ""
+    read = QueryOwned(e, v, want) else {
+        Fail f => {
+            e.Body = "{text}{e.Body}"
+            return f
+        }
+    }
+
+    text = "{text}{e.Body}"
+    e.Body = text
+    return Loose(e, read)
+}
+
+// Q1: the statements of a query in a scope of its own, and the value they end in (ValueOfUse).
+Value | Fail QueryOwned(Emit e, KeywordValue v, Type want) {
+    exit = e.Exit
+    again = e.Again
+    stated = e.Stated
+    whole = e.Whole
+    bare = e.Bare
+    kept = e.Kept
+    within = e.Within
+    item = e.Query.Item
+    rows = e.Query.Rows
+    views = v.Use.Free.Count > 0
+    e.Query = e.Query with { Item = ItemWanted(e, want), Rows = views ? ViewRows(rows.Around, e.Loops.Count, e.Depth, true, Map<string, Type>()) : rows with { Own = false } }
+    e.Whole = false
+    Push(e)
+    if !IsFirst(stated, v.Id) {
+        // M7: what its statement evaluated before it may hold what a call in a clause changes, as with an arm inside an expression (ArmChange)
+        e.Within = AroundArm(e)
+        e.Kept = e.Depth
+    }
+
+    EmitBlock(e, v.Use.Body, "", "")
+    At(e, v.Line)
+    e.Exit = ""
+    e.Again = ""
+    e.Stated = v.Last
+    Enter(e)
+    value = Owned(e, Given(e, v.Last, want))
+    if value.Type == NoType() {
+        return Unsupported(v.Line, "a query none of whose rows gives a value")
+    }
+
+    if CanKeep(e, value.Type) && !IsWholeValue(stated, v.Id) && ChangesAround(e, stated) {
+        // M7, F15: what the lambdas read is let go of from here on, while the expression around the query could change it
+        return Unsupported(v.Line, "a query whose value can hold a function, inside an expression that may change a variable")
+    }
+
+    if HasMoves(e) {
+        // U12: the query's value joins what its last part reads, under the query's own tag (RegionOf)
+        mut joined = [v.Id]
+        Gathered(mut joined, RegionOf(e, v.Last))
+        Merged(e, joined)
+    }
+
+    slot = NewSlot(e, Ir(value.Type))
+    Line(e, "  store {Ir(value.Type)} {value.Ir}, ptr {slot}")
+    Leave(e)
+    Pop(e)
+    e.Exit = exit
+    e.Again = again
+    e.Stated = stated
+    e.Whole = whole
+    e.Bare = bare
+    e.Kept = kept
+    e.Within = within
+    types = e.Query.Rows.Types
+    e.Query = e.Query with { Item = item, Rows = rows }
+    NamesCross(e, v.Use.Free, types, true)
+    return Value(value.Type, Got(e, "load {Ir(value.Type)}, ptr {slot}"), false)
+}
+
+// M7: whether an expression may change a variable declared around the query being read, as `MayChange` tells it, a name in a block of the query among
+// what it counts.
+bool ChangesAround(Emit e, Expr stated) {
+    for v in e.Vars {
+        if v.Live && v.Mut && !v.Id.Contains("$") && MayChange(stated, v.Id) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether the query is the whole value that its statement gives a variable, a field or its function's caller.
+bool IsWholeValue(Expr stated, string id) => match stated {
+    KeywordValue v => v.Id == id
+    Infix b => b.Op == "=" && IsWholeValue(b.Right, id)
+    else => false
+}
+
+// T27, F13: the type an expression with a query in it gives where a call asks for it before it reads its arguments, for a type parameter or to pick
+// a function; `NoType()` for another expression. The expression is read for it, its state and its text going nowhere, as the body of a lambda is
+// (BodyReading), and what was read is kept, so that a query inside another does not double the readings. Its error is the argument's own (E1).
+Type | Fail QueryGives(Emit e, Expr x) => QueryIn(x, 0) == "" ? NoType() : ReadsAs(e, x)
+
+// Q7: the types of the fields of a row in braces, each the one its expression has by itself.
+Map<string, string> | Fail FieldTypes(Emit e, Call c, Generic g) {
+    mut types = Map<string, string>()
+    for k in 0..<c.Args.Count {
+        x = c.Args[k]
+        if IsNull(x) {
+            return Typeless(LineOf(x))
+        }
+
+        if IsLambda(x) {
+            return Fail(c.Line, "cannot-infer", "the type arguments are neither written nor inferable from the arguments (T27)")
+        }
+
+        mut type = WeighedType(e, x)
+        if type == NoType() || IsWeak(type) {
+            type = ReadsAs(e, x)
+        }
+
+        if type == VoidType() {
+            return Fail(LineOf(x), "syntax", "a call with a `void` success used as a value (O10)")
+        }
+
+        types[g.Types[k]] = Argument(e, type, c.Line)
+    }
+
+    return types
+}
+
+Fail Typeless(int line) => Fail(line, "type-mismatch", "`null` has no type of its own: a nullable type takes it, `string? name = null` (N6)")
+
+// The type the expression gives where it is read with nothing expected of it. It is kept for the expression among what the code around it knows, since
+// a call inside another one is asked again at each level (issue K1159); and so is its error, but for one that the code around it may change: a case
+// that the function or an `else` there takes, and what this compiler does not read.
+Type | Fail ReadsAs(Emit e, Expr x) {
+    bodies = e.Bodies
+    met = QueryIn(x, 0)
+    looks = met == "" ? Looks(x) : met
+    key = looks.Contains(NoLook()) ? "" : "{LineOf(x)} {looks}\n{ReadAmong(e)}"
+    known = bodies.Queries[key]
+    if known != null {
+        return MadeAgain(e, known, LineOf(x))
+    }
+
+    wrong = bodies.Failed[key]
+    if wrong != null {
+        return wrong
+    }
+
+    saved = Saved(e)
+    graph = Graphed(e.Graph)
+    e.Code = "" // (Drafted)
+    mut failed = Fail(0, "", "")
+    mut type = NoType()
+    match Evaluate(e, x, NoType()) {
+        Fail f => failed = f
+        Value given => type = given.Type
+    }
+
+    Restored(e, saved)
+    Regraphed(e.Graph, graph)
+    if failed.Line > 0 {
+        if key != "" && failed.Id != "" && failed.Id != "unlisted-case" {
+            bodies.Failed[key] = failed
+        }
+        return failed
+    }
+
+    if key != "" {
+        bodies.Queries[key] = type
+    }
+
+    return MadeAgain(e, type, LineOf(x))
+}
+
+// The type it gives so where that reading finds one, `NoType()` where it has an error, which the reading of the call around it tells, or gives none.
+Type ReadApart(Emit e, Expr x) {
+    match ReadsAs(e, x) {
+        Type given => return given == VoidType() ? NoType() : given
+        Fail => return NoType()
+    }
+}
+
+// The first query in the expression, outside the lambdas in it, and how deep it stands, which tells the expressions around one query apart; the empty
+// string where there is none.
+string QueryIn(Expr x, int depth) {
+    match x {
+        KeywordValue v => return IsQueryValue(v) ? "{depth} {v.Id}" : ""
+        else => {
+            for part in InnerParts(x) {
+                met = QueryIn(part, depth + 1)
+                if met != "" {
+                    return met
+                }
+            }
+        }
+    }
+
+    return ""
+}
+
+// Q7: the item type of the list a place expects, no type where it expects none.
+Type ItemWanted(Emit e, Type want) {
+    list = Present(e, want)
+    return IsList(list) ? ItemType(e, list) : NoType()
+}
+
+// Q1, Q9: a query alone on its line, one that changes rows, whose count of them nothing takes, and any other, which gives a value nothing takes; and
+// the rows changed, written back.
+void | Fail QueryAlone(Emit e, Run r) {
+    c = r.Target
+    if c.Callee.StartsWith("written$ ") {
+        return RowsWritten(e, r.Line, After(c.Callee, 9), c.Args[0], NameOf(c.Args[1]))
+    }
+
+    match c.Args[0] {
+        KeywordValue v => {
+            if !ChangesRows(v) {
+                idle = Fail(v.Line, "syntax", "nothing takes the value of this query (Q1)")
+                if e.Recovers == 0 {
+                    return idle
+                }
+
+                Noted(e, idle)
+            }
+
+            e.Stated = v
+            QueryValue(e, v, NoType())
+        }
+        else => return Unsupported(r.Line, "this query alone on its line")
+    }
+}
+
+// Q9: the list with the rows changed takes the place of the source.
+void | Fail RowsWritten(Emit e, int line, string word, Expr place, string list) {
+    value = LastOf(line, list)
+    match place {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 && !IsList(Present(e, e.Vars[at].Type)) { // N3: the loop over it found it not null
+                return Fail(line, "type-mismatch", "`{word}` changes the rows of a list, not of {Article(e.Vars[at].Type)} (Q9)")
+            }
+
+            if at >= 0 && !IsKept(e, e.Vars[at]) && !e.Vars[at].Mut {
+                return Fail(line, "mut-required", "`{word}` changes `{n.Id}`, which is not `mut` (Q9, M5)")
+            }
+
+            EmitAssign(e, Assign(line, n.Id, value))
+        }
+        else => {
+            path = NamesOf(place)
+            if path.Count == 0 {
+                return Unsupported(line, "`{word}` of a list that an item or a call reaches (Q9)")
+            }
+
+            EmitSetField(e, SetField(line, path[0], path[1..<path.Count], value))
+        }
+    }
+}
+
+// Q9: the path of the list a statement writes back with its rows changed, or the empty string for another statement.
+string RowsPlace(Run r) => r.Target.Callee.StartsWith("written$ ") ? PathWritten(r.Target.Args[0]) : ""
+
+// The names of a path of fields from a variable, none for another expression.
+List<string> NamesOf(Expr x) {
+    mut names = List<string>()
+    match x {
+        Name n => names.Add(n.Id)
+        Member m => {
+            names = NamesOf(m.Target)
+            if names.Count > 0 {
+                names.Add(m.Id)
+            }
+        }
+        else => names = List<string>()
+    }
+
+    return names
+}
+
+// The blocks of a query's loops that see other names than the code around them: the body of a `for` over a query, which stands inside the query's
+// own loop and sees none of its names, so that one it reads is what stands around the `for`, and one it declares is no second of the row's (V9); and
+// the clauses after a `group by`, in which a name of the rows has no one value (Q6).
+void | Fail EmitRows(Emit e, Expansion x, string exit, string again) {
+    kept = x.Given == HoldsRows() && x.Types.Count > 0 ? OverTable(e, x.Types[0], x.Line) : NoQuery()
+    if kept.Id != "" {
+        EmitTableLoop(e, kept, exit, again)
+        return
+    }
+
+    if x.Given == ListsRows() || x.Given == StreamsRows() {
+        EmitChosenWay(e, x, exit, again)
+        return
+    }
+
+    dropped = e.Query.Dropped
+    mut names = dropped
+    mut hidden = Map<string, int>()
+    if x.Given == DropsRow() {
+        names.Add(x.Free)
+    } else if x.Given != HoldsRows() {
+        for id in x.Free {
+            at = Find(e, id)
+            if at >= 0 {
+                hidden[id] = at
+                e.VarAt.Remove(id)
+            }
+        }
+
+        if x.Given == HidesGroup() && names.Count > 0 {
+            names.RemoveAt(names.Count - 1)
+        }
+    }
+
+    e.Query = e.Query with { Dropped = names }
+    Scoped(e, x.Body, exit, again)
+    e.Query = e.Query with { Dropped = dropped }
+    for id, at in hidden {
+        e.VarAt[id] = at
+    }
+}
+
+// Q6: whether the name is one of a row before the `group by` around the code, which stands for no one value there.
+bool IsDropped(Emit e, string id) {
+    for names in e.Query.Dropped {
+        if names.Contains(id) {
+            return true
+        }
+    }
+
+    return false
+}
+
+Fail DroppedName(string id, int line) => Fail(line, "unknown-name", "`{id}` has no one value after `group by`; `list {id}` gives the rows of the group (Q6)")
+
+// ---- the variables in front of the loops -------------------------------------------------------------------------------------------
+
+// Whether a declaration is one of the writer's, whose type is a word (query-writer.kz).
+bool IsQueryType(Type type) {
+    mut own = false
+    match type {
+        Named n => own = n.Name.StartsWith("cell$") || n.Name.StartsWith("let$ ")
+        else => own = false
+    }
+
+    return own
+}
+
+void | Fail QueryDeclared(Emit e, Declare d) {
+    if TypeName(d.Type) == "cell$" {
+        CellDeclared(e, d)
+        return
+    }
+
+    QueryLet(e, d)
+}
+
+// Q1: a variable in front of the loops, whose place the first value that feeds it lays out.
+void CellDeclared(Emit e, Declare d) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    e.VarAt[d.Id] = e.Vars.Count
+    e.Vars.Add(Var(d.Id, NoType(), true, 0, d.Line, e.Depth, slot, true, true))
+    Marked(e, "  ; start {slot}")
+}
+
+// Whether a variable is one in front of the loops that no value fed so far.
+bool IsUnfed(Var v) => v.Type == NoType() && v.Id.Contains("$")
+
+// A line of the function's text that is no instruction.
+void Marked(Emit e, string text) {
+    mut body = e.Body
+    e.Body = ""
+    body = "{body}{text}\n"
+    e.Body = body
+}
+
+// Q1: the first value that feeds a variable in front of the loops gives its type: its place, its empty value where it is declared, a list or a map
+// without items, a sum of 0 or null, and the calls that let go of what it holds at each way out of the loops written before the value.
+void CellTyped(Emit e, int at, Type type) {
+    v = e.Vars[at]
+    e.Vars[at] = Var(v.Id, type, true, 0, v.Line, v.Depth, v.Slot, true, v.Live)
+    Alloca(e, "  {v.Slot} = alloca {Ir(type)}\n")
+    here = e.Here
+    around = e.Body
+    e.Body = ""
+    At(e, v.Line)
+    Line(e, "  store {Ir(type)} {Nothing(e, type)}, ptr {v.Slot}")
+    start = e.Body
+    mut body = around.Replace("  ; start {v.Slot}\n", start)
+    end = "  ; end {v.Slot}\n"
+    if Counted(e, type) && body.Contains(end) {
+        e.Body = ""
+        Line(e, "  call void {SortNamed(e, "query.cell#{TypeName(type)}")}(ptr {v.Slot})")
+        freed = e.Body
+        body = body.Replace(end, freed)
+    }
+
+    e.Body = body
+    At(e, here)
+}
+
+// Q3: the place where the lists and the map that keep the rows of a `join`'s second source take room for one entry of each row, in front of the
+// first round of the loop over it, where they hold nothing: a line the end of the loop replaces (RoomTaken), since its body gives them their
+// types (Fed). `rows` is the count of the rows, an `i64`.
+void RoomMarked(Emit e, For f, string rows) {
+    if f.Fills > 0 {
+        Marked(e, "  ; room {f.Fills} {rows}")
+    }
+}
+
+// Q3: the calls that give each of them its room, as the C# emitter's `TakeRoom` writes them (section 4).
+void RoomTaken(Emit e, For f, string rows) {
+    if f.Fills == 0 {
+        return
+    }
+
+    here = e.Here
+    around = e.Body
+    e.Body = ""
+    At(e, f.Line)
+    for id in ["items${f.Fills}", "ends${f.Fills + 1}", "ring${f.Fills + 2}"] { // as JoinWritten makes them, one after the other
+        at = Find(e, id)
+        if at >= 0 && !IsUnfed(e.Vars[at]) {
+            Line(e, "  store ptr {WithRoom(e, e.Vars[at].Type, IsMap(e.Vars[at].Type) ? JoinRoom(e, e.Vars[at].Type, rows) : rows)}, ptr {e.Vars[at].Slot}")
+        }
+    }
+
+    taken = e.Body
+    e.Body = around.Replace("  ; room {f.Fills} {rows}\n", taken)
+    At(e, here)
+}
+
+// Q3: the entries a join's map has room for before its first row: one for each row, in 1 MiB at most, since rows of one value share an entry, as the
+// C# emitter's `JoinRoom` says with what a larger table costs.
+string JoinRoom(Emit e, Type map, string rows) {
+    most = Got(e, "udiv i64 1048576, {EntrySize(e, map)}")
+    return Got(e, "select i1 {Got(e, "icmp slt i64 {rows}, {most}")}, i64 {rows}, i64 {most}")
+}
+
+// The value a variable in front of the loops starts from: null of a type that has one, and what all zeros are of any other.
+string Nothing(Emit e, Type type) => IsUnion(type) ? MakeUnion(e, type, NullType(), "") : "zeroinitializer"
+
+// Q1: a value of the row, by the word it stands for, and what it feeds.
+void | Fail QueryLet(Emit e, Declare d) {
+    parts = After(TypeName(d.Type), 5).Split("|")
+    word = parts[0]
+    mut feeds = parts[1] == "" ? List<string>() : parts[1].Split(" ")
+    if word == "let" || word == "key" {
+        Fresh(e, d.Id, d.Line)
+    }
+
+    if word == "group count" && Find(e, "count") >= 0 {
+        return Fail(d.Line, "redeclared", "`count` is a variable here and the count of the group (Q6, V9)")
+    }
+
+    mut want = NoType()
+    if word == "new row" {
+        want = Resolve(e, WordType(After(feeds[0], 2)), d.Line)
+        feeds = List<string>()
+    } else if word == "select" {
+        want = e.Query.Item
+    } else if word == "update" {
+        cell = Find(e, After(feeds[0], 2))
+        want = IsList(e.Vars[cell].Type) ? ItemType(e, e.Vars[cell].Type) : NoType()
+    }
+
+    value = RowRead(e, d, word, want, feeds)
+    given = value.Type
+    kept = KeptPaths(e, d, word)
+    Originates(e, d.Id, d.Line, OriginOf(e, d.Value))
+    summed = word == "sum" || word == "average" ? Convert(e, value, SummedAs(given, word)) : value
+    slot = Declared(e, d.Id, summed.Type, false, 0, d.Line)
+    v = e.Vars[e.Vars.Count - 1]
+    v.Read = word != "let"
+    ShowsLambda(e, d.Value, summed.Ir, d.Id, d.Line)
+    Line(e, "  store {Ir(summed.Type)} {summed.Ir}, ptr {slot}")
+    Assigned(e, slot, summed.Type, given, 1)
+    if kept != "" && feeds.Count == 0 {
+        KeptKnown(e, slot, kept)
+    }
+
+    for feed in feeds {
+        if feed.StartsWith("L:") {
+            KeptIn(e, After(feed, 2), kept)
+        }
+
+        Fed(e, feed, word, summed.Type, given)
+    }
+}
+
+// The value of a row's variable, owned, in the type the place around it wants where it wants one, else of a type its word takes.
+Value | Fail RowRead(Emit e, Declare d, string word, Type want, List<string> feeds) {
+    line = LineOf(d.Value)
+    if want == NoType() && IsNullName(d.Value) {
+        return Typeless(line)
+    }
+
+    value = Owned(e, Given(e, d.Value, want))
+    if value.Type == VoidType() {
+        return Unvalued(d.Value, line)
+    }
+
+    if want != NoType() {
+        return RowCoerced(e, value, want, word, line)
+    }
+
+    Taken(e, word, value.Type, line, feeds)
+    if feeds.Count == 1 && feeds[0].StartsWith("A:") {
+        KeyFits(e, After(feeds[0], 2), value.Type, d.Line)
+    }
+
+    return value
+}
+
+// Q7, Q9: a value `select` or `update` gives, in the type of the list's items.
+Value | Fail RowCoerced(Emit e, Value value, Type want, string word, int line) {
+    given = Coerce(e, value, want, line) else {
+        Fail f => {
+            if f.Id == "" {
+                return f
+            }
+
+            parts = f.Text.Split("(")
+            why = parts[parts.Count - 1]
+            if word == "update" || word == "new row" {
+                return Fail(line, f.Id, "`update` gives {Article(value.Type)} for a row of type `{Written(want)}` (Q9, {why}")
+            }
+
+            return Fail(line, f.Id, "`select` gives {Article(value.Type)} where {Article(want)} is required (Q7, {why}")
+        }
+    }
+
+    return given
+}
+
+// Q3: whether the key of a `join`'s first source is one of the map its second source filled, whose key's type the second one's gave.
+void | Fail KeyFits(Emit e, string map, Type type, int line) {
+    held = e.Vars[Find(e, map)].Type
+    if !IsMap(held) {
+        return
+    }
+
+    key = KeyOfMap(e, held)
+    if !Assignable(e, Present(e, type), key) {
+        return Fail(line, "type-mismatch", "`join` compares {Article(type)} with {Article(key)} (Q3)")
+    }
+}
+
+// Q1: what a value feeds: its shape, one letter, and the variable in front of the loops, whose type the first value gives (query-writer.kz).
+void Fed(Emit e, string feed, string word, Type type, Type given) {
+    id = After(feed, 2)
+    at = Find(e, id)
+    if feed.StartsWith("A:") || at < 0 || !IsUnfed(e.Vars[at]) {
+        return
+    }
+
+    mut made = ItemList(type)
+    if feed.StartsWith("V:") {
+        made = Nullable(e, type)
+    } else if feed.StartsWith("S:") {
+        made = type
+    } else if feed.StartsWith("P:") {
+        made = MapOf(TypeName(word == "join" ? Present(e, type) : type), "int")
+    }
+
+    mut floats = e.Query.Floats
+    if given == FloatType() {
+        floats[id] = 1
+    } else {
+        floats.Remove(id) // a sum of the same name in a copy of the function for other types (T19), or in another file
+    }
+
+    e.Query = e.Query with { Floats = floats }
+
+    CellTyped(e, at, made)
+}
+
+// Q8: the type a sum of the values adds in: an `int` for the narrower integers, a `double` for `float`; an average of integers adds in `long`, of
+// `ulong` in `double`.
+Type SummedAs(Type type, string word) {
+    if IsDecimal(type) {
+        return type
+    }
+
+    if IsReal(type) || (word == "average" && type == ULongType()) {
+        return DoubleType()
+    }
+
+    if word == "average" {
+        return LongType()
+    }
+
+    return IsNarrow(type) ? IntType() : type
+}
+
+// N3, Q4: a name's value goes into a list and comes out again in the second loop, with the paths known not null that no code between the two can
+// change (CallEnds, Unweak): the paths of a value a list keeps, or those a value that comes out of one had, each with its kind.
+string KeptPaths(Emit e, Declare d, string word) {
+    mut kept = ""
+    match d.Value {
+        Name n => {
+            at = Find(e, n.Id)
+            if word == "list" && at >= 0 {
+                from = "{e.Vars[at].Slot}."
+                for path, kind in e.Known {
+                    if path.StartsWith(from) && !CallEnds(kind) {
+                        kept = "{kept} {After(path, from.Bytes.Count)}={kind}"
+                    }
+                }
+            }
+        }
+        Call c => {
+            if word == "row" && c.Callee == "[]" {
+                kept = e.Query.Kept[NameOf(c.Args[0])] ?? ""
+            }
+        }
+        else => kept = ""
+    }
+
+    return kept
+}
+
+// The paths of the value that the list was given: the entry goes where it has none, since a query of another file can give its list the same name.
+void KeptIn(Emit e, string list, string kept) {
+    mut all = e.Query.Kept
+    if kept == "" {
+        all.Remove(list)
+    } else {
+        all[list] = kept
+    }
+
+    e.Query = e.Query with { Kept = all }
+}
+
+void KeptKnown(Emit e, string slot, string kept) {
+    for path in kept.Substring(1, kept.Bytes.Count - 1).Split(" ") {
+        parts = path.Split("=")
+        e.Known["{slot}.{parts[0]}"] = parts[1] == "1" ? 1 : 3
+    }
+}
+
+// ---- what each word takes ------------------------------------------------------------------------------------------------------------
+
+// Whether the clause's word takes a value of the type; where it feeds a variable that is null for no row (Q8), a value that can be null is none it takes.
+// On the text of a function that reads its type a type parameter is taken: each copy holds the type it binds to the word (T33, DraftOfReader).
+void | Fail Taken(Emit e, string word, Type type, int line, List<string> feeds) {
+    if OnReaderText(e, TypeName(Present(e, type))) {
+        return
+    }
+
+    if word == "sum" || word == "average" {
+        if !IsInteger(type) && !IsFraction(type) {
+            return Fail(line, "type-mismatch", "`{word}` adds numbers, not `{Written(type)}` (Q8)")
+        }
+
+        return
+    }
+
+    cell = feeds.Count == 1 && feeds[0].StartsWith("V:")
+    if IsNullable(e, type) && (word == "min" || word == "max" || (cell && (word == "first" || word == "last" || word == "aggregate"))) {
+        return Fail(line, "type-mismatch", "`{word}` of `{Written(type)}` cannot tell an empty source from a null (Q8)")
+    }
+
+    if word == "min" || word == "max" || word == "order by" {
+        return OrderedBy(e, word, type, line)
+    }
+
+    if word == "group by" || word == "distinct" || word == "join" {
+        return ToldApart(e, word, type, line)
+    }
+}
+
+// Q4, Q8, X8: whether `min`, `max` and `order by` order values of the type, as `Sort` does.
+void | Fail OrderedBy(Emit e, string word, Type type, int line) {
+    rule = word == "order by" ? "Q4" : "Q8"
+    Sortable(e, type, line, "") else {
+        Fail f => {
+            if f.Id == "enum-number" {
+                return Fail(line, "enum-number", "`{word}` orders the values of an enum by their numbers, and `{Written(Present(e, type))}` numbers none (X8, {rule}, D20)")
+            }
+
+            return Fail(line, "type-mismatch", "`{word}` does not order `{Written(type)}` (X8, {rule}, T18)")
+        }
+    }
+}
+
+// Q3, Q5, Q6, M9: whether `join`, `distinct` and `group by` tell values of the type apart, as a map's keys.
+void | Fail ToldApart(Emit e, string word, Type type, int line) {
+    rule = match word {
+        "join" => "Q3"
+        "distinct" => "Q5"
+        else => "Q6"
+    }
+    held = Present(e, type)
+    if IsClass(e, held) {
+        r = TheRecord(e, TypeName(held))
+        for id in r.Clause {
+            if r.Fields[FieldIndex(r, id)].Mut {
+                return Fail(line, "mutable-key", "`{word}` holds {Article(type)} by its hash, which an assignment of its field `{id}` changes: take a copy of the field ({rule}, K12)")
+            }
+        }
+    }
+
+    if held == BuilderType() {
+        return Fail(line, "mutable-key", "`{word}` holds a value by its hash, and a `TextBuilder` is made to change in place: take the text `ToString()` gives ({rule}, K12, X15)")
+    }
+
+    kind = KindOfKey(e, type)
+    if kind == 1 || kind == 3 {
+        return Fail(line, "type-mismatch", "`{word}` compares with `==`, which `{Written(type)}` does not take: {NoKey(e, type, Map<string, int>())} ({rule}, T18)")
+    }
+
+    if kind != 0 {
+        return Unsupported(line, "`{word}` over values of type `{Written(type)}`")
+    }
+}
+
+// M9: why `==` takes no two values of the type, by the first part of it that no map's key holds. A type that holds itself is read once: `met` holds the
+// types around the part, as KindOfKey notes them.
+string NoKey(Emit e, Type type, Map<string, int> met) {
+    if e.Opaque.ContainsKey(TypeName(type)) {
+        return "the limits of `{TypeName(type)}` do not name `Key`: {WriteKey(e, TypeName(type))} (T19)"
+    }
+
+    if IsList(type) {
+        return "its items: {NoKey(e, ItemType(e, type), met)}"
+    }
+
+    mut around = met
+    around[MetAs(type)] = 1
+    if IsUnion(type) {
+        for c in CasesOf(e, type) {
+            e.Seen = around
+            if c != NullType() && KeyWalk(e, c) != 0 {
+                return NoKey(e, c, around)
+            }
+        }
+    }
+
+    if IsData(type) {
+        for f in TheRecord(e, TypeName(type)).Fields {
+            e.Seen = around
+            if KeyWalk(e, f.Type) != 0 {
+                return "its field `{f.Id}`: {NoKey(e, f.Type, around)}"
+            }
+        }
+    }
+
+    return WhyUnequal(e, type)
+}
+
+// The name KindOfKey notes a type by.
+string MetAs(Type type) => match type {
+    UnionOf u => u.Key
+    DataOf d => d.Name
+    else => ""
+}
+
+// The word of a clause whose test the condition of an `if` is, the empty string for the condition of any other `if`.
+string ClauseWord(Expr condition) {
+    mut word = ""
+    match condition {
+        Call c => {
+            if c.Callee.EndsWith("$") && Has(["where$", "any$", "all$", "join$"], c.Callee) {
+                word = c.Callee.Substring(0, c.Callee.Bytes.Count - 1)
+            }
+        }
+        else => word = ""
+    }
+
+    return word
+}
+
+// The condition of an `if`, one that a clause's word wrote among them.
+Value | Fail IfHolds(Emit e, Expr condition) {
+    word = ClauseWord(condition)
+    return word == "" ? Condition(e, condition) : ClauseHolds(e, word, ClauseTest(condition))
+}
+
+// What the test of a clause reads, and any other condition as it is.
+Expr ClauseTest(Expr condition) => ClauseWord(condition) == "" ? condition : CallIn(condition).Args[0]
+
+// Q2, Q3, Q8: the test of a clause, a `bool` as an `if`'s, with the clause's own text; the test of a `join`'s key against null is true where the
+// key's type has no null.
+Value | Fail ClauseHolds(Emit e, string word, Expr test) {
+    if word == "join" {
+        match test {
+            Infix b => {
+                v = e.Vars[Find(e, NameOf(b.Left))]
+                if !IsNullable(e, v.Type) {
+                    return Value(BoolType(), "true", true)
+                }
+            }
+            else => return Unsupported(LineOf(test), "this test of a `join`")
+        }
+
+        return Condition(e, test)
+    }
+
+    v = Evaluate(e, test, Around(test, BoolType()))
+    if v.Type == VoidType() {
+        return Fail(LineOf(test), "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if v.Type != BoolType() {
+        rule = word == "where" ? "Q2" : "Q8"
+        return Fail(LineOf(test), "type-mismatch", "`{word}` takes a `bool`, not `{Written(v.Type)}` ({rule})")
+    }
+
+    return v
+}
+
+// ---- the calls the clauses stand for ---------------------------------------------------------------------------------------------------
+
+// A call the writer of the loops wrote for a word, whose value is a loose one of the region (Loose).
+Value | Fail QueryCall(Emit e, Call c) {
+    if c.Callee == "last$" {
+        return LastRead(e, c)
+    }
+
+    if c.Callee == "typed$" {
+        return ValueTyped(e, c)
+    }
+
+    if c.Callee == "before$" {
+        a = Evaluate(e, c.Args[0], NoType())
+        b = Convert(e, Evaluate(e, c.Args[1], NoType()), a.Type)
+        return Value(BoolType(), SortsBefore(e, a.Type, a.Ir, b.Ir), false)
+    }
+
+    if c.Callee == "sum$" {
+        // Q8: a `float`'s sum, added in `double`, is rounded once
+        sum = Evaluate(e, c.Args[0], NoType())
+        return SumsFloats(e, c) ? Value(FloatType(), Got(e, "fptrunc double {sum.Ir} to float"), false) : sum
+    }
+
+    if c.Callee == "mean$" {
+        return MeanOf(e, c)
+    }
+
+    if c.Callee == "average$" {
+        return AverageOf(e, c)
+    }
+
+    if c.Callee == "at$" {
+        return Loose(e, RowAt(e, c))
+    }
+
+    return Loose(e, RowsOrdered(e, c))
+}
+
+// Q8: whether the sum the call reads adds `float` values.
+bool SumsFloats(Emit e, Call c) => e.Query.Floats.ContainsKey(RootName(c.Args[0]))
+
+// Q1: the value of a variable read for the last time, with the count the variable held, so that a row goes into a list with no count of its own. In
+// the scope that declares the variable the scope lets go of it no more; in one inside it the variable is left empty. A variable of a type that is not
+// counted or whose empty value is no value of it is read as any other.
+Value | Fail LastRead(Emit e, Call c) {
+    id = NameOf(c.Args[0])
+    at = Find(e, id)
+    if at < 0 {
+        return Fail(c.Line, "unknown-name", NoneInSight(id))
+    }
+
+    v = e.Vars[at]
+    v.Read = true
+    if !Counted(e, v.Type) || IsWeak(v.Type) || e.Known.ContainsKey(v.Slot) {
+        return Evaluate(e, c.Args[0], NoType())
+    }
+
+    ir = Ir(v.Type)
+    if v.Depth == e.Depth {
+        e.Vars[at] = Var(v.Id, v.Type, v.Mut, 2, v.Line, v.Depth, v.Slot, true, v.Live)
+        return Loose(e, Value(v.Type, Got(e, "load {ir}, ptr {v.Slot}"), false))
+    }
+
+    if v.Type != StringType() && !IsList(v.Type) && !IsMap(v.Type) && !IsNullable(e, v.Type) {
+        return Evaluate(e, c.Args[0], NoType())
+    }
+
+    value = Value(v.Type, Got(e, "load {ir}, ptr {v.Slot}"), false)
+    Line(e, "  store {ir} {Nothing(e, v.Type)}, ptr {v.Slot}")
+    return Loose(e, value)
+}
+
+// Q6, Q8: the sum divided by the count, which is above 0: a `float`'s and a `decimal`'s own type, a `double` of any other.
+Value | Fail MeanOf(Emit e, Call c) {
+    sum = Evaluate(e, c.Args[0], NoType())
+    count = Evaluate(e, c.Args[1], NoType())
+    return Divided(e, c, sum, count)
+}
+
+Value | Fail Divided(Emit e, Call c, Value sum, Value count) {
+    if IsDecimal(sum.Type) {
+        return DecimalOperation(e, "/", sum, count, false, false, c.Line)
+    }
+
+    total = ToReal(e, sum, DoubleType())
+    rows = ToReal(e, count, DoubleType())
+    mean = Got(e, "fdiv double {total.Ir}, {rows.Ir}")
+    if SumsFloats(e, c) {
+        return Value(FloatType(), Got(e, "fptrunc double {mean} to float"), false)
+    }
+
+    return Value(DoubleType(), mean, false)
+}
+
+// Q8: the sum divided by the count, or null for a count of 0.
+Value | Fail AverageOf(Emit e, Call c) {
+    sum = Evaluate(e, c.Args[0], NoType())
+    count = Evaluate(e, c.Args[1], NoType())
+    mean = IsDecimal(sum.Type) ? sum.Type : SumsFloats(e, c) ? FloatType() : DoubleType()
+    type = Nullable(e, mean)
+    slot = NewSlot(e, Ir(type))
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  store {Ir(type)} {Nothing(e, type)}, ptr {slot}")
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {count.Ir}, 0")}, label %{done}, label %{some}")
+    Open(e, some)
+    value = Divided(e, c, sum, count)
+    Line(e, "  store {Ir(type)} {MakeUnion(e, type, mean, value.Ir)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(type, Got(e, "load {Ir(type)}, ptr {slot}"), false)
+}
+
+// Q3: the row of a `join`'s second source at the position, or null for a position of -1, a row of the first source that has none.
+Value | Fail RowAt(Emit e, Call c) {
+    items = Evaluate(e, c.Args[0], NoType())
+    position = Evaluate(e, c.Args[1], NoType())
+    item = ItemType(e, items.Type)
+    type = Nullable(e, item)
+    slot = NewSlot(e, Ir(type))
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  store {Ir(type)} {Nothing(e, type)}, ptr {slot}")
+    Line(e, "  br i1 {Got(e, "icmp slt i32 {position.Ir}, 0")}, label %{done}, label %{some}")
+    Open(e, some)
+    place = Got(e, "getelementptr {Ir(item)}, ptr {ItemsOf(e, items.Ir)}, i64 {Got(e, "sext i32 {position.Ir} to i64")}")
+    row = Value(item, Got(e, "load {Ir(item)}, ptr {place}"), false)
+    Retained(e, row)
+    whole = Convert(e, row, type)
+    Line(e, "  store {Ir(type)} {whole.Ir}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(type, Got(e, "load {Ir(type)}, ptr {slot}"), false)
+}
+
+// ---- `order by` ------------------------------------------------------------------------------------------------------------------------
+
+// Q4: the positions of the rows in the order of their keys, a list of `int`: `order$ad(keys, most, skipped)`, one letter for each key, ascending or
+// descending, the lists of the keys, and where fewer rows are read than there are, how many and how many of them are passed over.
+Value | Fail RowsOrdered(Emit e, Call c) {
+    turns = After(c.Callee, 6)
+    keys = turns.Bytes.Count
+    mut types = List<string>()
+    mut given = List<string>()
+    for i in 0..<keys {
+        list = Evaluate(e, c.Args[i], NoType())
+        types.Add(TypeName(ItemType(e, list.Type)))
+        given.Add("ptr {list.Ir}")
+    }
+
+    few = c.Args.Count > keys
+    if few {
+        count = Evaluate(e, c.Args[keys], NoType())
+        mut most = Got(e, "sext i32 {count.Ir} to i64")
+        if c.Args.Count > keys + 1 {
+            skipped = Evaluate(e, c.Args[keys + 1], NoType())
+            passed = Got(e, "select i1 {Got(e, "icmp sgt i32 {skipped.Ir}, 0")}, i32 {skipped.Ir}, i32 0")
+            most = Got(e, "add i64 {most}, {Got(e, "zext i32 {passed} to i64")}")
+        }
+
+        given.Add("i64 {most}")
+    }
+
+    kind = few ? "query.few" : "query.order"
+    name = SortNamed(e, "{kind}#{turns}!{string.Join("!", types)}")
+    return Value(ListOf("int"), Got(e, "call ptr {name}({string.Join(", ", given)})"), false)
+}
+
+// The types of the keys a sort of rows names, behind the letters of their directions.
+List<Type> KeysOf(Emit e, string key) {
+    parts = key.Split("!")
+    mut types = List<Type>()
+    for i in 1..<parts.Count {
+        types.Add(KeyType(e, parts[i]))
+    }
+
+    return types
+}
+
+// Q4: the sort of rows, each the values of its keys and its position (SortFor).
+SortOf RowsSort(Emit e, string key) {
+    types = KeysOf(e, key)
+    mut fields = ""
+    mut long size = 0
+    mut long align = 4
+    for t in types {
+        measured = Measure(e, t)
+        size = Round(size, measured.Align) + measured.Bytes
+        align = measured.Align > align ? measured.Align : align
+        fields = "{fields}{Ir(t)}, "
+    }
+
+    size = Round(Round(size, 4) + 4, align)
+    return SortOf("rows#{key}", "\{ {fields}i32 }", SortNamed(e, "query.less#{key}"), size, align)
+}
+
+// Q4: the function of the module that gives the positions of the rows in the order of their keys: the keys of each row beside its position, sorted
+// without a buffer by the keys in turn and by the position where all are equal, so that rows of equal keys keep the order they came in. The keys stand
+// in the lists the loop filled, which hold their counts. Where half of the rows or fewer are read, the first of them are kept as a heap whose
+// greatest stands on top, which each row before it takes the place of, as Rust's `BinaryHeap` keeps the least of many and as C#'s `OrderBy` before
+// `Take` sorts no more than it gives. The number read is above 0: the query's writer puts the ordered rows behind a test of the count of `take`.
+void OrderBody(Emit e, string name, string key, bool few) {
+    types = KeysOf(e, key)
+    alone = !few && types.Count == 1
+    turned = key.StartsWith("d")
+    if alone && types[0] == StringType() {
+        OrderTexts(e, name, turned)
+        return
+    }
+
+    sort = RowsSort(e, key)
+    row = sort.Item
+    ending = Group(e, "unstable", sort)
+    all = SomeRows(e)
+    counted = alone && IsCounted(e, types[0]) ? OrderCounted(e, all, types[0], turned) : ""
+    most = "%a{types.Count}"
+    mut n = all
+    mut fewer = ""
+    if few {
+        fewer = Got(e, "icmp sle i64 {Got(e, "shl i64 {most}, 1")}, {all}")
+        n = Got(e, "select i1 {fewer}, i64 {most}, i64 {all}")
+    }
+
+    bytes = Got(e, "mul i64 {n}, {sort.Bytes}")
+    rows = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {bytes})")
+    mut lists = List<string>()
+    for i in 0..<types.Count {
+        lists.Add(ItemsOf(e, "%a{i}"))
+    }
+
+    fill = EachTo(e, n)
+    Line(e, "  store {row} {RowOfKeys(e, types, row, lists, fill.Index)}, ptr {Got(e, "getelementptr {row}, ptr {rows}, i64 {fill.Index}")}")
+    NextTo(e, fill)
+    if few {
+        picked = Label(e)
+        sorted = Label(e)
+        Line(e, "  br i1 {fewer}, label %{picked}, label %{sorted}")
+        Open(e, picked)
+        half = Got(e, "lshr i64 {n}, 1")
+        heap = EachTo(e, half)
+        first = Got(e, "sub i64 {Got(e, "sub i64 {half}, 1")}, {heap.Index}")
+        Line(e, "  call void @stage1.sort.sift{ending}(ptr {rows}, i64 {first}, i64 {n})")
+        NextTo(e, heap)
+        pick = EachTo(e, Got(e, "sub i64 {all}, {n}"))
+        made = RowOfKeys(e, types, row, lists, Got(e, "add i64 {n}, {pick.Index}"))
+        before = Label(e)
+        onward = Label(e)
+        Line(e, "  br i1 {Got(e, "call i1 {sort.Less}({row} {made}, {row} {Got(e, "load {row}, ptr {rows}")})")}, label %{before}, label %{onward}")
+        Open(e, before)
+        Line(e, "  store {row} {made}, ptr {rows}")
+        Line(e, "  call void @stage1.sort.sift{ending}(ptr {rows}, i64 0, i64 {n})")
+        Line(e, "  br label %{onward}")
+        Open(e, onward)
+        NextTo(e, pick)
+        Line(e, "  br label %{sorted}")
+        Open(e, sorted)
+    }
+
+    Line(e, "  call void @stage1.sort.unstable{ending}(ptr {rows}, i64 {n})")
+    room = counted == "" ? Positions(e, n) : counted
+    put = EachTo(e, n)
+    place = Got(e, "load i32, ptr {Got(e, "getelementptr {row}, ptr {rows}, i64 {put.Index}, i32 {types.Count}")}")
+    Line(e, "  store i32 {place}, ptr {Got(e, "getelementptr i32, ptr {room}, i64 {put.Index}")}")
+    NextTo(e, put)
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {rows}, i64 {bytes})")
+    Line(e, "  ret ptr {Got(e, "call ptr {Fn(e, "std.ListTakeOver.")}(ptr {room}, i64 {n})")}")
+    mut params = List<string>()
+    for i in 0..<types.Count {
+        params.Add("ptr %a{i}")
+    }
+
+    if few {
+        params.Add("i64 {most}")
+    }
+
+    Close(e, "define internal ptr @\"stage1.{name}\"({string.Join(", ", params)}) \{")
+}
+
+// The count of the rows, an `i64`, at the start of a function of OrderBody, which gives no list where there are none.
+string SomeRows(Emit e) {
+    count = ListCount(e, "%a0")
+    some = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i32 {count}, 0")}, label %{some}, label %{none}")
+    Open(e, none)
+    Line(e, "  ret ptr null")
+    Open(e, some)
+    return Got(e, "sext i32 {count} to i64")
+}
+
+// The items of a list of `n` positions, whose refusal raises `allocation-failed` (M9).
+string Positions(Emit e, string n) {
+    asked = Asked(e)
+    room = Got(e, "call ptr {Fn(e, "std.ListAllocate.")}(i64 {n}, i64 4, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {room}, null"), asked)
+    return room
+}
+
+// Q4: the body of OrderBody's function for one string key, the strings of the list `%a0`, as the C# emitter's `OrderTexts` writes it (issue
+// K1355): pairs of a key's first bytes and its position, sorted as `SortBy` sorts them (KeyTexts), which leaves the positions of equal keys rising.
+// Descending, the keys are first copied from the last to the first, so that the sorted positions read from their end name falling keys, and equal
+// ones in the order they came in.
+void OrderTexts(Emit e, string name, bool turned) {
+    n = SomeRows(e)
+    mut items = ItemsOf(e, "%a0")
+    bytes = Got(e, "mul i64 {n}, {(turned ? 32 : 16)}")
+    block = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {bytes})")
+    last = Got(e, "sub i64 {n}, 1")
+    mut pairs = block
+    if turned {
+        turn = EachTo(e, n)
+        from = Got(e, "getelementptr %kz.str, ptr {items}, i64 {Got(e, "sub i64 {last}, {turn.Index}")}")
+        Line(e, "  store %kz.str {Got(e, "load %kz.str, ptr {from}")}, ptr {Got(e, "getelementptr %kz.str, ptr {block}, i64 {turn.Index}")}")
+        NextTo(e, turn)
+        items = block
+        pairs = Got(e, "getelementptr %kz.str, ptr {block}, i64 {n}")
+    }
+
+    Line(e, "  call void {SortNamed(e, "sort.keytexts")}(ptr {pairs}, i64 {n}, ptr {items}, i64 0, i32 16, i64 {n})")
+    room = Positions(e, n)
+    put = EachTo(e, n)
+    mut place = Got(e, "load i64, ptr {Got(e, "getelementptr \{ i64, i64 }, ptr {pairs}, i64 {put.Index}, i32 1")}")
+    mut to = put.Index
+    if turned {
+        place = Got(e, "sub i64 {last}, {place}")
+        to = Got(e, "sub i64 {last}, {to}")
+    }
+
+    Line(e, "  store i32 {Got(e, "trunc i64 {place} to i32")}, ptr {Got(e, "getelementptr i32, ptr {room}, i64 {to}")}")
+    NextTo(e, put)
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {block}, i64 {bytes})")
+    Line(e, "  ret ptr {Got(e, "call ptr {Fn(e, "std.ListTakeOver.")}(ptr {room}, i64 {n})")}")
+    Close(e, "define internal ptr @\"stage1.{name}\"(ptr %a0) \{")
+}
+
+// Q4: the `n` rows of one key that is a whole number, the numbers of the list `%a0`, in order where the keys are counted and not compared, as
+// `SortBy` counts them (KeysCounted, issue K1355); the code goes on where they are not, and the result is the block of positions it fills.
+// Descending, the keys and the positions are read from the last to the first, and the sorted positions turned round.
+string OrderCounted(Emit e, string n, Type key, bool turned) {
+    width = Measure(e, key).Bytes
+    room = Positions(e, n)
+    last = Got(e, "sub i64 {n}, 1")
+    number = EachTo(e, n)
+    place = turned ? Got(e, "sub i64 {last}, {number.Index}") : number.Index
+    Line(e, "  store i32 {Got(e, "trunc i64 {place} to i32")}, ptr {Got(e, "getelementptr i32, ptr {room}, i64 {number.Index}")}")
+    NextTo(e, number)
+    items = ItemsOf(e, "%a0")
+    from = turned ? Got(e, "getelementptr {Ir(key)}, ptr {items}, i64 {last}") : items
+    stride = turned ? -width : width
+    ordered = Label(e)
+    compared = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {SortNamed(e, "sort.counted#4#{stride}#{TypeName(key)}")}(ptr {room}, i64 {n}, ptr {from})")}, label %{ordered}, label %{compared}")
+    Open(e, ordered)
+    if turned {
+        swap = EachTo(e, Got(e, "lshr i64 {n}, 1"))
+        one = Got(e, "getelementptr i32, ptr {room}, i64 {swap.Index}")
+        other = Got(e, "getelementptr i32, ptr {room}, i64 {Got(e, "sub i64 {last}, {swap.Index}")}")
+        x = Got(e, "load i32, ptr {one}")
+        y = Got(e, "load i32, ptr {other}")
+        Line(e, "  store i32 {y}, ptr {one}")
+        Line(e, "  store i32 {x}, ptr {other}")
+        NextTo(e, swap)
+    }
+
+    Line(e, "  ret ptr {Got(e, "call ptr {Fn(e, "std.ListTakeOver.")}(ptr {room}, i64 {n})")}")
+    Open(e, compared)
+    return room
+}
+
+// The keys of the row at the position, from the items of their lists, and the position beside them.
+string RowOfKeys(Emit e, List<Type> types, string row, List<string> lists, string at) {
+    mut filled = "undef"
+    for i in 0..<types.Count {
+        t = Ir(types[i])
+        key = Got(e, "load {t}, ptr {Got(e, "getelementptr {t}, ptr {lists[i]}, i64 {at}")}")
+        filled = Got(e, "insertvalue {row} {filled}, {t} {key}, {i}")
+    }
+
+    return Got(e, "insertvalue {row} {filled}, i32 {Got(e, "trunc i64 {at} to i32")}, {types.Count}")
+}
+
+// The opening of a walk of the positions from 0 to below `count`, an `i64`; the code after it, up to NextTo, runs for each.
+Each EachTo(Emit e, string count) {
+    counter = NewSlot(e, "i64")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  store i64 0, ptr {counter}")
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    at = Got(e, "load i64, ptr {counter}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {at}, {count}")}, label %{body}, label %{done}")
+    Open(e, body)
+    return Each(counter, check, done, "", at)
+}
+
+void NextTo(Emit e, Each each) {
+    Line(e, "  store i64 {Got(e, "add i64 {each.Index}, 1")}, ptr {each.Counter}")
+    Line(e, "  br label %{each.Check}")
+    Open(e, each.Done)
+}
+
+// Q4: whether the row `%a0` sorts before `%a1`: by the first key that tells them apart, turned where it is descending, and by their positions where
+// none does. One key that `<` orders as an integer of 64 bits or fewer stands above the position in one integer, compared once, as PairLess does for
+// `SortBy`; a descending one with its bits turned.
+void RowLess(Emit e, string name, string key) {
+    types = KeysOf(e, key)
+    row = RowsSort(e, key).Item
+    header = "define internal i1 @\"stage1.{name}\"({row} %a0, {row} %a1) \{"
+    one = types[0]
+    if types.Count == 1 && (IsInteger(one) || IsEnum(one) || (IsTime(TypeName(one)) && Measure(e, one).Bytes == 8)) {
+        unsigned = IsInteger(one) && !IsSigned(one)
+        wide = "i{Measure(e, one).Bytes * 8 + 32}"
+        turned = key.StartsWith("d")
+        extend = unsigned ? "zext" : "sext"
+        less = unsigned ? "ult" : "slt"
+        left = PackedRow(e, "%a0", row, Ir(one), wide, extend, turned)
+        right = PackedRow(e, "%a1", row, Ir(one), wide, extend, turned)
+        Line(e, "  ret i1 {Got(e, "icmp {less} {wide} {left}, {right}")}")
+        Close(e, header)
+        return
+    }
+
+    turns = key.Bytes
+    for i in 0..<types.Count {
+        t = Ir(types[i])
+        text = types[i] == StringType()
+        less = text ? "" : OtherHelper(e, "less", types[i])
+        descending = turns[i] == 100
+        first = descending ? "%a1" : "%a0"
+        second = descending ? "%a0" : "%a1"
+        x = Got(e, "extractvalue {row} {first}, {i}")
+        y = Got(e, "extractvalue {row} {second}, {i}")
+        before = Label(e)
+        other = Label(e)
+        after = Label(e)
+        same = Label(e)
+        // two strings are read once (issue K1355)
+        order = text ? Got(e, "call i32 {Fn(e, "rt.common.Order.")}({t} {x}, {t} {y})") : ""
+        below = text ? "icmp slt i32 {order}, 0" : "call i1 {less}({t} {x}, {t} {y})"
+        above = text ? "icmp sgt i32 {order}, 0" : "call i1 {less}({t} {y}, {t} {x})"
+        Line(e, "  br i1 {Got(e, below)}, label %{before}, label %{other}")
+        Open(e, before)
+        Line(e, "  ret i1 true")
+        Open(e, other)
+        Line(e, "  br i1 {Got(e, above)}, label %{after}, label %{same}")
+        Open(e, after)
+        Line(e, "  ret i1 false")
+        Open(e, same)
+    }
+
+    a = Got(e, "extractvalue {row} %a0, {types.Count}")
+    b = Got(e, "extractvalue {row} %a1, {types.Count}")
+    Line(e, "  ret i1 {Got(e, "icmp ult i32 {a}, {b}")}")
+    Close(e, header)
+}
+
+// The key of a row above its position in one integer.
+string PackedRow(Emit e, string value, string row, string key, string wide, string extend, bool turned) {
+    mut high = Got(e, "{extend} {key} {Got(e, "extractvalue {row} {value}, 0")} to {wide}")
+    if turned {
+        high = Got(e, "xor {wide} {high}, -1")
+    }
+
+    position = Got(e, "zext i32 {Got(e, "extractvalue {row} {value}, 1")} to {wide}")
+    return Got(e, "or {wide} {Got(e, "shl {wide} {high}, 32")}, {position}")
+}
+
+// The body of a function of the module that only a query calls: the order of its rows, whether one sorts before another, and what lets go of the value
+// of a variable in front of its loops at a way out of them (CellTyped).
+void QueryPartBody(Emit e, string key) {
+    parts = key.Split("#")
+    if parts[0] == "query.order" || parts[0] == "query.few" {
+        OrderBody(e, key, parts[1], parts[0] == "query.few")
+        return
+    }
+
+    if parts[0] == "query.less" {
+        RowLess(e, key, parts[1])
+        return
+    }
+
+    type = KeyType(e, parts[1])
+    Released(e, Value(type, Got(e, "load {Ir(type)}, ptr %a0"), false))
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{key}\"(ptr %a0) \{")
+}
+
+// ---- the texts ---------------------------------------------------------------------------------------------------------------------------
+
+// Q1, Q7: a text as the program can read it: "a row of the query" for a name the parser gave a variable in front of a query's loops, and the type of
+// the rows in braces, which no program names, as its fields, `{ int Id, string City }`.
+string QueryShown(string text) {
+    mut shown = text
+    while shown.Contains("Row$") {
+        shown = RowShown(shown, shown.IndexOf("Row$") ?? 0)
+    }
+
+    return NamesShown(shown)
+}
+
+// The text with the name of a row's type at the place written as its fields, with their types where the text has them.
+string RowShown(string text, int at) {
+    bytes = text.Bytes
+    mut end = at + 4
+    while end < bytes.Count && (IsLetter(bytes[end]) || IsDigit(bytes[end]) || bytes[end] == 36) {
+        end = end + 1
+    }
+
+    names = text.Substring(at + 4, end - at - 4).Split("$")
+    mut types = List<string>()
+    if end < bytes.Count && bytes[end] == 60 {
+        mut depth = 0
+        mut from = end + 1
+        mut open = true
+        while open && end < bytes.Count {
+            b = bytes[end]
+            if b == 60 || b == 40 || b == 123 {
+                depth = depth + 1
+            } else if b == 62 && bytes[end - 1] == 61 {
+                depth = depth + 0 // the arrow of a function's type
+            } else if b == 62 || b == 41 || b == 125 {
+                depth = depth - 1
+            }
+
+            if (b == 44 && depth == 1) || depth == 0 {
+                types.Add(text.Substring(from, end - from).Trim())
+                from = end + 1
+            }
+
+            open = depth > 0
+            end = end + 1
+        }
+    }
+
+    mut fields = List<string>()
+    for i in 0..<names.Count {
+        fields.Add(i < types.Count ? "{types[i]} {names[i]}" : names[i])
+    }
+
+    rest = text.Substring(end, bytes.Count - end)
+    return "{text.Substring(0, at)}\{ {string.Join(", ", fields)} }{rest}"
+}
+
+// The text with each name of the parser's between backticks written as what it stands for.
+string NamesShown(string text) {
+    parts = text.Split("`")
+    if !text.Contains("$") {
+        return text
+    }
+
+    mut shown = List<string>()
+    mut i = 0
+    mut out = parts[0]
+    while i + 1 < parts.Count {
+        i = i + 1
+        if IsHiddenName(parts[i]) && i + 1 < parts.Count {
+            stands = parts[i].StartsWith("source$") ? "the source of the query" : parts[i].StartsWith("with$") ? "the function of `aggregate`" : "a row of the query"
+            out = "{out}{stands}{parts[i + 1]}"
+            i = i + 1
+        } else {
+            out = "{out}`{parts[i]}"
+        }
+    }
+
+    shown.Add(out)
+    return shown[0]
+}
+
+// Whether the text is a name Hidden gave: small letters, a `$` and a number.
+bool IsHiddenName(string text) {
+    parts = text.Split("$")
+    if parts.Count != 2 || parts[0] == "" || parts[1] == "" {
+        return false
+    }
+
+    for b in parts[0].Bytes {
+        if b < 97 || b > 122 {
+            return false
+        }
+    }
+
+    for b in parts[1].Bytes {
+        if !IsDigit(b) {
+            return false
+        }
+    }
+
+    return true
+}

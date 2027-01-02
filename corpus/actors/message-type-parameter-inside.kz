@@ -1,0 +1,13 @@
+// expect: output
+// | 4 3!
+// rules: U10
+
+// inside the actor the method is called as any other, with no message
+actor Worker() {
+    pub R Run<R: Crosses>((int) => R block) => block(3)
+
+    pub string Both() => "{Run(n => n + 1)} {this.Run(n => "{n}!")}"
+}
+
+w = spawn Worker()
+print(w.Both())

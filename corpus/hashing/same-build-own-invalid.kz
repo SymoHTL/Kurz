@@ -1,0 +1,7 @@
+// expect: error no-bytes at 5
+// rules: H14
+
+// the read says `Invalid` of the bytes, and the type says it of the value
+match SameBuild.Read<int | Invalid>(Bytes()) {
+    else => print(1)
+}

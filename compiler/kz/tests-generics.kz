@@ -1,0 +1,352 @@
+// Generic functions and `data` types (T19, T27, T34).
+
+string Pick() => "T Pick<T>(T a, T b) => a\n"
+
+string First() => "T First<T>(List<T> xs) => xs[0]\n"
+
+test "a generic function is a function of the module for each list of type arguments, and none for the type parameters (T19)" {
+    program = "{Pick()}print(Pick(1, 2))\nprint(Pick(3, 4))\nprint(Pick(\"a\", \"b\"))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.Pick<int>.1\"(i32 %p0, i32 %p1)"))
+    check(Writes(program, "define internal %kz.str @\"f.Pick<string>.1\"(%kz.str %p0, %kz.str %p1)"))
+    check(!Writes(program, "Pick<T>"))
+    // the check of the body on its text leaves nothing in the module
+    check(!Writes("List<T> Two<T>(T x) \{\n    mut held = [x]\n    held.Add(x)\n    return held\n}\nprint(Two(\"a\").Count)\n", ".T\""))
+    check(!Writes("List<T> Two<T>(T x) \{\n    mut held = [x]\n    held.Add(x)\n    return held\n}\nprint(1)\n", "List<T>"))
+    check(Verdict("{Pick()}print(1)\n") == "ok true" && !Writes("{Pick()}print(1)\n", "Pick<T>"))
+}
+
+test "a copy names the copies its own calls need, and one that calls itself is one (T19, T34)" {
+    program = "{Pick()}T Twice<T>(T x) => Pick(x, x)\nvoid Down<T>(T x, int n) \{\n    if n > 0 \{\n        Down(x, n - 1)\n    }\n}\nprint(Twice(\"a\"))\nDown(1, 3)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"f.Pick<string>.1\"("))
+    check(!Writes(program, "Pick<int>"))
+}
+
+test "the body of a generic function is checked on its text, called or not (T19, T18, A4)" {
+    check(Verdict("T Bad<T>(T x) => 5\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("void Show<T>(T x) \{\n    print(x)\n}\nprint(1)\n") == "2 no-text")
+    check(Verdict("bool Same<T>(T a, T b) => a == b\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("int F<T>(T x) => x.Count\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("T F<T>(T x, bool b) \{\n    if b \{\n        return x\n    }\n}\nprint(1)\n") == "1 missing-return")
+    check(Verdict("bool Same<T>(List<T> a, List<T> b) => a == b\nprint(1)\n") == "1 not supported")
+    check(Verdict("bool Less<T>(T a, T b) => a < b\nprint(1)\n") == "1 type-mismatch")
+    // V9: a parameter with the name of a type parameter
+    check(Verdict("T Zero<T>(int T) => T.Make(f => 0)\nprint(1)\n") == "1 redeclared" && Verdict("int F<T>(T v,\n    int T) => 1\nprint(1)\n") == "2 redeclared")
+}
+
+test "arguments that are no literals give a type parameter one type, and the literals take it (T27)" {
+    check(Verdict("{Pick()}byte small = 7\nbyte r = Pick(small, 1)\nprint(r)\n") == "ok true")
+    check(Verdict("{Pick()}byte small = 7\nint i = 2\nprint(Pick(small, i))\n") == "4 cannot-infer")
+    // a class beside one derived from it gives the base, in both orders, from a list literal and from lambdas; two classes with a base that no
+    // argument has, and an interface beside a class that implements it, give none (K6, K10)
+    kin = "class A(int N)\nclass B(int M) : A\nclass C(int M) : A\n{Pick()}"
+    check(Writes("{kin}print(Pick(A(1), B(1, 2)).N)\n", "@\"f.Pick<A>.4\"("))
+    check(Writes("{kin}print(Pick(B(1, 2), A(1)).N)\n", "@\"f.Pick<A>.4\"("))
+    check(Verdict("{kin}print(Pick(B(1, 2), C(1, 3)).N)\n") == "5 cannot-infer")
+    check(Verdict("{kin}xs = [B(1, 2), A(3), C(4, 5)]\nprint(xs[0].N + xs[1].N)\n") == "ok true")
+    check(Verdict("{kin}print([B(1, 2), C(1, 3)].Count)\n") == "5 cannot-infer")
+    check(Verdict("{kin}U Of<U>(int n, (int) => U f, (int) => U g) => n > 0 ? f(n) : g(n)\nprint(Of(1, k => B(k, 2), k => A(k)).N)\n") == "ok true")
+    check(Verdict("interface Named \{\n    int Id()\n}\nclass D(int N) : Named \{\n    pub int Id() => N\n}\n{Pick()}Named n = D(1)\nprint(Pick(n, D(2)).Id())\n") == "9 cannot-infer")
+    check(Verdict("T? Last<T>(List<T> xs, Map<string, T> m) => m[\"a\"]\nprint(Last([1], Map<string, int>()))\n") == "ok true")
+    check(Verdict("int Size<T>(List<T> a, Map<string, T> m) => a.Count\nprint(Size(List<long>(), Map<string, int>()))\n") == "2 cannot-infer")
+    check(Verdict("{First()}print(First(5))\n") == "2 cannot-infer")
+    // a `null` for a parameter that names no type parameter gives none
+    check(Verdict("int F<T>(string? name) => 1\nprint(F(null))\n") == "2 cannot-infer")
+    check(Verdict("int F<T>(T? x) => 1\nprint(F(null))\n") == "2 type-mismatch")
+}
+
+// A test runs in an actor, whose stack is 2 MiB (U1), and the parser takes 44 KiB of it for a call inside another in a build without
+// optimisation, 73 where parentheses stand around the call: 40 of them stand on a stack of their own.
+actor DeepReader stack 16mb {
+    pub string Read(string text) => Verdict(text)
+}
+
+// `open` and `close` around `1`, 40 times.
+string Nested(string open, string close) {
+    mut text = "1"
+    for i in 0..<40 {
+        text = "{open}{text}{close}"
+    }
+
+    return text
+}
+
+test "a call inside another gives its type once, so that 40 levels take the time of 40 calls and not of two to the 40th (T27, issue K1159)" {
+    deep = spawn DeepReader()
+    check(deep.Read("data W<T>(T V)\nx = {Nested("W(", ")")}\nprint(x == x)\n") == "ok true")
+    check(deep.Read("class C<T>(T V)\nx = {Nested("C(", ")")}\nprint(x == x)\n") == "ok true")
+    check(deep.Read("T Same<T>(T x) => x\nprint({Nested("Same(", ")")})\n") == "ok true")
+    // the operators, whose operand is asked for its type too
+    check(deep.Read("T Same<T>(T x) => x\nint n = [1].Count\nprint(Same({Nested("-(n + ", ")")}))\n") == "ok true")
+    check(deep.Read("Secret<T> Same<T>(Secret<T> x) => x\nn = Secret(5)\nprint(Same({Nested("~(", ")").Replace("1", "n")}).Declassify())\n") == "ok true")
+    check(deep.Read("class A \{\n    pub T? Maybe<T>(T x) => x\n}\n\na = A()\nprint({Nested("(a.Maybe(", ") ?? 1)")})\n") == "ok true")
+    // a chain of calls, whose names a hasher's and a `TextBuilder`'s methods have too
+    for name in ["Next", "Finish", "ToString", "EnsureCapacity"] {
+        chain = Nested("", ".{name}()").Replace("1.", "a.")
+        check(deep.Read("class A \{\n    pub A {name}() => this\n}\n\nT Same<T>(T x) => x\na = A()\nprint(Same({chain}) == a)\n") == "ok true")
+    }
+}
+
+test "a type parameter in a union takes the cases the union does not name, and of a call its success alone (O4, T27)" {
+    lead = "data NotFound\nint | NotFound Find(int id) \{\n    if id == 1 \{\n        return 10\n    }\n    return NotFound\n}\n"
+    run = "int | NotFound Run() \{\n    List<int> got = F(Find(1))\n    print(got)\n    return 1\n}\nprint(1)\n"
+    check(Verdict("{lead}List<T> F<T>(T | string x) => List<T>()\n{run}") == "ok true")
+    check(Verdict("{lead}List<T> F<T>(T | NotFound x) => List<T>()\n{run}") == "ok true")
+    check(Verdict("List<T> F<T>(T | List<T> x) => List<T>()\nxs = [1, 2]\nList<int> ys = F(xs)\nprint(ys)\n") == "ok true")
+    check(Verdict("void F<T>(T | List<T> x) \{\n    print(1)\n}\nstring | List<int> v = \"a\"\nF(v)\n") == "5 cannot-infer")
+    check(Verdict("void F<T>(List<T>? x) \{\n    print(1)\n}\nList<int>? xs = [1]\nF(xs)\n") == "ok true")
+}
+
+test "a type parameter inside of a case of a union is given by an argument of the case's shape, by a list literal and by a lambda (T27, N1, O4)" {
+    head = "data Gone\ndata Box<T>(T Item)\nint A<V>(List<V>? r) => 1\n"
+    check(Verdict("{head}List<int>? Of() => null\nprint(A(Of()))\nprint(A([1]))\n") == "ok true")
+    check(Verdict("{head}int B<V>(List<V> | Gone r) => 1\nxs = [1]\nprint(B(xs))\nprint(B([\"a\"]))\n") == "ok true")
+    check(Verdict("{head}int B<V>(Box<V>? r) => 1\nprint(B(Box(1)))\n") == "ok true")
+    check(Verdict("int B<V>(List<string> | List<V> r) => 1\nxs = [1]\nprint(B(xs))\n") == "ok true")
+    check(Verdict("int B<V>(List<V>? r, V x) => 1\nlong n = 5\nprint(B([1, 2], n))\nprint(B(null, 3))\n") == "ok true")
+    check(Verdict("V? B<V>((() => V)? make) => null\nprint(B(() => 1) ?? 0)\n") == "ok true")
+    // a function that calls itself with its own union gives its own `V`, which the case the union writes alike holds
+    check(Verdict("int B<V>(List<V>? r, int n) => n == 0 ? 0 : 1 + B(r, n - 1)\nprint(B([1], 2))\n") == "ok true")
+    check(Verdict("{head}int B<V>(List<V> | Gone r, int n) => n == 0 ? 0 : 1 + B(r, n - 1)\nprint(B([1], 2))\n") == "ok true")
+    for held in ["V?", "V | Gone", "V | List<V>"] {
+        check(Verdict("{head}int B<V>({held} r, int n) => n == 0 ? 0 : 1 + B(r, n - 1)\nprint(B(1, 2))\n") == "ok true")
+    }
+
+    // a list literal is a `T` beside a written list that is not its own
+    check(Verdict("string B<T>(T | List<string> x) => \"\{T.Kind}\"\nprint(B([1]))\n") == "ok true")
+    check(Verdict("string B<T>(T | List<string> x) => \"\{T.Kind}\"\nprint(B([\"a\"]))\n") == "2 cannot-infer")
+    // another shape, a case the union writes itself, and two types for one type parameter
+    check(Verdict("{head}print(A(\"x\"))\n") == "4 cannot-infer")
+    check(Verdict("int B<V>(List<V> | List<string> r) => 1\nys = [\"a\"]\nprint(B(ys))\n") == "3 cannot-infer")
+    check(Verdict("int B<V>(List<V>? r, V x) => 1\nxs = [1]\nlong n = 5\nprint(B(xs, n))\n") == "4 cannot-infer")
+}
+
+test "a generic function that calls itself with a lambda keeps its type parameters apart from those of the call (T27)" {
+    go = "data Pair<A, B>(A First, B Second)\nint Go<T, U>(T value, (T) => Pair<T, U> run, int depth) => depth == 0 ? 1 : 1 + Go(run(value).Second, x => Pair(x, 5), depth - 1)\n"
+    check(Verdict("{go}print(Go(\"a\", x => Pair(x, false), 3))\n") == "ok true")
+    // the lambda gives a pair whose first part, an `int`, stands where the call's `T` does, which the first argument has made the `U` around it
+    check(Verdict("{go.Replace("Pair(x, 5)", "Pair(5, x)")}print(Go(\"a\", x => Pair(x, false), 3))\n") == "2 type-mismatch")
+}
+
+test "literals alone give the type a constant expression of them has (T27, L10, L17, M11)" {
+    check(Writes("{Pick()}print(Pick(1, 2L))\n", "@\"f.Pick<long>.1\"("))
+    check(Verdict("{Pick()}print(Pick(1U, 2))\n") == "2 cannot-infer")
+    check(Writes("{Pick()}print(Pick(1, 2.5))\n", "@\"f.Pick<double>.1\"("))
+    check(Verdict("{Pick()}print(Pick(1, \"a\"))\n") == "2 cannot-infer")
+    check(Writes("{First()}print(First([1, 2L]))\n", "@\"f.First<long>.1\"("))
+    check(Verdict("{First()}print(First([]))\n") == "2 cannot-infer")
+    check(Writes("T Id<T>(T x) => x\nprint(Id([1, 2]).Count)\n", "@\"f.Id<List<int>>.1\"("))
+    check(Verdict("{Pick()}print(Pick(null, 1))\n") == "2 type-mismatch")
+}
+
+test "a type parameter with the name of an earlier one of its list is redeclared at its line, and a call says nothing more (V9, T19, T35)" {
+    check(Verdict("int F<T, T>(T a) => 1\nprint(F(1))\n") == "1 redeclared")
+    check(Verdict("int F<T, T>(T a) => 1\nprint(1)\n") == "1 redeclared")
+    check(Verdict("int F<T,\n    T>(T a) => 1\nprint(1)\n") == "2 redeclared")
+    check(ErrorText("int F<T, T>(T a) => 1\nprint(1)\n") == "the type parameter `T` is declared already (V9, T19)")
+    check(Verdict("class Box<T, T>(T Item)\nprint(Box(1).Item)\n") == "1 redeclared")
+    check(Verdict("data Pair<A, A>(A One)\nprint(Pair(1).One)\n") == "1 redeclared")
+    check(Verdict("class Box<T>(T Item) \{\n    pub int Put<U, U>(U other) => 1\n}\nprint(Box(1).Put(2))\n") == "2 redeclared")
+    check(Verdict("data Pair<A>(A One) \{\n    pub int Put<U, U>(U other) => 1\n}\nprint(Pair(1).Put(2))\n") == "2 redeclared")
+    check(Verdict("void F<const int N, const int N>() \{\n    print(N)\n}\nF<1, 2>()\n") == "1 redeclared")
+    check(Verdict("void F<T, const int T = 3>(T a) \{\n    print(1)\n}\nF(1)\n") == "1 redeclared")
+    // one name in two lists
+    check(Verdict("int F<T>(T a) => 1\nint G<T>(T a) => 2\nprint(F(1) + G(2))\n") == "ok true")
+}
+
+test "a call that gives a type parameter no type, of a declaration with an error of its own, reports that one (E1, T27)" {
+    check(Verdict("int Size<K>(Nope rows) => 1\nprint(Size(3))\n") == "1 unknown-name")
+    check(Verdict("int Size<K>(Nope rows) => 1\nprint(Size(null))\n") == "1 unknown-name")
+    check(Verdict("int Size<K>(Nope rows) => 1\nprint(Size(x => x))\n") == "1 unknown-name")
+    check(Verdict("int Size<K>(int n, Nope rows) => 1\nprint(Size(rows: 3, n: 1))\n") == "1 unknown-name")
+    check(Verdict("Nope Made<K>(int n) => n\nprint(Made(3))\n") == "1 unknown-name")
+    check(Verdict("int Of<K>(Map<K, int> m) => 1\nprint(Of(3))\n") == "1 type-mismatch")
+    check(Verdict("class Box<T>(Nope Item)\nprint(Box(1))\n") == "1 unknown-name")
+    check(Verdict("data Pair<A>(Nope Item, int Other)\nprint(Pair(1, 2).Other)\n") == "1 unknown-name")
+    check(Verdict("class Box(int N) \{\n    pub int Put<U>(Nope other) => 1\n}\nprint(Box(1).Put(2))\n") == "2 unknown-name")
+    check(Verdict("int Size<K>(Nope rows, (K) => int f) => 1\nprint(Size(1, x => x))\n") == "1 unknown-name")
+    // a sound declaration, and a call whose type parameters are written
+    check(Verdict("int Size<K>(int n) => n\nprint(Size(3))\n") == "2 cannot-infer")
+    check(Verdict("int Size<K>(List<K> n) => 1\nprint(Size(3))\n") == "2 cannot-infer")
+    check(Verdict("int Size<K>(int n) => n\nprint(Size<int>(3))\n") == "ok true")
+}
+
+test "a call writes its type arguments, as an expression and as a statement (T19)" {
+    check(Writes("{Pick()}print(Pick<long>(1, 2))\n", "@\"f.Pick<long>.1\"("))
+    check(Verdict("{Pick()}Pick<string>(\"a\", \"b\")\nprint(1)\n") == "ok true")
+    check(Verdict("a = 1\nb = 2\nprint(a < b)\n") == "ok true")
+    // a list of literals and names between `<` and `>` before a `(` is one of type arguments, and no two comparisons
+    pair = "bool Both(bool x, bool y) => x && y\na = 1\nc = 2\nd = 3\n"
+    check(Verdict("{pair}print(Both(a < 64, c > (d)))\n") == "5 argument-mismatch" && Verdict("{pair}print(a < 64 && c > (d))\n") == "ok true")
+    check(Verdict("T Make<T>(int n) => Make<T>(n)\nprint(1)\n") == "ok true")
+    check(Verdict("{Pick()}print(Pick<int, int>(1, 2))\n") == "2 syntax")
+    check(Verdict("{Pick()}print(Pick(1))\n") == "2 argument-mismatch")
+}
+
+test "a member that a type with its type arguments does not have is unknown-name at its line, and a comparison before a `.` stays one (T19, V10)" {
+    pair = "data Pair<A, B>(A First, B Second)\nclass Held<T>(T V)\ndata D(int V)\n"
+    for type in ["Pair<int, string>", "Pair<Pair<int, int>, List<int>>", "Held<int?>", "List<int>", "Map<int, string>"] {
+        check(Verdict("{pair}print({type}.Nope())\n") == "4 unknown-name")
+        check(ErrorText("{pair}print({type}.Nope(1, 2))\n") == "`{type}` has no member `Nope` (V10)")
+        check(Verdict("{pair}{type}.Nope()\n") == "4 unknown-name" && ErrorText("{pair}{type}.Nope()\n") == "`{type}` has no member `Nope` (V10)")
+    }
+
+    // a core word names a member too, one of the result is not asked, and a hole reads the call as any other
+    check(ErrorText("{pair}print(Held<int>.match().V)\n") == "`Held<int>` has no member `match` (V10)")
+    check(ErrorText("{pair}print(\"\{Held<int>.Nope()}\")\n") == "`Held<int>` has no member `Nope` (V10)")
+
+    // the type is read first
+    check(Verdict("{pair}print(Zed<int>.Nope())\n") == "4 unknown-name" && Verdict("{pair}print(Held<int, int>.Nope())\n") == "4 syntax")
+    check(ErrorText("{pair}print(Zed<int>.Nope())\n") == "no type named `Zed` is visible here (V10)")
+    check(Verdict("{pair}print(D<int>.Nope())\n") == "4 syntax")
+
+    // no type arguments: a comparison, and a list that no member's call follows
+    check(Verdict("{pair}low = 3\nd = D(4)\nprint(low < d.V)\n") == "ok true")
+    check(Verdict("{pair}print(Held<int>.Nope)\n") == "4 syntax")
+
+    // the calls of R15 are statements as well
+    check(VerdictWith("raw \{\n    List<int>.Allocate(3)\n}\nprint(1)\n", ["raw"]) == "ok true")
+}
+
+test "a function of a name of the library, named without a call, is told as one, and a name it does not have stays unknown (F11, V10, issue K1412)" {
+    for named in ["int.Parse", "duration.FromSeconds", "string.Join"] {
+        check(Verdict("f = {named}\nprint(1)\n") == "1 syntax" && ErrorText("f = {named}\nprint(1)\n") == "`{named}` is a function, and no value stands here (F11)")
+    }
+
+    for named in ["File.ReadAll", "File.Exists", "Directory.List", "Path.Combine", "Environment.Args", "Environment.NextSignal", "Stdin.ReadKey", "Log.Information"] {
+        check(StdVerdict("f = {named}\nprint(1)\n", CrashLibrary(), "").StartsWith("a.kz 1 syntax"))
+    }
+
+    for named in ["int.Nope", "duration.Nope", "string.Nope", "File.Nope", "Path.Nope", "Environment.Nope", "Stdin.Nope"] {
+        check(Verdict("f = {named}\nprint(1)\n") == "1 unknown-name")
+    }
+
+    // a name of the program's own is no library's
+    check(Verdict("class A(int N) \{\n    pub static int Of() => 1\n}\nf = A.Of\nprint(1)\n") != "4 syntax" && Verdict("enum E \{ A }\nf = E.Of\nprint(1)\n") == "2 unknown-name")
+}
+
+test "a member that a core type does not have is unknown-name behind its name alone, and the name alone is no value (V10, T10)" {
+    for type in ["Bytes", "Entry", "Fence", "List", "Map", "TextBuilder"] {
+        check(ErrorText("print({type}.Nope())\n") == "`{type}` has no member `Nope` (V10)")
+        check(Verdict("\n{type}.Nope()\n") == "2 unknown-name" && ErrorText("{type}.Nope()\n") == "`{type}` has no member `Nope` (V10)")
+        // an `Entry` is a `data` type, whose text it has
+        check(Verdict("print({type}.Nope)\n") == "1 unknown-name")
+        check(ErrorText("print({type}.Nope)\n") == (type == "Entry" ? "`Entry` is a type and has no member `Nope` (D1, V10)" : "`{type}` has no member `Nope` (V10)"))
+    }
+
+    // K7: a field and a property of the name stand before the type
+    for held in ["class Own(() => int Map) \{\n", "class Own(int N) \{\n    pub () => int Map => () => N\n"] {
+        check(!ErrorText("{held}    pub int Asks() => Map.Nope()\n}\n").Contains("`Map` has no member"))
+    }
+
+    check(Verdict("class Own(List<int> Map) \{\n    pub int Asks() => Map.Count\n}\nprint(Own([1]).Asks())\n") == "ok true")
+    check(Verdict("print(Bytes)\n") == "1 syntax" && Verdict("print(Bytes?.Nope())\n") == "1 syntax" && Verdict("print(List.Nope().More())\n") == "1 unknown-name")
+}
+
+test "a type argument that grows each time it comes back is `growing-type-argument` at its call (T34)" {
+    check(Verdict("void Deep<T>(T x, int n) \{\n    if n > 0 \{\n        Deep([x], n - 1)\n    }\n}\nprint(1)\n") == "3 growing-type-argument")
+    check(Verdict("void A<T>(T x) \{\n    B([x])\n}\nvoid B<U>(U y) \{\n    A(y)\n}\nprint(1)\n") == "2 growing-type-argument")
+    check(Verdict("void A<T>(T x) \{\n    B([x])\n}\nvoid B<U>(List<U> y) \{\n    A(y[0])\n}\nA(1)\nprint(1)\n") == "ok true")
+    // a union holds each case once, so `T?` makes no larger copy, and a list in one does
+    check(Verdict("void F<T>(T x, int n) \{\n    if n > 0 \{\n        F<T?>(x, n - 1)\n    }\n}\nF(1, 2)\nprint(1)\n") == "ok true")
+    check(Verdict("void F<T>(T x, int n) \{\n    if n > 0 \{\n        F<List<T>?>([x], n - 1)\n    }\n}\nF(1, 2)\nprint(1)\n") == "3 growing-type-argument")
+}
+
+string Pair() => "data Pair<A, B>(A First, B Second)\n"
+
+test "a generic `data` type is a type of its own for each list of type arguments (T19, A3)" {
+    program = "{Pair()}p = Pair<int, string>(1, \"one\")\nprint(p)\nprint(p.Second)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "%\"stage1.d.Pair<int, string>\" = type \{ i32, %kz.str }"))
+    check(!Writes(program, "stage1.d.Pair<A, B>"))
+    check(Verdict("{Pair()}Pair<int, string> F(Pair<string, int> p) => Pair(p.Second, p.First)\nprint(F(Pair(\"a\", 1)))\n") == "ok true")
+    check(Verdict("{Pair()}data Shelf(Pair<int, bool>? Low, List<Pair<int, int>> All)\nprint(Shelf(null, [Pair(1, 2)]).All[0].First)\n") == "ok true")
+    check(Verdict("{Pair()}Pair<int, string> p = Pair(1, 2)\nprint(p)\n") == "2 type-mismatch")
+}
+
+test "the fields of a generic `data` type give its type arguments, and a generic function reads them from a value of it (T27)" {
+    check(Verdict("data Two<T>(T A, T B)\nprint(Two(1, \"a\"))\n") == "2 cannot-infer")
+    check(Writes("data Two<T>(T A, T B)\nprint(Two(1, 2L))\n", "%\"stage1.d.Two<long>\""))
+    turn = "{Pair()}Pair<Y, X> Turn<X, Y>(Pair<X, Y> p) => Pair(p.Second, p.First)\n"
+    check(Writes("{turn}print(Turn(Pair(1, \"x\")))\n", "@\"f.Turn<int, string>.2\"("))
+    check(Verdict("data Box<T>(T Item)\nvoid Deep<T>(T x, int n) \{\n    if n > 0 \{\n        Deep(Box(x), n - 1)\n    }\n}\nprint(1)\n") == "4 growing-type-argument")
+}
+
+test "the declaration and the uses of a generic `data` type are checked (T19, V9, D11)" {
+    check(Verdict("data Box<T>(T Item, T Item)\nprint(1)\n") == "1 redeclared")
+    // V9: a variable beside a generic type of its name, which the message names
+    taken = "data Box<T>(T Item)\n\nint Box = 3\nprint(Box)\n"
+    check(Verdict(taken) == "3 redeclared" && ErrorText(taken).IndexOf("`Box`") != null)
+    check(Verdict("data Box<T>(T Item)\nBox b = Box(1)\nprint(b)\n") == "2 cannot-infer")
+    check(Verdict("data Box<T>(T Item)\nprint(Box<int, int>(1))\n") == "2 syntax")
+    check(Verdict("data Box<T>(T Item)\nprint(Box(1, 2))\n") == "2 argument-mismatch")
+    check(Verdict("data Node<T>(T Value, Node<T>? Next)\nprint(1)\n") == "ok true")
+    check(Verdict("data Box<T>(T Item) \{\n    pub int N() => 1\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data Box<T>\nprint(1)\n") == "ok true")
+    check(Verdict("data Box<T>(T Item)\ndata Box(int N)\nprint(1)\n") == "2 redeclared")
+}
+
+test "an instance of a generic `data` type that holds a value of its own type is a block, by its fields or by its type argument (D10, T19, R6)" {
+    node = "data Node<T>(T Value, Node<T>? Rest)\n"
+    // first named in a body, so that its lines are written there
+    chain = "{node}n = Node<int>(1, Node<int>(2, null))\nprint(n)\nprint(n.Rest?.Value ?? 0)\n"
+    check(Verdict(chain) == "ok true")
+    check(Writes(chain, "%\"stage1.d.Node<int>\" = type ptr\n"))
+    check(Writes(chain, "%\"stage1.b.Node<int>\" = type \{ i64, i32, i32, %\"stage1.u.Node<int>|null\" }\n"))
+    // named by the declarations, one of them in a field
+    held = "{node}data Holds(Node<string> Names)\nprint(Holds(Node<string>(\"a\", null)))\n"
+    check(Writes(held, "%\"stage1.d.Node<string>\" = type ptr\n") && !Writes(held, "%\"stage1.d.Holds\" = type ptr\n"))
+    // `Box<Tree>` holds a `Tree` that can be a `Box<Tree>`, where `Box<int>` is a plain value
+    boxed = "data Box<T>(T Item)\nunion Tree(int, Box<Tree>)\nTree t = Box<Tree>(1)\nprint(\"\{t} \{Box(5)}\")\n"
+    check(Writes(boxed, "%\"stage1.d.Box<Tree>\" = type ptr\n") && Writes(boxed, "%\"stage1.d.Box<int>\" = type \{ i32 }\n"))
+    // two types that hold each other, and one that holds itself with its type parameters turned
+    check(Verdict("data Even<T>(T Value, Odd<T>? Rest)\ndata Odd<T>(T Value, Even<T>? Rest)\nprint(Even<int>(1, Odd<int>(2, null)))\n") == "ok true")
+    check(Verdict("data Two<A, B>(A X, B Y, Two<B, A>? Turned)\nprint(Two<int, string>(1, \"a\", Two<string, int>(\"b\", 2, null)))\n") == "ok true")
+}
+
+test "a generic `data` type whose fields name it with ever larger type arguments is not supported, and said so at once (T19, T34)" {
+    instant start = instant.Now
+    check(Verdict("data Grow<T>(T V, Grow<List<T>>? More)\nprint(Grow<int>(1, null))\n") == "1 not supported")
+    // each instance names a type twice as long
+    check(Verdict("data Two<A, B>(A X, B Y)\ndata Grow<T>(T V, List<Grow<Two<T, T>>> More)\nprint(Grow<int>(1, []).V)\n") == "2 not supported")
+    check(Verdict("data Two<A, B>(A X, B Y)\ndata Grow<T>(T V, Grow<Two<T, T>>? More)\nprint(Grow<int>(1, null).V)\n") == "2 not supported")
+    check(start.Elapsed < 10s)
+}
+test "what stage 1 does not read of a generic function is said so (T19, T33, T35)" {
+    check(Verdict("T F<T : data>(T x) => x\nprint(1)\n") == "1 syntax" && Verdict("T F<T, int N>(T x) => x\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("data T(int N)\nT F<T>(T x) => x\nprint(1)\n") == "2 redeclared")
+    // the library's own parameters are no names of the program
+    check(StdVerdict("data K(int N)\nclass T(int N)\nclass V(int N)\nm = Map<int, K>()\nprint(m.Count)\n", CrashLibrary(), "") == "ok")
+    check(Verdict("string F<T>(T x) => \"\{T}\"\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("T F<T>(T x) => x\nT y = F(1)\nprint(y)\n") == "2 unknown-name")
+    // T33, D25: the type of the field with an attribute, `V.FieldType<A>`, which a `.` with another name or without the `<` is not
+    check(Verdict("data K(int N)\ndata R<V>(V.FieldType<K> Key)\nprint(1)\n") == "2 type-mismatch" && Verdict("data K(int N)\nint F<V>(V.FieldType<K> x) => 1\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("data K(int N)\ndata R<V>(V.FieldType Key)\nprint(1)\n") == "2 syntax" && Verdict("data K(int N)\ndata R<V>(V.Other<K> Key)\nprint(1)\n") == "2 syntax")
+    // O12: a condition on a case, where `when` before parameters and a body is the name of a function
+    check(Verdict("data A\nint | A when (T.Kind == TypeKind.Int) F<T>(T x) => 1\nprint(1)\n") == "ok true")
+    check(Verdict("data A\nint | A when(int x) => x\nprint(when(1) else \{ A => 0 })\n") == "ok true")
+    // a `K` that no file declares, in a function that nothing calls too; a generic class reads no type of a marked field
+    check(Verdict("bool F<V>(V.FieldType<K> key) => true\nprint(1)\n") == "1 unknown-name" && Verdict("V.FieldType<K> F<V>(V v) => F(v)\nprint(1)\n") == "1 unknown-name")
+    for form in ["class R<V>(V.FieldType<K> N)", "class R<V>(int N) \{ pub V.FieldType<K> Of(V v) => Of(v) }"] {
+        check(Verdict("{form}\nprint(1)\n") == "1 not supported")
+    }
+
+    for line in ["V.FieldType<K>? x = null", "mut x = List<V.FieldType<K>>()", "x = (V.FieldType<K> k) => true"] {
+        check(Verdict("void F<V>(V v) \{\n    {line}\n    print(1)\n}\nprint(1)\n") == "2 unknown-name")
+    }
+
+    check(Verdict("void F<V>(V v) \{\n    V.FieldType? x = null\n    print(1)\n}\nprint(1)\n") == "2 syntax")
+    check(Verdict("data R<K, V>(string Name)\nint F<T>(T x) => R.Uses.Count(t => t.V.Fields.Count(f => f.Is<T>()) > 0)\nprint(1)\n") == "ok true")
+}
+
+test "a generic `data` type holds itself through a list or a map, laid out once for its type arguments, and one that grows is not supported (A7, T19, T34)" {
+    tree = "data Tree<T>(T Value, List<Tree<T>> Below)\nList<Tree<int>> none = []\n"
+    check(Verdict("{tree}t = Tree(1, [Tree(2, none)])\nprint(t)\nprint(t.Below[0].Value)\nprint(t == t)\n") == "ok true")
+    check(Verdict("data Node<T>(T Value, Map<string, Node<T>> Next)\nn = Node(1, Map<string, Node<int>>())\nprint(n.Next.Count)\n") == "ok true")
+    check(Verdict("data Grow<T>(T Value, List<Grow<List<T>>> Below)\nList<Grow<List<int>>> none = []\nprint(Grow(1, none))\n") == "1 not supported")
+}
+
+test "a variable that a copy of a generic function reads in no arm of its type is read all the same (T34, V5)" {
+    check(Verdict("string F<T>(T x) \{\n    word = \"n\"\n    match T.Kind \{\n        TypeKind.Int => return word\n        else => return \"other\"\n    }\n}\nprint(F(1))\nprint(F(\"a\"))\n") == "ok true")
+}

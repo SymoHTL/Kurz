@@ -1,0 +1,115 @@
+// The tests of `decimal` (T2, T30, compiler/kz/decimals.kz), which `kurz test compiler/kz` runs beside the others.
+
+test "a real literal with the suffix m, or one a decimal reaches, is a decimal of the digits and the scale it writes (L11, L17)" {
+    check(Writes("print(1.50m)\n", "\{ i64 150, i64 562949953421312 }"))
+    check(Writes("print(5M)\n", "\{ i64 5, i64 0 }"))
+    check(Writes("decimal d = 0.1\nprint(d)\n", "\{ i64 1, i64 281474976710656 }"))
+    check(Writes("decimal d = 5\nprint(d)\n", "\{ i64 5, i64 0 }"))
+    check(Writes("print(1e3m)\n", "\{ i64 1000, i64 0 }"))
+    check(Writes("print(1.50e1m)\n", "\{ i64 150, i64 281474976710656 }"))
+    check(Writes("print(1e-3m)\n", "\{ i64 1, i64 844424930131968 }"))
+    check(Writes("print(12.345e2m)\n", "\{ i64 12345, i64 281474976710656 }"))
+    check(Writes("print(-1.5m)\n", "\{ i64 15, i64 9223653511831486464 }"))
+    check(Writes("print(-0.0m)\n", "\{ i64 0, i64 9223653511831486464 }"))
+    check(Verdict("print(1e28m)\n") == "ok true")
+    check(Verdict("print(1e29m)\n") == "1 constant-overflow")
+    check(Verdict("decimal d = 79228162514264337593543950335\nprint(d)\n") == "ok true")
+    check(Verdict("decimal d = 79228162514264337593543950336\nprint(d)\n") == "1 constant-overflow")
+    check(ErrorText("print(1e29m)\n") == "the literal lies outside the range of `decimal` (T6, L11)")
+    check(ErrorText("decimal d = 79228162514264337593543950336\nprint(d)\n") == "79228162514264337593543950336 does not fit a `decimal` (T6)")
+}
+
+test "the point of a literal moves by its exponent, one of more than 9999 as 9999" {
+    check(PointMoved("1.25") == "1.25")
+    check(PointMoved("1.25e1") == "12.5")
+    check(PointMoved("1.25e2") == "125")
+    check(PointMoved("1.25e4") == "12500")
+    check(PointMoved("1.25e-1") == "0.125")
+    check(PointMoved("12.5e-3") == "0.0125")
+    check(PointMoved("5e-2") == "0.05")
+    tiny = PointMoved("1e-123456789012")
+    check(tiny.Bytes.Count == 10001)
+}
+
+test "a constant decimal is written and read back with its 96 bits, its scale and its sign" {
+    most = Exact(true, BigSub(BigShift(BigOf(1), 96), BigOf(1)), 28)
+    check(ExactIr(most) == "\{ i64 18446744073709551615, i64 9231253340497641471 }")
+    check(ExactOf(ExactIr(most)) == most)
+    check(ExactText(most) == "-7.9228162514264337593543950335")
+    check(ExactFrom("-7.9228162514264337593543950335") == most)
+    check(ExactOf(ExactIr(Exact(false, BigOf(0), 2))) == Exact(false, BigOf(0), 2))
+    check(ExactText(Exact(false, BigOf(5), 3)) == "0.005")
+    check(ExactFrom("0.005") == Exact(false, BigOf(5), 3))
+}
+
+test "an operator of two constant decimals is computed at the build with the digits the runtime gives, constant-overflow past the range (T6, T30)" {
+    check(Writes("print(1.10m + 2.205m)\n", "\{ i64 3305, i64 844424930131968 }"))
+    check(Writes("print(1.50m - 1.5m)\n", "\{ i64 0, i64 562949953421312 }"))
+    check(Writes("print(1.10m * 2.5m)\n", "\{ i64 2750, i64 844424930131968 }"))
+    check(Writes("print(1m / 8m)\n", "\{ i64 125, i64 844424930131968 }"))
+    check(Writes("print(5.5m % 2m)\n", "\{ i64 15, i64 281474976710656 }"))
+    check(Verdict("print(decimal.MaxValue + 0.4m)\n") == "ok true")
+    check(Verdict("print(decimal.MaxValue + 0.5m)\n") == "1 constant-overflow")
+    check(Verdict("print(decimal.MinValue - 0.5m)\n") == "1 constant-overflow")
+    check(Verdict("print(decimal.MaxValue * 1.1m)\n") == "1 constant-overflow")
+    check(Verdict("print(decimal.MaxValue / 0.1m)\n") == "1 constant-overflow")
+    check(ErrorText("print(decimal.MaxValue / 0.1m)\n") == "the result of `/` leaves the range of `decimal` (T6)")
+    check(Verdict("print(1m / 0.00m)\n") == "1 constant-divide-by-zero")
+    check(Verdict("x = 1.5m\nprint(x % 0)\n") == "2 constant-divide-by-zero")
+}
+
+test "an operator of a decimal and an integer widens the integer and calls the runtime, each result tested in every build (T23, T25, T30)" {
+    check(Writes("x = 1.5m\nprint(x + 1)\n", "call i1 @\"rt.common.DecimalAdd."))
+    check(WritesIn("x = 1.5m\nprint(x * x)\n", "call i1 @\"rt.common.DecimalMultiply.", true))
+    check(WritesIn("x = 1.5m\nprint(x / x)\n", "call i1 @\"rt.common.DecimalDivide.", true))
+    check(Writes("x = 1.5m\nprint(x % x)\n", "call void @\"rt.common.DecimalRemainder."))
+    check(Writes("x = 1.5m\nprint(-x)\n", "xor i64"))
+    check(Writes("x = 1.5m\nprint(x == 2)\n", "call i32 @\"rt.common.DecimalCompare."))
+    check(Writes("ulong u = 5\nx = 1.5m\nprint(x < u)\n", "call i32 @\"rt.common.DecimalCompare."))
+    check(Writes("xs = [1.5m]\nprint(xs == xs)\n", "call i32 @\"rt.common.DecimalCompare."))
+    check(Writes("xs = [1.5m]\nprint(from x in xs sum x)\n", "call i1 @\"rt.common.DecimalAdd."))
+}
+
+test "a decimal beside a floating-point value or another type is type-mismatch, and so is a bit operator (T18, T22, T23)" {
+    check(Verdict("x = 1.5\nprint(x + 1.5m)\n") == "2 type-mismatch")
+    check(Verdict("x = 1.5f\nprint(1.5m < x)\n") == "2 type-mismatch")
+    check(Verdict("print(1.5m + \"a\")\n") == "1 type-mismatch")
+    check(Verdict("print(1.5m & 1)\n") == "1 type-mismatch")
+    check(Verdict("print(~1.5m)\n") == "1 type-mismatch")
+    // on an integer literal with a suffix `~` is the integer's, whose value widens (T23)
+    check(Writes("decimal d = ~-6L\nprint(d)\n", "\{ i64 5, i64 0 }"))
+    check(Verdict("double d = 1.5m\nprint(d)\n") == "1 type-mismatch")
+    check(Verdict("x = 1.5\ndecimal d = x\nprint(d)\n") == "2 type-mismatch")
+}
+
+test "a conversion into and from a decimal is computed at the build for a constant, else by the runtime (T10, T26)" {
+    check(Writes("print(decimal(0.5))\n", "\{ i64 5, i64 281474976710656 }"))
+    check(Writes("print(decimal(-0.0))\n", "\{ i64 0, i64 0 }"))
+    check(Writes("print(decimal(1.0))\n", "\{ i64 1, i64 0 }"))
+    check(Verdict("print(decimal(7e28))\n") == "ok true")
+    check(Verdict("print(decimal(1e29))\n") == "1 constant-overflow")
+    check(Writes("x = 0.1\nprint(decimal(x))\n", "call i1 @\"rt.common.DecimalFromDouble."))
+    check(Writes("x = 1\nprint(x + int(-2.9m))\n", "i32 -2"))
+    check(Verdict("print(int(3000000000m))\n") == "1 constant-overflow")
+    check(ErrorText("print(byte(-1m))\n") == "-1 does not fit a `byte` (T6)")
+    check(Writes("x = 1.5m\nprint(int(x))\n", "call i1 @\"rt.common.DecimalTruncate."))
+    check(WritesIn("x = 1.5m\nprint(int(x))\n", "i32 -2147483648, i32 2147483647", true))
+    check(!Writes("x = 1.5m\nprint(int(x))\n", "i32 -2147483648, i32 2147483647"))
+    check(Writes("x = 1.5m\nprint(double(x))\n", "call double @\"rt.common.DecimalToDouble."))
+    check(Writes("x = 1.5m\nprint(float(x))\n", "fptrunc double"))
+    check(Verdict("print(decimal(true))\n") == "1 type-mismatch")
+}
+
+test "the text of a decimal, its format and its Parse are the runtime's and the library's, D and X format-mismatch (A8, X7, X13)" {
+    check(Writes("x = 1.5m\nprint(x)\n", "rt.common.TextOfDecimal."))
+    check(Writes("x = 1.5m\nprint(\"\{x:F2}\")\n", "rt.common.FormatDecimal."))
+    check(Verdict("x = 1.5m\nprint(\"\{x:D}\")\n") == "2 format-mismatch")
+    check(Verdict("x = 1.5m\nprint(\"\{x:X}\")\n") == "2 format-mismatch")
+    check(Writes("print(decimal.Parse(\"1\") else \{\n    ParseError => 0m\n})\n", "std.ParseDecimal."))
+    check(Verdict("print(decimal.Epsilon)\n") == "1 unknown-name")
+}
+
+test "a real number of an enum's value is read as its type reads it, a decimal too (D19, D20)" {
+    check(ErrorText("enum E \{\n    A = 1.5m\n}\nprint(E.A)\n") == "the number of `A` is a `decimal` where an `int` is required (D20, T1)")
+    check(Verdict("enum E \{\n    A = 1e40m\n}\nprint(E.A)\n") == "2 constant-overflow")
+}

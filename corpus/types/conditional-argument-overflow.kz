@@ -1,0 +1,9 @@
+// expect: error constant-overflow at 9
+// rules: T40, L17
+
+void Small(byte b) => print(b)
+
+n = 2
+// the literal is read under the parameter's type, as `Small(300)` is
+Small(n == 1
+    ? 1 : 300)

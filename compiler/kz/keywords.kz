@@ -1,0 +1,1938 @@
+// ---- the keywords a file declares (chapter 21) ----------------------------------------------------------------------------
+
+// J2: an element of a keyword's pattern: a fixed word (`Kind` 0), a slot of an expression of the type (1), of a name (2) or of a block (3),
+// which `Detached` says the template runs apart, a quoted token (4), the sign `Id`, or a slot of a type (5), which a use writes nothing for; `Part` numbers the optional part it stands in, 0 for none.
+data PatternPart(int Line, int Kind, string Id, Type Type, int Part, bool Detached)
+
+// J1: a keyword a file declares: its word, the line of it, its pattern, the tokens between the braces of its template and the place of
+// the token after them; `State` says whether its template is unread (0), being read (1) or read (2), and `Wrong` holds the error of its
+// declaration, at line 0 where it has none. `Own` holds the names its template declares (J7), and `Looped` the block slots that stand
+// in a loop of it (J6); `Free` holds the names it leaves free (J7), one that may be no reading of a name after a `?`, and `Reads` the name
+// slots it reads and does not declare. `Groups` holds its groups, `Moving` the optional parts whose sets are read (MovingParts), `Checks` the
+// functions its declaration is read as, `Drafts` those of one with type slots, and `Needed` and `Seen` the sets that a use has to show and those that uses showed (ReadSets).
+// `Into` names the list its uses add to, at the line `IntoLine`, "" where it has none (J12). `Base` is that of the table of its own file (Keywords). `Functions` holds the functions that
+// the blocks of the template declare (F20).
+class Keyword(string Word, int Line, mut List<PatternPart> Pattern, mut List<Token> Body, mut int After, mut int State, mut Fail Wrong, mut List<string> Own, mut List<string> Looped, mut List<string> Free, mut List<string> Reads, mut List<KeywordGroup> Groups, mut List<int> Moving, mut List<Function> Checks, mut List<Generic> Drafts, mut List<string> Needed, mut List<string> Seen, mut string Into, mut int IntoLine, mut List<string> Declares, mut List<SlotCall> Calls, mut int Counted = 0, mut int Base = 0, mut List<string>? Functions = null)
+
+// J7, M5: a call of a method that a template writes through a name slot it reads, `c.Items.Add(1)`: the slot, the fields on the way and the method.
+data SlotCall(string Slot, List<string> Path, string Member, int Line)
+
+// The keywords of one file: `At` finds one by its word, `Starts` by the place of its declaration's first token, and `Names` holds every
+// word of the file and every name an expansion took, so that the next one is fresh (J7); `Fixed` holds the fixed words of the patterns and names, each with its line, but for
+// the `assigns` entries, one for each variable that a template assigns, which hold 1 where it is declared with no type and 0 where it has one (LearnTemplate), and
+// the `slot` entries, one for the variable of each slot, with the line its file is found by (KeepSlots), and `Entries` what the uses read so far add to lists (J12); `Library` says that the file is the standard library's own, whose keywords take the
+// words no other file's do (J14, J15). `Splits`, `Spawns` and `Logs` say what the file's code holds that a program reads a variable of the
+// environment for at its start (Settings): a `parallel` block of two statements or more, a `spawn`, and a log call or an `attempt`. `Rows` holds the
+// names of the types the rows of its queries have (Q7), and `Hidden` how many names its queries took that no program writes (Q1). `Snapshots` holds each
+// `check snapshot(...)` read so far (Y20), of which a test takes those of its block, and `Tops` the statements of the top level (Y23). `Stood` holds the tokens read of each template, by its check and by each use (KeepTokens). `Queries` holds the
+// clauses of the file's queries (Q10), and `Waits` is the line of a mark `allow` that waits for the type behind it, else 0 (Q16).
+// `Counting` holds the texts a build of `stage1 test --coverage` counts, null in any other and for the library, and `Base` where the file starts among them (Y26).
+// `Files` holds the files of a program that share their keywords (FindInFiles), of which the table of the one that is read holds them all (HandOn), and is null where a
+// file is read with its own alone, as one of the standard library's and of a folder the program uses is. `Folded` holds, in a program with folders inside it, the places of
+// their files among the program's and the names of the project's own folder (FoldedNames), null in any other. `Taken` holds the functions that blocks of the file
+// declare (TakesInner).
+// `Embeds` holds the files the program takes in (S43), one for all of its files, null for a text read outside of a program.
+class Keywords(mut List<Keyword> All, mut Map<string, int> At, mut Map<string, int> Starts, mut Map<string, string> Names, mut Map<string, int> Fixed, mut int Count, mut List<ListEntry> Entries, mut List<Mark> Marks, mut List<string> Rows, mut List<SnapshotEntry> Snapshots, mut List<FieldTag> Tags, mut List<CaseWhen> Whens, mut List<KeptQuery> Queries, mut List<TopAt> Tops, mut List<SpreadName> Spread, mut bool Splits = false, mut bool Library = false, mut int Waits = 0, mut bool Spawns = false, mut string Hole = "", mut bool Logs = false, mut int Hidden = 0, mut List<List<Token>>? Stood = null, mut CountedTexts? Counting = null, mut int Base = 0, mut List<FilePart>? Files = null, mut Map<string, int>? Folded = null, mut Embeds? Embeds = null, mut TakenFunctions? Taken = null)
+
+Keywords NoKeywords() => Keywords(List<Keyword>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), Map<string, int>(), 0, List<ListEntry>(), List<Mark>(), List<string>(), List<SnapshotEntry>(), List<FieldTag>(), List<CaseWhen>(), List<KeptQuery>(), List<TopAt>(), List<SpreadName>())
+
+// The most templates that are read one inside another (J8), as the C# compiler's `KeywordDepthLimit`.
+int KeywordDepth() => 64
+
+Cursor Reader(List<Token> tokens, int line) => FileReader(tokens, line, NoKeywords())
+
+// The cursor of a file, whose keywords come into `words`.
+Cursor FileReader(List<Token> tokens, int line, Keywords words) => Cursor(tokens, 0, line, false, List<string>(), 0, words, 0, Map<string, int>(), List<Block>(), List<Generic>())
+
+// J1: whether a declaration starts at the token: `keyword`, first on its line, and a word after it there.
+bool StartsKeyword(List<Token> tokens, int at) => IsWord(tokens[at], "keyword") && (at == 0 || Ends(tokens[at - 1])) && at + 1 < tokens.Count && tokens[at + 1].Kind == Tk.Word && tokens[at + 1].Line == tokens[at].Line
+
+// F10, J1: finds the keywords that the first files of a program declare, those whose tokens are given, before any of the files is parsed, since a use may stand in
+// a file before the one that declares its keyword; the uses take the first declaration of a word in the order of the files (J9), and a name that an expansion makes
+// is new against the words of every file (J7). The keywords of `std/` that one of them names are found with them (J14).
+void | Fail FindInFiles(List<Keywords> files, List<List<Token>> tokens, List<Source> sources, List<FilePart> parts) {
+    for i in 0..<tokens.Count {
+        words = files[i]
+        words.Files = parts
+        if i > 0 {
+            HandOn(files[i - 1], words)
+        }
+
+        TakeWords(words, tokens[i], sources, parts[i].First)
+        FindKeywords(FileReader(tokens[i], parts[i].First, words))
+    }
+
+    if tokens.Count > 1 {
+        HandOn(files[tokens.Count - 1], files[0])
+    }
+
+    for list in tokens {
+        TakeNames(files[0], list)
+    }
+}
+
+// Gives the table of the file read behind another what the files of a program share: their keywords, the names, the words and the lines of `Fixed`, the entries of
+// the lists and the tokens of the templates. The first table has none of it left, so that each is changed in its place.
+void HandOn(Keywords from, Keywords to) {
+    to.All = from.All
+    to.At = from.At
+    to.Names = from.Names
+    to.Fixed = from.Fixed
+    to.Count = from.Count
+    to.Entries = from.Entries
+    to.Stood = from.Stood
+    from.All = List<Keyword>()
+    from.At = Map<string, int>()
+    from.Names = Map<string, string>()
+    from.Fixed = Map<string, int>()
+    from.Entries = List<ListEntry>()
+    from.Stood = null
+}
+
+// J1, J2: finds the keywords the file declares, before any of it is parsed, since a use may stand before the declaration.
+void | Fail FindKeywords(Cursor c) {
+    mut depth = 0
+    mut i = 0
+    while i < c.Tokens.Count {
+        t = c.Tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = Max(0, depth - 1)
+        } else if depth == 0 && StartsKeyword(c.Tokens, i) {
+            i = FindKeyword(c, i, false)
+        }
+
+        i = i + 1
+    }
+}
+
+// J7: the words of a file, which no name an expansion makes takes, where the file or another of its program has a keyword.
+void | Fail TakeNames(Keywords words, List<Token> tokens) {
+    if words.All.Count == 0 {
+        return
+    }
+
+    for t in tokens {
+        if t.Kind == Tk.Word {
+            words.Names[t.Text] = t.Text
+        } else if t.Kind == Tk.Template {
+            held = HoleWords(t)
+            for w in held {
+                words.Names[w] = w
+            }
+        }
+    }
+}
+
+string TemplateUnbraced() => "a keyword's template opens with `\{` on the line of its pattern, and closes with `}` (J1)"
+
+// J1, J9: the declaration that starts at the token, and the place of the `}` that closes its template; one of the library's (`library`) is found by
+// neither its place nor its word in the file (TakeWord).
+int | Fail FindKeyword(Cursor c, int start, bool library) {
+    word = c.Tokens[start + 1]
+    mut open = start + 2
+    while !Ends(c.Tokens[open]) && !IsSign(c.Tokens[open], "\{") {
+        open = open + 1
+    }
+
+    if Ends(c.Tokens[open]) {
+        return Fail(word.Line, "syntax", TemplateUnbraced())
+    }
+
+    close = BracketEnd(c.Tokens, open) - 1
+    if close < 0 {
+        return Fail(word.Line, "syntax", TemplateUnbraced())
+    }
+
+    mut pattern = List<Token>()
+    for i in (start + 2)..<open {
+        pattern.Add(c.Tokens[i])
+    }
+
+    pattern.Add(Token(Tk.End, "", c.Tokens[open].Line))
+    mut body = List<Token>()
+    for i in (open + 1)..<close {
+        body.Add(c.Tokens[i])
+    }
+
+    k = Keyword(word.Text, word.Line, List<PatternPart>(), body, close + 1, 0, Fail(0, "", ""), List<string>(), List<string>(), List<string>(), List<string>(), List<KeywordGroup>(), List<int>(), List<Function>(), List<Generic>(), List<string>(), List<string>(), "", 0, List<string>(), List<SlotCall>())
+    if library {
+        TakePattern(k, pattern) else {
+            Fail f => k.Wrong = f
+        }
+        c.Words.All.Add(k)
+        return close
+    }
+
+    k.Base = c.Words.Base
+    k.Counted = KeywordText(c, start + 1, close)
+    c.Words.Starts["{start}"] = c.Words.All.Count
+    own = c.Words.Library && Has(LibraryWords(), word.Text)
+    if IsReserved(word.Text) || IsKeyword(word.Text) || (IsStatementWord(word.Text) && !own) || c.Words.At.ContainsKey(word.Text) {
+        k.Wrong = Fail(word.Line, "keyword-redefined", WordTaken(c, word.Text))
+    } else {
+        c.Words.At[word.Text] = c.Words.All.Count
+        TakePattern(k, pattern) else {
+            Fail f => k.Wrong = f
+        }
+    }
+
+    for e in k.Pattern {
+        if e.Kind == 0 {
+            c.Words.Fixed[e.Id] = 1
+        }
+    }
+
+    c.Words.All.Add(k)
+    return close
+}
+
+// J9: why no keyword is declared as the word: another one of the file is, one of the library's, or a word of the language.
+string WordTaken(Cursor c, string word) {
+    if Has(LibraryWords(), word) {
+        return "`{word}` is the word of a keyword of `std/`, and no file declares it again (J9, J14)"
+    }
+
+    if c.Words.At.ContainsKey(word) {
+        return "`{word}` is a keyword already: a keyword cannot be declared again (J9)"
+    }
+
+    if word == "cache" {
+        return "`{word}` is the word of a form of the language, a cache's declaration, and no keyword can be declared as it (J16, J9)"
+    }
+
+    return "`{word}` is a word of the language, and no keyword can be declared as it (J9)"
+}
+
+// J9: the words that open a form where a statement starts, and those of the keywords of `std/` and of a cache, which no keyword takes.
+bool IsStatementWord(string word) => match word {
+    "keyword" => true
+    "within" => true
+    "without" => true
+    "test" => true
+    "check" => true
+    "advance" => true
+    "mock" => true
+    "const" => true
+    "attempt" => true
+    "fail" => true
+    "retry" => true
+    "every" => true
+    "restart" => true
+    "stop" => true
+    "escalate" => true
+    "parallel" => true
+    "allow" => true
+    "cache" => true
+    "cached" => true
+    else => false
+}
+
+void | Fail TakePattern(Keyword k, List<Token> tokens) {
+    k.Pattern = ReadPattern(TakeInto(k, tokens), k.Word)
+}
+
+// J2: the pattern of a keyword, whose expression slots a use sees end and whose optional parts each start with a fixed word.
+List<PatternPart> | Fail ReadPattern(List<Token> tokens, string word) {
+    p = Reader(tokens, tokens[0].Line)
+    mut found = List<PatternPart>()
+    mut parts = 0
+    mut part = 0
+    mut opened = 0
+    mut first = 0
+    while Peek(p).Kind != Tk.End {
+        t = Take(p)
+        if IsSign(t, "<") {
+            slot = ReadSlot(p, t, part)
+            for e in found {
+                if e.Kind > 0 && e.Id == slot.Id {
+                    return Fail(slot.Line, "syntax", "a slot of a keyword's pattern is named twice (J2)")
+                }
+            }
+
+            found.Add(slot)
+        } else if IsSign(t, "[") {
+            if part > 0 {
+                return Unsupported(t.Line, "an optional part inside an optional part of a keyword's pattern")
+            }
+
+            parts = parts + 1
+            part = parts
+            opened = t.Line
+            first = found.Count
+        } else if IsSign(t, "]") && part > 0 {
+            if first == found.Count || found[first].Kind != 0 {
+                quoted = first < found.Count && found[first].Kind == 4 ? ", and the quoted token \"{found[first].Id}\" is none: write a word before it" : ""
+                return Fail(opened, "syntax", "an optional part of a pattern starts with a fixed word, which tells a use that the part is written{quoted} (J2)")
+            }
+
+            part = 0
+        } else if t.Kind == Tk.Text {
+            quoted = OneToken(t, part)
+            found.Add(quoted)
+        } else if t.Kind == Tk.Word {
+            if t.Text == "into" {
+                return Unsupported(t.Line, "the word `into` in a keyword's pattern but before the name of a list at its end")
+            }
+
+            found.Add(PatternPart(t.Line, 0, t.Text, NoType(), part, false))
+        } else {
+            return Fail(t.Line, "syntax", "a pattern holds fixed words, quoted tokens, slots between `<` and `>` and optional parts between `[` and `]`; found {FoundText(t)} (J2)")
+        }
+    }
+
+    if part > 0 {
+        return Fail(Peek(p).Line, "syntax", "an optional part of a pattern ends with `]` (J2)")
+    }
+
+    SlotsEnd(found, word)
+    return found
+}
+
+PatternPart | Fail ReadSlot(Cursor p, Token open, int part) {
+    detached = IsWord(Peek(p), "detached") && IsWord(PeekAt(p, 1), "block")
+    if detached {
+        Take(p)
+    }
+
+    first = Peek(p)
+    mut kind = 1
+    mut Type type = NoType()
+    if (detached || PeekAt(p, 1).Kind == Tk.Word) && (IsWord(first, "block") || IsWord(first, "name") || IsWord(first, "type")) {
+        Take(p)
+        if first.Text == "type" {
+            return TypeSlot(p, open, part)
+        }
+
+        kind = 3
+        if first.Text == "name" {
+            kind = 2
+        }
+    } else {
+        type = ParseType(p)
+    }
+
+    name = Take(p)
+    if IsSign(name, "...") || IsSign(name, "..") {
+        return Unsupported(name.Line, "a repeated part of a keyword's pattern")
+    }
+
+    if name.Kind == Tk.Word && IsReserved(name.Text) {
+        return Fail(name.Line, "reserved-word", "`{name.Text}` is a core word and cannot be the name of the slot")
+    }
+
+    if IsWord(name, "print") {
+        return Unsupported(name.Line, "a slot of a keyword's pattern named `print`")
+    }
+
+    if !IsName(name) {
+        return Fail(open.Line, "syntax", "expected the name of the slot, found {FoundText(name)}")
+    }
+
+    if IsStatementWord(name.Text) {
+        return Unsupported(name.Line, "a slot of a keyword's pattern named with a word of a statement")
+    }
+
+    if IsSign(Peek(p), ":") {
+        return Unsupported(name.Line, "a limit on a slot of a keyword's pattern")
+    }
+
+    close = Take(p)
+    if !IsSign(close, ">") {
+        return Fail(open.Line, "syntax", "expected `>`, found {FoundText(close)}")
+    }
+
+    return PatternPart(open.Line, kind, name.Text, type, part, detached)
+}
+
+// J9, J11: a keyword's word stands where a statement starts, in a list of statements, or where a use starts as an expression (UseStarts), in a hole of
+// a string too; its place as a declared name or in the body of a type is not read. The word a declaration gives it is passed over.
+void | Fail KeywordPlaces(Cursor c, List<Token> tokens) {
+    if c.Words.At.Count == 0 {
+        return
+    }
+
+    mut code = List<bool>()
+    mut typed = false
+    mut gives = false // whether the member that stands here has its `=` or its `=>`
+    mut depth = 0
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") {
+            depth = depth - 1
+        } else if IsSign(t, "=") || IsSign(t, "=>") {
+            gives = true
+        } else if IsSign(t, "\{") || IsSign(t, "}") || (depth == 0 && (t.Kind == Tk.Newline || (IsSign(t, ",") && !AmongTypes(tokens, i)))) {
+            gives = false
+        }
+
+        if t.Kind == Tk.Newline {
+            typed = false
+        } else if IsSign(t, "\{") {
+            code.Add(!typed && !(i > 0 && IsWord(tokens[i - 1], "with")))
+            typed = false
+        } else if IsSign(t, "}") && code.Count > 0 {
+            code.RemoveAt(code.Count - 1)
+        } else if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if HoldsKeyword(c.Words, p) {
+                    KeywordPlaces(c, Enclosed(p.Text, p.Line))
+                }
+            }
+        } else if t.Kind == Tk.Word {
+            word = OutOfFolder(t.Text) // F10: as the file writes the name of a folder's declaration
+            if t.Text == "enum" || t.Text == "flags" || t.Text == "data" || t.Text == "class" || t.Text == "interface" {
+                typed = true
+            }
+
+            declares = i > 0 && StartsKeyword(tokens, i - 1)
+            starts = i == 0 || Ends(tokens[i - 1]) || IsSign(tokens[i - 1], "\{") || IsSign(tokens[i - 1], "}")
+            mut valued = false
+            if c.Words.At.ContainsKey(word) && !declares && !starts && !typed {
+                k = c.Words.All[c.Words.At[word] ?? 0]
+                valued = UseStarts(tokens, i, k.Pattern.Count == 0, TakesNext(c, tokens, i - 1))
+            }
+
+            // K7, D16: the value of a field and the body of a property or a method after `=>` stand among the members of a type
+            member = valued && gives
+            if c.Words.At.ContainsKey(word) && !declares && ((!starts && !valued) || (code.Count > 0 && !code[code.Count - 1] && !member)) {
+                wrong = c.Words.All[c.Words.At[word] ?? 0].Wrong
+                if wrong.Line > 0 {
+                    return wrong // J2: the error of its declaration, which gives the file no such word
+                }
+
+                if !starts && !valued && StandsAsName(tokens, i) {
+                    return KeywordNamed(c.Words, t with { Text = word }, "a name")
+                }
+
+                if IsDefaultAt(tokens, i) {
+                    return NoConstant(t.Line)
+                }
+
+                return Unsupported(t.Line, "a keyword's word where no statement starts")
+            }
+        }
+    }
+}
+
+// J9: a keyword's word where a name stands; one that another file of the program declares is told with the place of the declaration.
+Fail KeywordNamed(Keywords words, Token t, string what) {
+    files = words.Files
+    line = words.All[words.At[t.Text] ?? 0].Line
+    declared = files == null || PartAt(files, line) == PartAt(files, t.Line) ? "a keyword this file declares" : "a keyword declared at {Lined(files, line)}"
+    return Fail(t.Line, "reserved-word", "`{t.Text}` is {declared}, and cannot be {what} (J9)")
+}
+
+// J9: whether the word at the place stands as a name, of a variable, a parameter, a function, a member or a value, by the token behind it: no literal, no
+// other word but the `in` of a loop, no `:` of an argument's name, and in no list of type arguments.
+bool StandsAsName(List<Token> tokens, int at) {
+    after = tokens[at + 1]
+    if IsSign(tokens[at - 1], "<") || IsSign(after, ":") || IsSign(after, "\{") || AmongTypes(tokens, at) {
+        return false
+    }
+
+    return Ends(after) || after.Kind == Tk.Sign || after.Kind == Tk.Glued || IsWord(after, "in")
+}
+
+// F12: whether the token at the place starts the default of a parameter or of a field: behind a `=` in parentheses, and in no block inside them.
+bool IsDefaultAt(List<Token> tokens, int at) {
+    if !IsSign(tokens[at - 1], "=") {
+        return false
+    }
+
+    mut closed = 0
+    mut i = at - 1
+    while i > 0 {
+        i = i - 1
+        t = tokens[i]
+        if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            closed = closed + 1
+        } else if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+            if closed == 0 {
+                return IsSign(t, "(")
+            }
+
+            closed = closed - 1
+        }
+    }
+
+    return false
+}
+
+// T1: whether the token at the place stands in a list of type arguments, `Map<int, string>`: a `<` opens one before it, a `>` closes it behind
+// it, and nothing stands between them but what type arguments are written with.
+bool AmongTypes(List<Token> tokens, int at) => TypesReach(tokens, at, -1) && TypesReach(tokens, at, 1)
+
+// Whether a list of type arguments ends in the direction `way` of the token at the place, -1 for its `<` and 1 for its `>`.
+bool TypesReach(List<Token> tokens, int at, int way) {
+    opens = way < 0 ? ">" : "<"
+    closes = way < 0 ? "<" : ">"
+    mut deep = 0
+    mut i = at + way
+    while i > 0 && i < tokens.Count {
+        t = tokens[i]
+        glued = t.Kind == Tk.Glued // the first `>` of `>>`, which ends two lists
+        if IsSign(t, closes) || (glued && way > 0) {
+            if deep == 0 {
+                return true
+            }
+
+            deep = deep - 1
+        } else if IsSign(t, opens) || glued {
+            deep = deep + 1
+        } else if t.Kind != Tk.Word && !IsCount(t) && !IsSign(t, ",") && !IsSign(t, ".") && !IsSign(t, "?") && !IsSign(t, "*") && !IsSign(t, "|") {
+            return false
+        }
+
+        i = i + way
+    }
+
+    return false
+}
+
+// J2, J11: whether an expression slot of a use stands behind the token at the place: the token is the word of a use whose pattern starts with one, or a fixed
+// word or a quoted sign that stands before one in the pattern of a use that starts on the line before it.
+bool TakesNext(Cursor c, List<Token> tokens, int at) {
+    t = tokens[at]
+    mut i = at
+    while i >= 0 && !Ends(tokens[i]) {
+        word = tokens[i]
+        if word.Kind == Tk.Word && c.Words.At.ContainsKey(word.Text) && !(i > 0 && StartsKeyword(tokens, i - 1)) {
+            pattern = from p in c.Words.All[c.Words.At[word.Text] ?? 0].Pattern where p.Kind != 5
+            if i == at {
+                return pattern.Count > 0 && pattern[0].Kind == 1
+            }
+
+            for j in 0..<pattern.Count {
+                fixed = pattern[j]
+                if j + 1 < pattern.Count && pattern[j + 1].Kind == 1 && (fixed.Kind == 0 || fixed.Kind == 4) && fixed.Id == t.Text {
+                    return true
+                }
+            }
+        }
+
+        i = i - 1
+    }
+
+    return false
+}
+
+// J7: a name that no word of the file holds and no expansion took before.
+string Fresh(Keywords words, string name) {
+    mut made = ""
+    mut open = true
+    while open {
+        words.Count = words.Count + 1
+        made = "{name}_{words.Count}"
+        open = words.Names.ContainsKey(made)
+    }
+
+    words.Names[made] = words.Names[name] ?? name
+    return made
+}
+
+// J4: the text of an error with each name an expansion made (Fresh) as the template or the pattern wrote it.
+string Written(List<Keywords> read, string text) {
+    source = text.Bytes
+    mut made = ""
+    mut copied = 0
+    mut at = 0
+    while at < source.Count {
+        mut stop = at + 1
+        if IsLetter(source[at]) || IsDigit(source[at]) {
+            while stop < source.Count && (IsLetter(source[stop]) || IsDigit(source[stop])) {
+                stop = stop + 1
+            }
+
+            word = text.Substring(at, stop - at)
+            for words in read {
+                name = words.Names[word] ?? word
+                if name != word {
+                    before = text.Substring(copied, at - copied)
+                    made = "{made}{before}{name}"
+                    copied = stop
+                    break
+                }
+            }
+        }
+
+        at = stop
+    }
+
+    rest = text.Substring(copied, source.Count - copied)
+    return QueryShown("{made}{rest}")
+}
+
+// The token before or after the place, past the ends of lines, or an end where there is none.
+Token Beside(List<Token> tokens, int at, int way) {
+    mut i = at + way
+    while i >= 0 && i < tokens.Count && tokens[i].Kind == Tk.Newline {
+        i = i + way
+    }
+
+    if i < 0 || i >= tokens.Count {
+        return Token(Tk.End, "", 0)
+    }
+
+    return tokens[i]
+}
+
+// J7: a name that its place names, which no expansion renames: a member's after a `.`, an argument's before a `:` in a call, and a
+// field's before `=` in the braces of `with`.
+bool ByPlace(List<Token> tokens, int at, bool inWith) {
+    before = Beside(tokens, at, -1)
+    after = Beside(tokens, at, 1)
+    return IsSign(before, ".") || IsSign(before, "?.") || (IsSign(after, ":") && (IsSign(before, "(") || IsSign(before, ","))) || (inWith && IsSign(after, "=") && (IsSign(before, "\{") || IsSign(before, ",")))
+}
+
+// The words in the holes of a string but for those that stand by their place, as a member's name does.
+List<string> | Fail HoleNames(Token t) {
+    mut words = List<string>()
+    quoted = LexString(t.Text.Bytes, 0, t.Line)
+    for p in quoted.Parts {
+        if !p.Hole {
+            continue
+        }
+
+        tokens = Lex(p.Text, p.Line)
+        withs = InWith(tokens)
+        for i in 0..<tokens.Count {
+            if tokens[i].Kind == Tk.Word && !ByPlace(tokens, i, withs[i]) {
+                words.Add(tokens[i].Text)
+            } else if tokens[i].Kind == Tk.Template {
+                words.AddRange(HoleNames(tokens[i]))
+            }
+        }
+    }
+
+    return words
+}
+
+// J7: whether the name at the place is declared there: by `=` after it where a statement or a type stands before it, by a `for`, by a clause of a
+// query (NamesRow), by an arm of a `match` or an `else`, or as the parameter of a lambda; a `*` ends a type where a type stands before it, or before
+// the `*` it follows, and else reads through a pointer.
+bool Binds(List<Token> tokens, int at) {
+    before = tokens[Max(at - 1, 0)]
+    after = Beside(tokens, at, 1)
+    if at > 0 && NamesRow(before, after) {
+        return true
+    }
+
+    opens = at == 0 || Ends(before) || IsSign(before, "\{")
+    mut last = Max(at - 1, 0)
+    while last > 0 && IsSign(tokens[last], "*") {
+        last = last - 1
+    }
+
+    ending = tokens[last]
+    typed = at > 0 && (IsWord(before, "mut") || IsTypeWord(ending) || IsSign(ending, ">") || IsSign(ending, "?"))
+    if IsSign(after, "=") {
+        return opens || typed
+    }
+
+    if IsSign(after, "=>") {
+        return !(opens && IsCapital(tokens[at])) // C4: the type of an arm, which binds no name
+    }
+
+    if at > 0 && IsWord(before, "for") {
+        return true
+    }
+
+    if IsWord(after, "in") && at > 0 && IsSign(before, ",") {
+        return true
+    }
+
+    // the parameters of a lambda, `(a, b) =>`
+    mut i = at
+    while i < tokens.Count && !Ends(tokens[i]) && !IsSign(tokens[i], "(") && !IsSign(tokens[i], ")") {
+        i = i + 1
+    }
+
+    return i + 1 < tokens.Count && IsSign(tokens[i], ")") && IsSign(tokens[i + 1], "=>") && (IsSign(after, ",") || IsSign(after, ")")) && (typed || IsSign(before, "(") || IsSign(before, ","))
+}
+
+// J7: 1 where the body of the `for`, the arm or the lambda that declares the name at the place stands in braces, -1 where it is an expression
+// alone, at whose end the name ends: no statement of the template after it finds it.
+int BodyOpens(List<Token> tokens, int at) {
+    if at > 0 && IsWord(tokens[at - 1], "for") {
+        return 1
+    }
+
+    if at > 0 && NamesRow(tokens[at - 1], Beside(tokens, at, 1)) {
+        return -1
+    }
+
+    mut i = at
+    while i < tokens.Count && !Ends(tokens[i]) && !IsWord(tokens[i], "in") {
+        if IsSign(tokens[i], "=>") {
+            return IsSign(Beside(tokens, i, 1), "\{") ? 1 : -1
+        }
+
+        i = i + 1
+    }
+
+    return 1
+}
+
+// Where the body of the loop whose word stands at the place opens, -1 where the line of its head ends before it: the first `{` past the
+// brackets of the head and the braces inside it, those of a `with`, a `match`, a lambda, an `else`, an `attempt` and a `loop` in the head.
+int LoopBody(List<Token> tokens, int at) {
+    mut depth = 0
+    mut matched = false // a `match` of the head whose arms have not opened
+    for i in at + 1..<tokens.Count {
+        t = tokens[i]
+        if depth == 0 && Ends(t) {
+            return -1
+        }
+
+        if depth == 0 && IsWord(t, "match") {
+            matched = true
+        } else if IsSign(t, "\{") {
+            before = tokens[i - 1]
+            held = IsWord(before, "with") || IsSign(before, "=>") || IsWord(before, "else") || IsWord(before, "attempt") || (i > 2 && LendAt(tokens, i - 3)) || (i - 1 > at && IsWord(before, "loop"))
+            if depth == 0 && !held {
+                if !matched {
+                    return i
+                }
+
+                matched = false
+            }
+
+            depth = depth + 1
+        } else if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+            if depth < 0 {
+                return -1
+            }
+        }
+    }
+
+    return -1
+}
+
+// Whether each token stands right inside the braces of a `with`, whose fields their place names (ByPlace).
+List<bool> InWith(List<Token> tokens) {
+    mut open = List<bool>()
+    mut places = List<bool>()
+    for i in 0..<tokens.Count {
+        if IsSign(tokens[i], "}") && open.Count > 0 {
+            open.RemoveAt(open.Count - 1)
+        }
+
+        places.Add(open.Count > 0 && open[open.Count - 1])
+        if IsSign(tokens[i], "\{") {
+            open.Add(i > 0 && IsWord(tokens[i - 1], "with"))
+        }
+    }
+
+    return places
+}
+
+// J6, F11: whether what stands at the place, right after a `=>`, is the body of a lambda and not of an arm: the parameters before the `=>` stand in
+// parentheses, or are one name after a sign of its line that a value stands behind, the `?` of a conditional and not of a type, or after `return`.
+bool OpensLambda(List<Token> body, int at) {
+    if at < 2 || !IsSign(body[at - 1], "=>") {
+        return false
+    }
+
+    if IsSign(body[at - 2], ")") {
+        return true
+    }
+
+    if at < 3 || !IsName(body[at - 2]) {
+        return false
+    }
+
+    before = body[at - 3]
+    for sign in ["(", ",", "=", ":", "??", "=>", "["] {
+        if IsSign(before, sign) {
+            return true
+        }
+    }
+
+    return IsWord(before, "return") || (IsSign(before, "?") && before.Gap)
+}
+
+// J2, J6, J7: what the template does with its slots and which names it declares, read from its tokens, the code of every group among them.
+void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
+    mut named = Map<string, int>()
+    withs = InWith(body)
+    for i in 0..<body.Count {
+        t = body[i]
+        if t.Kind == Tk.Asm && (t.Raw?.Text ?? t.Text).StartsWith("\"\"\"") {
+            // J10: each token of a template stands on the use's line, which a label on a line of its own would leave (Standing)
+            return Unsupported(t.Line, "a string of an `asm` over several lines in the template of a keyword")
+        }
+
+        if t.Kind == Tk.Word && !ByPlace(body, i, withs[i]) {
+            named[t.Text] = 1
+        } else if t.Kind == Tk.Template {
+            inner = HoleNames(t)
+            for w in inner {
+                named[w] = 1
+            }
+        }
+    }
+
+    TypesNamed(k)
+    for e in k.Pattern {
+        if e.Kind > 0 && e.Kind < 4 && !named.ContainsKey(e.Id) {
+            return Fail(e.Line, "syntax", "the slot `{e.Id}` is named nowhere in the template of `{k.Word}` (J2)")
+        }
+    }
+
+    labels = LabelsOf(body)
+    mut declared = Map<string, int>()
+    mut early = Map<string, int>() // the name slots read before a declaration of them, each at its first read
+    mut assigned = Map<string, int>() // the name slots assigned after a read or through a path, each where it is first
+    mut around = List<int>() // for each open brace: a loop's (1), another way of statements (0), the body of a lambda or an arm (2), an `attempt`'s (3)
+    mut bodies = Map<int, int>()
+    mut scoped = List<string>() // the name slots declared in a brace that is open, each with the count of the braces open there
+    mut scopes = List<int>()
+    mut stays = false // J7: a name slot it declares is a variable for the use's block
+    mut openings = List<int>() // the places where a name slot is declared by `c = ...` alone
+    mut grouped = SlotNamed(k, "") // the first name slot that the code of a group declares at the template's outermost level
+    inner = InnerNames(words, k, body)
+    for i in 0..<body.Count {
+        if LearnsInner(words, k, body, i, withs[i], inner, mut declared) {
+            continue
+        }
+
+        t = body[i]
+        before = Beside(body, i, -1)
+        if IsSign(t, "\{") {
+            mut kind = bodies[i] ?? 0
+            if IsSign(before, "=>") {
+                kind = OpensLambda(body, i) ? 4 : 2
+            } else if IsWord(before, "attempt") {
+                kind = 3
+            }
+
+            around.Add(kind)
+        } else if IsSign(t, "}") && around.Count > 0 {
+            around.RemoveAt(around.Count - 1)
+            while scopes.Count > 0 && scopes[scopes.Count - 1] > around.Count {
+                scoped.RemoveAt(scoped.Count - 1)
+                scopes.RemoveAt(scopes.Count - 1)
+            }
+        } else if IsWord(t, "for") || IsWord(t, "while") || IsWord(t, "loop") {
+            bodies[LoopBody(body, i)] = 1
+        }
+
+        if t.Kind == Tk.Template {
+            HoleCalls(k, declared, t)
+            NoTypeInHole(k, t)
+            held = HoleNames(t)
+            for w in held {
+                if SlotNamed(k, w).Kind == 2 && !declared.ContainsKey(w) && !early.ContainsKey(w) {
+                    early[w] = t.Line
+                }
+            }
+        }
+
+        if t.Kind != Tk.Word || !IsName(t) || ByPlace(body, i, withs[i]) {
+            continue
+        }
+
+        if SlotNamed(k, t.Text).Kind == 5 {
+            NamesSlotType(body, i)
+            continue
+        }
+
+        slot = SlotNamed(k, t.Text)
+        if IsLabel(labels, body, i) {
+            if slot.Kind == 1 {
+                return Fail(t.Line, "label-shares-name", "the label `{t.Text}` shares its name with a slot, a variable of the template: give the label a name of its own (C12)")
+            }
+
+            if slot.Kind > 0 {
+                return Unsupported(t.Line, "a label with the name of a slot")
+            }
+
+            continue
+        }
+
+        if slot.Kind == 3 {
+            // C4, O5, J6: a block stands as an arm too, and a detached one as the body of a lambda
+            arm = i > 1 && IsSign(body[i - 1], "=>") && (slot.Detached || !OpensLambda(body, i))
+            opens = i == 0 || arm || Ends(body[i - 1]) || IsSign(body[i - 1], "\{")
+            alone = opens && (i + 1 == body.Count || Ends(body[i + 1]) || IsSign(body[i + 1], "}"))
+            if !alone {
+                return Fail(slot.Line, "syntax", "the block `{t.Text}` stands alone as a statement of the template, where it runs (J2)")
+            }
+
+            for kind in around {
+                if (kind == 3 || kind == 4) && !slot.Detached {
+                    where = kind == 3 ? "`attempt`" : "lambda"
+                    return Fail(slot.Line, "keyword-jump", "a `return` in the block `{t.Text}` would leave the {where} of the template that runs it: a block the template runs apart is `<detached block {t.Text}>` (J6)")
+                }
+
+                if kind == 1 && !k.Looped.Contains(t.Text) {
+                    k.Looped.Add(t.Text)
+                }
+            }
+        } else if Binds(body, i) {
+            if words.At.ContainsKey(t.Text) {
+                return KeywordNamed(words, t, "a variable's name")
+            }
+
+            typed = i > 0 && !Ends(body[i - 1]) && !IsSign(body[i - 1], "\{")
+            if slot.Kind == 1 {
+                // J7: the slot is a variable without `mut` around the template
+                return typed || !IsSign(Beside(body, i, 1), "=") ? Fail(t.Line, "redeclared", "`{t.Text}` is visible already (V9)") : Fail(t.Line, "assign-immutable", "`{t.Text}` was declared without `mut` (V7)")
+            }
+            if slot.Kind == 2 && (!typed || IsSign(before, "=>")) && IsSign(Beside(body, i, 1), "=") && early.ContainsKey(t.Text) && !declared.ContainsKey(t.Text) {
+                // V1, V8: it assigns the name the template read, and declares nothing
+                if !assigned.ContainsKey(t.Text) {
+                    assigned[t.Text] = t.Line
+                }
+
+                continue
+            }
+
+            if slot.Kind == 2 && IsSign(Beside(body, i, 1), "=") && (typed || !scoped.Contains(t.Text)) {
+                if around.Count == 0 {
+                    mut held = DeclaresSlot(k, slot, t.Line, IsWord(StartOfStatement(body, i), "mut"))
+                    if !held && InGroup(k, i) {
+                        // J17: a use can leave it out with the group, so that it is a variable for the use's block, and an error in a template without one
+                        held = HasBlockSlot(k)
+                        if held {
+                            k.Declares.RemoveAt(k.Declares.Count - 1)
+                        } else if grouped.Id == "" {
+                            grouped = slot
+                        }
+                    }
+
+                    stays = stays || held
+                    if held && !typed {
+                        openings.Add(i)
+                    }
+                } else if !typed {
+                    openings.Add(i)
+                }
+            }
+
+            declared[t.Text] = 1
+            opened = IsSign(Beside(body, i, 1), "=") ? 0 : BodyOpens(body, i)
+            if slot.Kind == 2 && opened >= 0 {
+                // a loop's variable, an arm's or a lambda's stands in the braces that open after it
+                scoped.Add(t.Text)
+                scopes.Add(around.Count + opened)
+            }
+
+            if slot.Kind == 0 && !k.Own.Contains(t.Text) {
+                k.Own.Add(t.Text)
+                words.Fixed["declares {k.Word} {t.Text}"] = t.Line
+                words.Fixed["assigns {k.Word} {t.Text}"] = typed ? 0 : 1
+            }
+        } else if slot.Kind == 2 && !declared.ContainsKey(t.Text) {
+            if !early.ContainsKey(t.Text) {
+                early[t.Text] = t.Line
+            }
+
+            if IsWord(before, "mut") || AssignsAfter(body, i) {
+                if !IsWord(before, "mut") && (IsSign(before, "*") || !PlaceFollows(body, i)) {
+                    return Unsupported(t.Line, "a template that assigns a name slot it does not declare")
+                }
+
+                if !assigned.ContainsKey(t.Text) {
+                    assigned[t.Text] = t.Line
+                }
+            } else if CallsMember(body, i) {
+                k.Calls.Add(SlotCalled(body, i))
+            }
+        }
+    }
+
+    if openings.Count > 0 {
+        OpensSlots(k, openings)
+    }
+
+    if k.Declares.Count > 0 && stays {
+        return Unsupported(k.Line, "a template that declares a name slot for its use's block and another for the code around the use (J17, J7)")
+    }
+
+    if grouped.Id != "" {
+        return Fail(grouped.Line, "syntax", "the template of `{k.Word}` declares the name slot `{grouped.Id}` in the code of a group, which a use can leave out: declare it outside the group (J17, J2)")
+    }
+
+    for name in k.Own {
+        if labels.ContainsKey(name) {
+            // C12: `label-shares-name`, which the variable's new name would hide
+            return Unsupported(labels[name] ?? 0, "a label with the name of a variable of its template")
+        }
+    }
+
+    mut changed = ""
+    mut unread = ""
+    for e in k.Pattern {
+        if e.Kind == 2 && !declared.ContainsKey(e.Id) {
+            if Sooner(assigned, e.Id, changed) {
+                changed = e.Id
+            }
+
+            k.Reads.Add(e.Id)
+        } else if e.Kind == 2 && Sooner(early, e.Id, unread) {
+            unread = e.Id
+        }
+    }
+
+    if changed != "" {
+        return Fail(assigned[changed] ?? 0, "syntax", "the template of `{k.Word}` assigns `{changed}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: declare `{changed}` before its first read to make it the template's own (J7)")
+    }
+
+    if unread != "" {
+        return Fail(early[unread] ?? 0, "unknown-name", "no `{unread}` is visible here: the template declares it after this read (J7, V10)")
+    }
+
+    if k.Reads.Count > 0 {
+        InstanceNamed(body)
+    }
+
+    for i in 0..<body.Count {
+        t = body[i]
+        if t.Kind == Tk.Template {
+            held = HoleWords(t)
+            for w in held {
+                LeaveFree(k, w, false)
+            }
+        } else if t.Kind == Tk.Word && IsName(t) && !ByPlace(body, i, withs[i]) && !IsLabel(labels, body, i) {
+            called = i + 1 < body.Count && IsSign(body[i + 1], "(")
+            LeaveFree(k, t.Text, !words.At.ContainsKey(t.Text) && !words.Fixed.ContainsKey(t.Text) && (called || !IsCapital(t)))
+        }
+    }
+}
+
+bool HoldsParallel(List<Token> body) {
+    for t in body {
+        if IsWord(t, "parallel") {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a place of the template's tokens without its groups' brackets (Grouped) stands in the code of a group.
+bool InGroup(Keyword k, int place) {
+    mut before = 0
+    for g in k.Groups {
+        if place >= g.Open - before && place < g.Close - before - 1 {
+            return true
+        }
+
+        before = before + 2
+    }
+
+    return false
+}
+
+// J7, V9: marks the names at the places of the template's tokens without its groups' brackets (Grouped), each a name slot that a `c = ...`
+// declares, so that it declares the name a use gives and assigns no variable of that name in sight there.
+void OpensSlots(Keyword k, List<int> places) {
+    mut brackets = List<int>()
+    for g in k.Groups {
+        brackets.Add(g.Open)
+        brackets.Add(g.Close)
+    }
+
+    mut place = 0
+    mut body = k.Body
+    for i in 0..<body.Count {
+        if brackets.Contains(i) {
+            continue
+        }
+
+        if places.Contains(place) {
+            body[i] = body[i] with { Raw = Spelling(body[i].Text, true) }
+        }
+
+        place = place + 1
+    }
+
+    k.Body = body
+}
+
+// J7: whether the slot stands in `lines` on a line before the one of `first`, a slot's name or nothing.
+bool Sooner(Map<string, int> lines, string id, string first) => lines.ContainsKey(id) && (first == "" || (lines[id] ?? 0) < (lines[first] ?? 0))
+
+// J7, K7: `this` in a template that reads a name slot, which is read at its uses alone, where the method around a use has an instance; the
+// template has none, as one that is read by itself (issue K1011).
+void | Fail InstanceNamed(List<Token> body) {
+    for i in 0..<body.Count {
+        t = body[i]
+        if IsWord(t, "this") {
+            if AssignsAfter(body, i) {
+                return Unsupported(t.Line, "an assignment to a member of a name that is no variable in sight")
+            }
+
+            return Fail(t.Line, "unknown-name", "`this` is the instance inside a method, and no method is around it (K7, V10)")
+        }
+    }
+}
+
+// C12: the labels a template declares, each with its line; a label is no name, so it stays as it is written in every use.
+Map<string, int> LabelsOf(List<Token> body) {
+    mut found = Map<string, int>()
+    for i in 0..<body.Count {
+        if DeclaresLabel(body, i) {
+            found[body[i].Text] = body[i].Line
+        }
+    }
+
+    return found
+}
+
+// Whether the token is a label before its loop: at the start of a statement, or after `name =` before a `loop`.
+bool DeclaresLabel(List<Token> body, int i) {
+    if body[i].Kind != Tk.Word || !IsName(body[i]) || i + 1 >= body.Count || !IsSign(body[i + 1], ":") {
+        return false
+    }
+
+    if i == 0 || Ends(body[i - 1]) || IsSign(body[i - 1], "\{") {
+        return true
+    }
+
+    return IsSign(body[i - 1], "=") && i + 2 < body.Count && IsWord(body[i + 2], "loop")
+}
+
+// Whether the token stands for one of the labels: where it is declared, or after a `break` or a `continue`.
+bool IsLabel(Map<string, int> labels, List<Token> body, int i) {
+    if DeclaresLabel(body, i) {
+        return true
+    }
+
+    return i > 0 && (IsWord(body[i - 1], "break") || IsWord(body[i - 1], "continue")) && labels.ContainsKey(body[i].Text)
+}
+
+// Whether the pattern holds a slot of a block.
+bool HasBlockSlot(Keyword k) {
+    for e in k.Pattern {
+        if e.Kind == 3 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a `=` stands after the name on its line, or an operator that takes one, outside the brackets opened after it, as in `c[0].f = 1` and `c += 1` (M12).
+bool AssignsAfter(List<Token> tokens, int at) {
+    mut depth = 0
+    for i in at..<tokens.Count {
+        t = tokens[i]
+        if Ends(t) {
+            return false
+        }
+
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+        } else if depth == 0 && IsWrite(t) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J7: whether what stands from the name to the `=` after it is a path of fields and items, `c[0].f`, with no call and no `?` in it.
+bool PlaceFollows(List<Token> tokens, int at) {
+    mut depth = 0
+    for i in at + 1..<tokens.Count {
+        t = tokens[i]
+        if depth == 0 && IsWrite(t) {
+            return true
+        }
+
+        if IsSign(t, "[") {
+            depth = depth + 1
+        } else if IsSign(t, "]") {
+            depth = depth - 1
+        } else if depth == 0 && !IsSign(t, ".") && t.Kind != Tk.Word {
+            return false
+        }
+    }
+
+    return false
+}
+
+// J7, M5: the call that the name at the token starts, whose path to the method is fields alone.
+SlotCall | Fail SlotCalled(List<Token> tokens, int at) {
+    mut path = List<string>()
+    mut i = at + 1
+    while i + 1 < tokens.Count && IsSign(tokens[i], ".") && tokens[i + 1].Kind == Tk.Word {
+        path.Add(tokens[i + 1].Text)
+        i = i + 2
+    }
+
+    if path.Count == 0 || i >= tokens.Count || !IsSign(tokens[i], "(") {
+        return Unsupported(tokens[at].Line, CalledSlot())
+    }
+
+    member = path[path.Count - 1]
+    path.RemoveAt(path.Count - 1)
+    return SlotCall(tokens[at].Text, path, member, tokens[at].Line)
+}
+
+// J7, M5: whether a call of a member follows the name, `c.Add(1)` and `c.Items.Add(1)`, which may change the variable a use names.
+bool CallsMember(List<Token> tokens, int at) {
+    mut depth = 0
+    mut member = false
+    for i in at + 1..<tokens.Count {
+        t = tokens[i]
+        dotted = IsSign(tokens[i - 1], ".") || IsSign(tokens[i - 1], "?.")
+        if depth == 0 && IsSign(t, "(") {
+            return member
+        }
+
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+            if depth < 0 {
+                return false
+            }
+        } else if depth == 0 && (IsSign(t, ".") || IsSign(t, "?.")) {
+            member = true
+        } else if depth == 0 && !dotted && t.Kind != Tk.Newline {
+            return false
+        }
+    }
+
+    return false
+}
+
+// J7, M5: the same in the holes of a string of the template.
+void | Fail HoleCalls(Keyword k, Map<string, int> declared, Token t) {
+    quoted = LexString(t.Text.Bytes, 0, t.Line)
+    for p in quoted.Parts {
+        if p.Hole {
+            tokens = Lex(p.Text, p.Line)
+            for i in 0..<tokens.Count {
+                w = tokens[i]
+                if w.Kind == Tk.Template {
+                    HoleCalls(k, declared, w)
+                } else if w.Kind == Tk.Word && !ByPlace(tokens, i, false) && SlotNamed(k, w.Text).Kind == 2 && !declared.ContainsKey(w.Text) {
+                    if CallsMember(tokens, i) {
+                        return Unsupported(t.Line, "a template that calls a member of a name slot it does not declare in a hole of a string")
+                    }
+
+                    if IsWord(Beside(tokens, i, -1), "mut") {
+                        return Unsupported(t.Line, "a template that assigns a name slot it does not declare")
+                    }
+                }
+            }
+        }
+    }
+}
+
+string CalledSlot() => "a template that calls a member of a name slot it does not declare in another place than after a path of fields"
+
+// J7: takes a name of the template that is no slot and no name it declares among those it leaves free.
+void LeaveFree(Keyword k, string name, bool sure) {
+    if SlotNamed(k, name).Kind > 0 || k.Own.Contains(name) {
+        return
+    }
+
+    mut kept = name
+    if !sure {
+        kept = "?{name}"
+    }
+
+    if !k.Free.Contains(kept) {
+        k.Free.Add(kept)
+    }
+}
+
+// J7: a free name of a template that a variable or a member around the use takes, `unknown-name` at the use.
+void | Fail ReadsNoVariable(Emit e, Expansion x) {
+    for name in x.Free {
+        mut read = name
+        sure = !name.StartsWith("?")
+        if !sure {
+            read = name.Substring(1, name.Bytes.Count - 1)
+        }
+
+        if (Find(e, read) >= 0 && !IsNaming(e.Vars[Find(e, read)])) || IsMember(e, read) || NamesSlot(e, read, x.Line) {
+            if !sure {
+                return Unsupported(x.Line, "a word of a keyword's template that a variable or a member around its use is named")
+            }
+
+            return Fail(x.Line, "unknown-name", "the template of `{x.Word}` reads `{read}`, the name of a variable or a member around this use too: a template reads the functions and the types of the file alone, so rename one of the two, or take the value as a slot (J7)")
+        }
+    }
+}
+
+// J7: whether the name is that of a value slot of the template around the use, whose variable has a name of its own (Fresh).
+bool NamesSlot(Emit e, string name, int line) {
+    for id, at in e.VarAt {
+        if id.StartsWith("{name}_") && e.Uses.ContainsKey("{PartAt(e.Files, line)} slot {id}") && at >= 0 {
+            mut number = true
+            for b in After(id, name.Bytes.Count + 1).Bytes {
+                number = number && IsDigit(b)
+            }
+
+            if number {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// The slot of the name, or one of kind 0 where the pattern has none.
+PatternPart SlotNamed(Keyword k, string name) {
+    for e in k.Pattern {
+        if e.Kind > 0 && e.Id == name {
+            return e
+        }
+    }
+
+    return PatternPart(0, 0, "", NoType(), 0, false)
+}
+
+// J4, J7: the tokens of a template as they stand at a use, each on the use's line, or on its own where `line` is 0, with the names renamed. Each
+// keeps how the template writes it and whether something stands before it, for the text of a condition (Y6, Worded) and a
+// number in a help line (PieceOf), and no place in the file (`At`).
+List<Token> | Fail Standing(List<Token> tokens, Map<string, string> renames, int line) {
+    mut made = List<Token>()
+    mut withs = List<bool>()
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        mut text = t.Text
+        if IsSign(t, "\{") {
+            withs.Add(i > 0 && IsWord(tokens[i - 1], "with"))
+        } else if IsSign(t, "}") && withs.Count > 0 {
+            withs.RemoveAt(withs.Count - 1)
+        } else if t.Kind == Tk.Word && renames.ContainsKey(text) && (!ByPlace(tokens, i, withs.Count > 0 && withs[withs.Count - 1]) || NamesInnerArgument(tokens, i, renames)) {
+            text = renames[text] ?? ""
+        } else if t.Kind == Tk.Template {
+            words = HoleWords(t)
+            mut held = false
+            for w in words {
+                held = held || renames.ContainsKey(w)
+            }
+
+            if held {
+                text = RenamedHoles(text, renames, t.Line)
+            }
+
+            if line > 0 && text.StartsWith("\"\"\"") {
+                text = OnOneLine(text, t.Line)
+            }
+        }
+
+        mut at = t.Line
+        if line > 0 {
+            at = line
+        }
+
+        mut written = t.Raw
+        if text != t.Text {
+            written = Spelling(t.Raw?.Text ?? t.Text, t.Raw?.Opens ?? false)
+        }
+
+        if t.Kind != Tk.Word {
+            made.Add(Token(t.Kind, text, at, false, t.Gap, written, Pure: t.Pure))
+        } else {
+            made.Add(WordToken(text, at, t.Gap) with { Raw = written, Pure = t.Pure })
+        }
+    }
+
+    mut last = line
+    if tokens.Count > 0 && line == 0 {
+        last = tokens[tokens.Count - 1].Line
+    }
+
+    made.Add(Token(Tk.End, "", last))
+    return made
+}
+
+// J7: the source of a string literal whose holes read the names renamed, those of a string inside a hole among them.
+string | Fail RenamedHoles(string text, Map<string, string> renames, int line) {
+    quoted = LexString(text.Bytes, 0, line)
+    mut made = ""
+    mut copied = 0
+    for p in quoted.Parts {
+        if !p.Hole {
+            continue
+        }
+
+        tokens = Lex(p.Text, line)
+        withs = InWith(tokens)
+        for i in 0..<tokens.Count {
+            t = tokens[i]
+            mut renamed = t.Text
+            if t.Kind == Tk.Word && !ByPlace(tokens, i, withs[i]) {
+                renamed = renames[t.Text] ?? t.Text
+            } else if t.Kind == Tk.Template {
+                renamed = RenamedHoles(t.Text, renames, line)
+            }
+
+            if renamed != t.Text {
+                at = p.From + t.At
+                made = "{made}{text.Substring(copied, at - copied)}{renamed}"
+                copied = at + t.Text.Bytes.Count
+            }
+        }
+    }
+
+    return "{made}{After(text, copied)}"
+}
+
+// J10: the source of a literal over several lines as one on a line, so that what stands in its holes is on the use's line, as every token of a template.
+string | Fail OnOneLine(string text, int line) {
+    quoted = LexString(text.Bytes, 0, line)
+    mut made = Bytes()
+    made.Add(34)
+    for p in quoted.Parts {
+        if p.Hole {
+            made.Add(123)
+            made.AddRange(p.Text)
+            if p.Formatted {
+                made.Add(58)
+                made.AddRange(p.Format.Bytes)
+            }
+
+            made.Add(125)
+            continue
+        }
+
+        for b in p.Text {
+            if b == 10 || b == 13 || b == 9 {
+                made.Add(92)
+                made.Add(b == 10 ? 110 : (b == 13 ? 114 : 116))
+                continue
+            }
+
+            if b == 34 || b == 92 || b == 123 {
+                made.Add(92)
+            }
+
+            made.Add(b)
+        }
+    }
+
+    made.Add(34)
+    return string.FromUtf8Lossy(made)
+}
+
+// `written` holds the same tokens as the declaration has them, where their texts are counted (Y26).
+Cursor TemplateCursor(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep, List<Token>? written) => Cursor(tokens, 0, tokens[0].Line, false, List<string>(), 0, c.Words, deep, fills, given, List<Generic>(), c.Deciding, Written: written)
+
+// The statements of a template from its tokens, read in the file of the cursor, `deep` templates inside each other (TemplateStatement for `mode`), at a use
+// of the keyword that stands on the line `home`, 0 where the template is read for its declaration.
+Block | Fail TemplateBlock(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep, int mode, List<Token>? written, int home = 0) {
+    inner = TemplateCursor(c, tokens, fills, given, deep, written)
+    inner.Home = home
+    TakesInnerOf(c, inner)
+    mut items = List<Stmt>()
+    SkipNewlines(inner)
+    while !TemplateEnds(inner) {
+        from = inner.Pos
+        if EndsInUse(inner, mode) {
+            items.Add(EndingUse(inner, mode))
+        } else {
+            TemplateItem(inner, mode, mut items)
+        }
+
+        PastStatement(inner, mut items, from)
+    }
+
+    return Block(items)
+}
+
+// The three reads beside a template's statements, functions of their own so that the templates nested inside one another do not hold their
+// tokens (ParseStatement); the last gives the statement read from the token at `from` on the number of its text (Y26).
+bool TemplateEnds(Cursor c) => Peek(c).Kind == Tk.End
+
+void | Fail TemplateItem(Cursor c, int mode, mut List<Stmt> items) {
+    items.Add(TemplateStatement(c, mode))
+}
+
+void | Fail PastStatement(Cursor c, mut List<Stmt> items, int from) {
+    NumberLast(mut items, StatementText(c, from))
+    EndStatement(c)
+    SkipNewlines(c)
+}
+
+// J4, J8: reads a keyword's template once, on its own lines, so that its errors stand where it is declared; a use of it inside its own
+// template, through that of another keyword too, is `keyword-depth`.
+void ReadTemplate(Cursor c, Keyword k) {
+    if k.State != 0 || k.Wrong.Line != 0 {
+        return
+    }
+
+    k.State = 1
+    // P5, U35: no program runs this reading of the template, and each use of the keyword reads it again
+    words = c.Words
+    splits = words.Splits
+    spawns = words.Spawns
+    logs = words.Logs
+    counts = CountsNow(words, true)
+    met = ChangesSoFar(words)
+    base = words.Base
+    words.Base = k.Base // Y26: the template stands in the file that declares it
+    TemplateRead(c, k) else {
+        Fail f => k.Wrong = f
+    }
+    words.Base = base
+    CountsNow(words, counts)
+    ChangesBack(words, met)
+    words.Splits = splits
+    words.Spawns = spawns
+    words.Logs = logs
+    k.State = 2
+}
+
+void | Fail TemplateRead(Cursor c, Keyword k) {
+    FindGroups(k)
+    LearnTemplate(c.Words, k, Grouped(k, List<int>()))
+    if c.Words.Library && Has(LibraryWords(), k.Word) {
+        return // J14, J15: read where a program uses it, with the blocks its `attempt` and its actor run (TakeWord)
+    }
+
+    mut renames = Map<string, string>()
+    for name in k.Own {
+        renames[name] = Fresh(c.Words, name)
+        if !c.Words.Library {
+            c.Words.Fixed["own {renames[name] ?? ""}"] = k.Line // V9 (OwnNameAllowed)
+        }
+    }
+
+    mut fills = Map<string, int>()
+    fills[ReadAlone()] = k.Line
+    mut given = List<Block>()
+    EmptySlots(c, k, mut renames, mut fills, mut given)
+    RenamesInner(c.Words, k, mut renames)
+    ReadSets(c, k, renames, fills, given)
+    LearnGiven(c.Words, k, renames)
+}
+
+// What the slots of a template read alone stand for: fresh names, and blocks that hold nothing.
+void EmptySlots(Cursor c, Keyword k, mut Map<string, string> renames, mut Map<string, int> fills, mut List<Block> given) {
+    for e in k.Pattern {
+        if e.Kind == 1 || e.Kind == 2 || e.Kind == 5 {
+            // F16: a name of no top-level variable
+            renames[e.Id] = Fresh(c.Words, e.Id)
+        }
+
+        if e.Kind == 1 || e.Kind == 2 {
+            // V5: a variable of this name is left to the block of a use, which may read it (LeftToUse); J7: a value slot is a variable
+            // around the uses in the template (NamesSlot)
+            c.Words.Fixed["slot {renames[e.Id] ?? ""}"] = k.Line
+        }
+
+        if e.Kind == 3 {
+            // the block of a use that writes nothing
+            fills[e.Id] = given.Count
+            given.Add(Block(List<Stmt>()))
+            if !e.Detached {
+                fills["{e.Id} leaves"] = e.Line // a `return` in it may leave the code around the use (StaysInside)
+            }
+        }
+    }
+}
+
+// J2, J4: the declaration at the cursor, read as functions of its expression slots that nothing calls, so that its template is checked
+// where it stands, whether or not a use follows.
+List<Function> | Fail DeclareKeyword(Cursor c, mut List<Generic> drafts) {
+    k = c.Words.All[c.Words.Starts["{c.Pos}"] ?? 0]
+    ReadTemplate(c, k)
+    if k.Wrong.Line != 0 {
+        return k.Wrong
+    }
+
+    c.Pos = k.After
+    c.Last = Peek(c).Line
+    drafts.AddRange(k.Drafts)
+    return k.Checks
+}
+
+// J2, V5: the names of the name and value slots of a file's keywords, where their templates are read alone, and those of the values the uses
+// give, among what the files use; and the names the templates declare, those of one read alone by their new names, and those of one that is read
+// at its uses as they are written, with their lines (OwnNameAllowed, OwnNames). Each stands under the place of its file among `parts`.
+void KeepSlots(Keywords words, List<FilePart> parts, mut Map<string, int> uses) {
+    for name, line in words.Fixed {
+        if name.StartsWith("slot ") || name.StartsWith("own ") || name.StartsWith("lacks ") || name.StartsWith("reads ") || name.StartsWith("left ") || name.StartsWith("inner left ") {
+            uses["{PartAt(parts, line)} {name}"] = 1
+        }
+    }
+
+    if words.Library {
+        return
+    }
+
+    for k in words.All {
+        if k.Needed.Count > 0 {
+            for name in k.Own {
+                line = words.Fixed["declares {k.Word} {name}"] ?? k.Line
+                uses["{PartAt(parts, line)} owns {line} {name}"] = words.Fixed["assigns {k.Word} {name}"] ?? 0
+            }
+        }
+    }
+}
+
+// Whether an unread variable has the name of a name slot in a template read alone, which says nothing of what a use reads (J2, V5), or holds
+// the value a use gives a slot (J5).
+bool LeftToUse(Emit e, Var v) => e.Uses.ContainsKey("{PartAt(e.Files, v.Line)} slot {v.Id}")
+
+// J7, V5: whether the name was made for a name slot that a use leaves out, a use in the file's own text, or in a template's where that is read alone (`alone`).
+bool LeavesOut(Emit e, int line, string id, bool alone) {
+    part = PartAt(e.Files, line)
+    return e.Uses.ContainsKey("{part} left {id}") || (alone && e.Uses.ContainsKey("{part} inner left {id}"))
+}
+
+// J2: the word that starts the optional part whose slot the name is, where the template is read without that part (NoteLacking), "" for another name.
+string SlotLeftOut(Emit e, string id, int line) {
+    lacks = "{PartAt(e.Files, line)} lacks {id} "
+    for one, _ in e.Uses {
+        if one.StartsWith(lacks) {
+            return After(one, lacks.Bytes.Count)
+        }
+    }
+
+    return ""
+}
+
+// V10: the text of a name that no variable has: of a slot of a part a use may leave out, of the program's arguments, and of any other.
+string Unseen(Emit e, string id, int line) {
+    part = SlotLeftOut(e, id, line)
+    if part != "" {
+        return "`{id}` is a slot of the optional part `{part}`, which a use may leave out: read it inside a group of that part, `[{part} ...]` (J2, J5), where a use leaves out the part `{part}` (J2)"
+    }
+
+    if id == "args" {
+        return "`args` is seen by the top-level code alone: a function takes it as a parameter, or reads `Environment.Args()`, the list with the program's name first (S13, V10)"
+    }
+
+    word = (e.CountAt["in template"] ?? 0) == 1 && e.CountAt.ContainsKey("top {id}") ? CheckedKeyword(e) : ""
+    if word != "" {
+        return "`{id}` is a variable of the file, which the template of `{word}` does not read: a template reads the functions and the types of the file, and takes a value as a slot (J7)"
+    }
+
+    return NoneInSight(id)
+}
+
+// J4: the keyword whose declaration the code being checked is, by the function its template is read as (KeepSet, `keyword WORD` or `template WORD`).
+string CheckedKeyword(Emit e) {
+    for f in e.Functions {
+        if f.Line == (e.CountAt["in function"] ?? -1) && (f.Id.StartsWith("keyword ") || f.Id.StartsWith("template ")) {
+            return f.Id.Split(" ")[1]
+        }
+    }
+
+    return ""
+}
+
+// K7, D16: the text of a member that the default of a field of the body names, the field itself, one declared after it or a method.
+string BeforeItsTurn(Emit e, string id) {
+    r = TheRecord(e, e.Class)
+    if FieldIndex(r, id) < 0 {
+        return "`{id}` is a method of `{e.Class}`: a field's default reads no method of its instance (K7, V10)"
+    }
+
+    return "`{id}` is not declared above `{r.Fields[e.Initializing].Id}`: a field's default reads the fields declared above it (K7, V10)"
+}
+
+// J3: a use that the pattern does not match, at the line where it stops matching.
+Fail NoMatch(Cursor c, string what, string word = "") {
+    mut line = Peek(c).Line
+    if Ends(Peek(c)) {
+        line = c.Last
+    }
+
+    unfit = word == "" ? "this use matches no pattern of the keyword" : "this use of `{word}` matches no pattern of it"
+    return Fail(line, "keyword-no-match", "{unfit}: {what} (J3)")
+}
+
+// J3: a part of the pattern of the keyword `word` that the use does not write, and what stands there in its place.
+Fail Missing(Cursor c, string word, string what) {
+    t = Peek(c)
+    return NoMatch(c, "{what} was expected, and {FoundText(t)} stands there", word)
+}
+
+// J3: whether an expression may start at the token.
+bool MayStart(Token t) {
+    if t.Kind == Tk.Sign || t.Kind == Tk.Glued {
+        return t.Text == "(" || t.Text == "[" || t.Text == "-" || t.Text == "!" || t.Text == "~" || t.Text == "*" || t.Text == "&"
+    }
+
+    if t.Kind != Tk.Word {
+        return !Ends(t)
+    }
+
+    return IsName(t) || IsType(t.Text) || t.Text == "true" || t.Text == "false" || t.Text == "null" || t.Text == "this" || t.Text == "instant" || t.Text == "duration" || t.Text == "Ptr" || t.Text == "SizeOf"
+}
+
+// J3 to J7: a use as a statement: matched against the pattern, its expression slots variables in front of the template, in the pattern's
+// order (J5), and the template read again on the use's line with fresh names, its blocks the use's. `valued` where it is an expression, which
+// ends where its pattern does (J11), or adds to a list (J12).
+Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
+    word = Take(c)
+    top = AtTop(c)
+    if IsWrite(Peek(c)) {
+        return KeywordNamed(c.Words, word, "a variable's name")
+    }
+
+    if k.Wrong.Line != 0 {
+        return k.Wrong
+    }
+
+    mut items = List<Stmt>()
+    mut renames = Map<string, string>()
+    mut fills = Map<string, int>()
+    mut given = List<Block>()
+    mut left = List<int>()
+    WordOptions(c, word, mut renames, mut fills)
+    MatchUse(c, k, word.Line, valued, mut items, mut renames, mut fills, mut given, mut left)
+    if k.State == 1 {
+        return Fail(word.Line, "keyword-depth", "this use of `{k.Word}` stands inside the expansion of its own template, through that template or another keyword's, so its expansions have no end and reach a depth past 64 (J8)")
+    }
+
+    ReadTemplate(c, k)
+    return FilledUse(c, k, word.Line, valued, top, items, renames, fills, given, left)
+}
+
+// What a keyword of std/ takes before its pattern: `every`'s options, and the names both hand their templates.
+void | Fail WordOptions(Cursor c, Token word, mut Map<string, string> renames, mut Map<string, int> fills) {
+    if word.Text == "retry" && c.Words.Fixed.ContainsKey(StdKey(word.Text)) {
+        fills[Std()] = 1
+        renames["RetryCount"] = RetryCheck()
+    } else if word.Text == "every" && c.Words.Fixed.ContainsKey(StdKey(word.Text)) {
+        EveryOptions(c, word.Line)
+        renames["EveryInterval"] = EveryCheck()
+    }
+}
+
+// F9, J7: a use in a folder inside the project that names a variable of the template and gives a block, which reads it: where the template reads a name of the project's
+// own folder that has no `pub`, or uses another keyword, that variable can hold a value of a type without `pub`, which no code of the use's folder may read. A word that
+// its place names, a member's or an argument's (ByPlace), is no such name.
+void | Fail NamesFolded(Keywords words, Keyword k, int line) {
+    files = words.Files
+    folded = words.Folded
+    if files == null || folded == null || !folded.ContainsKey("{PartAt(files, line)}") {
+        return
+    }
+
+    mut named = false
+    mut given = false
+    for p in k.Pattern {
+        named = named || (p.Kind == 2 && !k.Reads.Contains(p.Id))
+        given = given || p.Kind == 3
+    }
+
+    if !named || !given {
+        return
+    }
+
+    withs = InWith(k.Body)
+    for i in 0..<k.Body.Count {
+        t = k.Body[i]
+        if t.Kind != Tk.Word || ByPlace(k.Body, i, withs[i]) {
+            continue
+        }
+
+        used = words.At.ContainsKey(t.Text)
+        if used || folded[t.Text] == 1 {
+            what = used ? "uses the keyword `{t.Text}`" : "reads `{t.Text}` of the project's own folder"
+            return Unsupported(line, "a use of `{k.Word}` in a folder inside the project that names a variable of the template, which {what}, for its block (F9, F10, J7)")
+        }
+    }
+}
+
+// The use on `line` whose pattern is matched and whose template is read: a function of its own, off the path the templates nest through when
+// each is first read (ParseStatement).
+Expansion | Fail FilledUse(Cursor c, Keyword k, int line, bool valued, bool top, List<Stmt> front, Map<string, string> renamed, Map<string, int> fills, List<Block> given, List<int> left) {
+    NamesFolded(c.Words, k, line)
+    mut items = front
+    mut renames = renamed
+    tokens = UseTokens(c, k, line, fills, left, mut renames)
+    names = NamesGiven(k, renames)
+    if names.Count > 0 && !top && !valued && !HasBlockSlot(k) {
+        return DeclaresElsewhere(c, line, k.Word, names[0])
+    }
+
+    mut mode = 1
+    if valued {
+        mode = 2
+    }
+
+    slots = items.Count
+    counts = CountsNow(c.Words, false)
+    base = c.Words.Base
+    c.Words.Base = k.Base
+    body = TemplateBlock(c, tokens, fills, given, c.Deep + 1, mode, WrittenTokens(c, k, fills, left), k.Line)
+    c.Words.Base = base
+    CountsNow(c.Words, counts)
+    items.AddRange(body.Items)
+    if !valued && k.Into != "" {
+        return NoEntryHere(line, k)
+    }
+
+    return Expansion(line, Block(items), k.Free, NamesRead(k, left, renames), SlotTypes(k, renames), slots, names, top && names.Count > 0, CallsThrough(k, left, renames), Template: k.Counted, Word: k.Word)
+}
+
+// Y26: the tokens of the template as its declaration writes them, which say where its texts stand, in a build that counts them; none for a keyword of the library.
+List<Token>? WrittenTokens(Cursor c, Keyword k, Map<string, int> fills, List<int> left) => c.Words.Counting == null || fills.ContainsKey(Std()) ? null : Grouped(k, left)
+
+// The template's tokens for the use on `line` that leaves the parts `left` out, once the template is read, with fresh names of its own.
+List<Token> | Fail UseTokens(Cursor c, Keyword k, int line, Map<string, int> fills, List<int> left, mut Map<string, string> renames) {
+    if k.Wrong.Line != 0 {
+        return k.Wrong
+    }
+
+    if c.Deep >= KeywordDepth() {
+        return Fail(line, "keyword-depth", "keywords used inside expansions reach a depth past {KeywordDepth()} at this use of `{k.Word}` (J8)")
+    }
+
+    for name in k.Looped {
+        jump = fills["{name} jumps"] ?? 0
+        if jump > 0 {
+            return Unsupported(jump, "a `break` or a `continue` that leaves a block a keyword's template runs in a loop of its own (J6)")
+        }
+    }
+
+    for name in k.Own {
+        renames[name] = Fresh(c.Words, name)
+    }
+
+    RenamesInner(c.Words, k, mut renames)
+    k.Seen.Add(SetName(k.Moving, left))
+    tokens = Standing(Grouped(k, left), renames, line)
+    KeepTokens(c.Words, tokens)
+    return tokens
+}
+
+// N9: the tokens of a template that the parser reads next, which no file holds as they stand, are kept for a help line (TokensAt).
+void KeepTokens(Keywords words, List<Token> tokens) {
+    if words.Stood == null {
+        words.Stood = List<List<Token>>()
+    }
+
+    words.Stood.Add(tokens)
+}
+
+// J2, J3: the quoted token of a pattern at the cursor. A `>>` is two tokens of a use with nothing between them (ParseShift), and no `>`.
+void | Fail TakeQuoted(Cursor c, string word, string sign) {
+    t = Peek(c)
+    shifts = t.Kind == Tk.Glued && IsSign(PeekAt(c, 1), ">")
+    fits = shifts ? sign == ">>" : IsSign(t, sign)
+    if !fits {
+        return Missing(c, word, "the token `{sign}`")
+    }
+
+    Take(c)
+    if shifts {
+        Take(c)
+    }
+}
+
+// J3: matches the use after its word, on `line`, against the pattern: the variables of its expression slots, the names its name slots and type
+// slots stand for, its blocks and the parts it leaves out. A function of its own: a use in a template nests through none of its frame, one in a block or an expression
+// given to a use through all of it (ParseStatement).
+void | Fail MatchUse(Cursor c, Keyword k, int line, bool valued, mut List<Stmt> items, mut Map<string, string> renames, mut Map<string, int> fills, mut List<Block> given, mut List<int> left) {
+    for e in k.Pattern {
+        if e.Kind == 5 {
+            renames[e.Id] = Fresh(c.Words, e.Id)
+        }
+    }
+
+    for i in 0..<k.Pattern.Count {
+        e = k.Pattern[i]
+        t = Peek(c)
+        if e.Kind == 5 {
+            // J2: a use writes nothing for a type slot
+            continue
+        }
+
+        if StartsPart(k, i) && !IsWord(t, e.Id) {
+            left.Add(e.Part)
+        }
+
+        if left.Contains(e.Part) {
+            // J2: a part the use leaves out binds nothing, and its block holds nothing
+            if e.Kind == 1 || e.Kind == 2 {
+                renames[e.Id] = Fresh(c.Words, e.Id)
+            } else if e.Kind == 3 {
+                fills[e.Id] = given.Count
+                given.Add(Block(List<Stmt>()))
+            }
+
+            if e.Kind == 2 {
+                c.Words.Fixed["{(c.Deep == 0 ? "left" : "inner left")} {renames[e.Id] ?? ""}"] = line // V5 (LeavesOut)
+            }
+        } else if e.Kind == 4 {
+            TakeQuoted(c, k.Word, e.Id)
+        } else if e.Kind == 0 {
+            if t.Kind != Tk.Word || t.Text != e.Id {
+                return Missing(c, k.Word, "the word `{e.Id}`")
+            }
+
+            Take(c)
+        } else if e.Kind == 1 {
+            if !MayStart(t) {
+                return Missing(c, k.Word, "an expression for `{e.Id}`")
+            }
+
+            value = ParseHeader(c)
+            bound = Fresh(c.Words, e.Id)
+            // J5: the template may read a value it is given in an optional part alone, which this use may leave out (LeftToUse)
+            c.Words.Fixed["slot {bound}"] = line
+            renames[e.Id] = bound
+            items.Add(Declare(line, false, Reworded(e.Type, renames), bound, value, true))
+        } else if e.Kind == 2 {
+            if !IsName(t) || IsReserved(t.Text) {
+                return Missing(c, k.Word, "a name for `{e.Id}`")
+            }
+
+            renames[e.Id] = t.Text
+            NotesGiven(c, k, e.Id, t)
+            Take(c)
+        } else {
+            next = PeekAt(c, NewlinesAt(c, 0))
+            if !IsSign(next, "\{") {
+                return Missing(c, k.Word, "the block `{e.Id}`")
+            }
+
+            from = c.Pos
+            headers = c.Headers
+            c.Headers = 0 // C11, U28: inside the braces a word before a block is its form again
+            block = fills.ContainsKey(Std()) ? SlotBlock(c, StandsAsArm(k, e.Id)) : ParseBlockAfter(c, c.Last, "the block `{e.Id}` of `{k.Word}`")
+            c.Headers = headers
+            if fills.ContainsKey(Std()) {
+                fills["{e.Id} line"] = next.Line
+            }
+            if e.Detached {
+                StaysInside(c, k, e.Id, from)
+            }
+
+            jump = LeavesBlock(c, from)
+            if valued && jump > 0 {
+                c.Words.Fixed["jump out"] = jump // refused where the use gives a value, which is known once its template is read (EndedUse)
+            }
+
+            if !e.Detached && jump > 0 {
+                // J6: refused where the template runs the block in a loop of its own, which is known once it is read (UseTokens)
+                fills["{e.Id} jumps"] = jump
+            }
+
+            fills[e.Id] = given.Count
+            given.Add(block)
+            KeepNames(c, e.Id, line, from, mut fills, mut given)
+        }
+    }
+
+    if !valued && !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
+        return NoMatch(c, "the line goes on after its pattern", k.Word)
+    }
+}

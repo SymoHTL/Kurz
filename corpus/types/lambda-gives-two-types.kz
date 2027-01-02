@@ -1,0 +1,6 @@
+// expect: error cannot-infer at 6
+// rules: T27
+
+U Either<U>(bool first, () => U a, () => U b) => first ? a() : b()
+
+print(Either(true, () => 5, () => "five"))

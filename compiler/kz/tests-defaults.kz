@@ -1,0 +1,96 @@
+// Default values of parameters and arguments by the name of their parameter (F12, D11).
+
+test "a call leaves out a parameter with a default, and passes an argument by the name of its parameter (F12, D11)" {
+    f = "int Sub(int a, int b, int c = 100) => a - b + c\n"
+    check(Verdict("{f}print(Sub(1, 2) + Sub(1, 2, 3) + Sub(1, c: 3, b: 2) + Sub(b: 2, a: 1))\n") == "ok true")
+    check(Verdict("data Item(int Id, int Count = 1, string Note = \"none\")\nprint(Item(7))\nprint(Item(Note: \"x\", Id: 2))\n") == "ok true")
+    check(Verdict("class Meter(int Scale = 3) \{\n    pub static int One(int n = 1) => n\n    pub int Read(int n = 2, int m = 4) => Scale * n + m\n}\nprint(Meter.One() + Meter().Read(m: 1) + Meter(Scale: 5).Read())\n") == "ok true")
+    check(Verdict("T First<T>(List<T> xs, int at = 0) => xs[at]\ndata Pair<A, B>(A Left, B Right, int Count = 2)\nprint(First(at: 1, xs: [\"a\", \"b\"]))\nprint(Pair(Right: 1, Left: \"x\").Count)\n") == "ok true")
+}
+
+test "the arguments run in the order written, and each lands on its parameter (D11, E1)" {
+    program = "int Sub(int a, int b, int c = 100) => a - b + c\nint One() => 1\nint Two() => 2\nprint(Sub(b: Two(), a: One()))\n"
+    check(Writes(program, "%t1 = call i32 @\"f.Two.3\"()") && Writes(program, "%t2 = call i32 @\"f.One.2\"()") && Writes(program, "@\"f.Sub.1\"(i32 %t2, i32 %t1, i32 100)"))
+    check(Verdict("void Add(mut List<int> items, int x = 9) \{\n    items.Add(x)\n}\nmut xs = List<int>()\nAdd(x: 4, items: mut xs)\nAdd(mut xs)\nprint(xs)\n") == "ok true")
+    check(Verdict("void Add(mut List<int> items, int x = 9) \{\n    items.Add(x)\n}\nmut xs = List<int>()\nAdd(items: xs)\nprint(xs)\n") == "5 mut-at-call")
+}
+
+test "arguments that do not find their parameters are argument-mismatch, before an argument's own error (D11)" {
+    f = "int F(int a, int b = 2) => a + b\n"
+    for call in ["F()", "F(1, 2, 3)", "F(1, c: 3)", "F(a: 1, 3)", "F(1, a: 3)", "F(a: 1, a: 2)", "F(b: nope)", "F(c: nope)"] {
+        check(Verdict("{f}print({call})\n") == "2 argument-mismatch")
+    }
+
+    check(Verdict("{f}print(F(nope))\n") == "2 unknown-name" && Verdict("{f}print(F(b: 1))\n") == "2 argument-mismatch")
+    check(Verdict("data Item(int Id, int Count = 1)\nprint(Item(Id: 1, 3))\n") == "2 argument-mismatch" && Verdict("data Item(int Id, int Count = 1)\nprint(Item(1, Size: 3))\n") == "2 argument-mismatch")
+}
+
+test "a default takes part in the pick of a function of more than one (F13)" {
+    two = "void Show(int n, int k = 0) \{\n    print(n + k)\n}\nvoid Show(string s) \{\n    print(s)\n}\n"
+    check(Verdict("{two}Show(4)\nShow(\"four\")\nShow(4, 5)\nShow(k: 4, n: 1)\nShow(s: \"x\")\n") == "ok true" && Verdict("{two}Show(q: 4)\n") == "7 argument-mismatch")
+    check(Verdict("void Show(int n, int k = 0) \{\n    print(n + k)\n}\nvoid Show(int n, string s = \"\") \{\n    print(\"\{s}\{n}\")\n}\nShow(4)\n") == "7 ambiguous-call")
+}
+
+test "a default is a constant of its parameter's type (F12, T1, T6)" {
+    check(Verdict("data Rate(int Bytes, int Grace = 5)\ndata Limits(int Max = 8 * 1024, Rate Body = Rate(240))\nenum Plan \{ Free, Pro }\nstring F(Limits l = Limits(), Plan p = Plan.Pro, string? s = null, byte b = 7, long n = -5) => \"\{l.Max} \{p} \{s ?? \"none\"} \{b} \{n}\"\nprint(F())\n") == "ok true")
+    check(Verdict("int G() => 1\nint F(int b = G()) => b\nprint(F())\n") == "2 default-not-constant" && Verdict("data Rate(int Bytes)\nint One() => 1\nint F(Rate r = Rate(One())) => r.Bytes\nprint(F())\n") == "3 default-not-constant")
+    // a lambda is no constant, in a function, a generic one, a method, a message and a field
+    check(Verdict("int Run(int x, () => int f = () => 1) => f()\nprint(Run(2))\n") == "1 default-not-constant")
+    check(Verdict("int Run<T>(T x, () => int f = () => 1) => f()\nprint(Run(2))\n") == "1 default-not-constant")
+    check(Verdict("class Box(int N) \{\n    pub int Run(() => int f = () => 1) => f()\n}\nprint(Box(1).Run())\n") == "2 default-not-constant")
+    check(Verdict("data Box(int N) \{\n    pub int Run(() => int f = () => 1) => f()\n}\nprint(Box(1).Run())\n") == "2 default-not-constant")
+    check(Verdict("actor Box(int N) \{\n    pub int Run(int k, () => int f = () => 1) => f()\n}\nb = spawn Box(1)\nprint(1)\n") == "2 default-not-constant")
+    check(Verdict("data Box(int N, () => int F = () => 1)\nprint(Box(1).N)\n") == "1 default-not-constant")
+    check(Verdict("class Box(int N, () => int F = () => 1)\nprint(Box(1).N)\n") == "1 default-not-constant")
+    // a field in the default of a `static` method, which has no instance, alone or in the arguments of a `data` value
+    check(Verdict("data P(int A)\nclass K(int Count) \{\n    pub static int Q(P p = P(Count)) => p.A\n}\nprint(K.Q())\n") == "3 static-mismatch")
+    check(Verdict("class C(int Size) \{\n    pub static int F(int x = Size) => x\n}\nprint(C.F())\n") == "2 static-mismatch" && Verdict("class A \{\n    pub int G() => 1\n    pub static int F(int x = G()) => x\n}\nprint(A.F())\n") == "3 static-mismatch")
+    check(Verdict("data Rate(int Bytes)\nint One() => 1\nint F(Rate r = Rate(Bytes: One())) => r.Bytes\nprint(F())\n") == "3 default-not-constant")
+    check(Verdict("class A \{\n    pub static int N = 1\n    pub static int F(int x = N) => x\n}\nprint(A.F())\n") == "3 default-not-constant" && Verdict("class A \{\n    pub static int F(int x = 2) => x\n}\nprint(A.F())\n") == "ok true")
+    check(Verdict("class Counter(int Count)\nint Read(Counter c = Counter(1)) => c.Count\nprint(Read())\n") == "2 default-not-constant" && Verdict("class C(int Size) \{\n    pub int F(int x = Size) => x\n}\nprint(C(1).F())\n") == "2 default-not-constant")
+    check(Verdict("int F(int a, int b = a) => a + b\nprint(F(1))\n") == "1 unknown-name" && Verdict("class A(int Size) \{\n    pub A(string s, int n = Size) : this(n) \{\n        print(s)\n    }\n}\nprint(A(\"abc\").Size)\n") == "2 unknown-name")
+    check(Verdict("int F(int a = 2147483647 + 1) => a\nprint(F())\n") == "1 constant-overflow" && Verdict("data Rate(int Bytes)\nint F(int r = Rate(1)) => r\nprint(F())\n") == "2 type-mismatch")
+}
+
+test "a default is a set of flags and a value of a generic `data` type, and no call of a generic function or class (F12, T35)" {
+    modes = "flags Mode \{ Read, Write, Run }\n"
+    check(Verdict("{modes}void Open(Mode m = Mode.Read | Mode.Write, Mode? n = ~Mode.Read) \{\n    print(m)\n    print(n == null)\n}\nOpen()\nOpen(Mode.Run, null)\n") == "ok true")
+    check(Verdict("{modes}Mode Any() => Mode.Read\nvoid Open(Mode m = Mode.Read | Any()) \{\n    print(m)\n}\nOpen()\n") == "3 default-not-constant")
+    check(Verdict("{modes}void Open(int m = Mode.Read | Mode.Write) \{\n    print(m)\n}\nOpen()\n") == "2 type-mismatch" && Verdict("{modes}void Open(Mode m = Mode.Read | 1) \{\n    print(m)\n}\nOpen()\n") == "2 type-mismatch")
+    boxes = "data Box<T>(T Value)\ndata Pair<A, B>(A Left, B Right, int Count = 2)\n"
+    check(Verdict("{boxes}int Get(Box<int> b = Box(1)) => b.Value\nstring Both(Pair<string, Box<long>> p = Pair(\"a\", Box(2L))) => \"\{p}\"\nint Written(Box<int> b = Box<int>(4)) => b.Value\nclass Holder(Box<int> B = Box(3), int N = 1)\nprint(Get() + Written() + Holder(N: 2).B.Value)\nprint(Both())\n") == "ok true")
+    check(Verdict("{boxes}int Get(Box<string> b = Box(1)) => 1\nprint(Get())\n") == "3 type-mismatch")
+    check(Verdict("{boxes}int One() => 1\nint Get(Box<int> b = Box(One())) => b.Value\nprint(Get())\n") == "4 default-not-constant")
+    check(Verdict("T Same<T>(T x) => x\nint Get(int b = Same(1)) => b\nprint(Get())\n") == "2 default-not-constant" && Verdict("class Cell<T>(T Value)\nint Get(Cell<int> b = Cell(1)) => b.Value\nprint(Get())\n") == "2 default-not-constant")
+}
+
+test "a constructor whose every parameter has a default is the one without arguments (K14)" {
+    check(Verdict("class A(int N = 4)\nclass B : A\nclass D(int M = 5) : A\nprint(B().N + D().N + D(M: 1).M)\n") == "ok true")
+    check(Verdict("class A(int N)\nclass B(int M, int N = 9) : A(N)\nprint(B(1).N + B(N: 3, M: 4).N)\n") == "ok true")
+    check(Verdict("class A(int Size) \{\n    pub A(string s, int n = 6) : this(n) \{\n        print(s)\n    }\n}\nprint(A(n: 2, s: \"z\").Size + A(\"y\").Size)\n") == "ok true")
+}
+
+test "the defaults that are not read, and the names of arguments to a base class, which are (F12, D11)" {
+    check(Verdict("void F(mut int x = 1) \{\n    x = 2\n}\nprint(1)\n") == "1 not supported" && Verdict("T Or<T>(T x, T y = 5) => x\nprint(Or(3))\n") == "1 type-mismatch")
+    check(Verdict("interface I \{\n    int F(int x = 1)\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N = 4)\nclass B(int N = 9) : A\nprint(B().N)\n") == "2 not supported" && Verdict("class A(int N, int K)\nclass B(int M) : A(K: M, N: 1)\nprint(B(1).N)\n") == "ok true")
+}
+
+test "an empty list, an empty map, a lambda, the value of an arm and a text with a hole are no constant, and the body of a class takes any default (F12, K7)" {
+    for made in ["[]", "List<int>()", "[1]"] {
+        check(Verdict("int F(List<int> xs = {made}) => xs.Count\nprint(F())\n") == "1 default-not-constant")
+        check(Verdict("int F(List<int>? xs = {made}) => 1\nprint(F([2]))\n") == "1 default-not-constant")
+        check(Verdict("data B(int A, List<int> R = {made})\nprint(B(1))\n") == "1 default-not-constant")
+        check(Verdict("class C(int A) \{\n    pub int N(List<int> xs = {made}) => xs.Count + A\n}\nprint(C(1).N())\n") == "2 default-not-constant")
+        check(Verdict("data B(List<int> R)\nint F(B b = B({made})) => b.R.Count\nprint(F())\n") == "2 default-not-constant")
+    }
+
+    check(Verdict("int F(Map<string, int> m = Map<string, int>()) => m.Count\nprint(F())\n") == "1 default-not-constant" && Verdict("int F(Bytes b = []) => b.Count\nprint(F())\n") == "1 default-not-constant")
+    check(Verdict("int F(() => int f = () => 1) => f()\nprint(F())\n") == "1 default-not-constant")
+    check(Verdict("int F(int a = true ? 1 : 2) => a\nprint(F())\n") == "1 default-not-constant" && Verdict("string F(string a = \"\{1}\") => a\nprint(F())\n") == "1 default-not-constant")
+    check(Verdict("data B(int A)\nint F(B b = B(true ? 1 : 2)) => b.A\nprint(F())\n") == "2 default-not-constant" && Verdict("int F(int a = nope ? 1 : 2) => a\nprint(F())\n") == "1 unknown-name")
+    check(Verdict("enum P \{ A, B }\nint F(int a = match P.A \{\n    P.A => 2\n    P.B => 3\n}) => a\nprint(F())\n") == "2 default-not-constant" && Verdict("int F(int a = int.Parse(\"1\") else \{\n    ParseError => 2\n}) => a\nprint(F())\n") == "1 default-not-constant")
+    // the type of the parameter comes after the constant, as in the C# compiler, and `[]` where no list stands has no type at all
+    check(Verdict("int F(int a = List<int>()) => a\nprint(F())\n") == "1 default-not-constant" && Verdict("int F(int a = []) => a\nprint(F())\n") == "1 cannot-infer")
+    check(Verdict("class C(int A) \{\n    List<int> xs = []\n    Map<string, int> m = Map<string, int>()\n    pub int N() => xs.Count + m.Count + A\n}\nint F(List<int>? xs = null) => xs == null ? 1 : 2\nprint(C(1).N() + F() + F([]))\n") == "ok true")
+}

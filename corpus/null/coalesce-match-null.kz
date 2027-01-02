@@ -1,0 +1,11 @@
+// expect: error nullable-unchecked at 7
+// rules: N2, N4, C9
+
+// One arm gives `null`, so the value of the `??` may be `null` too.
+string? Missing() => null
+
+string name = Missing() ?? match Missing() == null {
+    true => null
+    false => "b"
+}
+print(name)

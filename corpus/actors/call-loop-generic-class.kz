@@ -1,0 +1,30 @@
+// expect: error call-loop at 11
+// rules: U56
+
+class Box<T>(T Value) {
+    pub T Get() => Value
+}
+
+int Read<T>(Box<T> box, (Box<T>) => int way) => way(box)
+
+actor Left(Right Other) {
+    pub int Ask() => Other.Value()
+
+    pub int Back() => 1
+}
+
+actor Right {
+    mut Left? peer = null
+
+    pub void Knows(Left other) {
+        peer = other
+    }
+
+    // `Read` calls this lambda, whose parameter is a `Box<int>`
+    pub int Value() => Read(Box(1), box => (peer?.Back() ?? 0) + box.Get())
+}
+
+r = spawn Right()
+l = spawn Left(r)
+r.Knows(l)
+print(l.Ask())

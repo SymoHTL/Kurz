@@ -1,0 +1,1025 @@
+// ---- the runtime's text -----------------------------------------------------------------------------------------------------
+
+// `stage1 runtime-ir`: the sources of the runtime and of `std/` compiled into one object, and the text that names it, in the form of `kurz
+// runtime-ir --object` (section 2, issue 31; the command's spelling assumed). The compiler holds the sources (S43), as `kurz` does, and `--sources` reads others.
+// Each file is compiled by itself, a unit whose functions carry its name (`Runtime.Own`), since two files of the runtime declare one name
+// for themselves, and the units are joined into one module, so that a release build inlines across them.
+
+// One file of the runtime: the name its functions carry, its path and its text.
+data RuntimeFile(string Own, string Path, Bytes Text)
+
+// The system and the processor a runtime is for, of the four the runtime has a directory for: Linux or Windows, on x86-64 or on 64-bit Arm.
+data RuntimeFor(bool Windows, bool Arm)
+
+// The files of the runtime of a system, in the order the module holds them.
+List<RuntimeFile> RuntimeFiles(RuntimeFor to) {
+    mut files = [RuntimeFile("rt.common", "runtime/common/runtime.kz", File.Embed("runtime/common/runtime.kz"))]
+    if to.Windows {
+        files.Add(RuntimeFile("rt.sys", "runtime/windows/windows.kz", File.Embed("runtime/windows/windows.kz")))
+        files.Add(to.Arm ? RuntimeFile("rt.sys", "runtime/windows/arm64/arm64.kz", File.Embed("runtime/windows/arm64/arm64.kz"))
+            : RuntimeFile("rt.sys", "runtime/windows/x86-64/x86-64.kz", File.Embed("runtime/windows/x86-64/x86-64.kz")))
+    } else {
+        files.Add(RuntimeFile("rt.sys", "runtime/linux/linux.kz", File.Embed("runtime/linux/linux.kz")))
+        files.Add(to.Arm ? RuntimeFile("rt.sys", "runtime/linux/arm64/arm64.kz", File.Embed("runtime/linux/arm64/arm64.kz"))
+            : RuntimeFile("rt.sys", "runtime/linux/x86-64/x86-64.kz", File.Embed("runtime/linux/x86-64/x86-64.kz")))
+    }
+
+    files.Add(RuntimeFile("std", "std/std.kz", WithoutForm(StdHeld()))) // H15
+    return files
+}
+
+// The same files read from a folder that holds `runtime/` and `std/`, for `runtime-ir --sources`.
+List<RuntimeFile> | IoError RuntimeFilesIn(string folder, RuntimeFor to) {
+    mut files = List<RuntimeFile>()
+    for file in RuntimeFiles(to) {
+        text = File.ReadAll(PathWithin(folder, file.Path, HostIsWindows()))
+        files.Add(file with { Text = file.Own == "std" ? WithoutForm(text) : text }) // H15
+    }
+
+    return files
+}
+
+// The source of the library as the compiler holds it.
+Bytes StdHeld() => File.Embed("std/std.kz")
+
+// The names every file sees, in the order the C# compiler writes them, which a program's own declaration takes none of (V9).
+string NamesSeen() => "AesGcm Allocator Arm AtomicBool AtomicInt AtomicLong AtomicPtr Attribute Bench Binary BinaryError BinaryKind Bytes ChildProcess Command Crashed Crc32 DataIdAttribute DataValueAttribute DecimalBits Directory DirectoryChange DirectoryWatcher Entry EnvError EnvKind Environment ExitError ExitStatus Fence File FileKind FixedTime Hex HexError HexKind Hint Hmac HttpBody HttpClient HttpClientOptions HttpDate HttpError HttpHeaders HttpKind HttpLimits HttpQuery HttpRate HttpRequest HttpResponse HttpResponseMessage HttpServer HttpWriter Invalid InvalidUtf8 IoError IoKind KeyKind KeyPress List Log Map Match Md5 MemoryOrder MidpointRounding NotExchanged OtherBuild ParseError ParseKind Path ProcessOutput QueriedAttribute Regex RegexError RegexKind RuntimeError RuntimeKind SameBuild Secret SecureRandom Sha256 Signal Stderr Stdin Stdio Stdout Tampered TcpHalves TcpListener TcpReader TcpStream TcpWriter TextBuilder TypeKind UnixFileMode Uri UriError UriKind Url Uuid Vector128 Vector256 Vector64 X86 XAesGcm bool byte char decimal double duration eprint float instant int long longduration longtimestamp print sbyte short string timestamp uint ulong ushort"
+
+// Section 5: the number of each type a union of the runtime holds, which every unit and every program gives it (TagOf);
+// the runtime of Windows meets `NotExchanged<long>` before `NotExchanged<int>` and numbers one type more, the function a fiber starts with,
+// and `RuntimeIrStep` is a type of the program the C# compiler writes the runtime's text with.
+string NumbersGiven(bool windows) => windows ? "{NumbersAlike()} NotExchanged<long>=41 NotExchanged<int>=42 externu+0022Cu+0022(byte*,ulong)=>int=43 byte*=44 NotExchanged<byte*>=45" : "{NumbersAlike()} NotExchanged<int>=41 NotExchanged<long>=42 byte*=43 NotExchanged<byte*>=44"
+
+// The numbers every system's runtime gives alike, up to the one of `extern "C" () => void`: those of the types with a base, and of the bases, come first.
+string NumbersAlike() => "Attribute=0 DataIdAttribute=1 DataValueAttribute=2 QueriedAttribute=3 int=4 null=5 Bytes=6 IoError=7 File=8 void=9 InvalidUtf8=10 TcpListener=11 duration=12 TcpStream=13 TcpHalves=14 Crashed<RuntimeError>=15 RuntimeError=16 long=17 bool=18 timestamp=19 FileKind=20 string=21 string?=22 UnixFileMode=23 List<string>=24 EnvError=25 HexError=26 Secret<Bytes>=27 char=28 KeyPress=29 ParseError=30 double=31 float=32 decimal=33 ProcessOutput=34 ExitError=35 ChildProcess=36 RuntimeIrStep=37 OtherBuild=38 Invalid=39 externu+0022Cu+0022()=>void=40"
+
+// The attributes of the functions the optimiser keeps apart from their callers, and of those it puts into them, as the C# emitter's lists
+// `OutOfLine`, `WorkerForms` and `InLine` name them.
+Map<string, string> Inlinings() {
+    mut given = Map<string, string>()
+    for name in ["rt.common.SameBytes.", "rt.common.EndsEscalated.", "rt.common.CacheShared.", "rt.common.StaticWaits.", "rt.common.StaticFell.", "rt.common.StaticOverflowed.", "std.Allocate.", "std.AllocateSlow.", "std.Free.", "std.FreeSlow.", "std.CopyLong."] {
+        given[name] = "noinline"
+    }
+
+    for name in ["RootSlept", "QueueLocal", "QueueHeld", "Answered", "Deferred", "PinnedHeld", "LeftToHolder"] {
+        given["rt.common.{name}."] = "noinline cold"
+    }
+
+    for name in ["Fire", "RootTaken", "Give", "Replied"] {
+        given["rt.common.{name}."] = "alwaysinline"
+    }
+
+    return given
+}
+
+// A global, a type, a declaration, the assembly of a `naked` function or a function of the module: its name as the IR writes it, what it is,
+// and its lines.
+data IrPart(string Name, IrKind Kind, List<string> Lines)
+
+enum IrKind { Type, Global, Assembly, Declared, Defined }
+
+// The parts of the units so far: `At` finds a definition by its name and `Outer` a declaration, and `Whole` the name of a function of the
+// runtime by its name without its line, `std.Free.`, the first of that name.
+class Joining(mut List<IrPart> Parts, mut Map<string, int> At, mut Map<string, int> Outer, mut Map<string, string> Whole, mut List<string> Nodes)
+
+// What a file of the runtime declares: its functions, `rt.common.Print.36` for one on line 36, and the C functions with their libraries.
+data FileDeclares(List<string> Symbols, List<CFunction> Foreign)
+
+FileDeclares | Fail DeclaredBy(RuntimeFile file) {
+    words = NoKeywords()
+    words.Library = file.Own == "std"
+    mut uses = Map<string, int>()
+    mut numbered = 0
+    tokens = WithoutUses(Lex(file.Text, 1), ["sys", "std"], 0, mut uses, null)
+    program = ParseProgram(FileReader(tokens, 1, words), mut numbered)
+    mut symbols = List<string>()
+    for f in program.Functions {
+        if !f.Id.Contains(".") {
+            symbols.Add("{file.Own}.{f.Id}.{f.Line}")
+        }
+    }
+
+    return FileDeclares(symbols, program.C.Functions)
+}
+
+// R16: the libraries the C functions come from that a module's text declares, each once and in the order of their names, as the C#
+// compiler names them: a function no program reaches is not declared, and its library is not linked.
+List<string> LibrariesNamed(string ir, Map<string, string> libraries) {
+    mut named = List<string>()
+    for line in ir.Split("\n") {
+        if line.StartsWith("declare ") {
+            library = libraries[GlobalName(line)] ?? ""
+            if library != "" && !named.Contains(library) {
+                named.Add(library)
+            }
+        }
+    }
+
+    named.Sort()
+    return named
+}
+
+// A runtime that defines what the units define, for the compilation of each of them: its text names every function, with no body, the
+// probe of the stack where the system has one, and in the lines of assembly the system and the processor (ReadRuntime).
+Bytes RuntimeNamed(string head, List<string> symbols, bool release, RuntimeFor to) {
+    probe = to.Windows ? "" : " \"probe-stack\"=\"inline-asm\""
+    mut lines = [head, "; types: {NumbersGiven(to.Windows)}"]
+    for symbol in symbols {
+        lines.Add("define void @\"{symbol}\"() uwtable{probe} \{")
+    }
+
+    if to.Windows {
+        lines.Add("module asm \".def system\"")
+        if !to.Arm {
+            lines.Add("module asm \".intel_syntax noprefix\"")
+        }
+    } else if to.Arm {
+        lines.Add("module asm \".p2align 4\"")
+    }
+
+    for line in HelperLines(to) {
+        if line.StartsWith("define internal ") {
+            lines.Add(line)
+        }
+    }
+
+    if !release {
+        lines.AddRange(UnitNodes(to.Windows))
+    }
+
+    lines.Add("")
+    return string.Join("\n", lines).Bytes
+}
+
+// The compile unit of the module's line tables and the flags that name their version and form, as the C# emitter writes them; its files
+// stand in no directory, so that a trace writes a file's path alone; the form is CodeView on Windows, whose linker writes it into the PDB.
+List<string> UnitNodes(bool windows) => [
+    "!llvm.dbg.cu = !\{!0}",
+    "!llvm.module.flags = !\{!2, !3}",
+    "!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, producer: \"stage1\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)",
+    "!1 = !DIFile(filename: \"runtime-ir\", directory: \".\")",
+    "!2 = {UnitFlags(windows)[0]}",
+    "!3 = {UnitFlags(windows)[1]}"
+]
+
+// The flags of a module with line tables: the version of its metadata, and the form of its tables with their version.
+List<string> UnitFlags(bool windows) => [
+    "!\{i32 2, !\"Debug Info Version\", i32 3}",
+    windows ? "!\{i32 2, !\"CodeView\", i32 1}" : "!\{i32 7, !\"Dwarf Version\", i32 5}"
+]
+
+// The helpers' lines, with the one that reads a line of `Stdin`, whose buffer stands in a heap of its own (S22), written as the one of a
+// file is, its read between `StdinWaits` and `StdinWaited`, so that a fall of the code that waits gives the reader's lock back (issue K857);
+// the result of a call on a closed handle is the system's own error of one, `EBADF` or `ERROR_INVALID_HANDLE` (S5);
+// the last holder of a child closes the handle of its process too on Windows, by the runtime's `ChildClosed` (S19);
+// the sets of instructions are read before a program starts as each processor and system tells them (R18).
+List<string> HelperLines(RuntimeFor to) {
+    mut text = HelperIr()
+    if to.Windows {
+        text = text.Replace("i64 -9", "i64 -6")
+        freed = "  call void @\"std.Free.\"(ptr %a0, i64 {ChildSize()})"
+        text = text.Replace(freed, "  %t15 = getelementptr i8, ptr %a0, i64 48\n  call void @\"rt.sys.ChildClosed.\"(ptr %t15)\n{freed}")
+    }
+
+    text = "{text}\n{(to.Arm ? ArmSetsIr(to.Windows) : SetsIr())}\n{(to.Windows ? WindowsSettingIr() : LinuxSettingIr())}"
+    lines = text.Split("\n")
+    mut all = lines
+    mut inside = false
+    for line in lines {
+        inside = inside || line.Contains(" @\"lines.pull\"(")
+        if inside {
+            waits = line.Contains(" @\"rt.sys.ReadFile.\"(")
+            if waits {
+                all.Add("  call void @\"rt.common.StdinWaits.\"(ptr %a1, ptr %v.gathered.6)")
+            }
+
+            all.Add(line.Replace("@\"lines.pull\"", "@\"stdin.pull\"").Replace("@\"rt.common.Allocate.\"", "@\"rt.common.StdinAllocate.\""))
+            if waits {
+                all.Add("  call void @\"rt.common.StdinWaited.\"(i64 {line.Split(" = ")[0].Trim()})")
+            }
+        }
+
+        inside = inside && line != "}"
+    }
+
+    return all
+}
+
+// The files a unit's code calls, as `use sys` and `use std` name them, after its own.
+List<Source> UnitSources(List<RuntimeFile> files, int at) {
+    mut sources = [Source(files[at].Path, files[at].Text, "")]
+    for file in files {
+        if file.Own == "rt.sys" && files[at].Own != "rt.sys" {
+            sources.Add(Source(file.Path, file.Text, "sys"))
+        }
+    }
+
+    if files[at].Own == "rt.common" {
+        for file in files {
+            if file.Own == "std" {
+                sources.Add(Source(file.Path, file.Text, "std"))
+            }
+        }
+    }
+
+    return sources
+}
+
+// Y14: the runtime's files with each call of `FencedBuild` and of `CountedBuild` read as whether the build has that allocator (AllocatorAsked)
+// where the target's file answers `false`, as the C# emitter answers it (`BuildAnswer`), each line in its place: the program of a build
+// without one calls neither at an allocation; each call of `ReleaseBuild` as what the build is (Y28); and `HeldLimit` as the number of
+// `--limit`. A file whose answer is another one keeps its calls.
+List<RuntimeFile> GuardsFolded(List<RuntimeFile> files, bool release, string allocator) {
+    mut all = files
+    if allocator.StartsWith("counted ") {
+        for i in 0..<all.Count {
+            limited = string.FromUtf8Lossy(all[i].Text).Replace("pub ulong HeldLimit() => 18446744073709551615UL", "pub ulong HeldLimit() => {After(allocator, 8)}UL")
+            all[i] = all[i] with { Text = limited.Bytes }
+        }
+    }
+
+    for name in ["FencedBuild", "CountedBuild", "ReleaseBuild"] {
+        said = "{(name == "ReleaseBuild" && release) || (name == "FencedBuild" && allocator == "fenced") || (name == "CountedBuild" && allocator.StartsWith("counted"))}"
+        mut plain = false
+        for file in files {
+            plain = plain || (file.Own == "rt.sys" && string.FromUtf8Lossy(file.Text).Contains("\npub bool {name}() => false\n"))
+        }
+
+        if !plain {
+            continue
+        }
+
+        for i in 0..<all.Count {
+            text = string.FromUtf8Lossy(all[i].Text).Replace("sys.{name}()", said).Replace("{name}()", said)
+            all[i] = all[i] with { Text = text.Replace("pub bool {said} =>", "pub bool {name}() =>").Bytes }
+        }
+    }
+
+    return all
+}
+
+// What the command writes: the module clang compiles, the libraries its C functions come from, and the library of each C function by its name in the IR (R16).
+data RuntimeModule(string Ir, List<string> Libraries, Map<string, string> Declared)
+
+// The one module of the runtime's files, `head` the first lines of its text, or the first error of a file, written at its line of that file.
+RuntimeModule | Fail RuntimeJoined(List<RuntimeFile> sourceFiles, string head, bool release, string allocator, RuntimeFor to) {
+    files = GuardsFolded(sourceFiles, release, allocator)
+    mut symbols = List<string>()
+    mut libraries = Map<string, string>()
+    for file in files {
+        found = DeclaredBy(file) else {
+            Fail f => {
+                Report([FilePart(file.Path, 1, false)], f)
+                return f
+            }
+        }
+        symbols.AddRange(found.Symbols)
+        for f in found.Foreign {
+            libraries["@{f.Id}"] = f.Library
+        }
+    }
+
+    named = ReadRuntime(RuntimeNamed(head, symbols, release, to)) else {
+        Fail f => {
+            Failure("the runtime's sources do not hold what a program calls", f.Text, "run the command in the directory of the sources this compiler was built with")
+            return f
+        }
+    }
+    module = Joining(List<IrPart>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), List<string>())
+    for symbol in symbols {
+        key = symbol.Substring(0, symbol.Bytes.Count - symbol.Split(".")[symbol.Split(".").Count - 1].Bytes.Count)
+        if !module.Whole.ContainsKey(key) {
+            module.Whole[key] = "@\"{symbol}\""
+        }
+    }
+
+    if to.Windows {
+        // kernel32's `ReadFile` and `WriteFile` take those names there (PlaceKept), and the helpers read the runtime's own
+        module.Whole["rt.sys.ReadFile."] = module.Whole["rt.sys.ReadHandle."] ?? ""
+        module.Whole["rt.sys.WriteFile."] = module.Whole["rt.sys.WriteHandle."] ?? ""
+    }
+
+    mut free = named.Free
+    for i in 0..<files.Count {
+        mut raise = named.Raise
+        if files[i].Own != "std" {
+            raise = module.Whole["rt.common.RaiseOwn."] ?? raise // S13: an error of the runtime itself, which has no place in the program
+        }
+
+        mut allow = ["raw", "native", Folds()]
+        if files[i].Own == "std" {
+            allow = ["raw", "native", Folds(), Library()]
+        }
+
+        sources = UnitSources(files, i)
+        errors = Errors(List<Fail>())
+        made = Linkable(sources, release, allow, named with { Own = files[i].Own, Raise = raise, Free = free }, null, null, errors) else {
+            Fail f => {
+                ReportAll(Parts(sources), errors, f)
+                return f
+            }
+        }
+        free = made.Free
+
+        // a type, a constant and a helper of a unit are its own, named apart from the others'
+        mut text = string.FromUtf8Lossy(made.Ir)
+        for sign in ["@\"", "%\"", "@", "%"] {
+            text = text.Replace("{sign}stage1.", "{sign}stage1.{i}.")
+        }
+
+        TakeUnit(module, text.Split("\n"))
+    }
+
+    mut helpers = List<string>()
+    for line in HelperLines(to) {
+        helpers.Add(Completed(module, line).Replace(") uwtable", ") uwtable{named.Probe}"))
+    }
+
+    helpers.Add(FivesIr())
+    TakeUnit(module, helpers)
+    ir = ModuleText(module, named, release, to.Windows)
+    return RuntimeModule(ir, LibrariesNamed(ir, libraries), libraries)
+}
+
+// Takes the parts of a unit's text into the module; the function `kz.main` of a unit runs nothing, and the program's module defines it.
+void TakeUnit(Joining module, List<string> lines) {
+    mut i = 0
+    while i < lines.Count {
+        line = lines[i]
+        i = i + 1
+        if line.StartsWith("define ") {
+            mut body = [line]
+            while i < lines.Count && lines[i] != "}" {
+                body.Add(lines[i])
+                i = i + 1
+            }
+
+            body.Add("}")
+            i = i + 1
+            if GlobalName(line) != "@kz.main" {
+                Defines(module, IrPart(GlobalName(line), IrKind.Defined, body))
+            }
+        } else if line.StartsWith("module asm ") {
+            mut body = [line]
+            while i < lines.Count && lines[i].StartsWith("module asm ") && !lines[i].StartsWith("module asm \".pushsection") {
+                body.Add(lines[i])
+                i = i + 1
+            }
+
+            // R12: found by the function it writes, which the code calls through a declaration: its `.def` on Windows, its `.type` on Linux
+            named = body[1].Contains("\".def ") ? body[1] : body[2]
+            Defines(module, IrPart("asm @\"{named.Split("\\22")[1]}\"", IrKind.Assembly, body))
+        } else if line.StartsWith("declare ") {
+            if !module.Outer.ContainsKey(GlobalName(line)) {
+                module.Outer[GlobalName(line)] = module.Parts.Count
+                module.Parts.Add(IrPart(GlobalName(line), IrKind.Declared, [line]))
+            }
+        } else if line.StartsWith("@") {
+            Defines(module, IrPart(GlobalName(line), IrKind.Global, [line]))
+        } else if line.StartsWith("%") {
+            Defines(module, IrPart(line.Split(" = type ")[0], IrKind.Type, [line]))
+        } else if line.StartsWith("!") {
+            module.Nodes.Add(line)
+        }
+    }
+}
+
+void Defines(Joining module, IrPart part) {
+    module.At[part.Name] = module.Parts.Count
+    module.Parts.Add(part)
+}
+
+// The names of globals, functions and unit's types a line of the IR writes, each with its sign.
+List<string> IrNames(string line) {
+    mut found = List<string>()
+    if !line.Contains("@") && !line.Contains("%\"") && !line.Contains("%stage1.") {
+        return found
+    }
+
+    text = line.Bytes
+    own = "%stage1.".Bytes
+    mut i = 0
+    while i < text.Count {
+        quoted = i + 1 < text.Count && text[i + 1] == 34
+        if text[i] != 64 && (text[i] != 37 || (!quoted && !Starts(text, i, own))) {
+            i = i + 1
+            continue
+        }
+
+        mut end = i + 1
+        if quoted {
+            end = end + 1
+            while end < text.Count && text[end] != 34 {
+                end = end + 1
+            }
+
+            end = end + 1 // a name's closing quote stands on its line
+        } else {
+            while end < text.Count && InIrName(text[end]) {
+                end = end + 1
+            }
+        }
+
+        found.Add(line.Substring(i, end - i))
+        i = end
+    }
+
+    return found
+}
+
+// Whether a byte stands in a name of the IR that is written without quotes.
+bool InIrName(byte b) => IsDigit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 95 || b == 36 || b == 45
+
+// The name of the function or the global a line defines or declares, which the type of a function's result may stand before.
+string GlobalName(string line) {
+    for name in IrNames(line) {
+        if name.StartsWith("@") {
+            return name
+        }
+    }
+
+    return ""
+}
+
+// A line of a helper with the line of each function of the runtime put after its name.
+string Completed(Joining module, string line) {
+    mut out = line
+    for name in IrNames(line) {
+        if name.EndsWith(".\"") {
+            out = out.Replace(name, module.Whole[name.Substring(2, name.Bytes.Count - 3)] ?? name)
+        }
+    }
+
+    return out
+}
+
+// The module's text: the types, globals and functions that the functions a program calls reach, those a program calls named outside the
+// module (Wanted), and the line tables.
+string ModuleText(Joining module, Runtime named, bool release, bool windows) {
+    mut open = Map<string, int>()
+    for name in [named.Print, named.Text, named.Raise, named.Same, named.Release, named.Allocate, named.DigitCount, named.WriteDigits, named.TakeOver] {
+        open[name] = 1
+    }
+
+    for key, line in named.Calls {
+        if line >= 0 {
+            open[CallName(named, key)] = 1
+        }
+    }
+
+    mut work = ["@main", "@kz.cpu", "@kz.log.lowest"]
+    for name, one in open {
+        work.Add(name)
+    }
+
+    mut seen = Map<string, int>()
+    for name in work {
+        seen[name] = 1
+    }
+
+    mut kept = Map<int, int>()
+    mut next = 0
+    while next < work.Count {
+        name = work[next]
+        next = next + 1
+        assembly = module.At["asm {name}"] ?? -1
+        if assembly >= 0 {
+            kept[assembly] = 1
+        }
+
+        at = module.At[name] ?? module.Outer[name] ?? -1
+        if at < 0 {
+            continue
+        }
+
+        kept[at] = 1
+        for line in module.Parts[at].Lines {
+            for reached in IrNames(line) {
+                if !seen.ContainsKey(reached) {
+                    seen[reached] = 1
+                    work.Add(reached)
+                }
+            }
+        }
+    }
+
+    mut inlinings = Map<string, string>()
+    for key, words in Inlinings() {
+        inlinings[module.Whole[key] ?? ""] = words
+    }
+
+    mut out = ["%kz.str = type \{ ptr, i64 }", "%kz.fn = type \{ ptr, ptr }", "%kz.dec = type \{ i64, i64 }", "%kz.actor = type \{ i64, i64 }"]
+    for kind in [IrKind.Type, IrKind.Global, IrKind.Assembly, IrKind.Declared, IrKind.Defined] {
+        for i in 0..<module.Parts.Count {
+            part = module.Parts[i]
+            if part.Kind != kind || !kept.ContainsKey(i) {
+                continue
+            }
+
+            if kind != IrKind.Defined {
+                out.AddRange(part.Lines)
+                continue
+            }
+
+            mut first = part.Lines[0]
+            if open.ContainsKey(part.Name) {
+                first = first.Replace("define internal ", "define ")
+            }
+
+            words = inlinings[part.Name] ?? ""
+            if words != "" {
+                first = first.Replace(") uwtable", ") {words} uwtable")
+            }
+
+            out.Add(first)
+            out.AddRange(part.Lines[1..<part.Lines.Count])
+        }
+    }
+
+    out.Add("declare void @kz.main()")
+    if !release {
+        out.AddRange(UnitNodes(windows))
+        out.AddRange(module.Nodes)
+    }
+
+    out.Add("")
+    return string.Join("\n", out)
+}
+
+// Whether a line of a module defines a function or a global that no other module can name, `internal` or `private`.
+bool IsInternal(string line) {
+    if !line.StartsWith("@") {
+        return line.StartsWith("define internal ")
+    }
+
+    kind = After(line, GlobalName(line).Bytes.Count)
+    return kind.StartsWith(" = internal ") || kind.StartsWith(" = private ")
+}
+
+// What the text of the runtime holds of its module: the functions and globals another module can name, each function's first line alone, and
+// of the line tables the nodes of the unit, since a program's build reads no more of them (issues K961, K1008 and 31).
+string Shortened(string ir, bool windows) {
+    mut out = List<string>()
+    unit = UnitNodes(windows)
+    mut inside = false
+    for line in ir.Split("\n") {
+        if !inside && !IsInternal(line) && (!line.StartsWith("!") || unit.Contains(line)) {
+            out.Add(line)
+        }
+
+        inside = (inside || line.StartsWith("define ")) && line != "}"
+    }
+
+    return string.Join("\n", out)
+}
+
+// ---- the powers of five -----------------------------------------------------------------------------------------------------
+
+// X7: the 128-bit powers of five of Eisel-Lemire, 5^q for q from -342 to 308, two words each, the high one first, which the parse of a
+// `double` and a `float` reads, as the C# emitter's `Fives` computes them: for q from 0 the first 128 bits of 5^q, and for a negative one
+// those of 2^b / 5^-q rounded down and then up by one, where b is 127 more than the bits of 5^-q from 5^-27 up, and twice those bits
+// and 128 more below it.
+string FivesIr() {
+    mut words = List<string>()
+    for i in 0..<342 {
+        n = 342 - i
+        bits = BigBits(FiveTo(n))
+        mut top = 2 * bits + 128
+        if n <= 27 {
+            top = bits + 127
+        }
+
+        words.AddRange(TopWords(BigAdd(OverFive(BigShift(BigOf(1), top), n), BigOf(1))))
+    }
+
+    for n in 0..<309 {
+        words.AddRange(TopWords(FiveTo(n)))
+    }
+
+    return "@\"parse.fives\" = private unnamed_addr constant [{words.Count} x i64] [{string.Join(", ", words)}]"
+}
+
+// 5^13 is the greatest power of five that is less than 2^31, the greatest factor `BigMulAdd` takes.
+List<long> FiveTo(int n) {
+    mut big = BigOf(1)
+    mut left = n
+    while left > 0 {
+        step = AtMost(left, 13)
+        big = BigMulAdd(big, SmallFive(step), 0)
+        left = left - step
+    }
+
+    return big
+}
+
+int AtMost(int n, int most) => n < most ? n : most
+
+long SmallFive(int n) {
+    mut long value = 1
+    for i in 0..<n {
+        value = value * 5
+    }
+
+    return value
+}
+
+// An integer of any size over 5^n, the rest dropped, by 5^13 at a time, whose rests drop to the same quotient.
+List<long> OverFive(List<long> big, int n) {
+    mut rest = big
+    mut left = n
+    while left > 0 {
+        step = AtMost(left, 13)
+        divisor = SmallFive(step)
+        mut long carry = 0
+        mut quotient = rest
+        mut i = rest.Count - 1
+        while i >= 0 {
+            x = carry * 4294967296 + rest[i]
+            quotient[i] = x / divisor
+            carry = x % divisor
+            i = i - 1
+        }
+
+        while quotient.Count > 0 && quotient[quotient.Count - 1] == 0 {
+            quotient.RemoveAt(quotient.Count - 1)
+        }
+
+        rest = quotient
+        left = left - step
+    }
+
+    return rest
+}
+
+// The first 128 bits of an integer of any size, moved up where it has fewer, as two words of the IR.
+List<string> TopWords(List<long> big) {
+    bits = BigBits(big)
+    mut limbs = big
+    if bits < 128 {
+        limbs = BigShift(big, 128 - bits)
+    } else if bits > 128 {
+        limbs = BigShiftRight(big, bits - 128)
+    }
+
+    return [SignedWord(limbs[3], limbs[2]), SignedWord(limbs[1], limbs[0])]
+}
+
+// The two halves of a word as the IR writes an `i64`.
+string SignedWord(long high, long low) {
+    mut long signed = high
+    if high >= 2147483648 {
+        signed = high - 4294967296
+    }
+
+    return "i64 {signed * 4294967296 + low}"
+}
+
+// ---- the command `runtime-ir` ------------------------------------------------------------------------------------------------
+
+// The major release of LLVM whose clang builds a program (section 2), the C# compiler's `Clang.PinnedMajor`.
+string PinnedClang() => "23"
+
+// `runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]] [--sources <folder>]`: 0, or 1 with the failure written as `kurz runtime-ir` writes it. With
+// `--allocator` and `--limit` the runtime has that allocator (Y14), which `kurz runtime-ir` writes none of (assumed: the words here, and the
+// first line, which names it behind the build).
+int RuntimeIr(List<string> words) {
+    mut release = false
+    mut valued = Map<string, string>()
+    mut string? target = null // the name given, the empty one too, which is no machine's
+    mut sources = ""
+    mut output = ""
+    mut object = ""
+    mut at = 1
+    while at < words.Count {
+        if words[at] == "--release" && !release {
+            release = true
+        } else if words[at] == "-o" && output == "" && at + 1 < words.Count {
+            at = at + 1
+            output = words[at]
+        } else if words[at] == "--object" && object == "" && at + 1 < words.Count {
+            at = at + 1
+            object = words[at]
+        } else if (words[at] == "--allocator" || words[at] == "--limit") && !valued.ContainsKey(words[at]) && at + 1 < words.Count {
+            valued[words[at]] = words[at + 1]
+            at = at + 1
+        } else if words[at] == "--target" && target == null && at + 1 < words.Count {
+            at = at + 1
+            target = words[at]
+        } else if words[at] == "--sources" && sources == "" && at + 1 < words.Count && words[at + 1] != "" {
+            at = at + 1
+            sources = words[at]
+        } else {
+            return Usage()
+        }
+
+        at = at + 1
+    }
+
+    allocator = AllocatorAsked(valued["--allocator"], valued["--limit"]) else {
+        Fail f => {
+            if f.Text == "" {
+                return Usage()
+            }
+
+            eprint(f.Text)
+            return 1
+        }
+    }
+
+    if output == "" || (object == "" && target != null) {
+        return Usage() // the start of a program for another machine stands in the object
+    }
+
+    for path in [output, object] {
+        if path != "" && IsFolderPath(path) {
+            Failure("the output is a directory", "{path} is a directory", "name a file with {(path == output ? "-o" : "--object")}")
+            return 1
+        }
+    }
+
+    if IsSamePath(output, object, HostIsWindows()) {
+        Failure("the object would be written over by the IR", "both are {output}", "name another file with --object")
+        return 1
+    }
+
+    folder = Untrailed(object.Substring(0, LastPart(object, HostIsWindows())), HostIsWindows())
+    if folder != "" && !IsFolderPath(folder) {
+        Failure("the output's directory does not exist", "{WholePath(folder, HostIsWindows())} is not there", "name a file in a directory that exists with --object")
+        return 1
+    }
+
+    return RuntimeMade(release, allocator, target, output, object, object, sources)
+}
+
+// The module of the runtime as a build without an object joins it to the program's: each function its own but the system's `main`, the word of the processor's
+// features (R18) and the lowest level logged (U24) too, and `kz.main` the program's.
+string JoinedWhole(string ir) {
+    mut out = List<string>()
+    for line in ir.Split("\n") {
+        if line.StartsWith("@kz.cpu = global ") || line.StartsWith("@kz.log.lowest = global ") {
+            out.Add(line.Replace(" = global ", " = internal global "))
+        } else if line != "declare void @kz.main()" {
+            out.Add(line.StartsWith("define ") && !line.StartsWith("define internal ") && GlobalName(line) != "@main" ? "define internal {After(line, 7)}" : line)
+        }
+    }
+
+    return string.Join("\n", out)
+}
+
+// The runtime of a build compiled into the object and its text written, or with no object the whole module written: 0, or 1 with the failure written. `named` is the path of the object in the text,
+// another than `object` where the folder of both is moved afterwards (OwnLibrary), and `sources` the folder of the sources, "" for those the compiler holds.
+int RuntimeMade(bool release, string allocator, string? target, string output, string object, string named, string sources = "") {
+    windows = HostIsWindows()
+    asked = MachineNamed(target ?? "")
+    if asked == null && target != null {
+        Failure("no target named `{target}`", "the targets are linux-x86-64, linux-arm64, windows-x86-64 and windows-arm64", "name one of them, or leave --target out for this machine")
+        return 1
+    }
+
+    found = FindClang()
+    clang = found.Path
+    if clang == "" {
+        return 1
+    }
+
+    system = SystemOf(found.Answer)
+    if system == null {
+        Failure("no runtime for this system", NoRuntimeNote(clang, found.Answer), NoRuntimeHelp())
+        return 1
+    }
+
+    own = MachineOf(system)
+    machine = MachineAsked(asked ?? own, own, clang) else {
+        Fail => return 1 // written
+    }
+    aimed = machine.Name != own.Name
+    to = machine.To
+
+    mut files = List<RuntimeFile>()
+    match sources == "" ? RuntimeFiles(to) : RuntimeFilesIn(sources, to) {
+        List<RuntimeFile> read => files = read
+        IoError x => {
+            Failure("a source of the runtime cannot be read", "{x}", "name a folder that holds `runtime` and `std` with --sources")
+            return 1
+        }
+    }
+
+    mut build = "test"
+    mut options = "-O0"
+    mut lines = " -g"
+    if release {
+        build = "release"
+        options = "-O2 -mllvm -align-all-functions=6"
+        if !to.Windows || !to.Arm {
+            options = "{options} -falign-loops=64" // issue K1053: LLVM 23 writes no unwind data of a function with an aligned loop there
+        }
+
+        lines = ""
+    }
+
+    if allocator != "" {
+        build = "{build} {allocator}"
+    }
+
+    start = "; build: {build}\n; clang: {clang}\n; options: "
+    seen = "\n; names: {NamesSeen()}"
+    mut made = RuntimeModule("", List<string>(), Map<string, string>())
+    match RuntimeJoined(files, "{start}{options}{lines}{seen}", release, allocator, to) {
+        RuntimeModule m => made = m
+        Fail => return 1 // written
+    }
+
+    mut linked = List<string>()
+    if aimed {
+        linked = CrossOptions(machine)
+    } else if to.Windows && IsThere("{clang.Substring(0, LastPart(clang, windows))}lld-link.exe") {
+        linked.Add("-fuse-ld=lld") // the linker of the same release, where the installer put one beside this clang
+    }
+
+    if !aimed {
+        if to.Windows {
+            // the table of the thread's storage, which the C library brings with `_tls_index`: code that reaches a thread's variable by its distance
+            // alone does not name that, and without the table Windows gives no thread its storage
+            linked.Add("-Wl,/include:_tls_used")
+        }
+
+        for library in made.Libraries {
+            linked.Add("-l{library}")
+        }
+
+        if !to.Windows {
+            linked.Add("-lm")
+        }
+    }
+
+    if object == "" {
+        return Written(output, "{start}{options}{lines} {string.Join(" ", linked)}{seen}\n; types: {NumbersGiven(to.Windows)}\n{JoinedWhole(made.Ir)}".Bytes)
+    }
+
+    // section 2, issue K1162: the library is optimised in a test build too, as the `std` Rust links, while the program stays at the `-O0` of `; options:`
+    mut given = release ? Words(options) : ["-O2"]
+    // issue K1051: a section for each function and each constant, as rustc writes them, so that a link leaves out what a program does not reach
+    // and the last option leaves out of an object for Windows the second it was written in, so that the same sources give the same object
+    given.AddRange(["-ffunction-sections", "-fdata-sections", "-mno-incremental-linker-compatible", "-c", "-x", "ir", "-", "-o", object])
+    given.AddRange(Words(lines))
+    mut ir = made.Ir
+    mut aim = ""
+    if aimed {
+        // section 2, issue K1256: the start of a program and what it takes from the other machine's libraries stand in the object and beside it
+        taken = TakenFrom(ir, made.Declared, to)
+        ir = "{ir}\n{StartIr(taken, to)}"
+        mut aimedAt = AimedAt(machine)
+        aimedAt.AddRange(given)
+        given = aimedAt
+        aim = "{string.Join(" ", AimedAt(machine))} "
+        if !to.Windows && NamesMade(clang, machine, taken, object) != 0 {
+            return NamesUnmade(object)
+        }
+    }
+
+    if ClangRun(clang, given, ir.Bytes) != 0 {
+        return aimed ? NamesUnmade(object) : 1
+    }
+
+    mut digest = ""
+    match File.ReadAll(object) {
+        Bytes bytes => digest = Hex.Encode(Sha256.Hash(bytes))
+        IoError x => Failure("the object cannot be read", "{x}", "name a file that can be written with --object")
+    }
+
+    if digest == "" {
+        return aimed ? NamesUnmade(object) : 1
+    }
+
+    text = "{start}{aim}{options}{lines} {string.Join(" ", linked)}{seen}\n; object: {digest} {WholePath(named, windows)}\n; types: {NumbersGiven(to.Windows)}\n{Shortened(made.Ir, to.Windows)}"
+    code = Written(output, text.Bytes)
+    if code != 0 {
+        if aimed {
+            NamesUnmade(object)
+        }
+
+        File.Delete(object) else {
+            IoError => return code
+        }
+    }
+
+    return code
+}
+
+// Whether a path names a folder, one whose names may not be read among them: that path is there, and no file is refused as one.
+bool IsFolderPath(string path) {
+    mut folder = true
+    match Directory.List(path) {
+        IoError x => folder = x.Kind == IoKind.PermissionDenied && IsThere(path)
+        else => folder = true
+    }
+
+    return folder
+}
+
+// A clang by its full path and what it answers to `--version`; the path is "" where none is found.
+data FoundClang(string Path, string Answer)
+
+data ClangSearch(string Path, string Looked)
+
+// Whether the command runs on Windows, which sets this variable for every process.
+bool HostIsWindows() => EnvironmentText("OS") == "Windows_NT"
+
+// Section 2: the first `clang-23` of the path's directories, and where none holds one the first `clang`, on Windows each with `.exe`, and
+// after them the one where LLVM's installer puts it, "" where there is none; behind it where it was looked for.
+ClangSearch SearchClang() {
+    windows = HostIsWindows()
+    folders = EnvironmentText("PATH").Split(windows ? ";" : ":")
+    mut found = ""
+    for name in ["clang-{PinnedClang()}", "clang"] {
+        for folder in folders {
+            at = ClangAt(folder, name, windows)
+            if found == "" && folder != "" && IsThere(at) {
+                found = at
+            }
+        }
+    }
+
+    mut looked = "clang-{PinnedClang()} and clang on the path"
+    installed = EnvironmentText("ProgramFiles")
+    if windows && installed != "" {
+        at = ClangAt("{installed}\\LLVM\\bin", "clang", true)
+        looked = "clang-{PinnedClang()}.exe and clang.exe on the path, and {at}"
+        if found == "" && IsThere(at) {
+            found = at
+        }
+    }
+
+    return ClangSearch(found, looked)
+}
+
+// The clang of that search and its answer, with no path and the failure written where there is none and where it is of another major release.
+FoundClang FindClang() {
+    search = SearchClang()
+    found = search.Path
+    if found == "" {
+        Failure("no clang found", "looked for {search.Looked}", "install LLVM {PinnedClang()}")
+        return FoundClang("", "")
+    }
+
+    mut answer = ""
+    match Command.New(found).Args(["--version"]).Output() {
+        ProcessOutput done => answer = string.FromUtf8Lossy(done.Stdout)
+        else => answer = ""
+    }
+
+    if answer.StartsWith("Apple ") || answer.Contains("\nApple ") || !answer.Contains("clang version {PinnedClang()}.") {
+        Failure("the clang found is not of LLVM {PinnedClang()}", "found at {found}", "install LLVM {PinnedClang()}, ahead of this clang on the path")
+        return FoundClang("", "")
+    }
+
+    return FoundClang(found, answer)
+}
+
+// The path of a clang named so in a folder of the path, on Windows after a `\` and with `.exe`.
+string ClangAt(string folder, string name, bool windows) {
+    if !windows {
+        return "{folder}/{name}"
+    }
+
+    between = folder.EndsWith("\\") || folder.EndsWith("/") ? "" : "\\"
+    return "{folder}{between}{name}.exe"
+}
+
+// The system a clang builds for, as the line `Target:` of its answer names it, `x86_64-pc-windows-msvc`; "" where it names none.
+string TargetOf(string answer) {
+    for line in answer.Split("\n") {
+        if line.StartsWith("Target: ") {
+            return After(line, 8).Trim()
+        }
+    }
+
+    return ""
+}
+
+// Section 2: the runtime for the system a clang builds for, by its answer; null where there is none for it.
+RuntimeFor? SystemOf(string answer) {
+    target = TargetOf(answer)
+    arm = target.StartsWith("aarch64-") || target.StartsWith("arm64-")
+    windows = target.Contains("-windows")
+    if (!arm && !target.StartsWith("x86_64-")) || (!windows && !target.Contains("-linux")) {
+        return null
+    }
+
+    return RuntimeFor(windows, arm)
+}
+
+// Section 2: what a refusal of a clang that builds for a system without a runtime says, with the clang that was found as its cause.
+string NoRuntimeNote(string clang, string answer) => "the clang found, {clang}, builds for {TargetOf(answer)}, and there is a runtime for x86-64 and for 64-bit Arm, each on Linux and on Windows"
+
+string NoRuntimeHelp() => "put a clang of LLVM {PinnedClang()} that builds for one of these first on the path"
+
+bool IsThere(string path) {
+    mut there = false
+    match File.Exists(path) {
+        bool b => there = b
+        IoError => there = false
+    }
+
+    return there
+}

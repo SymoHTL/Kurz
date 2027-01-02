@@ -1,0 +1,21 @@
+// expect: output
+// | <1>
+// | <<a>>
+// | <2.5> and [<1>, <2>]
+// | <true><true>
+// rules: T19
+
+interface Shown {
+    string Text()
+}
+
+data Box<T: Shown>(T Item) {
+    pub string Text() => "<{Item}>"
+
+    pub string Twice() => "{this}{this}"
+}
+
+print(Box(1))
+print(Box(Box("a")))
+print("{Box(2.5)} and {[Box(1), Box(2)]}")
+print(Box(true).Twice())

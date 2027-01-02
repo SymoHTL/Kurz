@@ -1,0 +1,35 @@
+// expect: output
+// | xyz
+// | 2
+// | headers of a page
+// | still here
+// rules: U12
+
+// an instance of `HttpHeaders` holds no handle, which `move` would share by its count, so that the copy takes all of it
+class Page(string Name, HttpHeaders Fields)
+
+actor Keeper {
+    pub void Take(move HttpHeaders got) {
+        print(got.Get("a") ?? "none")
+        print(got.Get("b") ?? "none")
+    }
+
+    pub string Name(move List<Page> list) => list[0].Fields.Get("title") ?? "none"
+}
+
+void | HttpError Fill(HttpHeaders into) {
+    into.Set("a", "xyz")
+    into.Set("b", "2")
+    into.Set("title", "headers of a page")
+}
+
+headers = HttpHeaders()
+Fill(headers) else {
+    HttpError => { }
+}
+pages = [Page("first", headers)]
+other = Page("second", headers)
+k = spawn Keeper()
+k.Take(move headers)
+print(k.Name(move pages))
+print(other.Fields.Get("a") == "xyz" ? "still here" : "gone")

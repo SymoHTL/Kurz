@@ -1,0 +1,8 @@
+// expect: error type-mismatch at 8
+// rules: F19
+
+int Both(pure (int) => int f) => f(1) + f(2)
+
+// the type of a variable's function says nothing of what it reaches
+more = (int x) => x + 1
+print(Both(more))

@@ -1,0 +1,6 @@
+// expect: error redeclared at 5
+// rules: S37
+
+// `Signal` is the enum that `Environment.NextSignal()` gives, which every file sees
+enum Signal { Red, Green }
+print("not reached")

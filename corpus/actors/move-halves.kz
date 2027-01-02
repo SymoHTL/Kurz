@@ -1,0 +1,78 @@
+// expect: output
+// | said hello
+// | done
+// | peer hello
+// | reader back
+// rules: U12, S9
+
+// one actor waits in a read of a connection while another writes to it, each with its half; the writer's `Close` ends the stream for
+// the other side, and the reader goes on until that side closes too
+actor Reader(TcpReader Half) {
+    pub string All() {
+        mut all = Bytes()
+        mut n = 1
+        while n > 0 {
+            n = Half.Read(mut all, 100) else {
+                IoError e => return "error {e.Kind}"
+            }
+        }
+
+        return string.FromUtf8Lossy(all)
+    }
+}
+
+actor Writer(TcpWriter Half) {
+    pub string Say(string text) {
+        Half.Write(text.Bytes) else {
+            IoError e => return "error {e.Kind}"
+        }
+
+        return "said {text}"
+    }
+
+    pub string Done() {
+        Half.Close() else {
+            IoError e => return "error {e.Kind}"
+        }
+
+        return "done"
+    }
+}
+
+void | IoError Peer(TcpStream stream, Writer writer) {
+    Environment.Sleep(50ms)
+    print(writer.Say("hello"))
+    print(writer.Done())
+    mut got = Bytes()
+    mut n = 1
+    while n > 0 {
+        n = stream.Read(mut got, 100)
+    }
+
+    print("peer {string.FromUtf8Lossy(got)}")
+    stream.Write("back".Bytes)
+    stream.Close()
+}
+
+void Tell(TcpStream stream, Writer writer) {
+    Peer(stream, writer) else {
+        IoError e => print(e)
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    peer = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    own = listener.Accept()
+    halves = own.Split()
+    reader = spawn Reader(move halves.Reader) on crash stop
+    writer = spawn Writer(move halves.Writer) on crash stop
+    parallel {
+        print("reader {reader.All()}")
+        Tell(move peer, writer)
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+}

@@ -1,0 +1,374 @@
+// The pages in memory, held against a list of the pages in the order of their last use.
+
+// `Sum` is 0 where the page was forgotten since
+data LastUse(long Page, uint Sum)
+
+// `steps` draws of a page that is put or asked for, among `pages`: what the cache gives is what was put last, it never holds more than `most`, and where
+// all pages fit each of them is there, but for one that was forgotten, which is not. How often it gave a page and how often none, or what was wrong.
+Tally CacheBy(uint seed, int steps, int pages, int most) {
+    draws = Draws(seed)
+    cache = Cache(most)
+    // the page used last stands at the end
+    mut used = List<LastUse>()
+    mut found = 0
+    mut missed = 0
+    for step in 0..<steps {
+        page = long(draws.Below(pages))
+        mut at = -1
+        for i in 0..<used.Count {
+            if used[i].Page == page {
+                at = i
+            }
+        }
+
+        if draws.Below(20) == 0 {
+            cache.Forget(page)
+            if cache.At(page) != null {
+                return Tally(found, missed, "step {step}: page {page} is there after it was forgotten")
+            }
+
+            if at >= 0 {
+                used[at] = LastUse(page, 0U)
+            }
+        } else if at < 0 || used[at].Sum == 0U || draws.Below(4) == 0 {
+            put = LastUse(page, uint(step + 1))
+            cache.Put(page, Checked(put.Sum, Bytes()))
+            if at >= 0 {
+                used.RemoveAt(at)
+            }
+
+            used.Add(put)
+        } else {
+            was = used[at]
+            got = cache.At(page)
+            if got == null {
+                missed = missed + 1
+                if pages <= most {
+                    return Tally(found, missed, "step {step}: page {page} is gone, and all of them fit")
+                }
+
+                // it is read from the disk and put
+                cache.Put(page, Checked(was.Sum, Bytes()))
+            } else {
+                found = found + 1
+                if got.Sum != was.Sum {
+                    return Tally(found, missed, "step {step}: page {page} as it was before")
+                }
+            }
+
+            used.RemoveAt(at)
+            used.Add(was)
+        }
+
+        if cache.Count > most {
+            return Tally(found, missed, "step {step}: {cache.Count} pages")
+        }
+    }
+
+    return Tally(found, missed, "")
+}
+
+test "a page in memory is as it was put last, all of them stay where they fit, and there are no more than allowed" {
+    for seed in 1..4 {
+        for most in [1, 2, 7, 16, 23, 24] {
+            ran = CacheBy(uint(seed), 5000, 24, most)
+            check(ran.Wrong == "")
+            check(ran.Rows >= 100)
+            check(most == 24 ? ran.Damaged == 0 : ran.Damaged >= (most == 23 ? 1 : 500))
+        }
+    }
+}
+
+data LinedUp(long Page, bool Asked)
+
+// Whether each page is in memory where a plain line of pages says so: the first one in it goes, but one that was asked for since it came there goes to its
+// end instead, as one that was not. The step at which they differ, or -1.
+int LineBy(uint seed, int steps, int pages, int most) {
+    draws = Draws(seed)
+    cache = Cache(most)
+    mut line = List<LinedUp>()
+    for step in 0..<steps {
+        // the low pages come more often
+        page = long(draws.Below(draws.Below(pages) + 1))
+        mut at = -1
+        for i in 0..<line.Count {
+            if line[i].Page == page {
+                at = i
+            }
+        }
+
+        if (cache.At(page) != null) != (at >= 0) {
+            return step
+        }
+
+        if at >= 0 {
+            line[at] = LinedUp(page, true)
+            continue
+        }
+
+        cache.Put(page, NumberedPage(page))
+        while line.Count == most {
+            first = line[0]
+            line.RemoveAt(0)
+            if first.Asked {
+                line.Add(LinedUp(first.Page, false))
+                continue
+            }
+
+            break
+        }
+
+        line.Add(LinedUp(page, false))
+    }
+
+    return -1
+}
+
+test "the page that makes way for another is the first in line that was not asked for since it came there" {
+    for seed in 1..4 {
+        for most in [1, 2, 7, 16] {
+            check(LineBy(uint(seed), 5000, 40, most) == -1)
+        }
+    }
+}
+
+test "pages that are asked for again and again stay in memory while a long walk goes by" {
+    cache = Cache(8)
+    for page in 0..<1000 {
+        cache.Put(long(100 + page), NumberedPage(long(100 + page)))
+        for often in 1L..3L {
+            if cache.At(often) == null {
+                check(page == 0)
+                cache.Put(often, NumberedPage(often))
+            }
+        }
+    }
+
+    check(cache.Count == 8)
+}
+
+// How often the disk was read where the pages are read in this order, with memory for `most` of them.
+int | Stopped | IoError | Damaged Reads(int count, int most, List<int> order) {
+    disk = CountingDisk(TestDisk(Bytes(), Recorded()))
+    made = Pages(disk, 256)
+    made.Open()
+    mut refs = List<PageRef>()
+    for i in 0..<count {
+        refs.Add(made.Write([byte(i)]))
+    }
+
+    made.Commit(NoPage(), true)
+    pages = Pages(disk, 256, long(most) * MemoryOf(256))
+    pages.Open()
+    disk.Reads = 0
+    for i in order {
+        page = pages.Read(refs[i])
+        if page.Count != 256 || int(page[0]) != i {
+            return -1
+        }
+    }
+
+    // a place that is in memory, under another checksum than its page has
+    pages.Read(PageRef(refs[order[0]].Page, refs[order[0]].Sum ^ 1U)) else {
+        Damaged => return disk.Reads
+        IoError e => return e
+    }
+
+    return -2
+}
+
+// a disk that counts what is read
+class CountingDisk(TestDisk Under) : Disk {
+    pub mut int Reads = 0
+
+    pub Bytes | IoError Read(long at, int count) {
+        Reads = Reads + 1
+        return Under.Read(at, count)
+    }
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Under.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Under.Cut(at)
+    }
+}
+
+test "a page that is in memory is not read again, and not taken for another" {
+    for most in [0, 4, 100] {
+        reads = Reads(6, most, [0, 0, 0, 1, 2, 3, 4, 5, 0, 1, 5]) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+
+        // the last one is that of the page asked for under a wrong checksum
+        check(reads == (most == 0 ? 12 : most == 4 ? 8 : 7))
+    }
+}
+
+// How often the disk was read for a page that this store wrote itself, in a commit before the read.
+int | Stopped | IoError | Damaged ReadsOfOwn() {
+    disk = CountingDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 256)
+    pages.Open()
+    r = pages.Write([7])
+    pages.Commit(r, true)
+    disk.Reads = 0
+    return int(pages.Read(pages.Current.Root)[0]) == 7 ? disk.Reads : -1
+}
+
+test "a page that was written is read from memory" {
+    reads = ReadsOfOwn() else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    check(reads == 0)
+}
+
+test "a page is filled up with zeros to its last byte, whatever stands in front of them" {
+    for count in [0, 1, 2, 3, 100, 255, 256, 257] {
+        mut b = Bytes()
+        for i in 0..<count {
+            b.Add(byte(i % 7 + 1))
+        }
+
+        page = Filled(b, 256)
+        check(page.Count == (count < 256 ? 256 : count))
+        check(page[0..<count] == b)
+        check(from x in page[count..<page.Count] all x == 0)
+    }
+}
+
+// what a read of the page says: its bytes, or none where it is damage
+Bytes | IoError Seen(Pages pages, PageRef r) => pages.Read(r) else {
+    Damaged => Bytes()
+}
+
+// Two stores that go the same way by draws, one of them without memory for pages: how often both read a page and how often both found it out, or where
+// they differ. They are asked for each page that was ever written: of the state being made, of an older one, of one that was given up, and one whose
+// place another page took since, one of a map or of a list among them.
+Tally | Stopped | IoError | Damaged Twins(uint seed, int steps) {
+    draws = Draws(seed)
+    // a force of one of them alone, for the time that this takes, would give the pages another place
+    kept = Pages(TestDisk(Bytes(), Recorded()), 256, 24L * MemoryOf(256), MostWait: 1days)
+    plain = Pages(TestDisk(Bytes(), Recorded()), 256, 0, MostWait: 1days)
+    kept.Open()
+    plain.Open()
+    mut written = List<PageRef>()
+    mut live = List<PageRef>()
+    mut stood = live
+    mut read = 0
+    mut damaged = 0
+    for step in 0..<steps {
+        turn = draws.Below(10)
+        if turn < 5 {
+            content = [byte(step & 255), byte(step >> 8), byte(draws.Below(256))]
+            r = kept.Write(content)
+            if plain.Write(content) != r {
+                return Tally(read, damaged, "step {step}: another place")
+            }
+
+            written.Add(r)
+            live.Add(r)
+        } else if turn < 8 {
+            if live.Count > 0 {
+                i = draws.Below(live.Count)
+                kept.Drop(live[i])
+                plain.Drop(live[i])
+                live.RemoveAt(i)
+            }
+        } else if turn < 9 {
+            force = draws.Below(2) == 0
+            kept.Commit(NoPage(), force)
+            plain.Commit(NoPage(), force)
+            stood = live
+        } else {
+            kept.Undo()
+            plain.Undo()
+            live = stood
+        }
+
+        for r in written {
+            page = Seen(kept, r)
+            if page != Seen(plain, r) {
+                return Tally(read, damaged, "step {step}: page {r.Page} is another with memory")
+            }
+
+            read = read + (page.Count > 0 ? 1 : 0)
+            damaged = damaged + (page.Count > 0 ? 0 : 1)
+        }
+    }
+
+    return Tally(read, damaged, "")
+}
+
+test "a store with memory for pages says of each page what one without says" within 60s {
+    for seed in 1..4 {
+        ran = Twins(uint(seed), 300) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+
+        check(ran.Wrong == "")
+        check(ran.Rows >= 2000)
+        check(ran.Damaged >= 2000)
+    }
+}
+
+// the writes that the disk was asked for from the call `from` on, each as its first page of 4096 bytes and how many bytes it writes
+string CallsSince(Recorded log, int from) => string.Join(" ", from c in log.Calls[from..<log.Calls.Count] select "{c.At / 4096L}+{c.Bytes}")
+
+test "pages that stand side by side go to the disk in one write, up to 1 MiB, before the head that names them" {
+    WrittenAtOnce() else {
+        else => throw "the disk refuses nothing"
+    }
+}
+
+void | Stopped | IoError | Damaged WrittenAtOnce() {
+    log = Recorded()
+    // no memory for pages, so that each read asks the disk
+    pages = Pages(TestDisk(Bytes(), log), 4096, 0L, MostBeside: 0)
+    pages.Open()
+    mut from = log.Calls.Count
+    mut refs = List<PageRef>()
+    for i in 0..<300 {
+        refs.Add(pages.Write([byte(i & 255), 7]))
+    }
+
+    first = refs[0].Page
+    // the last page that was written and the last one that waits: a read writes nothing
+    check(CallsSince(log, from) == "{first}+1048576")
+    check(pages.Read(refs[255])[0] == 255)
+    check(pages.Read(refs[299])[0] == 43)
+    check(log.Calls.Count == from + 1)
+    pages.Commit(refs[299], true)
+    // the others with those of the map and of the list, the head, and the note
+    check(CallsSince(log, from).StartsWith("{first}+1048576 {first + 256L}+{46 * 4096} "))
+    check(log.Calls.Count == from + 4)
+
+    // what a state wrote that is given up goes nowhere
+    from = log.Calls.Count
+    asked = log.All.Count
+    pages.Write([1])
+    pages.Undo()
+    root = pages.Write([2])
+    pages.Commit(root, true)
+    said = CallsSince(log, from).Split(" ")
+    // the page with those of the map and of the list, the head, and the note that the disk has it
+    check(said.Count == 3)
+    check(said[0] == "{root.Page}+{3 * 4096}")
+    check(said[1].EndsWith("+{HeadBytes()}"))
+    // the force stands behind the three pages and the head
+    check((from a in log.All[asked..<log.All.Count] select IsForce(a)) == [false, false, false, false, true, false])
+}

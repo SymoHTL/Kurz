@@ -1,0 +1,14 @@
+// expect: output
+// | [16, 64]
+// | [Bob]
+// | [{ name = Ann, age = 3 }, { name = Bob, age = 5 }]
+// rules: Q2
+
+mut ages = Map<string, int>()
+ages["Ann"] = 3
+ages["Bob"] = 5
+
+// a range is a source too, and a map is one with two names; its entries have no order a program may rely on, so `order by` gives them one
+print(from i in 1..10 where i % 4 == 0 select i * i)
+print(from name, age in ages where age > 3 select name)
+print(from name, age in ages order by name select { name, age })

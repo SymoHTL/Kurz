@@ -1,0 +1,40 @@
+// expect: output
+// | CallTimeout
+// | [index.md]
+// rules: U49, S40
+
+// a wait ends at the deadline of the `within` block around it, as a wait on a socket does
+void | IoError Pages() {
+    Directory.Create("pages-w5")
+    attempt {
+        within 50ms {
+            idle = Directory.Watch("pages-w5") else {
+                IoError e => {
+                    print(e)
+                    return
+                }
+            }
+
+            // nothing changes
+            match idle.WaitForChange() {
+                DirectoryChange change => print(change)
+                IoError e => print(e)
+            }
+        }
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    watcher = Directory.Watch("pages-w5", 10ms)
+    Directory.Create("pages-w5/index.md")
+    within 4s {
+        print(watcher.WaitForChange().Names)
+    }
+
+    Directory.Delete("pages-w5/index.md")
+    Directory.Delete("pages-w5")
+}
+
+Pages() else {
+    IoError e => print(e)
+}

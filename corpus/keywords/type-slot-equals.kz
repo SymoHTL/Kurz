@@ -1,0 +1,12 @@
+// expect: error type-mismatch at 9
+// allow: keywords
+// rules: J8
+
+// at the declaration `K` is a type parameter with no limit, so `==` takes no two values of it, though the use's `int` has `==`
+// (assumed)
+keyword same <type K> <K x> {
+    K y = x
+    print(y == x)
+}
+
+same 1

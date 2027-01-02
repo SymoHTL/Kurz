@@ -1,0 +1,20 @@
+// expect: output
+// | [97]
+// | [97, 2, 0]
+// | [97, 2, 0, 3, 0, 0, 0]
+// | [0, 0, 0, 7]
+// rules: X17
+
+// a list whose storage another value holds is copied first
+first = "a".Bytes
+mut second = first
+second.AddLittleEndian(short(2))
+print(first)
+print(second)
+
+// the number is read before the list changes, and `Bytes` is a list of `byte`
+second.AddLittleEndian(second.Count)
+print(second)
+mut bytes = List<byte>()
+bytes.AddBigEndian(7U)
+print(bytes)

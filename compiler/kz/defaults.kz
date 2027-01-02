@@ -1,0 +1,571 @@
+// ---- default values and arguments by name (F12, D11) -------------------------------------------------------------------------
+
+// D11: the arguments of a call as its parameters take them: each without its name, in the order written, then the default of each
+// parameter the call leaves out; and the place among the parameters of each of them.
+data Placing(List<Expr> Args, List<int> Places)
+
+// D11: the arguments placed among the parameters after the first `skip`, which the call gives no argument for, as the C# checker's `Bind`
+// places them, or its error, at the call's line, which that checker gives before an argument's own.
+Placing | Fail Matched(int line, List<Expr> args, List<Param> parameters, int skip) {
+    mut bare = List<Expr>()
+    mut places = List<int>()
+    mut named = false
+    for i in 0..<args.Count {
+        name = ArgumentName(args[i])
+        mut place = i + skip
+        if name != "" {
+            named = true
+            place = -1
+            for k in skip..<parameters.Count {
+                if parameters[k].Id == name {
+                    place = k
+                }
+            }
+
+            if place < 0 {
+                return Fail(line, "argument-mismatch", "no parameter is named `{name}` (D11)")
+            }
+
+            if places.Contains(place) {
+                return Fail(line, "argument-mismatch", "the parameter `{name}` gets two arguments (D11)")
+            }
+        } else if named {
+            return UnnamedAfter(line)
+        } else if place >= parameters.Count {
+            return NotAsMany(line, args.Count, parameters.Count - skip)
+        }
+
+        bare.Add(Nameless(args[i]))
+        places.Add(place)
+    }
+
+    for k in skip..<parameters.Count {
+        if !places.Contains(k) {
+            if !parameters[k].Defaulted {
+                return Fail(line, "argument-mismatch", "the parameter `{parameters[k].Id}` gets no argument and has no default (D11)")
+            }
+
+            bare.Add(parameters[k].Default)
+            places.Add(k)
+        }
+    }
+
+    return Placing(bare, places)
+}
+
+Fail UnnamedAfter(int line) => Fail(line, "argument-mismatch", "an argument without a name stands after a named one: it comes first, or gets a name (D11)")
+
+Fail NotAsMany(int line, int given, int taken) => Fail(line, "argument-mismatch", "the call passes {given} argument{(given == 1 ? "" : "s")} to {taken} parameter{(taken == 1 ? "" : "s")} (D11)")
+
+// D11: the name an argument is passed by, which the parser reads as the operator `:` and the name on it; "" for one without a name.
+string ArgumentName(Expr a) {
+    mut name = ""
+    match a {
+        Unary u => {
+            if u.Op.StartsWith(":") {
+                name = u.Op.Substring(1, u.Op.Bytes.Count - 1)
+            }
+        }
+        else => name = ""
+    }
+
+    return name
+}
+
+// D11: an argument without the name it is passed by.
+Expr Nameless(Expr a) {
+    mut bare = a
+    match a {
+        Unary u => {
+            if u.Op.StartsWith(":") {
+                bare = u.Operand
+            }
+        }
+        else => bare = a
+    }
+
+    return bare
+}
+
+// D2: the fields of a type's primary constructor as the parameters a construction gives arguments for.
+List<Param> SlotsOf(Record r) {
+    mut slots = List<Param>()
+    for f in r.Fields {
+        if !f.Body {
+            slots.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
+        }
+    }
+
+    return slots
+}
+
+// Whether every parameter from the place `from` on has a default, so that a call without arguments reaches the function (K14).
+bool AllDefaulted(List<Param> parameters, int from) {
+    for k in from..<parameters.Count {
+        if !parameters[k].Defaulted {
+            return false
+        }
+    }
+
+    return true
+}
+
+// F12: the default of every parameter of a function, a method, a constructor and a type's primary constructor, a constant expression of
+// its type, in the order the C# checker's `CheckDefaults` reads them. One of a generic function or type whose parameter's type names a type
+// parameter is read on its text (TemplateDefault).
+void | Fail DefaultsRead(Emit e) {
+    for f in e.Functions {
+        if !f.Id.Contains(".") && !IsFolders(f) {
+            for p in f.Params {
+                DefaultRead(e, p, "")
+            }
+        }
+    }
+
+    for g in e.Generics {
+        if g.Of.Id.Contains(".") && OfClass(e, g.Of.Id) {
+            continue // a method of a generic class is read on the text of the class (ClassDefaults)
+        }
+
+        for p in g.Of.Params {
+            if p.Defaulted {
+                if NamesAny(TypeName(p.Type), g.Types) {
+                    if !IsClassTemplate(g) {
+                        TemplateDefault(e, g, p)
+                    }
+
+                    continue // one of a class is read on its text (ClassDefaults)
+                }
+
+                if g.Of.Own == 0 || OwnNamed(e, Unnumbered(g.Of.Id), g.Of.Line) < 0 {
+                    // a method with type parameters of its own stands among the methods of its type too, read below, but for one of a
+                    // generic `data` type, whose methods stand there once the code names one
+                    DefaultRead(e, p with { Type = Resolve(e, p.Type, p.Line) }, "")
+                }
+            }
+        }
+    }
+
+    for r in e.Records {
+        mut own = r.Fields
+        if r.Kin.Base != "" {
+            own = r.Kin.Own
+        }
+
+        for f in own {
+            if f.Defaulted && r.Kin.Base != "" && FieldIndex(TheRecord(e, r.Kin.Base), f.Id) >= 0 && !r.Kin.Given {
+                return Unsupported(f.Line, "a default on a field that the short form passes to the base, whose default is the field's (K16)")
+            }
+
+            if f.Defaulted && r.Line > 0 {
+                DefaultRead(e, Param(f.Line, f.Type, f.Id, false, true, f.Default), "")
+            }
+        }
+    }
+
+    AttributeValues(e)
+    for f in e.Functions {
+        if f.Id.Contains(".") && !IsFolders(f) && !IsPrimary(f) && !(OfInstance(f) && TheRecord(e, OwnerOf(f)).Class) {
+            MethodDefaults(e, f)
+        }
+    }
+
+    for g in e.Generics {
+        if IsClassTemplate(g) && HasDefault(g) {
+            ClassDefaults(e, g)
+        }
+    }
+}
+
+// F12, T19: the default of a parameter of a generic function or `data` type whose type names a type parameter, on its text, where each type
+// parameter stands for itself, on a copy of the emitter's state, of which the module keeps nothing: `null` is a constant of a `T?`, and no literal
+// is one of a `T`. A call gives the copy it makes the default as it gives it an argument.
+void | Fail TemplateDefault(Emit e, Generic g, Param p) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    draft = Saved(e)
+    graph = Graphed(e.Graph)
+    Limited(draft, g)
+    HoldConstants(g, mut bound)
+    draft.Bound = bound
+    draft.Drafting = g.Of.Id
+    DefaultRead(draft, p with { Type = Resolve(draft, p.Type, p.Line) }, "")
+    Regraphed(e.Graph, graph)
+}
+
+// F12: whether a parameter of the generic class or of a method of it has a default.
+bool HasDefault(Generic g) {
+    for f in g.Whole.Fields {
+        if f.Defaulted && !f.Body {
+            return true
+        }
+    }
+
+    for m in g.Members {
+        for p in m.Params {
+            if p.Defaulted {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// F12, T19: the same of the parameters of a generic class whose types name its type parameters and of its methods, on its text, where each type
+// parameter stands for itself, on a copy of the emitter's state, of which the module keeps nothing.
+void | Fail ClassDefaults(Emit e, Generic g) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    draft = Saved(e)
+    graph = Graphed(e.Graph)
+    Limited(draft, g)
+    draft.Bound = bound
+    draft.Drafting = g.Of.Id
+    Instance(draft, g.Whole.Id, g.Of.Line)
+    for f in TheRecord(draft, g.Whole.Id).Fields {
+        if f.Defaulted && !f.Body && NamesAny(TypeName(f.Type), g.Types) {
+            DefaultRead(draft, Param(f.Line, f.Type, f.Id, false, true, f.Default), "")
+        }
+    }
+
+    for f in draft.Functions {
+        if OwnerOf(f) == g.Whole.Id && !IsPrimary(f) {
+            MethodDefaults(draft, f)
+        }
+    }
+
+    Regraphed(e.Graph, graph)
+}
+
+// F12: the same of the parameters of a method or of a constructor.
+void | Fail MethodDefaults(Emit e, Function f) {
+    for p in f.Params {
+        if p.Defaulted && IsStatic(f) {
+            MemberInDefault(e, p, OwnerOf(f))
+        } else if p.Defaulted && !IsConstructor(f) && NamesThis(p.Default) {
+            return ThisInDefault(e, p, OwnerOf(f))
+        }
+
+        if IsConstructor(f) || InsideData(e, OwnerOf(f)) {
+            // K14: no instance exists where a constructor's arguments are read, and no member is in sight, nor is one of a `data` type (D16)
+            DefaultRead(e, p, "")
+        } else {
+            DefaultRead(e, p, OwnerOf(f))
+        }
+    }
+}
+
+// D16: whether a name is a `data` type's, neither a class nor an actor nor an interface.
+bool InsideData(Emit e, string id) => IsPlainData(e, id) && !TheRecord(e, id).Kin.Actor && !TheRecord(e, id).Kin.Face
+
+// K7, D16: whether an expression names `this`.
+bool NamesThis(Expr x) {
+    mut found = false
+    match x {
+        Name n => found = n.Id == "this"
+        Unary u => found = NamesThis(u.Operand)
+        Infix b => found = NamesThis(b.Left) || NamesThis(b.Right)
+        Member m => found = NamesThis(m.Target)
+        Call c => {
+            for a in c.Args {
+                found = found || NamesThis(a)
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// F12, K7: `this` in a default of a method is no constant in a class or an actor, and stands for nothing in another type.
+Fail ThisInDefault(Emit e, Param p, string owner) {
+    if e.RecordAt.ContainsKey(owner) && (TheRecord(e, owner).Class || TheRecord(e, owner).Kin.Actor) {
+        return NoConstant(p.Line)
+    }
+
+    return Fail(p.Line, "unknown-name", "`this` is the instance inside a method, and no method is around it (K7, V10)")
+}
+
+void | Fail DefaultRead(Emit e, Param p, string owner) {
+    if !p.Defaulted {
+        return
+    }
+
+    outer = e.Class
+    e.Class = owner
+    ConstantDefault(e, p.Default, p.Type, p.Line)
+    e.Class = outer
+}
+
+// F12: whether an expression is a constant of the type, for a default at `line`: `null`, a literal, an expression of literals, a value of an
+// enum, a set of flags joined from such (JoinedFlags), a `data` value without fields, and one made of constants (ConstantData), of a
+// generic `data` type among them; a lambda, state, a call of a function, an instance of a class and a member of the class around it are none.
+// One that stage 1 writes code for is not read.
+void | Fail ConstantDefault(Emit e, Expr x, Type type, int line) {
+    joined = JoinedFlags(e, x)
+    if joined.Count > 0 {
+        held = WeighedType(e, joined[0])
+        for part in joined {
+            ConstantDefault(e, part, held, line)
+        }
+
+        if !Assignable(e, held, type) {
+            return Fail(LineOf(x), "type-mismatch", "the default is {Article(held)} where {Article(type)} is required (T1)")
+        }
+
+        return
+    }
+
+    match x {
+        Call c => {
+            if e.GenericAt.ContainsKey(Stem(c.Callee)) {
+                g = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
+                if !g.Data || IsClassTemplate(g) {
+                    return NoConstant(line)
+                }
+
+                bound = Bindings(e, c, g)
+                WithinLimits(e, g, bound, c.Line)
+                made = Signature(e, g, bound)
+                return ConstantData(e, Call(c.Line, TypeName(made.Type), c.Args), type, line)
+            }
+
+            if e.RecordAt.ContainsKey(c.Callee) {
+                if TheRecord(e, c.Callee).Class {
+                    return NoConstant(line)
+                }
+
+                return ConstantData(e, c, type, line)
+            }
+        }
+        else => { }
+    }
+
+    if IsLambda(x) || NamesState(e, x) || CallsFunction(e, x) || NamesMember(e, x) {
+        if CallsFunction(e, x) {
+            Given(e, x, type) else {
+                Fail f => return f.Id == "" ? NoConstant(line) : f // an error of its arguments
+            }
+        }
+
+        return NoConstant(line)
+    }
+
+    if IsNullName(x) {
+        NullValue(e, Name(LineOf(x), "null"), type)
+        return
+    }
+
+    if FoldedAs(e, x) != "" || NamesDataValue(e, x) {
+        // T6: the code stage 1 writes for it gives one value at each call, which takes it as any argument, and the module keeps none of this reading
+        apart = Saved(e)
+        whole = Given(apart, x, type)
+        CoerceAs(apart, whole, type, LineOf(x), "the default is {Article(whole.Type)} where {Article(type)} is required", "")
+        return
+    }
+
+    before = e.Body.Bytes.Count
+    read = Given(e, x, type)
+    if NeverFolds(e, x) || Unfolded(e, x) {
+        return NoConstant(line) // before its type, as the C# checker's CheckDefault
+    }
+
+    CoerceAs(e, read, type, LineOf(x), "the default is {Article(read.Type)} where {Article(type)} is required", "")
+
+    if e.Body.Bytes.Count != before {
+        return Unsupported(line, "a default value that stage 1 folds to no constant")
+    }
+}
+
+// D8, F12: whether an expression is the name of a `data` type without fields, its one value.
+bool NamesDataValue(Emit e, Expr x) => match x {
+    Name n => IsPlainData(e, n.Id) && TheRecord(e, n.Id).Fields.Count == 0
+    else => false
+}
+
+// D13, F12: the operands of `|`, `&` and `^` on two sets of one flags type, and that of `~` on one, whose constants C# folds to a set; none
+// for any other expression.
+List<Expr> JoinedFlags(Emit e, Expr x) {
+    mut parts = List<Expr>()
+    match x {
+        Infix b => {
+            left = WeighedType(e, b.Left)
+            if (b.Op == "|" || b.Op == "&" || b.Op == "^") && IsFlags(e, left) && WeighedType(e, b.Right) == left {
+                parts.Add(b.Left)
+                parts.Add(b.Right)
+            }
+        }
+        Unary u => {
+            if u.Op == "~" && IsFlags(e, WeighedType(e, u.Operand)) {
+                parts.Add(u.Operand)
+            }
+        }
+        else => { }
+    }
+
+    return parts
+}
+
+// T6, F12: the kind of the constant that the C# compiler folds an expression to, `integer` for a time too, or the name of its enum, "" where it folds
+// none: a literal, a limit, a conversion of one to a number type, a value of an enum, and the operators on them (FoldedTwo).
+string FoldedAs(Emit e, Expr x) => match x {
+    Num n => n.Line == 0 ? "" : (n.Digits == "" ? "integer" : FoldedWord(n.Suffix == "m" ? "decimal" : "double"))
+    Str => "string"
+    Truth => "bool"
+    Letter => "char"
+    Unary u => u.Op == "-" || u.Op == "!" || u.Op == "~" ? FoldedAs(e, u.Operand) : ""
+    Infix b => FoldedTwo(e, b)
+    Call c => c.Callee == "duration" ? "integer" : (IsConstant(x) ? FoldedWord(c.Callee) : "")
+    Member m => e.EnumAt.ContainsKey(Root(m.Target)) ? Root(m.Target) : (IsConstant(x) ? FoldedWord(Root(m.Target)) : "")
+    else => ""
+}
+
+string FoldedWord(string number) => IsIntegerWord(number) ? "integer" : (number == "decimal" ? number : "real")
+
+// T6: two sides of one kind fold, and a literal of an integer beside a fraction, whose kind it takes (L17), but in a comparison; a limit beside a
+// number of another kind, `long.MaxValue + 1.5`, and `==` on sets of flags fold to none.
+string FoldedTwo(Emit e, Infix b) {
+    left = FoldedAs(e, b.Left)
+    right = FoldedAs(e, b.Right)
+    if left == "" || right == "" || b.Op == "??" {
+        return ""
+    }
+
+    if IsComparison(b.Op) {
+        return left == right && !(e.EnumAt.ContainsKey(left) && TheEnum(e, left).Flags) ? "bool" : ""
+    }
+
+    if left == "integer" && Literal(b.Left) {
+        return right
+    }
+
+    return left == right || (right == "integer" && Literal(b.Right)) ? left : ""
+}
+
+// T6, F12: whether an expression, or a part of it, joins two constants that fold to none together (FoldedTwo), `2.5m > 1`.
+bool Unfolded(Emit e, Expr x) => match x {
+    Unary u => Unfolded(e, u.Operand)
+    Infix b => Unfolded(e, b.Left) || Unfolded(e, b.Right) || (b.Op != "??" && FoldedAs(e, b.Left) != "" && FoldedAs(e, b.Right) != "" && FoldedTwo(e, b) == "")
+    else => false
+}
+
+// T6, F12: whether no value of an expression's kind is a constant, whatever its parts are, or a part of it is of such a kind.
+bool NeverFolds(Emit e, Expr x) {
+    mut never = false
+    match x {
+        Call c => never = IsConversion(c) || c.Callee == "( " ? NeverFolds(e, c.Args[0]) : NeverFoldsCall(e, c.Callee)
+        Unary u => never = NeverFolds(e, u.Operand)
+        Infix b => never = NeverFolds(e, b.Left) || NeverFolds(e, b.Right)
+        Member m => never = NeverFolds(e, m.Target) || IsMadeValue(e, m.Target)
+        Either => never = true
+        MatchExpr => never = true
+        Interp => never = true
+        Rescue => never = true
+        Lambda => never = true
+        Endless => never = true
+        KeywordValue => never = true
+        else => never = false
+    }
+
+    return never
+}
+
+// Whether a call gives no constant whatever its arguments are: one of a function or a member, a list, a map, a class instance, an actor or a changed copy.
+bool NeverFoldsCall(Emit e, string callee) {
+    stem = Stem(callee)
+    if callee.StartsWith("[") || callee.StartsWith(".") || stem == "List" || stem == "Map" || IsWith(callee) || callee.StartsWith("spawn ") || FindFunction(e, callee) >= 0 {
+        return true
+    }
+
+    at = e.GenericAt[stem] ?? -1
+    return at >= 0 ? !e.Generics[at].Data || IsClassTemplate(e.Generics[at]) : e.RecordAt.ContainsKey(callee) && TheRecord(e, callee).Class
+}
+
+// Whether an expression is a literal of a string, a value of an enum, a `data` value made by its name or a member of one, whose members no constant holds.
+bool IsMadeValue(Emit e, Expr x) => match x {
+    Str => true
+    Call c => IsPlainData(e, c.Callee)
+    Member m => e.EnumAt.ContainsKey(Root(m.Target)) || IsMadeValue(e, m.Target)
+    else => false
+}
+
+Fail NoConstant(int line) => Fail(line, "default-not-constant", "a default value is a constant expression: a literal, a data value without fields or of constant arguments, or literals that T6 folds (F12)")
+
+// F12: a `data` value made by its name whose every argument is a constant; a field it leaves out takes its own default.
+void | Fail ConstantData(Emit e, Call c, Type type, int line) {
+    r = TheRecord(e, c.Callee)
+    if r.Fields.Count == 0 {
+        return Unsupported(line, "a default value that calls a `data` type without fields (D8)")
+    }
+
+    slots = SlotsOf(r)
+    found = Matched(c.Line, c.Args, slots, 0)
+    for k in 0..<c.Args.Count {
+        ConstantDefault(e, found.Args[k], slots[found.Places[k]].Type, line)
+    }
+
+    if !Assignable(e, RecordType(r.Id), type) {
+        return Fail(c.Line, "type-mismatch", "the default is {Article(RecordType(r.Id))} where {Article(type)} is required (T1)")
+    }
+}
+
+// K7, K19, F12: the error of a default of a `static` method of `owner` that names a member of it by its name alone: `static-mismatch` for one
+// of an instance, which no call of the method has, and else `default-not-constant`, since a `static` member is no constant expression.
+void | Fail MemberInDefault(Emit e, Param p, string owner) {
+    outer = e.Class
+    e.Class = owner
+    mut named = List<string>()
+    MembersNamed(e, p.Default, mut named)
+    e.Class = outer
+    for id in named {
+        at = FindFunction(e, "{owner}.{id}")
+        if !e.StaticAt.ContainsKey("{owner}.{id}") && (at < 0 || !IsStatic(e.Functions[at])) {
+            return Fail(p.Line, "static-mismatch", "`{id}` is a member of an instance of `{owner}`, and a call of a `static` method has none (K7, K19)")
+        }
+    }
+
+    if named.Count > 0 {
+        return NoConstant(p.Line)
+    }
+}
+
+// K7: whether an expression of a default names a member of the class around it, by its name alone.
+bool NamesMember(Emit e, Expr x) {
+    mut named = List<string>()
+    MembersNamed(e, x, mut named)
+    return named.Count > 0
+}
+
+// K7: the members of the class around it that an expression of a default names by their names alone.
+void MembersNamed(Emit e, Expr x, mut List<string> named) {
+    match x {
+        Name n => {
+            if IsMember(e, n.Id) {
+                named.Add(n.Id)
+            }
+        }
+        Unary u => MembersNamed(e, u.Operand, mut named)
+        Infix b => {
+            MembersNamed(e, b.Left, mut named)
+            MembersNamed(e, b.Right, mut named)
+        }
+        Member m => MembersNamed(e, m.Target, mut named)
+        Call c => {
+            if IsMember(e, c.Callee) {
+                named.Add(c.Callee)
+            }
+
+            for a in c.Args {
+                MembersNamed(e, a, mut named)
+            }
+        }
+        else => return
+    }
+}

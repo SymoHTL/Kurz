@@ -1,0 +1,9 @@
+// expect: error syntax at 6
+// allow: keywords
+// rules: J2
+
+// `<block body> <int times>` is a pattern J2 admits: its one defect is `times`, which the template names nowhere
+keyword twice <block body> <int times> {
+    body
+    body
+}

@@ -1,0 +1,10 @@
+// expect: output
+// | positive
+// | zero
+// rules: T40
+
+// a conditional groups to the right, as in C#: the side after the first `:` is a conditional of its own
+n = 7
+print(n < 0 ? "negative" : n == 0 ? "zero" : "positive")
+z = 0
+print(z < 0 ? "negative" : z == 0 ? "zero" : "positive")

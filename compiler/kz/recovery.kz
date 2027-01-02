@@ -1,0 +1,1387 @@
+// ---- every error of a program ----------------------------------------------------------------------------------------------------------------
+
+// E1: a program without an error is read once. Where that reading meets an error in the code, the program is read again by readings that go
+// on past one, as the C# checker reads on, so that each error is given at its line (EveryError). One mistake is one error: what a statement that
+// fails leaves without a type, or known differently, is in doubt (`e.Doubt`), a statement that names it is not judged, and the names in both count
+// as read (V5). So this compiler can give fewer errors than the one in C#, and is meant to give none that the other does not give: a statement gives its first
+// error alone, but each of those of a lambda's or an `attempt`'s block whose first it is (BlockOnward), another construct whose block stands in an expression
+// is one statement, and the block of an `if`, a loop or a `match` whose header is wrong is not read. `e.Recovers` is 0 where the first error ends the reading, 2 where it goes on past a statement with one, 1 in a statement
+// that is read to its first error inside such a reading, and 3 in the reading of a loop that is asked for its help lines alone (Standing).
+
+// E1: the errors of a program, in the order of their lines, which a caller that prints them gives to Linkable; empty where the one failure of
+// the reading is the whole answer, an error of a file's form among them. `Readings` counts how often the program was read whole for its module
+// (ReadWith), for a test to hold (issue K1422). `Reading` holds while the text of the program's files is read, where a failure is a mistake of the
+// text, beside which stand the others (WrongInText). `Unread` are the warnings of a program with an error, those of its unread variables (V5), which a
+// name written wrong leaves so; its other lints are not said.
+class Errors(mut List<Fail> All, mut int Readings = 0, mut bool Reading = false, mut List<Lint>? Unread = null)
+
+// What a reading of the program starts from (Started), `Marked` what the reading before it found of the marks of its calls (issue K891, MarksMet), and
+// `Kin` the instances of generic `data` types with a base (KinMet).
+data ProgramRead(List<FilePart> Files, bool Release, List<string> Allow, Runtime Rt, Program Program, Map<string, int> Pointed, Map<string, int> Uses, ulong? Seed, List<string> Marked, List<string> Kin, List<Token> Tokens, CountedTexts? Counting = null)
+
+// E1: the names of a statement or an expression: those it holds, those it could leave with another value or known differently, those it gives a
+// value by themselves or as a field of `this`, whether an expression in it holds a block, whether it holds an `attempt`, whether an
+// expression in it is a use of a keyword, the names it could declare, in its blocks too, and whether a block in it holds a statement.
+class Touched(mut Map<string, int> Names, mut Map<string, int> Unsure, mut Map<string, int> Given, mut bool Blocks, mut bool Tries, mut bool Uses, mut Map<string, int> Made, mut bool Holds = false)
+
+Touched Untouched() => Touched(Map<string, int>(), Map<string, int>(), Map<string, int>(), false, false, false, Map<string, int>())
+
+// The mark, among the names of a text, of a lambda in it; no name holds a space.
+string LambdaMark() => "0 lambda"
+
+// The mark, among the names of a statement, of a `return` in it that leaves the code the statement stands in.
+string ReturnMark() => "0 return"
+
+// The mark, among the names a statement could declare, of a use of a keyword in it, as a statement or in an expression.
+string HeldUse() => "0 held use"
+
+// The names in the callee of a call or in the source of a hole, every word that could be one.
+void WordsIn(string text, Touched into) {
+    bytes = text.Bytes
+    mut from = -1
+    for i in 0..bytes.Count {
+        inside = i < bytes.Count && (IsLetter(bytes[i]) || IsDigit(bytes[i]))
+        if inside && from < 0 {
+            from = i
+        }
+
+        if !inside && from >= 0 {
+            into.Names[text.Substring(from, i - from)] = 1
+            from = -1
+        }
+    }
+}
+
+void TouchedIn(Expr x, Touched into) {
+    match x {
+        Name n => into.Names[n.Id] = 1
+        Call c => TouchedByCall(c, into)
+        Unary u => {
+            TouchedIn(u.Operand, into)
+            if u.Op == "mut" {
+                Unsettle(u.Operand, into)
+            }
+        }
+        Infix b => {
+            TouchedIn(b.Left, into)
+            TouchedIn(b.Right, into)
+            if b.Op == "==" || b.Op == "!=" {
+                // N3: what the test shows of either side
+                Unsettle(b.Left, into)
+                Unsettle(b.Right, into)
+            }
+        }
+        Member m => {
+            WordsIn(m.Id, into)
+            TouchedIn(m.Target, into)
+        }
+        Either c => {
+            TouchedIn(c.Condition, into)
+            TouchedIn(c.Then, into)
+            TouchedIn(c.Else, into)
+        }
+        MatchExpr m => {
+            into.Blocks = true
+            TouchedIn(m.Subject, into)
+            Unsettle(m.Subject, into)
+            TouchedByArms(m.Arms, into)
+        }
+        Rescue r => {
+            into.Blocks = true
+            TouchedByCall(r.Target, into)
+            TouchedByArms(r.Arms, into)
+        }
+        Interp s => {
+            for p in s.Parts {
+                whole = p.Read
+                if whole != null {
+                    TouchedIn(whole[0], into)
+                }
+
+                if p.Hole {
+                    TouchedByHole(string.FromUtf8Lossy(p.Text), into)
+                    for path, to in HoleRenames(p.Query).Paths {
+                        into.Names[to.Split(".")[0]] = 1 // Q10: the variable, whose member the path can name (NameOrMember)
+                    }
+
+                    for id in CountsRead(p.Query) {
+                        into.Names[id] = 1 // Q6
+                    }
+                }
+            }
+        }
+        Lambda l => {
+            into.Blocks = true
+            into.Names[LambdaMark()] = 1
+            for p in l.Params {
+                into.Made[p.Id] = 1
+                TouchedIn(p.Default, into)
+            }
+
+            returns = into.Names.ContainsKey(ReturnMark())
+            TouchedByBlock(Block(l.Body), into)
+            if !returns {
+                into.Names.Remove(ReturnMark()) // a `return` in it leaves the lambda
+            }
+        }
+        Endless l => {
+            into.Blocks = true
+            TouchedByBlock(Block(l.Body), into)
+        }
+        KeywordValue v => {
+            into.Blocks = true
+            into.Uses = true
+            if IsQueryValue(v) {
+                TouchedByCode(v.Use, into) // its clauses stand at the lines of the file, unlike a keyword's
+            } else {
+                TouchedByUse(v.Use, into)
+            }
+            TouchedIn(v.Last, into)
+        }
+        else => return
+    }
+}
+
+// The source of a hole, whose words are its names; one that could hold an arm, a lambda, a test or a change counts as one that holds a block.
+void TouchedByHole(string source, Touched into) {
+    WordsIn(source, into)
+    if source.Contains("=>") {
+        into.Names[LambdaMark()] = 1
+    }
+    into.Blocks = into.Blocks || source.Contains("=") || source.Contains("\{") || source.Contains("mut ") || source.Contains("move ")
+}
+
+void TouchedByCall(Call c, Touched into) {
+    WordsIn(c.Callee, into)
+    into.Tries = into.Tries || c.Callee.StartsWith("attempt ")
+    for a in c.Args {
+        TouchedIn(a, into)
+    }
+
+    if c.Args.Count > 0 && (IsMoving(c.Callee) || IsPlaceWrite(c.Callee)) {
+        Unsettle(c.Args[0], into)
+    }
+}
+
+void TouchedByArms(List<MatchArm> arms, Touched into) {
+    for arm in arms {
+        into.Made[arm.Bind] = 1
+        TouchedIn(arm.Value, into)
+        TouchedByBlock(arm.Body, into)
+        TouchedIn(arm.Result, into)
+    }
+}
+
+// The names of a use of a keyword and of its code, which stands at other lines than the file's (TellUnknown).
+void TouchedByUse(Expansion x, Touched into) {
+    into.Made[HeldUse()] = 1
+    TouchedByCode(x, into)
+}
+
+void TouchedByCode(Expansion x, Touched into) {
+    for id in x.Reads {
+        into.Names[id] = 1
+        into.Unsure[id] = 1
+    }
+
+    for id in x.Names {
+        into.Unsure[id] = 1
+    }
+
+    TouchedByBlock(x.Body, into)
+}
+
+void TouchedByBlock(Block b, Touched into) {
+    for s in b.Items {
+        into.Holds = true
+        TouchedBy(s, into)
+    }
+}
+
+// A statement whole, with its blocks.
+void TouchedBy(Stmt s, Touched into) {
+    TouchedByHead(s, into)
+    match s {
+        If x => {
+            TouchedByBlock(x.Then, into)
+            TouchedByBlock(x.Else, into)
+        }
+        While w => TouchedByBlock(w.Body, into)
+        For f => {
+            TouchedByBlock(f.Body, into)
+            TouchedByArms(f.Arms, into)
+        }
+        MatchStmt m => TouchedByArms(m.Arms, into)
+        RawBlock r => TouchedByBlock(r.Body, into)
+        Deadline d => TouchedByBlock(d.Body, into)
+        Together t => {
+            TouchedByBlock(Block(t.Items), into)
+            for names in t.Declares {
+                for id in names {
+                    into.Unsure[id] = 1
+                }
+            }
+        }
+        Expansion x => {
+            if x.Given < 0 {
+                TouchedByCode(x, into) // a block of a query's loops (Q1)
+            } else {
+                TouchedByUse(x, into)
+            }
+        }
+        else => return
+    }
+}
+
+// What a statement evaluates outside its blocks: the header of an `if`, a loop, a `match` or a `within`, and the whole of one with no block.
+void TouchedByHead(Stmt s, Touched into) {
+    match s {
+        Print p => TouchedIn(p.Value, into)
+        Run r => TouchedByCall(r.Target, into)
+        Assign a => {
+            into.Made[a.Id] = 1
+            into.Unsure[a.Id] = 1
+            into.Given[a.Id] = 1
+            TouchedIn(a.Value, into)
+        }
+        SetField f => {
+            into.Names[f.Root] = 1
+            into.Unsure[f.Root] = 1
+            for id in f.Path {
+                into.Unsure[id] = 1
+            }
+
+            if f.Root == "this" && f.Path.Count == 1 {
+                into.Given[f.Path[0]] = 1
+            }
+
+            TouchedIn(f.Value, into)
+        }
+        Declare d => {
+            into.Made[d.Id] = 1
+            into.Unsure[d.Id] = 1
+            TouchedIn(d.Value, into)
+        }
+        If x => TouchedIn(x.Condition, into)
+        While w => TouchedIn(w.Condition, into)
+        For f => {
+            into.Made[f.Id] = 1
+            into.Made[f.Second] = 1
+            TouchedIn(f.From, into)
+            TouchedIn(f.To, into)
+        }
+        Break b => TouchedIn(b.Value, into)
+        Return r => {
+            into.Names[ReturnMark()] = 1
+            TouchedIn(r.Value, into)
+        }
+        MatchStmt m => {
+            TouchedIn(m.Subject, into)
+            Unsettle(m.Subject, into)
+        }
+        Handle h => TouchedIn(h.Value, into)
+        Throw t => TouchedIn(t.Value, into)
+        Deadline d => TouchedIn(d.Bound, into)
+        Gives g => TouchedIn(g.Value, into)
+        Asm a => {
+            for o in a.Operands {
+                for x in o.Values {
+                    TouchedIn(x, into)
+                    Unsettle(x, into)
+                }
+
+                for b in o.Body {
+                    TouchedByBlock(b, into)
+                }
+            }
+        }
+        else => return
+    }
+}
+
+// The variable or the fields a place or a value names, which a change of it, or a test of it, could leave known differently.
+void Unsettle(Expr x, Touched into) {
+    match x {
+        Name n => into.Unsure[n.Id] = 1
+        Member m => {
+            into.Unsure[m.Id] = 1
+            Unsettle(m.Target, into)
+        }
+        Unary u => Unsettle(u.Operand, into)
+        Call c => {
+            if c.Callee.StartsWith("?.") {
+                into.Unsure[After(c.Callee, 2)] = 1
+            }
+
+            for a in c.Args {
+                Unsettle(a, into)
+            }
+        }
+        else => return
+    }
+}
+
+// E1: whether the statements in the blocks of a statement are read on past an error of one of them: an `if`, a loop, a `match`, a `raw` block and
+// a `within` whose header holds no block. A statement with a block in an expression is read to its first error, since the value of the block has the type its
+// statements give; what stands in the block of a lambda or an `attempt` is read on all the same (BlockOnward).
+bool ReadsOn(Stmt s, Touched head) {
+    mut on = false
+    match s {
+        If => on = true
+        While => on = true
+        For f => on = f.Arms.Count == 0
+        MatchStmt => on = true
+        RawBlock => on = true
+        Deadline => on = true
+        else => on = false
+    }
+
+    return on && !head.Blocks
+}
+
+// E1: a statement of a reading that goes on past errors: read as any other, and after an error the state before it stands again, less what the
+// statement leaves in doubt. The errors met inside its blocks are the statement's, and one of its own is given where it has none of them. One that
+// names what is in doubt is not read, since what an error in it says could rest on the one before.
+void Recovered(Emit e, Stmt s, string exit, string again) {
+    head = Untouched()
+    TouchedByHead(s, head)
+    on = ReadsOn(s, head)
+    if e.Doubt.Count > 0 && (InDoubt(e, head) || (!on && InDoubt(e, TouchedWhole(s)))) {
+        bodies = e.Bodies
+        bodies.Left = bodies.Left + 1
+        TellUnknown(e, s)
+        LeftBehind(e, s)
+        return
+    }
+
+    before = Saved(e)
+    met = e.Wrongs.Count
+    goes = e.Recovers
+    e.Recovers = on ? goes : 1
+    EmitStatement(e, s, exit, again) else {
+        Fail f => {
+            if e.Wrongs.Count == met {
+                NotedWhole(e, f)
+                if ReadPastCases(e, before, s, f, exit, again) {
+                    e.Recovers = goes
+                    return
+                }
+            }
+
+            e.Recovers = goes
+            LastRound(e, before, s, met, exit, again)
+            left = e.Known
+            ran = EndsOf(e)
+            gave = e.Gives
+            Rewound(e, before)
+            e.Gives = gave // F7: what a `return` gives in spite of its error (TypeInSpite)
+            TellUnknown(e, s)
+            if goes == 3 && IsEndedByCall(f) {
+                EndedBehind(e, s, left)
+            } else {
+                CallsLeft(e, s, ran)
+                LeftBehind(e, s)
+            }
+            return
+        }
+    }
+    e.Recovers = goes
+    LastRound(e, before, s, met, exit, again)
+    if HasBlocks(e) {
+        Guessed(e, s)
+    }
+}
+
+// E1, O9: a statement that holds no other one and whose error, `f`, is a case of a call that nothing lists: the C# checker gives the error and goes on with the value
+// of the success. So the statement is read once more from the state `before` with each such call standing for its success (GoesPastCases), and another
+// error of it is told too. Whether it came to its end: then the state is the one behind it, and what it declares has its type. One that holds another
+// is not read again, since each level of a nest would double the readings.
+bool ReadPastCases(Emit e, Emit before, Stmt s, Fail f, string exit, string again) {
+    whole = TouchedWhole(s)
+    if f.Id != "unlisted-case" || !HasNoBlock(s) || whole.Holds || whole.Uses {
+        return false
+    }
+
+    after = Saved(e)
+    Rewound(e, before)
+    e.CountAt[PastCases()] = 1
+    mut ended = true
+    EmitStatement(e, s, exit, again) else {
+        Fail g => {
+            ended = false
+            if g.Id != "" {
+                Noted(e, g)
+            }
+        }
+    }
+    e.CountAt.Remove(PastCases())
+    if !ended {
+        Rewound(e, after)
+    }
+
+    return ended
+}
+
+string PastCases() => "past unlisted cases"
+
+// O9: whether a call whose other cases nothing lists stands for its success here (ReadPastCases, CasesMark), where any other reading gives `unlisted-case`.
+bool GoesPastCases(Emit e) => e.CountAt.ContainsKey(PastCases()) || e.Doubt.ContainsKey(CasesMark())
+
+// What `e.Doubt` holds in a function whose result type is not known, so that no case of a call is one it does not list (Untyped).
+string CasesMark() => "0 cases"
+
+// N9: what the calls that a failed statement ran before its error ended ends in the state before it too, `ran` the counts at the error. A call
+// after the error is not seen, so this compiler can keep more than the one in C# does. A statement with a block, one in an expression among
+// them, ends nothing: its calls can stand on a way that leaves it, or in a lambda that nothing ran.
+void CallsLeft(Emit e, Stmt s, EndCounts ran) {
+    if !HasNoBlock(s) || TouchedWhole(s).Blocks {
+        return
+    }
+
+    if ran.Ended > e.Ended {
+        Unchangeable(e)
+    } else if ran.Weakened > e.Weakened {
+        EndWeak(e)
+    }
+}
+
+// Whether the statement has no block of its own and goes on to the one after it.
+bool HasNoBlock(Stmt s) => match s {
+    Print => true
+    Run => true
+    Assign => true
+    Declare => true
+    SetField => true
+    else => false
+}
+
+Touched TouchedWhole(Stmt s) {
+    whole = Untouched()
+    TouchedBy(s, whole)
+    return whole
+}
+
+bool InDoubt(Emit e, Touched named) {
+    for name, depth in e.Doubt {
+        if named.Names.ContainsKey(name) || named.Unsure.ContainsKey(name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// E1: what a statement that failed, or one not read, leaves behind it: a variable it names counts as read, as the C# checker's walk of the
+// statement marks it; one it declares stands with its written type, and is in doubt without one; and so is what it could change or test, where that
+// can be known not null (N3) or ended by a `move` (U12). A field a constructor gives in it counts as given (K14).
+void LeftBehind(Emit e, Stmt s) {
+    whole = TouchedWhole(s)
+    for name, one in whole.Names {
+        at = Find(e, name)
+        if at >= 0 {
+            v = e.Vars[at]
+            v.Read = true
+            if Marks(e, ">m {v.Slot} ").Count > 0 {
+                e.Doubt[name] = v.Depth // U12: a use after a `move` is said once
+            }
+        }
+    }
+
+    for name, one in whole.Unsure {
+        at = Find(e, name)
+        if at >= 0 && (HasMoves(e) || CanBeKnown(e, e.Vars[at].Type)) {
+            e.Doubt[name] = e.Vars[at].Depth
+        }
+
+        if at < 0 && FieldCanBeKnown(e, name) {
+            e.Doubt[name] = 0
+        }
+    }
+
+    for name, one in whole.Given {
+        if e.Known.ContainsKey("-{name}") {
+            e.Known.Remove("-{name}")
+            e.Known["+{name}"] = 1
+        }
+    }
+
+    if whole.Uses {
+        e.Doubt[UnsureEnd()] = 0
+    }
+
+    if e.Returns == NoType() && whole.Names.ContainsKey(ReturnMark()) {
+        e.Doubt[ReturnMark()] = 0 // F7: the first `return` gives the result, which no other is held to where that one fails
+    }
+
+    for name in MadeBy(e, s) {
+        at = Find(e, name)
+        if (at < 0 || IsState(e.Vars[at])) && (e.Doubt[name] ?? e.Depth) >= e.Depth {
+            e.Doubt[name] = e.Depth // one in doubt around this scope stays so past its end
+            if !e.InFunction && e.Depth == 1 + e.Outlined {
+                e.TopNames[name] = 1
+            }
+        }
+    }
+}
+
+// The variables that a statement not read would have declared in the scope around it, but for one with a written type, which is declared here.
+List<string> MadeBy(Emit e, Stmt s) {
+    mut made = List<string>()
+    match s {
+        Assign a => {
+            if InReach(e, a.Id) < 0 {
+                made.Add(a.Id)
+            }
+        }
+        Declare d => {
+            if !DeclaredAllTheSame(e, d) {
+                made.Add(d.Id)
+            }
+        }
+        Together t => {
+            for names in t.Declares {
+                made.AddRange(names)
+            }
+        }
+        Expansion x => made.AddRange(x.Names)
+        Gives g => made.AddRange(MarkedName(g.Value))
+        else => made = List<string>()
+    }
+
+    return made
+}
+
+// V2, V4: the name of a variable declared after a word that means nothing there (NoMeaning).
+List<string> MarkedName(Expr x) {
+    mut named = List<string>()
+    match x {
+        Call k => {
+            if NoMeaning(x) != "" {
+                match k.Args[0] {
+                    Name n => named.Add(n.Id)
+                    else => named = List<string>()
+                }
+            }
+        }
+        else => named = List<string>()
+    }
+
+    return named
+}
+
+// F3: what `e.Doubt` holds, beside the names, where a statement with an error is or holds one that may end the function, a use of a keyword among
+// them, so that its end may be reached or not. It is no word of a program.
+string UnsureEnd() => " end"
+
+// V8: whether a variable whose declaration was not read is declared all the same, by its written type, as the C# checker declares it, so that its
+// uses are judged, and the variable that nothing reads is told beside the error of its declaration (V5).
+bool DeclaredAllTheSame(Emit e, Declare d) {
+    if d.Type == NoType() || IsEntries(d.Value) {
+        return false
+    }
+
+    before = Saved(e)
+    mut type = NoType()
+    match WrittenType(e, d) {
+        Type t => type = t
+        Fail => type = NoType()
+    }
+
+    if type == NoType() || type == VoidType() {
+        Rewound(e, before)
+        return false
+    }
+
+    Declared(e, d.Id, type, d.Mut, 0, d.Line)
+    if CanBeKnown(e, type) {
+        e.Doubt[d.Id] = e.Depth
+    }
+
+    return true
+}
+
+Type | Fail WrittenType(Emit e, Declare d) {
+    Fresh(e, d.Id, d.Line)
+    return Resolve(e, d.Type, d.Line)
+}
+
+// N3, R3: whether a test or a value can show that a variable or a field of the type is not null.
+bool CanBeKnown(Emit e, Type type) => IsNullable(e, type) || IsWeak(type)
+
+// Whether the name is that of such a field of some type of the program.
+bool FieldCanBeKnown(Emit e, string name) {
+    for r in e.Records {
+        for f in r.Fields {
+            if f.Id == name && CanBeKnown(e, f.Type) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// U46: whether the program holds an `attempt` and the `Reason`s of its blocks are not known.
+bool HasBlocks(Emit e) => e.CountAt.ContainsKey("actors") && !e.CountAt.ContainsKey("reading")
+
+// U46: until the `Reason`s of the program's blocks are known, the value of an `attempt` stands for its success alone (Settles), so that what a
+// statement with one declares or changes is in doubt.
+void Guessed(Emit e, Stmt s) {
+    whole = TouchedWhole(s)
+    if !whole.Tries {
+        return
+    }
+
+    for name, one in whole.Unsure {
+        at = Find(e, name)
+        if at >= 0 {
+            e.Doubt[name] = e.Vars[at].Depth
+        }
+    }
+}
+
+// The variables of the scope the code stands in, the parameters of a lambda before its block. The end of the scope marks each as gone (Pop), which the
+// state that Saved keeps does not undo, since it holds the variables themselves.
+List<Var> InScope(Emit e) {
+    mut given = List<Var>()
+    for v in e.Vars {
+        if v.Live && v.Depth == e.Depth {
+            given.Add(v)
+        }
+    }
+
+    return given
+}
+
+// The errors of the block of a lambda or an `attempt`, the first of them first, and the warnings of its unread variables (V5).
+data BlockErrors(List<Fail> All, List<Lint> Unread)
+
+string ErrorKey(Fail f) => "{f.Line} {f.Id} {f.Text}"
+
+// E1: the block of a lambda or of an `attempt` in a statement that is read to its first error (Recovered): the statements of the block are read on past
+// theirs, as those of a function are, and the block fails with the first. The others are kept under it (`Met`), since the code around the block can go
+// back to a state before it, to ask another function of a call, and fail with that error all the same (NotedWhole). Where none was met and a statement was
+// not read, since an `attempt` in the block leaves what it names in doubt (Guessed), nothing is known of the block: it is read once more, to its
+// first error, and the blocks in it so too, or each level of a nest would double the readings.
+void | Fail BlockOnward(Emit e, Lambda l, Type expected) {
+    bodies = e.Bodies
+    if bodies.Plain {
+        LambdaBody(e, l, expected)
+        return
+    }
+
+    before = Saved(e)
+    given = InScope(e)
+    left = bodies.Left
+    around = e.Wrongs
+    lints = e.Lints.Count
+    e.Wrongs = List<Fail>()
+    e.Recovers = 2
+    mut last = Fail(0, "", "")
+    LambdaBody(e, l, expected) else {
+        Fail f => last = f
+    }
+
+    if last.Line != 0 && (last.Id == "missing-return" ? !EndUnsure(e, 0) : e.Wrongs.Count == 0) {
+        Noted(e, last)
+    }
+
+    e.Recovers = 1
+    own = OnceEach(e.Wrongs)
+    e.Wrongs = around
+
+    if own.Count == 0 {
+        if bodies.Left == left {
+            return
+        }
+
+        Restored(e, before)
+        for v in given {
+            v.Live = true
+        }
+
+        bodies.Plain = true
+        mut plain = Fail(0, "", "")
+        LambdaBody(e, l, expected) else {
+            Fail f => plain = f
+        }
+
+        bodies.Plain = false
+        if plain.Line != 0 {
+            return plain
+        }
+
+        return
+    }
+
+    mut unread = List<Lint>()
+    for i in lints..<e.Lints.Count {
+        unread.Add(e.Lints[i])
+    }
+
+    bodies.Met[ErrorKey(own[0])] = BlockErrors(own, unread)
+    return own[0]
+}
+
+// Whether what was read says nothing of the end of a function: a use of a keyword that failed, or an error met from the place `met` on that only this
+// compiler gives.
+bool EndUnsure(Emit e, int met) {
+    mut unsure = e.Doubt.ContainsKey(UnsureEnd())
+    for i in met..<e.Wrongs.Count {
+        unsure = unsure || e.Wrongs[i].Id == ""
+    }
+
+    return unsure
+}
+
+// The error a statement fails with, and where it is the first of a block in the statement, the others of that block and its warnings (BlockOnward).
+void NotedWhole(Emit e, Fail f) {
+    met = e.Bodies.Met[ErrorKey(f)]
+    if met == null {
+        Noted(e, f)
+        return
+    }
+
+    for one in met.All {
+        Noted(e, one)
+    }
+
+    for lint in met.Unread {
+        if !e.Lints.Contains(lint) {
+            e.Lints.Add(lint)
+        }
+    }
+}
+
+// What is in doubt of a scope's variables goes with the scope.
+void DoubtEnded(Emit e) {
+    if e.Doubt.Count == 0 {
+        return
+    }
+
+    mut kept = Map<string, int>()
+    for name, depth in e.Doubt {
+        if depth < e.Depth {
+            kept[name] = depth
+        }
+    }
+
+    e.Doubt = kept
+}
+
+// E1: what is in doubt around a lambda or an `attempt`, which its code is read with: its blocks end at depths of their own, and the end of none of them settles what
+// stands around it (DoubtEnded). What is in doubt of the function's own result, its cases and its end says nothing of the lambda's. Gives what
+// DoubtBehind puts back.
+Map<string, int> DoubtInside(Emit e) {
+    around = e.Doubt
+    if around.Count == 0 {
+        return around
+    }
+
+    mut inside = Map<string, int>()
+    for name, depth in around {
+        if name != ReturnMark() && name != CasesMark() && name != UnsureEnd() {
+            inside[name] = 0
+        }
+    }
+
+    e.Doubt = inside
+    return around
+}
+
+void DoubtBehind(Emit e, Map<string, int> around) {
+    if around.Count == 0 {
+        return
+    }
+
+    mut doubt = e.Doubt
+    for name, depth in around {
+        doubt[name] = depth
+    }
+
+    e.Doubt = doubt
+}
+
+// An error met by a reading that goes on past it, once.
+void Noted(Emit e, Fail f) => e.Wrongs.Add(Meant(e, f))
+
+// The errors met, each once: a loop and the copies of a generic function are read again, and what counts the errors of a reading counts one met
+// again too, so that no other is given in its place.
+List<Fail> OnceEach(List<Fail> met) {
+    mut once = List<Fail>()
+    mut seen = Map<string, int>()
+    for f in met {
+        key = ErrorKey(f)
+        if !seen.ContainsKey(key) {
+            seen[key] = 1
+            once.Add(f)
+        }
+    }
+
+    return once
+}
+
+// D16, T19: an error met after a method's signature that was not read, whose call finds no method then.
+Fail Meant(Emit e, Fail f) => f.Id != "" && e.CountAt.ContainsKey(UnreadMethod()) ? Unmethoded(e) : f
+
+// The state before what failed, with the errors met since.
+void Rewound(Emit e, Emit before, bool said = true) {
+    met = e.Wrongs
+    lints = said ? e.Lints : before.Lints
+    Restored(e, before)
+    e.Wrongs = met
+    e.Lints = lints
+    names = e.Names
+    names.Now = 0
+}
+
+// N3: a loop whose reading from a head that holds something failed with `f`. The C# checker reads the loop again from what each round leaves and
+// gives the errors of the reading that stands; an error that a reading from the least head finds too stands in every reading between, since less
+// is known in it, and another is not read. Its help line is that of the reading that stands (Standing).
+Fail FromLeast(Emit e, Emit saved, Stmt s, Fail f, string exit, string again) {
+    mut least = Map<string, int>()
+    Restored(e, saved)
+    for k, kind in e.Known {
+        if k.StartsWith("+") || k.StartsWith(">") {
+            least[k] = kind // a field given and a `move` stay so (K14, U12)
+        }
+    }
+
+    e.Head = least
+    e.HeadAt = StatementLine(s)
+    recovers = e.Recovers
+    e.Recovers = 0
+    mut found = false
+    mut stands = f
+    match Looping(e, s, exit, again) {
+        bool => found = false
+        Fail g => {
+            found = g.Line == f.Line && g.Id == f.Id
+            stands = g
+        }
+    }
+
+    e.Recovers = recovers
+    if !found {
+        return Unsupported(StatementLine(s), "an error in a loop whose head the C# checker reads again from less than what is known before it")
+    }
+
+    if !IsEndedByCall(f) {
+        return f
+    }
+
+    if recovers == 3 {
+        return stands
+    }
+
+    Restored(e, saved)
+    return AsStanding(f, Standing(e, s, exit, again), stands)
+}
+
+// N3, N9: the errors that a reading which goes on past them met in a loop, from the place `met` on, with the help lines of the reading that stands
+// (Standing), where one says that a call ended a check: a round before has ended it too, but where the body gives the path a value behind the call,
+// tests it again, or comes to no other round. The statement began in the state `before`.
+void LastRound(Emit e, Emit before, Stmt s, int met, string exit, string again) {
+    mut given = e.Wrongs
+    mut ended = false
+    for i in met..<given.Count {
+        ended = ended || IsEndedByCall(given[i])
+    }
+
+    if !ended || e.Recovers != 2 || BodyOfLoop(s).Items.Count == 0 {
+        return
+    }
+
+    after = Saved(e)
+    Restored(e, before)
+    stands = Standing(e, s, exit, again)
+    for i in met..<given.Count {
+        given[i] = AsStanding(given[i], stands, given[i])
+    }
+
+    Restored(e, after)
+    e.Wrongs = given
+}
+
+// N3: the errors of the reading of a loop that stands (Looped), as the C# checker finds it: each reading goes on past an error of a call that ended
+// a check with what that call left known (EndedBehind), and so leaves at the head what a round without the error would.
+List<Fail> Standing(Emit e, Stmt s, string exit, string again) {
+    recovers = e.Recovers
+    before = e.Wrongs
+    e.Wrongs = List<Fail>()
+    e.Recovers = 3
+    Looped(e, s, exit, again) else {
+        Fail f => Noted(e, f)
+    }
+    e.Recovers = recovers
+    met = e.Wrongs
+    e.Wrongs = before // the reading was for help lines alone, and what stands is told by the one that asked for it
+    return met
+}
+
+// The error as the reading that stands has it, by its line, first the one of the same words but for the help line: a path that was never known there
+// is refused in other words than one that a call ended (ChangedUnchecked); `other` where that reading has none such.
+Fail AsStanding(Fail f, List<Fail> stands, Fail other) {
+    if !IsEndedByCall(f) {
+        return other
+    }
+
+    same = from g in stands where g.Id == f.Id && g.Line == f.Line select g
+    for g in same {
+        if WithoutHelp(g.Text) == WithoutHelp(f.Text) {
+            return g
+        }
+    }
+
+    return same.Count > 0 ? same[0] : other
+}
+
+// N9: what a statement leaves behind it whose one error is that a call in it ended a check: as LeftBehind, and of what was known not null all that
+// `left` still holds, in no doubt.
+void EndedBehind(Emit e, Stmt s, Map<string, int> left) {
+    whole = TouchedWhole(s)
+    mut sure = List<string>()
+    for name, one in whole.Unsure {
+        if !e.Doubt.ContainsKey(name) && (Find(e, name) >= 0 || FieldCanBeKnown(e, name)) {
+            sure.Add(name)
+        }
+    }
+
+    LeftBehind(e, s)
+    mut known = Map<string, int>()
+    for k, kind in e.Known {
+        if left.ContainsKey(k) || k.StartsWith("+") {
+            known[k] = kind
+        }
+    }
+
+    e.Known = known
+    for name in sure {
+        e.Doubt.Remove(name)
+    }
+}
+
+// The body of a loop, an empty block for another statement.
+Block BodyOfLoop(Stmt s) {
+    match s {
+        While w => return w.Body
+        For f => return f.Body
+        else => return Block(List<Stmt>())
+    }
+}
+
+// N9: whether a help line of its own names what ended the check that the error asks for (EndedHelp, TakenHelp).
+bool IsEndedByCall(Fail f) => f.Id == "nullable-unchecked" && f.Text.Contains(HelpMark())
+
+// The code of a function, by its kind.
+void | Fail FunctionRead(Emit e, Function f) {
+    if IsFace(e, OwnerOf(f)) {
+        // K7: a signature alone, whose methods the tables of its classes name (FaceBody), and its clauses (I4)
+        FaceRead(e, f)
+        return
+    }
+
+    if IsNaked(e, f) {
+        EmitNaked(e, f)
+    } else {
+        EmitFunction(e, f)
+    }
+}
+
+// The parts of the emitter's state that grow with the program, put from one into another.
+void Grown(Emit from, Emit to) {
+    to.Functions = from.Functions
+    to.Records = from.Records
+    to.Globals = from.Globals
+    to.Code = from.Code
+    to.Used = from.Used
+    to.Declarations = from.Declarations
+    to.UsedAt = from.UsedAt
+    to.FunctionAt = from.FunctionAt
+    to.PlacesAt = from.PlacesAt
+    to.Indexed = from.Indexed
+    to.RecordAt = from.RecordAt
+    to.Literals = from.Literals
+    to.Metadata = from.Metadata
+    to.FileNodes = from.FileNodes
+    to.Counts = from.Counts
+    to.CountAt = from.CountAt
+    to.Blocks = from.Blocks
+    to.Others = from.Others
+    to.Seen = from.Seen
+    to.Sizes = from.Sizes
+    to.Copies = from.Copies
+    to.CopyAt = from.CopyAt
+    to.SetCopies = from.SetCopies
+    to.Passed = from.Passed
+    to.Lints = from.Lints
+}
+
+// The state before a function without what grows with the program, which is let go of, so that no write in the function copies it.
+Emit BeforeFunction(Emit e) {
+    before = Saved(e)
+    before.Functions = List<Function>()
+    before.Records = List<Record>()
+    before.Globals = List<string>()
+    before.Code = ""
+    before.Used = List<string>()
+    before.Declarations = List<string>()
+    before.UsedAt = Map<string, int>()
+    before.FunctionAt = Map<string, int>()
+    before.PlacesAt = Map<string, List<int>>()
+    before.Indexed = 0
+    before.RecordAt = Map<string, int>()
+    before.Literals = Map<string, string>()
+    before.Metadata = List<string>()
+    before.FileNodes = Map<string, int>()
+    before.Counts = List<Type>()
+    before.CountAt = Map<string, int>()
+    before.Blocks = Map<string, int>()
+    before.Others = List<string>()
+    before.Seen = Map<string, int>()
+    before.Sizes = Map<string, Size>()
+    before.Copies = List<Copy>()
+    before.CopyAt = Map<string, int>()
+    before.SetCopies = List<SetCopy>()
+    before.Passed = List<Passes>()
+    before.Lints = List<Lint>()
+    return before
+}
+
+// E1: a function of a reading that goes on past errors. One that an earlier reading found an error in is read for every error; another is read as in
+// any reading, and where that fails, what it left in the tables of the program can change what a function after it gets, so that it is noted for
+// the reading after this one (EveryError).
+void Reread(Emit e, Function f) {
+    if e.CountAt.ContainsKey("wrong {f.Line}") {
+        ErrorsOf(e, f)
+        return
+    }
+
+    before = BeforeFunction(e)
+    match FunctionRead(e, f) {
+        Fail => {
+            Grown(e, before)
+            Rewound(e, before)
+            e.CountAt["met {f.Line}"] = 1
+        }
+        else => return
+    }
+}
+
+// E1: every error of a function, whose reading leaves nothing behind. One found outside its statements after an error in one of them can rest on it
+// and is not given, but for the end of the function that a path reaches (F3), which the text alone shows, where every statement is read.
+void ErrorsOf(Emit e, Function f) {
+    before = Saved(e)
+    met = e.Wrongs.Count
+    recovers = e.Recovers
+    e.Doubt = DoubtAtStart(e, f.Line)
+    e.Recovers = 2
+    mut last = Fail(0, "", "")
+    match FunctionRead(e, f) {
+        Fail x => last = x
+        else => last = Fail(0, "", "")
+    }
+
+    e.Recovers = recovers
+    ends = last.Id == "missing-return"
+    if last.Line != 0 && (ends ? !EndUnsure(e, met) : e.Wrongs.Count == met) {
+        Noted(e, last)
+    }
+
+    Rewound(e, before)
+}
+
+// The program's top-level code and the end of its scope.
+void | Fail MainRead(Emit e, Block main) {
+    EmitBlock(e, main, "", "")
+    Pop(e)
+}
+
+// E1: every error of the top-level code, whose names stand for the functions after it (F16).
+void MainReread(Emit e, Block main) {
+    before = Saved(e)
+    met = e.Wrongs.Count
+    e.Recovers = 2
+    e.Doubt = DoubtAtStart(e, 0)
+    mut last = Fail(0, "", "")
+    match MainRead(e, main) {
+        Fail f => last = f
+        else => last = Fail(0, "", "")
+    }
+
+    if last.Line != 0 {
+        if e.Wrongs.Count == met {
+            Noted(e, last)
+        }
+
+        names = e.TopNames
+        Rewound(e, before)
+        e.TopNames = names
+    }
+
+    e.Recovers = 0
+    e.Doubt = Map<string, int>()
+}
+
+// E1: every error of the generic bodies, each checked on its text, and one of the calls between them where there is none in a body (T34).
+void DraftsReread(Emit e) {
+    met = e.Wrongs.Count
+    e.Recovers = 1
+    match Drafts(e) {
+        Fail f => {
+            if e.Wrongs.Count == met {
+                Noted(e, f)
+            }
+        }
+        else => e.Recovers = 0
+    }
+
+    e.Recovers = 0
+}
+
+// E1: the check of a generic body in a reading that goes on past errors: again for every error in it where it fails (Drafted). The first of the two readings asks
+// nothing of what is in doubt, so that its error is none where the second finds nothing wrong beside a doubt.
+void DraftReread(Emit e, Generic g) {
+    met = e.Wrongs.Count
+    e.Recovers = 0
+    e.Doubt = DoubtAtStart(e, g.Of.Line)
+    doubtful = e.Doubt.Count > 0
+    mut first = Fail(0, "", "")
+    match Draft(e, g) {
+        Fail f => first = f
+        else => first = Fail(0, "", "")
+    }
+
+    if first.Line != 0 {
+        e.Recovers = 2
+        mut second = first
+        match Draft(e, g) {
+            Fail f => second = f
+            else => second = doubtful ? Fail(0, "", "") : first
+        }
+
+        if e.Wrongs.Count == met && second.Line != 0 {
+            Noted(e, second)
+        }
+    }
+
+    e.Doubt = Map<string, int>()
+    e.Recovers = 1
+}
+
+// E1: what is read after the functions in a reading that goes on past errors: the generic bodies, the blocks after the names of the actors where the
+// `Reason`s are known (U30), and the tests with their bounds (Y16).
+void RestReread(Emit e, List<Function> tests) {
+    DraftsReread(e)
+    if e.CountAt.ContainsKey("reading") {
+        e.Recovers = 1
+        match TypeBlocks(e) {
+            Fail f => Noted(e, f)
+            else => e.Recovers = 0
+        }
+
+        e.Recovers = 0
+    }
+
+    for second in SecondTests(e) {
+        Noted(e, second)
+    }
+
+    e.InTest = true
+    doubtful = RunsInDoubt(e).Count > 0
+    for i in 0..<tests.Count {
+        test = TestHeld(e, tests[i])
+        e.CountAt["test at"] = i
+        if doubtful {
+            e.CountAt["wrong {test.Line}"] = 1 // a reading without the doubt of these values warns of a variable that rests on one (V5, Y15)
+        }
+
+        for wrong in Ungenerated(e, e.Entries[i], test) {
+            Noted(e, wrong)
+        }
+
+        if IsRow(test) {
+            Reread(e, test) // its bound is that of its test, which stands after its rows
+            continue
+        }
+
+        match CheckBound(e, test.Bound) {
+            Fail f => Noted(e, f)
+            else => Reread(e, test)
+        }
+    }
+
+    e.InTest = false
+}
+
+// R12: the errors in the `asm` of a `naked` function beside the one of its missing grant.
+void NakedReread(Emit e, Function f, Fail lacking) {
+    Noted(e, lacking)
+    match NakedAssembly(e, f) {
+        Fail x => Noted(e, x)
+        else => return
+    }
+}
+
+// The errors that the check of a generic body met on its own copy of the state, as those of the program. One of a function that may pass its type
+// parameter on to one that reads its type is not read, since a copy can lack it (T33); a generic class's methods are checked on their text alone.
+void Drafted(Emit e, Emit draft, Generic g) {
+    AttemptsDrafted(e, draft)
+    e.Lints = draft.Lints
+    for i in e.Wrongs.Count..<draft.Wrongs.Count {
+        f = draft.Wrongs[i]
+        Noted(e, f.Id != "" && !IsClassTemplate(g) && MayRead(e, g.Of.Id) ? OfReader(f) : f)
+    }
+}
+
+// T33: the error of the text of a function that may read its type.
+Fail OfReader(Fail f) => Unsupported(f.Line, "`{f.Id}` in a generic function that may pass its type parameter to one that reads its type (T33)")
+
+// U30: the block after an actor's name in a reading that goes on past errors, whose error leaves nothing behind.
+string BlockReread(Emit e, string id, Call policy) {
+    before = Saved(e)
+    made = BlockRead(e, id, policy) else {
+        Fail f => {
+            NotedWhole(e, f)
+            Rewound(e, before)
+            return "zeroinitializer"
+        }
+    }
+    return made
+}
+
+// E1: the failure of the first reading of a program: every error of it where the reading ended in the code (EveryError) or in the declarations
+// (BehindDeclaration), and those the checks after the code found at once where it ended there.
+Fail Erring(ProgramRead r, Emit e, Fail f, Errors errors) {
+    first = Meant(e, f)
+    if (e.CountAt["code read"] ?? 0) == 2 && ReadAgain(e, first) {
+        return KindsRead(r, first, errors)
+    }
+
+    if (e.CountAt["code read"] ?? 0) == 1 {
+        EveryError(r, first, e.CountAt["in function"] ?? 0, List<string>(), false, errors)
+    } else {
+        errors.All = OnceEach(e.Wrongs)
+        errors.Unread = e.Lints
+        if !e.CountAt.ContainsKey("code read") {
+            BehindDeclaration(r, e, first, errors)
+        }
+    }
+
+    return first
+}
+
+// E1: every error of a program whose reading ended with `first` in the code of the function of the line `function`, 0 where that is not known: read
+// again from the start with the functions known to hold an error read for each (ErrorsOf), until a reading meets an error in no other. `read` are the
+// `Reason`s of the program's blocks where they are known (`settled`, Generate). `first` is given alone where these readings give none.
+void EveryError(ProgramRead r, Fail first, int function, List<string> read, bool settled, Errors errors) {
+    mut marks = Map<string, int>()
+    marks["wrong {function}"] = 1
+    EveryErrorOf(r, first, marks, read, settled, null, errors)
+}
+
+// The same with the functions that hold an error as `marks`, and with the names that are `doubted` from the start (DoubtAtStart).
+void EveryErrorOf(ProgramRead r, Fail first, Map<string, int> marks, List<string> read, bool settled, Map<string, int>? doubted, Errors errors) {
+    mut wrong = marks
+    for reading in 0..<4 {
+        mut e = Started(r)
+        if settled {
+            Prefilled(e, read, List<int>())
+        }
+
+        for mark, one in wrong {
+            e.CountAt[mark] = 1
+        }
+
+        e.Bodies.Doubted = doubted
+        e.Recovers = 1
+        match Generated(e, r.Program, r.Seed) {
+            Bytes => errors.All = List<Fail>()
+            Fail => errors.All = OnceEach(e.Wrongs)
+        }
+
+        errors.Unread = e.Lints
+
+        mut more = false
+        for mark, one in e.CountAt {
+            if mark.StartsWith("met ") {
+                wrong["wrong {After(mark, 4)}"] = 1
+                more = true
+            }
+        }
+
+        if !more {
+            break
+        }
+    }
+
+    if errors.All.Count == 0 {
+        errors.All = [first]
+    }
+}
+
+// E1: the errors of the reading and those `beside` it, by their lines, an error before what is `not supported` on one line, and the one that stands
+// for them all: the first error, or the first of the others where there is none.
+Fail Ranked(Errors errors, List<Fail> beside, List<FilePart> parts) {
+    mut all = List<Fail>()
+    for f in errors.All {
+        if InStd(parts, f.Line) && f.Id != "" {
+            // W1: the library is read without an error, so that one found in it is this compiler's own
+            all.Add(Unsupported(f.Line, "a type of `std/`, in which `{f.Id}` is found"))
+        } else {
+            all.Add(f)
+        }
+    }
+
+    all.AddRange(beside)
+    mut ordered = List<Fail>()
+    for f in all {
+        mut at = ordered.Count
+        while at > 0 && StandsAfter(ordered[at - 1], f) {
+            at = at - 1
+        }
+
+        ordered.Insert(at, f)
+    }
+
+    errors.All = ordered
+    for f in ordered {
+        if f.Id != "" {
+            return f
+        }
+    }
+
+    return ordered[0]
+}
+
+bool StandsAfter(Fail a, Fail b) => a.Line > b.Line || (a.Line == b.Line && a.Id == "" && b.Id != "")
+
+// The errors with the words of the program's keywords as they are written (Written).
+Fail InWords(List<Keywords> read, Errors errors, Fail first) {
+    mut all = List<Fail>()
+    for f in errors.All {
+        all.Add(Fail(f.Line, f.Id, Written(read, f.Text)))
+    }
+
+    errors.All = all
+    return Fail(first.Line, first.Id, Written(read, first.Text))
+}
+
+// Every error of the program on standard error, or `first` where the reading gave it alone, and among them by their lines the variables that nothing
+// reads, as warnings or, where `fatal`, as errors (E8).
+void ReportAll(List<FilePart> parts, Errors errors, Fail first, bool fatal = false) {
+    unread = errors.Unread ?? List<Lint>()
+    mut at = 0
+    for f in errors.All.Count == 0 ? [first] : errors.All {
+        while at < unread.Count && unread[at].Line < f.Line {
+            eprint(LintLine(unread[at], parts, fatal))
+            at = at + 1
+        }
+
+        Report(parts, f)
+    }
+
+    for i in at..<unread.Count {
+        eprint(LintLine(unread[i], parts, fatal))
+    }
+}

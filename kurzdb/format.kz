@@ -1,0 +1,262 @@
+// What stands in the file. Page 0 says what the file is, and nothing writes it once a commit stands; in an encrypted store it holds the keys too, is written
+// again at each change of them, and page 3 is its copy. Pages 1 and 2 are the heads, each the state of one commit. Every other page is named by a `PageRef`
+// of a page or a head, or is free.
+
+// the bytes of a page where nobody says another size
+int UsualPage() => 4096
+
+// The bytes at the end of a page that no content uses in a store that a program makes in the clear: with them the longest key is as long there as in an
+// encrypted store, which has more of them, for what its cipher needs, so that a copy of the one can be the other.
+int UsualRoom() => 16
+
+// the bytes of a `PageRef` in a page
+int RefBytes() => 12
+
+int RefsIn(int pageBytes) => pageBytes / RefBytes()
+
+int BitsIn(int pageBytes) => pageBytes * 8
+
+// A page and the checksum of its content, which stands in whatever points at it, so that a page written in part, one the disk put in
+// another place and a write the disk lost are all found at the read. The page 0 is no page: nothing points at it.
+data PageRef(long Page, uint Sum)
+
+PageRef NoPage() => PageRef(0L, 0U)
+
+// A file that does not hold what it has to: the page, and what is wrong with it.
+data Damaged(long Page, string Why)
+
+// What a commit left: its number, the page its reader starts from, the map of the pages in use with the count of its pages of bits, the list of
+// the pages written since the last state that was forced, and the pages the file has. `Turned` pages are in use where the map says that they are free, or the
+// other way round. They stand beside the head, and behind them the names on the list where no page has it, `Written` being none; `Beside` is the checksum of both.
+data State(long Commit, PageRef Root, PageRef Map, long MapBits, PageRef Written, long WrittenCount, long Pages, uint Turned = 0U, uint Beside = 0U)
+
+void PutRef(mut Bytes into, PageRef r) {
+    PutLong(mut into, r.Page)
+    PutUint(mut into, r.Sum)
+}
+
+PageRef RefAt(Bytes from, int at) => PageRef(LongAt(from, at), UintAt(from, at + 8))
+
+// what names a content on pages of its own: its length, and the last page of the list of these pages, or its page where it has one alone
+int ApartBytes() => 4 + RefBytes()
+
+// the content of a page that starts with `from`, zeros after it
+Bytes Filled(Bytes from, int pageBytes) {
+    mut page = from
+    mut zeros = 0
+    while page.Count < pageBytes {
+        if zeros == 0 {
+            page.Add(0)
+            zeros = 1
+        } else {
+            // the zeros there are once more, in one copy: a page takes 0.2 µs so, and 3 µs with one at a time
+            n = zeros < pageBytes - page.Count ? zeros : pageBytes - page.Count
+            page.AddRange(page[page.Count - n..<page.Count])
+            zeros = zeros + n
+        }
+    }
+
+    return page
+}
+
+// In the format 1 the first page said nothing of bytes that no content uses, in the format 2 nothing of a cipher, in the format 3 nothing stood beside a head, and
+// in the format 4 there were two heads.
+uint FormatVersion() => 5U
+
+int FirstBytes() => 28
+
+// What stands in front of page 0: the package's name, the version of the format, the bytes of a page, how many at the end of each page no content uses,
+// the cipher, and a checksum over them.
+Bytes First(int pageBytes, int room, uint cipher = 0) {
+    mut b = Bytes()
+    b.AddRange("kurzdb".Bytes)
+    b.Add(0)
+    b.Add(0)
+    PutUint(mut b, FormatVersion())
+    PutUint(mut b, uint(pageBytes))
+    PutUint(mut b, uint(room))
+    PutUint(mut b, cipher)
+    PutUint(mut b, Crc32.Hash(b))
+    return b
+}
+
+// What is wrong with the first bytes of a file, or the empty text.
+string Foreign(Bytes first) {
+    if first.Count < FirstBytes() || first[0..<6] != "kurzdb".Bytes {
+        return "no kurzdb file"
+    }
+
+    // the version is read before the checksum, whose place another version may have moved
+    if UintAt(first, 8) != FormatVersion() {
+        return "a kurzdb file of the format {UintAt(first, 8)}, and this is {FormatVersion()}"
+    }
+
+    if UintAt(first, 24) != Crc32.Hash(first[0..<24]) {
+        return "the first page is damaged"
+    }
+
+    bytes = UintAt(first, 12)
+    if bytes < 256U || bytes > 65536U || (bytes & (bytes - 1U)) != 0U {
+        return "pages of {bytes} bytes"
+    }
+
+    room = UintAt(first, 16)
+    cipher = CipherOf(first)
+    if cipher > WithAes() {
+        return "pages under the cipher {cipher}, which this package does not have"
+    }
+
+    if cipher == WithAes() && bytes < uint(LeastEncrypted()) {
+        return "encrypted pages of {bytes} bytes, and the least are {LeastEncrypted()}"
+    }
+
+    least = cipher == WithAes() ? uint(CoverBytes()) : 0U
+    return room >= least && room <= uint(MostRoom(int(bytes))) ? "" : "pages of {bytes} bytes with {room} that no content uses"
+}
+
+// how many bytes at the end of a page may be kept from its content, so that three quarters of it are left
+int MostRoom(int pageBytes) => pageBytes / 4
+
+// the bytes of a page that the first bytes of a file name, which are not foreign
+int PageOf(Bytes first) => int(UintAt(first, 12))
+
+// how many at the end of each page they say no content uses
+int RoomOf(Bytes first) => int(UintAt(first, 16))
+
+uint CipherOf(Bytes first) => UintAt(first, 20)
+
+int HeadBytes() => 88
+
+// where in a head's page stands what is beside it, behind the head as an encrypted store has it
+int BesideAt() => 128
+
+// how many bytes may stand there, up to the mark and no more than 2 KiB with the head: none in a page of 256 bytes
+int BesideRoom(int pageBytes) => (MarkAt(pageBytes) < 2048 ? MarkAt(pageBytes) : 2048) - BesideAt()
+
+// the bytes of a page's number beside a head
+int TurnedBytes() => 8
+
+Bytes Head(State s) {
+    mut b = Bytes()
+    b.AddRange("state 01".Bytes)
+    PutLong(mut b, s.Commit)
+    PutRef(mut b, s.Root)
+    PutRef(mut b, s.Map)
+    PutLong(mut b, s.MapBits)
+    PutRef(mut b, s.Written)
+    PutLong(mut b, s.WrittenCount)
+    PutLong(mut b, s.Pages)
+    PutUint(mut b, s.Turned)
+    PutUint(mut b, s.Beside)
+    PutUint(mut b, Crc32.Hash(b))
+    return b
+}
+
+// The state a head's bytes hold, or `null` where they are not a whole head.
+State? HeadOf(Bytes b) {
+    if b.Count < HeadBytes() || b[0..<8] != "state 01".Bytes || UintAt(b, HeadBytes() - 4) != Crc32.Hash(b[0..<HeadBytes() - 4]) {
+        return null
+    }
+
+    s = State(LongAt(b, 8), RefAt(b, 16), RefAt(b, 28), LongAt(b, 40), RefAt(b, 48), LongAt(b, 60), LongAt(b, 68), UintAt(b, 76), UintAt(b, 80))
+    // no commit comes after the largest number, and no state has more pages in its parts than the file has
+    if s.Commit < 0L || s.Commit == long.MaxValue || s.Pages < FixedPages(false) || s.MapBits < 0L || s.MapBits > s.Pages || s.WrittenCount < 0L || s.WrittenCount > s.Pages {
+        return null
+    }
+
+    return s
+}
+
+// What stands beside the head of a state: the pages whose bit the map has the other way round, and the names on its list where no page has it.
+Bytes Beside(List<long> turned, List<PageRef> names) {
+    mut b = Bytes()
+    for page in turned {
+        PutLong(mut b, page)
+    }
+
+    for r in names {
+        PutRef(mut b, r)
+    }
+
+    return b
+}
+
+// how many bytes that takes, as its head says
+long BesideCount(State s) => long(s.Turned) * long(TurnedBytes()) + (s.Written.Page == 0L ? s.WrittenCount * long(RefBytes()) : 0L)
+
+// where in a head's page the mark stands, in a sector of its own where a page has 1,024 bytes or more; in a smaller one it shares that of the head, which is
+// of no use while a mark is written there, and with 256 bytes that of the page beside it too
+int MarkAt(int pageBytes) => pageBytes / 2
+
+int MarkBytes() => 24
+
+// A commit that the disk has, or -1, and the page of its head.
+data Marked(long Commit, long Slot)
+
+// The mark that the disk has this commit, whose head stands in the page `slot`.
+Bytes Mark(long commit, long slot) {
+    mut b = Bytes()
+    b.AddRange("forced 1".Bytes)
+    PutLong(mut b, commit)
+    PutUint(mut b, uint(slot))
+    PutUint(mut b, Crc32.Hash(b))
+    return b
+}
+
+// what a mark's bytes say, with the commit -1 where they are no mark
+Marked MarkOf(Bytes b) {
+    if b.Count < MarkBytes() || b[0..<8] != "forced 1".Bytes || UintAt(b, 20) != Crc32.Hash(b[0..<20]) {
+        return Marked(-1L, 1L)
+    }
+
+    return Marked(LongAt(b, 8), long(UintAt(b, 16)))
+}
+
+// How many heads a file has, on the pages behind the first: one for the state that the disk has, one for the state whose force is under way, and one for those
+// after it.
+int Heads() => 3
+
+// The bytes of a file with no commit: its first page, and each head the state 0.
+Bytes NewFile(int pageBytes, int room = 0) {
+    head = Filled(NewHead(), pageBytes)
+    mut file = Filled(First(pageBytes, room), pageBytes)
+    for _i in 1..Heads() {
+        file.AddRange(head)
+    }
+
+    return file
+}
+
+Bytes NewHead(bool encrypted = false) => Head(State(0L, NoPage(), NoPage(), 0L, NoPage(), 0L, FixedPages(encrypted)))
+
+// the pages whose places are fixed: the first, the heads, and in an encrypted store the copy of the first
+long FixedPages(bool encrypted) => long(1 + Heads() + (encrypted ? 1 : 0))
+
+// the bytes of a file with no commit, at most
+long MostNew(int pageBytes) => FixedPages(true) * long(pageBytes)
+
+// Whether these bytes, all of a file, are of one that was being made when its program or the power ended: no longer than a new file, nothing in the
+// first sector, which is written once the disk has the others, and in each sector after it zeros or what a new file has there. No commit stands in
+// such a file, since the first one makes it longer; and a store cut to its first pages is none, since its first sector is whole.
+bool PartOfNew(Bytes file, int pageBytes) {
+    if long(file.Count) > MostNew(pageBytes) {
+        return false
+    }
+
+    // the first page, which alone says the room, has to be zeros here
+    whole = NewFile(pageBytes)
+
+    mut from = 0
+    while from < file.Count {
+        to = from + 512 < file.Count ? from + 512 : file.Count
+        part = file[from..<to]
+        clear = from >= pageBytes && to <= whole.Count && part == whole[from..<to]
+        if (from b in part any b != 0) && !clear && !PartOfNewEncrypted(part, from, pageBytes) {
+            return false
+        }
+
+        from = to
+    }
+
+    return true
+}

@@ -1,0 +1,48 @@
+// ---- `stage1 build --timings` and `--report` ---------------------------------------------------------------------------------
+
+// Section 2: the wall time of each phase of one build, which `stage1 build --timings` writes after a build that succeeded, as the C#
+// compiler's command does: `Phase` runs since `Since`, and `Spent` holds what each phase took. A program is checked while its IR is written,
+// so those two are one phase here, and the lexing of a hole of a string counts in the phase that reads the hole (assumed: both).
+class Times(mut string Phase, mut instant Since, mut Map<string, duration> Spent)
+
+// The times of a build that starts, whose first phase reads the files.
+Times Timed() => Times("read", instant.Now, Map<string, duration>())
+
+// The phases in the order they are written.
+List<string> Phases() => ["read", "lex", "parse", "check and emit", "compile", "link"]
+
+// Counts the time since the last call in the phase that ran, and goes on in `phase`; nothing where the build is not timed.
+void PhaseFrom(Times? times, string phase) {
+    if times != null {
+        PhaseCounted(times, phase)
+    }
+}
+
+void PhaseCounted(Times times, string phase) {
+    now = instant.Now
+    times.Spent[times.Phase] = (times.Spent[times.Phase] ?? 0ns) + (now - times.Since)
+    times.Since = now
+    times.Phase = phase
+}
+
+// The lines of `--timings`: a phase's word and its time in milliseconds with one decimal, `parse 4.2 ms`, then `total` with the sum of the
+// rows as written, so that they add up to it.
+List<string> TimeLines(Map<string, duration> spent) {
+    mut lines = List<string>()
+    mut long total = 0
+    for phase in Phases() {
+        tenths = ((spent[phase] ?? 0ns).WholeNanoseconds + 50000) / 100000
+        total = total + tenths
+        lines.Add("{phase} {tenths / 10}.{tenths % 10} ms")
+    }
+
+    lines.Add("total {total / 10}.{total % 10} ms")
+    return lines
+}
+
+// J16: the line of a cache that `--report` writes, as the C# compiler's `Builder.CacheReport` does: `most` is the bound's constant, or the
+// name of the value the program's start computes.
+string CacheLine(Emit e, State s, Type key, Type value, string most) {
+    bound = most.StartsWith("%") ? "bound computed at start" : "bound {most} entries"
+    return "cache {s.Id} ({Lined(e.Files, s.Line)}): key {Written(key)}, value {Written(value)}, {bound}; a hit copies the value"
+}

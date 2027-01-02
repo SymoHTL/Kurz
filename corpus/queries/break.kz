@@ -1,0 +1,10 @@
+// expect: error syntax at 7
+// rules: Q1
+
+for i in 1..3 {
+    ys = from t in ["1"] select int.Parse(t) else {
+        // a `break` in a query names the loop it ends, since the query reads its rows in a loop
+        ParseError => break
+    }
+    print(ys.Count + i)
+}

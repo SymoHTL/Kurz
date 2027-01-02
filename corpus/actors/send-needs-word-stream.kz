@@ -1,0 +1,26 @@
+// expect: error send-needs-word at 21
+// rules: U12
+
+// a connection crosses with `move` alone: two actors that held it would have no order for its bytes, so that `copy` is refused as no
+// word is
+actor Talk {
+    pub void Serve(TcpStream client) {
+        client.Close() else {
+            IoError e => print(e)
+        }
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    peer = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    client = listener.Accept()
+    talk = spawn Talk()
+    peer.Close()
+
+    talk.Serve(copy client)
+}
+
+Main() else {
+    IoError e => print(e)
+}

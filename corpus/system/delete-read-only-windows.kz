@@ -1,0 +1,69 @@
+// expect: output
+// | bill.txt is there: false
+// | the link is there: false
+// | bill.txt is there: true
+// | a folder: permission denied: shop
+// | a read-only folder: permission denied: shop
+// | a read-only link to a folder: permission denied: to-shop
+// | a rename over it: permission denied: new.txt
+// | old
+// system: windows
+// rules: S7
+
+void | IoError | ExitError Mark(string sign, string path) {
+    Command.New("attrib").Args(["{sign}r", path, "/l"]).Status()
+}
+
+void | IoError | ExitError ReadOnly(string path) => Mark("+", path)
+
+void | IoError | ExitError Delete() {
+    // a file that is marked read-only goes, with no error
+    File.WriteAll("bill.txt", "four".Bytes)
+    ReadOnly("bill.txt")
+    File.Delete("bill.txt")
+    print("bill.txt is there: {File.Exists("bill.txt")}")
+
+    // a link to a file goes as itself, by the call for a folder too, and what it leads to stays
+    File.WriteAll("bill.txt", "four".Bytes)
+    File.CreateSymbolicLink("to-bill", "bill.txt")
+    ReadOnly("to-bill")
+    Directory.Delete("to-bill")
+    print("the link is there: {File.Exists("to-bill")}")
+    print("bill.txt is there: {File.Exists("bill.txt")}")
+
+    Directory.Create("shop")
+    File.Delete("shop") else {
+        IoError e => print("a folder: {e}")
+    }
+
+    // a folder that is marked read-only stays, and so does a link to a folder where the link itself is marked
+    ReadOnly("shop")
+    Directory.Delete("shop") else {
+        IoError e => print("a read-only folder: {e}")
+    }
+    Mark("-", "shop")
+    Directory.CreateSymbolicLink("to-shop", "shop")
+    ReadOnly("to-shop")
+    Directory.Delete("to-shop") else {
+        IoError e => print("a read-only link to a folder: {e}")
+    }
+    Mark("-", "to-shop")
+    Directory.Delete("to-shop")
+
+    // a rename over a file that is marked read-only is refused, and the file keeps what it holds
+    File.WriteAll("old.txt", "old".Bytes)
+    ReadOnly("old.txt")
+    File.WriteAll("new.txt", "new".Bytes)
+    File.Rename("new.txt", "old.txt") else {
+        IoError e => print("a rename over it: {e}")
+    }
+    print(string.FromUtf8Lossy(File.ReadAll("old.txt")))
+    File.Delete("old.txt")
+    File.Delete("new.txt")
+    Directory.Delete("shop")
+}
+
+Delete() else {
+    IoError e => print(e)
+    ExitError e => print(e.Program)
+}

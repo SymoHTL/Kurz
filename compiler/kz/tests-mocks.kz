@@ -1,0 +1,270 @@
+// ---- tests of `mock X with Y` (chapter 20, Y9) --------------------------------------------------------------------------------
+
+// What the build of the tests makes of a program: its errors, `LINE ID` each, or the places of its tests among the programs, 0 the one with the real types.
+string MocksOf(string text) {
+    errors = Errors(List<Fail>())
+    match Linkable([Source("a.kz", text.Bytes, "")], false, ["keywords"], Unbuilt(), 7UL, null, errors) {
+        Module m => {
+            mut places = List<string>()
+            for test in m.Tests {
+                places.Add("{test.Program}")
+            }
+
+            return "{(m.Swapped ?? List<SwappedModule>()).Count} of {string.Join(" ", places)}"
+        }
+        Fail f => {
+            if errors.All.Count == 0 {
+                return "{f.Line} {(f.Id == "" ? "not supported" : f.Id)} alone"
+            }
+        }
+    }
+
+    mut said = List<string>()
+    for f in errors.All {
+        said.Add("{f.Line} {(f.Id == "" ? "not supported" : f.Id)}")
+    }
+
+    return string.Join(", ", said)
+}
+
+// The text of the first error of a program.
+string MockText(string text) {
+    errors = Errors(List<Fail>())
+    match Linkable([Source("a.kz", text.Bytes, "")], false, ["keywords"], Unbuilt(), 7UL, null, errors) {
+        Module => return ""
+        Fail f => return errors.All.Count == 0 ? f.Text : errors.All[0].Text
+    }
+}
+
+// The IR of each program of the tests, the one with the real types first.
+List<string> ProgramsIn(string text) {
+    mut all = List<string>()
+    match Linkable([Source("a.kz", text.Bytes, "")], false, Granted(), Unbuilt(), 7UL) {
+        Module m => {
+            all.Add(string.FromUtf8Lossy(m.Ir))
+            swapped = m.Swapped ?? List<SwappedModule>()
+            for made in swapped {
+                all.Add(string.FromUtf8Lossy(made.Ir))
+            }
+        }
+        Fail => return all
+    }
+
+    return all
+}
+
+string MockTypes() => "interface Sized \{ int Size() }\nclass A(int n) \{ pub int F() => n }\nclass B(int n) \{ pub int F() => n + 1 }\nclass C(int n) \{ pub int F() => n + 2 }\nclass Base() \{ pub virtual int F() => 1 }\nclass Derived() : Base \{ pub override int F() => 2 }\nactor Act \{ pub int F() => 1 }\nint Uses() => A(1).F()\n"
+
+// A test of those types, its first line the program's ninth.
+string MockTest(string body) => MocksOf("{MockTypes()}test \"t\" \{\n{body}\n}\n")
+
+test "a `mock` stands before the other statements of a test and swaps one type for another (Y9)" {
+    check MockTest("    mock A with B\n    check Uses() == 2") == "1 of 1"
+    check MockTest("    x = Uses()\n    mock A with B\n    check x == 2") == "11 syntax"
+    check MockTest("    if true \{\n        mock A with B\n    }") == "11 syntax"
+    check MocksOf("{MockTypes()}void Go() \{\n    mock A with B\n}\n") == "10 syntax" && MocksOf("{MockTypes()}mock A with B\n") == "9 syntax"
+    check Verdict("class Box<T>(T V)\nclass Up<T>(T V)\nmock Box<int> with Up<int>\n") == "3 syntax"
+    check MockTest("    mock A with B\n    mock A with C\n    check Uses() == 2") == "11 syntax" // two for one type
+    check MockTest("    mock A with B\n    mock B with C\n    check Uses() == 2") == "11 syntax" && MockTest("    mock B with C\n    mock A with B\n    check Uses() == 2") == "11 syntax"
+    check MockTest("    mock A with A") == "10 syntax" && MockTest("    mock Nope with A") == "10 unknown-name"
+    check MockTest("    mock A with Act") == "10 type-mismatch" && MockTest("    mock Sized with A") == "10 type-mismatch"
+    for of in ["Base", "Derived"] {
+        check MockTest("    mock {of} with A") == "10 not supported"
+    }
+
+    // T33: a dotted name stands for no type, and the error names it; with no `with` behind it the word is a name
+    for swap in ["other.A with B", "A with other.B", "A.Inner with B", "A with one.two.B", "other.A with other.B"] {
+        check MockTest("    mock {swap}\n    check Uses() == 2") == "10 not supported alone"
+    }
+
+    check MockText("{MockTypes()}test \"t\" \{\n    mock A with one.two.B\n}\n").StartsWith("a dotted name as a type, `one.two.B`, but ")
+    check MockTest("    mock other.A\n    check Uses() == 2") == "10 syntax"
+}
+
+test "`mock` is a name but where a type, `with` and a type follow it (Y9, L18)" {
+    check Verdict("mock = 1\nprint(mock + 1)\n") == "ok true"
+    check Verdict("int mock(int n) => n\nprint(mock(2))\n") == "ok true"
+    check Verdict("data mock(int N)\nprint(mock(2).N)\n") == "ok true"
+}
+
+test "a member the test's code uses is asked of the type that stands in, by its first use (Y9)" {
+    head = "class X() \{\n    pub int Get() => 1\n    pub int Never() => 1\n    pub int Rows => 1\n}\n"
+    uses = "int Read(X x) => x.Get() + x.Get() + x.Rows\ntest \"t\" \{\n    mock X with Y\n    check Read(X()) == 1\n}\n"
+    check MocksOf("{head}class Y() \{\n    pub int Get() => 2\n    pub int Rows => 2\n}\n{uses}") == "1 of 1"
+    missing = "{head}class Y() \{\n    pub int Rows => 2\n}\n{uses}"
+    check MocksOf(missing) == "11 mock-mismatch" && MockText(missing).Contains("`Y` has no `Get()`, which `x.Get()` at a.kz:9 calls (Y9)")
+    typed = "{head}class Y() \{\n    pub string Get() => \"2\"\n    pub int Rows() => 2\n}\n{uses}"
+    check MocksOf(typed) == "12 mock-mismatch, 12 mock-mismatch"
+    check MockText(typed).Contains("`Y` declares `pub string Get()`, and `x.Get()` at a.kz:10 calls `pub int Get()` (Y9)")
+}
+
+test "a `mock` of a type that nothing the test runs reaches is `mock-unreached`, and one of a skipped test is read too (Y9, Y18)" {
+    program = "class Clock() \{ pub int Now() => 1 }\nclass Fake() \{ pub int Now() => 2 }\nint Never() => Clock().Now()\ntest \"t\" \{\n    mock Clock with Fake\n    check 1 == 1\n}\n"
+    check MocksOf(program) == "5 mock-unreached"
+    check MocksOf(program.Replace("test \"t\"", "test \"t\" skip \"off\"")) == "5 mock-unreached"
+    check MocksOf(program.Replace("check 1 == 1", "check Never() == 2")) == "1 of 1"
+}
+
+test "a set of swaps gets one program, in which each use of the type calls the one that stands in (Y9)" {
+    program = "class Clock() \{ pub int Now() => 1 }\nclass Fake() \{ pub int Now() => 2 }\nclass Off() \{ pub int Now() => 3 }\nint Tick() => Clock().Now()\nint Far() => 77123\nprint(Far())\ntest \"a\" \{\n    check Tick() == 1\n    check Far() > 0\n}\ntest \"b\" \{\n    mock Clock with Fake\n    check Tick() == 2\n}\ntest \"c\" \{\n    mock Clock with Off\n    check Tick() == 3\n}\ntest \"d\" \{\n    mock Clock with Fake\n    check Tick() == 2\n}\n"
+    check MocksOf(program) == "2 of 0 1 2 1"
+    all = ProgramsIn(program)
+    check all.Count == 3
+    names = ["Clock", "Fake", "Off"]
+    for i in 0..<3 {
+        for k in 0..<3 {
+            check all[i].Contains("call i32 @\"f.{names[k]}.Now.") == (i == k)
+        }
+    }
+    // a build of the program itself makes none
+    match Linkable([Source("a.kz", program.Bytes, "")], false, Granted(), Unbuilt()) {
+        Module m => check (m.Swapped ?? List<SwappedModule>()).Count == 0
+        Fail f => throw f.Text
+    }
+}
+
+test "the swap reaches the words of the source and the code of a string's holes, and no member, no text and no declaration of the two types (Y9)" {
+    swap = Swap("Clock", "Fake")
+    for text in ["\{Clock(1)} Clock|\{Fake(1)} Clock", "\{x.Clock}|\{x.Clock}", "\\\{Clock}|\\\{Clock}", "a \{\"\{Clock()}\"} b|a \{\"\{Fake()}\"} b", "\{Clocks} \{Clock().N + Clock().N}|\{Clocks} \{Fake().N + Fake().N}"] {
+        sides = text.Split("|")
+        check HolesSwapped(sides[0], 1, swap) == sides[1]
+    }
+
+    check SaysName("a `Clock` here", "Clock") && !SaysName("a `Clocks` here", "Clock") && !SaysName("a `MyClock`", "Clock")
+}
+
+test "the further programs stand beside the one with the real types, each with a name of its own (Y9)" {
+    check MockPath("/tmp/r/tests", 2, false) == "/tmp/r/tests-mock2" && MockPath("r/tests.exe", 1, true) == "r/tests-mock1.exe"
+}
+
+test "a method that no test reaches keeps its declaration, whatever number of errors its body has with the swap (Y9)" {
+    program = "interface Teller \{ string Tell() }\nclass Clock() \{\n    pub int Hour() => 1\n    pub int Zone() => 2\n}\nclass Morning() \{ pub int Hour() => 8 }\nclass Wall() : Teller \{\n    pub int Now() => Clock().Hour()\n    pub string Tell() \{\n        a = Clock().Zone()\n        b = Clock().Zone()\n        return \"\{a} \{b}\"\n    }\n}\ntest \"t\" \{\n    mock Clock with Morning\n    check Wall().Now() == 8\n}\n"
+    check MocksOf(program) == "1 of 1"
+}
+
+test "a class made and given on is used, though the code names no member of it (Y9)" {
+    program = "interface Source \{ int Get() }\nint Read(Source s) => s.Get()\nclass Db(string path) : Source \{ pub int Get() => 1 }\nclass Fake(string path) : Source \{ pub int Get() => 2 }\nint Go() => Read(Db(\"a\"))\ntest \"t\" \{\n    mock Db with Fake\n    check Go() == 2\n}\n"
+    check MocksOf(program) == "1 of 1"
+    check MocksOf(program.Replace("class Fake(string path)", "class Fake()")) == "7 mock-mismatch" // the call that makes it
+    check MocksOf(program.Replace("class Fake(string path) : Source", "class Fake(string path)")) == "7 mock-mismatch" // the interface it is given as
+}
+
+test "a chain that a call begins is shown by the call's name, without its type arguments, and by each pair of parentheses behind it (Y9)" {
+    shown = (string chain) => MockText("class Clock() \{\n    pub int Now() => 1\n    pub int More() => 1\n}\nclass Fake() \{ pub int Now() => 2 }\nT Same<T>(T one) => one\nint Go(List<(Clock) => Clock> fs) \{\n    made = (int n) => (Clock c) => c\n    return {chain}.More() + made(1)(Clock()).Now() + fs.Count\n}\ntest \"t\" \{\n    mock Clock with Fake\n    check Go([]) == 2\n}\n")
+    for row in ["Clock() is Clock()", "Same<Clock>(Clock()) is Same(...)", "(Same<Clock>(Clock())) is Same(...)", "made(1)(Clock()) is made(...)(...)", "(made(1))(Clock()) is made(...)(...)", "fs[0](Clock()) is ...(...)"] {
+        parts = row.Split(" is ")
+        check(shown(parts[0]) == "`Fake` has no `More()`, which `{parts[1]}.More()` at a.kz:9 calls (Y9)")
+    }
+}
+
+test "the use of a member in the template of a keyword is shown at the line of the keyword's use, and one in a chain over lines at its start (Y9, J4, L4)" {
+    program = "class Clock() \{\n    pub int Now() => 1\n    pub int More() => 1\n}\nclass Fake() \{ pub int Now() => 2 }\nkeyword mores <name out> \{\n    out = Clock().More()\n}\nmores second\ntest \"t\" \{\n    mock Clock with Fake\n    check second == 2\n}\n"
+    check MocksOf(program) == "11 mock-mismatch" && MockText(program) == "`Fake` has no `More()`, which `Clock().More()` at a.kz:9 calls (Y9)"
+    lines = "x = clock\n    .Hour()\n    .Next()\ny = clock.Zone()\n"
+    match Lex(lines.Bytes, 1) {
+        List<Token> tokens => {
+            check ChainEnd(tokens, 1) == 3 && ChainEnd(tokens, 4) == 4
+            check ShownUse(tokens, 1, "Next") == "clock.Hour().Next()" && ShownUse(tokens, 1, "Zone") == ""
+        }
+        Fail f => throw f.Text
+    }
+}
+
+test "a name that a member of the program has too is not read at the `mock` (Y9)" {
+    types = "class Clock() \{ pub int Now() => 1 }\nclass Fake() \{ pub int Now() => 2 }\n"
+    uses = "test \"t\" \{\n    mock Clock with Fake\n    check Clock().Now() == 2\n}\n"
+    check MocksOf("{types}{uses}") == "1 of 1"
+    named = "{types}data Shop(int Clock)\n{uses}"
+    check MocksOf(named) == "5 not supported" && MockText(named) == "a `mock` with `Clock`, a name that a member of `Shop` has too (Y9)"
+    stood = "{types}enum Kind \{ Real, Fake }\n{uses}"
+    check MocksOf(stood) == "5 not supported" && MockText(stood) == "a `mock` with `Fake`, a name that a value of `Kind` has too (Y9)"
+}
+
+test "a method with type parameters of its own is held to the fake's, whatever each names them (Y9, T19)" {
+    program = "class Clock() \{\n    pub T? Same<T>(T x) => x\n}\nclass Fake() \{\n    pub T? Same<T>(T x) => x\n}\ntest \"t\" \{\n    mock Clock with Fake\n    check Clock().Same(1) == 1\n    check Clock().Same(\"a\") == \"a\"\n}\n"
+    fake = "class Fake() \{\n    pub T? Same<T>(T x) => x"
+    check MocksOf(program) == "1 of 1" && MocksOf(program.Replace(fake, "class Fake() \{\n    pub U? Same<U>(U x) => x")) == "1 of 1"
+    none = program.Replace(fake, "class Fake() \{\n    pub T Other<T>(T x) => x")
+    check MocksOf(none) == "8 mock-mismatch" && MockText(none) == "`Fake` has no `Same(T)`, which `Clock().Same(...)` at a.kz:9 calls (Y9)"
+    longer = program.Replace(fake, "class Fake() \{\n    pub U? Same<U>(U x, int n = 1) => x")
+    check MocksOf(longer) == "8 mock-mismatch" && MockText(longer) == "`Fake` declares `pub U? Same(U, int)`, and `Clock().Same(...)` at a.kz:9 calls `pub T? Same(T)` (Y9)"
+    check MocksOf(program.Replace(fake, "class Fake() \{\n    pub int? Same(int x) => x")) == "8 mock-mismatch"
+    check MocksOf(program.Replace(fake, "class Fake() \{\n    pub string? Same<T>(T x) => null")) == "8 mock-mismatch"
+}
+
+test "an error of the swap in the block of a test is said at the `mock` of that test, once for each test (Y9)" {
+    head = "interface INow \{ int Hour() }\nclass Clock : INow \{ pub int Hour() => 1 }\nclass Late \{ pub int Hour() => 3 }\n"
+    wrong = "\{\n    mock Clock with Late\n    INow now = Clock()\n    check now.Hour() == 3\n}\n"
+    right = "\{\n    mock Clock with Late\n    check Clock().Hour() == 3\n}\n"
+    check MocksOf("{head}test \"one\" {wrong}test \"two\" {right}") == "5 mock-mismatch"
+    check MocksOf("{head}test \"one\" {right}test \"two\" {wrong}") == "9 mock-mismatch"
+    check MocksOf("{head}test \"one\" {wrong}test \"two\" {wrong}") == "5 mock-mismatch, 10 mock-mismatch"
+    check MocksOf("{head}test \"one\" (int n) rows (1), (2) {wrong}test \"two\" {right}") == "5 mock-mismatch"
+    check MocksOf("{head}test \"one\" {right}test \"two\" {right}") == "1 of 1 1"
+}
+
+test "the use of a member is found in a string in a hole of a string, and shown without the parentheses around what it is read of (Y9)" {
+    head = "class Clock \{ pub int Hour() => 1 }\nclass Late \{ pub long Hour() => 1 }\n"
+    after = "\ntest \"t\" \{\n    mock Clock with Late\n    check Uses(Clock(), true) == \"1\"\n}\n"
+    check MocksOf("{head}string Uses(Clock c, bool late) => \"\{(late ? \"\{c.Hour()}\" : \"\")}\"{after}") == "5 mock-mismatch"
+    for shown in ["(c)|c", "((c))|c", "(c.Self())|c.Self()", "(late ? c : c)|...", "(c ?? c)|..."] {
+        sides = shown.Split("|")
+        match Lex("return {sides[0]}.Hour()\n".Bytes, 1) {
+            List<Token> tokens => check ShownUse(tokens, 1, "Hour") == "{sides[1]}.Hour()"
+            Fail f => throw f.Text
+        }
+    }
+}
+
+test "one instance of a generic class is swapped, for a type or for an instance, and the others stay (Y9, T19)" {
+    head = "class Box<T>(T v) \{ pub T Get() => v }\nclass One(int v) \{ pub int Get() => v + 1 }\nclass Up<T>(T v) \{ pub T Get() => v }\nint Use() => Box(3).Get() + Box(\"ab\").Get().Bytes.Count\n"
+    swapped = (string swap) => ProgramsIn("{head}test \"t\" \{\n    mock {swap}\n    check Use() == 6\n}\n")
+    for row in ["Box<int> with One|One.Get", "Box<int> with Up<int>|Up<int>.Get"] {
+        sides = row.Split("|")
+        all = swapped(sides[0])
+        check all.Count == 2
+        // the real program calls the instance, the swap's the type that stands in, and both the instance of the other type argument
+        check all[0].Contains("call i32 @\"f.Box<int>.Get.") && !all[0].Contains("call i32 @\"f.{sides[1]}.")
+        check all[1].Contains("call i32 @\"f.{sides[1]}.") && !all[1].Contains("call i32 @\"f.Box<int>.Get.")
+        check all[0].Contains(" @\"f.Box<string>.Get.") && all[1].Contains(" @\"f.Box<string>.Get.")
+    }
+
+    wrong = "{head}class Text(int v) \{ pub string Get() => \"\" }\ntest \"t\" \{\n    mock Box<int> with Text\n    check Use() == 6\n}\n"
+    check MocksOf(wrong) == "7 mock-mismatch"
+}
+
+test "a mocked instance of a generic class is swapped where a type parameter, a list, a union or a field gives it, and stays real in the code of the type that stands in (Y9, T19)" {
+    head = "class Box<T>(T v) \{ pub T Get() => v }\nclass One(int v) \{\n    Box<int> real = Box(v)\n    pub int Get() => real.Get() + 1\n}\n"
+    for row in [
+        "int Use(List<Box<int>> all) => all[0].Get()|Use([Box(1)])",
+        "int Use(Box<int> | string x) => match x \{\n    Box<int> b => b.Get()\n    string s => 0\n}|Use(Box(1))",
+        "T Use<T>(Box<T> b) => b.Get()|Use(Box(1))",
+        "class Shelf<T>(Box<T> b) \{ pub T Get() => b.Get() }|Shelf(Box(1)).Get()",
+        "data Row(Box<int> At)|Row(Box(1)).At.Get()",
+    ] {
+        parts = row.Split("|")
+        code = string.Join("|", from x in parts take parts.Count - 1)
+        check MocksOf("{head}{code}\ntest \"t\" \{\n    mock Box<int> with One\n    check {parts[parts.Count - 1]} == 2\n}\n") == "1 of 1"
+    }
+}
+
+test "swaps that touch one instance of a generic class twice are not read (Y9, T19)" {
+    head = "class Box<T>(T v) \{ pub T Get() => v }\nclass A<T>(int v) \{ pub int Get() => v + 1 }\nclass Card(int n) \{ pub int Pan() => n }\nclass Fake(int n) \{ pub int Pan() => n + 1 }\n"
+    check MocksOf("{head}test \"t\" \{\n    mock Box<int> with A<Box<int>>\n    check Box(3).Get() == 4\n}\n") == "6 not supported"
+    check MocksOf("{head}test \"t\" \{\n    mock Card with Fake\n    mock Box<Card> with A<int>\n    check Card(3).Pan() == 4\n}\n").StartsWith("7 not supported")
+    check MockText("{head}test \"t\" \{\n    mock Box<int> with A<Box<int>>\n    check Box(3).Get() == 4\n}\n").Contains("whose type arguments name the type it stands in for (Y9, T19)")
+}
+
+test "the name of an instance of a generic class is no part of a longer name (Y9, T19)" {
+    head = "class Box<T>(T v) \{ pub T Get() => v }\nclass FakeBox<T>(int v) \{ pub int Get() => v + 2 }\nclass MyBox<T>(T v) \{ pub T Get() => v }\nclass One(int v) \{ pub int Get() => v + 1 }\nclass Two(int v) \{ pub int Get() => v + 2 }\n"
+    check MocksOf("{head}test \"t\" \{\n    mock Box<int> with FakeBox<int>\n    check Box(3).Get() == 5\n}\n") == "1 of 1"
+    check MocksOf("{head}int Use(MyBox<int> a, Box<int> b) => a.Get() + b.Get()\ntest \"t\" \{\n    mock MyBox<int> with One\n    mock Box<int> with Two\n    check Use(MyBox(1), Box(1)) == 5\n}\n") == "1 of 1"
+    check NamesInstance("List<Box<int>>", "Box<int>") && NamesInstance("Box<int>", "Box<int>") && !NamesInstance("List<MyBox<int>>", "Box<int>") && NamesInstance("Map<MyBox<int>, Box<int>>", "Box<int>")
+}
+
+test "a type that stands in may have the name of a value of an enum of the library (Y9)" {
+    program = "class Clock \{ pub int Hour() => 1 }\nclass Other \{ pub int Hour() => 4 }\ntest \"t\" \{\n    mock Clock with Other\n    check Clock().Hour() == 4\n}\n"
+    check MocksOf(program) == "1 of 1"
+    turned = program.Replace("Other", "Late").Replace("Clock", "Other")
+    check MocksOf(turned) == "4 not supported" && MockText(turned).Contains("a name that a value of `IoKind` has too (Y9)")
+}

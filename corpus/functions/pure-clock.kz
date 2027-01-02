@@ -1,0 +1,12 @@
+// expect: error not-pure at 12
+// rules: F19
+
+int Both(pure (int) => int f) => f(1) + f(2)
+
+int Late(int n) {
+    start = instant.Now
+    return start.Elapsed > 1s ? n : 0
+}
+
+// the lambda is read whole, with the side that neither call takes
+print(Both(x => x > 2 ? Late(x) : x))

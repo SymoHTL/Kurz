@@ -1,0 +1,35 @@
+// expect: output
+// | told a
+// | told b
+// | told c
+// | 3
+// rules: K7
+
+// A property named as a name every file sees is the property before a member, in a method and in another property of the class, as a field of
+// such a name is: `X86`, whose members are instructions, and `Path`, whose members are functions, among them.
+class Sink {
+    mut int Told = 0
+    pub int Count => Told
+
+    pub void Say(string text) {
+        Told += 1
+        print("told {text}")
+    }
+}
+
+class Report(Sink Kept) {
+    pub Sink Log => Kept
+    pub Sink X86 => Kept
+    pub Sink Path => Kept
+    pub int Lines => X86.Count
+
+    pub void Write() {
+        Log.Say("a")
+        X86.Say("b")
+        Path.Say("c")
+    }
+}
+
+report = Report(Sink())
+report.Write()
+print(report.Lines)

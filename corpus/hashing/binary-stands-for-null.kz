@@ -1,0 +1,8 @@
+// expect: error const-assert-failed at 8
+// rules: D27
+
+data Note([DataValue, DataId(Number: 1)] string? Text)
+
+data Order([DataId(Number: 1)] Note? Note)
+
+print(Binary.Write(Order(Note(null)))) // an order without a note would be the same bytes

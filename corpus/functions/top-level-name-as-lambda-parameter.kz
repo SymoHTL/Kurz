@@ -1,0 +1,11 @@
+// expect: error redeclared at 7
+// rules: F16
+
+count = 3
+
+int Twice(int n) {
+    f = (int count) => count * 2
+    return f(n)
+}
+
+print(Twice(count))

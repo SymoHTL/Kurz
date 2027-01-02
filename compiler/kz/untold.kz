@@ -1,0 +1,315 @@
+// ---- the names of a statement with an error that nothing declares ----------------------------------------------------------------------------
+
+// E1, V10: a statement with an error is read to that one, and a statement that names what an error before it left in doubt is not read at all. Each name in
+// them that nothing declares is an error of its own, which the C# checker meets as it reads on, and is told here at its line. An expression is asked
+// alone, by the reading every expression has (Evaluate), and where that fails, the ones in it are asked too. One that names what is in doubt or what the
+// statement declares itself, or that holds a block, is not asked whole. No other error is told: what it says could rest on the one before.
+
+// What each asking starts from: the state before the statement, and the names the statement or a block in it declares; and whether a value fails that a
+// `break` gives the loop around it.
+class AskedFrom(Emit Before, Map<string, int> Made, mut bool Broken = false)
+
+// The names of a statement in the state before it, with an error of the statement in `e.Wrongs` where it was read. One that holds a use of a keyword is not
+// asked: its code stands at other lines, and its names are not those of the file.
+void TellUnknown(Emit e, Stmt s) {
+    whole = TouchedWhole(s)
+    if whole.Made.ContainsKey(HeldUse()) {
+        return
+    }
+
+    AskStatement(e, AskedFrom(Saved(e), whole.Made), s)
+}
+
+void AskStatement(Emit e, AskedFrom a, Stmt s) {
+    match s {
+        Print p => AskedOne(e, a, p.Value)
+        Run r => AskedOne(e, a, r.Target)
+        Assign x => AskedOne(e, a, x.Value)
+        Declare d => {
+            if !IsEntries(d.Value) {
+                // J12: the entries of a list keywords fill stand at the lines of their uses; Q3: a `$` in the variable of the first source of a query
+                AskedOne(e, a, d.Id.Contains("$") ? SourceAsked(e, d.Value) : d.Value)
+            }
+        }
+        SetField f => {
+            if !SetsCurrent(f) {
+                AskedOne(e, a, Name(f.Line, f.Root))
+            }
+            AskedOne(e, a, f.Value)
+        }
+        If x => {
+            AskedOne(e, a, x.Condition)
+            AskBlock(e, a, x.Then)
+            AskBlock(e, a, x.Else)
+        }
+        While w => {
+            AskedOne(e, a, w.Condition)
+            AskBlock(e, a, w.Body)
+        }
+        For f => {
+            AskedOne(e, a, f.RangeLine < 0 ? SourceAsked(e, f.From) : f.From) // Q1: below 0 in the loop over a source of a query
+            AskedOne(e, a, f.To)
+            AskBlock(e, a, f.Body)
+            AskArms(e, a, f.Arms, true)
+        }
+        Break b => {
+            if AskedOne(e, a, b.Value) {
+                a.Broken = true
+            }
+        }
+        Return r => AskedOne(e, a, r.Value)
+        Throw t => AskedOne(e, a, t.Value)
+        MatchStmt m => {
+            wrong = AskedOne(e, a, m.Subject)
+            AskArms(e, a, m.Arms, !wrong)
+        }
+        Handle h => AskedOne(e, a, h.Value)
+        RawBlock r => AskBlock(e, a, r.Body)
+        Deadline d => {
+            AskedOne(e, a, d.Bound)
+            AskBlock(e, a, d.Body)
+        }
+        Together t => AskBlock(e, a, Block(t.Items))
+        Expansion x => {
+            if x.Given < 0 {
+                AskBlock(e, a, x.Body)
+            }
+        }
+        else => return
+    }
+}
+
+void AskBlock(Emit e, AskedFrom a, Block b) {
+    for s in b.Items {
+        AskStatement(e, a, s)
+    }
+}
+
+// The arms of a `match`, a postfix `else` or a loop: a type that nothing declares is told where `typed`, which it is not behind a wrong subject. Whether
+// the value of an arm fails.
+bool AskArms(Emit e, AskedFrom a, List<MatchArm> arms, bool typed) {
+    mut wrong = false
+    for arm in arms {
+        if typed && arm.Kind == 0 {
+            AskType(e, a, arm)
+        }
+        AskBlock(e, a, arm.Body)
+        wrong = AskedOne(e, a, arm.Result) || wrong
+    }
+
+    return wrong
+}
+
+// C9: whether two arms give values of two types, which is the error of the `match` itself.
+bool ArmsDiffer(Emit e, List<MatchArm> arms) {
+    mut first = NoType()
+    for arm in arms {
+        type = ArmGives(e, arm.Result)
+        if type != NoType() && first != NoType() && type != first {
+            return true
+        }
+
+        first = first == NoType() ? type : first
+    }
+
+    return false
+}
+
+// The type of an arm value, that of a call as it is, which may be `null` or one of several.
+Type ArmGives(Emit e, Expr value) => match value {
+    Call c => CallGives(e, c)
+    else => WeighedType(e, value)
+}
+
+// The type that an arm names.
+void AskType(Emit e, AskedFrom a, MatchArm arm) {
+    match Resolve(e, arm.Type, arm.Line) {
+        Fail f => TellMet(e, a, f)
+        Type => Rewound(e, a.Before, false)
+    }
+}
+
+// The state before the statement again, after an asking that failed with `met`, which is told where a name that nothing declares is why.
+void TellMet(Emit e, AskedFrom a, Fail met) {
+    Rewound(e, a.Before, false)
+    if met.Id == "unknown-name" {
+        Noted(e, met)
+    }
+}
+
+// Whether an expression fails, or names what an error before it left in doubt; the names in it that nothing declares are told. One that holds a block, or a
+// name the statement declares, is asked in its parts, and fails where one of them does; and so is what a query is written as (Q1), since the statement
+// around a clause's test reads it, not Evaluate.
+bool AskedOne(Emit e, AskedFrom a, Expr x) {
+    named = Untouched()
+    TouchedIn(x, named)
+    doubted = InDoubt(e, named)
+    whole = !IsClausePart(x) && !named.Blocks && !doubted && !MakesOneOf(a, named)
+    if whole && !Refuses(e, a, x) {
+        return false
+    }
+
+    met = e.Wrongs.Count
+    wrong = AskParts(e, a, x)
+    return whole || doubted || wrong || e.Wrongs.Count > met
+}
+
+bool MakesOneOf(AskedFrom a, Touched named) {
+    for name, one in named.Names {
+        if a.Made.ContainsKey(name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether the reading of an expression alone fails (TellMet).
+bool Refuses(Emit e, AskedFrom a, Expr x) {
+    mut refused = false
+    e.Recovers = 1
+    match Evaluate(e, x, NoType()) {
+        Fail f => {
+            TellMet(e, a, f)
+            refused = true
+        }
+        Value => Rewound(e, a.Before, false)
+    }
+    e.Recovers = 2
+    return refused
+}
+
+// The expressions in one that fails or was not asked whole. The C# checker reads no lambda of a call that fails, and the right side of a `??` only where
+// the left side has a type. Whether a part fails that the value of the whole comes from: no condition, no subject and no statement of a block is one.
+bool AskParts(Emit e, AskedFrom a, Expr x) {
+    match x {
+        Call c => return AskCall(e, a, c)
+        Unary u => return AskedOne(e, a, u.Operand)
+        Infix b => {
+            wrong = AskedOne(e, a, b.Left)
+            if b.Op == "??" && (wrong || !TakesOther(e, b.Left)) {
+                return wrong
+            }
+
+            return AskedOne(e, a, b.Right) || wrong
+        }
+        Member m => return AskTarget(e, a, m.Target)
+        Either c => {
+            AskedOne(e, a, c.Condition)
+            wrong = AskedOne(e, a, c.Then)
+            return AskedOne(e, a, c.Else) || wrong
+        }
+        MatchExpr m => {
+            wrong = AskedOne(e, a, m.Subject)
+            return AskArms(e, a, m.Arms, !wrong) || ArmsDiffer(e, m.Arms)
+        }
+        Rescue r => {
+            met = e.Wrongs.Count
+            wrong = AskedOne(e, a, r.Target)
+            if e.Wrongs.Count == met || !IsBounded(r.Target) {
+                return AskArms(e, a, r.Arms, true) || wrong
+            }
+
+            return wrong
+        }
+        Endless l => {
+            around = a.Broken
+            a.Broken = false
+            AskBlock(e, a, Block(l.Body))
+            wrong = a.Broken
+            a.Broken = around
+            return wrong
+        }
+        KeywordValue v => {
+            if IsQueryValue(v) {
+                AskBlock(e, a, v.Use.Body) // Q1: the loops the query is written as, whose clauses hold its names
+            }
+        }
+        Interp s => {
+            mut wrong = false
+            for p in s.Parts {
+                if p.Hole {
+                    wrong = AskHole(e, a, p) || wrong
+                }
+            }
+
+            return wrong
+        }
+        else => return false
+    }
+
+    return false
+}
+
+// N4: whether a `??` behind the expression reads its right side: not behind a value that is never `null`, which is the error of the `??` itself.
+bool TakesOther(Emit e, Expr x) {
+    type = ArgumentType(e, x)
+    return type == NoType() || IsNullable(e, type) || IsUnion(type)
+}
+
+// Whether an expression is a call with a bound, `a.F() within 5ms` (Bounded).
+bool IsBounded(Expr x) => match x {
+    Call c => c.Callee == "within " && c.Args.Count == 2
+    else => false
+}
+
+bool IsClausePart(Expr x) => match x {
+    Call c => IsQueryCall(c.Callee)
+    else => false
+}
+
+// The value in a hole of a text, whose query or lambda declares names that the statement's own do not hold (TouchedByHole).
+bool AskHole(Emit e, AskedFrom a, Part p) {
+    hole = ParseHole(p) else {
+        Fail => return true
+    }
+
+    named = Untouched()
+    TouchedIn(hole, named)
+    mut made = a.Made
+    for name, one in named.Made {
+        made[name] = 1
+    }
+
+    return AskedOne(e, AskedFrom(a.Before, made), hole)
+}
+
+// A call: the function it names, asked by a call with no arguments, and its arguments, of which the first of a call on a value is what it is called on.
+// The write of an item says nothing of its index and its value where the list itself fails or may be `null` with no check of it (N2). Whether an argument
+// fails.
+bool AskCall(Emit e, AskedFrom a, Call c) {
+    if IsBounded(c) {
+        // U39: the C# checker reads neither the bound nor the arms of a message that names nothing
+        met = e.Wrongs.Count
+        wrong = AskedOne(e, a, c.Args[0])
+        return e.Wrongs.Count == met ? AskedOne(e, a, c.Args[1]) || wrong : true
+    }
+    word = NamesNone(c.Callee)
+    if word && !a.Made.ContainsKey(c.Callee) && !e.Doubt.ContainsKey(c.Callee) {
+        Refuses(e, a, Call(c.Line, c.Callee, []))
+    }
+
+    mut wrong = false
+    for i in 0..<c.Args.Count {
+        if i == 0 && !word {
+            wrong = AskTarget(e, a, c.Args[0])
+            if IsPlaceWrite(c.Callee) && (wrong || (c.Callee == "[]=" && MayBeNull(e, c.Args[0]))) {
+                return wrong
+            }
+        } else {
+            wrong = AskedOne(e, a, c.Args[i]) || wrong
+        }
+    }
+
+    return wrong
+}
+
+// What a member is read of or called on: the name of a type, of the library's functions, of a class of intrinsics or of a folder is no value, and the
+// member was asked with it; and so are the uses of a type, `Table.Uses`, which `Count` alone is called on (T33).
+bool AskTarget(Emit e, AskedFrom a, Expr x) =>
+    !StandsForType(x) && ClassWritten(e, x) == "" && !NamesFolder(e, NameOf(x), LineOf(x)) && UsesOwner(x) == "" && AskedOne(e, a, x)
+
+bool StandsForType(Expr x) => match x {
+    Name n => IsType(n.Id) || IsCapitalWord(n.Id)
+    else => false
+}

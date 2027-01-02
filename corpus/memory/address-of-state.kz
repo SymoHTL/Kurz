@@ -1,0 +1,17 @@
+// expect: output
+// | 2
+// | 7
+// allow: raw
+// rules: R10, R13
+
+// the address of a `static mut` reads and writes nothing, so it needs no `raw` block; an atomic view of the state is made from it (R19)
+static mut long changes = 0
+
+long* Place() => &changes
+
+raw {
+    AtomicLong.FromPtr(&changes).FetchAdd(2, MemoryOrder.AcqRel)
+    print(AtomicLong.FromPtr(Place()).Load(MemoryOrder.Acquire))
+    *Place() = 7
+    print(changes)
+}

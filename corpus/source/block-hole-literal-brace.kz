@@ -1,0 +1,15 @@
+// expect: output
+// | open } and shut {
+// | true }
+// | [}]
+// rules: L6, L15, L20
+
+// a brace in a literal inside a hole of a `"""` block is text of that literal and closes nothing
+string Around(string inner) => "[{inner}]"
+
+s = "x}y"
+print("""
+    open {'}'} and shut {"\{"}
+    {s.Contains("}")} {r"}"}
+    {Around("{"}"}")}
+    """)

@@ -1,0 +1,87 @@
+// The parts of a type in generic code and the cases of a union (type-parts.kz), run by `kurz test compiler/kz`: what generic code says of a type, and
+// each error at its line, as the C# checker says them.
+
+// A function `Say` with this body, which begins at line 2, called with the type.
+string OfPart(string body, string type) => "string Say<T>() \{\n    {body}\n    return \"\"\n}\nprint(Say<{type}>())\n"
+
+// A loop over the cases of `Pet`, whose body stands at line 6.
+string OverCases(string body) => "data Cat(int Lives)\ndata Dog(string Name)\nunion Pet(Cat, Dog)\nvoid Show<T>(T value) \{\n    for c in T.Cases \{\n        {body}\n    }\n}\nPet pet = Cat(9)\nShow<Pet>(pet)\n"
+
+test "a part of a type stands where a type does (T33)" {
+    check(Verdict(OfPart("mut xs = List<T.Item>()\n    print(xs.Count)", "List<int>")) == "ok true")
+    check(Verdict(OfPart("mut m = Map<T.Key, List<T.Value>>()\n    print(m.Count)", "Map<string, int>")) == "ok true")
+    check(Verdict(OfPart("T.Inner? x = null\n    print(x == null)", "int?")) == "ok true")
+    check(Verdict("string Say<T>(T value) => match T.Kind \{\n    TypeKind.List => Each(value)\n    else => \"\{value}\"\n}\nstring Each<T>(T items) \{\n    for item in items \{\n        T.Item one = item\n        return Say<T.Item>(one)\n    }\n    return \"\"\n}\nprint(Say([[1]]))\n") == "ok true")
+    check(Verdict("void Show<T>(T value) \{\n    match value \{\n        null => print(\"none\")\n        T.Inner held => print(held + 1)\n    }\n}\nint? some = 3\nShow<int?>(some)\n") == "ok true")
+}
+
+test "a part that the type of a copy does not have is an error at the call (T33)" {
+    for part in ["Item", "Key", "Value", "Inner"] {
+        check(Verdict(OfPart("print(List<T.{part}>().Count)", "int")) == "5 kind-not-read")
+    }
+
+    check(Verdict(OfPart("print(List<T.Item>().Count)", "Map<int, int>")) == "5 kind-not-read")
+    check(ErrorText(OfPart("print(List<T.Item>().Count)", "int")).Contains("`T.Item` in `Say` is the type of an item of a `List<V>` alone"))
+    check(Verdict(OfPart("print(T.Item)", "List<int>")) == "2 syntax" && Verdict(OfPart("print(List<T.Item<int>>().Count)", "List<int>")) == "2 syntax")
+    check(Verdict(OfPart("print(List<T.Item>().Count)", "TextBuilder")) == "5 kind-not-read")
+    // a part, and a loop over the cases, of a type that holds a secret (H8)
+    check(Verdict(OfPart("print(List<T.Item>().Count)", "List<Secret<int>>")) == "5 secret-logged")
+    for part in ["Key", "Value"] {
+        check(Verdict(OfPart("print(List<T.{part}>().Count)", "Map<string, Secret<int>>")) == "5 secret-logged")
+    }
+
+    check(Verdict(OfPart("print(List<T.Inner>().Count)", "List<Secret<int>>?")) == "5 secret-logged")
+    check(Verdict(OfPart("for c in T.Cases \{ print(c.Name) }", "int | Secret<int>")) == "5 secret-logged")
+}
+
+// A function with this body, which begins at line 5, called with the type of an actor.
+string OfDoor(string body) {
+    said = OfPart(body, "Door")
+    return "actor Door \{\n    pub int Width() => 1\n}\n{said}"
+}
+
+test "a copy for an actor reads nothing of its type, as one for an interface does (T33)" {
+    for body in ["return \"\{T.Kind}\"", "match T.Kind \{ else => return \"x\" }", "for f in T.Fields \{ print(f.Name) }", "print(List<T.Item>().Count)"] {
+        check(Verdict(OfDoor(body)) == "5 not supported")
+    }
+
+    check(ErrorText(OfDoor("for f in T.Fields \{ print(f.Name) }")).Contains("`T.Fields` where `T` is an actor"))
+    check(Verdict(OfDoor("return \"none\"")) == "ok true")
+}
+
+test "a part of a type stands in the body of a function alone (T33)" {
+    check(Verdict("T.Item? First<T>(T items) => null\nprint(3)\n") == "1 not supported")
+    check(Verdict("int Count<T>(\n    List<T.Item> items) => 1\nprint(3)\n") == "2 not supported")
+    check(Verdict("class Box<T>(List<T> Items) \{\n    pub T.Item? First() => null\n}\nprint(3)\n") == "2 not supported")
+    check(Verdict("actor Box<T>(List<T> Items) \{\n    pub T.Item? First() => null\n}\nprint(3)\n") == "2 not supported")
+    check(Verdict("data Box<T>(\n    T.Item Held)\nprint(3)\n") == "2 not supported")
+    check(ErrorText("T.Item? First<T>(T items) => null\nprint(3)\n").Contains("outside the body of a function"))
+}
+
+test "a loop over the cases of a union reads each as a type (T33, D22)" {
+    check(Verdict(OverCases("match value \{\n            c.Type held => print(\"\{c.Name} \{held}\")\n            else => \{ }\n        }")) == "ok true")
+    check(Verdict(OverCases("print(\"\{c.Is<Cat>()}\")")) == "ok true")
+    for body in ["print(c)", "print(c.Get(value))", "print(c.HasDefault)", "print(c.InConstructor)", "print(c.Default)", "match value \{\n            c.Type => print(1)\n            else => \{ }\n        }"] {
+        check(Verdict(OverCases(body)) == (body.StartsWith("match") ? "7 syntax" : "6 syntax"))
+    }
+
+    check(Verdict(OverCases("c.Name = \"x\"")) == "6 assign-immutable")
+    check(Verdict(OfPart("for c in T.Cases \{ print(c.Name) }", "int")) == "5 kind-not-read" && Verdict(OfPart("for c in T.Cases \{ print(c.Name) }", "int?")) == "5 kind-not-read")
+    check(Verdict(OfPart("for a, b in T.Cases \{ print(a) }", "int | string")) == "2 type-mismatch")
+    check(Verdict(OfPart("print(T.Cases.Count(c => c.Name == \"int\"))", "int | string")) == "ok true")
+    check(Verdict(OfPart("print(T.Cases.Count())", "int | string")) == "2 syntax")
+    check(Verdict(OfPart("const assert(T.Cases.Count(c => true) == 3, \"two\")", "int | string")) == "5 const-assert-failed")
+}
+
+test "a case of a named union takes attributes (D22, D25, D26)" {
+    note = "data NoteAttribute(string Text) : Attribute\ndata A\ndata B\n"
+    show = "void Show<T>() \{\n    for c in T.Cases \{\n        print(c.Attribute<NoteAttribute>()?.Text ?? \"\{c.Has<NoteAttribute>()}\")\n    }\n}\nShow<U>()\n"
+    check(Tagging("{note}union U([Note(\"x\")] A, B)\n{show}") == "ok true")
+    check(Tagging("{note}union U([Note(\"x\")] A,\n    [Note(\"x\")] [Note(\"y\")] B)\n{show}") == "5 redeclared")
+    check(Tagging("{note}union U([Note] A, B)\n{show}") == "4 argument-mismatch")
+    check(Tagging("{note}union U([Nothing] A, B)\n{show}") == "4 unknown-name")
+    check(Tagging("data A\ndata B\nunion U([DataId(Number: 1)] A,\n    [DataId(Number: 1)] B)\nprint(1)\n") == "4 data-id")
+    check(Tagging("data A\ndata B\nunion U([DataId(\"x\", 1)] A,\n    [DataId(\"x\", 2)] B)\nprint(1)\n") == "4 data-id")
+    check(Tagging("data A\ndata B\nunion U([DataId(Number: 1)] A,\n    [DataId(\"A\")] B)\nprint(1)\n") == "ok true")
+    check(Tagging("data A\ndata B\nunion U([DataId] A, B)\nprint(1)\n") == "3 data-id")
+}

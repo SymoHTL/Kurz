@@ -1,0 +1,24 @@
+// expect: output
+// | 4609434218613702656
+// | 1069547520
+// | 9223372036854775808
+// | 1.5
+// | 1.5
+// | 9221120237041090561
+// | true
+// rules: T41
+
+d = 1.5
+f = 1.5f
+print(d.Bits)
+print(f.Bits)
+// a negative zero equals 0.0 and has a bit of its own, the sign's
+print((-0.0).Bits)
+print(double.FromBits(d.Bits))
+print(float.FromBits(1069547520U))
+// a NaN keeps every bit, and `ulong` and `uint` are the types of the bits
+nan = double.FromBits(9221120237041090561UL)
+print(nan.Bits)
+ulong wide = d.Bits
+uint narrow = f.Bits
+print(wide >> 52 == 1023UL && narrow >> 23 == 127U)

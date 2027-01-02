@@ -1,0 +1,43 @@
+// expect: output
+// | 2
+// | 2
+// | Ann
+// | none
+// | 1
+// | 2
+// rules: T19, M9
+
+// `K: Key` lets a map take a `K` as its key, alone or inside another type, and every type that can be a key meets it with nothing written
+data Point(int X, int Y)
+
+int Distinct<K: Key>(List<K> items) {
+    mut seen = Map<K, bool>()
+    for item in items {
+        seen[item] = true
+    }
+    return seen.Count
+}
+
+data Table<K: Key, T>(Map<K, T> Rows) {
+    pub T? Find(K key) => Rows[key]
+}
+
+class Paths<K: Key>(mut Map<List<K>, int> Seen) {
+    pub int Count(List<K> path) {
+        Seen[path] = (Seen[path] ?? 0) + 1
+        return Seen[path] ?? 0
+    }
+}
+
+print(Distinct(["a", "b", "a"]))
+print(Distinct([1.5, 2.5, 1.5]))
+
+mut names = Map<Point, string>()
+names[Point(1, 2)] = "Ann"
+table = Table(names)
+print(table.Find(Point(1, 2)) ?? "none")
+print(table.Find(Point(2, 1)) ?? "none")
+
+paths = Paths(Map<List<int>, int>())
+print(paths.Count([1, 2]))
+print(paths.Count([1, 2]))

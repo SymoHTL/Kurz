@@ -1,0 +1,24 @@
+// expect: error nullable-unchecked at 23
+// rules: N9
+
+// a call whose other cases an `else` handles, at once or in an arm that leaves, is a call like every other: what a test showed of a
+// path that it can change needs a check again behind it
+data Full(int N)
+class Box(mut List<int>? L)
+
+int | Full Take(Box b, int n) {
+    b.L = null
+    if n > 5 {
+        return Full(n)
+    }
+
+    return n
+}
+
+x = Box([1, 2, 3])
+if x.L != null {
+    n = Take(x, 1) else {
+        Full f => f.N
+    }
+    print(x.L.Count + n)
+}

@@ -1,0 +1,15 @@
+// expect: output
+// | 10
+// | []
+// rules: Q8
+
+int Emptied(mut List<int> items) {
+    items.Clear()
+    return 10
+}
+
+mut xs = [1, 2]
+
+// the start value is made before the query reads the list of the variable, as in C#, so the query finds no row in the list it emptied
+print(from x in xs aggregate Emptied(mut xs), (a, b) => a + b)
+print(xs)

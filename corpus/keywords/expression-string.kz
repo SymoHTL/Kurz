@@ -1,0 +1,12 @@
+// expect: output
+// | hi ann
+// allow: keywords
+// rules: J11
+
+// a `string` the template makes is the use's value after the block of the expansion ends
+keyword greet <string who> {
+    s = "hi {who}"
+    s
+}
+
+print(greet "ann")

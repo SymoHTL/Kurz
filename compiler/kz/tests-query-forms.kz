@@ -1,0 +1,525 @@
+// The checks of queries (Q1 to Q9): what the parser reads as one, what its loops do, and the errors of its clauses, each expectation the C#
+// compiler's answer to the same program.
+
+// What stage 1 says of a program: its verdict and, of one with an error, the text.
+string QuerySaid(string text) {
+    verdict = Verdict(text)
+    return verdict.StartsWith("ok") ? verdict : "{verdict}: {ErrorText(text)}"
+}
+
+// The same of a program that prints a query over `xs`, two numbers.
+string RowsSaid(string query, string before) => QuerySaid("xs = [1, 2]\n{before}print({query})\n")
+
+test "an `else` stands behind a query over a table of a store alone (O5, Q10)" {
+    check(QuerySaid("data Missing\nxs = [1, 2]\nprint((from x in xs count) else \{ Missing => 0 })\n") == "3 syntax: `else` follows a call or a query over a table of a store, and this query is over a list (O5, Q10)")
+}
+
+test "a query is an expression that starts with `from`, a name and `in`, and `from` is a name anywhere else (Q1)" {
+    check(RowsSaid("from x in xs", "") == "ok true")
+    check(RowsSaid("from x in xs where x > 1 select x * 2 take 1", "") == "ok true")
+    check(QuerySaid("from = 3\nin_ = from + 1\nprint(in_)\n") == "ok true")
+    check(QuerySaid("int from(int x) => x\nprint(from(3))\n") == "ok true")
+    check(QuerySaid("xs = [1, 2]\nfirst = from x in xs\n        where x > 1\n        first\nprint(first)\n") == "ok true")
+    check(QuerySaid("keyword from <int e> \{ print(e) }\nfrom 3\n") == "ok true")
+}
+
+test "a line that starts with a keyword of the file is a use of it and no clause of the query before it (Q1, J1)" {
+    // read as a clause, `take 1` would leave the keyword without a use and no value for the lines after it
+    for word in ["take", "select", "count"] {
+        used = "keyword {word} <int n> \{ print(n) }\nxs = [1, 2]\nys = from x in xs where x > 1\n{word} 7\nprint(ys)\n"
+        check("{word}: {Writes(used, "i32 7")}" == "{word}: true")
+        check("{word}: {QuerySaid(used)}" == "{word}: ok true")
+    }
+}
+
+test "a clause without what it reads is syntax at its line (Q1)" {
+    check(RowsSaid("from x in xs where", "") == "2 syntax: expected a condition after `where` (Q1)")
+    check(RowsSaid("from x in xs take", "") == "2 syntax: expected a number of rows after `take` (Q1)")
+    check(RowsSaid("from x in xs count where x > 1", "") == "2 syntax: `count` takes no value: a `where` before it says which rows it reads (Q8)")
+    check(RowsSaid("from x in xs select x where x > 1", "") == "2 syntax: `where` stands before `select`, which only `take`, `skip`, `distinct` and a word that ends the query follow (Q7)")
+    check(RowsSaid("from x in xs select x delete", "") == "2 syntax: `delete` changes the rows the query reads, so that no `select` stands in it (Q9)")
+    check(RowsSaid("from x in xs select x update 3", "") == "2 syntax: `update` changes the rows the query reads, so that no `select` stands in it (Q9)")
+}
+
+test "a query inside a larger expression stands in parentheses (Q1)" {
+    check(RowsSaid("from x in xs sum x + from x in xs sum x", "") == "2 syntax: a query inside a larger expression stands in parentheses, `(from ...)` (Q1)")
+    check(RowsSaid("from x in xs count + 1", "") == "2 syntax: the query stands in parentheses before `+`, `(from ... count) +` (Q1)")
+    check(RowsSaid("from x in xs first.Bytes", "") == "2 syntax: the query stands in parentheses before `.`, `(from ... first).` (Q1)")
+    // a value after the word is one the text names, but where a `select` gave the word its value
+    check(RowsSaid("from x in xs sum - 1", "") == "2 syntax: the query stands in parentheses before `-`, `(from ... sum) -`, and a value that starts with it does too, `sum (-...)` (Q1)")
+    check(RowsSaid("from x in xs select x sum - 1", "") == "2 syntax: the query stands in parentheses before `-`, `(from ... sum) -` (Q1)")
+    check(RowsSaid("(from x in xs count) + (from x in xs count)", "") == "ok true")
+}
+
+test "a query alone on its line gives a value nothing takes, but for one that changes rows (Q1, Q9)" {
+    check(QuerySaid("xs = [1]\nfrom x in xs select x\nprint(xs)\n") == "2 syntax: nothing takes the value of this query (Q1)")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs delete\nprint(xs)\n") == "ok true")
+}
+
+test "a `break` or a `continue` in a clause names the loop around the query (Q1, C12)" {
+    before = "xs = [1]\nouter: for i in 1..3 \{\n    ys = from x in xs select int.Parse(\"\{x}\") else \{ ParseError =>"
+    check(QuerySaid("{before} break }\n    print(ys)\n}\n") == "3 syntax: a `break` in a query names the loop around the query, `break outer` (Q1, C12)")
+    check(QuerySaid("{before} break outer }\n    print(ys)\n}\n") == "ok true")
+}
+
+test "a jump in a hole of a string names a loop around the string, over a list and over a query (C12, L6, Q1)" {
+    for source in ["texts", "from t in texts where t != \"\""] {
+        for jump in ["break outer", "continue outer"] {
+            text = "texts = [\"1\", \"x\"]\nouter: for t in {source} \{\n    for i in 1..2 \{\n        print(\"\{i} \{int.Parse(t) else \{ ParseError => {jump} }}\")\n    }\n}\n"
+            check("{source}, {jump}: {QuerySaid(text)}" == "{source}, {jump}: ok true")
+            check("{source}, {jump}: {QuerySaid(text.Replace("{jump} }}", "{jump}s }}"))}" != "{source}, {jump}: ok true")
+        }
+    }
+
+    // a name that no loop has is the value of the `break`
+    value = "n = loop \{\n    low = 3\n    print(\"\{int.Parse(\"x\") else \{ ParseError => break low }}\")\n}\nprint(n)\n"
+    check(QuerySaid(value) == "ok true")
+}
+
+test "a name of a row is declared once, and no variable in sight has it (Q2, V9)" {
+    check(RowsSaid("from x in xs let x = 2 select x", "") == "2 redeclared: `x` is a name of the row already (Q2, V9)")
+    check(RowsSaid("from x in xs from x in xs select x", "") == "2 redeclared: `x` is a name of the row already (Q2, V9)")
+    check(RowsSaid("from x in xs select x", "x = 3\nprint(x)\n").StartsWith("4 redeclared: `x` is "))
+    check(RowsSaid("from x in xs let y = x * 2 select x", "") == "2 unused-variable: `y` is never read (V5)")
+}
+
+test "a row in braces names each field, once (Q7, V9)" {
+    check(RowsSaid("from x in xs select \{ x + 1 }", "") == "2 syntax: name this field, as in `Name = ...` (Q7)")
+    check(RowsSaid("from x in xs select \{ A = x, A = 2 }", "") == "2 redeclared: two fields are named `A` (Q7, V9)")
+    check(RowsSaid("from x in xs select \{ A = x, B = 2 }", "") == "ok true")
+}
+
+test "a query with more than one name for its row says what to select (Q7)" {
+    check(RowsSaid("from x in xs from y in xs", "") == "2 syntax: say what to `select` (Q7)")
+    check(RowsSaid("from x in xs group by x", "") == "2 syntax: say what to `select` (Q7)")
+}
+
+test "`join` compares one side from each source by `==` (Q3)" {
+    ys = "ys = [2]\n"
+    check(RowsSaid("from x in xs join y in ys on x > y select x", ys) == "3 syntax: `join` takes `on a == b`, one side from each source (Q3)")
+    check(RowsSaid("from x in xs join y in ys on x == x select x", ys) == "3 syntax: `join` takes `on a == b`, one side from each source (Q3)")
+    check(RowsSaid("from x in xs join y in ys on y == x select x", ys) == "ok true")
+}
+
+test "`delete` and `update` end a query over one list that is a variable or a field (Q8, Q9)" {
+    refused = "`delete` changes the rows of one list that is a variable or a field, after `where`, `let`, `take` and `skip` alone (Q9)"
+    check(QuerySaid("n = from i in 1..3 delete\nprint(n)\n") == "1 syntax: {refused}")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs order by x delete\nprint(xs)\n") == "2 syntax: {refused}")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs distinct delete\nprint(xs)\n") == "2 syntax: {refused}")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs join y in [1] on x == y delete\nprint(xs)\n") == "2 syntax: {refused}")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs group by x delete\nprint(xs)\n") == "2 syntax: {refused}")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs.Parallel() delete\nprint(xs)\n") == "2 syntax: {refused}")
+    changed = "`update` changes the rows of one list that is a variable or a field, after `where`, `let`, `take` and `skip` alone (Q9)"
+    check(QuerySaid("mut xs = [1]\nfrom x in xs join y in [1] on x == y update y\nprint(xs)\n") == "2 syntax: {changed}")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs group by K = x update count\nprint(xs)\n") == "2 syntax: {changed}")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs.Parallel() update x + 1\nprint(xs)\n") == "2 syntax: {changed}")
+    check(QuerySaid("mut xs = [[1]]\nn = from x in xs[0] delete\nprint(n)\n") == "2 syntax: {refused}")
+    check(QuerySaid("mut m = Map<string, int>()\nn = from k, v in m delete\nprint(n)\n") == "2 syntax: {refused}")
+    check(QuerySaid("mut xs = [1]\nn = from x in xs update x + 1 count\nprint(n)\n") == "2 syntax: `update` ends the query, so that no `count` follows it (Q8)")
+}
+
+test "what `select` gives is made for each row that `count` or `any` counts, and `all` takes a condition of its own (Q8)" {
+    check(RowsSaid("from x in xs select y count", "") == "2 unknown-name: no `y` is visible here (V10)")
+    check(RowsSaid("from x in xs select y any", "") == "2 unknown-name: no `y` is visible here (V10)")
+    read = "int Read(int x) \{\n    print(x)\n    return x\n}\nxs = [1, 2]\n"
+    check(WritesWithin("{read}print(from x in xs select Read(x) count)\n", "@kz.main()", "call i32 @\"f.Read"))
+    check(!WritesWithin("{read}print(from x in xs count)\n", "@kz.main()", "call i32 @\"f.Read"))
+    check(RowsSaid("from x in xs select x * 2 all x > 1", "") == "2 syntax: `all` takes a condition on a row, so it stands in the place of `select`, not after it (Q8)")
+    check(RowsSaid("from x in xs all x > 1", "") == "ok true")
+}
+
+test "`aggregate` calls a function, a method and what a function value is (Q8)" {
+    adds = "int Add(int a, int b) => a + b\n(int, int) => int Adds() => (int a, int b) => a + b\nclass Adder(int By) \{\n    pub int Add(int a, int b) => a + b + By\n}\nxs = [1, 2]\n"
+    for f in ["Add", "Adds()", "Adder(1).Add", "[Adds()][0]"] {
+        check("{f}: {QuerySaid("{adds}print(from x in xs aggregate {f})\nprint(Add(1, Adds()(1, Adder(1).Add(1, 1))))\n")}" == "{f}: ok true")
+    }
+
+    check(RowsSaid("from x in xs aggregate a", "") == "2 unknown-name: no `a` is visible here (V10)")
+}
+
+test "the source, the start value and the function of `aggregate` are each evaluated once, in the order they stand in (Q8)" {
+    made = "List<int> Make() \{\n    print(1)\n    return [1, 2]\n}\nint Start() => 5\n(int, int) => int Pick() => (a, b) => a + b\n"
+    // in front of the loop, so that none of the calls stands behind the first jump of the loop
+    text = "{made}print(from x in Make() aggregate Start(), Pick())\n"
+    check(QuerySaid(text) == "ok true")
+    ir = Spanned(text, "@kz.main()", "\n}\n")
+    make = ir.IndexOf("@\"f.Make") ?? -1
+    start = ir.IndexOf("@\"f.Start") ?? -1
+    pick = ir.IndexOf("@\"f.Pick") ?? -1
+    check(make >= 0 && make < start && start < pick)
+    check(!ir.Substring(0, pick).Contains("phi "))
+}
+
+test "`aggregate` folds from the first row, or from a start value whose type the value so far takes (Q8, N1)" {
+    check(RowsSaid("from x in xs aggregate \"\", (s, y) => \"\{s}\{y}\"", "") == "ok true")
+    check(RowsSaid("from x in xs aggregate \"\", (s, y) => y", "") == "2 type-mismatch: an `int` where a `string` is required (T1)")
+    check(RowsSaid("(from x in xs aggregate (a, b) => a + b) ?? 0", "") == "ok true")
+    check(RowsSaid("(from x in xs aggregate (a, b) => a + b) + 1", "") == "2 nullable-unchecked: an `int?` under `+` without a check (N2)")
+    held = "List<int?> xs = [1, null]\n"
+    check(QuerySaid("{held}print(from x in xs aggregate (a, b) => a)\n") == "2 type-mismatch: `aggregate` of `int?` cannot tell an empty source from a null (Q8)")
+    check(QuerySaid("{held}print(from x in xs aggregate 0, (a, b) => a + (b ?? 1))\n") == "ok true")
+}
+
+test "a list has no member that a query took the place of, whatever it is given (V10)" {
+    for call in ["Where(x => x > 1)", "Where()", "Select(x => x)", "OrderBy(x => x)", "ForEach(x => print(x))", "Sum()", "Min()", "Max(x => x)", "Any()", "All(x => x > 1)", "Aggregate(0, (a, b) => a + b)", "Aggregate(func: (a, b) => a + b, seed: 0)"] {
+        check("{call}: {WithoutHelp(QuerySaid("xs = [1, 2]\nxs.{call}\n"))}" == "{call}: 2 unknown-name: a `List<int>` has no member `{call.Split("(")[0]}` (V10)")
+    }
+
+    for call in ["Count(x => x > 1)", "Count<int>(x => x > 1)"] {
+        check(QuerySaid("xs = [1, 2]\nxs.{call}\n") == WithHelp("2 unknown-name: a `List<int>` has no member `Count` that takes a condition (V10)", "write `from x in xs where x > 1 count`"))
+    }
+
+    check(QuerySaid("xs = [1, 2]\nprint(xs.Count)\n") == "ok true")
+    check(QuerySaid("xs = [1, 2]\nprint(xs.Count())\n") == "2 type-mismatch: an `int` is no function and cannot be called (F11)")
+    // the names are those of a method of the program as any others
+    box = "class Box(int N) \{\n    pub int Where((int) => bool f) => f(N) ? 1 : 0\n    pub int Sum() => N\n}\nb = Box(3)\nprint(b.Where(x => x > 1) + b.Sum())\n"
+    check(QuerySaid(box) == "ok true")
+}
+
+test "`aggregate` takes a function of two values whose body is an expression (Q8)" {
+    refused = "`aggregate` takes a function of two values, `(a, b) => a + b`, whose body is an expression (Q8)"
+    check(RowsSaid("from x in xs aggregate a => a", "") == "2 syntax: {refused}")
+    check(RowsSaid("from x in xs aggregate (a, b) => \{ return a + b }", "") == "2 syntax: {refused}")
+    check(RowsSaid("from x in xs aggregate (a, b) => a + b", "") == "ok true")
+}
+
+// ---- what the clauses read and give ----------------------------------------------------------------------------------------------------
+
+test "a query is one loop over its source, with no list made on the way and no function of a query over a list (Q1)" {
+    text = "print(from i in 1..9 where i > 1 let n = i * 2 select n + 1 sum)\n"
+    check(Verdict(text) == "ok true")
+    check(!Writes(text, "stage1.query."))
+    check(!Writes(text, "std.List"))
+    check(Writes(text.Replace(" sum", ""), "std.ListPush."))
+}
+
+test "`from` reads a list, a range, a map or a parallel view, and nothing else (Q2)" {
+    check(QuerySaid("print(from i in 1..3 select i * i)\n") == "ok true")
+    check(QuerySaid("m = Map<string, int>()\nprint(from k, v in m where v > 1 select k)\n") == "ok true")
+    check(QuerySaid("print(from i in [1, 2].Parallel() select i)\n") == "ok true")
+    check(QuerySaid("print(from c in \"ab\" select c)\n") == "1 type-mismatch: `from` cannot read a `string`: it reads a list, a range, a map or a parallel view (Q2)")
+    check(QuerySaid("n = 3\nprint(from i in n select i)\n") == "2 type-mismatch: `from` cannot read an `int`: it reads a list, a range, a map or a parallel view (Q2)")
+    check(QuerySaid("data Bag(List<int> Items)\nb = Bag([1])\nprint(from i in b select i)\n") == "3 type-mismatch: `from` cannot read a `Bag`: it reads a list, a range, a map, a parallel view or a table of a store (Q2, Q10){HelpMark()}read a list that a method of it gives")
+    check(QuerySaid("class Box(List<int> Items)\nb = Box([1])\nprint(from i in b select i)\n") == "3 type-mismatch: `from` cannot read a `Box`: it reads a list, a range, a map, a parallel view or a table of a store (Q2, Q10){HelpMark()}read a list that a method of it gives")
+}
+
+test "a condition of a clause is a `bool`, and the text of its error names the clause (Q2, Q8)" {
+    check(RowsSaid("from x in xs where x select x", "") == "2 type-mismatch: `where` takes a `bool`, not `int` (Q2)")
+    check(RowsSaid("from x in xs any x", "") == "2 type-mismatch: `any` takes a `bool`, not `int` (Q8)")
+    check(RowsSaid("from x in xs where print(x) select x", "") == "2 syntax: a call with a `void` success used as a value (O10)")
+    check(QuerySaid("data P(bool? Ok)\nprint(from p in [P(true)] where p.Ok select 1)\n") == "2 type-mismatch: `where` takes a `bool`, not `bool?` (Q2)")
+}
+
+test "`take` and `skip` count rows by an `int` (Q5)" {
+    check(RowsSaid("from x in xs skip 1 take x2 + 1", "x2 = 1\n") == "ok true")
+    check(RowsSaid("from x in xs take \"a\"", "").StartsWith("2 type-mismatch: a `string` where an `int` "))
+    check(RowsSaid("from x in xs skip 1.5", "").StartsWith("2 type-mismatch: a `double` where an `int` "))
+}
+
+// ---- the type of a query ---------------------------------------------------------------------------------------------------------------
+
+test "a query's list takes the type its statement asks for, and the type of its first row where none does (Q7, T1)" {
+    check(QuerySaid("xs = [1, 2]\nList<long> ys = from x in xs select x\nprint(ys)\n") == "ok true")
+    check(QuerySaid("xs = [1, 2]\nList<int?> ys = from x in xs select x > 1 ? x : null\nprint(ys)\n") == "ok true")
+    check(QuerySaid("xs = [1, 2]\nList<string> ys = from x in xs\nprint(ys)\n") == "2 type-mismatch: `select` gives an `int` where a `string` is required (Q7, T1)")
+    check(RowsSaid("from x in xs select null", "") == "2 type-mismatch: `null` has no type of its own: a nullable type takes it, `string? name = null` (N6)")
+    rows = "data Row(int Id, string City)\nList<Row> rows = from x in [1] select \{ Id = x }\nprint(rows)\n"
+    check(QuerySaid(rows) == "2 type-mismatch: `select` gives a `\{ int Id }` where a `Row` is required (Q7, T1)")
+}
+
+test "a query over a list that a query gives, or that a field named `Parallel` holds, is none over a parallel view (Q2, Z9)" {
+    head = "class Holds(mut int N)\ndata Set(List<int> Parallel)\nh = Holds(5)\nset = Set([1, 2])\n"
+    for source in ["set.Parallel", "(from y in set.Parallel.Parallel() select y)"] {
+        check("{source}: {QuerySaid("{head}print(from x in {source} where x < h.N)\n")}" == "{source}: ok true")
+    }
+
+    check(QuerySaid("{head}print(from x in (set.Parallel.Parallel()) where x < h.N)\n").StartsWith("5 capture-needs-word: "))
+}
+
+test "a value a query holds by its hash is none that an assignment changes, one that may be null too (Q3, Q5, Q6, K12)" {
+    tags = "class Tag(mut int N) equal by N\nList<Tag?> ts = [Tag(1)]\n"
+    said = "holds a `Tag?` by its hash, which an assignment of its field `N` changes: take a copy of the field"
+    check(QuerySaid("{tags}print((from t in ts distinct).Count)\n") == "3 mutable-key: `distinct` {said} (Q5, K12)")
+    check(QuerySaid("{tags}print((from t in ts group by K = t select K).Count)\n") == "3 mutable-key: `group by` {said} (Q6, K12)")
+    check(QuerySaid("{tags}print(from a in ts join b in ts on a == b count)\n") == "3 mutable-key: `join` {said} (Q3, K12)")
+    built = "List<TextBuilder?> ts = [TextBuilder()]\nprint((from t in ts distinct).Count)\n"
+    check(QuerySaid(built) == "2 mutable-key: `distinct` holds a value by its hash, and a `TextBuilder` is made to change in place: take the text `ToString()` gives (Q5, K12, X15)")
+}
+
+test "a type that holds itself is read once for why `==` does not take it (Q5, T18)" {
+    node = "data Node(List<Node> Kids, (int) => int F)\nxs = [Node([], x => x + 1)]\nprint((from x in xs distinct).Count)\n"
+    check(QuerySaid(node) == "3 type-mismatch: `distinct` compares with `==`, which `Node` does not take: its field `F`: `==` takes no `(int) => int` (Q5, T18)")
+    two = "data Left(Right? Other, int N)\ndata Right(Left? Other, (int) => int F)\nxs = [Left(null, 1)]\nprint((from x in xs distinct).Count)\n"
+    check(QuerySaid(two) == "4 type-mismatch: `distinct` compares with `==`, which `Left` does not take: its field `Other`: its field `F`: `==` takes no `(int) => int` (Q5, T18)")
+}
+
+test "what one query knows of the values in its lists is no other query's, in a second file too (Q4, N3)" {
+    head = "data Buyer(string Name)\ndata Order(Buyer? Buyer, int Total)\nprint(Names([Order(null, 1)]))\nprint(Checked([Order(null, 1)]))\n"
+    checked = "List<string> Checked(List<Order> os) => from o in os where o.Buyer != null order by o.Total select o.Buyer.Name\n"
+    names = "List<string> Names(List<Order> os) => from o in os order by o.Total select o.Buyer.Name\n"
+    check(VerdictOfAll(["{head}{checked}", names]).StartsWith("b.kz 1 nullable-unchecked: "))
+    check(VerdictOfAll(["{head}{checked}", checked.Replace("Checked", "Names")]) == "ok true")
+}
+
+test "a function takes the type a query gives for a type parameter, and picks its form by it (T27, F13)" {
+    size = "int Size<T>(List<T> items) => items.Count\n"
+    check(QuerySaid("{size}xs = [1, 2]\nprint(Size(from x in xs where x > 1))\n") == "ok true")
+    check(QuerySaid("{size}xs = [[1], [2]]\nprint(Size((from x in xs)[0]))\n") == "ok true")
+    two = "int Two(int a) => a\nstring Two(string a) => a\n"
+    check(QuerySaid("{two}xs = [\"a\"]\nprint(Two(from x in xs count))\nprint(Two((from x in xs first) ?? \"\"))\n") == "ok true")
+    check(QuerySaid("{size}xs = [1, 2]\nprint(Size(from x in xs where x))\n") == "3 type-mismatch: `where` takes a `bool`, not `int` (Q2)")
+    check(QuerySaid("{size}xs = [1, 2]\nprint(Size([from x in xs count, 3]))\n") == "ok true")
+    // an arm's names are known where the arm is read
+    check(QuerySaid("{size}xs = [1, 2]\nint? o = 1\nprint(Size(match o \{\n    null => [0]\n    int n => from x in xs where x > n\n}))\n") == "ok true")
+}
+
+test "a row in braces is a type of its fields, inside another row too (Q7)" {
+    check(RowsSaid("from x in xs select \{ x, Ys = from y in xs where y > x select \{ y, N = from z in xs count } }", "") == "ok true")
+    check(QuerySaid("data P(int Id)\nps = [P(1)]\nr = from p in ps select \{ p.Id, Next = p.Id + 1 }\nprint(r[0].Id + r[0].Next)\n") == "ok true")
+    check(QuerySaid("ps = [1]\nr = from p in ps select \{ p }\nprint(r[0].Missing)\n").StartsWith("3 unknown-name: "))
+}
+
+test "a field of a row in braces has the type its expression has by itself, whatever that expression is (Q7, T27)" {
+    two = "int Two(int a) => a\nstring Two(string a) => a\nvoid Say(int a) \{ print(a) }\nxs = [1, 2]\n"
+    check(QuerySaid("{two}print(from x in xs select \{ A = Two(x), B = Two(\"\{x}\"), C = [1, x], D = x > 1 ? x : null })\nSay(1)\n") == "ok true")
+    check(QuerySaid("{two}print(from x in xs select \{ A = Two(x), B = Say(x) })\n") == "5 syntax: a call with a `void` success used as a value (O10)")
+    check(RowsSaid("from x in xs select \{ A = null }", "") == "2 type-mismatch: `null` has no type of its own: a nullable type takes it, `string? name = null` (N6)")
+    check(RowsSaid("from x in xs select \{ A = (int y) => y + x }", "") == "2 cannot-infer: the type arguments are neither written nor inferable from the arguments (T27)")
+    check(RowsSaid("from x in xs group by x select \{ x, S = string.Join(\"+\", list \"\{x}\") }", "") == "ok true")
+}
+
+// ---- the words that end a query --------------------------------------------------------------------------------------------------------
+
+test "`sum` and `average` add numbers, `min` and `max` order as `Sort` does (Q8, X8)" {
+    texts = "xs = [\"a\"]\n"
+    check(QuerySaid("{texts}print(from x in xs sum x)\n") == "2 type-mismatch: `sum` adds numbers, not `string` (Q8)")
+    check(QuerySaid("{texts}print(from x in xs average x)\n") == "2 type-mismatch: `average` adds numbers, not `string` (Q8)")
+    check(QuerySaid("{texts}print(from x in xs max x)\n") == "ok true")
+    check(QuerySaid("enum Plan \{ Free, Paid }\nprint(from p in [Plan.Free] max p)\n") == "2 enum-number: `max` orders the values of an enum by their numbers, and `Plan` numbers none (X8, Q8, D20)")
+    check(QuerySaid("enum E \{ A = 1, B = 2 }\nprint(from e in [E.A, E.B] max e)\n") == "ok true")
+    check(QuerySaid("print(from b in [true] min b)\n") == "1 type-mismatch: `min` does not order `bool` (X8, Q8, T18)")
+    // NaN is before every other value, as `CompareTo` has it
+    check(Writes("print(from x in [1.5, 0.5] min x)\n", "fcmp uno double"))
+    check(QuerySaid("T? Top<T>(List<T> xs) => from x in xs max x\nprint(Top([1]) ?? 0)\n") == "1 type-mismatch: `max` does not order `T` (X8, Q8, T18)")
+}
+
+test "a word that is null for no row takes no value that can be null (Q8, N1)" {
+    held = "List<int?> xs = [1, null]\n"
+    check(QuerySaid("{held}print(from x in xs first)\n") == "2 type-mismatch: `first` of `int?` cannot tell an empty source from a null (Q8)")
+    check(QuerySaid("{held}print(from x in xs min x)\n") == "2 type-mismatch: `min` of `int?` cannot tell an empty source from a null (Q8)")
+    check(QuerySaid("{held}print(from x in xs count)\n") == "ok true")
+    check(QuerySaid("xs = [1, 2]\nn = from x in xs last\nprint(n + 1)\n") == "3 nullable-unchecked: an `int?` under `+` without a check (N2)")
+    check(QuerySaid("xs = [1, 2]\nn = from x in xs sum x\nprint(n + 1)\n") == "ok true")
+}
+
+test "a `float`'s sum is added in `double` and rounded once (Q8, T2)" {
+    check(Writes("fs = [1.5f]\nprint(from f in fs sum f)\n", "fptrunc double"))
+    check(Writes("fs = [1.5f]\nprint(from f in fs sum f)\n", "fpext float"))
+    check(Writes("fs = [1.5f]\nprint(from f in fs.Parallel() sum f)\n", "fpext float"))
+    check(!Writes("fs = [1.5]\nprint(from f in fs sum f)\n", "fptrunc double"))
+}
+
+// ---- `order by`, `distinct`, `group by` and `join` -------------------------------------------------------------------------------------
+
+test "`order by` sorts the keys beside the rows' positions, and keeps the rows needed alone before `take` and `first` (Q4)" {
+    rows = "xs = [3, 1, 2]\nprint(from x in xs order by x descending"
+    check(Writes("{rows})\n", "@\"stage1.query.order#d!int\"("))
+    check(!Writes("{rows})\n", "stage1.query.few"))
+    check(Writes("{rows} take 2)\n", "@\"stage1.query.few#d!int\"("))
+    check(Writes("{rows} first)\n", "@\"stage1.query.few#d!int\"("))
+    check(Writes("{rows}, 0 - x)\n", "@\"stage1.query.order#da!int!int\"("))
+    check(Writes("{rows} where x > 1 take 2)\n", "@\"stage1.query.order#d!int\"("))
+}
+
+test "`order by` of one string or whole number sorts as `SortBy` does, with no rows of keys, and of several keys compares a string once (Q4, issue K1355)" {
+    names = "xs = [\"b\", \"a\"]\nprint(from x in xs order by x"
+    head = "define internal ptr @\"stage1.query.order#"
+    check(WritesWithin("{names})\n", "{head}a!string\"(", "call void @\"stage1.sort.keytexts\"(ptr "))
+    check(!Writes("{names})\n", "stage1.query.less"))
+    check(WritesWithin("{names} descending)\n", "{head}d!string\"(", "load %kz.str, ptr "))
+    check(!WritesWithin("{names})\n", "{head}a!string\"(", "load %kz.str, ptr "))
+    numbers = "xs = [3, 1]\nprint(from x in xs order by x"
+    check(WritesWithin("{numbers})\n", "{head}a!int\"(", "call i1 @\"stage1.sort.counted#4#4#int\"("))
+    check(WritesWithin("{numbers} descending)\n", "{head}d!int\"(", "call i1 @\"stage1.sort.counted#4#-4#int\"("))
+    check(!Writes("{numbers} take 1)\n", "stage1.sort.counted"))
+    check(!Writes("{numbers}, 0 - x)\n", "stage1.sort.counted"))
+    several = "define internal i1 @\"stage1.query.less#aa!string!string\"("
+    check(WritesWithin("{names}, \"\{x}\")\n", several, "call i32 @\"rt.common.Order."))
+    check(!WritesWithin("{names}, \"\{x}\")\n", several, "call i1 @"))
+}
+
+test "`order by` orders what `Sort` orders (Q4, X8)" {
+    check(QuerySaid("xs = [[1], [2]]\nprint(from x in xs order by x)\n") == "2 type-mismatch: `order by` does not order `List<int>` (X8, Q4, T18)")
+    check(QuerySaid("xs = [true]\nprint(from x in xs order by x)\n") == "2 type-mismatch: `order by` does not order `bool` (X8, Q4, T18)")
+    check(QuerySaid("enum Plan \{ Free, Paid }\nxs = [Plan.Free]\nprint(from x in xs order by x)\n").StartsWith("3 enum-number: `order by` orders "))
+}
+
+test "`distinct`, `group by` and `join` tell values apart as a map's keys (Q3, Q5, Q6, M9, K12)" {
+    held = "class T(mut string N) equal by N\nts = [T(\"a\")]\n"
+    check(QuerySaid("{held}print((from t in ts distinct).Count)\n") == "3 mutable-key: `distinct` holds a `T` by its hash, which an assignment of its field `N` changes: take a copy of the field (Q5, K12)")
+    check(QuerySaid("{held}print((from t in ts group by t select \{ t, N = count }).Count)\n") == "3 mutable-key: `group by` holds a `T` by its hash, which an assignment of its field `N` changes: take a copy of the field (Q6, K12)")
+    check(QuerySaid("class T(mut string N, int Id) equal by Id\nts = [T(\"a\", 1)]\nprint((from t in ts distinct).Count)\n") == "ok true")
+    check(QuerySaid("ms = [Map<string, int>()]\nprint((from m in ms distinct).Count)\n").StartsWith("2 type-mismatch: `distinct` compares with `==`, which `Map<string, int>` does not take: "))
+    check(QuerySaid("List<T> One<T>(List<T> xs) => from x in xs distinct\nprint(One([1]))\n").EndsWith("the limits of `T` do not name `Key`: write `T: Key` where it is declared (T19) (Q5, T18)"))
+    check(QuerySaid("List<T> One<T: Key>(List<T> xs) => from x in xs distinct\nprint(One([1]))\n") == "ok true")
+}
+
+test "the lists and the map that keep the rows of a `join`'s second source take room for each row in front of the loop over it (Q3)" {
+    held = "xs = [1, 2]\nmut m = Map<int, int>()\nm[1] = 2\n"
+    for source in ["y in xs on x == y", "y in xs.Parallel() on x == y", "y in m on x == y.Key", "y in 1..3 on x == y", "y in 1L..<3L on y == x", "y in (from z in xs where z > 1) on x == y"] {
+        joined = "{held}print(from x in xs join {source} count)\n"
+        check(TimesWritten(joined, " = call ptr @\"stage1.room.list\"(i64 ") == 2 && TimesWritten(joined, " = call ptr @\"stage1.room.map\"(i64 ") == 1)
+        check(TimesWritten(joined, " = udiv i64 1048576, ") == 1 && !Writes(joined, "  ; room "))
+    }
+
+    check(!Writes("{held}print(from x in xs from y in m order by x select x + y.Key)\n", "stage1.room."))
+}
+
+test "a `join` compares two types that `==` compares, and `join o?` keeps a row without one beside it (Q3)" {
+    ys = "ys = [2]\nzs = [\"a\"]\n"
+    check(RowsSaid("from x in xs join y in ys on x == y select x + y", "ys = [2]\n") == "ok true")
+    check(RowsSaid("from x in xs join y? in ys on x == y select x + y", "ys = [2]\n") == "3 nullable-unchecked: an `int?` under `+` without a check (N2)")
+    check(RowsSaid("from x in xs join y? in ys on x == y select x + (y ?? 0)", "ys = [2]\n") == "ok true")
+    check(RowsSaid("from x in xs join z in zs on x == z select ys[0]", ys) == "4 type-mismatch: `join` compares an `int` with a `string` (Q3)")
+}
+
+test "after `group by` a row has its keys, and the words that read the group's rows (Q6)" {
+    check(RowsSaid("from x in xs group by K = x select \{ K, N = count, S = sum x, L = list x, F = first x, A = average x }", "") == "ok true")
+    check(RowsSaid("from x in xs group by K = x select x", "") == "2 unknown-name: `x` has no one value after `group by`; `list x` gives the rows of the group (Q6)")
+    check(RowsSaid("from x in xs group by K = x select \{ K, N = (from y in list x where y > 1 count), M = count }", "") == "ok true")
+    check(RowsSaid("from x in xs group by K = x where (from i in 1..count sum i) > 1 select K", "") == "ok true")
+    check(RowsSaid("from x in xs group by K = x select \{ K, N = (from y in list x where count > 1 count) }", "").StartsWith("2 unknown-name: "))
+    check(RowsSaid("from x in xs group by K = x select \{ K, S = sum \"a\" }", "") == "2 type-mismatch: `sum` adds numbers, not `string` (Q8)")
+    check(QuerySaid("xs = [1]\ncount = 3\nprint(from x in xs group by x select \{ x, N = count })\nprint(count)\n") == "3 redeclared: `count` is a variable here and the count of the group (Q6, V9)")
+}
+
+// ---- `delete` and `update` ---------------------------------------------------------------------------------------------------------------
+
+test "`delete` and `update` change a list that is `mut`, and `update` gives a row of its type (Q9, M5, K1)" {
+    check(QuerySaid("xs = [1]\nfrom x in xs delete\nprint(xs)\n") == "2 mut-required: `delete` changes `xs`, which is not `mut` (Q9, M5)")
+    check(QuerySaid("mut n = 3\nfrom i in n delete\nprint(n)\n") == "2 type-mismatch: `from` cannot read an `int`: it reads a list, a range, a map or a parallel view (Q2)")
+    check(QuerySaid("mut xs = [1]\nfrom x in xs update \"a\"\nprint(xs)\n") == "2 type-mismatch: `update` gives a `string` for a row of type `int` (Q9, T1)")
+    check(QuerySaid("mut xs = [1]\nn = from x in xs where x > 1 update x + 1\nprint(n)\n") == "ok true")
+    // N3: a variable of a nullable type known not to be null, as a field of one
+    some = "mut List<int>? xs = [1]\nif xs != null \{\n    from x in xs END\n    print(xs.Count)\n}\n"
+    check(QuerySaid(some.Replace("END", "delete")) == "ok true")
+    check(QuerySaid(some.Replace("END", "update x + 1")) == "ok true")
+    check(QuerySaid("mut List<int>? xs = [1]\nfrom x in xs delete\nprint(xs)\n") == "ok true")
+    check(QuerySaid("List<int>? Some(int n) => n > 5 ? null : [n]\nmut xs = Some(1)\nfrom x in xs delete\nprint(xs)\n") == "3 nullable-unchecked: a `List<int>?` walked without a check (N2)")
+    shop = "class Shop(MUT List<int> Items) \{\n    pub int Gone() => from i in Items where i > 1 delete\n}\nprint(Shop([1]).Gone())\n"
+    check(QuerySaid(shop.Replace("MUT ", "mut ")) == "ok true")
+    check(QuerySaid(shop.Replace("MUT ", "")).StartsWith("2 assign-immutable: "))
+    check(QuerySaid("mut xs = [1]\nf = () => from x in xs delete\nprint(f())\n") == "2 capture-assign: a lambda reads `xs` and cannot assign it (F11)")
+}
+
+test "a statement that holds an item of a list takes no query that changes the list (Q9, M7)" {
+    held = "mut xs = [\"a\"]\nstring Two(string a, int n) => \"\{a}\{n}\"\n"
+    said = "3 changed-while-held: an item of `xs` is still in use while an assignment changes `xs`, and a `string` is not copied: copy it into a variable of its own on a line before (M7)"
+    check(QuerySaid("{held}print(Two(xs[0], from x in xs delete))\n") == said)
+    check(QuerySaid("{held}print(Two(\"b\", from x in xs delete))\n") == "ok true")
+    // the rows a query reads hold what they read themselves
+    check(QuerySaid("mut xs = [1, 2]\nr = from x in xs select \{ x, G = from y in xs where y == x delete }\nprint(r)\n") == "ok true")
+}
+
+// ---- where a query stands ----------------------------------------------------------------------------------------------------------------
+
+test "a `for` over a query reads its rows with no list, and one over a sorted query reads them in place (Q1)" {
+    loop = "for i in from i in 1..9 where i > 1 \{ print(i) }\n"
+    check(Verdict(loop) == "ok true")
+    check(!Writes(loop, "std.ListAllocate."))
+    check(Writes(loop.Replace(" where i > 1", " order by i"), "std.ListAllocate."))
+    check(QuerySaid("xs = [1]\nfor x in from x in xs \{ x = 2 }\n").StartsWith("2 assign-immutable: "))
+    check(QuerySaid("xs = [1]\nfor k, v in from x in xs \{ print(k + v) }\n") == "2 type-mismatch: two names walk the entries of a map, not a `List<int>` (C6)")
+    check(QuerySaid("xs = [1]\nfor x in from x in xs where x > 0 \{\n    if x == 1 \{ continue }\n    break\n}\n") == "ok true")
+}
+
+test "a query in the body of a keyword and in its slot reads the names of its own place (Q1, K15)" {
+    twice = "keyword twice <int e> \{ print(e + e) }\nxs = [1, 2]\ntwice from x in xs sum x\n"
+    check(QuerySaid(twice) == "ok true")
+    total = "keyword total <List<int> list> \{ from x in list sum x }\nx = total [1, 2]\nprint(x)\nprint(total [3])\n"
+    check(QuerySaid(total) == "ok true")
+    rows = "keyword rows <List<int> list> <block do> \{\n    for x in from x in list where x > 1 select x * 2 \{ do }\n}\nx = 3\nrows [1, 2] \{ print(x) }\n"
+    check(QuerySaid(rows) == "ok true")
+}
+
+test "a query whose value can hold a function stands where nothing around it changes a variable, and is not read elsewhere (Q1, F15, M7)" {
+    check(QuerySaid("mut n = 1\nxs = [1]\nn = (from x in xs select (int y) => x + y)[0](1)\nprint(n)\n") == "3 not supported: a query whose value can hold a function, inside an expression that may change a variable")
+    check(QuerySaid("xs = [1]\nfs = from x in xs select (int y) => x + y\nprint(fs[0](1))\n") == "ok true")
+    check(QuerySaid("xs = [1]\nf = (from x in xs select (int y) => x + y)[0]\nprint(f(1))\n") == "ok true")
+}
+
+// ---- moves and parallel views ----------------------------------------------------------------------------------------------------------
+
+test "what a query gives reaches the rows it read, and what it made it alone holds (Q1, U12)" {
+    head = "class Box(mut int N)\nvoid Take(move List<Box> bs) \{ print(bs.Count) }\n"
+    some = "{head}boxes = [Box(1)]\nsome = from b in boxes where b.N > 0\nTake(move some)\nprint(boxes.Count)\n"
+    check(QuerySaid(some).StartsWith("6 used-after-move: `boxes` is used after `move some` at line 5, which ended every path into the value `boxes` reaches; "))
+    check(QuerySaid("{head}ns = [1]\nsome = from n in ns select Box(n)\nTake(move some)\nprint(ns.Count)\n") == "ok true")
+    check(QuerySaid("{head}ns = [1]\nTake(move (from n in ns select Box(n)))\nprint(ns.Count)\n") == "ok true")
+    groups = "{head}boxes = [Box(1)]\nfor g in from b in boxes group by K = b.N select \{ K, Bs = list b } \{\n    Take(move g.Bs)\n}\n"
+    check(QuerySaid(groups).StartsWith("4 used-after-move: a row of the query is used after `move g.Bs` at line 5"))
+}
+
+test "a clause of a query over a parallel view takes a mutable instance from around it only after `copy` (Z12, U12)" {
+    head = "class Box(mut int N)\nint Read(Box b) => b.N\nxs = [1, 2]\none = Box(3)\n"
+    said = "5 capture-needs-word: a clause of a query over a parallel view takes `one`, which reaches an instance of `Box`, whose field `N` is `mut`, only with `copy` before it, for a deep copy (Z12, U12)"
+    check(QuerySaid("{head}print(from x in xs.Parallel() where x > one.N select x)\n") == said)
+    check(QuerySaid("{head}print(from x in xs.Parallel() where x > Read(copy one) select x)\n") == "ok true")
+    check(QuerySaid("{head}print(from x in xs where x > one.N select x)\n") == "ok true")
+    check(QuerySaid("{head}print(from x in xs.Parallel() select x take one.N)\n") == said)
+}
+
+test "a clause of a query over a parallel view changes nothing around it and names no member (Z12, F11)" {
+    hit = "int Hit(mut List<int> seen, int n) \{\n    seen.Add(n)\n    return n\n}\nmut hits = [0]\nxs = [1]\n"
+    check(QuerySaid("{hit}print(from x in xs.Parallel() select Hit(mut hits, x))\n") == "7 capture-assign: a clause of a query over a parallel view cannot pass `hits` as `mut`, which is declared before the query, since its rows are read at once (Z12, F11)")
+    // the start value, a count and the rows of a `join` that is no view are read once, in front of the loop over the view
+    for once in ["aggregate Hit(mut hits, 1), (a, b) => a + b", "take Hit(mut hits, 1)", "join y in xs on x == Hit(mut hits, y) select y"] {
+        check("{once}: {QuerySaid("{hit}print(from x in xs.Parallel() {once})\n")}" == "{once}: ok true")
+    }
+
+    // a clause in front of the view is read for each of its rows
+    for source in ["xs", "1..2"] {
+        said = QuerySaid("{hit}print(from x in {source} where Hit(mut hits, x) > 0 from y in xs.Parallel() select y)\n")
+        check(said.StartsWith("7 capture-assign: a clause of a query over a parallel view cannot pass `hits` as `mut`"))
+    }
+
+    box = "class Box(mut int N)\nint Take(move Box x) => x.N\n"
+    check(QuerySaid("{box}print(from b in [Box(1)].Parallel() sum Take(move b))\n") == "3 not supported: `move b` in a clause of a query over a parallel view (Z12, U12)")
+    check(QuerySaid("{box}print(from b in [Box(1)] sum Take(move b))\n") == "ok true")
+    check(QuerySaid("{hit}print(from x in xs select Hit(mut hits, x))\n") == "ok true")
+    all = "class Box(mut int N) \{\n    pub int All(List<int> xs) => from x in xs.Parallel() where x > N sum x\n}\nprint(Box(1).All([1, 2]))\n"
+    check(Verdict(all) == "2 not supported")
+    check(Verdict(all.Replace(".Parallel()", "")) == "ok true")
+}
+
+test "a query runs no code of the program between a check against null and what the check holds for (N3, N9)" {
+    head = "class A(mut string? E)\na = A(\"x\")\nmut xs = [1]\n"
+    for ending in ["sum", "count", "any x > 1", "select x", "join y in [1] on x == y select y"] {
+        said = QuerySaid("{head}if a.E != null \{\n    print(from x in xs {ending})\n    print(a.E.Bytes.Count)\n}\n")
+        check("{ending}: {said}" == "{ending}: ok true")
+    }
+
+    touched = "{head}int Off(A one) \{\n    one.E = null\n    return 1\n}\nif a.E != null \{\n    print(from x in xs sum Off(a))\n    print(a.E.Bytes.Count)\n}\n"
+    check(Verdict(touched) == "10 nullable-unchecked")
+}
+
+test "no `break`, `continue` or `return` leaves a query over a parallel view (Z12)" {
+    text = "xs = [\"1\"]\nouter: for i in 1..2 \{\n    n = from x in xsVIEW select int.Parse(x) else \{ ParseError => continue outer }\n    print(n)\n}\n"
+    check(Verdict(text.Replace("VIEW", ".Parallel()")) == "3 not supported")
+    check(Verdict(text.Replace("VIEW", "")) == "ok true")
+    // with a second `from` too
+    for name in [".Parallel()", ""] {
+        said = name == "" ? "ok true" : "3 not supported"
+        for jump in ["break outer", "continue outer"] {
+            read = "(int.Parse(x) else \{ ParseError => {jump} })"
+            for rest in ["from y in [1, 2] where {read} > y select x", "from y in (from z in [1, 2] where {read} > z select z) select x", "from y in [1, 2] select {read} + y"] {
+                jumps = "xs = [\"1\"]\nouter: for i in 0..1 \{\n    n = from x in xs{name} {rest}\n    print(n)\n}\n"
+                check("{name} {jump} {rest}: {Verdict(jumps)}" == "{name} {jump} {rest}: {said}")
+            }
+        }
+    }
+
+    far = "int | ParseError Far(List<string> xs) \{\n    ns = from x in xsVIEW from y in [1, 2] where (int.Parse(x) else \{ ParseError e => return e }) > y select x\n    return ns.Count\n}\nprint(Far([\"1\"]) else \{ ParseError => -1 })\n"
+    check(Verdict(far.Replace("VIEW", ".Parallel()")) == "2 not supported")
+    check(Verdict(far.Replace("VIEW", "")) == "ok true")
+}

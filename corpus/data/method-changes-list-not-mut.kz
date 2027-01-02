@@ -1,0 +1,12 @@
+// expect: error mut-required at 6
+// rules: D16, M5
+
+data Shelf(List<string> Titles) {
+    pub void Take(string title) {
+        Titles.Add(title)
+    }
+}
+
+mut shelf = Shelf(["Dune"])
+shelf.Take("Emma")
+print(shelf)

@@ -1,0 +1,10 @@
+// expect: error syntax at 6
+// rules: E4
+
+// `static` stands before a member of a type's body and says nothing of a type, whose uses give no error of their own: the class is
+// written without the word, and its members are `static`
+static class Money {
+    pub static int Cents(int euros) => euros * 100
+}
+
+print(Money.Cents(3))

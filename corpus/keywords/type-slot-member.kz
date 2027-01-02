@@ -1,0 +1,11 @@
+// expect: error unknown-name at 8
+// allow: keywords
+// rules: J8
+
+// at the declaration `K` is a type parameter with no limit, which has no member, though the use's `string` has `ToUpper`
+keyword shout <type K> <K x> {
+    K y = x
+    print(y.ToUpper())
+}
+
+shout "abc"

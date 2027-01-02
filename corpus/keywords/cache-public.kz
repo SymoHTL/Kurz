@@ -1,0 +1,10 @@
+// expect: error syntax at 9
+// rules: J16
+
+// no word for who sees it stands before the line: `pub` begins a type or a function
+data User(int Id)
+
+data Name(string Text)
+
+pub cache names<User, Name> for 5min
+print(1)

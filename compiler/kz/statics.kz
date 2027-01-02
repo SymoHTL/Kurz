@@ -1,0 +1,633 @@
+// ---- the `static` fields computed at their first read (K18, K20) -----------------------------------------------------------------------
+
+// Section 4 (issue K1299): a `static` field whose initial value is no constant is computed at its first read, as Rust computes a `static` of a
+// `LazyLock`. A function of its class, which no name of a program calls, holds the value as its body (FirstRead). The field is a global with an
+// entry of the runtime's beside it, whose word each read loads with acquire and, where the global holds the value, goes on (ComputedRead); any
+// other read calls the field's own function of the module, `static.first`, which asks the runtime who computes (`StaticEntered`), runs that
+// code and copies what it gives into a heap that no actor owns, each of its counts the mark of a constant held for ever (FirstBody), so that a
+// read shares the value and no thread changes a count.
+
+// K20: the name of the function that computes the field, its own with a mark no name of a program holds (TraceName).
+string ComputerOf(Static s) => "{s.Owner}.{s.Id}'"
+
+// The name of a unit as an error says it: without the place of the function, and a field's for the function that computes it.
+string UnitNamed(string unit) {
+    name = unit.Split("@")[0]
+    return name.EndsWith("'") ? name.Substring(0, name.Bytes.Count - 1) : name
+}
+
+// K20: the place of that function among the file's.
+int ComputerAt(Emit e, int at) => FindFunction(e, ComputerOf(e.Statics[at]))
+
+// K20: whether the program has a field computed at its first read.
+bool HasFirstReads(Emit e) => e.CountAt.ContainsKey("first reads")
+
+// ---- the type of a field ------------------------------------------------------------------------------------------------------------------
+
+// K18: the first type that a value of the type is or holds, in the order of its parts, of the kind asked for, "" with none: a class (0), whose
+// instance lives in one actor's heap; an interface or a function (1), whose value may hold an instance whatever the program puts there; and what
+// no `static` field holds (2), a value of the system or of one actor, a secret, whose memory is cleared with its last copy (H8), and raw memory.
+string HeldOfKind(Emit e, Type type, int kind, mut Map<string, int> walked) {
+    name = TypeName(type)
+    mut found = false
+    match type {
+        WeakOf w => {
+            if kind == 0 {
+                return w.Target
+            }
+        }
+        DataOf => found = kind == 0 ? IsClass(e, type) && !IsFace(e, name) : kind == 1 && IsFace(e, name)
+        FunOf => found = kind == 1
+        else => found = false
+    }
+
+    if kind == 2 {
+        found = IsResource(type) || type == BuilderType() || IsReference(type) || IsPointer(type) || IsCFunction(type) || IsVector(type) || IsAtom(type) || IsSecret(type)
+    }
+
+    if found {
+        return name
+    }
+
+    if walked.ContainsKey(name) || IsClass(e, type) {
+        return ""
+    }
+
+    walked[name] = 1
+    for part in HeldTypes(e, type) {
+        if !IsEmpty(part) {
+            held = HeldOfKind(e, part, kind, mut walked)
+            if held != "" {
+                return held
+            }
+        }
+    }
+
+    return ""
+}
+
+string HeldBy(Emit e, Type type, int kind) {
+    mut walked = Map<string, int>()
+    held = HeldOfKind(e, type, kind, mut walked)
+    return held
+}
+
+// K18, O2: the type a `static` field is written with, as the C# checker's `JudgeStaticFieldType` reads it.
+void | Fail StaticType(Emit e, Static s, Type type) {
+    if type == VoidType() {
+        return Fail(s.Line, "syntax", "`void` is no type of a field (F4)")
+    }
+
+    instance = HeldBy(e, type, 0)
+    if instance != "" {
+        return Fail(s.Line, "static-state", "the `static` field `{s.Id}` would hold an instance of `{instance}`, which lives in one actor's heap: a `static` field holds an immutable value no actor owns (K18)")
+    }
+
+    if HeldBy(e, type, 1) != "" {
+        return MayHoldInstance(s, type)
+    }
+
+    if HeldBy(e, type, 2) != "" {
+        return Unsupported(s.Line, "a `static` field of type `{Written(type)}`, which is or holds a handle, a hasher, a builder of texts, a command, a child, an actor's reference, a secret, a pointer, a vector or an atomic (K18)")
+    }
+
+    if IsUnnamed(e, type) && !IsNullable(e, type) {
+        return Unsupported(s.Line, "a `static` field of type `{Written(type)}`, a union that no declaration names, whose cases after the first are failures (K18, O2)")
+    }
+}
+
+// K18: a `static` field whose written type is or holds an interface's type, a function's or a type parameter, which can hold an instance of a class.
+Fail MayHoldInstance(Static s, Type type) => Fail(s.Line, "static-state", "the `static` field `{s.Id}` is of type `{Written(type)}`, which may hold a class instance whatever the program puts there: a `static` field is read by its written type (K18)")
+
+// ---- a constant or not --------------------------------------------------------------------------------------------------------------------
+
+// K20: whether the form of an initial value is one that folds where its parts are constants, as the C# checker's `MayFold` reads it; a value of any
+// other form is computed at the first read, with no look at it as a constant.
+bool MayFold(Expr x) => match x {
+    Num => true
+    Str => true
+    Truth => true
+    Letter => true
+    Name => true
+    Member m => MayFold(m.Target)
+    Unary u => MayFold(u.Operand)
+    Infix b => MayFold(b.Left) && MayFold(b.Right)
+    Call c => (c.Callee == "( " || IsNumberWord(c.Callee) || c.Callee == "duration") && EachFolds(c.Args)
+    else => false
+}
+
+bool EachFolds(List<Expr> parts) {
+    for x in parts {
+        if !MayFold(x) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// K20: what is said within the reading of a constant where the value is none (FoldedStatic), which no program sees.
+Fail NoFold(Expr x) => Fail(LineOf(x), "first read", "")
+
+bool IsNoFold(Fail f) => f.Id == "first read"
+
+// F12, R13: the error of a reading of a constant in another place than a `static` field's value, where nothing computes one that is none.
+Fail Unfolded(Fail f, string what) => IsNoFold(f) ? Unsupported(f.Line, what) : f
+
+// K18, K20, F12: the constant that the initial value of the field is, or one not read where it is none. One of a union's type keeps the type of the case
+// it is, and each read converts it (StaticRead). What the value would emit is taken back.
+Constancy | Fail FoldedStatic(Emit e, Static s) {
+    none = Constancy(false, Value(NoType(), "", false), s.Value)
+    line = LineOf(s.Value)
+    constant = Constants(e, s.Value) else {
+        Fail f => {
+            if IsNoFold(f) {
+                return none
+            }
+
+            return f
+        }
+    }
+    before = e.Body.Bytes.Count
+    read = Given(e, constant, s.Type)
+    fixed = e.Body.Bytes.Count == before
+    given = Coerce(e, read, s.Type, line)
+    if IsUnion(s.Type) {
+        if IsNullName(constant) {
+            // `null` of the field's type is what each read makes
+            return Constancy(true, Value(NullType(), "null", true), constant)
+        }
+
+        return fixed ? Constancy(true, read, constant) : none
+    }
+
+    if e.Body.Bytes.Count != before {
+        return none
+    }
+
+    if IsInteger(s.Type) || IsFraction(s.Type) {
+        // a constant of the field's type, whose value the conversion does not change
+        return Constancy(true, given, Call(line, TypeName(s.Type), [constant]))
+    }
+
+    return read.Type == s.Type ? Constancy(true, given, constant) : none
+}
+
+// K20: the field computed at its first read: its function, of its class and with no parameters, whose body is the value, so that all that follows
+// calls follows the read.
+void | Fail FirstRead(Emit e, int at) {
+    s = e.Statics[at]
+    line = LineOf(s.Value)
+    if s.Owner.Contains("<") {
+        return Unsupported(line, "the initial value of the `static` field `{s.Id}` of the generic class `{Stem(s.Owner)}`, which is no constant (K18, T19)")
+    }
+
+    if IsActor(e, s.Owner) {
+        return Unsupported(s.Line, "a `static` field of an actor that is no constant (U1, K20)")
+    }
+
+    mut body = List<Stmt>()
+    body.Add(Return(line, true, s.Value))
+    f = Function(s.Line, s.Type, ComputerOf(s), List<Param>(), Block(body), s.Pub, false)
+    e.FunctionAt[f.Id] = e.Functions.Count
+    e.Functions.Add(f)
+    e.Constant[at] = Constancy(true, Value(NoType(), "", false), s.Value, true)
+    e.CountAt["first reads"] = 1
+    LaidByFirstReads(e)
+}
+
+// K20: the families of `data` blocks among what the fields computed at their first read hold, whose counts can be the mark of a constant (HoldsUnit).
+void LaidByFirstReads(Emit e) {
+    mut walked = Map<string, int>()
+    for i in 0..<e.Statics.Count {
+        if i < e.Constant.Count && e.Constant[i].First {
+            LaidWithin(e, e.Statics[i].Type, mut walked)
+        }
+    }
+}
+
+void LaidWithin(Emit e, Type type, mut Map<string, int> walked) {
+    name = TypeName(type)
+    if walked.ContainsKey(name) {
+        return
+    }
+
+    walked[name] = 1
+    if IsData(type) {
+        e.CountAt["laid {TypeName(Family(e, type))}"] = 1
+    }
+
+    for part in HeldTypes(e, type) {
+        if !IsEmpty(part) {
+            LaidWithin(e, part, mut walked)
+        }
+    }
+}
+
+// ---- a read -------------------------------------------------------------------------------------------------------------------------------
+
+// K7, K18: the place of the `static` field that the expression reads, by its name alone inside its class or as `T.F`, -1 where another value stands.
+int StaticOf(Emit e, Expr x) {
+    mut at = -1
+    match x {
+        Name n => {
+            if Find(e, n.Id) < 0 && InReach(e, n.Id) < 0 {
+                at = StaticHere(e, n.Id)
+            }
+        }
+        Member m => {
+            owner = Root(m.Target)
+            if owner != "" && Find(e, owner) < 0 && InReach(e, owner) < 0 && StaticHere(e, owner) < 0 {
+                at = e.StaticAt["{owner}.{m.Id}"] ?? -1
+            }
+        }
+        else => at = -1
+    }
+
+    return at
+}
+
+// K18: the `static` field that a path of fields, items and entries starts at, -1 where another value stands there: nothing on such a path changes, since
+// no value the field holds is an instance.
+int StaticStart(Emit e, Expr path) {
+    mut at = StaticOf(e, path)
+    if at < 0 {
+        match path {
+            Member m => at = StaticStart(e, m.Target)
+            Call c => {
+                if c.Callee == "( " || c.Callee.StartsWith("[]") {
+                    at = StaticStart(e, c.Args[0])
+                }
+            }
+            else => at = -1
+        }
+    }
+
+    return at
+}
+
+// K18, M4, M5: the refusal of a change of the `static` field at the place: of a write, or of a call that `what` names.
+Fail StaticChanged(Emit e, int at, string id, int line, string what) {
+    name = e.Statics[at].Id
+    if id == "assign-immutable" {
+        return Fail(line, id, "`{name}` is a `static` field, which holds one immutable value for the program: nothing assigns it (K18)")
+    }
+
+    return Fail(line, id, "{what}, and `{name}` is a `static` field, which holds one immutable value for the program (M5, K18)")
+}
+
+// K18: a read of a `static` field: the constant its initial value is, a value of its type and no constant to the code that reads it, as a C# `static
+// readonly` field is none, or what the first read computed (K20); read as the type a test showed (N3), since no code assigns the field.
+Value | Fail StaticRead(Emit e, int at, Expr read) {
+    s = e.Statics[at]
+    c = e.Constant[at]
+    if c.First {
+        return Narrowed(e, read, Value(s.Type, ComputedRead(e, at, LineOf(read)), false))
+    }
+
+    if IsUnion(s.Type) {
+        return Narrowed(e, read, Coerce(e, c.Value, s.Type, LineOf(read)))
+    }
+
+    return Value(s.Type, c.Value.Ir, false)
+}
+
+string StaticGlobal(int at) => "@\"static.value.{at}\""
+
+string StaticEntry(int at) => "@\"static.entry.{at}\""
+
+// K20: a read of a field computed at its first read: its value, a constant to every reader, computed before it where no read did. The read is a call of
+// the field's function to all that follows calls (Symbol), which ends what a call ends (N9).
+string ComputedRead(Emit e, int at, int line) {
+    e.Graph.Given = List<string>()
+    Symbol(e, e.Functions[ComputerAt(e, at)])
+    key = "static.first.{at}"
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        e.Others.Add(key)
+    }
+
+    At(e, line)
+    stands = Label(e)
+    first = Label(e)
+    word = Got(e, "load atomic i32, ptr {StaticEntry(at)} acquire, align 8")
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {word}, 1")}, label %{stands}, label %{first}")
+    Open(e, first)
+    Line(e, "  call void @\"stage1.{key}\"({Site(e, line)})")
+    Line(e, "  br label %{stands}")
+    Open(e, stands)
+    CallRan(e, null)
+    return Got(e, "load {Ir(e.Statics[at].Type)}, ptr {StaticGlobal(at)}")
+}
+
+// K20: `static.first.N`, the function a read calls that finds no value, for the place `%a0` and `%a1`: the value computed where the runtime says that
+// this read does, copied into a heap of its own where it holds a block (CrossBody, `keep.into`), and let go of.
+void FirstBody(Emit e, string key) {
+    at = int.Parse(After(key, 13)) else { ParseError p => 0 }
+    type = e.Statics[at].Type
+    computes = Label(e)
+    stands = Label(e)
+    asked = Got(e, "call i1 {Fn(e, "rt.common.StaticEntered.")}(ptr {StaticEntry(at)}, %kz.str %a0, i32 %a1)")
+    Line(e, "  br i1 {asked}, label %{computes}, label %{stands}")
+    Open(e, computes)
+    given = Got(e, "call {Ir(type)} @\"{OwnKey(e, e.Functions[ComputerAt(e, at)])}\"()")
+    if Counted(e, type) {
+        from = NewSlot(e, Ir(type))
+        Line(e, "  store {Ir(type)} {given}, ptr {from}")
+        session = Session(e, Got(e, "call ptr {Fn(e, "rt.common.StaticHeapNew.")}()"), 1)
+        Line(e, "  call void {OtherHelper(e, "cross.run", StringType())}(ptr {StaticGlobal(at)}, ptr {from}, ptr {OtherHelper(e, "keep.into", type)}, ptr {session})")
+        Released(e, Value(type, given, false))
+    } else {
+        Line(e, "  store {Ir(type)} {given}, ptr {StaticGlobal(at)}")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.StaticLanded.")}(ptr {StaticEntry(at)})")
+    Line(e, "  br label %{stands}")
+    Open(e, stands)
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{key}\"(%kz.str %a0, i32 %a1) noinline cold \{")
+}
+
+// K20: the global of each field computed at its first read that the program reads, and its entry, which the runtime reads (`StaticEntered`): its word, the
+// thread that computes it, the entry around it, the field's name, its failure, the entry the thread waits for, and the process.
+void StaticGlobals(Emit e) {
+    for at in 0..<e.Statics.Count {
+        if e.CountAt.ContainsKey("static.first.{at}") {
+            s = e.Statics[at]
+            name = Constant(e, "{s.Owner}.{s.Id}")
+            Global(e, "{StaticGlobal(at)} = internal global {Ir(s.Type)} zeroinitializer\n")
+            Global(e, "{StaticEntry(at)} = internal global \{ i32, ptr, ptr, %kz.str, ptr, ptr, i64 } \{ i32 0, ptr null, ptr null, %kz.str {name}, ptr null, ptr null, i64 0 }, align 8\n")
+        }
+    }
+}
+
+// ---- a wait in the code of an initial value ----------------------------------------------------------------------------------------------
+
+// K20: the code read waits at the line for another actor, a file, a child, the network, the clock or the pieces of a `parallel` form, which the code of an
+// initial value does not: noted for the calls that lead to it (StaticPaths), and before the wait the runtime's test (`StaticWaits`), which meets the
+// one that a call through an interface or a function value reaches. The test stands only in a program with a field computed at its first read.
+void WaitsHere(Emit e, int line, string what) {
+    if !HasFirstReads(e) {
+        return
+    }
+
+    from = UnitRead(e)
+    if from != "" {
+        e.Graph.Waits.Add(Deed(from, line, what))
+    }
+
+    At(e, line)
+    Line(e, "  call void {Fn(e, "rt.common.StaticWaits.")}({Site(e, line)})")
+}
+
+// K20: a call of a member as the text of `static-wait` names it, `file.Read` or, on another value than a name's, `Read`.
+string CalledName(Call m) {
+    id = Bare(After(m.Callee, 1))
+    root = m.Args.Count > 0 ? Root(m.Args[0]) : ""
+    return root == "" ? id : "{root}.{id}"
+}
+
+// K20: the units each unit surely runs, in the order of its code, as the C# checker's `ThrowSets.Statics` follows them: a call that the value at run time
+// picks, of a function value, of a `virtual` method or of an interface's, is on no path, and what the module writes for a type is no unit of its own.
+// `Refused` has the fields of the cycles told already.
+class StaticWalk(mut Map<string, List<string>> Next, mut Map<string, int> Fields, mut Map<string, int> Waits, mut Map<string, int> Refused)
+
+bool SurelyRuns(Emit e, Passage p) {
+    if !p.Runs || p.To == "" || p.From.StartsWith("text ") || p.To.StartsWith("text ") || p.To.StartsWith("crash ") || p.To.StartsWith("when ") {
+        return false
+    }
+
+    at = UnitPlace(e, p.To)
+    if at < 0 || !p.To.Contains(".") || p.To.Contains(".new ") || IsStatic(e.Functions[at]) {
+        return true
+    }
+
+    f = e.Functions[at]
+    return e.RecordAt.ContainsKey(OwnerOf(f)) && !IsFace(e, OwnerOf(f)) && !Overridable(e, f)
+}
+
+void Surely(StaticWalk walk, string from, string to) {
+    mut next = walk.Next[from] ?? List<string>()
+    next.Add(to)
+    walk.Next[from] = next
+}
+
+StaticWalk StaticWalked(Emit e) {
+    mut walk = StaticWalk(Map<string, List<string>>(), Map<string, int>(), Map<string, int>(), Map<string, int>())
+    for p in e.Graph.Passages {
+        if SurelyRuns(e, p) {
+            Surely(walk, p.From, p.To)
+        }
+    }
+
+    // the code that spawns an actor, or sends a `per node` one its first message, runs the actor's construction on its own stack
+    for h in e.Graph.Hails {
+        if h.Kind == 2 || h.Kind == 3 {
+            Surely(walk, h.From, h.To)
+        }
+    }
+
+    for i in 0..<e.Statics.Count {
+        if e.Constant[i].First {
+            walk.Fields[UnitOf(e.Functions[ComputerAt(e, i)])] = i
+        }
+    }
+
+    for i in 0..<e.Graph.Waits.Count {
+        w = e.Graph.Waits[i]
+        if !walk.Waits.ContainsKey(w.From) {
+            walk.Waits[w.From] = i
+        }
+    }
+
+    return walk
+}
+
+// The units that the code of the unit runs, through what the module writes for a type, each once.
+List<string> RunByUnit(StaticWalk walk, string unit) {
+    mut met = List<string>()
+    mut pending = walk.Next[unit] ?? List<string>()
+    mut through = Map<string, int>()
+    mut at = 0
+    while at < pending.Count {
+        to = pending[at]
+        at = at + 1
+        if through.ContainsKey(to) {
+            continue
+        }
+
+        through[to] = 1
+        if to.StartsWith("helper ") {
+            written = walk.Next[to] ?? List<string>()
+            for k in 0..<written.Count {
+                pending.Insert(at + k, written[k])
+            }
+        } else {
+            met.Add(to)
+        }
+    }
+
+    return met
+}
+
+// K20: the shortest way from the unit back to itself where it `circles`, through no field that a cycle told already has, else to a unit that waits with
+// no other field on the way, the units on it with both ends; none with no way.
+List<string> StaticWay(StaticWalk walk, string from, bool circles) {
+    mut before = Map<string, string>()
+    mut pending = [from]
+    mut at = 0
+    if !circles && walk.Waits.ContainsKey(from) {
+        return pending
+    }
+
+    while at < pending.Count {
+        here = pending[at]
+        at = at + 1
+        for to in RunByUnit(walk, here) {
+            if circles && walk.Refused.ContainsKey(to) {
+                continue
+            }
+
+            if circles ? to == from : (!walk.Fields.ContainsKey(to) && walk.Waits.ContainsKey(to)) {
+                mut way = [to, here]
+                mut back = here
+                while back != from {
+                    back = before[back] ?? from
+                    way.Add(back)
+                }
+
+                way.Reverse()
+                return way
+            }
+
+            if to != from && !before.ContainsKey(to) && (circles || !walk.Fields.ContainsKey(to)) {
+                before[to] = here
+                pending.Add(to)
+            }
+        }
+    }
+
+    return List<string>()
+}
+
+// K20: the way as its error tells it: "`A` reads `B`, which calls `F`, which reads `A`".
+string WayTold(Emit e, StaticWalk walk, List<string> way) {
+    mut told = StaticSaid(e, way[0])
+    for k in 1..<way.Count {
+        named = StaticSaid(e, way[k])
+        verb = walk.Fields.ContainsKey(way[k]) ? "reads" : (named.StartsWith("`") ? "calls" : "runs")
+        told = "{told}{(k == 1 ? "" : ", which")} {verb} {named}"
+    }
+
+    return told
+}
+
+// K20: the place of the first function of the library on a way, -1 for none.
+int FirstOfStd(Emit e, List<string> way) {
+    for k in 0..<way.Count {
+        at = UnitPlace(e, way[k])
+        if at >= 0 && InStd(e.Files, e.Functions[at].Line) {
+            return k
+        }
+    }
+
+    return -1
+}
+
+// K20: a unit as the C# checker's `NameOf` names it: a method with its type's name, a type and a function without its type arguments.
+string StaticSaid(Emit e, string unit) {
+    if unit.StartsWith("lambda ") {
+        return "a lambda"
+    }
+
+    id = unit.Split("@")[0]
+    if !id.Contains(".") {
+        return "`{Stem(Unnumbered(id))}`"
+    }
+
+    owner = id.Split(".")[0]
+    name = After(id, owner.Bytes.Count + 1)
+    if name == "new own" {
+        return "the construction of `{Stem(owner)}`"
+    }
+
+    if name.StartsWith("new ") {
+        return "a constructor of `{Stem(owner)}`"
+    }
+
+    return "`{AsCalled("{Stem(owner)}.{Stem(Unnumbered(name)).Replace("'", "")}")}`"
+}
+
+// The name by which a program calls the function `name`: `Directory.Watch` for the one of the library's class that makes a watcher (S40).
+string AsCalled(string name) => name == "DirectoryWatcher.Watch" ? "Directory.Watch" : name
+
+// K20: one `static-cycle` for each cycle through fields computed at their first read, with or without a call in it, at the field of the cycle that comes
+// first in the file, naming the shortest way back to it, and one `static-wait` at each other field whose initial value leads to a wait, naming the way to
+// it, as the C# checker's `ThrowSets.Statics` gives them; a cycle of constants is found where they fold. A cycle through a field of one told already is
+// that one's, and what another field's initial value leads to is said at that field alone (E1).
+void | Fail StaticPaths(Emit e) {
+    if !HasFirstReads(e) {
+        return
+    }
+
+    mut fields = List<int>()
+    for i in 0..<e.Statics.Count {
+        if e.Constant[i].First {
+            mut at = fields.Count
+            while at > 0 && e.Statics[fields[at - 1]].Line > e.Statics[i].Line {
+                at = at - 1
+            }
+
+            fields.Insert(at, i)
+        }
+    }
+
+    mut walk = StaticWalked(e)
+    mut found = List<Fail>()
+    for i in fields {
+        unit = UnitOf(e.Functions[ComputerAt(e, i)])
+        if walk.Refused.ContainsKey(unit) {
+            continue
+        }
+
+        line = e.Statics[i].Line
+        circle = StaticWay(walk, unit, true)
+        if circle.Count > 0 {
+            mut alone = true
+            for u in circle {
+                if walk.Fields.ContainsKey(u) {
+                    walk.Refused[u] = 1
+                } else {
+                    alone = false
+                }
+            }
+
+            why = alone ? "the initial values of `static` fields read each other in a cycle (K20)" : "the initial value of a `static` field leads back to the field through the calls it makes (K20)"
+            found.Add(Fail(line, "static-cycle", "{WayTold(e, walk, circle)}: {why}"))
+            continue
+        }
+
+        way = StaticWay(walk, unit, false)
+        if way.Count > 0 {
+            w = e.Graph.Waits[walk.Waits[way[way.Count - 1]] ?? 0]
+            library = FirstOfStd(e, way)
+            mut told = way.Count == 1 ? "{StaticSaid(e, unit)} {w.What}" : "{WayTold(e, walk, way)}, which {w.What}"
+            mut place = InStd(e.Files, w.Line) || w.Line == line ? "" : " at {Lined(e.Files, w.Line)}"
+            if library > 0 {
+                // the program calls a function of the library that waits, whose own calls are none of the program's
+                told = WayTold(e, walk, way[0..library])
+                place = ""
+            }
+
+            found.Add(Fail(line, "static-wait", "{told}{place}: the initial value of a `static` field only computes, and waits for nothing (K20)"))
+        }
+    }
+
+    for f in found {
+        Noted(e, f)
+    }
+
+    if found.Count > 0 {
+        return found[0]
+    }
+}

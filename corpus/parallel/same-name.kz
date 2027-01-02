@@ -1,0 +1,9 @@
+// expect: error capture-assign at 7
+// rules: Z2, Z4
+
+// of two statements that declare one name, the first declares it and the second assigns the first's variable
+parallel {
+    mut a = 1
+    a = 2
+}
+print(a)

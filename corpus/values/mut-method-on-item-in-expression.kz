@@ -1,0 +1,46 @@
+// expect: output
+// | 4 and 9 [P { X = 9 }]
+// | [P { X = 9 }] 10 [P { X = 10 }]
+// | 7 2 [1: P { X = 7 }]
+// | 14 14
+// rules: M7, N5
+
+data P(int X) {
+    pub mut int Up(int n) {
+        X = X + n
+        return X
+    }
+
+    pub mut int Asked((() => int) ask, int n) {
+        X = X + n
+        return X * ask()
+    }
+}
+
+int Count(mut int k) {
+    k = k + 1
+    return k
+}
+
+class Shelf(mut List<P?> Items) {
+    // a lambda of a method holds the instance, and not the list that the call changes
+    pub int Go() => Items[0]?.Asked(() => Items.Count, 13) ?? 0
+
+    pub int First => Items[0]?.X ?? 0
+}
+
+mut List<P?> held = [P(1)]
+print("{held[0]?.Up(3) ?? 0} and {held[0]?.Up(5) ?? 0} {held}")
+
+// what the string read before the call stays as it was
+print("{held} {held[0]?.Up(1) ?? 0} {held}")
+
+// the key is read before the argument changes the variable it came from
+mut i = 1
+mut named = Map<int, P>()
+named[1] = P(5)
+got = named[i]?.Up(Count(mut i))
+print("{got} {i} {named}")
+
+shelf = Shelf([P(1)])
+print("{shelf.Go()} {shelf.First}")

@@ -1,0 +1,19 @@
+// expect: output
+// | circle 2
+// | square 3
+// | circle 5
+// rules: K21
+
+closed class Shape
+class Circle(int R) : Shape()
+class Square(int Side) : Shape()
+class Ring(int Inner) : Circle
+
+string Describe(Shape s) => match s {
+    Circle c => "circle {c.R}"
+    Square q => "square {q.Side}"
+}
+
+print(Describe(Circle(2)))
+print(Describe(Square(3)))
+print(Describe(Ring(5, 1)))

@@ -1,0 +1,36 @@
+// expect: throws contract-failed at 8
+// | done
+// | refused
+// rules: I4
+
+data Refused
+
+void | Refused Reset(mut int n, bool all) ensures n == 0 {
+    if n < 0 {
+        return Refused
+    }
+
+    if !all {
+        return
+    }
+
+    n = 0
+}
+
+mut x = 5
+match Reset(mut x, true) {
+    Refused => print("refused")
+    else => print("done")
+}
+
+x = -1
+match Reset(mut x, true) {
+    Refused => print("refused")
+    else => print("done")
+}
+
+x = 3
+match Reset(mut x, false) {
+    Refused => print("refused")
+    else => print("done")
+}

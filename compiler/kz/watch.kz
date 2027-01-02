@@ -1,0 +1,1060 @@
+// `stage1 test --watch` (Y23), as `Watch`, `Saves` and `WatchedTests` of the C# compiler run it: a run of the tests at the start and at each save, until a
+// key or a signal ends the watch. Each run is a process of this command's own, which writes on the streams of the watch, so that a save ends it wherever it
+// stands, in clang as in a test. The two share a folder as long as the run goes: the names in `passed` are the texts (ReachText) of the tests that passed,
+// `picks` holds a line for each picked test, and the run has its places there.
+
+// How long no change comes before the changes are read, since an editor writes one save in several steps, and how long changes that go on wait at most.
+long QuietMs() => 100
+
+long LongestMs() => 1000
+
+// What a save, a key, a signal or a folder that cannot be watched asks of the watch, or none of them.
+enum Wake { None, Program, All, Quit, Broken, Signal }
+
+// ---- the words ----
+
+// The failure of `--watch` beside an option it does not go with, or in CI, whose runs no person ends, and of `--changed` beside `--mutate`; "" where the options stand.
+string Unwatched(TestAsked asked, string ci) {
+    if asked.Again == null {
+        return asked.Changed && asked.Mutate ? "error: changed (not with --mutate)\n  note: --mutate runs every test against each change it makes\n  help: run the two one after the other" : ""
+    }
+
+    if asked.Changed {
+        return "error: watch (not with --changed)\n  note: --watch runs what a save reaches, and --changed what differs from HEAD\n  help: give one of the two"
+    }
+
+    if asked.Mutate {
+        return "error: watch (not with --mutate)\n  note: --mutate changes the program itself, and runs every test against each change\n  help: run --mutate alone"
+    }
+
+    if asked.Accept {
+        return "error: watch (not with --accept)\n  note: a watch stores no text, since each save would accept what its tests gave\n  help: store the texts with --accept once, beside the watch"
+    }
+
+    return ci == "" ? "" : "error: watch (CI is set)\n  note: a watch ends when a person ends it\n  help: run `kurz test` without --watch"
+}
+
+// The line a watch on a terminal waits under.
+string WatchStatus(string name, WatchedState state, bool keys) {
+    said = !state.Ran ? "no test ran" : "{state.Failing} failing{(state.Skipped > 0 ? ", {state.Skipped} skipped" : "")}"
+    return "watching {name}: {said}{(keys ? "; Enter runs all, q ends" : "")}"
+}
+
+string DuringNote(List<string> files) {
+    named = string.Join(", ", files[0..<(files.Count < 3 ? files.Count : 3)])
+    return "note: written while the tests ran, so no run starts for {(files.Count == 1 ? "it" : "them")}: {named}{(files.Count > 3 ? " and {files.Count - 3} more" : "")}"
+}
+
+// ---- what a save comes to ----
+
+// What a watch knows of its folder: the files that stood in it when the watch began, what a file beside the program held when it was read last, "" for one that
+// is gone, the digest of the program's text, and the files that changed while the tests ran. `Outside` are the folders outside that `project.kz` names (S43), whose
+// files stand behind their names.
+class WatchedFolder(ProgramPath Program, string Home, bool Windows, mut List<OutsideFolder> Outside, mut Map<string, string> Stood, mut string Text, mut Map<string, string> Known, mut Map<string, int> During)
+
+WatchedFolder WatchedOf(ProgramPath program, bool windows) {
+    home = HomeOf(program, windows)
+    return WatchedFolder(program, home, windows, List<OutsideFolder>(), StoodIn(home, windows), TextOfProgram(program, windows), Map<string, string>(), Map<string, int>())
+}
+
+// The folders outside that the `project.kz` of the program names as it stands now, none where it cannot be read, which the run tells.
+List<OutsideFolder> OutsideNow(ProgramPath program, string home, bool windows) {
+    lines = ProjectRead(ProjectText(program, windows), home, windows) else {
+        Fail => return List<OutsideFolder>()
+    }
+    return lines.Outside
+}
+
+// Watches the folders outside that `project.kz` names now, before a run reads them, in the place of those it named before, and all of them anew where the watch of one
+// ended: why one cannot be watched, "" where each is.
+string OutsideFollowed(WatchedFolder w, WatchBoard board) {
+    now = OutsideNow(w.Program, w.Home, w.Windows)
+    if now == w.Outside && !board.HasLost() {
+        return ""
+    }
+
+    w.Outside = now
+    round = board.Around()
+    for folder in now {
+        changes = spawn WatchChanges(board, "{folder.Name}/", round)
+        changes.Open(folder.Path) else {
+            IoError x => return "{x}"
+        }
+        send changes.Listen()
+        for path, one in StoodIn(folder.Path, w.Windows) {
+            w.Stood["{folder.Name}/{path}"] = one
+        }
+    }
+
+    return ""
+}
+
+// The folder outside whose name a path begins with, null for one of the program's own folder.
+OutsideFolder? OutsideOf(WatchedFolder w, string path) {
+    for folder in w.Outside {
+        if path.StartsWith("{folder.Name}/") {
+            return folder
+        }
+    }
+
+    return null
+}
+
+// The files and the folders in the folder and in those inside it, by their paths from it; a name that starts with a dot is passed over, a tool's file or folder,
+// and so is what stands in a folder that a link names, which can lead back into this one.
+Map<string, string> StoodIn(string home, bool windows) {
+    mut stood = Map<string, string>()
+    mut left = [""]
+    while left.Count > 0 {
+        folder = left[left.Count - 1]
+        left.RemoveAt(left.Count - 1)
+        names = Directory.List(folder == "" ? home : PathWithin(home, folder, windows)) else {
+            IoError => List<string>()
+        }
+        for name in names {
+            if name.StartsWith(".") {
+                continue
+            }
+
+            path = folder == "" ? name : "{folder}/{name}"
+            stood[path] = ""
+            kind = File.Kind(PathWithin(home, path, windows)) else {
+                IoError => FileKind.File // gone since it was listed
+            }
+            if kind == FileKind.Directory {
+                left.Add(path)
+            }
+        }
+    }
+
+    return stood
+}
+
+// The names and the bytes of the program's files, as one digest; what keeps them from being read, where something does.
+string TextOfProgram(ProgramPath program, bool windows) {
+    files = FilesOfProgram(program, windows) else {
+        IoError x => return "{x}"
+    }
+    mut text = Bytes()
+    for file in files {
+        read = File.ReadAll(file) else {
+            IoError x => return "{file}: {x}"
+        }
+        text.AddRange(Lengthed(file.Bytes))
+        text.AddRange(Sha256.Hash(read))
+    }
+
+    return Hex.Encode(Sha256.Hash(text))
+}
+
+// What the changes come to: the program where its text is another one, every test where a file beside it holds something else, whose reader no text names. One
+// that changed while the tests ran, 1 beside its name, is one a test can have written: it is kept for the note and starts no run, so that such a test starts no
+// endless loop. A file is read when it changes first, so a first change counts whatever it holds, but for a file made and gone since; what Git ignores counts for
+// nothing. The name "" stands for changes that the system lost.
+Wake SaveRead(WatchedFolder w, Map<string, int> moved) {
+    if moved.Count == 0 {
+        return Wake.None
+    }
+
+    text = TextOfProgram(w.Program, w.Windows)
+    program = text != w.Text
+    w.Text = text
+    mut own = Map<string, int>()
+    mut others = Map<string, Map<string, int>>() // those of each folder outside, by its name
+    for path, one in moved {
+        folder = OutsideOf(w, path)
+        if folder == null {
+            own[path] = 1
+        } else {
+            mut files = others[folder.Name] ?? Map<string, int>()
+            files[After(path, folder.Name.Bytes.Count + 1)] = 1
+            others[folder.Name] = files
+        }
+    }
+
+    mut read = BesideProgram(w.Program, own, w.Windows)
+    for folder in w.Outside {
+        read.AddRange(SeenOutside(folder, others[folder.Name] ?? Map<string, int>()))
+    }
+
+    mut told = List<string>()
+    for path in read {
+        if path == "" {
+            continue
+        }
+
+        folder = OutsideOf(w, path)
+        held = folder == null ? HeldBy(PathWithin(w.Home, path, w.Windows)) : HeldOutside(folder, After(path, folder.Name.Bytes.Count + 1), w.Windows)
+        first = w.Known[path]
+        if first == null ? w.Stood.ContainsKey(path) || held != "" : first != held {
+            told.Add(path)
+        }
+
+        w.Known[path] = held
+    }
+
+    ignored = IgnoredAround(w, told)
+    mut beside = moved[""] == 0
+    if moved[""] == 1 {
+        w.During["more files than the system told of"] = 1
+    }
+
+    for path in told {
+        if ignored.ContainsKey(path) {
+            continue
+        }
+
+        if moved[path] == 1 {
+            w.During[path] = 1
+        } else {
+            beside = true
+        }
+    }
+
+    return beside ? Wake.All : program ? Wake.Program : Wake.None
+}
+
+// Those of the paths that Git ignores (IgnoredByGit), each asked in the folder it stands in.
+Map<string, int> IgnoredAround(WatchedFolder w, List<string> paths) {
+    mut ignored = Map<string, int>()
+    own = from p in paths where OutsideOf(w, p) == null select p
+    if own.Count > 0 {
+        ignored = IgnoredByGit(w.Home, own, w.Windows)
+    }
+
+    for folder in w.Outside {
+        mut held = List<string>()
+        for path in paths {
+            if path.StartsWith("{folder.Name}/") {
+                held.Add(After(path, folder.Name.Bytes.Count + 1))
+            }
+        }
+
+        if held.Count > 0 {
+            for path, one in IgnoredByGit(folder.Path, held, w.Windows) {
+                ignored["{folder.Name}/{path}"] = 1
+            }
+        }
+    }
+
+    return ignored
+}
+
+// What a file of a folder outside holds (HeldBy), behind the path of the folder, since a file of another folder under the same name is another file (S43).
+string HeldOutside(OutsideFolder folder, string path, bool windows) {
+    held = HeldBy(PathWithin(folder.Path, path, windows))
+    return held == "" ? "" : "{folder.Path}:{held}"
+}
+
+// The digest of what a file holds, "" for none; a pipe shows as a file of no bytes, and a read of it would wait.
+string HeldBy(string path) {
+    kind = File.Kind(path) else {
+        IoError => return ""
+    }
+    if kind == FileKind.Directory {
+        return "folder"
+    }
+
+    size = File.Size(path) else {
+        IoError => return ""
+    }
+    if size == 0 {
+        return "empty"
+    }
+
+    bytes = File.ReadAll(path) else {
+        IoError x => return "{x}"
+    }
+    return Hex.Encode(Sha256.Hash(bytes))
+}
+
+// Those of the paths, relative to the folder, that Git ignores; none where it cannot say. A path in a repository inside the folder is asked there.
+Map<string, int> IgnoredByGit(string home, List<string> paths, bool windows) {
+    mut ignored = Map<string, int>()
+    git = FoundGit(windows)
+    if git == "" {
+        return ignored
+    }
+
+    g = GitHere(git, windows)
+    mut parts = Map<string, List<string>>()
+    for path in paths {
+        inner = InnerRepository(home, path, windows)
+        mut held = parts[inner] ?? List<string>()
+        held.Add(path)
+        parts[inner] = held
+    }
+
+    for inner, held in parts {
+        // the variables that name the command's own repository name none of one inside it
+        place = inner == "" ? g : GitRepository(git, Map<string, string>(), windows)
+        above = inner != "" && IgnoredNames(g, home, [inner]).Count > 0
+        folder = inner == "" ? home : PathWithin(home, inner, windows)
+        mut asked = List<string>()
+        for path in held {
+            asked.Add(inner == "" ? path : After(path, inner.Bytes.Count + 1))
+        }
+
+        names = above ? asked : IgnoredNames(place, folder, asked)
+        for name in names {
+            ignored[inner == "" ? name : "{inner}/{name}"] = 1
+        }
+    }
+
+    return ignored
+}
+
+// The first folder on the way to the path that is a repository of its own, "" where none is.
+string InnerRepository(string home, string path, bool windows) {
+    parts = path.Split("/")
+    for k in 1..<parts.Count {
+        folder = string.Join("/", parts[0..<k])
+        if IsThere(PathWithin(home, "{folder}/.git", windows)) {
+            return folder
+        }
+    }
+
+    return ""
+}
+
+// The names of a folder that Git ignores, asked on its standard input. It refuses GIT_LITERAL_PATHSPECS here, and `./` in front keeps a name that starts
+// with `:` from being read as more than a name.
+List<string> IgnoredNames(GitRepository g, string folder, List<string> names) {
+    mut said = List<string>()
+    for name in names {
+        said.Add("./{name}\0")
+    }
+
+    answer = GitCommand(g, folder, ["check-ignore", "-z", "--stdin"]).EnvRemove("GIT_LITERAL_PATHSPECS").Input(string.Join("", said).Bytes).Output() else {
+        IoError => return List<string>()
+        ExitError => return List<string>()
+    }
+    mut found = List<string>()
+    for name in GitNames(answer.Stdout) {
+        found.Add(After(name, 2))
+    }
+
+    return found
+}
+
+// ---- the run ----
+
+// What a run left of its tests: whether it came to them, so that the program compiled and the filter and the tags pick one, how many picked tests did not pass
+// when they ran last, those a run ended before among them, and how many write `skip`.
+data WatchedState(bool Ran, int Failing, int Skipped)
+
+// The exit code of a watch that ends now: 0 where the program's last build ran, no picked test fails and none is skipped, or `--allow-skips` is given.
+int WatchedCode(WatchedState state, bool skips) => state.Ran && state.Failing == 0 && (state.Skipped == 0 || skips) ? 0 : 1
+
+string PassedFolder(string folder) => "{folder}/passed"
+
+// What a watch waits for: a key, a signal, a change of its folder and the end of the run under way, each told by an actor that waits for it. A change that is
+// told while a run goes counts as one of that run, whose tests can have written it.
+actor WatchBoard {
+    mut Wake pressed = Wake.None
+    mut int signal = 0
+    mut string broken = ""
+    mut Map<string, int> moved = Map<string, int>()
+    mut int waiting = 0 // the changes told since the last ones were read
+    mut int told = 0 // and all of them so far, which no reading sets back, so that a new one is never taken for quiet
+    mut bool settled = false
+    mut bool running = false
+    mut bool ended = false
+    mut int number = 0
+    mut string refused = ""
+    mut int round = 0 // of the folders outside that are watched now
+    mut bool lost = false // whether the watch of one of them ended, as where it was removed
+
+    pub void Pressed(Wake key) within 87600h {
+        pressed = Stronger(pressed, key)
+    }
+
+    pub void Signalled(int which) within 87600h {
+        signal = which
+    }
+
+    pub void Broken(string why) within 87600h {
+        broken = why
+    }
+
+    // Begins the watch of other folders outside (S43), and gives the number their changes are told by.
+    pub int Around() within 87600h {
+        round = round + 1
+        lost = false
+        return round
+    }
+
+    // The watch of a folder of that round ended: one made again at its path needs a new one (OutsideFollowed).
+    pub void Lost(int of) within 87600h {
+        lost = lost || of == round
+    }
+
+    pub bool HasLost() within 87600h => lost
+
+    // The names of a change in a folder of that round, 0 for the program's own; "" stands for those that the system lost. False where the folder is no longer
+    // watched, whose change counts for nothing.
+    pub bool Moved(List<string> names, int of) within 87600h {
+        if of != 0 && of != round {
+            return false
+        }
+
+        for name in names {
+            was = moved[name] ?? (running ? 1 : 0)
+            moved[name] = name == "" ? (running ? was : 0) : running ? 1 : was
+        }
+
+        waiting = waiting + 1
+        told = told + 1
+        settled = false
+        return true
+    }
+
+    // Waits for changes that nobody has read, and gives how many were told.
+    pub int Moving() within 87600h when waiting > 0 && !settled => told
+
+    pub int Told() within 87600h => told
+
+    pub void Settled() within 87600h {
+        settled = waiting > 0
+    }
+
+    pub void Starts() within 87600h {
+        running = true
+        ended = false
+        number = 0
+        refused = ""
+    }
+
+    pub void Began(int id) within 87600h {
+        number = id
+    }
+
+    pub void Ended(string why) within 87600h {
+        ended = true
+        refused = why
+    }
+
+    // The number of the process of the run once it has one, 0 where the run ended.
+    pub int Number() within 87600h when number != 0 || ended => ended ? 0 : number
+
+    // Waits for the end of the run: why it did not start or cannot be waited for, "" where it did.
+    pub string Over() within 87600h when ended => refused
+
+    pub bool IsOver() within 87600h => ended
+
+    // Waits for what wakes the watch, the end of the run under way among it.
+    pub void Wait() within 87600h when signal != 0 || broken != "" || pressed != Wake.None || settled || (running && ended) {
+    }
+
+    // The changes since the last ones were read; the run ended where `over` says so, so that one told from here on is no change of it.
+    pub Map<string, int> Taken(bool over) within 87600h {
+        taken = moved
+        moved = Map<string, int>()
+        waiting = 0
+        settled = false
+        running = running && !over
+        return taken
+    }
+
+    // What a person or the system asks since the last question, before any change.
+    pub Wake Asked() within 87600h {
+        asked = signal != 0 ? Wake.Signal : broken != "" ? Wake.Broken : pressed
+        pressed = Wake.None
+        return asked
+    }
+
+    pub int Signal() within 87600h => signal
+
+    pub string Why() within 87600h => broken
+}
+
+actor WatchSignals(WatchBoard Into) {
+    pub void Listen() {
+        Into.Signalled(Environment.NextSignal().Number)
+    }
+}
+
+// Enter runs every test and `q` ends the watch; any other key is none.
+actor WatchKeys(WatchBoard Into) {
+    pub void Listen() {
+        while true {
+            key = Stdin.ReadKey() else {
+                IoError => return // the terminal is gone
+            }
+            if key.Char == 'q' || key.Char == 'Q' {
+                Into.Pressed(Wake.Quit)
+                return
+            }
+
+            if key.Kind == KeyKind.Enter {
+                Into.Pressed(Wake.All)
+            }
+        }
+    }
+}
+
+// The system names each change as it comes, with no quiet awaited, so that the board can tell one of a run from one after it; WatchQuiet waits for the quiet. The
+// names of a folder outside (S43) stand behind `Under`, and its round tells whether it is watched still. One that is gone wakes the watch, and its run tells so.
+actor WatchChanges(WatchBoard Into, string Under, int Round) {
+    mut DirectoryWatcher? watcher = null
+
+    pub void | IoError Open(string home) within 87600h {
+        watcher = Directory.Watch(home, quiet: 0ms)
+    }
+
+    pub void Listen() {
+        while true {
+            match watcher {
+                DirectoryWatcher open => {
+                    change = open.WaitForChange() else {
+                        IoError x => {
+                            if Round == 0 {
+                                Into.Broken("{x}")
+                            } else {
+                                Into.Lost(Round)
+                                Into.Moved([""], Round)
+                            }
+
+                            return
+                        }
+                    }
+                    mut names = from n in change.Names select "{Under}{n}"
+                    if change.Missed {
+                        names.Add("")
+                    }
+
+                    if !Into.Moved(names, Round) {
+                        open.Close() else {
+                            IoError => {}
+                        }
+                        return
+                    }
+                }
+                null => return
+            }
+        }
+    }
+}
+
+// The folder above the watched one tells of a new name of it and of its move into another folder, with which a watch on the folder itself goes along (S40). After
+// each change there the path is asked: new permissions leave the folder where it is, and another folder that stands at the path by then is taken for the watched one.
+actor WatchAbove(WatchBoard Into, string Home) {
+    mut DirectoryWatcher? watcher = null
+
+    // Whether there is anything to wait for: nothing where the command stands in the folder, which stays its folder under any name, where a link leads to it, and
+    // where the folder above cannot be watched.
+    pub bool Opens() within 87600h {
+        name = Path.GetFileName(Home)
+        above = Path.GetDirectoryName(Home)
+        here = Environment.CurrentDirectory else {
+            IoError => ""
+        }
+        if name == "" || Path.Combine(above, name) == here || !IsFolder(Path.Combine(above, name)) {
+            return false
+        }
+
+        watcher = Directory.Watch(above, quiet: 0ms, inside: false) else {
+            IoError => return false
+        }
+        return true
+    }
+
+    pub void Listen() {
+        while true {
+            match watcher {
+                DirectoryWatcher open => {
+                    open.WaitForChange() else {
+                        IoError => return
+                    }
+                    if !IsFolder(Home) {
+                        Into.Broken("not found: {Home}")
+                        return
+                    }
+                }
+                null => return
+            }
+        }
+    }
+}
+
+bool IsFolder(string path) {
+    kind = File.Kind(path) else {
+        IoError => return false
+    }
+    return kind == FileKind.Directory
+}
+
+// An editor writes one save in several steps, so changes are read once none came for a while, and those that go on without a pause once they waited long enough.
+actor WatchQuiet(WatchBoard Into) {
+    pub void Listen() {
+        while true {
+            mut told = Into.Moving()
+            mut waited = 0L
+            mut quiet = false
+            while !quiet {
+                Environment.Sleep(100ms)
+                waited = waited + QuietMs()
+                now = Into.Told()
+                quiet = now == told || waited >= LongestMs()
+                told = now
+            }
+
+            Into.Settled()
+        }
+    }
+}
+
+// The process of a run.
+ChildProcess | IoError RunStarted(List<string> words) => Command.New(words[0]).Args(words[1..<words.Count]).Stdin(Stdio.Null).Stdout(Stdio.Inherit).Stderr(Stdio.Inherit).Spawn()
+
+actor WatchedRun(WatchBoard Into) {
+    // The keys of a terminal that end a program reach every process of its session, and the run has the folder to remove, so it has a session of its own where
+    // the system has the command that gives one.
+    pub void Go(List<string> words, bool windows) within 87600h {
+        mut apart = ["setsid"]
+        apart.AddRange(words)
+        child = RunStarted(windows ? words : apart) else {
+            IoError => RunStarted(words) else {
+                IoError x => {
+                    Into.Ended("{x}")
+                    return
+                }
+            }
+        }
+        Into.Began(child.Id)
+        match child.Wait() {
+            void => Into.Ended("")
+            ExitError => Into.Ended("")
+            IoError x => Into.Ended("{x}")
+        }
+    }
+}
+
+// The process of a run waits here for the end of the watch, which the system tells by another parent of this process than the one the folder names (`watch`):
+// a watch that a signal ended leaves neither a process nor a file of the run's. A wait for the run closes a pipe to its standard input (S19), so no pipe
+// tells it, and only Linux has the file.
+actor WatchLost {
+    pub void Wait(string folder) within 87600h {
+        named = File.ReadAll("{folder}/watch") else {
+            IoError => return
+        }
+        parent = string.FromUtf8Lossy(named)
+        own = StatOf("self")
+        mut now = own
+        while now.Count > 0 && now[2] == parent {
+            Environment.Sleep(100ms)
+            now = StatOf("self")
+        }
+
+        if now.Count > 0 {
+            File.WriteAll("{folder}/over", Bytes()) else { // a lane whose program ends starts no other one
+                IoError => {}
+            }
+            TreeEnded(own[0], false, false)
+            // a lane can have started a program since the tree was read: this process stands still, and the processes of its session end, a test in a group
+            // of its own (Y16) among them, then its group as one. `kill -9 -- -N` is an error in the shell of Debian, which takes `--` behind `-s` alone
+            // The place of the watch goes too where nothing but its lock file is left in it
+            EndedByCommand("sh", ["-c", "kill -s STOP $1; {SessionEnds()}; rm -rf -- \"$2\"; [ -n \"$3\" ] && [ \"$(ls -A -- \"$3\")\" = \"$4\" ] && rm -f -- \"$3/$4\" && rmdir -- \"$3\"; kill -s KILL -- -$1 $1", "sh", own[0], folder, PlaceLeftAround(folder), PlaceLock()])
+        }
+    }
+}
+
+// Whether this process, of these arguments, is a run that its watch ends now. The command of Windows ends the programs a run started before the run itself,
+// so that a test it had under way would fail in its last lines.
+bool RunIsOver(List<string> own) {
+    at = own.IndexOf("--watched") ?? -1
+    return at >= 0 && at + 1 < own.Count && (File.Exists("{own[at + 1]}/over") else {
+        IoError => false
+    })
+}
+
+// Stands still in a run that its watch ends, so that it writes nothing of what the end of its programs made of its tests.
+void StillWhereOver() {
+    while RunIsOver(Environment.Args()) {
+        Environment.Sleep(1s)
+    }
+}
+
+// The words of the shell that end each process of the session `$1`, the first of it and the shell aside, by the file Linux keeps of a process: behind the name in
+// parentheses its state, its parent, its group and its session.
+string SessionEnds() => r"for d in /proc/[0-9]*; do read -r a < $d/stat; a=${a##*) }; a=${a#* }; a=${a#* }; a=${a#* }; p=${d#/proc/}; [ ${a%% *} = $1 ] && [ $p != $1 ] && [ $p != $$ ] && kill -s KILL $p; done"
+
+// The number of a process, its state, its parent's number, its session's and its group's, from the file Linux keeps of it: the name between them, in parentheses, can hold any character.
+// Empty where the process is gone.
+List<string> StatOf(string process) {
+    text = File.ReadAll("/proc/{process}/stat") else {
+        IoError => return List<string>()
+    }
+    shown = string.FromUtf8Lossy(text)
+    ends = shown.Split(")")
+    after = ends[ends.Count - 1].Split(" ")
+    return after.Count < 5 ? List<string>() : [shown.Split(" ")[0], after[1], after[2], after[4], after[3]]
+}
+
+// Ends every process that the one with this number started, and those they started, and with `whole` the process itself. It stands still meanwhile, so that it
+// starts no other one. A process whose parent ended before it is found by its session or its group alone, where the run or the test has one of its own.
+void TreeEnded(string id, bool whole, bool windows) {
+    if windows {
+        EndedByCommand("taskkill", ["/f", "/t", "/pid", id])
+        return
+    }
+
+    if whole {
+        EndedByCommand("sh", ["-c", "kill -STOP {id}"])
+    }
+
+    mut tree = [id]
+    mut parents = Map<string, string>()
+    names = Directory.List("/proc") else {
+        IoError => List<string>()
+    }
+    for name in names {
+        if IsDigits(name) {
+            stat = StatOf(name)
+            if stat.Count > 0 {
+                parents[name] = stat[2]
+                if (stat[3] == id || stat[4] == id) && name != id {
+                    tree.Add(name)
+                }
+            }
+        }
+    }
+
+    mut at = 0
+    while at < tree.Count {
+        for name, parent in parents {
+            if parent == tree[at] && !Has(tree, name) {
+                tree.Add(name)
+            }
+        }
+
+        at = at + 1
+    }
+
+    first = whole ? 0 : 1
+    if tree.Count > first {
+        EndedByCommand("sh", ["-c", "kill -9 {string.Join(" ", tree[first..<tree.Count])}"])
+    }
+}
+
+void EndedByCommand(string name, List<string> words) {
+    Command.New(name).Args(words).Stdin(Stdio.Null).Stdout(Stdio.Null).Stderr(Stdio.Null).Status() else {
+        IoError => {}
+        ExitError => {}
+    }
+}
+
+// Removes a folder with everything in it. A file of a process that ended a moment before can be held on Windows, so what stays is asked for again.
+void FolderGone(string folder, bool windows) {
+    Removed(folder, windows)
+    mut left = windows ? 20 : 0
+    while left > 0 && IsThere(folder) {
+        Environment.Sleep(50ms)
+        Removed(folder, windows)
+        left = left - 1
+    }
+}
+
+// What the last run left: the picked tests that `passed` does not name failed or were ended.
+WatchedState StateLeft(string folder) {
+    picks = File.ReadAll("{folder}/picks") else {
+        IoError => return WatchedState(false, 0, 0)
+    }
+    mut failing = 0
+    mut skipped = 0
+    for line in string.FromUtf8Lossy(picks).Split("\n") {
+        words = line.Split(" ")
+        if words.Count == 2 {
+            skipped = skipped + (words[0] == "skip" ? 1 : 0)
+            failing = failing + (words[0] == "runs" && !IsThere("{PassedFolder(folder)}/{words[1]}") ? 1 : 0)
+        }
+    }
+
+    return WatchedState(true, failing, skipped)
+}
+
+// What the runs of a watch left: the texts of the tests that passed, and how the picked ones stand. It stands in the watch alone while no run is under way, so
+// that a watch that a signal ends while it waits leaves no file.
+class WatchedTests(mut List<string> Passed, mut WatchedState State)
+
+// Takes what a run left in its folder, and the folder with it.
+void RunTaken(WatchedTests tests, string folder, bool windows) {
+    tests.Passed = Directory.List(PassedFolder(folder)) else {
+        IoError => List<string>()
+    }
+    tests.State = StateLeft(folder)
+    FolderGone(folder, windows)
+}
+
+// A folder for a run in the place of the watch, with the texts of the tests that passed; "" with its failure written.
+string RunFolder(string place, List<string> passed, bool windows) {
+    folder = "{place}/run-{RandomHex(16)}"
+    OwnFolder(folder, windows) else {
+        IoError x => {
+            Failure("the place for the run cannot be made", "{x}", "check that {place} can be written")
+            return ""
+        }
+    }
+
+    Directory.Create(PassedFolder(folder)) else {
+        IoError => {} // each test runs, and runs again at each save
+    }
+    for text in passed {
+        PassedText(folder, text)
+    }
+
+    own = StatOf("self")
+    if own.Count > 0 {
+        File.WriteAll("{folder}/watch", own[0].Bytes) else {
+            IoError => {} // the run goes on to its end where the watch is ended from outside
+        }
+    }
+
+    return folder
+}
+
+void PassedText(string folder, string text) {
+    File.WriteAll("{PassedFolder(folder)}/{text}", Bytes()) else {
+        IoError => {}
+    }
+}
+
+// The words of a run: this command's own without `--watch`, with the one seed of the watch and the folder they share behind the word `test`, since the
+// program is the last word.
+List<string> WordsOfRun(TestAsked asked, List<string> again, string folder, ulong seed) {
+    own = Environment.Args()
+    mut words = [own.Count == 0 ? "stage1" : own[0], again[0], "--watched", folder]
+    if asked.Seed == null {
+        words.AddRange(["--seed", "{seed}"])
+    }
+
+    words.AddRange(again[1..<again.Count])
+    return words
+}
+
+// The watch in a place of its own, which holds the folder of each run; its exit code.
+int WatchTests(ProgramPath program, TestAsked asked, List<string> again, string root, ulong seed, bool windows) {
+    place = PlaceTaken(root, windows)
+    if place == null {
+        return 1
+    }
+
+    code = WatchedIn(place.Folder, program, asked, again, seed, windows)
+    PlaceGone(place, windows)
+    return code
+}
+
+// The loop of the watch: a run, then a wait for a save or a key; the exit code of the watch.
+int WatchedIn(string place, ProgramPath program, TestAsked asked, List<string> again, ulong seed, bool windows) {
+    board = spawn WatchBoard()
+    signals = spawn WatchSignals(board)
+    send signals.Listen()
+    changes = spawn WatchChanges(board, "", 0)
+    changes.Open(WatchedHome(program)) else { // before the text is read, so that no save between the two is missed
+        IoError x => {
+            eprint(Unwatchable("{x}"))
+            return 1
+        }
+    }
+    send changes.Listen()
+    above = spawn WatchAbove(board, WatchedHome(program))
+    if above.Opens() {
+        send above.Listen()
+    }
+
+    quiet = spawn WatchQuiet(board)
+    send quiet.Listen()
+    shown = !asked.Choice.Json && Stdout.IsTerminal
+    keyed = shown && Stdin.IsTerminal
+    if keyed {
+        keys = spawn WatchKeys(board)
+        send keys.Listen()
+    }
+
+    watched = WatchedOf(program, windows)
+    tests = WatchedTests(List<string>(), WatchedState(false, 0, 0))
+    run = spawn WatchedRun(board)
+    mut wake = Wake.All
+    while wake == Wake.All || wake == Wake.Program {
+        unheard = OutsideFollowed(watched, board)
+        if unheard != "" {
+            eprint(Unwatchable(unheard))
+            return 1
+        }
+
+        folder = RunFolder(place, wake == Wake.All ? List<string>() : tests.Passed, windows)
+        if folder == "" {
+            return 1
+        }
+
+        if shown {
+            Stdout.ClearScreen()
+        }
+
+        board.Starts()
+        send run.Go(WordsOfRun(asked, again, folder, seed), windows)
+        wake = WokenInRun(watched, board, folder, windows)
+        RunTaken(tests, folder, windows)
+        refused = board.Over()
+        if refused != "" {
+            Failure("watch (a run of the tests cannot be started)", refused, "run `kurz test` after each change")
+            return 1
+        }
+
+        if wake == Wake.None {
+            WatchTold(watched, tests.State, shown, keyed)
+        }
+
+        while wake == Wake.None {
+            board.Wait()
+            wake = Woken(watched, board, false)
+        }
+    }
+
+    if wake == Wake.Broken {
+        eprint(Unwatchable(board.Why()))
+        return 1
+    }
+
+    return wake == Wake.Signal ? 128 + board.Signal() : WatchedCode(tests.State, asked.Choice.AllowSkips)
+}
+
+// The folder of the program as the error of a watch names it: a folder as the command line has it, and that of a file without the separators HomeOf leaves (S35).
+string WatchedHome(ProgramPath program) => program.Folder ? ProgramName(program) : "{Path.GetDirectoryName(program.Path)}"
+
+string Unwatchable(string why) =>
+    "error: watch (the folder cannot be watched)\n  note: {why}\n  help: run `kurz test` after each change; on Linux, fs.inotify.max_user_watches bounds how many folders can be watched"
+
+// Waits for the end of a run, or for what ends it: a save of the program, a key or a signal, which gives no process of the run the time to write.
+Wake WokenInRun(WatchedFolder watched, WatchBoard board, string folder, bool windows) {
+    mut wake = Wake.None
+    mut over = false
+    while wake == Wake.None && !over {
+        board.Wait()
+        wake = Woken(watched, board, false)
+        over = board.IsOver()
+    }
+
+    number = board.Number()
+    if number != 0 {
+        File.WriteAll("{folder}/over", Bytes()) else {
+            IoError => {} // the run may say that a program of its own ended
+        }
+        TreeEnded("{number}", true, windows)
+    }
+
+    board.Over()
+    Environment.Sleep(100ms) // the system can tell of a file after the test that wrote it ended
+    return Stronger(wake, Woken(watched, board, true))
+}
+
+// What was asked and what the changes come to; `over` where the run ended.
+Wake Woken(WatchedFolder watched, WatchBoard board, bool over) {
+    asked = board.Asked()
+    return Stronger(asked, SaveRead(watched, board.Taken(over)))
+}
+
+int StrengthOf(Wake wake) => match wake {
+    Wake.None => 0
+    Wake.Program => 1
+    Wake.All => 2
+    Wake.Quit => 3
+    Wake.Broken => 4
+    Wake.Signal => 5
+}
+
+Wake Stronger(Wake one, Wake two) => StrengthOf(one) < StrengthOf(two) ? two : one
+
+// What a watch says once its run ended and before it waits.
+void WatchTold(WatchedFolder watched, WatchedState state, bool shown, bool keyed) {
+    if watched.During.Count > 0 {
+        mut files = List<string>()
+        for path, one in watched.During {
+            files.Add(path)
+        }
+
+        files.Sort()
+        eprint(DuringNote(files))
+        watched.During = Map<string, int>()
+    }
+
+    if shown {
+        print(WatchStatus(ProgramName(watched.Program), state, keyed))
+    }
+}
+
+// ---- the choice of the tests, in the process of a run ----
+
+// The tests of a run of a watch: each whose last run did not pass, or passed when it reached another text. The texts of the picked ones are written for the
+// watch. Null where none runs, its line written.
+List<TestEntry>? WatchedChoice(string folder, ProgramPath program, List<Source> sources, List<TestEntry> tests, TestChoice choice, ulong seed, bool windows) {
+    mut PieceMap? reach = null
+    match ReachRead(sources, ProjectText(program, windows)) {
+        PieceMap map => reach = map
+        Fail => {} // each test runs
+    }
+
+    mut settled = Map<string, int>()
+    names = Directory.List(PassedFolder(folder)) else {
+        IoError => List<string>()
+    }
+    for name in names {
+        settled[name] = 1
+    }
+
+    mut chosen = List<TestEntry>()
+    mut texts = Map<string, int>()
+    mut picks = List<string>()
+    mut run = 0
+    mut skipped = 0
+    for i in 0..<tests.Count {
+        test = tests[i]
+        if !Picks(choice, test) {
+            chosen.Add(test)
+            continue
+        }
+
+        mut text = "test-{i}" // of one whose text is not known, which runs each time
+        match reach {
+            PieceMap map => {
+                read = ReachText(map, test)
+                text = read == "" ? text : read
+            }
+            null => {}
+        }
+
+        texts[text] = 1
+        left = !text.StartsWith("test-") && settled.ContainsKey(text)
+        run = run + (left ? 0 : 1)
+        skipped = skipped + (test.Skip == null ? 0 : 1)
+        picks.Add("{(test.Skip != null ? "skip" : IdleLine(test) != "" ? "idle" : "runs")} {text}")
+        chosen.Add(test with { Left = left, Reach = text })
+    }
+
+    // a test that passed, then failed, runs again when its first text is back
+    for name, one in settled {
+        if !texts.ContainsKey(name) || name.StartsWith("test-") {
+            File.Delete("{PassedFolder(folder)}/{name}") else {
+                IoError => {}
+            }
+        }
+    }
+
+    File.WriteAll("{folder}/picks", "{string.Join("\n", picks)}\n".Bytes) else {
+        IoError => {}
+    }
+    if run > 0 {
+        return chosen
+    }
+
+    code = WatchedCode(WatchedState(true, 0, skipped), choice.AllowSkips)
+    print(choice.Json ? TestEvent("summary", ProgramName(program), code == 0 ? "passed" : "failed", 0, seed, TestCounts(tests.Count, 0, 0)) : "no test reaches this change: 0 of {tests.Count} run")
+    return null
+}
+
+// A test of a run of a watch that passed, or that starts nothing, does not run again until it reaches another text.
+void TestSettled(string folder, TestEntry test, bool passed) {
+    if folder != "" && passed && test.Reach != "" {
+        PassedText(folder, test.Reach)
+    }
+}

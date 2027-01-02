@@ -1,0 +1,90 @@
+// expect: output
+// | few keys, a map that is never empty for long: true
+// | as many keys as fill a block: true
+// | keys that come and go in a map that grows: true
+// | strings: true
+// rules: M9
+
+ulong Drawn(mut ulong state) {
+    state = state *% 6364136223846793005UL +% 1442695040888963407UL
+    return state >> 33
+}
+
+// `steps` entries set or removed, `sets` of 10 of them set, each compared with a list that holds the value of each key, -1 for none
+bool Alike(int keys, int steps, int sets) {
+    mut state = 3UL
+    mut map = Map<int, int>()
+    mut held = List<int>()
+    for k in 0..<keys {
+        held.Add(-1)
+    }
+
+    mut count = 0
+    for i in 0..<steps {
+        key = int(Drawn(mut state) % ulong(keys))
+        if int(Drawn(mut state) % 10UL) < sets {
+            count = held[key] < 0 ? count + 1 : count
+            map[key * 7919] = i
+            held[key] = i
+        } else {
+            count = held[key] < 0 ? count : count - 1
+            if (map.Remove(key * 7919) ?? -1) != held[key] {
+                return false
+            }
+
+            held[key] = -1
+        }
+
+        other = int(Drawn(mut state) % ulong(keys))
+        if (map[other * 7919] ?? -1) != held[other] || map.Count != count {
+            return false
+        }
+    }
+
+    mut walked = 0
+    for key, value in map {
+        if held[key / 7919] != value {
+            return false
+        }
+
+        walked = walked + 1
+    }
+
+    return walked == count
+}
+
+bool TextsAlike() {
+    mut state = 5UL
+    mut map = Map<string, string>()
+    mut held = List<string>()
+    for k in 0..<100 {
+        held.Add("")
+    }
+
+    for i in 0..<20000 {
+        key = int(Drawn(mut state) % 100UL)
+        if Drawn(mut state) % 2UL == 0UL {
+            map["key {key}"] = "value {i}"
+            held[key] = "value {i}"
+        } else {
+            if (map.Remove("key {key}") ?? "") != held[key] {
+                return false
+            }
+
+            held[key] = ""
+        }
+    }
+
+    for k in 0..<100 {
+        if (map["key {k}"] ?? "") != held[k] {
+            return false
+        }
+    }
+
+    return true
+}
+
+print("few keys, a map that is never empty for long: {Alike(9, 30000, 5)}")
+print("as many keys as fill a block: {Alike(112, 60000, 9)}")
+print("keys that come and go in a map that grows: {Alike(3000, 60000, 6)}")
+print("strings: {TextsAlike()}")

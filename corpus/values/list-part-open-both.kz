@@ -1,0 +1,5 @@
+// expect: error syntax at 5
+// rules: M9
+
+xs = [3, 1, 2]
+print(xs[..])

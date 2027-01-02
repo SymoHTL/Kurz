@@ -1,0 +1,193 @@
+// The tests of the changes of `--mutate` (mutants.kz), Y21: what is changed in a program, in the words of a run, and the text of the program with a change made.
+
+List<Source> OneText(string text) => [Source("a.kz", text.Bytes, "")]
+
+// The words of the changes of a program, `!` and its first error for one the parser refuses.
+List<string> ChangeWords(string text) {
+    found = MutantsOf(OneText(text)) else {
+        Fail f => return ["!{f.Id}"]
+    }
+    mut words = List<string>()
+    for m in found {
+        words.Add(m.Words)
+    }
+
+    return words
+}
+
+// The program with each of its changes made, one after the other.
+List<string> ChangedTexts(string text) {
+    found = MutantsOf(OneText(text)) else {
+        Fail f => return ["!{f.Id}"]
+    }
+    mut texts = List<string>()
+    for m in found {
+        texts.Add(string.FromUtf8Lossy(Changed(OneText(text), m)[0].Text))
+    }
+
+    return texts
+}
+
+string OfExpression(string code) => "int F(int a, int b, int c) => {code}\n"
+
+test "an expression has these changes" {
+    // an expression, then each of its changes with what the expression is then
+    for line in """
+        a + b | `+` changed to `-` | a - b
+        a - b | `-` changed to `+` | a + b
+        a * b | `*` changed to `/` | a / b
+        a / b | `/` changed to `*` | a * b
+        a % b | `%` changed to `*` | a * b
+        a +% b | `+%` changed to `-%` | a -% b
+        a < b | `<` changed to `<=` | a <= b | `<` changed to `>=` | a >= b
+        a <= b | `<=` changed to `<` | a < b | `<=` changed to `>` | a > b
+        a > b | `>` changed to `>=` | a >= b | `>` changed to `<=` | a <= b
+        a >= b | `>=` changed to `>` | a > b | `>=` changed to `<` | a < b
+        a == b | `==` changed to `!=` | a != b
+        a != b | `!=` changed to `==` | a == b
+        !a | `!` taken out |  a
+        -a | `-` taken out |  a
+        ~a
+        a & b
+        a
+        true | `true` changed to `false` | false
+        false | `false` changed to `true` | true
+        42 | `42` changed to `0` | 0
+        0 | `0` changed to `1` | 1
+        0xFF | `0xFF` changed to `0` | 0
+        1.5 | `1.5` changed to `0.0` | 0.0
+        0.0 | `0.0` changed to `1.0` | 1.0
+        0.0e5 | `0.0e5` changed to `1.0` | 1.0
+        "x" | the string changed to `""` | ""
+        "" | the string changed to `"mutant"` | "mutant"
+        "n \{a}" | the string changed to `""` | ""
+        """.Split("\n") {
+        parts = line.Split(" | ")
+        mut words = List<string>()
+        mut texts = List<string>()
+        for i in 1..<parts.Count {
+            if i % 2 == 1 {
+                words.Add(parts[i])
+            } else {
+                texts.Add(OfExpression(parts[i]))
+            }
+        }
+
+        check(ChangeWords(OfExpression(parts[0])) == words)
+        check(ChangedTexts(OfExpression(parts[0])) == texts)
+    }
+
+    check(ChangeWords(OfExpression("a && b")) == ["`&&` changed to `||`"] && ChangeWords(OfExpression("a || b")) == ["`||` changed to `&&`"])
+    check(ChangeWords(OfExpression("a ? b : c")) == ["the condition of `?` turned"])
+}
+
+test "a change of `&&` or `||` keeps what each side holds" {
+    // `||` binds less than `&&`, so that parentheses keep the tree the program has
+    check(ChangedTexts(OfExpression("a || b && c")) == [OfExpression("(a )&& b && c"), OfExpression("a || (b || c)")])
+    check(ChangedTexts(OfExpression("(a || b) && c")).Contains(OfExpression("((a || b) || c)")))
+    for text in ChangedTexts("bool F(bool a, bool b, bool c) => a && b == c || !c\n") {
+        check(ChangeWords(text).Count > 0 && !ChangeWords(text)[0].StartsWith("!"))
+    }
+}
+
+test "a statement is taken out and a condition is turned where no change inside it does the same" {
+    check(ChangeWords("void F(int a, P p) \{\n    total = a\n    if Ready(a) \{\n        Go(a)\n    }\n\n    while a < total \{\n        p.X = a\n    }\n}\n") == ["`total = a` taken out", "the condition `Ready(a)` turned", "`Go(a)` taken out", "`<` changed to `<=`", "`<` changed to `>=`", "`p.X = a` taken out"])
+    check(ChangeWords("void F(bool a, bool b) \{\n    while (a && b) \{\n    }\n}\n") == ["the condition `(a && b)` turned", "`&&` changed to `||`"])
+
+    // the words are the code alone: no comment after it, no block on its line and no brace of one around it
+    check(ChangeWords("void F(int a) \{\n    if Ready(a) \{ // a comment\n        Go(a) // another\n    }\n}\n") == ["the condition `Ready(a)` turned", "`Go(a)` taken out"])
+    check(ChangeWords("void F(int a) \{\n    if Ready(a) \{ Go(a) } else \{ Stop() }\n}\n") == ["the condition `Ready(a)` turned", "`Go(a)` taken out", "`Stop()` taken out"])
+    check(ChangeWords("void F() \{\n    Each(x => \{ Go(x) })\n}\n") == ["`Each(x => \{ Go(x) })` taken out", "`Go(x)` taken out"])
+    check(ChangeWords("void F(int a, Counter c) \{\n    send c.Add(a)\n}\n") == ["`send c.Add(a)` taken out"])
+    check(ChangeWords("void F<T>() \{\n    const assert(Size > 1, \"small\")\n    Go()\n}\n").Contains("`Go()` taken out"))
+    // M12: `+=` and its kin are taken out as an assignment is, with the calls of the value and of the indexes, and changed as the operator is that they are made of
+    check(ChangeWords("void F(mut int n) \{\n    n += 2\n}\n") == ["`n += 2` taken out", "`+=` changed to `-=`", "`2` changed to `0`"])
+    check(ChangeWords("void F(mut int n, int a) \{\n    n <<= a\n}\n") == ["`n <<= a` taken out"])
+    held = "void F(mut List<int> xs, int a) \{\n    xs[Pick(a)] <<= Go(a)\n    if true \{\n    }\n}\n"
+    check(ChangeWords(held) == ["`xs[Pick(a)] <<= Go(a)` taken out", "`true` changed to `false`"] && !ChangedTexts(held)[0].Contains("Pick"))
+    check(ChangedTexts("void F(mut int n) \{\n    n +%= Go()\n}\n")[1].Contains("    n -%= Go()\n"))
+    check(!ChangeWords("void F<T>() \{\n    const assert(Size > 1, \"small\")\n    Go()\n}\n").Contains("`const assert(Size > 1, \"small\")` taken out"))
+}
+
+test "a change keeps every line of the text" {
+    program = "int F(int a) \{\n    Go(\n        a,\n        1)\n    return a +\n        2\n}\n"
+    for text in ChangedTexts(program) {
+        check(text.Split("\n").Count == program.Split("\n").Count)
+        check(text != program)
+    }
+
+    check(ChangedTexts("void F() \{\n    Go(1,\n        2)\n    Stop()\n}\n")[0].EndsWith("\n    Stop()\n}\n"))
+}
+
+test "the code of a program that a test can run is changed and no other" {
+    check(ChangeWords("class C(int A = 1) \{\n    int B = 2\n    pub int M() => 3\n}\n\nint F(int a = 4) => a\n\nprint(5)\n\ntest \"t\" \{\n    check F(6) == 7\n}\n") == ["`1` changed to `0`", "`2` changed to `0`", "`3` changed to `0`", "`4` changed to `0`"])
+    check(ChangeWords("enum Plan \{ Free = 1, Pro = 2 }\n\nint F() => 3\n") == ["`3` changed to `0`"])
+    check(ChangeWords("per run int Start = 4\n") == ["`4` changed to `0`"])
+    check(ChangeWords("actor A on crash (c) \{\n    print(1)\n    restart\n} \{\n    pub int M() => 2\n}\n") == ["`2` changed to `0`"])
+}
+
+test "a function of a block is changed as the code that holds it is (Y21, F20)" {
+    check(ChangeWords("int F(int n) \{\n    int G(int k) => k * 2\n    return G(n)\n}\n\nif F(1) > 1 \{\n    int H(int k) => k * 3\n    print(H(1))\n}\n\ntest \"a\" \{\n    int T(int k) => k * 4\n    check(F(1) == T(1))\n}\n") == ["`*` changed to `/`", "`2` changed to `0`"])
+    texts = ChangedTexts("int F(int n) \{\n    f = (int k) => \{\n        int G(int j) => j + 1\n        return G(k)\n    }\n    \{\n        print(f(n))\n    }\n    return n\n}\n")
+    check(texts.Count == 4)
+    check(!texts[0].Contains("f = (int k) => \{"))
+    check(texts[1].Contains("int G(int j) => j - 1\n"))
+    check(texts[2].Contains("int G(int j) => j + 0\n"))
+    check(!texts[3].Contains("print(f(n))") && texts[3].Contains("int G(int j) => j + 1\n"))
+    gives = "keyword gives <int n> \{\n    int Of(int m) => m * 2\n    print(Of(n))\n}\n"
+    check(ChangeWords("{gives}int F(int n) \{\n    gives n\n    gives 2\n    return n\n}\n").Contains("`*` changed to `/`"))
+    check(ChangeWords("{gives}test \"a\" \{\n    gives 2\n}\n") == List<string>())
+}
+
+test "a place of a keyword's template is one change and the code of a keyword of the library is none" {
+    twice = "keyword twice <int n> \{\n    m = n * 2\n    m\n}\n\nint F() => twice 4\nint G() => twice 5\n"
+    check(ChangeWords(twice) == ["`m = n * 2` taken out", "`*` changed to `/`", "`2` changed to `0`", "`m` taken out", "`4` changed to `0`", "`5` changed to `0`"])
+    check(ChangeWords(ChangedTexts(twice)[1]) == ["`m = n / 2` taken out", "`/` changed to `*`", "`2` changed to `0`", "`m` taken out", "`4` changed to `0`", "`5` changed to `0`"])
+}
+
+test "the place of a change is its file, its line and its column in units of UTF-16" {
+    sources = OneText("int F() => 1\n\nstring G() => \"ä😀\" + H(2)\n")
+    found = MutantsOf(sources) else {
+        Fail => List<Mutant>()
+    }
+    check(found.Count == 4)
+    check(PlaceOfMutant(sources, found[0]) == MutantPlace("a.kz:1:12", "int F() => 1"))
+    check(PlaceOfMutant(sources, found[3]) == MutantPlace("a.kz:3:25", "string G() => \"ä😀\" + H(2)"))
+    check(CutLine("12345") == "12345" && Utf16Units("aä😀") == 4)
+    mut line = "x"
+    while line.Bytes.Count < 200 {
+        line = "{line}{line}"
+    }
+
+    check(Utf16Units(CutLine(line)) == 164 && CutLine(line).EndsWith("x ..."))
+}
+
+test "a test has five times its time with no change, at least 20 s and never more than its own bound" {
+    second = 1000000000L
+    check(MutantBound(60 * second, 1) == 20 * second)
+    check(MutantBound(60 * second, 10000) == 50 * second)
+    check(MutantBound(60 * second, 30000) == 60 * second)
+    check(MutantBound(5 * second, 1) == 5 * second)
+}
+
+test "a link stays in a copy where it leads into the folder" {
+    from = CopyFrom(["srv", "shop"], ["srv", "cache"], false)
+    check(LinkKept(from, "", "a.txt") == "a.txt" && LinkKept(from, "sub", "../a.txt") == "../a.txt")
+    check(LinkKept(from, "", "/srv/shop/sub/b.txt") == "sub/b.txt" && LinkKept(from, "sub", "/srv/shop/a.txt") == "../a.txt")
+    check(LinkKept(from, "sub", "..") == ".." && LinkKept(from, "", ".") == ".")
+    check(LinkKept(from, "", "..") == null && LinkKept(from, "sub", "../../elsewhere") == null && LinkKept(from, "", "/srv/shopping") == null && LinkKept(from, "", "/etc") == null)
+    check(LinkKept(from, "", "../shop/a.txt") == "a.txt")
+}
+
+test "a place of a keyword's template is one change of the file that declares it, whichever file uses it (Y21, J1, F10)" {
+    sources = [Source("a.kz", "int F() => twice 4\n".Bytes, ""), Source("b.kz", "keyword twice <int n> \{\n    m = n * 2\n    m\n}\n\nint G() => twice 5\n".Bytes, "")]
+    found = MutantsOf(sources) else {
+        Fail => List<Mutant>()
+    }
+    mut places = List<string>()
+    for m in found {
+        places.Add("{m.File} {m.Words}")
+    }
+
+    check(places == ["0 `4` changed to `0`", "1 `m = n * 2` taken out", "1 `*` changed to `/`", "1 `2` changed to `0`", "1 `m` taken out", "1 `5` changed to `0`"])
+}

@@ -1,0 +1,132 @@
+// The checks of hashes.kz: the functions of chapter 14, the hashers' members, what changes one, and the errors of each, as the C# checker
+// reads them.
+
+// The verdict of a program that makes the hasher `h` of a kind and then has the lines.
+string Digesting(string made, string after) => Verdict("mut h = {made}\n{after}\nprint(h.Finish())\n")
+
+// The four makers of a hasher (H3).
+List<string> EveryHasher() => ["Sha256.New()", "Md5.New()", "Crc32.New()", "Hmac.NewSha256(\"key\".Bytes)"]
+
+test "each function of a hash is read, and gives its type (H1, H2, H4)" {
+    for call in ["Sha256.Hash(b)", "Md5.Hash(b)", "Hmac.Sha256(b, b)", "Hex.Decode(Hex.Encode(b)) else \{ HexError => b }"] {
+        check(Verdict("b = \"abc\".Bytes\nList<byte> d = {call}\nprint(d.Count)\n") == "ok true")
+        check(Verdict("b = \"abc\".Bytes\nuint d = {call}\nprint(d)\n") == "2 type-mismatch")
+    }
+
+    check(Verdict("b = \"abc\".Bytes\nuint d = Crc32.Hash(b)\nprint(d)\n") == "ok true")
+    check(Verdict("b = \"abc\".Bytes\nstring d = Hex.Encode(b)\nprint(d)\n") == "ok true")
+    check(Verdict("b = \"abc\".Bytes\nbool d = Hmac.VerifySha256(b, b, b) || FixedTime.Equal(b, b)\nprint(d)\n") == "ok true")
+}
+
+test "each function of a hash calls the library's (H1 to H4)" {
+    check(Writes("print(Sha256.Hash(\"a\".Bytes))\n", "@\"std.Sha256Hash.") && !Writes("print(Md5.Hash(\"a\".Bytes))\n", "@\"std.Sha256Hash."))
+    check(Writes("print(Md5.Hash(\"a\".Bytes))\n", "@\"std.Md5Hash."))
+    check(Writes("print(Crc32.Hash(\"a\".Bytes))\n", "@\"stage1.crc32.table\" = private unnamed_addr constant [4096 x i32] [i32 0, i32 1996959894, "))
+    check(!Writes("print(Md5.Hash(\"a\".Bytes))\n", "stage1.crc32.table"))
+}
+
+test "an argument that fits no parameter of a hash's function, and a function no hash has (D11, T1, V10)" {
+    for call in ["Sha256.Hash()", "Md5.Hash(b, b)", "Crc32.Hash()", "Hmac.Sha256(b)", "Hmac.VerifySha256(b, b)", "Hmac.NewSha256()", "Sha256.New(b)", "FixedTime.Equal(b)", "Hex.Encode()"] {
+        check(Verdict("b = \"abc\".Bytes\nprint({call})\nprint(b)\n") == "2 argument-mismatch")
+    }
+
+    for call in ["Sha256.Hash(1)", "Md5.Hash(\"a\")", "Hmac.Sha256(b, 1)", "Hex.Encode(\"a\")", "FixedTime.Equal(\"a\", b)"] {
+        check(Verdict("b = \"abc\".Bytes\nprint({call})\nprint(b)\n") == "2 type-mismatch")
+    }
+
+    for call in ["Sha256.Sum(b)", "Md5.Finish()", "Hmac.New()", "FixedTime.Hash(b)", "Hex.New()"] {
+        check(Verdict("b = \"abc\".Bytes\nprint({call})\nprint(b)\n") == "2 unknown-name")
+    }
+}
+
+test "a hasher takes bytes and gives its digest, of every kind (H3)" {
+    for made in EveryHasher() {
+        check(Digesting(made, "h.Update(\"a\".Bytes)\nh.Update([1, 2])") == "ok true")
+        check(Digesting(made, "h.Update()") == "2 argument-mismatch")
+        check(Digesting(made, "h.Update(\"a\")") == "2 type-mismatch")
+        check(Digesting(made, "print(h.Finish(1))") == "2 argument-mismatch")
+        check(Digesting(made, "h.Reset()") == "2 unknown-name")
+    }
+
+    check(Verdict("mut h = Crc32.New()\nuint c = h.Finish()\nprint(c)\n") == "ok true")
+    check(Verdict("mut h = Md5.New()\nuint c = h.Finish()\nprint(c)\n") == "2 type-mismatch")
+}
+
+test "only a `mut` place changes a hasher (H3, M5)" {
+    for made in EveryHasher() {
+        check(Verdict("h = {made}\nh.Update(\"a\".Bytes)\nprint(1)\n") == "2 mut-required")
+        check(Verdict("h = {made}\nprint(h.Finish())\n") == "2 mut-required")
+    }
+
+    note = "class Note(Sha256 Body, mut Sha256 Free)\nn = Note(Sha256.New(), Sha256.New())\n"
+    check(Verdict("{note}n.Free.Update(\"b\".Bytes)\nprint(n.Free.Finish())\n") == "ok true")
+    check(Verdict("{note}n.Body.Update(\"b\".Bytes)\n") == "3 mut-required")
+}
+
+test "a hasher is a value: a change copies the block another value holds first (H3, M3)" {
+    two = "mut a = Sha256.New()\nmut b = a\nb.Update(\"x\".Bytes)\nprint(a.Finish())\nprint(b.Finish())\n"
+    check(Verdict(two) == "ok true")
+    check(Writes(two, "@\"std.HasherOwned."))
+}
+
+test "a hasher that may be null is read after a check (N2)" {
+    may = "mut Sha256? h = args.Count > 5 ? null : Sha256.New()\n"
+    check(Verdict("{may}h.Update(\"b\".Bytes)\n") == "2 nullable-unchecked")
+    check(Verdict("{may}if h != null \{\n    h.Update(\"b\".Bytes)\n}\n") == "ok true")
+}
+
+test "a hasher has no equality, no order and is no key, and its text is its type's name (H6, K12)" {
+    pair = "a = Sha256.New()\nb = Sha256.New()\n"
+    check(Verdict("{pair}print(a == b)\n") == "3 type-mismatch")
+    check(Verdict("{pair}print(a < b)\n") == "3 type-mismatch")
+    check(Verdict("m = Map<Sha256, int>()\nprint(m.Count)\n") == "1 type-mismatch")
+    check(Verdict("{pair}print(\"\{a} \{b}\")\n") == "ok true")
+}
+
+test "random bytes are a call of the library that ends the program where the system gives none (H11)" {
+    program = "b = SecureRandom.Bytes(2)\nprint(b.Count)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"std.SecureBytes.") && Writes(program, "(i32 2, ptr %"))
+    check(Writes(program, "  call void @\"rt.common.RandomFailed."))
+    check(Verdict("b = SecureRandom.Bytes(count: 2)\nprint(b.Count + SecureRandom.Bytes(1)[0])\n") == "ok true")
+    check(Verdict("print(SecureRandom.Bytes(\"2\"))\n") == "1 type-mismatch")
+    check(Verdict("print(SecureRandom.Bytes())\n") == "1 argument-mismatch")
+    check(Verdict("print(SecureRandom.Next())\n") == "1 unknown-name")
+}
+
+test "two uuids of the library compare by their 16 bytes without a sign, and sort by them (H12, X8)" {
+    library = "pub data Uuid(ulong High, ulong Low) \{\n    pub static Uuid Of(ulong n) => Uuid(n, n)\n}\n"
+    two = "a = Uuid.Of(1UL)\nb = Uuid(1UL, 2UL)\n"
+    check(StdVerdict("{two}print(a == b)\n", library, "") == "ok")
+    for row in [["<", "ult"], ["<=", "ule"], [">", "ugt"], [">=", "uge"]] {
+        check(StdVerdict("{two}print(a {row[0]} b)\n", library, " = icmp {row[1]} i128 %") == "ok")
+    }
+
+    check(StdVerdict("{two}print(a < b)\n", library, " = shl i128 %") == "ok")
+    check(StdVerdict("{two}mut ids = [a, b]\nids.Sort()\nprint(ids)\n", library, " = icmp ult i128 %") == "ok")
+    check(StdVerdict("{two}mut ids = [a, b]\nids.SortBy(i => i)\nprint((from i in ids min i) ?? a)\n", library, "") == "ok")
+    check(StdVerdict("{two}mut ids = List<Uuid?>()\nids.Add(b)\nids.Add(null)\nids.Add(a)\nids.Sort()\nprint(ids)\n", library, "") == "ok")
+    check(StdVerdict("{two}print(a == b)\nprint(a < 1)\n", library, "").StartsWith("a.kz 4 type-mismatch: "))
+    check(Verdict("print(Uuid.New())\n") == "1 unknown-name") // a program without the library
+}
+
+test "a `data` value, a union, a map, an instance and a function have no order: two of them under `<` are `type-mismatch` (H12, T18, D3)" {
+    check(Verdict("data OrderId(ulong High, ulong Low)\nprint(OrderId(1UL, 2UL) < OrderId(1UL, 3UL))\n") == "2 type-mismatch")
+    check(Verdict("data OrderId(ulong High, ulong Low)\nmut ids = [OrderId(1UL, 2UL)]\nids.Sort()\nprint(ids)\n") == "3 type-mismatch")
+    check(Verdict("int | string a = args.Count > 5 ? 1 : \"a\"\nprint(a < a)\n") == "2 type-mismatch")
+    check(Verdict("a = Map<int, int>()\nprint(a <= a)\n") == "2 type-mismatch")
+    check(Verdict("class C(int X)\na = C(1)\nprint(a > a)\n") == "3 type-mismatch")
+    check(Verdict("f = (int x) => x\nprint(f >= f)\n") == "2 type-mismatch")
+}
+
+test "a declaration named as a type of the numbered form is told what that type is (V9, W1)" {
+    for told in ["`Binary` is a class", "`BinaryError` is a data type", "`BinaryKind` is an enum"] {
+        check(PreludeClash(told.Split("`")[1]) == "{told} of `std/` every file sees, declared before the file's own types (W1, V9)")
+    }
+}
+
+test "the names of the hashes are ones every file sees (V9)" {
+    for name in ["Sha256", "Md5", "Crc32", "Hmac", "Hex", "FixedTime", "SecureRandom", "Uuid"] {
+        check(VerdictSeeing(name, "data {name}(int X)\nprint(1)\n") == "1 redeclared")
+    }
+}

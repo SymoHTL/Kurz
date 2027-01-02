@@ -1,0 +1,9 @@
+// expect: error const-assert-failed at 9
+// rules: H15
+
+data Card([DataId(Number: 1)] string Digits)
+data Invoice([DataId(Number: 1)] long Due)
+data Order([DataId(Number: 1)] Card | Invoice Paid)
+
+// a case has its number in the declaration of its union: `union Payment([DataId(Number: 1)] Card, [DataId(Number: 2)] Invoice)`
+print(Binary.Write(Order(Card("12"))))

@@ -1,0 +1,21 @@
+// expect: error type-mismatch at 17
+// rules: T19
+
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+class Rule(int Times) {
+    pub int Measure<T>(T item) {
+        print(T.Kind)
+        return Times * AreaOf(item)
+    }
+}
+
+print(Rule(2).Measure(Square(3)))

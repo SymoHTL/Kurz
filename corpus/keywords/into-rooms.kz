@@ -1,0 +1,32 @@
+// expect: output
+// | a 3 6
+// | - -1 10
+// | 2
+// allow: keywords
+// rules: J12
+
+// `"a"` and `3` stand in the rooms of a `string?` and an `int?`, and `Twice` is the constant its initializer folds to
+data Tag(string? Text, int? Count, int Base) {
+    pub int Twice = Base * 2
+}
+
+keyword tag <string t> count <int n> into tags {
+    Tag(t, n, n)
+}
+
+keyword bare <int n> into tags {
+    Tag(null, null, n)
+}
+
+List<Tag> tags
+
+tag "a" count 3
+bare 5
+
+for t in tags {
+    text = t.Text ?? "-"
+    count = t.Count ?? -1
+    print("{text} {count} {t.Twice}")
+}
+
+print(tags.Count)

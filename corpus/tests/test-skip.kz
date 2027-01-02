@@ -1,0 +1,24 @@
+// expect: output
+// | test "adds" ... ok
+// | test "needs a server" ... skipped (no server here)
+// | test "counts" ... ok
+// | 3 tests: 2 passed, 0 failed, 1 not run
+// command: test
+// rules: Y3, Y18, Y27
+
+// a skipped test does not run, its line names its reason in the order of the file, and it counts as not run; the skip is the run's
+// one failure, which fails it where `--allow-skips` is not given, which a case cannot give, since its header names no option of its
+// command (chapter 0)
+test "adds" {
+    check 1 + 1 == 2
+}
+
+test "needs a server" skip "no server here" {
+    n = 2
+    check n == 3
+}
+
+test "counts" {
+    names = ["a", "b", "c"]
+    check names.Count == 3
+}

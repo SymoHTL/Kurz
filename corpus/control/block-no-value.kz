@@ -1,0 +1,7 @@
+// expect: error syntax at 4
+// rules: C13
+
+n = {
+    3
+}
+print(n)

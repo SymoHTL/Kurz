@@ -1,0 +1,300 @@
+// ---- `attempt { ... }` (U46 to U50) ----------------------------------------------------------------------------------------------------
+
+// The first line of the verdict on a program with the standard library's part a block reads: the file, the line and the id, or `ok`.
+string Attempting(string text) => StdVerdict(text, CrashLibrary(), "").Split(":")[0]
+
+test "the value of an attempt is its block's or a Crashed, whose case the code around it takes (U46)" {
+    check(Attempting("v = attempt \{ 1 } else \{ Crashed c => 2 }\nprint(v + 1)\n") == "ok")
+    check(Attempting("v = attempt \{\n    n = 4\n    return n / 2\n} else \{ Crashed => 2 }\nprint(v + 1)\n") == "ok")
+    check(Attempting("v = attempt \{ 1 }\nprint(v)\n") == "a.kz 1 unlisted-case")
+    check(Attempting("v = attempt \{ 1 } else \{ Crashed c => \"a\" }\nprint(v)\n") == "a.kz 1 type-mismatch")
+    check(Attempting("v = attempt \{ 1 } else \{ string s => 2 }\nprint(v)\n") == "a.kz 1 type-mismatch")
+    check(Attempting("v = attempt \{ 1 } else \{\n    Crashed c => 2\n    else => 3\n}\nprint(v)\n") == "a.kz 3 unreachable-arm")
+    check(Attempting("v = attempt \{ nothing } else \{ Crashed c => 2 }\nprint(v)\n") == "a.kz 1 unknown-name")
+}
+
+test "a block whose value may be null gives it whole, as the attempt's success (U46, D9)" {
+    half = "int? Half(int n) => n > 1 ? n : null\n"
+    check(Attempting("{half}v = attempt \{ Half(3) } else \{ Crashed => -1 }\nprint(v ?? 0)\n") == "ok")
+    check(Attempting("{half}v = attempt \{ Half(3) } else \{ Crashed => null }\nprint(v ?? 0)\n") == "ok")
+    check(Attempting("{half}int v = attempt \{ Half(3) } else \{ Crashed => -1 }\nprint(v)\n") == "a.kz 2 nullable-unchecked")
+    check(Attempting("{half}v = attempt \{ Half(3) }\nprint(v ?? 0)\n") == "a.kz 2 unlisted-case")
+    cases = "{half}int? | Crashed<RuntimeError> v = attempt \{ Half(3) }\nmatch v \{\n    int n => print(n)\n    null => print(0)\n    Crashed<RuntimeError> c => print(1)\n}\n"
+    check(Attempting(cases) == "ok")
+    check(Attempting(cases.Replace("    null => print(0)\n", "")) == "a.kz 3 match-not-exhaustive")
+    // a union beside the `null`, and a `Crashed` of the crash's own `Reason`, which the attempt's union would list once
+    check(Attempting("data Fault(int Code)\n(int | Fault)? Half(int n) => null\nv = attempt \{ Half(3) } else \{ Crashed => null }\nprint(1)\n") == "a.kz 3 not supported")
+    fell = "Crashed<RuntimeError>? Fell(int n) \{\n    int | Crashed<RuntimeError> got = attempt \{ 8 / n }\n    return match got \{\n        int m => null\n        Crashed<RuntimeError> c => c\n    }\n}\nv = attempt \{ Fell(0) } else \{ Crashed => null }\nprint(v == null)\n"
+    check(Attempting(fell) == "a.kz 8 not supported")
+    check(Attempting(fell.Replace("    int | Crashed", "    if n == 9 \{\n        throw \"nine\"\n    }\n    int | Crashed")) == "ok")
+}
+
+test "attempt is a word only before a block, and a name elsewhere (U46)" {
+    check(Attempting("attempt = 3\nif attempt > 2 \{\n    print(attempt)\n}\nw = attempt + 1\nprint(w)\n") == "ok")
+    check(Attempting("int attempt(int n) => n\nprint(1)\n") == "ok")
+}
+
+test "an attempt alone reads KURZ_LOG for the line of a crash, and no KURZ_THREADS (P5, U35)" {
+    alone = "attempt \{ print([1][3]) } else \{ Crashed => \{} }\n"
+    check(StdVerdict(alone, CrashLibrary(), ", ptr @kz.log.lowest\n") == "ok")
+    check(StdVerdict(alone, CrashLibrary(), "ThreadsRead").StartsWith("not in the module"))
+    // the control: a `spawn` beside it starts the threads
+    spawned = "actor A \{\n    pub void Go() \{\n    }\n}\n\na = spawn A()\nsend a.Go()\n{alone}"
+    check(StdVerdict(spawned, CrashLibrary(), "call void @\"rt.common.ThreadsRead.\"") == "ok")
+}
+
+test "an attempt and a parallel block in a template count for the variables of the environment where a use runs them alone (P5, U35, J4)" {
+    guarded = "keyword around <block body> \{\n    attempt \{ print([1][3]) } else \{ Crashed => \{} }\n    body\n}\n\n"
+    check(StdVerdict("{guarded}around \{ print(1) }\n", CrashLibrary(), ", ptr @kz.log.lowest\n") == "ok")
+    check(StdVerdict("{guarded}print(1)\n", CrashLibrary(), ", ptr @kz.log.lowest\n").StartsWith("not in the module"))
+    split = "keyword around <block body> \{\n    parallel \{\n        print(1)\n        print(2)\n    }\n    body\n}\n\n"
+    check(StdVerdict("{split}around \{ print(3) }\n", CrashLibrary(), "call void @\"rt.common.ThreadsRead.\"") == "ok")
+    check(StdVerdict("{split}print(3)\n", CrashLibrary(), "call void @\"rt.common.ThreadsRead.\"").StartsWith("not in the module"))
+}
+
+test "an attempt stands in a hole of a string, two of them in one string each with its own block (U46, L6)" {
+    hole = "attempt \{ [1][3] } else \{ Crashed => 0 }"
+    check(StdVerdict("print(\"\{{hole}}\")\n", CrashLibrary(), ", ptr @kz.log.lowest\n") == "ok")
+    // the first block throws a `Lost` and the second one nothing of the program's, so a function of a `RuntimeError` alone takes the reason of the
+    // second and not that of the first
+    lost = "data Lost(int Code)\nint Fall(int n) \{\n    if n > 0 \{\n        throw Lost(n)\n    }\n    return n\n}\nint Of(RuntimeError r) => 3\n"
+    check(Attempting("{lost}print(\"\{attempt \{ Fall(1) } else \{ Crashed => 0 }} \{attempt \{ [1][3] } else \{ Crashed c => Of(c.Reason) }}\")\n") == "ok")
+    check(Attempting("{lost}print(\"\{attempt \{ Fall(1) } else \{ Crashed c => Of(c.Reason) }} \{attempt \{ [1][3] } else \{ Crashed => 0 }}\")\n") == "a.kz 9 type-mismatch")
+    // and two holes of one text on one line, whose `x` is an `int` in the first and a string in the second
+    both = "{lost}int Fall(string s) => s.Bytes.Count\nvoid Show((int) => string f, (string) => string g) \{\n    print(f(1))\n    print(g(\"a\"))\n}\n"
+    check(Attempting("{both}Show((int x) => \"\{attempt \{ Fall(x) } else \{ Crashed c => Of(c.Reason) }}\", (string x) => \"\{attempt \{ Fall(x) } else \{ Crashed c => Of(c.Reason) }}\")\n") == "a.kz 14 type-mismatch")
+    check(Attempting("print(\"attempt \{ 1 }\")\n") == "ok")
+}
+
+test "an attempt stands where a value does, and in another one's block (U46)" {
+    one = "attempt \{ 1 } else \{ Crashed => 0 }"
+    check(Attempting("print({one})\n") == "ok")
+    check(Attempting("print(({one}) * 3)\n") == "ok")
+    check(Attempting("int F() \{\n    return {one}\n}\nprint(F())\n") == "ok")
+    check(Attempting("int F() => {one}\nprint(F())\n") == "ok")
+    check(Attempting("v = attempt \{\n    w = {one}\n    return w + 1\n} else \{ Crashed => 5 }\nprint(v)\n") == "ok")
+    // and in an arm of another one's `else`, whose reason no reading before it knows
+    check(Attempting("v = attempt \{ 1 } else \{ Crashed => {one} }\nprint(v)\n") == "ok")
+    lost = "data Lost(int Code)\nint Fall(int n) \{\n    if n > 0 \{\n        throw Lost(n)\n    }\n    return n\n}\n"
+    check(Attempting("{lost}v = attempt \{ Fall(1) } else \{\n    Crashed => attempt \{ Fall(2) } else \{\n        Crashed c => match c.Reason \{\n            Lost l => l.Code\n            RuntimeError => 0\n        }\n    }\n}\nprint(v)\n") == "ok")
+    check(Attempting("{lost}v = attempt \{ Fall(1) } else \{\n    Crashed => attempt \{ Fall(2) } else \{\n        Crashed c => match c.Reason \{\n            RuntimeError => 0\n        }\n    }\n}\nprint(v)\n") == "a.kz 10 match-not-exhaustive")
+}
+
+test "an attempt whose block has no value is a statement, and an arm of its else may leave (U46, O5)" {
+    work = "void Work(int n) \{\n    if n > 0 \{\n        throw \"w\"\n    }\n}\n"
+    check(Attempting("{work}attempt \{ Work(1) } else \{ Crashed c => print(\"fell\") }\n") == "ok")
+    check(Attempting("{work}int Run() \{\n    attempt \{ Work(1) } else \{ Crashed c => return 5 }\n    return 1\n}\nprint(Run())\n") == "ok")
+    check(Attempting("for i in 0..5 \{\n    v = attempt \{ i / (3 - i) } else \{ Crashed c => break }\n    print(v)\n}\n") == "ok")
+}
+
+test "the arm of an attempt reads what the block's code throws, then the runtime's error (U46, U30)" {
+    thrown = "data Lost(int Code)\nvoid Go(int n) \{\n    if n == 1 \{\n        throw Lost(5)\n    }\n    if n == 2 \{\n        throw \"five\"\n    }\n}\nattempt \{ Go(1) } else \{\n    Crashed c => \{\n        match c.Reason \{\n            Lost l => print(l.Code)\n            string s => print(s)\n            RuntimeError e => print(e.Detail)\n        }\n    }\n}\n"
+    check(Attempting(thrown) == "ok")
+    check(Attempting(thrown.Replace("            Lost l => print(l.Code)\n", "")) == "a.kz 12 match-not-exhaustive")
+    check(Attempting(thrown.Replace("            string s => print(s)\n", "")) == "a.kz 12 match-not-exhaustive")
+    check(Attempting(thrown.Replace("            RuntimeError e => print(e.Detail)\n", "")) == "a.kz 12 match-not-exhaustive")
+    // a block that throws nothing of its own: the runtime's error alone
+    check(Attempting("v = attempt \{ 1 } else \{\n    Crashed c => \{\n        print(c.Reason.Detail)\n        3\n    }\n}\nprint(v)\n") == "ok")
+}
+
+test "the block takes the variables around it by value and assigns none of them (U47)" {
+    check(Attempting("mut n = 1\nv = attempt \{ n + 1 } else \{ Crashed => 0 }\nn = 2\nprint(v + n)\n") == "ok")
+    check(Attempting("mut n = 0\nv = attempt \{\n    n = n + 1\n    return n\n} else \{ Crashed => 0 }\nprint(v)\n") == "a.kz 3 capture-assign")
+    check(Attempting("class C(int start) \{\n    mut int count = start\n    pub int Try() \{\n        v = attempt \{\n            count = count + 1\n            return count\n        } else \{ Crashed => 0 }\n        return v\n    }\n}\nc = C(3)\nprint(c.Try())\n") == "a.kz 5 capture-assign")
+    check(Attempting("class C(int start) \{\n    mut int count = start\n    pub int Try() \{\n        v = attempt \{ count + 1 } else \{ Crashed => 0 }\n        count = 9\n        return v\n    }\n}\nc = C(3)\nprint(c.Try())\n") == "ok")
+}
+
+test "an instance with a mut field needs copy before it, and a pointer does not cross (U47, U12)" {
+    cart = "class Cart(mut int Items)\nint Of(Cart c) => c.Items\ncart = Cart(3)\n"
+    check(Attempting("{cart}n = attempt \{ cart.Items } else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 4 capture-needs-word")
+    // a field of a type derived from the value's
+    check(Attempting("class Cart(mut int Items)\ndata Shape(string Name)\ndata Dot(Cart C) : Shape\nShape one = Dot(\"a\", Cart(1))\nn = attempt \{ one.Name.Bytes.Count } else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 5 capture-needs-word")
+    check(Attempting("{cart}n = attempt \{ Of(copy cart) } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("class Fixed(int Items)\nf = Fixed(3)\nn = attempt \{ f.Items } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("f = (int x) => x + 1\nv = attempt \{ f(2) } else \{ Crashed => 0 }\nprint(v)\n") == "a.kz 2 not supported")
+    check(Attempting("mut n = 1\np = Ptr<int>(&n)\nv = attempt \{ p == null ? 1 : 2 } else \{ Crashed => 0 }\nprint(v)\n") == "a.kz 3 pointer-crosses")
+}
+
+test "the block takes a function that the spawn of its actor brought, and none of another field (U47, U12)" {
+    runs = "\n    pub int Go() => Run()\n\n    int Run() \{\n        return attempt \{ Gives() } else \{ Crashed => 0 }\n    }\n}\nprint((spawn A(() => 1)).Go())\n"
+    check(Attempting("actor A(() => int Gives) \{{runs}") == "ok")
+    check(Attempting("actor A(mut () => int Gives) \{{runs}") == "a.kz 5 not supported")
+    check(Attempting("actor A(() => int First) \{\n    () => int Gives = () => 1\n{runs}") == "a.kz 7 not supported")
+    check(Attempting("class A(() => int Gives) \{{runs.Replace("spawn A", "A")}") == "a.kz 5 not supported")
+}
+
+test "an attempt and a method of an item are statements of an arm's block with another after them (U46, C5)" {
+    find = "int | string Find(int id) => id > 0 ? id : \"none\"\nclass Cart(int Items) \{\n    pub int Show() => Items\n}\ncarts = [Cart(1)]\nv = Find(0) else \{\n    string => \{\n"
+    end = "    }\n}\nprint(v)\nprint(carts.Count)\n"
+    check(Attempting("{find}        attempt \{ print(1) } else \{ Crashed => print(2) }\n        3\n{end}") == "ok")
+    check(Attempting("{find}        attempt \{ 1 } else \{ Crashed => 2 }\n{end}") == "ok")
+    check(Attempting("{find}        carts[0].Show()\n        3\n{end}") == "ok")
+    check(Attempting("{find}        carts[0].Show()\n{end}") == "ok")
+    check(Attempting("{find}        carts[0].Items\n        3\n{end}") == "a.kz 8 syntax")
+}
+
+test "what an attempt does not read is not supported (U46, U47)" {
+    check(Attempting("m = Map<string, int>()\nw = attempt \{ m[\"a\"] } else \{ Crashed => 0 }\nprint(w ?? 1)\n") == "ok")
+    check(Attempting("T F<T>(T a) \{\n    v = attempt \{ a } else \{ Crashed => a }\n    return v\n}\nprint(F(1))\n") == "a.kz 2 not supported")
+    check(Attempting("class C(int A) \{\n    pub int Go() \{\n        v = attempt \{ this.A } else \{ Crashed => 0 }\n        return v\n    }\n}\nprint(C(1).Go())\n") == "a.kz 3 not supported")
+}
+
+test "a variable the block of an attempt takes with move ends where the block starts (U47)" {
+    cart = "class Cart(mut int Items)\nint Take(move Cart c) => c.Items\nint Of(Cart c) => c.Items\n"
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\nprint(n + a.Items)\n") == "a.kz 6 used-after-move")
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Take(move a) } else \{\n    Crashed => a.Items\n}\nprint(n)\n") == "a.kz 6 used-after-move")
+    check(Attempting("{cart}mut a = Cart(1)\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\na = Cart(n)\nprint(a.Items)\n") == "ok")
+    // each variable whose region the instance is in ends with it
+    check(Attempting("{cart}a = Cart(1)\nall = [a]\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\nprint(n + all.Count)\n") == "a.kz 7 used-after-move")
+    // in the block, a read before the `move` needs a word, and one after it is the error of the `move`
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{\n    x = a.Items\n    return x + Take(move a)\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 6 capture-needs-word")
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{\n    x = Take(move a)\n    return x + a.Items\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 7 used-after-move")
+    // `move` before an argument of a parameter not written `move` stands in the block alone, of what the block takes alone
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Of(move a) } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{cart}a = Cart(1)\nprint(Of(move a))\n") == "a.kz 5 move-at-call")
+    check(Attempting("{cart}n = attempt \{\n    a = Cart(1)\n    return Of(move a)\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 6 move-at-call")
+    // an `attempt` in the block takes it from the block
+    deep = "{cart}a = Cart(1)\nn = attempt \{\n    m = attempt \{ Take(move a) } else \{ Crashed => 0 }\n    return m"
+    check(Attempting("{deep}\n} else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{deep} + Of(copy a)\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 7 used-after-move")
+}
+
+test "what the block of an attempt cannot take with move (U47, U12)" {
+    take = "int Take(move List<int> all) => all.Count\n"
+    // a parameter is held by the function's caller, and a variable of the block's own ends with it
+    check(Attempting("{take}int F(List<int> xs) \{\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nprint(F([1]))\n") == "a.kz 3 move-reachable")
+    check(Attempting("{take}int F(move List<int> xs) \{\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nys = [1]\nprint(F(move ys))\n") == "ok")
+    check(Attempting("{take}n = attempt \{\n    xs = [1]\n    return Take(move xs)\n} else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{take}for xs in [[1], [2]] \{\n    n = attempt \{ Take(move xs) } else \{ Crashed => 0 }\n    print(n)\n}\n") == "a.kz 3 not supported")
+    check(Attempting("{take}class Box(List<int> All) \{\n    pub int Go() \{\n        n = attempt \{ Take(move All) } else \{ Crashed => 0 }\n        return n\n    }\n}\nprint(Box([1]).Go())\n") == "a.kz 4 not supported")
+}
+
+test "the block of an arm of else may end with the value it recovers with (O5)" {
+    call = "data Bad(int N)\nint | Bad F(int n) \{\n    if n > 1 \{\n        return Bad(n)\n    }\n    return n\n}\n"
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => \{\n        print(b.N)\n        b.N + 1\n    }\n}\nprint(v)\n") == "ok true")
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => \{\n        b.N + 1\n        print(b.N)\n    }\n}\nprint(v)\n") == "10 syntax")
+    rows = "data Bad(int N)\nList<int> | Bad G(int n) \{\n    return Bad(n)\n}\n"
+    check(Verdict("{rows}v = G(2) else \{\n    Bad b => [b.N, 1]\n}\nprint(v.Count)\n") == "ok true")
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => int(3L)\n}\nprint(v)\n") == "ok true")
+    check(Verdict("{rows}v = G(2) else \{\n    Bad b => \{\n        print(b.N)\n        []\n    }\n}\nprint(v.Count)\n") == "ok true")
+    held = "class Book(string Name) \{\n    pub void Add(int n) \{\n        print(n)\n    }\n}\n{call}class Desk(Book Pages) \{\n    pub int Read(int n) \{\n        v = F(n) else \{\n            Bad b => \{\n                Pages.Add(b.N)\n                b.N\n            }\n        }\n        return v\n    }\n}\nprint(Desk(Book(\"a\")).Read(2))\n"
+    check(Verdict(held) == "ok true")
+    check(Verdict("enum Way \{\n    In, Out\n}\ndata Bad(int N)\nWay | Bad F(int n) \{\n    return Bad(n)\n}\nw = F(2) else \{\n    Bad b => \{\n        print(b.N)\n        Way.Out\n    }\n}\nprint(w)\n") == "ok true")
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => \{\n        print(b.N)\n        \"a\"\n    }\n}\nprint(v)\n") == "11 type-mismatch")
+}
+
+test "a statement after one that ends, in an arm of else, is read as any other and no path runs it (O5, E4, N3)" {
+    arm = "mut n = 1\nx = int.Parse(\"a\") else \{\n    ParseError e => \{\n"
+    rest = "\n    }\n}\nprint(x + n)\n"
+    for ended in ["return", "Environment.Exit(2)", "if n > 0 \{\n return\n } else \{\n return\n }", "while true \{\n n = n + 1\n }"] {
+        for after in ["return", "5", "n = 2\n n"] {
+            check(Verdict("{arm}{ended}\n{after}{rest}") == "ok true")
+        }
+    }
+
+    // what stands there has the errors of any statement, and the last one still recovers, returns or throws
+    check(Verdict("{arm}return\n\"a\"{rest}") == "5 type-mismatch" && Verdict("{arm}return\ngone{rest}") == "5 unknown-name")
+    check(Verdict("{arm}return\nprint(n){rest}") == "5 syntax" && Verdict("{arm}return\nn = 3{rest}") == "5 syntax")
+    check(Verdict("mut string? s = null\n{arm}return\ns.Bytes.Count{rest}") == "6 nullable-unchecked")
+
+    // a loop's jump ends an arm too, and what is known after the arm is what the other paths know
+    check(Verdict("for s in [\"1\"] \{\n    x = int.Parse(s) else \{\n        ParseError e => \{\n            continue\n            7\n        }\n    }\n    print(x)\n}\n") == "ok true")
+    known = "mut string? s = null\nx = int.Parse(\"1\") else \{\n    ParseError e => \{\n        s = null\n        return\n        2\n    }\n}\n"
+    check(Verdict("{known}print(x)\nprint(s.Bytes.Count)\n") == "10 nullable-unchecked")
+    check(Verdict("{known}print(x)\nprint(s.Bytes.Count)\n".Replace("mut string? s = null", "mut string? s = null\ns = \"a\"")) == "ok true")
+}
+
+test "a call with an else of its own is the value an arm of else gives (O5)" {
+    head = "int | ParseError Go(string s) => int.Parse(s)\nx = Go(\"a\") else \{\n    ParseError e => \{\n        print(1)\n        Go(\"4\") else \{\n            ParseError f => "
+    tail = "\n        }\n    }\n}\nprint(x)\n"
+    check(Verdict("{head}9{tail}") == "ok true" && Verdict("{head}return{tail}") == "ok true" && Verdict("{head}\"a\"{tail}") == "6 type-mismatch")
+    check(Verdict("{head}9{tail}".Replace("        Go(", "        int.Parse(")) == "ok true")
+}
+
+test "an attempt whose block gives nothing is no value, at its else (U46, O10)" {
+    tail = "\n} else \{\n    Crashed => 5\n}\nprint(n)\n"
+    for body in ["print(1)", "throw \"x\""] {
+        check(Verdict("n = attempt \{\n{body}{tail}") == "3 syntax" && Verdict("int n = attempt \{\n{body}{tail}") == "3 syntax")
+        check(Verdict("mut n = 1\nn = attempt \{\n{body}{tail}") == "4 syntax")
+    }
+
+    check(Attempting("n = attempt \{\n1{tail}") == "ok")
+}
+
+test "a call that gives nothing is no value, at the line the C# compiler names (O10, E4)" {
+    f = "void F(int a) \{\n print(a)\n}\n"
+    for used in ["print(F(1))", "eprint(F(1))", "print([F(1)])", "mut xs = [1]\nxs[0] = F(1)", "mut xs = [1]\nxs.Add(F(1))", "mut xs = [1]\nxs.Insert(0, F(1))", "mut xs = [1]\nxs.RemoveAt(F(1))", "mut xs = [1]\nxs.AddRange(F(1))", "xs = [1]\nprint(xs.Contains(F(1)))", "xs = [1]\nprint(xs.IndexOf(F(1)))"] {
+        check(Verdict("{f}{used}\n") == "{(used.Contains("xs = ") ? 5 : 4)} syntax")
+    }
+
+    for used in ["m[\"a\"] = F(1)", "m.Remove(F(1))", "print(m.ContainsKey(F(1)))", "for x in F(1) \{\n print(m.Count)\n}", "print(\"a\".Contains(F(1)))", "print(\"a\".Replace(\"b\", F(1)))", "Environment.Exit(F(1))", "print(string.FromUtf8Lossy(F(1)))"] {
+        check("{used}: {Verdict("{f}mut m = Map<string, int>()\n{used}\nprint(m)\n")}" == "{used}: 5 syntax")
+    }
+
+    // an argument and an item stand at their own line
+    check(Verdict("{f}int H(int a, int b) => a + b\nprint(H(1,\n F(1)))\n") == "6 syntax" && Verdict("{f}class C(mut int N)\nc = C(\n F(1))\nprint(c.N)\n") == "6 syntax")
+    check(Verdict("{f}g = (int a, int b) => a + b\nprint(g(1,\n F(1)))\n") == "6 syntax" && Verdict("{f}xs = [1,\n F(1)]\nprint(xs)\n") == "5 syntax")
+    check(Verdict("{f}class C(mut int N)\nc = C(1)\nc.N = F(1)\nprint(c.N)\n") == "6 syntax" && Verdict("{f}data D(int N)\nmut d = D(1)\nd.N = F(1)\nprint(d.N)\n") == "6 syntax")
+}
+
+test "an operand, an index, an end of a range, a key and a field of with that give nothing are of the wrong type (T18, M9, C8, D5)" {
+    f = "void F(int a) \{\n print(a)\n}\n"
+    for used in ["1 + F(1)", "\"a\" + F(1)", "F(1) == 2", "F(1) < 2", "true == F(1)", "F(1) & 2", "1 << F(1)", "1s + F(1)", "1.5m + F(1)", "'a' == F(1)", "long(F(1))", "[1][F(1)]"] {
+        check(Verdict("{f}print({used})\n") == "4 type-mismatch")
+    }
+
+    check(Verdict("{f}for i in 0..F(1) \{\n print(i)\n}\n") == "4 type-mismatch")
+    // the other end is an `attempt` that gives a value
+    valued = "(attempt \{ [3].Count } else \{ Crashed => 5 })"
+    for ends in ["F(1)..{valued}", "{valued}..F(1)"] {
+        check(Attempting("{f}for i in {ends} \{\n print(i)\n}\n") == "a.kz 4 type-mismatch")
+    }
+
+    check(Verdict("{f}mut m = Map<string, int>()\nm[F(1)] = 1\nprint(m)\n") == "5 type-mismatch" && Verdict("{f}m = Map<string, int>()\nprint(m[F(1)])\n") == "5 type-mismatch")
+    check(Verdict("{f}data D(int N)\nd = D(1) with \{\n N = F(1)\n}\nprint(d.N)\n") == "6 type-mismatch")
+    // an `attempt` that gives nothing has its own error first
+    for used in ["1 + V", "V == 2", "[1][V]", "long(V)"] {
+        check(Verdict("{f}print({used.Replace("V", "attempt \{\n F(1)\n} else \{\n Crashed => 5\n}")})\n") == "6 syntax")
+    }
+}
+
+test "a call with a void success and an else is no value, and a body after the arrow where the result gives nothing (O10, F11, F2)" {
+    f = "void | IoError F(int a) \{\n print(a)\n}\n"
+    tail = "F(1) else \{\n IoError e => print(\"io\")\n}"
+    check(Verdict("{f}print({tail})\n") == "4 syntax" && Verdict("{f}n = {tail}\nprint(n)\n") == "4 syntax" && Verdict("{f}{tail}\n") == "ok true")
+    // the body is the statement it is in a block
+    check(Verdict("{f}say = () => {tail}\nsay()\n") == "ok true" && Verdict("{f}() => void say = () => {tail}\nsay()\n") == "ok true")
+    check(Verdict("{f}() => void say = () => \{\n {tail}\n}\nsay()\n") == "ok true")
+    check(Verdict("{f}() => void | IoError say = () => {tail}\nsay() else \{\n IoError => print(1)\n}\n") == "ok true")
+    check(Verdict("{f}void Say() => {tail}\nSay()\n") == "ok true" && Verdict("{f}void | IoError Say() => {tail}\nSay() else \{\n IoError => print(1)\n}\n") == "ok true")
+    check(Verdict("{f}class C \{\n pub void Say() => {tail}\n}\nC().Say()\n") == "ok true")
+    // issue K1035: where the first case is `void` a call that gives a value gives the result, and a `void` function drops it
+    given = "data Bad(int N)\nint Take(int n) => n\nBad Refuse(int n) => Bad(n)\n"
+    check(Verdict("{given}void | Bad G(int n) => Take(n)\nG(1) else \{\n Bad => print(1)\n}\n") == "4 type-mismatch")
+    // with an `else` too, whose arm gives a value as the call does
+    check(Verdict("{given}int | Bad Try(int n) => n > 1 ? n : Bad(n)\nvoid | Bad G(int n) => Try(n) else \{\n Bad => 7\n}\nG(1) else \{\n Bad => print(1)\n}\n") == "5 type-mismatch")
+    check(Verdict("{given}void | Bad G(int n) => Refuse(n)\nG(1) else \{\n Bad => print(1)\n}\n") == "ok true" && Verdict("{given}void G(int n) => Take(n)\nG(1)\n") == "ok true")
+    // where the result is a value the body is one
+    check(Verdict("{f}() => int say = () => {tail}\nprint(say())\n") == "4 syntax" && Verdict("{f}int Say() => {tail}\nprint(Say())\n") == "4 syntax")
+    check(Verdict("int | IoError G(int a) => a\n() => void say = () => G(1) else \{\n IoError e => 2\n}\nsay()\n") == "ok true")
+}
+
+// How often a program was read whole for its module (ReadWith), -1 where it has an error.
+int ReadingsOf(string text) {
+    errors = Errors(List<Fail>())
+    sources = [Source("a.kz", text.Bytes, ""), Source("std/std.kz", CrashLibrary().Bytes, Std())]
+    return match Targeted(sources, false, Granted(), Unbuilt(), null, null, errors) {
+        Module => errors.Readings
+        Fail => -1
+    }
+}
+
+test "a program is read on with what its first reading found an attempt can throw (issue K1422)" {
+    check(ReadingsOf("print(1)\n") == 1)
+    check(ReadingsOf("v = attempt \{ 10 / 2 } else \{ Crashed => 0 }\nprint(v)\n") == 1)
+    picked = "int Picked(int n) \{\n    if n < 0 \{\n        throw \"none\"\n    }\n\n    return n + 1\n}\n"
+    check(ReadingsOf("{picked}v = attempt \{ Picked(1) } else \{ Crashed => 0 }\nprint(v)\n") == 2)
+    check(ReadingsOf("{picked}v = attempt \{ Picked(1) } else \{ Crashed => attempt \{ Picked(2) } else \{ Crashed => 0 } }\nprint(v)\n") == 2)
+    check(ReadingsOf(Losing("w = spawn W() on crash (c) \{\n    print(c.Chain)\n    restart\n}\nsend w.Lose()\n")) == 2)
+}

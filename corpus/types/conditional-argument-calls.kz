@@ -1,0 +1,64 @@
+// expect: output
+// | 1 8 4
+// | 0 2 5
+// | 10
+// | 7
+// | 9
+// | 7
+// | 14
+// | 10
+// rules: T40, F13, T27
+
+interface Node {
+    int Kind()
+}
+
+class Name(int N) : Node {
+    pub int Kind() => N
+}
+
+class Truth(bool B) : Node {
+    pub int Kind() => 0
+}
+
+data Shape(int Size)
+data Round(int R) : Shape
+data Square(int W) : Shape
+
+actor Shelf {
+    pub int Put(Shape s, int more) => s.Size + more
+}
+
+class Held(Node N, int M) {
+    pub int All() => N.Kind() + M
+    pub int With(Node other, string s) => other.Kind() + s.Bytes.Count
+    pub int With(Node other, int m) => other.Kind() + m
+}
+
+string Three(Node a, Node b, int c = 1) => "{a.Kind()} {b.Kind()} {c}"
+int Used<T>(T a, T b, (T) => int run) => run(b)
+
+yes = 1 + 1 == 2
+Node node = Name(8)
+
+// an argument by its name, in another order
+print(Three(yes ? Name(1) : Truth(false), node, c: 4))
+print(Three(c: 5, b: yes ? Name(2) : Truth(false), a: yes ? Truth(true) : Name(1)))
+
+// a lambda after it takes the type the other argument gave
+print(Used(node, yes ? Name(5) : Truth(false), n => n.Kind() * 2))
+
+// a constructor, and a method with a second one of its name
+held = Held(yes ? Name(6) : Truth(false), 1)
+print(held.All())
+print(held.With(yes ? Name(6) : Truth(false), "abc"))
+print(held.With(match yes {
+    true => !yes ? Name(6) : Truth(true)
+    false => Name(9)
+}, 7))
+
+// a function value, and a message of an actor
+(Node, int) => int f = (n, m) => n.Kind() * m
+print(f(yes ? Name(7) : Truth(false), 2))
+shelf = spawn Shelf()
+print(shelf.Put(yes ? Round(7, 7) : Square(4, 2), 3))

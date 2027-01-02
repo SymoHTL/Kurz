@@ -1,0 +1,14 @@
+// expect: output
+// | 1
+// | 2
+// | [10, 20]
+// rules: Q9
+
+mut List<int>? xs = [1, 2, 3]
+
+// a list that a check shows not to be null is changed as every other
+if xs != null {
+    print(from x in xs where x > 2 delete)
+    print(from x in xs update x * 10)
+    print(xs)
+}

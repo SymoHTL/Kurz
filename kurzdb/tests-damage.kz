@@ -1,0 +1,423 @@
+// A file somebody else wrote on, and one that is no store: what an opening says of it.
+
+// A store of some commits, the last of them forced or not, and what its last two states hold.
+data Made(Bytes File, List<long> Now, List<long> Before, State Last)
+
+Made | Stopped | IoError | Damaged MadeBy(uint seed, bool forced, int room = 0, int beside = 0) {
+    draws = Draws(seed)
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, UsualPage(), MostBeside: beside)
+    OpenBy(pages, room)
+    mut before = List<long>()
+    mut now = List<long>()
+    for n in 0..<6 {
+        Change(pages, draws, long(n) * 1000L + 1L, forced || n < 5)
+        before = now
+        now = Values(pages)
+    }
+
+    return Made(disk.Held, now, before, pages.Current)
+}
+
+// What an opening says of a file with these bytes: the commit it stands at, or what is wrong, and whether it left a file it refused as it was.
+string Said(Bytes file) {
+    disk = TestDisk(file, Recorded())
+    pages = Pages(disk, UsualPage())
+    pages.Open() else {
+        IoError e => return "{e}"
+        Damaged d => return "{(disk.Held == file ? "" : "written on, ")}page {d.Page}: {d.Why}"
+    }
+
+    return "commit {pages.Current.Commit}"
+}
+
+// Three bytes of every page changed, each in a file of its own. A commit that waited for the disk is there or found damaged, with the page that was
+// changed; one that did not may give way to the one before it; and no opening gives values that no commit had.
+string FlipsBy(uint seed, bool forced, int room = 0) {
+    made = MadeBy(seed, forced, room, BesideBy(seed)) else {
+        Stopped => return "stopped"
+        IoError e => return "{e}"
+        Damaged d => return "{d.Why}"
+    }
+
+    draws = Draws(seed)
+    mut found = 0
+    mut older = 0
+    mut whole = 0
+    for page in 0..<made.File.Count / UsualPage() {
+        for n in 0..<3 {
+            mut file = made.File
+            at = page * UsualPage() + PlaceIn(page, draws, room)
+            file[at] = byte(int(file[at]) ^ (1 + draws.Below(255)))
+            pages = Pages(TestDisk(file, Recorded()), UsualPage())
+            mut hurt = -1L
+            OpenBy(pages, room) else {
+                IoError e => return "{e}"
+                Damaged d => hurt = d.Page
+            }
+
+            mut held = List<long>()
+            if hurt < 0L {
+                held = Values(pages) else {
+                    IoError e => return "{e}"
+                    Damaged d => {
+                        hurt = d.Page
+                        []
+                    }
+                }
+            }
+
+            if hurt >= 0L {
+                found = found + 1
+                if hurt != long(page) {
+                    return "byte {at} changed is said to be of page {hurt}"
+                }
+
+                continue
+            }
+
+            if pages.Current.Commit == made.Last.Commit && held == made.Now {
+                whole = whole + 1
+            } else if pages.Current.Commit == made.Last.Commit - 1L && held == made.Before {
+                older = older + 1
+            } else {
+                return "byte {at} changed gives {held}"
+            }
+        }
+    }
+
+    right = found > 0 && whole > 0 && (forced ? older == 0 : older > 0)
+    return "{(right ? "ok" : "WRONG")}: {found} found, {older} the commit before, {whole} not in use"
+}
+
+test "a changed byte is found, or stands where nothing is" within 60s {
+    for seed in 1..4 {
+        said = FlipsBy(uint(seed), true)
+        check(said.StartsWith("ok"))
+    }
+}
+
+test "a changed byte of a commit that did not wait gives that commit or the one before it" within 60s {
+    for seed in 1..4 {
+        said = FlipsBy(uint(seed), false)
+        check(said.StartsWith("ok"))
+    }
+}
+
+test "an empty file and one whose making was cut become a store" {
+    whole = NewFile(UsualPage())
+    check(Said(Bytes()) == "commit 0")
+    check(Said(whole) == "commit 0")
+    // the first page is written last
+    mut cut = whole
+    for i in 0..<UsualPage() {
+        cut[i] = 0
+    }
+
+    check(Said(cut) == "commit 0")
+    check(Said(cut[0..<5000]) == "commit 0")
+    check(Said(cut[0..<100]) == "commit 0")
+    cut[2 * UsualPage()] = 1
+    check(Said(cut) == "page 0: no kurzdb file")
+}
+
+test "a file that is no store is refused and left as it is" {
+    check(Said("three words here".Bytes) == "page 0: no kurzdb file")
+    mut text = Bytes()
+    for i in 0..<20000 {
+        text.Add(byte(65 + i % 26))
+    }
+
+    check(Said(text) == "page 0: no kurzdb file")
+    mut other = NewFile(UsualPage())
+    other[8] = 7
+    check(Said(other) == "page 0: a kurzdb file of the format 7, and this is 5")
+    other[8] = 5
+    other[13] = 32
+    check(Said(other) == "page 0: the first page is damaged")
+    for size in [128, 5000, 131072] {
+        check(Said(Filled(First(size, 0), 3 * UsualPage())) == "page 0: pages of {size} bytes")
+    }
+}
+
+test "a store that was cut or blanked is damaged and never an empty one" within 20s {
+    made = MadeBy(1U, true) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    check(Said(made.File) == "commit 6")
+    check(Said(made.File[0..<4 * UsualPage()]).EndsWith(": the last commit is damaged, and the disk had it: no page of the file"))
+    check(Said(made.File[0..<UsualPage()]) == "page 1: no state is whole: a damaged head")
+    mut blank = made.File
+    for i in 0..<3 * UsualPage() {
+        blank[i] = 0
+    }
+
+    check(Said(blank) == "page 0: no kurzdb file")
+}
+
+test "an opening that refuses names a page of the commit the disk had" within 20s {
+    // each commit goes to the other head than the one before it, the first to the second
+    forced = MadeBy(1U, true) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    mut file = forced.File
+    Put(mut file, long(UsualPage()), Filled(Bytes(), HeadBytes()), 0, HeadBytes())
+    check(Said(file) == "page 1: the last commit is damaged, and the disk had it: a damaged head")
+
+    // the sixth did not wait, so what the power left of it is no damage, and the head of the fifth is
+    waited = MadeBy(1U, false) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    file = waited.File
+    Put(mut file, 2L * long(UsualPage()), Filled(Bytes(), HeadBytes()), 0, HeadBytes())
+    check(Said(file) == "commit 6")
+    Put(mut file, waited.Last.Map.Page * long(UsualPage()), Filled(Bytes(), 100), 0, 100)
+    check(Said(file) == "page 2: the last commit is damaged, and the disk had it: a damaged head")
+}
+
+test "what stands beside a head is damage of the commit where it is not what was written" within 20s {
+    for forced in [true, false] {
+        made = MadeBy(1U, forced, 0, 2048) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+
+        check(made.Last.Turned > 0U && made.Last.Map.Page == 0L && made.Last.Written.Page == 0L)
+        check(Said(made.File) == "commit 6")
+        // the first commit went to the second head, so the sixth went to the first
+        mut file = made.File
+        at = UsualPage() + BesideAt()
+        file[at] = byte(int(file[at]) ^ 1)
+        said = Said(file)
+        check(said == (forced ? "page 1: the last commit is damaged, and the disk had it: not what was written beside a head" : "commit 5"))
+        // the page is cut behind the head
+        check(Said(made.File[0..<at]).StartsWith("page "))
+    }
+}
+
+test "a commit that an opening found damaged and passed over does not come back" within 20s {
+    made = MadeBy(1U, false) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    // the power took the map of the sixth commit, which did not wait
+    lost = made.Last.Map.Page * long(UsualPage())
+    mut file = made.File
+    Put(mut file, lost, Filled(Bytes(), UsualPage()), 0, UsualPage())
+    disk = TestDisk(file, Recorded())
+    pages = Pages(disk, UsualPage())
+    pages.Open() else {
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    check(pages.Current.Commit == 5L)
+    // a change that writes there what stood there, as an import that runs again does
+    mut after = disk.Held
+    Put(mut after, lost, made.File[int(lost)..<int(lost) + UsualPage()], 0, UsualPage())
+    check(Said(after) == "commit 5")
+}
+
+// A file made page by page, every checksum right whatever the pages say. The heads behind the first are those of commit 0.
+class Forge {
+    mut Bytes file = NewFile(UsualPage())
+
+    pub PageRef Add(Bytes content) {
+        page = Filled(content, UsualPage())
+        at = long(file.Count / UsualPage())
+        file.AddRange(page)
+        return PageRef(at, Crc32.Hash(page))
+    }
+
+    pub long Count => long(file.Count / UsualPage())
+
+    pub Bytes With(State s) => WithBeside(s, Bytes())
+
+    // the file with this head and these bytes beside it
+    pub Bytes WithBeside(State s, Bytes beside) {
+        mut whole = file
+        Put(mut whole, long(UsualPage()), Head(s), 0, HeadBytes())
+        Put(mut whole, long(UsualPage() + BesideAt()), beside, 0, beside.Count)
+        return whole
+    }
+
+    // Adds the page of a map that says these pages are in use.
+    pub PageRef Map(List<int> pages) {
+        mut bits = Filled(Bytes(), UsualPage())
+        for page in pages {
+            bits[page / 8] = byte(int(bits[page / 8]) | 1 << (page & 7))
+        }
+
+        return Add(bits)
+    }
+
+    pub Bytes Under(PageRef root, PageRef map) => With(State(1L, root, map, 1L, NoPage(), 0L, Count))
+}
+
+// What commits of one row more each say in a file whose first head has this number, up to one that does not go in, the last of them alone forced, and what an
+// opening says after them.
+string CommitsAfter(long number, int count) {
+    f = Forge()
+    root = f.Add(LeafOf([Row([byte(1)], [byte(1)])]))
+    map = f.Map([0, 1, 2, 3, 4, 5])
+    disk = TestDisk(f.With(State(number, root, map, 1L, NoPage(), 0L, 1000L)), Recorded())
+    said = CommitOn(disk, count) else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+    return "{said}, {Said(disk.Held)}"
+}
+
+string | Stopped | IoError | Damaged CommitOn(TestDisk disk, int count) {
+    pages = Pages(disk, UsualPage())
+    pages.Open()
+    for i in 1..count {
+        tree = Tree(pages, pages.Current.Root)
+        tree.Put([byte(1 + i)], [byte(1)])
+        pages.Commit(tree.Save(), i == count)
+    }
+
+    return "{Tree(pages, pages.Current.Root).From(Bytes(), 9).Count} rows"
+}
+
+test "no commit takes a number that no opening takes" {
+    check(CommitsAfter(long.MaxValue - 2L, 1) == "2 rows, commit 9223372036854775806")
+    none = "a head with a number that no commit comes after"
+    check(CommitsAfter(long.MaxValue - 1L, 1) == "{none} at page 1, commit 9223372036854775806")
+    // the number stands in the other head, where the commit that has it was not forced
+    check(CommitsAfter(long.MaxValue - 2L, 2) == "{none} at page 2, commit 9223372036854775806")
+}
+
+test "a head says what it wants and an opening ends without a crash" {
+    f = Forge()
+    root = f.Add([1, 2, 3])
+    map = f.Map([0, 1, 2, 3, 4, 5])
+    // on page 6, and it calls the root's free
+    without = f.Map([0, 1, 2, 3, 6])
+    none = NoPage()
+    away = PageRef(4000000000L, 1U)
+    wild = PageRef(9223372036854775807L, 1U)
+    check(Said(f.Under(root, map)) == "commit 1")
+    // more pages than the file has, and fewer than any has
+    check(Said(f.With(State(1L, root, map, 1L, none, 0L, 1099511627776L))) == "commit 1")
+    check(Said(f.With(State(1L, root, map, 1L, none, 0L, 0L))) == "commit 0")
+    // a number that no commit comes after
+    check(Said(f.With(State(long.MaxValue - 1L, root, map, 1L, none, 0L, 1000L))) == "commit 9223372036854775806")
+    check(Said(f.With(State(long.MaxValue, root, map, 1L, none, 0L, 1000L))) == "commit 0")
+    // a map and a list that are not there, or go on past what the head says
+    check(Said(f.With(State(1L, root, away, 1L, none, 0L, 1000L))) == "commit 0")
+    check(Said(f.With(State(1L, root, wild, 1L, wild, 1L, 1000L))) == "commit 0")
+    check(Said(f.With(State(1L, root, root, 1000000L, none, 0L, 1000000L))) == "commit 0")
+    check(Said(f.With(State(1L, root, none, 0L, away, 3L, 1000L))) == "commit 0")
+    mut names = Bytes()
+    PutRef(mut names, none)
+    PutRef(mut names, root)
+    list = f.Add(names)
+    check(Said(f.With(State(1L, root, map, 1L, list, 1L, 1000L))) == "commit 1")
+    check(Said(f.With(State(1L, root, map, 1L, list, 2L, 1000L))) == "commit 0")
+    mut chain = list
+    for i in 0..<9 {
+        mut more = Bytes()
+        PutRef(mut more, chain)
+        PutRef(mut more, root)
+        chain = f.Add(more)
+    }
+
+    check(Said(f.With(State(1L, root, map, 1L, chain, 10L, 1000L))) == "commit 1")
+    check(Said(f.With(State(1L, root, map, 1L, chain, 4L, 1000L))) == "commit 0")
+    // a page of the list that names none, which a chain that goes round could be made of without end
+    mut nothing = Bytes()
+    PutRef(mut nothing, list)
+    check(Said(f.With(State(1L, root, map, 1L, f.Add(nothing), 1L, 1000L))) == "commit 0")
+    // what stands beside the head: pages whose bit the map has the other way round, and the names on the list
+    both = Beside([4L], [root])
+    check(Said(f.With(State(1L, root, without, 1L, none, 0L, 1000L))) == "commit 0")
+    check(Said(f.WithBeside(State(1L, root, without, 1L, none, 0L, 1000L, 1U, Crc32.Hash(Beside([4L], []))), Beside([4L], []))) == "commit 1")
+    check(Said(f.WithBeside(State(1L, root, without, 1L, none, 1L, 1000L, 1U, Crc32.Hash(both)), both)) == "commit 1")
+    check(Said(f.WithBeside(State(1L, root, without, 1L, none, 1L, 1000L, 1U, Crc32.Hash(both) ^ 1U), both)) == "commit 0")
+    // a page that has its place for good, one past the end of the file, one that no number of a page is, and one that turns twice
+    for turned in [[0L, 4L], [3L, 4L], [4L, 1000L], [4L, -1L], [4L, 9223372036854775807L], [4L, 4L]] {
+        beside = Beside(turned, [])
+        check(Said(f.WithBeside(State(1L, root, without, 1L, none, 0L, 1000L, 2U, Crc32.Hash(beside)), beside)) == "commit 0")
+    }
+
+    // a name of a page that is not there, and one that is not what it says
+    for name in [away, wild, PageRef(4L, 1U)] {
+        beside = Beside([4L], [name])
+        check(Said(f.WithBeside(State(1L, root, without, 1L, none, 1L, 1000L, 1U, Crc32.Hash(beside)), beside)) == "commit 0")
+    }
+
+    // more than there is room for, by one of the two counts
+    check(Said(f.With(State(1L, root, map, 1L, none, 0L, 1000L, 4294967295U, 0U))) == "commit 0")
+    check(Said(f.With(State(1L, root, map, 1L, none, 1000L, 1000L, 0U, 0U))) == "commit 0")
+    // and by both, where everything else is right: 159 names and a page are 1,916 bytes, one name more is over the 1,920 that there are
+    mut listed = List<PageRef>()
+    for i in 0..<159 {
+        listed.Add(root)
+    }
+
+    check(BesideRoom(UsualPage()) == 1920)
+    check(Said(f.WithBeside(State(1L, root, without, 1L, none, 159L, 1000L, 1U, Crc32.Hash(Beside([4L], listed))), Beside([4L], listed))) == "commit 1")
+    listed.Add(root)
+    check(Said(f.WithBeside(State(1L, root, without, 1L, none, 160L, 1000L, 1U, Crc32.Hash(Beside([4L], listed))), Beside([4L], listed))) == "commit 0")
+    // the root is read by whoever has the state, and is a page of the file or damage
+    pages = Pages(TestDisk(f.Under(PageRef(1L, 0U), map), Recorded()), UsualPage())
+    pages.Open() else {
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    why = pages.Read(pages.Current.Root) else {
+        IoError e => throw "{e}"
+        Damaged d => d.Why.Bytes
+    }
+
+    check(string.FromUtf8Lossy(why) == "no page of the file")
+}
+
+// What an opening says of a store that has a forged map alone, saying these pages are in use, with the root on page 4 and a list that names page 5.
+string WithMap(List<int> pages) {
+    f = Forge()
+    root = f.Add([1, 2, 3])
+    mut names = Bytes()
+    PutRef(mut names, NoPage())
+    PutRef(mut names, f.Add([4]))
+    list = f.Add(names)
+    whole = f.With(State(1L, root, f.Map(pages), 1L, list, 1L, 8L))
+    // a note that the disk had the commit, so that no older one is taken for it
+    mut noted = whole
+    Put(mut noted, 2L * long(UsualPage()) + long(MarkAt(UsualPage())), Mark(1L, 1L), 0, MarkBytes())
+    return Said(noted)
+}
+
+test "a map that calls a page in use free, or one past the end in use, is refused with that page" {
+    // a commit writes its list after its map, so an opening takes a map that does not name the list's page, which is page 6 here
+    check(WithMap([0, 1, 2, 3, 4, 5, 7]) == "commit 1")
+    had = "the last commit is damaged, and the disk had it"
+    // the first page, a head, the root, a page the list names, the map's own
+    for free in [0, 1, 2, 3, 4, 5, 7] {
+        mut pages = List<int>()
+        for page in [0, 1, 2, 3, 4, 5, 7] {
+            if page != free {
+                pages.Add(page)
+            }
+        }
+
+        check(WithMap(pages) == "page {free}: {had}: a page in use that the map calls free")
+    }
+
+    check(WithMap([0, 1, 2, 3, 4, 5, 7, 8]) == "page 8: {had}: a page in use past the end of the file")
+}

@@ -1,0 +1,228 @@
+// Who waits for whom. A block that lost runs again, and the rows that its run before read are held for it: others that want to change one of them wait, and
+// everybody else goes on. Blocks that wait stand in one line, in the order they came. Who holds a row never waits: where it would have to, it lost. So no
+// two blocks can wait for each other, and whoever waits comes to its turn once those before it have ended.
+
+// What a run of a block read and changed in one table.
+data Needed(string Table, List<List<Touched>> Rows, List<Span> Ranges)
+
+// A block that lost and runs again: the how manieth run comes, its place in the line, and what its runs before needed.
+data Turn(int Run, long Number, List<Needed> Needs)
+
+// After so many runs a block has the store to itself for one more, which nobody can make lose.
+int MostRuns() => 3
+
+data Waits
+
+// What a place in the line is for: rows that a run holds, all of them for a last run, or the changes of a block that is at its end.
+enum For { Rows, All, Changes }
+
+class InLine(long Number, For For, List<Needed> Needs) {
+    // whether its rows are held for it, and no longer waited for
+    pub mut bool Holds = false
+}
+
+class Line {
+    mut List<InLine> places = []
+    mut long came = 0L
+
+    pub int Count => places.Count
+
+    // gives the number of the place at the end of the line
+    pub long Enter(For what, List<Needed> needs) {
+        came = came + 1L
+        places.Add(InLine(came, what, needs))
+        return came
+    }
+
+    // One that is not in the line, or not any more, leaves nothing.
+    pub void Leave(long number) {
+        for i in 0..<places.Count {
+            if places[i].Number == number {
+                places.RemoveAt(i)
+                return
+            }
+        }
+    }
+
+
+    InLine? At(long number) {
+        for p in places {
+            if p.Number == number {
+                return p
+            }
+        }
+
+        return null
+    }
+
+    pub bool Holds(long number) {
+        p = At(number)
+        return p != null && p.Holds
+    }
+
+    // whether it is in the line and its rows are not held yet
+    pub bool Awaits(long number) {
+        p = At(number)
+        return p != null && !p.Holds
+    }
+
+    // Whether the rows of this place can be held for it now, since nobody before it holds or waits for one that does not go with them.
+    pub bool Free(long number) {
+        mine = At(number)
+        if mine == null {
+            return false
+        }
+
+        for p in places {
+            if p.Number == number {
+                return true
+            }
+
+            if Against(p, mine) {
+                return false
+            }
+        }
+
+        return false
+    }
+
+    pub void Hold(long number) {
+        for p in places {
+            if p.Number == number {
+                mut held = p
+                held.Holds = true
+            }
+        }
+    }
+
+    // Whether these changes, of a block at its end, have to wait: for a row that is held, for one that a block read which waits at its end and was there
+    // before, since that one would lose by them, and, where the block has a place in the line already, for one that a turn before it waits for. One without a
+    // place goes in before a turn that has not begun: that one reads the row after it and loses nothing. The places in `ended` are of blocks that end with it.
+    pub bool Bars(List<Needed> changes, long number, List<long> ended) {
+        waits = number != 0L && !Holds(number)
+        for p in places {
+            before = waits ? p.Number < number : number == 0L && p.For == For.Changes
+            if p.Number != number && (p.Holds || before) && !ended.Contains(p.Number) && (p.For == For.All || Reaches(changes, p)) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    // whether a run holds a row of this table that it read whose key is not before `from` and before `to`, or a walk of it that went into this range
+    pub bool Holding(string table, Bytes from, Bytes to) =>
+        (from p in places any p.Holds && (p.For == For.All || (from n in p.Needs any n.Table == table && ReadIn(n, from, to))))
+}
+
+bool ReadIn(Needed read, Bytes from, Bytes to) {
+    for s in read.Ranges {
+        if KeyOrder(s.From, to) < 0 && !Behind(from, s) {
+            return true
+        }
+    }
+
+    rows = OwnRows(read.Rows, false)
+    rows.Start(from)
+    while true {
+        t = rows.Current
+        if t == null || KeyOrder(t.Key, to) >= 0 {
+            return false
+        }
+
+        if t.Read != Known.Nothing || t.Wanted.Count > 0 {
+            return true
+        }
+
+        rows.Move()
+    }
+}
+
+// whether these two cannot have their rows at the same time
+bool Against(InLine a, InLine b) => a.For == For.All || b.For == For.All || Reaches(a.Needs, b) || Reaches(b.Needs, a)
+
+// Whether one of the changes is of a row that this place has read. What one that waits at its end has read is held against the store once more when it is ended
+// again, so it counts there too.
+bool Reaches(List<Needed> changes, InLine p) {
+    for c in changes {
+        for n in p.Needs {
+            if n.Table == c.Table && ReachesIn(c, n) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+bool ReachesIn(Needed changes, Needed read) {
+    for part in changes.Rows {
+        for t in part {
+            if t.Did != Did.Nothing && (IsRead(read, t) || InOne(read.Ranges, t.Key)) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// An addition does not touch another one: it is made to whatever stands there.
+bool IsRead(Needed read, Touched change) {
+    t = TouchedAt(read.Rows, change.Key)
+    return t != null && (t.Read != Known.Nothing || (t.Wanted.Count > 0 && change.Did != Did.Added))
+}
+
+bool InOne(List<Span> ranges, Bytes key) {
+    for s in ranges {
+        if KeyOrder(key, s.From) >= 0 && !Behind(key, s) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The rows at which blocks lost, by a hash of their table and key: how often, up to 64 times, and halved now and then where nobody waited. Two rows with the
+// same hash count for one, at the cost that blocks wait for each other at them that would not have to.
+class Crowd {
+    mut List<byte> lost = Filled(Bytes(), 1024)
+    mut int calm = 0
+    // those of the rows that are crowded
+    mut List<int> slots = []
+
+    pub List<int> Slots => slots
+
+    // whether blocks lost at it so often that those that read it wait for each other first
+    pub bool Is(string table, Bytes key) => lost[SlotOf(table, key)] >= Many()
+
+    byte Many() => 4
+
+    pub void Lost(string table, Bytes key) {
+        at = SlotOf(table, key)
+        if lost[at] < 64 {
+            lost[at] = byte(int(lost[at]) + 1)
+            if lost[at] == Many() {
+                slots.Add(at)
+            }
+        }
+    }
+
+    // a block came to it that did not have to wait
+    pub void Calm(string table, Bytes key) {
+        calm = (calm + 1) % 64
+        if calm == 0 {
+            at = SlotOf(table, key)
+            lost[at] = byte(int(lost[at]) / 2)
+            if lost[at] < Many() {
+                slots = from s in slots where s != at
+            }
+        }
+    }
+}
+
+int SlotOf(string table, Bytes key) {
+    mut named = table.Bytes
+    named.AddRange(key)
+    return int(Crc32.Hash(named) % 1024U)
+}

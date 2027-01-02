@@ -1,0 +1,56 @@
+// expect: output
+// | 5
+// | n4!
+// | 3
+// | [1, 4, 9]
+// | 4
+// | none
+// | small
+// | 4
+// | 7
+// rules: T27
+
+// a lambda is read after the other arguments, and what its body gives infers the type parameters they leave open
+data Fault(string Why)
+data Box<T>(T Item)
+
+U Read<U>(() => U run) => run()
+
+U Turn<T, U>(T value, (T) => U change) => change(value)
+
+U Chain<T, S, U>(T value, (T) => S first, (S) => U second) => second(first(value))
+
+List<U> Each<T, U>(List<T> items, (T) => U change) {
+    mut changed = List<U>()
+    for item in items {
+        changed.Add(change(item))
+    }
+    return changed
+}
+
+(T) => bool Not<T>((T) => bool test) => x => !test(x)
+
+T | Fault Try<T>(() => T | Fault run) => run()
+
+int | Fault Load(int id) => id > 0 ? id : Fault("disk")
+
+print(Read(() => 5))
+print(Turn(4, x => "n{x}!"))
+print(Chain(100, x => "{x}", s => s.Bytes.Count))
+print(Each([1, 2, 3], x => x * x))
+print(Turn(4, x => Box(x)).Item)
+
+// `"five"` or `null` is a `string?`, which the `string` of the other `return` fits: a body may have several
+print(Turn(4, x => {
+    if x > 5 {
+        return "big"
+    }
+    return x > 4 ? "five" : null
+}) ?? "none")
+
+// the types a lambda writes for its parameters give a type parameter too
+small = Not((int x) => x > 5)
+print(small(4) ? "small" : "big")
+
+print(Try(() => Load(0)) else { Fault f => f.Why.Bytes.Count })
+print(Try(() => Load(7)) else { Fault f => f.Why.Bytes.Count })

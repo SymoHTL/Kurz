@@ -1,0 +1,354 @@
+// ---- an actor that implements interfaces (U1) --------------------------------------------------------------------------------
+
+// U1, K6: a value of an interface that holds an actor's reference is the pair of a counted block, the count and then the reference, and the
+// actor's table for the interface (ActorTable), as the C# emitter's `ActorAsInterface` makes it and as Rust boxes an actor's handle behind
+// `dyn Trait`: no `weak` reference points at a value of an interface here, so that the block holds no count of them.
+string BoxIr() => "\{ i64, %kz.actor }"
+
+// U1: whether an actor of the file names the interface, a generic one among them.
+bool ByActor(Emit e, string face) {
+    for g in e.Generics {
+        if g.Whole.Kin.Actor && Lists(g.Whole.Kin.Faces, face) {
+            return true
+        }
+    }
+    for r in e.Records {
+        if r.Kin.Actor && Lists(r.Kin.Faces, face) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// U1, K10, E4: what an actor names after `:`, its interfaces alone: another type, an actor among them, is `syntax`, and so are arguments after
+// an interface; a name that is no type is `unknown-name` (V10), and an interface named twice and a type of the library are not read.
+Record | Fail Facing(Emit e, Record r) {
+    mut faces = List<Upper>()
+    if r.Kin.Base == "" {
+        return r
+    }
+
+    mut listed = [Upper(r.Kin.Base, r.Kin.Line, r.Kin.Given)]
+    listed.AddRange(r.Kin.Faces)
+    for u in listed {
+        if u.Id.Contains("<") {
+            id = u.Id.Split("<")[0]
+            if !e.GenericAt.ContainsKey(id) {
+                ErrorAbove(e, r, u) // the error of a name that is no type, and of a type that takes no type arguments
+            }
+
+            return Fail(u.Line, "syntax", "`{u.Id}` after the name of the actor `{r.Id}`, which names interfaces alone and has no base, is text no rule gives a meaning (U1, E4)")
+        }
+
+        if !e.RecordAt.ContainsKey(u.Id) && !e.EnumAt.ContainsKey(u.Id) && !e.UnionAt.ContainsKey(u.Id) {
+            if e.GenericAt.ContainsKey(u.Id) || e.Opaque.ContainsKey(u.Id) || e.Sees.ContainsKey(u.Id) || e.CAt.ContainsKey(u.Id) {
+                return Unsupported(u.Line, "a type of another kind after the name of the actor `{r.Id}` (U1)")
+            }
+
+            return Fail(u.Line, "unknown-name", "no type `{u.Id}` is visible here (V10)")
+        }
+
+        if IsActor(e, u.Id) {
+            return Fail(u.Line, "syntax", "the actor `{u.Id}` after the name of the actor `{r.Id}`, which names interfaces alone and has no base, is text no rule gives a meaning (U1, E4)")
+        }
+
+        if !e.RecordAt.ContainsKey(u.Id) || !TheRecord(e, u.Id).Kin.Face {
+            return Fail(u.Line, "syntax", "`{u.Id}` after the name of the actor `{r.Id}`, which names interfaces alone and has no base, is text no rule gives a meaning (U1, E4)")
+        }
+
+        if u.Given {
+            return Fail(u.Line, "syntax", "arguments after the interface `{u.Id}` after the name of the actor `{r.Id}`, where an interface has no constructor to take them, are text no rule gives a meaning (U1, K10, E4)")
+        }
+
+        if Lists(faces, u.Id) {
+            return Unsupported(u.Line, "an interface named twice after `:` (K6)")
+        }
+
+        faces.Add(u)
+    }
+
+    return r with { Kin = r.Kin with { Base = "", Given = false, Faces = faces } }
+}
+
+// U1, U12: a call through an interface is a message with no word at its arguments but the `move` of a parameter written `move`, so each
+// parameter and each result of its methods crosses by its written type, else the first of `pointer-crosses`, `send-needs-word` and
+// `mut-in-message` stands at the line that names the interface, as the C# checker's `CheckActorInterfaces` reads them.
+void | Fail FacesCross(Emit e, Record r) {
+    for u in r.Kin.Faces {
+        for name in TheRecord(e, u.Id).Kin.Virtual {
+            m = e.Functions[FindFunction(e, "{u.Id}.{name}")]
+            head = "`{r.Id}` implements `{u.Id}`, whose method `{MemberName(m)}`"
+            for k in 1..<m.Params.Count {
+                p = m.Params[k]
+                wrong = FaceCrossing(e, p.Type, "{head} takes", " at `{p.Id}`", false, p.Moves, u.Line)
+                if wrong.Line != 0 && wrong.Id != "" {
+                    return wrong
+                }
+
+                if p.Mut {
+                    return Fail(u.Line, "mut-in-message", "`{p.Id}` of `{u.Id}.{MemberName(m)}` is a `mut` parameter, and a call through `{u.Id}` on the actor `{r.Id}` is a message, which holds no place of its caller's (U1, U9)")
+                }
+
+                if wrong.Line != 0 {
+                    return wrong
+                }
+            }
+
+            back = FaceCrossing(e, m.Type, "{head} gives", "", true, false, u.Line)
+            if back.Line != 0 {
+                return back
+            }
+        }
+    }
+}
+
+// U1, U12: the error of a parameter or of a result of an interface's method by its written type (Crossing), of line 0 where it crosses; `start` are the
+// words before the type, and `place` those that name the parameter of a type that reaches a pointer.
+Fail FaceCrossing(Emit e, Type type, string start, string place, bool result, bool moved, int line) {
+    if type == VoidType() {
+        return Fail(0, "", "")
+    }
+
+    mut to = "into an actor"
+    if result {
+        to = "back to the caller"
+    }
+
+    head = "{start} `{Written(type)}`"
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, type, mut walked, mut found)
+    for part in found {
+        if part.StartsWith("pointer") {
+            return Fail(line, "pointer-crosses", "{start} {Article(type)}{place}, which reaches {After(part, 8)}, and no pointer or view crosses {to} (U1, U12, R19)")
+        }
+    }
+
+    for part in found {
+        if part.StartsWith("never") {
+            return Fail(line, "send-needs-word", "{head}, which never crosses {to}: it reaches{After(part, 5)} (U1, U12)")
+        }
+    }
+
+    // a result's text names the way into an actor too
+    for part in found {
+        if part.StartsWith("alone") && !moved {
+            return Fail(line, "send-needs-word", "{head}, which crosses into an actor only with `move` (U12, S5)")
+        }
+    }
+
+    for part in found {
+        if part.StartsWith("word") && !moved {
+            return Fail(line, "send-needs-word", "{head}, which crosses into an actor only with `copy` or `move` (U12)")
+        }
+    }
+
+    for part in found {
+        if part.StartsWith("limit") {
+            return Unsupported(line, "{head}, with{After(part, 5)} in it, which crosses between two actors (U1, U12)")
+        }
+    }
+
+    return Fail(0, "", "")
+}
+
+// U1: an actor's reference as a value of the interface, a loose value of the region: its block made, and the actor's table beside it.
+Value Boxed(Emit e, Value reference, string face) {
+    block = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {StructSize(e, BoxIr())})")
+    Line(e, "  store i64 1, ptr {block}")
+    Line(e, "  store %kz.actor {reference.Ir}, ptr {BoxPlace(e, block)}")
+    return Loose(e, Value(RecordType(face), Joined(e, block, FaceTable(e, reference.Type, face)), false))
+}
+
+string BoxPlace(Emit e, string block) => Got(e, "getelementptr {BoxIr()}, ptr {block}, i32 0, i32 1")
+
+string BoxNumber(Emit e, string block) => Got(e, "extractvalue %kz.actor {Got(e, "load %kz.actor, ptr {BoxPlace(e, block)}")}, 1")
+
+// U1: a value where an interface may stand: a reference as one of the interface, or of the case of a union that it goes to, a union among them
+// where that one is nullable (D9, issue K1140), before a place takes its count (Owned), and every other value itself. A union with a reference
+// among its cases that becomes one of an interface is not read.
+Value | Fail Fronted(Emit e, Value v, Type want, int line) {
+    if want == NoType() || v.Type == want || !Assignable(e, v.Type, want) {
+        return v
+    }
+
+    if IsReference(v.Type) {
+        mut to = want
+        while IsUnion(to) {
+            to = CasesFor(e, v.Type, CasesOf(e, to))[0]
+        }
+
+        if IsReference(to) {
+            return v
+        }
+
+        return Boxed(e, v, TypeName(to))
+    }
+
+    if IsUnion(v.Type) && IsUnion(want) {
+        for c in CasesOf(e, v.Type) {
+            if IsReference(c) && !HasType(CasesOf(e, want), c) {
+                return Unsupported(line, "a union with an actor's reference among its cases where an interface of the actor stands (U1, O4)")
+            }
+        }
+    }
+
+    return v
+}
+
+// U1: the table of an actor for an interface, as a class's (FaceBody): what ends its block, compares two and hashes one, then for each method
+// of the interface a function that sends the message (SentThrough).
+void ActorTable(Emit e, string key, string face, string id) {
+    mut hashes = "null"
+    if e.CountAt.ContainsKey("hashed") {
+        hashes = OtherHelper(e, "box.hash", LongType())
+    }
+
+    mut parts = ["ptr {OtherHelper(e, "box.end", LongType())}", "ptr {OtherHelper(e, "box.same", LongType())}", "ptr {hashes}"]
+    for name in Virtuals(e, face) {
+        parts.Add("ptr {OtherHelper(e, "via.{HelperWord(name)}", ActorOf(id))}")
+    }
+
+    Global(e, "@\"stage1.{key}\" = internal constant [{parts.Count} x ptr] [{string.Join(", ", parts)}]\n")
+}
+
+// U1, U2: what the table of every actor names: the end of a block, whether two hold one actor's reference, and the hash of one under a map's
+// keys, both by the actor's number (Equal, KeyHash).
+void BoxBody(Emit e, string key) {
+    if key.StartsWith("box.end.") {
+        Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {StructSize(e, BoxIr())})")
+        Line(e, "  ret void")
+        Close(e, "define internal void @\"stage1.{key}\"(ptr %a0) \{")
+    } else if key.StartsWith("box.same.") {
+        left = BoxNumber(e, "%a0")
+        Line(e, "  ret i1 {Got(e, "icmp eq i64 {left}, {BoxNumber(e, "%a1")}")}")
+        Close(e, "define internal i1 @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+    } else {
+        Line(e, "  ret i64 {WordHash(e, "%a0", "i64", BoxNumber(e, "%a1"), 8)}")
+        Close(e, "define internal i64 @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+    }
+}
+
+// U1: the thread's place of the last call through an interface an actor implements, its file and its line, which the call stores right before
+// it and the function in the table reads first, so that nothing runs between the two.
+string FaceSite(Emit e) {
+    if !e.CountAt.ContainsKey("face site") {
+        e.CountAt["face site"] = 1
+        Global(e, "@\"stage1.face.site\" = internal thread_local(localexec) global \{ %kz.str, i32 } zeroinitializer\n")
+    }
+
+    return "@\"stage1.face.site\""
+}
+
+void Sited(Emit e, Function f, int line) {
+    if IsFace(e, OwnerOf(f)) && ByActor(e, OwnerOf(f)) {
+        PlaceStored(e, line)
+    }
+}
+
+// The place of the call that follows: that of the line, and in the function of a type's text (TextBy) the one its caller stored, which the
+// function reads in its entry block.
+void PlaceStored(Emit e, int line) {
+    place = FaceSite(e)
+    unit = e.Graph.At
+    if unit.StartsWith("helper text.") || unit.StartsWith("helper map.text.") {
+        if !e.Allocas.Contains("  %place = ") {
+            Alloca(e, "  %place = load \{ %kz.str, i32 }, ptr {place}\n")
+        }
+
+        Line(e, "  store \{ %kz.str, i32 } %place, ptr {place}")
+        return
+    }
+
+    Line(e, "  store %kz.str {FileAt(e, line)}, ptr {place}")
+    Line(e, "  store i32 {OwnLine(e.Files, line)}, ptr {Got(e, "getelementptr \{ %kz.str, i32 }, ptr {place}, i32 0, i32 1")}")
+}
+
+// A4, U20: the text of a value by the function of the module for its type, which every statement that shows such a value calls. In a program with
+// an actor that names an interface the call stores its place first, and the function stores that place again before each call it makes, since a
+// `Text()` it ran may have called through an interface too: a crash of an actor whose `Text()` the function calls is one of the statement that
+// waits (issue K1137), as the C# emitter's `TextFunction` has it.
+Shown TextBy(Emit e, string kind, Value v) {
+    helper = OtherHelper(e, kind, v.Type)
+    mut sited = false
+    for r in e.Records {
+        sited = sited || (r.Kin.Actor && r.Kin.Faces.Count > 0)
+    }
+
+    if sited {
+        PlaceStored(e, e.Here)
+    }
+
+    return Shown(Got(e, "call %kz.str {helper}({Ir(v.Type)} {v.Ir})"), true)
+}
+
+// U1, U4: a method of an actor called with the block of a value of an interface, `via.Get.Cache`: a message to the actor the block names, which
+// waits for its reply with the bound the method declares (U41), at the place of the call (FaceSite), as the C# emitter's `ActorSlot` sends it.
+// An argument of a parameter written `move` is this function's own.
+void SentThrough(Emit e, string key) {
+    names = key.Split(".")
+    f = e.Functions[FindFunction(e, "{names[names.Count - 1]}.{HelperKey(names)}")]
+    mut parameters = ["ptr %a0"]
+    mut values = List<Value>()
+    for k in 1..<f.Params.Count {
+        parameters.Add("{Ir(f.Params[k].Type)} %a{k}")
+        values.Add(Value(f.Params[k].Type, "%a{k}", false))
+    }
+
+    site = Got(e, "load \{ %kz.str, i32 }, ptr {FaceSite(e)}")
+    file = Got(e, "extractvalue \{ %kz.str, i32 } {site}, 0")
+    place = "%kz.str {file}, i32 {Got(e, "extractvalue \{ %kz.str, i32 } {site}, 1")}"
+    reference = Got(e, "load %kz.actor, ptr {BoxPlace(e, "%a0")}")
+    Runs(e, "asks", f.Line, f.Line)
+    if HasFirstReads(e) {
+        Line(e, "  call void {Fn(e, "rt.common.StaticWaits.")}({place})") // K20 (WaitsHere)
+    }
+
+    mut bound = ""
+    match MessageBound(e, f, List<Expr>(), values, f.Line) {
+        string found => bound = found
+        Fail => e.CountAt["unread late"] = f.Line
+    }
+
+    answer = Messaged(e, f, reference, values, false, bound, f.Line, place)
+    for k in 1..<f.Params.Count {
+        if f.Params[k].Moves {
+            Released(e, values[k - 1])
+        }
+    }
+
+    if f.Type == VoidType() {
+        Line(e, "  ret void")
+    } else {
+        Line(e, "  ret {Ir(f.Type)} {answer.Ir}")
+    }
+
+    Close(e, "define internal {Ir(f.Type)} @\"stage1.{key}\"({string.Join(", ", parameters)}) \{")
+}
+
+// U56, U58: a call through an interface waits on each actor that implements it, whatever the value holds, or stands after `vouch`, the last
+// argument of the call as it is written (VouchCall).
+void WaitsThrough(Emit e, Call c, Function f, List<string> given) {
+    face = OwnerOf(f)
+    if !IsFace(e, face) {
+        return
+    }
+
+    through = "{face}.{MemberName(f)}"
+    vouched = c.Args.Count > 0 && IsVouched(c.Args[c.Args.Count - 1])
+    mut named = ""
+
+    for r in e.Records {
+        if r.Kin.Actor && Lists(r.Kin.Faces, face) {
+            Hailed(e, vouched ? 5 : 0, r.Id, UnitOf(e.Functions[FindFunction(e, "{r.Id}.{MethodKey(f)}")]), c.Line, "other", given, through)
+            if named == "" {
+                named = "{r.Id}.{MemberName(f)}"
+            }
+        }
+    }
+
+    if vouched && named != "" {
+        LintsVouch(e, LineOf(c.Args[c.Args.Count - 1]), named, CallHailed(c.Line, through, "other", given))
+    }
+}

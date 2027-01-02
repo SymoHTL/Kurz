@@ -1,0 +1,2351 @@
+//// Run and exec give the program the words after the first dashes as they were given (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec --lines print(args) -- x
+| [x]
+//// Run and exec give the program the words after the first dashes as they were given (CommandTests) 3
+$ KURZ_TRACE=0 kurz exec print(Environment.Args()[0])
+| <cache>/kurz/place-<id>/program
+//// Run and exec of a program with tests run none of them (CommandTests)
+-- both.kz
+print("top")
+
+test "t" {
+    print("in t")
+}
+$ KURZ_TRACE=0 kurz run <root>/both.kz
+| top
+//// Run and exec of a program with tests run none of them (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec "print(\"top\")\n\ntest \"t\" {\n    print(\"in t\")\n}\n"
+| top
+//// Test of a program with no test is the commands own failure and exits 1 (CommandTests)
+-- none.kz
+print(1)
+$ KURZ_TRACE=0 kurz test <root>/none.kz
+! error: no test in <root>/none.kz
+!   help: write a test as `test "name" { ... }` at the top level of the file
+? 1
+//// Test runs no top level code and the tests in the order of the file (CommandTests)
+-- order.kz
+print("top")
+
+test "b" {
+    print("in b")
+}
+
+print("middle")
+
+test "a" {
+    print("in a")
+}
+$ KURZ_TRACE=0 kurz test <root>/order.kz
+| test "b" ... ok
+|     in b
+| test "a" ... ok
+|     in a
+| 2 tests: 2 passed, 0 failed, 0 not run
+//// Test runs the tests the filter and the tags pick writes a skipped one in its place and fails on a skip unless skips are allowed (CommandTests)
+-- picked.kz
+test "adds" tags fast {
+    print("a")
+}
+
+test "renames a user" tags slow, db {
+    print("r")
+}
+
+test "renames twice" skip "flaky" {
+    n = 3
+    check n == 2
+}
+
+test "counts" tags slow {
+    n = 3
+    check n == 2
+}
+$ KURZ_TRACE=0 kurz test --seed 1 <root>/picked.kz
+| test "adds" ... ok
+|     a
+| test "renames a user" ... ok
+|     r
+| test "renames twice" ... skipped (flaky)
+| test "counts" ... FAILED (seed 1)
+|     check-failed "n == 2 (3 == 2)" at <root>/picked.kz:16
+| 4 tests: 2 passed, 1 failed, 1 not run
+? 1
+$ KURZ_TRACE=0 kurz test --filter renames <root>/picked.kz
+| test "renames a user" ... ok
+|     r
+| test "renames twice" ... skipped (flaky)
+| 4 tests: 1 passed, 0 failed, 3 not run
+? 1
+$ KURZ_TRACE=0 kurz test --allow-skips --filter renames --format text <root>/picked.kz
+| test "renames a user" ... ok
+|     r
+| test "renames twice" ... skipped (flaky)
+| 4 tests: 1 passed, 0 failed, 3 not run
+$ KURZ_TRACE=0 kurz test --only fast --only db <root>/picked.kz
+| test "adds" ... ok
+|     a
+| test "renames a user" ... ok
+|     r
+| 4 tests: 2 passed, 0 failed, 2 not run
+$ KURZ_TRACE=0 kurz test --seed 1 --only slow --exclude db <root>/picked.kz
+| test "counts" ... FAILED (seed 1)
+|     check-failed "n == 2 (3 == 2)" at <root>/picked.kz:16
+| 4 tests: 0 passed, 1 failed, 3 not run
+? 1
+$ KURZ_TRACE=0 kurz test --filter s --exclude slow --exclude db <root>/picked.kz
+| test "adds" ... ok
+|     a
+| test "renames twice" ... skipped (flaky)
+| 4 tests: 1 passed, 0 failed, 3 not run
+? 1
+$ KURZ_TRACE=0 kurz test --filter Renames <root>/picked.kz
+! error: no test matches the filter (Renames)
+? 1
+//// Test takes cpu as run does and refuses a name clang does not know as build refuses it (CommandTests)
+-- cpu.kz
+test "adds" {
+    check 1 + 1 == 2
+}
+$ KURZ_TRACE=0 kurz test --cpu native <root>/cpu.kz
+| test "adds" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz build --cpu pentium9 <root>/cpu.kz
+! error: clang <version> knows no x86-64 CPU named `pentium9`
+!   note: `clang --target=x86_64-pc-linux-gnu --print-supported-cpus` lists the ones it knows
+!   help: name one of those, or native
+? 1
+$ KURZ_TRACE=0 kurz test --cpu pentium9 <root>/cpu.kz
+! error: clang <version> knows no x86-64 CPU named `pentium9`
+!   note: `clang --target=x86_64-pc-linux-gnu --print-supported-cpus` lists the ones it knows
+!   help: name one of those, or native
+? 1
+//// Test takes lines as run does so that a release build names the line of a tests stack overflow (CommandTests)
+-- lines.kz
+test "adds" {
+    check 1 + 1 == 2
+}
+$ KURZ_TRACE=0 kurz test --lines <root>/lines.kz
+| test "adds" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+-- deep.kz
+int Down(int n) {
+    int deeper = Down(n + 1)
+    print(deeper)
+    return deeper
+}
+
+test "recurses" {
+    print(Down(0))
+}
+$ KURZ_TRACE=0 kurz test --release --seed 1 <root>/deep.kz
+| test "recurses" ... FAILED (seed 1)
+|     stack-overflow (no line tables: build with --lines)
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 1 --release --lines <root>/deep.kz
+| test "recurses" ... FAILED (seed 1)
+|     stack-overflow at <root>/deep.kz:2
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// Test whose options leave every test out or name a tag no test carries ends once its source is compiled with the line that names them (CommandTests)
+-- unmatched.kz
+test "adds" tags fast {
+    print("a")
+}
+
+test "renames a user" tags slow, db {
+    print("r")
+}
+
+test "renames twice" skip "flaky" {
+    n = 3
+    check n == 2
+}
+
+test "counts" tags slow {
+    n = 3
+    check n == 2
+}
+$ KURZ_TRACE=0 kurz test --filter nothing <root>/unmatched.kz
+! error: no test matches the filter (nothing)
+? 1
+$ KURZ_TRACE=0 kurz test --only net --format json <root>/unmatched.kz
+! error: no test matches the tags (--only net)
+? 1
+$ KURZ_TRACE=0 kurz test --exclude net --only fast <root>/unmatched.kz
+! error: no test matches the tags (--only fast --exclude net)
+? 1
+$ KURZ_TRACE=0 kurz test --filter adds --exclude fast <root>/unmatched.kz
+! error: no test matches the filter (adds) and the tags (--exclude fast)
+? 1
+//// Test with release builds the release build whose integers wrap (CommandTests)
+-- wraps.kz
+int Bump(int n) => n + 1
+
+test "wraps" {
+    print(Bump(2147483647))
+}
+$ KURZ_TRACE=0 kurz test --seed 1 <root>/wraps.kz
+| test "wraps" ... FAILED (seed 1)
+|     overflow at <root>/wraps.kz:1
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_TRACE=0 kurz test --release <root>/wraps.kz
+| test "wraps" ... ok
+|     -2147483648
+| 1 test: 1 passed, 0 failed, 0 not run
+//// Test writes a line for each test the words under a failed one and the counts and exits 1 where one failed else 0 (CommandTests)
+-- adds.kz
+test "adds" {
+    check 1 + 1 == 2
+}
+
+test "counts" {
+    names = ["a", "b", "c"]
+    check names.Count == 2
+}
+$ KURZ_TRACE=0 kurz test --seed 18446744073709551615 <root>/adds.kz
+| test "adds" ... ok
+| test "counts" ... FAILED (seed <seed>)
+|     check-failed "names.Count == 2 (3 == 2)" at <root>/adds.kz:7
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+-- one.kz
+test "adds" {
+    check 1 + 1 == 2
+}
+$ KURZ_TRACE=0 kurz test <root>/one.kz
+| test "adds" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+//// Test writes a line of json for each test it ran or skipped and one for the summary under format json (CommandTests)
+-- events.kz
+test "adds" tags fast {
+    print("a")
+}
+
+test "renames a user" tags slow, db {
+    print("r")
+}
+
+test "renames twice" skip "flaky" {
+    n = 3
+    check n == 2
+}
+
+test "counts" tags slow {
+    n = 3
+    check n == 2
+}
+$ KURZ_TRACE=0 kurz test --seed 7 --format json --exclude fast <root>/events.kz
+| {"type":"test","name":"renames a user","result":"passed","ms":<n>,"seed":"7","output":"r\n"}
+| {"type":"test","name":"renames twice","result":"skipped","ms":<n>,"seed":"7","output":"flaky"}
+| {"type":"test","name":"counts","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"n == 2 (3 == 2)\" at <root>/events.kz:16\n"}
+| {"type":"summary","name":"<root>/events.kz","result":"failed","ms":<n>,"seed":"7","output":"4 tests: 1 passed, 1 failed, 2 not run"}
+? 1
+$ KURZ_TRACE=0 kurz test --seed 7 --format json --only fast <root>/events.kz
+| {"type":"test","name":"adds","result":"passed","ms":<n>,"seed":"7","output":"a\n"}
+| {"type":"summary","name":"<root>/events.kz","result":"passed","ms":<n>,"seed":"7","output":"4 tests: 1 passed, 0 failed, 3 not run"}
+//// Test writes what a tests process wrote as it wrote it whatever the locale (CommandTests)
+-- utf8.kz
+test "grüßt" {
+    print("größer ✓")
+}
+$ KURZ_TRACE=0 LANG=en_US.ISO-8859-1 LC_ALL=en_US.ISO-8859-1 kurz test <root>/utf8.kz
+| test "grüßt" ... ok
+|     größer ✓
+| 1 test: 1 passed, 0 failed, 0 not run
+//// The order a seed draws is the one splitmix64 and xoshiro256pp give by the take of Y11 (CommandTests)
+-- worked.kz
+actor Speaker(string Name) {
+    pub void Say() {
+        print(Name)
+    }
+
+    pub int Said() => 1
+}
+
+test "speaks" {
+    a = spawn Speaker("a")
+    b = spawn Speaker("b")
+    c = spawn Speaker("c")
+    d = spawn Speaker("d")
+    send a.Say()
+    send b.Say()
+    send c.Say()
+    send d.Say()
+    check a.Said() + b.Said() + c.Said() + d.Said() == 4
+}
+$ KURZ_TRACE=0 kurz test --seed 0 <root>/worked.kz
+| test "speaks" ... ok
+|     c
+|     d
+|     b
+|     a
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 1 <root>/worked.kz
+| test "speaks" ... ok
+|     c
+|     a
+|     b
+|     d
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 2 <root>/worked.kz
+| test "speaks" ... ok
+|     b
+|     d
+|     a
+|     c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 3 <root>/worked.kz
+| test "speaks" ... ok
+|     b
+|     a
+|     d
+|     c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 4 <root>/worked.kz
+| test "speaks" ... ok
+|     d
+|     b
+|     c
+|     a
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 5 <root>/worked.kz
+| test "speaks" ... ok
+|     a
+|     b
+|     c
+|     d
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 18446744073709551615 <root>/worked.kz
+| test "speaks" ... ok
+|     c
+|     d
+|     a
+|     b
+| 1 test: 1 passed, 0 failed, 0 not run
+//// Version verbose writes the same on lines of their own (CommandTests)
+$ kurz --version --verbose
+| kurz 0.1.0
+| LLVM version: 23
+| clang: <clang>
+| clang version: <version>
+//// Version writes one line with the compiler the pinned major and the clang found (CommandTests)
+$ kurz --version
+| kurz 0.1.0 (<clang>)
+//// Warnings as errors writes a lint no mark silences as an error builds nothing and exits 1 on every command that builds (CommandTests)
+-- digest.kz
+allow md5-insecure print(Md5.Hash(Bytes()).Count)
+print(Md5.Hash(Bytes()).Count)
+$ kurz build --warnings-as-errors <root>/digest.kz
+! <root>/digest.kz:2: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+? 1
+$ kurz build <root>/digest.kz
+! <root>/digest.kz:2: warning: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
++ digest
+$ KURZ_TRACE=0 kurz run --warnings-as-errors <root>/digest.kz
+! <root>/digest.kz:2: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+? 1
+$ KURZ_TRACE=0 kurz run <root>/digest.kz
+| 16
+| 16
+! <root>/digest.kz:2: warning: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+-- digests.kz
+test "digest" {
+    check Md5.Hash(Bytes()).Count == 16
+}
+$ KURZ_TRACE=0 kurz test --warnings-as-errors <root>/digests.kz
+! <root>/digests.kz:2: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+? 1
+$ KURZ_TRACE=0 kurz test --seed 1 <root>/digests.kz
+| test "digest" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+! <root>/digests.kz:2: warning: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+//// Warnings as errors writes a lint no mark silences as an error builds nothing and exits 1 on every command that builds (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec --release --warnings-as-errors "allow md5-insecure print(Md5.Hash(Bytes()).Count)\nprint(Md5.Hash(Bytes()).Count)\n"
+! exec:2: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+? 1
+//// Warnings as errors writes a lint no mark silences as an error builds nothing and exits 1 on every command that builds (CommandTests) 3
+$ KURZ_TRACE=0 kurz exec "allow md5-insecure print(Md5.Hash(Bytes()).Count)\nprint(Md5.Hash(Bytes()).Count)\n"
+| 16
+| 16
+! exec:2: warning: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+//// Warnings as errors writes a lint no mark silences as an error builds nothing and exits 1 on every command that builds (CommandTests) 4
+$ KURZ_TRACE=0 kurz exec --warnings-as-errors "allow md5-insecure print(Md5.Hash(Bytes()).Count)"
+| 16
+//// Warnings as errors writes a lint no mark silences as an error builds nothing and exits 1 on every command that builds (CommandTests) 5
+$ KURZ_TRACE=0 kurz exec --warnings-as-errors "allow md5-insecure print(1)"
+! exec:1: allow-unneeded: `allow md5-insecure` silences nothing: no `md5-insecure` is raised in its statement; take the id out (E6)
+? 1
+//// Warnings as errors writes a lint no mark silences as an error builds nothing and exits 1 on every command that builds (CommandTests) 6
+$ KURZ_TRACE=0 kurz exec "allow md5-insecure print(1)"
+| 1
+! exec:1: warning: allow-unneeded: `allow md5-insecure` silences nothing: no `md5-insecure` is raised in its statement; take the id out (E6)
+//// The report of the copies names each site in the order of the source and stands after that of the caches (CopyReportTests)
+-- report.kz
+class Box(mut int N) {
+    pub mut List<int> Items = []
+}
+
+data Tree(int N, Tree? Left)
+
+actor Keeper {
+    mut List<Box> boxes = []
+
+    pub void Take(move Box b, string name) {
+        boxes.Add(b)
+        print(name)
+    }
+
+    pub int Count() => boxes.Count
+
+    pub List<int> First() => boxes[0].Items
+}
+
+int Read(Box b) => b.N
+
+List<T> One<T>(T x) {
+    return [x]
+}
+
+void Unused() {
+    print([1, 2].Count)
+}
+
+first = Box(1)
+k = spawn Keeper()
+k.Take(copy first, "one")
+k.Take(move first, "two")
+print(k.Count())
+print(k.First())
+c = Box(2)
+print(Read(copy c))
+c.Items.Add(3)
+mut xs = [3, 1, 2]
+ys = xs
+xs[0] = 5
+xs.Sort()
+print(ys[1..].Count)
+print("{One(1).Count}{One("a").Count}")
+f = (int x) => x + xs.Count + c.N
+print(f(1))
+mut t = Tree(1, Tree(2, null))
+t.N = 4
+words = "a b".Split(" ")
+parallel {
+    print(words.Count)
+    print(t.N)
+}
+r = attempt {
+    words[0]
+} else {
+    Crashed => ""
+}
+print(r)
+mut counts = Map<string, int>()
+counts["a"] = 1
+counts.Remove("b")
+mut tb = TextBuilder()
+tb.Append("x")
+print(tb.ToString())
+sorted = from x in xs order by x select x
+print(sorted)
+lines = File.ReadAllLines("none.txt") else {
+    IoError => List<string>()
+    InvalidUtf8 => List<string>()
+}
+print(lines.Count)
+
+enum Side { Left, Right }
+
+actor Shelf<T: Crosses>(mut T held) {
+    pub int Size(T next, (int) => (int | Side) pick) => match pick(1) {
+        Side => 0
+        int => 1
+    }
+
+    pub R Same<R: Crosses>(R x) => x
+}
+
+shelf = spawn Shelf("a")
+print(shelf.Size("b", (int n) => n))
+print(shelf.Same([1]).Count)
+side = Side.Left
+print("{side}")
+print("{ys}")
+mut said = "a"
+said = "{said}{ys.Count}"
+print(said)
+u = t with { N = 5 }
+print(u.N)
+mut h = Sha256.New()
+h.Update("ab".Bytes)
+print(h.Finish().Count)
+void Show(move Box b) => print(b.N)
+own = Box(3)
+parallel {
+    Show(move own)
+    print(1)
+}
+last = Box(4)
+attempt {
+    Show(move last)
+} else {
+    Crashed => print("crashed")
+}
+\
+$ kurz build --report copies <root>/report.kz -o <root>/report
+| <root>/report.kz:11: copy: a `List<Box>`: a write copies it first where something else still holds it
+| <root>/report.kz:23: allocation: a `List<int>`: a list of 1 item
+| <root>/report.kz:23: allocation: a `List<string>`: a list of 1 item
+| <root>/report.kz:30: allocation: a `Box`: a new instance
+| <root>/report.kz:31: allocation: a `Keeper`: an actor with a heap of its own
+| <root>/report.kz:32: crossing: the argument `b` of `Keeper.Take`, a `Box`: written into the heap of `Keeper`
+| <root>/report.kz:32: crossing: the argument `name` of `Keeper.Take`, a `string`: written into the heap of `Keeper`
+| <root>/report.kz:33: copy: the argument `b` of `Keeper.Take`, a `Box`: `move` copies what something else still holds
+| <root>/report.kz:33: crossing: the argument `name` of `Keeper.Take`, a `string`: written into the heap of `Keeper`
+| <root>/report.kz:35: crossing: the result of `Keeper.First`, a `List<int>`: written into the caller's heap
+| <root>/report.kz:36: allocation: a `Box`: a new instance
+| <root>/report.kz:37: copy: a `Box`: `copy` makes a new one, and a new one of each instance it reaches
+| <root>/report.kz:38: copy: a `List<int>`: a write copies it first where something else still holds it
+| <root>/report.kz:39: allocation: a `List<int>`: a list of 3 items
+| <root>/report.kz:41: copy: a `List<int>`: a write copies it first where something else still holds it
+| <root>/report.kz:42: copy: a `List<int>`: a write copies it first where something else still holds it
+| <root>/report.kz:43: allocation: a `List<int>`: a part of a list
+| <root>/report.kz:44: allocation: a `string`: a text with holes
+| <root>/report.kz:45: capture: `c`, `xs`: held in the lambda's own block
+| <root>/report.kz:47: allocation: a `Tree`: a `data` value in a block
+| <root>/report.kz:48: copy: a `Tree`: a write into a field of it may copy its block
+| <root>/report.kz:49: allocation: a `List<string>`: the parts of a text
+| <root>/report.kz:51: crossing: `words`, a `List<string>`: written into the heap of the statement of `parallel`
+| <root>/report.kz:52: crossing: `t`, a `Tree`: written into the heap of the statement of `parallel`
+| <root>/report.kz:54: crossing: `words`, a `List<string>`: written into the heap of the block of `attempt`
+| <root>/report.kz:54: crossing: the result of `attempt`, a `string`: written into the caller's heap
+| <root>/report.kz:61: copy: a `Map<string, int>`: a write copies it first where something else still holds it
+| <root>/report.kz:62: copy: a `Map<string, int>`: a write copies it first where something else still holds it
+| <root>/report.kz:64: copy: a `TextBuilder`: a write copies it first where something else still holds it
+| <root>/report.kz:66: allocation: a `List<int>`: made by a query
+| <root>/report.kz:68: allocation: a `List<string>`: the lines of a file
+| <root>/report.kz:85: crossing: the argument `held` of `Shelf<string>`, a `string`: written into the heap of `Shelf<string>`
+| <root>/report.kz:85: allocation: a `Shelf<string>`: an actor with a heap of its own
+| <root>/report.kz:86: crossing: the argument `next` of `Shelf<string>.Size`, a `string`: written into the heap of `Shelf<string>`
+| <root>/report.kz:86: crossing: the argument `pick` of `Shelf<string>.Size`, a `(int) => (int | Side)`: written into the heap of `Shelf<string>`
+| <root>/report.kz:87: crossing: the argument `x` of `Shelf<string>.Same<List<int>>`, a `List<int>`: written into the heap of `Shelf<string>`
+| <root>/report.kz:87: crossing: the result of `Shelf<string>.Same<List<int>>`, a `List<int>`: written into the caller's heap
+| <root>/report.kz:87: allocation: a `List<int>`: a list of 1 item
+| <root>/report.kz:90: allocation: a `string`: a text with holes
+| <root>/report.kz:92: allocation: a `string`: a text with holes, added to the variable's own block where that has room
+| <root>/report.kz:94: allocation: a `Tree`: a `data` value in a block
+| <root>/report.kz:97: copy: a `Sha256`: a write copies it first where something else still holds it
+| <root>/report.kz:98: copy: a `Sha256`: a write copies it first where something else still holds it
+| <root>/report.kz:100: allocation: a `Box`: a new instance
+| <root>/report.kz:102: copy: `own`, a `Box`: `move` copies what something else still holds
+| <root>/report.kz:105: allocation: a `Box`: a new instance
+| <root>/report.kz:106: copy: `last`, a `Box`: `move` copies what something else still holds
++ report
+$ kurz build <root>/report.kz -o <root>/report
+$ kurz build --report <root>/report.kz -o <root>/report
+-- cached.kz
+cache users<int, string> for 1h
+print(cached users[1] { "a" })
+print([1].Count)
+$ kurz build --report copies --report <root>/cached.kz -o <root>/report
+| cache users (line 1): key int, value string, bound 10000 entries; a hit copies the value
+| <root>/cached.kz:3: allocation: a `List<int>`: a list of 1 item
++ report
+$ kurz build --report --report copies <root>/cached.kz -o <root>/report
+| cache users (line 1): key int, value string, bound 10000 entries; a hit copies the value
+| <root>/cached.kz:3: allocation: a `List<int>`: a list of 1 item
+-- wrong.kz
+print([1].Count)
+print(gone)
+$ kurz build --report copies <root>/wrong.kz -o <root>/report
+! <root>/wrong.kz:2: unknown-name: no `gone` is visible here (V10)
+? 1
+//// A file that cannot be written fails the run and leaves its report (CoverageTests)
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --filter adds --lcov absent/shop.lcov shop.kz
+| test "adds" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+|
+| coverage     lines        functions
+| shop.kz      10/24  41%   2/6
+|   not run: 2, 14-15, 17-18, 24-26, 30-36; never called: `User.Short` (line 2), `Never` (line 24), `Crash` (line 30), `main` (line 36)
+| total        10/24  41%   2/6
+! error: coverage (absent/shop.lcov cannot be written)
+!   note: not found: absent/shop.lcov
+!   help: name a path in a folder that exists and that you may write to
+? 1
+$ kurz test --seed 5 --coverage --filter adds --html pages shop.kz
+| test "adds" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+|
+| coverage     lines        functions
+| shop.kz      10/24  41%   2/6
+|   not run: 2, 14-15, 17-18, 24-26, 30-36; never called: `User.Short` (line 2), `Never` (line 24), `Crash` (line 30), `main` (line 36)
+| total        10/24  41%   2/6
++ pages/control.js
++ pages/coverage<root>/shop.kz.html
++ pages/index.html
++ pages/style.css
+//// A function declared in a block counts apart from the function around it and one of a test not at all (CoverageTests)
+-- total.kz
+int Total(List<int> of) {
+    int Twice(int n) => n * 2
+    int Never(int n) {
+        return n
+    }
+    int Short(int n) => n
+    mut sum = 0
+    for n in of {
+        sum = sum + Twice(n)
+    }
+    return sum
+}
+
+test "a" {
+    int Half(int n) => n / 2
+    check Total([1, 2]) == 6
+    check Half(4) == 2
+}
+$ kurz test --seed 5 --coverage total.kz
+| test "a" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+|
+| coverage     lines       functions
+| total.kz     8/12  66%   2/4
+|   not run: 3-6; never called: `Total.Never` (line 3), `Total.Short` (line 6)
+| total        8/12  66%   2/4
+//// A function of a folder inside the project is named as its file declares it (CoverageTests)
+-- p/main.kz
+use text
+
+test "up" {
+    check text.Up(1) == 2
+}
+-- p/project.kz
+
+-- p/text/up.kz
+pub int Up(int n) => n + 1
+
+pub data Word(string Text) {
+    pub string Loud() => "{Text}!"
+}
+$ kurz test --seed 5 --coverage --format json p
+| {"type":"test","name":"up","result":"passed","ms":<n>,"seed":"5","output":""}
+| {"type":"coverage","name":"p/text/up.kz","lines":{"count":2,"covered":1},"functions":{"count":2,"covered":1},"notRun":[[4,4]],"neverCalled":[{"name":"Word.Loud","line":4}]}
+| {"type":"coverage","name":"total","lines":{"count":2,"covered":1},"functions":{"count":2,"covered":1}}
+| {"type":"summary","name":"p","result":"passed","ms":<n>,"seed":"5","output":"1 test: 1 passed, 0 failed, 0 not run"}
+//// A program whose every text ran shows a hundred percent (CoverageTests)
+-- all/all.kz
+data Point(int X, int Y) {
+    pub int Sum() => X + Y
+
+    pub string Kind() {
+        return match X {
+            0 => "zero"
+            else => "other"
+        }
+    }
+}
+
+interface Shape {
+    int Area()
+}
+
+class Square(int side) : Shape {
+    mut int seen = 0
+    (int) => int twice = x => x * 2
+
+    pub int Area() {
+        seen = seen + 1
+        return side * side
+    }
+
+    pub int Twice(int x) => twice(x)
+}
+
+enum Color { Red, Green }
+
+actor Counter {
+    mut int n = 0
+
+    pub void Add(int more) {
+        n = n + more
+    }
+
+    pub int Get() => n
+}
+
+int Pick(bool b) => b ? 1 : 2
+
+int Loops(int n) {
+    mut total = 0
+    for i in 0..n {
+        if i == 1 {
+            continue
+        }
+
+        total = total + i
+    }
+
+    while total > 3 {
+        total = total - 1
+        if total == 4 {
+            break
+        }
+    }
+
+    return total
+}
+
+int Parsed(string s) {
+    m = int.Parse(s) else {
+        ParseError => return -1
+    }
+
+    return m
+}
+
+int Falls(int n) {
+    r = attempt {
+        10 / n
+    } else {
+        Crashed c => 7
+    }
+
+    return r
+}
+
+int Tried(int n) {
+    return retry 2 {
+        10 / n
+    } else {
+        -1
+    }
+}
+
+data Size(int Wide, int High) {
+    pub mut void Grow() {
+        Wide = Wide + 1
+    }
+}
+
+T Copied<T>(T value) => T.Make(f =>
+    f.Get(value))
+
+int Numbers<T>(T value) {
+    const assert(T.Fields.Count(f =>
+        f.Is<int>()) > 0, "{T} has no number")
+    return T.Fields.Count(f =>
+        f.Is<int>())
+}
+
+data Row<K>(K Key)
+
+data Rows(Row<int> ByNumber, Row<string> ByName)
+
+int Keyed<T>(T value) {
+    return Row.Uses.Count(r =>
+        r.K.Kind == TypeKind.Int)
+}
+
+U Read<U>(() => U run) => run()
+
+string Listed<T>(T value, bool all) {
+    mut text = ""
+    for f in T.Fields {
+        one = Read(() =>
+            f.Get(value))
+        other = all ?
+            f.Get(value) :
+            f.Get(value)
+        text = "{text}{one}{other}"
+    }
+
+    return text
+}
+
+int Both(int n) {
+    parallel {
+        a = Pick(true)
+        b = Pick(false)
+    }
+
+    return a + b + n
+}
+
+int Colored(Color c) => match c {
+    Color.Red => 1
+    Color.Green => 4
+}
+
+cache kept<int, int> for 5min
+
+int Kept(int n) => cached kept[n] {
+    m = n + 1
+    m * 2
+}
+
+data Base(int N)
+
+Base Loaded() {
+    return Base(9)
+}
+
+per run Base base = Loaded()
+
+test "all" {
+    check base.N == 9
+    p = Point(1, 2)
+    check p.Sum() == 3
+    check p.Kind() == "other"
+    check Point(0, 0).Kind() == "zero"
+    s = Square(3)
+    check s.Area() == 9
+    check s.Twice(2) == 4
+    c = spawn Counter()
+    c.Add(2)
+    check c.Get() == 2
+    check Pick(true) + Pick(false) == 3
+    check Loops(4) == 4
+    check Parsed("x") == -1
+    check Parsed("5") == 5
+    check Falls(0) == 7
+    check Falls(5) == 2
+    check Tried(5) == 2
+    check Tried(0) == -1
+    mut size = Size(1, 2)
+    size.Grow()
+    check Copied(size) == Size(2, 2)
+    check Numbers(size) == 2
+    check Keyed(1) == 1
+    check Listed(size, true) == "2222"
+    check Listed(size, false) == "2222"
+    check Both(1) == 4
+    check Colored(Color.Red) == 1
+    check Colored(Color.Green) == 4
+    check Kept(1) == 4
+}
+-- all/more.kz
+int More(int n) => n + 1
+
+test "more" {
+    check More(1) == 2
+}
+-- all/project.kz
+
+$ kurz test --seed 5 --coverage --html pages all
+| test "all" ... ok
+| test "more" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+|
+| coverage        lines          functions
+| all/all.kz      101/101 100%   22/22
+| all/more.kz         1/1 100%   1/1
+| total           102/102 100%   23/23
++ pages/control.js
++ pages/coverage<root>/all/all.kz.html
++ pages/coverage<root>/all/more.kz.html
++ pages/index.html
++ pages/style.css
+//// A program whose every text ran shows a hundred percent (CoverageTests) 2
+-- all/all.kz
+data Point(int X, int Y) {
+    pub int Sum() => X + Y
+
+    pub string Kind() {
+        return match X {
+            0 => "zero"
+            else => "other"
+        }
+    }
+}
+
+interface Shape {
+    int Area()
+}
+
+class Square(int side) : Shape {
+    mut int seen = 0
+    (int) => int twice = x => x * 2
+
+    pub int Area() {
+        seen = seen + 1
+        return side * side
+    }
+
+    pub int Twice(int x) => twice(x)
+}
+
+enum Color { Red, Green }
+
+actor Counter {
+    mut int n = 0
+
+    pub void Add(int more) {
+        n = n + more
+    }
+
+    pub int Get() => n
+}
+
+int Pick(bool b) => b ? 1 : 2
+
+int Loops(int n) {
+    mut total = 0
+    for i in 0..n {
+        if i == 1 {
+            continue
+        }
+
+        total = total + i
+    }
+
+    while total > 3 {
+        total = total - 1
+        if total == 4 {
+            break
+        }
+    }
+
+    return total
+}
+
+int Parsed(string s) {
+    m = int.Parse(s) else {
+        ParseError => return -1
+    }
+
+    return m
+}
+
+int Falls(int n) {
+    r = attempt {
+        10 / n
+    } else {
+        Crashed c => 7
+    }
+
+    return r
+}
+
+int Tried(int n) {
+    return retry 2 {
+        10 / n
+    } else {
+        -1
+    }
+}
+
+data Size(int Wide, int High) {
+    pub mut void Grow() {
+        Wide = Wide + 1
+    }
+}
+
+T Copied<T>(T value) => T.Make(f =>
+    f.Get(value))
+
+int Numbers<T>(T value) {
+    const assert(T.Fields.Count(f =>
+        f.Is<int>()) > 0, "{T} has no number")
+    return T.Fields.Count(f =>
+        f.Is<int>())
+}
+
+data Row<K>(K Key)
+
+data Rows(Row<int> ByNumber, Row<string> ByName)
+
+int Keyed<T>(T value) {
+    return Row.Uses.Count(r =>
+        r.K.Kind == TypeKind.Int)
+}
+
+U Read<U>(() => U run) => run()
+
+string Listed<T>(T value, bool all) {
+    mut text = ""
+    for f in T.Fields {
+        one = Read(() =>
+            f.Get(value))
+        other = all ?
+            f.Get(value) :
+            f.Get(value)
+        text = "{text}{one}{other}"
+    }
+
+    return text
+}
+
+int Both(int n) {
+    parallel {
+        a = Pick(true)
+        b = Pick(false)
+    }
+
+    return a + b + n
+}
+
+int Colored(Color c) => match c {
+    Color.Red => 1
+    Color.Green => 4
+}
+
+cache kept<int, int> for 5min
+
+int Kept(int n) => cached kept[n] {
+    m = n + 1
+    m * 2
+}
+
+data Base(int N)
+
+Base Loaded() {
+    return Base(9)
+}
+
+per run Base base = Loaded()
+
+test "all" {
+    check base.N == 9
+    p = Point(1, 2)
+    check p.Sum() == 3
+    check p.Kind() == "other"
+    check Point(0, 0).Kind() == "zero"
+    s = Square(3)
+    check s.Area() == 9
+    check s.Twice(2) == 4
+    c = spawn Counter()
+    c.Add(2)
+    check c.Get() == 2
+    check Pick(true) + Pick(false) == 3
+    check Loops(4) == 4
+    check Parsed("x") == -1
+    check Parsed("5") == 5
+    check Falls(0) == 7
+    check Falls(5) == 2
+    check Tried(5) == 2
+    check Tried(0) == -1
+    mut size = Size(1, 2)
+    size.Grow()
+    check Copied(size) == Size(2, 2)
+    check Numbers(size) == 2
+    check Keyed(1) == 1
+    check Listed(size, true) == "2222"
+    check Listed(size, false) == "2222"
+    check Both(1) == 4
+    check Colored(Color.Red) == 1
+    check Colored(Color.Green) == 4
+    check Kept(1) == 4
+}
+-- all/more.kz
+int More(int n) => n + 1
+
+test "more" {
+    check More(1) == 2
+}
+-- all/project.kz
+
+$ kurz test --seed 5 --coverage --html pages --release all
+| test "all" ... ok
+| test "more" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+|
+| coverage        lines          functions
+| all/all.kz      101/101 100%   22/22
+| all/more.kz         1/1 100%   1/1
+| total           102/102 100%   23/23
++ pages/control.js
++ pages/coverage<root>/all/all.kz.html
++ pages/coverage<root>/all/more.kz.html
++ pages/index.html
++ pages/style.css
+//// A test that calls nothing of the program leaves its counts all the same (CoverageTests)
+-- apart.kz
+int F(int x) {
+    return x
+}
+
+test "calls nothing" {
+    check 1 == 1
+}
+$ kurz test --seed 5 --coverage apart.kz
+| test "calls nothing" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+|
+| coverage     lines      functions
+| apart.kz     0/3   0%   0/1
+|   not run: 1-3; never called: `F` (line 1)
+| total        0/3   0%   0/1
+//// A test that its bound ends one that ends its process and one that crashes keep their counts (CoverageTests)
+-- late.kz
+int Spin(int n) {
+    mut i = n
+    while i != 5 {
+        i = i * 3 % 1000
+    }
+
+    return i
+}
+
+int Out() {
+    Environment.Exit(3)
+    return 1
+}
+
+int Crash(int n) {
+    a = 10 / n
+    return a
+}
+
+test "spins" within 1s {
+    check Spin(1) == 1
+}
+
+test "leaves" {
+    check Out() == 1
+}
+
+test "crashes" {
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage late.kz
+| test "spins" ... FAILED (seed 5)
+|     call-timeout "timed out after 1s" at late.kz:20
+| test "leaves" ... FAILED (seed 5)
+|     callee-crashed "the test's process ended with exit code 3" at late.kz:24
+| test "crashes" ... FAILED (seed 5)
+|     divide-by-zero at late.kz:16
+| 3 tests: 0 passed, 3 failed, 0 not run
+|
+| coverage     lines        functions
+| late.kz      12/15  80%   3/3
+|   not run: 7, 12, 17
+| total        12/15  80%   3/3
+? 1
+//// A test that its bound ends one that ends its process and one that crashes keep their counts (CoverageTests) 2
+-- late.kz
+int Spin(int n) {
+    mut i = n
+    while i != 5 {
+        i = i * 3 % 1000
+    }
+
+    return i
+}
+
+int Out() {
+    Environment.Exit(3)
+    return 1
+}
+
+int Crash(int n) {
+    a = 10 / n
+    return a
+}
+
+test "spins" within 1s {
+    check Spin(1) == 1
+}
+
+test "leaves" {
+    check Out() == 1
+}
+
+test "crashes" {
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --release late.kz
+| test "spins" ... FAILED (seed 5)
+|     call-timeout "timed out after 1s" at late.kz:20
+| test "leaves" ... FAILED (seed 5)
+|     callee-crashed "the test's process ended with exit code 3" at late.kz:24
+| test "crashes" ... FAILED (seed 5)
+|     divide-by-zero at late.kz:16
+| 3 tests: 0 passed, 3 failed, 0 not run
+|
+| coverage     lines        functions
+| late.kz      12/15  80%   3/3
+|   not run: 7, 12, 17
+| total        12/15  80%   3/3
+? 1
+//// Coverage goes with no option that runs the tests more than once or on other programs (CoverageTests)
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --explore shop.kz
+! error: coverage (not with --explore)
+!   note: --coverage reports one run of the program as it is
+!   help: run the two one after the other
+? 1
+//// Coverage goes with no option that runs the tests more than once or on other programs (CoverageTests) 2
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --seeds 3 shop.kz
+! error: coverage (not with --seeds)
+!   note: --coverage reports one run of the program as it is
+!   help: run the two one after the other
+? 1
+//// Coverage goes with no option that runs the tests more than once or on other programs (CoverageTests) 3
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --schedule 7f3a9c21-4.1-9.2 shop.kz
+! error: coverage (not with --schedule)
+!   note: --coverage reports one run of the program as it is
+!   help: run the two one after the other
+? 1
+//// Coverage goes with no option that runs the tests more than once or on other programs (CoverageTests) 4
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --watch shop.kz
+! error: coverage (not with --watch)
+!   note: --coverage reports one run of the program as it is
+!   help: run the two one after the other
+? 1
+//// Coverage goes with no option that runs the tests more than once or on other programs (CoverageTests) 5
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --mutate shop.kz
+! error: coverage (not with --mutate)
+!   note: --coverage reports one run of the program as it is
+!   help: run the two one after the other
+? 1
+//// Coverage goes with no option that runs the tests more than once or on other programs (CoverageTests) 6
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --changed shop.kz
+! error: coverage (not with --changed)
+!   note: --coverage reports one run of the program as it is
+!   help: run the two one after the other
+? 1
+//// Each file and the total is an event before the summary and no count changes the exit code (CoverageTests)
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage --format json --filter adds shop.kz
+| {"type":"test","name":"adds","result":"passed","ms":<n>,"seed":"5","output":""}
+| {"type":"coverage","name":"shop.kz","lines":{"count":24,"covered":10},"functions":{"count":6,"covered":2},"notRun":[[2,2],[14,15],[17,18],[24,26],[30,36]],"neverCalled":[{"name":"User.Short","line":2},{"name":"Never","line":24},{"name":"Crash","line":30},{"name":"main","line":36}]}
+| {"type":"coverage","name":"total","lines":{"count":24,"covered":10},"functions":{"count":6,"covered":2}}
+| {"type":"summary","name":"shop.kz","result":"passed","ms":<n>,"seed":"5","output":"2 tests: 1 passed, 0 failed, 1 not run"}
+//// The program of a mock the rows and the uses of a generic function add up to one count (CoverageTests)
+-- mocked.kz
+class Clock() {
+    pub int Hour() => 23
+}
+
+class Morning() {
+    pub int Hour() => 8
+}
+
+bool Open() => Clock().Hour() < 20
+
+string Sign(int n) {
+    if n == -7777 {
+        return "-"
+    }
+
+    return "+"
+}
+
+T Same<T>(T a) => a
+
+test "closed" {
+    check Open() == false
+    check Same(1) == 1
+}
+
+test "open" {
+    mock Clock with Morning
+    check Open()
+    check Same("a") == "a"
+}
+
+test "sign" (int n) rows (1), (-7777) {
+    check Sign(n) != ""
+}
+$ kurz test --seed 5 --coverage --lcov mocked.lcov mocked.kz
+| test "closed" ... ok
+| test "open" ... ok
+| test "sign" (1) ... ok
+| test "sign" (-7777) ... ok
+| test "sign" ... ok (100 inputs)
+| 5 tests: 5 passed, 0 failed, 0 not run
+|
+| coverage      lines        functions
+| mocked.kz     10/10 100%   5/5
+| total         10/10 100%   5/5
+++ mocked.lcov
+SF:<root>/mocked.kz
+FN:2,Clock.Hour
+FN:6,Morning.Hour
+FN:9,Open
+FN:11,Sign
+FN:19,Same
+FNDA:1,Clock.Hour
+FNDA:1,Morning.Hour
+FNDA:2,Open
+FNDA:102,Sign
+FNDA:2,Same
+FNF:5
+FNH:5
+DA:2,1
+DA:6,1
+DA:9,2
+DA:11,102
+DA:12,102
+DA:13,1
+DA:14,1
+DA:16,101
+DA:17,102
+DA:19,2
+BRF:0
+BRH:0
+LF:10
+LH:10
+end_of_record
+//// The program of the rule writes what the rule says (CoverageTests)
+-- users.kz
+data User(string Name, int Age) {
+    pub bool Adult() => Age >= 18
+}
+
+int Fee(User user, int days) {
+    if days > 30 {
+        print("a long stay")
+        return days * 2
+    }
+
+    share = 90 / days
+    return user.Adult() ? share : 0
+}
+
+// no test calls it
+int Refund(int fee) {
+    return fee / 2
+}
+
+test "a short stay" {
+    check Fee(User("Ada", 36), 9) == 10
+}
+
+test "no day at all" {
+    check Fee(User("Bob", 9), 0) == 0
+}
+$ kurz test --coverage --seed 1234 users.kz
+| test "a short stay" ... ok
+| test "no day at all" ... FAILED (seed 1234)
+|     divide-by-zero at users.kz:11
+| 2 tests: 1 passed, 1 failed, 0 not run
+|
+| coverage     lines       functions
+| users.kz     6/12  50%   2/3
+|   not run: 7-9, 16-18; never called: `Refund` (line 16)
+| total        6/12  50%   2/3
+? 1
+$ kurz test --coverage --format json --seed 1234 users.kz
+| {"type":"test","name":"a short stay","result":"passed","ms":<n>,"seed":"1234","output":""}
+| {"type":"test","name":"no day at all","result":"failed","ms":<n>,"seed":"1234","output":"divide-by-zero at users.kz:11\n"}
+| {"type":"coverage","name":"users.kz","lines":{"count":12,"covered":6},"functions":{"count":3,"covered":2},"notRun":[[7,9],[16,18]],"neverCalled":[{"name":"Refund","line":16}]}
+| {"type":"coverage","name":"total","lines":{"count":12,"covered":6},"functions":{"count":3,"covered":2}}
+| {"type":"summary","name":"users.kz","result":"failed","ms":<n>,"seed":"1234","output":"2 tests: 1 passed, 1 failed, 0 not run"}
+? 1
+//// The report shows what ran of each function and keeps the counts of a test that crashed (CoverageTests)
+-- shop.kz
+data User(string Name) {
+    pub string Short() => "{Name}!"
+}
+
+int Total(List<int> xs) {
+    mut total = 0
+    for x in xs {
+        total = total + x
+
+        // a comment, and the blank line before it, are no code
+    }
+
+    if total > 100 {
+        print("much")
+        return 100
+    } else if total < 0 {
+        return 0
+    }
+
+    return total
+}
+
+// no test calls it
+int Never(int x) {
+    return x + 1
+}
+
+T First<T>(List<T> xs, T other) => xs.Count == 0 ? other : xs[0]
+
+int Crash(int n) {
+    a = 10 / n
+    print("not reached")
+    return a
+}
+
+print("the top-level code")
+
+test "adds" {
+    check Total([1, 2]) == 3
+    check First([1], 2) == 1
+}
+
+test "crashes" {
+    check First([], "b") == "b"
+    check Crash(0) == 1
+}
+$ kurz test --seed 5 --coverage shop.kz
+| test "adds" ... ok
+| test "crashes" ... FAILED (seed 5)
+|     divide-by-zero at shop.kz:31
+| 2 tests: 1 passed, 1 failed, 0 not run
+|
+| coverage     lines        functions
+| shop.kz      13/24  54%   3/6
+|   not run: 2, 14-15, 17-18, 24-26, 32-33, 36; never called: `User.Short` (line 2), `Never` (line 24), `main` (line 36)
+| total        13/24  54%   3/6
+? 1
+//// What coverage cannot count is refused before the build (CoverageTests)
+-- alone.kz
+test "calls nothing" {
+    check 1 == 1
+}
+-- case.kz
+// expect: stdout
+// | 1
+// rules: F1
+
+print(1)
+$ kurz test --seed 5 --coverage alone.kz
+! error: coverage (nothing to count in alone.kz)
+!   note: --coverage counts what `test` blocks run of the code outside them, and nothing that a sample of documentation runs
+? 1
+$ kurz test --seed 5 --coverage case.kz
+! error: --coverage takes a program, not case files
+!   help: name one file with `test` blocks, or a folder that holds project.kz
+? 1
+$ kurz test --seed 5 --lcov a.lcov alone.kz
+! error: lcov (only with --coverage)
+!   note: it writes the report of --coverage
+? 1
+$ kurz test --seed 5 --html pages alone.kz
+! error: html (only with --coverage)
+!   note: it writes the report of --coverage
+? 1
+//// What no test runs counts as not run a function that a sample of documentation alone calls among it (CoverageTests)
+-- sample.kz
+/// The half of a number.
+/// ```
+/// check Half(4) == 2
+/// ```
+int Half(int n) => n / 2
+
+test "skipped" skip "no server" {
+    check Half(4) == 2
+}
+$ kurz test --seed 5 --coverage --allow-skips sample.kz
+| test "skipped" ... skipped (no server)
+| test "Half (line 2)" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+|
+| coverage      lines      functions
+| sample.kz     0/1   0%   0/1
+|   not run: 5; never called: `Half` (line 5)
+| total         0/1   0%   0/1
+//// A program is linked for another machine with clang and lld alone (CrossBuildTests)
+-- program.kz
+actor Worker(int start) {
+    mut int total = start
+
+    pub int Add(int n) {
+        total = total + n
+        return total
+    }
+
+    pub int Read(List<int> xs, int i) => xs[i]
+}
+
+double Value(string s) => double.Parse(s) else { ParseError => 0.0 }
+
+void | IoError Echo() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write("hello".Bytes)
+    client.ShutdownWrite()
+    mut got = Bytes()
+    mut more = 1
+    while more > 0 {
+        more = server.Read(mut got, 100)
+    }
+
+    print(got.Count)
+}
+
+rest = Value("7.5") % Value("2.0")
+narrow = float(Value("7.5")) % float(Value("2.0"))
+print("{rest} {narrow} {Value("2.675"):F2}")
+w = spawn Worker(1)
+parallel {
+    one = w.Add(3)
+    two = w.Add(4)
+}
+print(w.Add(2))
+print(attempt { w.Read([1, 2], 5) } else { Crashed c => -1 })
+Environment.Sleep(5ms)
+Echo() else { IoError x => print("{x}") }
+print(File.Exists("no such file") else { IoError => true })
+print(one + two > 0)
+print(w.Read([1, 2], 5))
+\
+$ kurz build --release --target linux-arm64 <root>/program.kz
++ program
+//// A program is linked for another machine with clang and lld alone (CrossBuildTests) 2
+-- program.kz
+actor Worker(int start) {
+    mut int total = start
+
+    pub int Add(int n) {
+        total = total + n
+        return total
+    }
+
+    pub int Read(List<int> xs, int i) => xs[i]
+}
+
+double Value(string s) => double.Parse(s) else { ParseError => 0.0 }
+
+void | IoError Echo() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write("hello".Bytes)
+    client.ShutdownWrite()
+    mut got = Bytes()
+    mut more = 1
+    while more > 0 {
+        more = server.Read(mut got, 100)
+    }
+
+    print(got.Count)
+}
+
+rest = Value("7.5") % Value("2.0")
+narrow = float(Value("7.5")) % float(Value("2.0"))
+print("{rest} {narrow} {Value("2.675"):F2}")
+w = spawn Worker(1)
+parallel {
+    one = w.Add(3)
+    two = w.Add(4)
+}
+print(w.Add(2))
+print(attempt { w.Read([1, 2], 5) } else { Crashed c => -1 })
+Environment.Sleep(5ms)
+Echo() else { IoError x => print("{x}") }
+print(File.Exists("no such file") else { IoError => true })
+print(one + two > 0)
+print(w.Read([1, 2], 5))
+\
+$ kurz build --release --target windows-x86-64 <root>/program.kz
++ program.exe
+//// A program is linked for another machine with clang and lld alone (CrossBuildTests) 3
+-- program.kz
+actor Worker(int start) {
+    mut int total = start
+
+    pub int Add(int n) {
+        total = total + n
+        return total
+    }
+
+    pub int Read(List<int> xs, int i) => xs[i]
+}
+
+double Value(string s) => double.Parse(s) else { ParseError => 0.0 }
+
+void | IoError Echo() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write("hello".Bytes)
+    client.ShutdownWrite()
+    mut got = Bytes()
+    mut more = 1
+    while more > 0 {
+        more = server.Read(mut got, 100)
+    }
+
+    print(got.Count)
+}
+
+rest = Value("7.5") % Value("2.0")
+narrow = float(Value("7.5")) % float(Value("2.0"))
+print("{rest} {narrow} {Value("2.675"):F2}")
+w = spawn Worker(1)
+parallel {
+    one = w.Add(3)
+    two = w.Add(4)
+}
+print(w.Add(2))
+print(attempt { w.Read([1, 2], 5) } else { Crashed c => -1 })
+Environment.Sleep(5ms)
+Echo() else { IoError x => print("{x}") }
+print(File.Exists("no such file") else { IoError => true })
+print(one + two > 0)
+print(w.Read([1, 2], 5))
+\
+$ kurz build --target linux-arm64 <root>/program.kz
++ program
+//// A program is linked for another machine with clang and lld alone (CrossBuildTests) 4
+-- program.kz
+actor Worker(int start) {
+    mut int total = start
+
+    pub int Add(int n) {
+        total = total + n
+        return total
+    }
+
+    pub int Read(List<int> xs, int i) => xs[i]
+}
+
+double Value(string s) => double.Parse(s) else { ParseError => 0.0 }
+
+void | IoError Echo() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write("hello".Bytes)
+    client.ShutdownWrite()
+    mut got = Bytes()
+    mut more = 1
+    while more > 0 {
+        more = server.Read(mut got, 100)
+    }
+
+    print(got.Count)
+}
+
+rest = Value("7.5") % Value("2.0")
+narrow = float(Value("7.5")) % float(Value("2.0"))
+print("{rest} {narrow} {Value("2.675"):F2}")
+w = spawn Worker(1)
+parallel {
+    one = w.Add(3)
+    two = w.Add(4)
+}
+print(w.Add(2))
+print(attempt { w.Read([1, 2], 5) } else { Crashed c => -1 })
+Environment.Sleep(5ms)
+Echo() else { IoError x => print("{x}") }
+print(File.Exists("no such file") else { IoError => true })
+print(one + two > 0)
+print(w.Read([1, 2], 5))
+\
+$ kurz build --target windows-x86-64 <root>/program.kz
++ program.exe
++ program.pdb
+//// A runtime for another machine that cannot be written leaves no file (CrossBuildTests)
+$ kurz runtime-ir -o <root>/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn --object <root>/rt.o --target linux-arm64
+! error: the IR cannot be written
+!   note: invalid filename: <root>/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
+!   help: name a file that can be written with -o
+? 1
+//// The CPU of a build for another machine is one of that machine (CrossBuildTests)
+-- one.kz
+print(1)
+$ kurz build --target linux-arm64 --cpu native <root>/one.kz
+! error: a build for linux-arm64 cannot be for the CPU `native`
+!   note: it is the CPU of the machine that builds, an x86-64 one
+!   help: name a CPU of linux-arm64, or leave --cpu out
+? 1
+//// A block marked error passes where its build gives that error alone (DocSampleTests)
+-- errors.kz
+/// ```error assign-immutable
+/// x = One()
+/// x = 2
+/// print(x)
+/// ```
+/// ```kurz error assign-immutable
+/// print(One())
+/// ```
+/// ```error unknown-name
+/// x = One()
+/// x = 2
+/// print(x)
+/// ```
+/// ```error
+/// ```
+/// ```kurz ignore
+/// ```
+/// ```
+/// print(Two())
+/// ```
+/// ```error syntax
+/// test "inner" {
+/// }
+/// ```
+int One() => 1
+$ kurz test --seed 5 <root>/errors.kz
+| test "One (line 1)" ... ok
+| test "One (line 6)" ... FAILED (seed 5)
+|     expected: error assign-immutable
+|     got: the sample compiles
+| test "One (line 9)" ... FAILED (seed 5)
+|     expected: error unknown-name
+|     got: <root>/errors.kz:11: assign-immutable: `x` was declared without `mut` (V7)
+| test "One (line 14)" ... FAILED (seed 5)
+|     the mark `error` is not `kurz`, `error <id>` or `kurz error <id>`
+| test "One (line 16)" ... FAILED (seed 5)
+|     the mark `kurz ignore` is not `kurz`, `error <id>` or `kurz error <id>`
+| test "One (line 18)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/errors.kz:19: unknown-name: no `Two` is visible here (V10)
+| test "One (line 21)" ... ok
+| 7 tests: 2 passed, 5 failed, 0 not run
+? 1
+//// A folder names each sample after its file and a file of samples alone has tests (DocSampleTests)
+-- shop/lib.kz
+/// ~~~~
+/// check Two() == 2
+/// ~~~
+/// ~~~~
+int Two() => 2
+-- shop/main.kz
+/// ```
+/// check Two() == 3
+/// ```
+print(Two())
+-- shop/project.kz
+$ kurz test --seed 5 <root>/shop
+| test <root>/shop/lib.kz: "Two (line 1)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/shop/lib.kz:3: syntax: expected an expression, found end of file
+|     help: a block that is no Kurz carries the name of its language after the fence, as in ```text
+| test <root>/shop/main.kz: "line 1" ... FAILED (seed 5)
+|     check-failed "Two() == 3 (2 == 3)" at <root>/shop/main.kz:2
+| 2 tests: 0 passed, 2 failed, 0 not run
+? 1
+-- cases/math.kz
+/// Adds two numbers.
+///
+/// ```
+/// check Add(1, 2) == 3
+/// ```
+///
+/// ```kurz
+/// print("wrong")
+/// check Add(1, 2) == 4
+/// ```
+///
+/// ```text
+/// no Kurz (
+/// ```
+int Add(int a, int b) => a + b
+
+test "adds" {
+    check Add(2, 2) == 4
+}
+
+data Point(int X, int Y) {
+    /// ```
+    /// check Point(1, 2).Sum() == 3
+    /// ```
+    pub int Sum() => X + Y
+}
+-- cases/nine.kz
+// expect: output
+// | 9
+
+/// ```
+/// check 1 == 2
+/// ```
+print(9)
+-- cases/only.kz
+/// ```
+/// retry 3 {
+///     check One() == 1
+/// } else {
+///     print("no")
+/// }
+/// ```
+int One() => 1
+$ kurz test --seed 5 <root>/cases
+| test math.kz: "adds" ... ok
+| test math.kz: "Add (line 3)" ... ok
+| test math.kz: "Add (line 7)" ... FAILED (seed 5)
+|     check-failed "Add(1, 2) == 4 (3 == 4)" at math.kz:9
+|     wrong
+| test math.kz: "Point.Sum (line 22)" ... ok
+| test "nine.kz" ... ok
+| test only.kz: "One (line 1)" ... ok
+| 6 tests: 5 passed, 1 failed, 0 not run
+? 1
+//// A lint of a sample fails it where a lint fails a build (DocSampleTests)
+-- lint.kz
+/// ```
+/// print(Md5.Hash("a".Bytes).Count)
+/// ```
+int One() => 1
+
+print(One())
+$ kurz test --seed 5 <root>/lint.kz
+| test "One (line 1)" ... ok
+|     16
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test --seed 5 --warnings-as-errors <root>/lint.kz
+| test "One (line 1)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/lint.kz:2: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A mark s words stand apart by tabs and commas and each error of the block has its id (DocSampleTests)
+-- marks.kz
+/// ```kurz,error	unknown-name
+/// print(no)
+/// print(none)
+/// ```
+/// ```error unknown-name
+/// print(no)
+/// x = 1
+/// x = 2
+/// ```
+int One() => 1
+$ kurz test --seed 5 <root>/marks.kz
+| test "One (line 1)" ... ok
+| test "One (line 5)" ... FAILED (seed 5)
+|     expected: error unknown-name
+|     got: <root>/marks.kz:6: unknown-name: no `no` is visible here (V10)
+|     got: <root>/marks.kz:8: assign-immutable: `x` was declared without `mut` (V7)
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+//// A misspelt kurz fails its block and the name of another language leaves it out (DocSampleTests)
+-- misspelt.kz
+/// ```Kurz
+/// check 1 == 2
+/// ```
+/// ```KURZ
+/// check 1 == 2
+/// ```
+/// ```kz
+/// check 1 == 2
+/// ```
+/// ```KZ
+/// check 1 == 2
+/// ```
+/// ```kurs
+/// check 1 == 2
+/// ```
+/// ```Kutz
+/// check 1 == 2
+/// ```
+/// ```krz
+/// check 1 == 2
+/// ```
+/// ```urz
+/// check 1 == 2
+/// ```
+/// ```kur
+/// check 1 == 2
+/// ```
+/// ```kurzz
+/// check 1 == 2
+/// ```
+/// ```ckurz
+/// check 1 == 2
+/// ```
+/// ```kuurz
+/// check 1 == 2
+/// ```
+/// ```ukrz
+/// check 1 == 2
+/// ```
+/// ```kruz
+/// check 1 == 2
+/// ```
+/// ```kuzr
+/// check 1 == 2
+/// ```
+/// ```kürz
+/// check 1 == 2
+/// ```
+/// ```KURŽ
+/// check 1 == 2
+/// ```
+/// ```kurzé
+/// check 1 == 2
+/// ```
+/// ```кurz
+/// check 1 == 2
+/// ```
+/// ```text
+/// check 1 == 2
+/// ```
+/// ```sh
+/// check 1 == 2
+/// ```
+/// ```csharp
+/// check 1 == 2
+/// ```
+/// ```rust
+/// check 1 == 2
+/// ```
+/// ```kotlin
+/// check 1 == 2
+/// ```
+/// ```kt
+/// check 1 == 2
+/// ```
+/// ```sql
+/// check 1 == 2
+/// ```
+/// ```kql
+/// check 1 == 2
+/// ```
+/// ```krl
+/// check 1 == 2
+/// ```
+/// ```k
+/// check 1 == 2
+/// ```
+/// ```z
+/// check 1 == 2
+/// ```
+/// ```ku
+/// check 1 == 2
+/// ```
+/// ```kuzu
+/// check 1 == 2
+/// ```
+/// ```zurk
+/// check 1 == 2
+/// ```
+/// ```short
+/// check 1 == 2
+/// ```
+/// ```kü
+/// check 1 == 2
+/// ```
+/// ```日本
+/// check 1 == 2
+/// ```
+/// ```kürž
+/// check 1 == 2
+/// ```
+int One() => 1
+$ kurz test --seed 5 <root>/misspelt.kz
+| test "One (line 1)" ... FAILED (seed 5)
+|     the mark `Kurz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 4)" ... FAILED (seed 5)
+|     the mark `KURZ` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 7)" ... FAILED (seed 5)
+|     the mark `kz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 10)" ... FAILED (seed 5)
+|     the mark `KZ` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 13)" ... FAILED (seed 5)
+|     the mark `kurs` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 16)" ... FAILED (seed 5)
+|     the mark `Kutz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 19)" ... FAILED (seed 5)
+|     the mark `krz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 22)" ... FAILED (seed 5)
+|     the mark `urz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 25)" ... FAILED (seed 5)
+|     the mark `kur` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 28)" ... FAILED (seed 5)
+|     the mark `kurzz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 31)" ... FAILED (seed 5)
+|     the mark `ckurz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 34)" ... FAILED (seed 5)
+|     the mark `kuurz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 37)" ... FAILED (seed 5)
+|     the mark `ukrz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 40)" ... FAILED (seed 5)
+|     the mark `kruz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 43)" ... FAILED (seed 5)
+|     the mark `kuzr` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 46)" ... FAILED (seed 5)
+|     the mark `kürz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 49)" ... FAILED (seed 5)
+|     the mark `KURŽ` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 52)" ... FAILED (seed 5)
+|     the mark `kurzé` is a misspelt `kurz`: write `kurz`, or no mark at all
+| test "One (line 55)" ... FAILED (seed 5)
+|     the mark `кurz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| 19 tests: 0 passed, 19 failed, 0 not run
+? 1
+-- error.kz
+/// ```kz error syntax
+/// if {
+/// ```
+int One() => 1
+$ kurz test --seed 5 <root>/error.kz
+| test "One (line 1)" ... FAILED (seed 5)
+|     the mark `kz` is a misspelt `kurz`: write `kurz`, or no mark at all
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1

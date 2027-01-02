@@ -1,0 +1,6 @@
+// expect: error redeclared at 4
+// rules: H13
+
+data OtherBuild(int Number)
+
+print(1)

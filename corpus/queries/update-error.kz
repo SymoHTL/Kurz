@@ -1,0 +1,25 @@
+// expect: output
+// | odd 5
+// | [2, 4, 5, 8]
+// rules: Q9
+
+data Odd(int Value)
+
+int | Odd Half(int x) {
+    if x % 2 != 0 {
+        return Odd(x)
+    }
+    return x / 2
+}
+
+void | Odd HalveAll(mut List<int> items) {
+    from x in items update Half(x)
+}
+
+mut xs = [2, 4, 5, 8]
+
+// every new value is worked out before the first change, so an error case of one leaves the list as it was
+HalveAll(mut xs) else {
+    Odd o => print("odd {o.Value}")
+}
+print(xs)

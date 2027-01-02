@@ -1,0 +1,27 @@
+// expect: output
+// | too long
+// | too long
+// | whole
+// allow: keywords
+// rules: J11
+
+data TooLong
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+void Show(string | TooLong shown) {
+    match shown {
+        string s => print(s)
+        TooLong => print("too long")
+    }
+}
+
+keyword longer <name f> {
+    f("longer")
+}
+
+// a use whose value is a call keeps the call's cases where the call would, on a side of a conditional too
+Show(longer Cut)
+for cut in [true, false] {
+    Show(cut ? longer Cut : "whole")
+}

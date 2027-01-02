@@ -1,0 +1,40 @@
+// expect: output
+// | a step
+// | 5
+// | 4
+// | an outer step
+// rules: F7
+
+union Step((int) => int, string)
+union Outer(Step, bool)
+
+void Show(Step step) {
+    print("a step")
+}
+
+void Show(int n) {
+    print(n)
+}
+
+void Call(Step step) {
+    print("a step")
+}
+
+void Call((int) => int f) {
+    print(f(3))
+}
+
+class Machine(int N) {
+    pub void Run(int n) {
+        print(n + N)
+    }
+
+    pub void Run(Outer? step) {
+        print("an outer step")
+    }
+}
+
+Show((int n) => n + 1) // of the two functions, the one whose parameter's type has the lambda's
+Show(5)
+Call((int n) => n + 1) // the function that takes the lambda's type itself fits exactly (F13)
+Machine(1).Run((int n) => n + 1)

@@ -1,0 +1,49 @@
+// expect: output
+// | 4
+// | b
+// | 2
+// | 2
+// | Pair { A = 4, B = b }
+// | 2
+// rules: T33
+
+// a function that reads its type runs in its copies alone, so what an `attempt` can throw is read from the lambdas of the copies, and
+// those of its text, where `f` stands for no field and `T` for no type, run nowhere
+data Pair(int A, string B)
+
+void Each(() => void run) => run()
+
+int Show<T>(T x) {
+    mut n = 0
+    for f in T.Fields {
+        Each(() => print(f.Get(x)))
+        n = n + 1
+    }
+    return n
+}
+
+// one that hands its type to a function that reads it is such a function too
+int Pass<T>(T x) {
+    Each(() => {
+        print(Count<T>())
+        print(x)
+    })
+    return Count<T>()
+}
+
+int Count<T>() {
+    mut n = 0
+    for f in T.Fields {
+        n = n + 1
+    }
+    return n
+}
+
+shown = attempt { Show(Pair(4, "b")) } else {
+    Crashed => 0
+}
+print(shown)
+passed = attempt { Pass(Pair(4, "b")) } else {
+    Crashed => 0
+}
+print(passed)

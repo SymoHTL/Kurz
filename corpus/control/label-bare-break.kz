@@ -1,0 +1,16 @@
+// expect: error break-value at 12
+// rules: C12, C11
+
+mut n = 0
+total = outer: loop {
+    for i in 1..5 {
+        n = n + i
+        if n > 5 {
+            break outer n
+        }
+        if n == 3 {
+            break outer
+        }
+    }
+}
+print(total)

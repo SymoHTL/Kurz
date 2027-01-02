@@ -1,0 +1,29 @@
+// expect: output
+// | 5
+// | 6
+// | 7
+// allow: raw
+// rules: R15
+
+// the list whose address a side gives lives to the end of the statement, though the call gives its holder another list and uses the
+// memory again; and so it does behind a side of a side
+class Holder(mut List<byte> Buf)
+
+List<byte> Four(int n) => [byte(n), 1, 1, 1]
+
+int First(byte* p, Holder to) {
+    to.Buf = Four(100)
+    made = [Four(101), Four(102)]
+    raw {
+        return int(*p) + made.Count - 2
+    }
+}
+
+a = Holder(Four(5))
+b = Holder(Four(6))
+raw {
+    print(First(a.Buf.Count == 4 ? a.Buf.Pointer : b.Buf.Pointer, a))
+    print(First(a.Buf.Count == 0 ? a.Buf.Pointer : b.Buf.Pointer, b))
+    a.Buf = Four(7)
+    print(First(a.Buf.Count == 0 ? b.Buf.Pointer : (b.Buf.Count == 4 ? a.Buf.Pointer : b.Buf.Pointer), a))
+}

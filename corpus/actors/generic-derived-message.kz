@@ -1,0 +1,25 @@
+// expect: output
+// | Order { Id = 1, What = tea }
+// | Order { Id = 2, What = [1, 2] }
+// | Paper { Id = 3 }
+// | 3
+// rules: U12, D6
+
+data Paper(int Id)
+
+data Order<T>(T What) : Paper
+
+actor Desk {
+    mut List<Paper> kept = []
+
+    pub int Take(Paper p) {
+        print(p)
+        kept.Add(p)
+        return kept.Count
+    }
+}
+
+desk = spawn Desk()
+desk.Take(Order<string>(1, "tea"))
+desk.Take(Order<List<int>>(2, [1, 2]))
+print(desk.Take(Paper(3)))

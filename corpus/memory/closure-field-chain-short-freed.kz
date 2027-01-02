@@ -1,0 +1,18 @@
+// expect: output
+// | 99999
+// | freed
+// rules: R1
+
+// `memory/closure-field-chain-freed.kz` with 100000 links, which the fenced allocator holds alive at once, where it cannot map a
+// million blocks; a release that calls itself for each link ends with `stack-overflow` on a stack of 8 MiB at this length too
+data F(int V, () => int G)
+
+mut F top = F(0, () => 0)
+for i in 1..<100000 {
+    prev = top
+    top = F(i, () => prev.V)
+}
+
+print(top.V)
+top = F(-1, () => 0)
+print("freed")

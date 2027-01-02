@@ -1,0 +1,298 @@
+// States that are held while others are committed on them, each against the model's rows of its commit.
+
+data HeldState(View Of, List<Row> Rows)
+
+data HeldRun(string Wrong, int Checks, int Oldest, int Most, int Longs)
+
+// `steps` transactions, after some of which a state is held, also in the middle of the changes that follow: how many times a held state was read and
+// compared, how many commits the oldest was behind, and how many pages waited at most. In the end all are let go of, and no page waits.
+HeldRun | Stopped | IoError | Damaged HeldBy(uint seed, int steps, int pageBytes) {
+    draws = Draws(seed * 6151U + 3U)
+    disk = TestDisk(Bytes(), Recorded())
+    // the run knows which state the disk has, so the store forces only where it is asked to
+    pages = Pages(disk, pageBytes, MostPages: 1000000, MostWait: 1days)
+    pages.Open()
+    mut tree = Tree(pages, NoPage())
+    model = Model()
+    mut kept = List<HeldState>()
+    // the rows of the last commit, and the state the disk has, which an opening falls back to
+    mut stood = model.Rows
+    mut safe = pages.Current
+    mut safeRows = model.Rows
+    mut checks = 0
+    mut oldest = 0
+    mut most = 0
+    mut longs = 0
+    for step in 0..<steps {
+        for i in 0..<1 + draws.Below(20) {
+            key = KeyOf(draws, 400, 9, MostBytes(pageBytes))
+            if draws.Below(10) < (step < steps / 2 ? 7 : 3) {
+                // one in eight on pages of its own
+                v = Filling(draws, draws.Below(8) == 0 ? 3 * pageBytes : MostBytes(pageBytes))
+                longs = longs + (v.Count > MostBytes(pageBytes) ? 1 : 0)
+                tree.Put(key, v)
+                model.Put(key, v)
+            } else {
+                tree.Delete(key)
+                model.Delete(key)
+            }
+        }
+
+        if draws.Below(8) == 0 {
+            tree.Save()
+            pages.Undo()
+            tree = Tree(pages, pages.Current.Root)
+            model.Rows = stood
+        } else {
+            force = draws.Below(3) == 0
+            pages.Commit(tree.Save(), force)
+            stood = model.Rows
+            if force {
+                safe = pages.Current
+                safeRows = stood
+            }
+        }
+
+        // half of the time a change comes first, which a state that is held has nothing of, and whose pages a release must not give out
+        if draws.Below(2) == 0 {
+            key = KeyOf(draws, 400, 9, MostBytes(pageBytes))
+            tree.Delete(key)
+            model.Delete(key)
+        }
+
+        // the state of one commit now and then twice, let go of one by one
+        if kept.Count < 4 && draws.Below(3) == 0 {
+            for i in 0..draws.Below(2) {
+                kept.Add(HeldState(pages.Hold(), stood))
+            }
+        }
+
+        if kept.Count > 0 && draws.Below(4) == 0 {
+            i = draws.Below(kept.Count)
+            pages.Release(kept[i].Of)
+            kept.RemoveAt(i)
+        }
+
+        for k in kept {
+            checks = checks + 1
+            behind = int(pages.Current.Commit - k.Of.At.Commit)
+            oldest = behind > oldest ? behind : oldest
+            if ReadOnly(pages, k.Of).From(Bytes(), 1000000) != k.Rows {
+                return HeldRun("transaction {step}: the state of commit {k.Of.At.Commit} says other rows", checks, oldest, most, longs)
+            }
+        }
+
+        if Tree(pages, safe.Root).From(Bytes(), 1000000) != safeRows {
+            return HeldRun("transaction {step}: the state the disk has says other rows", checks, oldest, most, longs)
+        }
+
+        if Tree(pages, pages.Current.Root).From(Bytes(), 1000000) != stood {
+            return HeldRun("transaction {step}: the current state says other rows", checks, oldest, most, longs)
+        }
+
+        most = pages.Waiting > most ? pages.Waiting : most
+        if tree.From(Bytes(), 1000000) != model.Rows {
+            return HeldRun("transaction {step}: the rows differ with the changes in the middle", checks, oldest, most, longs)
+        }
+    }
+
+    for k in kept {
+        pages.Release(k.Of)
+    }
+
+    pages.Commit(tree.Save(), true)
+    pages.Force()
+    return HeldRun(pages.Waiting == 0 ? "" : "{pages.Waiting} pages wait for nobody", checks, oldest, most, longs)
+}
+
+test "a state that is held says its rows whatever is committed after it, and gives its pages back" within 60s {
+    for seed in 1..3 {
+        for size in [256, UsualPage()] {
+            ran = HeldBy(uint(seed), 150, size) else {
+                Stopped => throw "stopped"
+                IoError e => throw "{e}"
+                Damaged d => throw "{d.Why} at page {d.Page}"
+            }
+
+            check(ran.Wrong == "")
+            check(ran.Checks >= 100)
+            check(ran.Oldest >= 10)
+            check(ran.Most >= 20)
+            check(ran.Longs >= 40)
+        }
+    }
+}
+
+// commits the row 1 with this value
+void | Stopped | IoError | Damaged One(Pages pages, int value, bool force) {
+    tree = Tree(pages, pages.Current.Root)
+    tree.Put([byte(1)], [byte(value)])
+    pages.Commit(tree.Save(), force)
+}
+
+// The value of the row 1 in this state.
+int | Missing | IoError | Damaged OneOf(Pages pages, View v) {
+    got = ReadOnly(pages, v).Get([byte(1)])
+    return int(got[0])
+}
+
+// The value of the row 1 in a state that was held, held once more beside a younger one, and let go of once, after many commits.
+int | Stopped | IoError | Missing | Damaged HeldTwice() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    One(pages, 1, true)
+    first = pages.Hold()
+    One(pages, 2, true)
+    pages.Hold()
+    again = pages.HoldAgain(first)
+    pages.Release(first)
+    for n in 3..20 {
+        One(pages, n, true)
+    }
+
+    return OneOf(pages, again)
+}
+
+test "a state that is held once more stays as it is, also where a younger one is held" {
+    value = HeldTwice() else {
+        else => -1
+    }
+    check(value == 1)
+}
+
+// Whether pages wait while a state is held, after its release, and after a force, where the commits after it were forced or not.
+string | Stopped | IoError | Damaged LetGo(bool force) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    One(pages, 1, true)
+    v = pages.Hold()
+    One(pages, 2, force)
+    One(pages, 3, force)
+    before = pages.Waiting > 0
+    pages.Release(v)
+    after = pages.Waiting > 0
+    pages.Force()
+    return "waiting while it is held: {before}, released: {after}, forced: {pages.Waiting > 0}"
+}
+
+// How many pages wait before a release and after it, where the disk has an older state than any that is held.
+string | Stopped | IoError | Damaged LetGoUnforced() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    One(pages, 1, true)
+    One(pages, 2, false)
+    older = pages.Hold()
+    One(pages, 3, false)
+    pages.Hold()
+    before = pages.Waiting
+    pages.Release(older)
+    return "{before} waited and {pages.Waiting} wait"
+}
+
+test "a release gives the pages back at once that no state the disk may need has" {
+    unforced = LetGoUnforced() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+
+    // the row, the map and the list of the state that the disk has, and not those of a commit after it
+    check(unforced == "6 waited and 3 wait")
+    for force in [true, false] {
+        said = LetGo(force) else {
+            Stopped => "stopped"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }
+
+        check(said == "waiting while it is held: true, released: {!force}, forced: false")
+    }
+}
+
+// Two readers, of which the first held a state before the store was opened again, with a force that the disk refused before it or without one: whether
+// each holds one after it, what the second reads after each of four commits, and how many pages wait after its release.
+string | Stopped | Missing | IoError | Damaged Again(bool refused) {
+    // the forces before the refused one are those of the making, of the opening and of the first commit
+    disk = RefusingDisk(TestDisk(Bytes(), Recorded()), refused ? 3 : 1000, true, false)
+    pages = Pages(disk, 256)
+    pages.Open()
+    One(pages, 1, true)
+    first = pages.Hold()
+    mut met = false
+    if refused {
+        One(pages, 9, true) else {
+            IoError => met = true
+        }
+    }
+
+    pages.Open()
+    second = pages.Hold()
+    mut said = "{met}: {pages.Holds(first)}, {pages.Holds(second)},"
+    for i in 2..5 {
+        One(pages, i, true)
+        said = "{said} {OneOf(pages, second)}"
+    }
+
+    pages.Release(second)
+    return "{said}, {pages.Waiting}"
+}
+
+test "another opening ends every hold, and a hold after it is one of its own" {
+    for refused in [false, true] {
+        said = Again(refused) else {
+            Stopped => "stopped"
+            Missing => "missing"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }
+
+        check(said == (refused ? "true: false, true, 9 9 9 9, 0" : "false: false, true, 1 1 1 1, 0"))
+    }
+}
+
+// What breaks the contract of a hold, by its number, and "fine" where nothing does.
+string | Stopped | Missing | IoError | Damaged Wrongly(int kind) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    One(pages, 1, true)
+    first = pages.Hold()
+    // one of the same commit is still held where the first is let go of twice
+    second = pages.Hold()
+    read = ReadOnly(pages, first)
+    if kind == 1 {
+        read.Put([byte(1)], [byte(2)])
+    } else if kind == 2 {
+        read.Delete([byte(1)])
+    } else if kind == 3 {
+        read.Save()
+    }
+
+    pages.Release(first)
+    if kind == 4 {
+        pages.Release(first)
+    } else if kind == 5 {
+        allow unused-value ReadOnly(pages, first)
+    } else if kind == 6 {
+        pages.Open()
+        pages.Release(second)
+    }
+
+    return kind == 0 && OneOf(pages, second) == 1 ? "fine" : "nothing broke"
+}
+
+string SaidOf(int kind) => Wrongly(kind) else {
+    Stopped => "stopped"
+    Missing => "missing"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "a hold is let go of once, and a state that is held is not changed" {
+    for kind in 0..6 {
+        said = attempt { SaidOf(kind) } else {
+            Crashed => "crashed"
+        }
+
+        check(said == (kind == 0 ? "fine" : "crashed"))
+    }
+}

@@ -1,0 +1,82 @@
+// The errors of forms that no program builds and of names that mean something else where they stand. Each verdict is the first one the C# compiler
+// gives, and beside each group stands a program near it that builds.
+
+test "a range stands in a `for` and in an index alone, wherever a value may stand (C8)" {
+    for made in ["print(1..2)", "x = [1..2]", "x = (1..2)", "f = () => 1..2", "f = (int n) => n..5", "x = ..2", "x = 1..<3", "x = 1 + 1..2 + 2", "x = 1 < 2..5", "x = 1..5 == 3", "x = true ? 1..2 : 3", "x = \"\{1..2}\"", "throw 1..2", "int F() => 1..2", "int F(int x = 1..3) => x", "x = 1..\n    2"] {
+        check(Verdict("{made}\nprint(1)\n") == "1 syntax")
+    }
+
+    for body in ["class A \{\n    int x = 1..3\n}", "class A \{\n    pub int X => 1..3\n}", "class A \{\n    pub static int X = 1..3\n}", "data A(int X) \{\n    int y = 1..3\n}", "int F() \{\n    return 1..2\n}", "if true \{\n    1..2\n}", "match 3 \{\n    1..2 => print(1)\n    else => print(2)\n}"] {
+        check(Verdict("{body}\nprint(1)\n") == "2 syntax")
+    }
+
+    // its ends are read before it, as the C# checker reads them
+    check(Verdict("x = 1u..2\nprint(1)\n") == "1 sign-mix")
+    check(Verdict("xs = [1, 2, 3]\nfor i in (1..2) \{\n    print(i)\n}\nfor i in 0..<2 \{\n    print(xs[i..2].Count)\n}\n") == "ok true")
+}
+
+test "a member of a body without a name after its type is syntax, and one without a type (K7, D16, E4)" {
+    for said in ["print(1)", "x = 1", "One = 1", "pub static One = 1", "foo 3", "foo", "foo?", "foo N >= 0", "x.y = 1", "int = 1", "(int | string) = 1", "int (int x) => x", "Box(int x) \{\n    }", "pub Box(int x) \{\n    }", "pub foo(int x) \{\n    }", "return 1", "virtual Text() => \"x\"", "pub override Text() => \"x\"", "test \"a\" \{\n    }"] {
+        check(Verdict("class A \{\n    {said}\n}\nprint(1)\n") == "2 syntax")
+    }
+
+    for head in ["data A(int X)", "interface A", "actor A", "union A(int, string)"] {
+        check(Verdict("{head} \{\n    print(1)\n}\nprint(1)\n") == "2 syntax" && Verdict("{head} \{\n    Box(int y) => y\n}\nprint(1)\n") == "2 syntax")
+    }
+
+    // a field that writes no type is what the C# checker does not read, and a constructor has the name of its type
+    check(Verdict("class A \{\n    mut x = 1\n}\nprint(1)\n") == "2 not supported" && Verdict("class A \{\n    pub mut count = 0\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A \{\n    pub A(int x) \{\n        print(x)\n    }\n}\nprint(1)\n") == "ok true" && Verdict("class A \{\n    pub int if = 1\n}\nprint(1)\n") == "2 reserved-word")
+}
+
+test "`print` is a name every file sees, and no variable, function or parameter of the code has it (A1, V9)" {
+    for made in ["print = 1", "mut print = 1", "string print = \"x\"", "int print(int x) => x", "void F(int print) \{\n}", "f = (int print) => 1", "for print in [1] \{\n}"] {
+        check(Verdict("{made}\n") == "1 redeclared")
+    }
+
+    check(Verdict("m = Map<string, int>()\nfor k, print in m \{\n}\n") == "2 redeclared")
+    check(Verdict("void F() \{\n    int print = 1\n}\nF()\n") == "2 redeclared" && Verdict("match 1 \{\n    int print => 1\n}\n") == "2 redeclared")
+    check(Verdict("extern \"C\" \{\n    int print(int x)\n}\nprint(1)\n") == "2 redeclared")
+    // the parameter of a C function names nothing the code sees
+    check(Verdict("extern \"C\" \{\n    int puts(int print)\n}\nprint(1)\n") == "ok true")
+}
+
+test "`mut` before a value that nothing changes is mut-at-call, at a conversion and `print` too (M7)" {
+    for made in ["print(mut x)", "eprint(mut x)", "y = long(mut x)\nprint(y)"] {
+        check(Verdict("mut x = 1\n{made}\n") == "2 mut-at-call")
+    }
+
+    // a function type has no `mut` parameter, and an error of an argument's own value comes first
+    head = "data D((int, int) => int F)\nf = (int a, int b) => a + b\nd = D((a, b) => a * b)\nmut y = 1\n"
+    check(Verdict("{head}print(f(1, mut y) + d.F(1, 1))\n") == "5 mut-at-call" && Verdict("{head}print(f(1, 1) + d.F(mut y, 1))\n") == "5 mut-at-call")
+    check(Verdict("{head}print(f(mut nope, y) + d.F(1, 1))\n") == "5 unknown-name" && Verdict("{head}y = 2\nprint(f(1, y) + d.F(y, 1))\n") == "ok true")
+    check(Verdict("mut x = 1\nx = 2\neprint(long(x))\n") == "ok true")
+}
+
+test "the arms after a call that has no case beside its success, and after a loop over fields, take nothing (O5, C6)" {
+    head = "int F() => 1\n"
+    check(Verdict("{head}x = F() else \{\n    else => 2\n}\nprint(x)\n") == "3 unreachable-arm" && Verdict("{head}x = F() else \{\n    string s => 2\n}\nprint(x)\n") == "3 type-mismatch")
+    check(Verdict("{head}x = F() else \{\n    Nope n => 2\n}\nprint(x)\n") == "3 unknown-name" && Verdict("{head}x = F() else \{ }\nprint(x)\n") == "2 unreachable-arm")
+    fields = "data D(int X)\nvoid Show<T>(T v) \{\n    for f in T.Fields \{\n        print(f.Name)\n    }ARMS\n}\nShow(D(1))\n"
+    check(Verdict(fields.Replace("ARMS", "")) == "ok true")
+    check(Verdict(fields.Replace("ARMS", " else \{\n        else => print(1)\n    }")) == "6 unreachable-arm" && Verdict(fields.Replace("ARMS", " else \{\n        int n => print(1)\n    }")) == "6 type-mismatch")
+    check(ErrorText(fields.Replace("ARMS", " else \{\n        int n => print(1)\n    }")) == "`int` is no case a loop over `T.Fields` fails with (S16, T1)")
+    check(ErrorText(fields.Replace("ARMS", " else \{\n    }")) == "an `else` with no arms after a loop over `T.Fields`, whose collection fails with no case (S16, C4)")
+}
+
+test "a `static` field of a generic type: none that names a type parameter or is `mut`, and an actor's has no `pub` (K18, T19, U1)" {
+    for said in ["pub static mut int N = 1", "pub static T? N = null", "pub static List<T> N = []", "pub static () => int N = () => 1"] {
+        check(Verdict("class A<T> \{\n    {said}\n}\nprint(1)\n") == "2 static-state")
+    }
+
+    check(Verdict("actor A<T> \{\n    pub static mut int N = 1\n}\nprint(1)\n") == "2 actor-field-public")
+    check(Verdict("class A<T>(T X) \{\n    pub T Get() => X\n}\nprint(A(3).Get())\n") == "ok true")
+}
+
+test "the bases of a `data` type are read in their order: one `data` type, and what none declares is unknown-name (D6, V10)" {
+    head = "data A(int X)\nenum E \{ X }\n"
+    check(Verdict("{head}data B(int Y)\ndata C(int Z) : A, B\nprint(1)\n") == "4 syntax" && Verdict("{head}data C(int Z) : A, Nope\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("{head}data C(int Z) : Nope<int>\nprint(1)\n") == "3 unknown-name" && Verdict("{head}data C(int Z) : A, E\nprint(1)\n") == "3 type-mismatch")
+    check(Verdict("{head}data C(int Z) : A<int>\nprint(1)\n") == "3 syntax" && Verdict("{head}data C(int Z) : List<int>\nprint(1)\n") == "3 type-mismatch")
+    check(Verdict("{head}data C(int Z) : A\nprint(C(1, 2).Z)\n") == "ok true")
+}

@@ -1,0 +1,19 @@
+// expect: output
+// | <1, 2, 3>
+// | a/b
+// | 0
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append('<')
+// the texts of the items with the separator between two of them, as `string.Join` writes them
+tb.AppendJoin(", ", [1, 2, 3])
+tb.Append('>')
+print(tb)
+mut paths = TextBuilder()
+paths.AppendJoin('/', ["a", "b"])
+print(paths)
+// an empty list writes nothing
+mut none = TextBuilder()
+none.AppendJoin(", ", List<int>())
+print(none.Bytes.Count)

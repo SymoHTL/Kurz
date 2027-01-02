@@ -1,0 +1,8 @@
+// expect: output
+// | 3
+// rules: Y27
+
+// `tags` and `skip` are words only after a test's name, so that a variable may be named so
+tags = 1
+skip = 2
+print(tags + skip)

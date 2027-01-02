@@ -1,0 +1,6 @@
+// expect: error unknown-format at 6
+// rules: X13
+
+name = "Ann"
+// `Q` is no format, and a text takes none: the format is the one error
+print("{name:Q}")

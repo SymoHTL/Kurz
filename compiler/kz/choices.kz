@@ -1,0 +1,596 @@
+// ---- the conditional operator (T40) ----------------------------------------------------------------------------------------
+
+// T40 with N5: what the parser reads of all its tokens once, at the first conditional (Nested): of each bracket, parenthesis and brace the token that
+// closes it, of each token the one that opens what it stands in, -1 for none, and of each `?` before a `[` that ColonsLeft met the `:` left for
+// it, -1 for another token.
+class Nesting(List<int> Closers, List<int> Openers, mut List<int> Left)
+
+Nesting NestingOf(Cursor c) {
+    known = c.Nested
+    if known != null {
+        return known
+    }
+
+    mut closers = List<int>()
+    mut openers = List<int>()
+    mut left = List<int>()
+    mut open = [-1]
+    for i in 0..<c.Tokens.Count {
+        t = c.Tokens[i]
+        closers.Add(-1)
+        left.Add(-1)
+        if IsCloser(t) && open.Count > 1 {
+            closers[open[open.Count - 1]] = i
+            open.RemoveAt(open.Count - 1)
+        }
+
+        openers.Add(open[open.Count - 1])
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+            open.Add(i)
+        }
+    }
+
+    made = Nesting(closers, openers, left)
+    c.Nested = made
+    return made
+}
+
+// T40: the first side of the conditional whose `?` the cursor took, which StartsListSide counts among those whose `:` has not come while it is read: `Asked` of them
+// stand in the brackets that the token `AskedIn` opens.
+Expr | Fail FirstSide(Cursor c) {
+    opener = NestingOf(c).Openers[c.Pos]
+    within = c.AskedIn
+    asked = c.Asked
+    c.Asked = within == opener ? asked + 1 : 1
+    c.AskedIn = opener
+    side = Ranged(c)
+    c.AskedIn = within
+    c.Asked = asked
+    return side
+}
+
+// T40 with N5: whether the `?` at the cursor, which a `[` follows, starts the first side of a conditional, a list literal (M11), and no index, as C# reads
+// it and the C# parser's `StartsListSide` does (issue K1061; assumed): where the expression has a `:` after it that is left once each conditional after it
+// and each one whose first side it stands in has its own, so that `c ? x?[0] : y` keeps the index.
+bool StartsListSide(Cursor c) {
+    nested = NestingOf(c)
+    mut left = nested.Left[c.Pos]
+    if left < 0 {
+        left = ColonsLeft(c, nested)
+    }
+
+    return left > (c.AskedIn == nested.Openers[c.Pos] ? c.Asked : 0)
+}
+
+// The `:` left for the `?` at the cursor, and for each `?` before a `[` after it in its expression, so that each expression is read once: the tokens
+// up to the `,`, the closing bracket or the line's end that ends it, past what stands in brackets and in the type arguments of a call, and from
+// the last back, each `?` of a conditional taking one `:`. A `?` that nothing an expression starts with follows is a type's.
+int ColonsLeft(Cursor c, Nesting nested) {
+    mut marks = [c.Pos]
+    mut at = c.Pos + 1
+    while !IsExpressionEnd(c, at) {
+        t = c.Tokens[at]
+        if nested.Closers[at] >= 0 {
+            at = nested.Closers[at]
+        } else if IsSign(t, "<") && c.Tokens[at - 1].Kind == Tk.Word {
+            at = at + Max(ArgumentsLength(c, at - c.Pos) - 1, 0)
+        } else if IsSign(t, ":") || (IsSign(t, "?") && StartsSide(c.Tokens[at + 1])) {
+            marks.Add(at)
+        }
+
+        at = at + 1
+    }
+
+    mut left = 0
+    mut m = marks.Count
+    while m > 0 {
+        m = m - 1
+        mark = marks[m]
+        if IsSign(c.Tokens[mark], ":") {
+            left = left + 1
+        } else {
+            if IsSign(c.Tokens[mark + 1], "[") {
+                nested.Left[mark] = left
+            }
+
+            if left > 0 && m > 0 {
+                left = left - 1
+            }
+        }
+    }
+
+    return left
+}
+
+// Whether an expression around the cursor ends at a token: a `,`, a closing bracket, the end of the file, and a line's end, but one after a token the line
+// goes on after (L4); the line's end before a `.` is no token (Lex).
+bool IsExpressionEnd(Cursor c, int at) {
+    t = c.Tokens[at]
+    if t.Kind == Tk.Newline {
+        return c.Tokens[at - 1].Kind != Tk.Newline && !GoesOnAfter(c.Tokens[at - 1])
+    }
+
+    return t.Kind == Tk.End || IsSign(t, ",") || IsCloser(t)
+}
+
+// L4: whether the line goes on after a line that ends in this token inside an expression: an operator of two sides, a conditional's `?` or `:`, or a `=>`.
+bool GoesOnAfter(Token t) => (t.Kind == Tk.Sign || t.Kind == Tk.Glued) && ["?", ":", "=>", "??", "||", "&&", "|", "^", "&", "==", "!=", "<", "<=", ">", ">=", "..", "..<", "<<", ">>", "+", "-", "+%", "-%", "*", "/", "%", "*%"].Contains(t.Text)
+
+// Whether an expression, a side of a conditional, starts with the token after its `?`, on the line or, at a line's end, on the one after it.
+bool StartsSide(Token t) => t.Kind != Tk.End && (!(t.Kind == Tk.Sign || t.Kind == Tk.Glued) || ["(", "[", "-", "!", "~", "*", "&"].Contains(t.Text))
+
+// T40: one side of `c ? a : b` as it was read: its value, what holds at its end, and the place it stands in as a value of its own type.
+data Side(Type Type, Map<string, int> Known, string Slot, string Places)
+
+// T40: `c ? a : b`, as the C# checker's `CheckConditional` reads it: the condition a `bool` (C3), and each side read, and run, on its branch alone, with what the
+// condition shows there (N3); after it holds what both sides keep. Where no type stands around it, a side of literals alone, or of `null`, beside one that is neither is
+// read second and takes the type of the first (L17, N1), and the type of the whole is the one the other widens to (T8, T23), else `type-mismatch` at the side after the
+// `:`, where it starts (E1). On the right of `??` (AfterNull, N4) the type around it is the left side's, which may be `null`, and it is of that type without `null` where
+// each side fits that (section 4). A value of its own, a loose value of the region. A call on a side does with its cases what `cases` says (SideGiven).
+Value | Fail EmitEither(Emit e, Either c, Type want, SideCases cases) {
+    way = FieldDecides(e, c.Condition)
+    if way >= 0 {
+        Counts(e, way == 1 ? c.ThenCounted : c.ElseCounted)
+        CountNamedIn(e, c.Condition)
+        CountNamedIn(e, way == 1 ? c.Else : c.Then)
+        return EmitTaken(e, way == 1 ? c.Then : c.Else, want, cases)
+    }
+
+    ran = e.Ran
+    condition = Condition(e, c.Condition)
+    tested = e.Known
+    whenTrue = Both(tested, Unweakened(e, Showing(e, condition, true), ran))
+    whenFalse = Both(tested, Unweakened(e, Showing(e, condition, false), ran))
+    then = Label(e)
+    other = Label(e)
+    joins = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {condition.Ir}, label %{then}, label %{other}")
+    mut first = c.Then
+    mut second = c.Else
+    mut firstAt = then
+    mut secondAt = other
+    mut firstKnown = whenTrue
+    mut secondKnown = whenFalse
+    if want == NoType() && IsNullName(c.Then) && IsNullName(c.Else) {
+        return Fail(StartOf(c.Then), "type-mismatch", NoTypeOfNull())
+    }
+
+    swapped = want == NoType() && TakesOther(c.Then, c.Else)
+    if swapped {
+        first = c.Else
+        second = c.Then
+        firstAt = other
+        secondAt = then
+        firstKnown = whenFalse
+        secondKnown = whenTrue
+    }
+
+    one = EmitSide(e, first, swapped ? c.ElseCounted : c.ThenCounted, firstAt, firstKnown, want, true, c, cases)
+    Line(e, "  br label %{joins}")
+    mut reach = want
+    if want == NoType() && IsNullName(second) {
+        // R10, N1: beside `null`, a pointer takes it itself, and a side of another type is nullable
+        reach = one.Type
+        if !IsPointer(one.Type) {
+            reach = Nullable(e, one.Type)
+        }
+    } else if want == NoType() && TakesOther(second, first) {
+        reach = one.Type
+    }
+
+    two = EmitSide(e, second, swapped ? c.ThenCounted : c.ElseCounted, secondAt, secondKnown, reach, want != NoType(), c, cases)
+    mut result = c.Spares && one.Type == two.Type ? one.Type : want
+    if want == NoType() {
+        if Assignable(e, one.Type, two.Type) {
+            result = two.Type
+        } else if Assignable(e, two.Type, one.Type) {
+            result = one.Type
+        } else {
+            if cases == SideCases.Gather {
+                e.Bodies.Apart = true
+            }
+
+            last = swapped ? one.Type : two.Type
+            head = swapped ? two.Type : one.Type
+            return Fail(StartOf(c.Else), "type-mismatch", "the side after `:` is {Article(last)} where the side after `?` is {Article(head)}: one side of `c ? a : b` widens to the other's type (T40)")
+        }
+    }
+
+    slot = NewSlot(e, Ir(result))
+    Joined(e, two, slot, result, done)
+    Open(e, joins)
+    Joined(e, one, slot, result, done)
+    Open(e, done)
+    e.Known = Common(one.Known, two.Known)
+    return Loose(e, Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false))
+}
+
+// T33: the one side of a conditional that a pass over fields reads (FieldDecides), as the C# checker's `CheckTakenSide` reads it: it fits the
+// type that stands around the whole, and its own type is the conditional's, so that a `string` after `??` gives a `string` (N4); `null` alone
+// takes the type around it (N6). A value of its own, as EmitEither's is.
+Value | Fail EmitTaken(Emit e, Expr side, Type want, SideCases cases) {
+    value = Owned(e, SideGiven(e, side, want, cases))
+    if value.Type == VoidType() && cases != SideCases.Gather {
+        return Fail(StartOf(side), "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if value.Type == NoType() {
+        return Unsupported(StartOf(side), "a side of `c ? a : b` with no type")
+    }
+
+    mut given = value
+    if want != NoType() && (value.Type == NullType() || !Assignable(e, value.Type, want)) {
+        given = CoerceAs(e, value, want, StartOf(side), "a side of `c ? a : b` is {Article(value.Type)} where {Article(want)} is required", "T40")
+    }
+
+    slot = NewSlot(e, Ir(given.Type))
+    Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {slot}")
+    return Loose(e, Value(given.Type, Got(e, "load {Ir(given.Type)}, ptr {slot}"), false))
+}
+
+// T40: whether a side is read after the other and takes its type: `null` beside a side that is not `null` (N6), and a side of literals alone
+// beside one that is neither (L17), as the C# checker's `TakesOther`.
+bool TakesOther(Expr side, Expr other) {
+    if IsNullName(side) {
+        return !IsNullName(other)
+    }
+
+    return (Literal(side) || UnitOnly(side)) && !Literal(other) && !UnitOnly(other) && !IsNullName(other)
+}
+
+// T40: a side, read where its branch starts with the type `want`, a value of that type where it stands around the whole (`fits`), while a side
+// of literals that takes the other's type keeps its own where that one does not hold it, `0.5` beside an `int`; a call with a `void` success is
+// `syntax` where the side starts (O10). The place its value stands in holds a count of its own; `Places` are the lines of those that hold what an
+// address in the value may lead into (LeaveBranch).
+Side | Fail EmitSide(Emit e, Expr side, int counted, string at, Map<string, int> known, Type want, bool fits, Either c, SideCases cases) {
+    Open(e, at)
+    e.Known = known
+    guards = NewGuards(e)
+    made = guards.Count > 0 ? GuardedSide(e, side, counted, want, fits, c, guards, cases) : SideMade(e, side, counted, want, fits, c.Spares, false, cases)
+    Alloca(e, "  {made.Slot} = alloca {Ir(made.Type)}\n{made.Places}")
+    return made
+}
+
+// R18: a side that tests of the classes `guards` in the condition guard, as a function of its own (Outlining), as the C# emitter's `EmitSide`
+// writes it.
+Side | Fail GuardedSide(Emit e, Expr side, int counted, Type want, bool fits, Either c, List<string> guards, SideCases cases) {
+    outline = Outlining(e, guards, c.Line, e.Exit, e.Again)
+    made = SideMade(e, side, counted, want, fits, c.Spares, true, cases)
+    Outlined(e, outline)
+    return made
+}
+
+// N4: the right side of `??`, a conditional, a `match` and a `loop` there, and each among the values they and a keyword's use give, marked as
+// one that spares the `null` of the type around it (EmitEither, EmitMatch, BreakValue).
+Expr AfterNull(Expr x) {
+    mut read = x
+    match x {
+        Either c => read = c with { Then = AfterNull(c.Then), Else = AfterNull(c.Else), Spares = true }
+        MatchExpr m => {
+            mut arms = List<MatchArm>()
+            for arm in m.Arms {
+                arms.Add(arm with { Result = AfterNull(arm.Result) })
+            }
+
+            read = m with { Arms = arms, Spares = true }
+        }
+        Endless l => read = l with { Spares = true }
+        KeywordValue v => read = v with { Last = AfterNull(v.Last) }
+        else => read = x
+    }
+
+    return read
+}
+
+// O4, T40, C9: what a conditional, a `match` or a keyword's use does with the cases of a call on a side, in an arm or at its end: in a place that takes
+// a call's success the call unwraps (`Leave`); in one that keeps the cases of a call alone the call keeps them (`Keep`; section 5); and a reading for
+// the types alone notes them (`Gather`, SidesOf).
+enum SideCases { Leave, Keep, Gather }
+
+// The value of a side, of an arm or of the end of a keyword's use, for the type `want`.
+Value | Fail SideGiven(Emit e, Expr side, Type want, SideCases cases) {
+    if cases == SideCases.Gather {
+        return SideRead(e, side, want)
+    }
+
+    mut keeps = cases == SideCases.Keep
+    match side {
+        Call c => keeps = keeps || IsCopy(side) || c.Callee == "moved "
+        else => { }
+    }
+
+    return keeps ? Given(e, side, want) : Suited(e, Evaluate(e, side, want), want, LineOf(side))
+}
+
+// The value of a conditional, a `match` or a keyword's use whose calls do with their cases what `cases` says. Evaluate reads one whose calls unwrap.
+Value | Fail Branched(Emit e, Expr x, Type want, SideCases cases) {
+    around = e.Here
+    At(e, LineOf(x))
+    taken = e.Takes.Count
+    held = e.Held.Count
+    opened = PureBegins(e, x)
+    mut v = Value(NoType(), "", false)
+    match x {
+        Either c => v = EmitEither(e, c, want, cases)
+        MatchExpr m => v = Loose(e, EmitMatch(e, m.Line, m.Subject, m.Arms, true, want, m.Spares, cases, "", ""))
+        KeywordValue u => v = EmitValued(e, u, want, cases)
+        else => v = Evaluate(e, x, want)
+    }
+
+    return Finished(e, x, v, taken, around, held, opened)
+}
+
+// Whether an expression has sides, arms or an end of its own that give its value.
+bool HasSides(Expr x) => match x {
+    Either => true
+    MatchExpr => true
+    KeywordValue => true
+    else => false
+}
+
+// Whether a call that can have cases stands on a side, in an arm or at the end that gives the expression's value.
+bool CallOnSide(Expr x) {
+    match x {
+        Either c => return CallOnSide(c.Then) || CallOnSide(c.Else)
+        MatchExpr m => {
+            for arm in m.Arms {
+                if arm.Body.Items.Count == 0 && CallOnSide(arm.Result) {
+                    return true
+                }
+            }
+
+            return false
+        }
+        KeywordValue v => return CallOnSide(v.Last)
+        Call c => return c.Callee != "[" && c.Callee != "duration" && !IsQueryCall(c.Callee) && !ReadsItem(c)
+        else => return false
+    }
+}
+
+// O4: the types of a conditional, a `match` or a keyword's use read with no type around it, as the C# checker's `Joined` gives them: the one its values'
+// successes have together, and the whole, which adds every other case of the calls among them. The two are one type where no call there has cases, and
+// where a value does not go into that union, a `string | TooLong` beside a variable of an `int | string`: each call stands for its success there (assumed).
+data SideTypes(Type Success, Type Whole)
+
+// T40, C9: the values of a conditional, a `match` or a keyword's use have no type in common, which is `Error` where nothing gives them one.
+data ValuesApart(Fail Error)
+
+// SideTypes, by a reading whose state and text go nowhere, as ReadsAs is.
+SideTypes | ValuesApart | Fail SidesOf(Emit e, Expr x) {
+    bodies = e.Bodies
+    values = bodies.Values
+    others = bodies.Others
+    before = bodies.Apart
+    bodies.Values = List<Type>()
+    bodies.Others = List<Type>()
+    bodies.Apart = false
+    saved = Saved(e)
+    graph = Graphed(e.Graph)
+    mut failed = Fail(0, "", "")
+    mut success = NoType()
+    match Branched(e, x, NoType(), SideCases.Gather) {
+        Fail f => failed = f
+        Value given => success = given.Type
+    }
+
+    mut whole = success
+    if failed.Line == 0 && bodies.Others.Count > 0 {
+        mut cases = One(success)
+        for c in bodies.Others {
+            cases.Add(c)
+        }
+
+        whole = UnionType(e, cases)
+        mut fits = true
+        for v in bodies.Values {
+            fits = fits && Assignable(e, v, whole)
+        }
+
+        whole = fits ? whole : success
+    }
+
+    apart = bodies.Apart
+    bodies.Values = values
+    bodies.Others = others
+    bodies.Apart = before
+    Restored(e, saved)
+    Regraphed(e.Graph, graph)
+    if failed.Line > 0 {
+        if apart {
+            return ValuesApart(failed)
+        }
+
+        return failed
+    }
+
+    return SideTypes(MadeAgain(e, success, LineOf(x)), MadeAgain(e, whole, LineOf(x)))
+}
+
+// The type SidesOf finds as the success's, `NoType()` for an expression without sides and for one with an error, which its reading in its place gives.
+Type SidesGive(Emit e, Expr x) {
+    mut type = NoType()
+    if HasSides(x) {
+        match SidesOf(e, x) {
+            SideTypes read => type = read.Success
+            ValuesApart => type = NoType()
+            Fail => type = NoType()
+        }
+    }
+
+    return type
+}
+
+// T40, C9: whether the values of an expression with sides, a call with cases among them, have no type in common.
+bool SidesApart(Emit e, Expr x) {
+    mut apart = false
+    if HasSides(x) {
+        match SidesOf(e, x) {
+            ValuesApart => apart = true
+            SideTypes => apart = false
+            Fail => apart = false
+        }
+    }
+
+    return apart || BreaksApart(e, x)
+}
+
+// T40, C11: whether an expression is a `loop` whose breaks give values with no type in common, each of which may fit the type around it.
+bool BreaksApart(Emit e, Expr x) {
+    mut apart = false
+    match x {
+        Endless => {
+            match ReadsAs(e, x) {
+                Type => apart = false
+                Fail f => apart = TellsBreaks(f)
+            }
+        }
+        else => apart = false
+    }
+
+    return apart
+}
+
+// C11: whether an error is the one of a `loop` whose breaks give values of several types.
+bool TellsBreaks(Fail f) => f.Id == "type-mismatch" && f.Text.EndsWith(OneOfBreaks())
+
+string OneOfBreaks() => ": the breaks of a `loop` give one type (C11)"
+
+// T40, C9: the error of the sides of an expression, whose calls keep their cases for the parameter it is given to; none for one without sides.
+void | Fail SidesError(Emit e, Expr operand) {
+    if !HasSides(operand) {
+        return
+    }
+
+    match SidesOf(e, operand) {
+        SideTypes => { }
+        ValuesApart a => return a.Error
+        Fail f => {
+            if f.Id != "" {
+                return f
+            }
+        }
+    }
+}
+
+// A side as SidesOf reads it: a call with cases as its success, its whole type and its other cases noted, and any other value with its type noted.
+Value | Fail SideRead(Emit e, Expr side, Type want) {
+    if HasSides(side) {
+        return Branched(e, side, want, SideCases.Gather)
+    }
+
+    bodies = e.Bodies
+    match side {
+        Call c => {
+            if CallOnSide(side) && !IsCopy(side) && c.Callee != "moved " {
+                whole = EmitCall(e, c)
+                if whole.Type == VoidType() {
+                    return Unvalued(side, StartOf(side))
+                }
+
+                bodies.Values.Add(whole.Type)
+                if !IsUnnamed(e, whole.Type) || IsNullable(e, whole.Type) {
+                    return Strong(e, Loose(e, whole))
+                }
+
+                cases = CasesOf(e, whole.Type)
+                for i in 1..<cases.Count {
+                    bodies.Others.Add(cases[i])
+                }
+
+                return Payload(e, whole, cases[0])
+            }
+        }
+        else => { }
+    }
+
+    value = Given(e, side, want)
+    bodies.Values.Add(value.Type)
+    return value
+}
+
+// O4: a conditional, a `match` or a keyword's use as the subject of a `match`, which keeps the cases of the calls on its sides as it keeps those of a call.
+Value | Fail SubjectSides(Emit e, Expr x) {
+    if CallOnSide(x) {
+        match SidesOf(e, x) {
+            SideTypes read => {
+                if read.Whole != read.Success {
+                    return Branched(e, x, read.Whole, SideCases.Keep)
+                }
+            }
+            // T40: the error of the sides, before a case that a reading of each call as its success finds leaving the function
+            ValuesApart a => return a.Error
+            Fail f => return f
+        }
+    }
+
+    return Evaluate(e, x, NoType())
+}
+
+// A side's value, stored in a place of its own, which the function around the conditional holds (EmitSide): on the right of `??` of the type
+// around it without `null` where it fits that.
+Side | Fail SideMade(Emit e, Expr side, int counted, Type want, bool fits, bool spares, bool apart, SideCases cases) {
+    Enter(e)
+    Counts(e, counted)
+    value = Owned(e, SideGiven(e, side, want, cases))
+    if value.Type == VoidType() && cases != SideCases.Gather {
+        return Fail(StartOf(side), "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if value.Type == NoType() {
+        return Unsupported(StartOf(side), "a side of `c ? a : b` with no type")
+    }
+
+    mut given = value
+    if fits && want != NoType() {
+        to = spares && Assignable(e, value.Type, NonNull(e, want)) ? NonNull(e, want) : want
+        given = CoerceAs(e, value, to, StartOf(side), "a side of `c ? a : b` is {Article(value.Type)} where {Article(to)} is required", "T40")
+    }
+
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {slot}")
+    places = LeaveBranch(e, given.Type, apart)
+    return Side(given.Type, e.Known, slot, places)
+}
+
+// T40: a side's value, given to the place of the whole as a value of its type, its count with it.
+void Joined(Emit e, Side side, string slot, Type result, string done) {
+    value = Value(side.Type, Got(e, "load {Ir(side.Type)}, ptr {side.Slot}"), false)
+    given = Convert(e, value, result)
+    Line(e, "  store {Ir(result)} {given.Ir}, ptr {slot}")
+    Line(e, "  br label %{done}")
+}
+
+// E1: the line an expression starts at, as the C# checker's `BoundLine` finds it: an operator's at its left side, a member's, an item's and a
+// `with`'s at the value before it, a postfix `else`'s at its call.
+int StartOf(Expr x) {
+    mut line = LineOf(x)
+    match x {
+        Infix b => line = StartOf(b.Left)
+        Either c => line = StartOf(c.Condition)
+        Member m => line = StartOf(m.Target)
+        Rescue r => line = StartOf(r.Target)
+        Call c => {
+            after = c.Callee.StartsWith(".") || c.Callee.StartsWith("?") || (c.Callee.StartsWith("[") && c.Callee != "[") || IsWith(c.Callee)
+            if after && c.Args.Count > 0 {
+                line = StartOf(c.Args[0])
+            }
+        }
+        else => line = LineOf(x)
+    }
+
+    return line
+}
+
+// T40, C3: the type that stands around an expression where it is a conditional, whose sides take it, and none for another, which its reader
+// judges.
+Type Around(Expr x, Type want) {
+    mut type = NoType()
+    match x {
+        Either => type = want
+        else => type = NoType()
+    }
+
+    return type
+}

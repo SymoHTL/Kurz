@@ -1,0 +1,25 @@
+// expect: output
+// | true 1
+// | true 1
+// | 2
+// rules: U12
+
+class Box(mut int N)
+
+class Pair(Box A, Box B) {
+    pub string Text() => "{A == B} {A.N}"
+}
+
+int Raise(Box it) {
+    it.N = it.N + 1
+    return it.N
+}
+
+actor Desk(int start) {
+    pub string Look(Box a, int raised, Box b) => "{a == b} {a.N * raised - start}"
+}
+
+box = Box(1)
+print(Pair(copy box, copy box).Text())
+print((spawn Desk(1)).Look(copy box, Raise(box), copy box))
+print(box.N)

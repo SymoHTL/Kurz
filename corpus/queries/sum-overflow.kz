@@ -1,0 +1,7 @@
+// expect: throws overflow at 7
+// build: test
+// rules: Q8
+
+xs = [2147483647, 1]
+// the sum has the type that `+` gives, an `int` here, and leaves it as `+` does
+print(from x in xs sum x)

@@ -1,0 +1,46 @@
+// expect: output
+// | the half that reads: TimedOut
+// | the half that writes: TimedOut
+// rules: S9
+
+// a timeout set on a stream before `Split()` holds for the half that makes its calls: the reader waits for bytes that no one sends, and
+// the writer writes to a peer that reads none, until the system takes no more
+string Read(TcpReader reader) {
+    mut into = Bytes()
+    n = reader.Read(mut into, 100) else {
+        IoError e => return "{e.Kind}"
+    }
+
+    return "{n} bytes"
+}
+
+string Written(TcpWriter writer) {
+    mut block = Bytes()
+    for i in 0..<65536 {
+        block.Add(byte(i % 256))
+    }
+
+    for i in 0..<4096 {
+        writer.Write(block) else {
+            IoError e => return "{e.Kind}"
+        }
+    }
+
+    return "all written"
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    near = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    far = listener.Accept()
+    near.SetReadTimeout(100ms)
+    near.SetWriteTimeout(100ms)
+    halves = near.Split()
+    print("the half that reads: {Read(halves.Reader)}")
+    print("the half that writes: {Written(halves.Writer)}")
+    far.Close()
+}
+
+Main() else {
+    IoError e => print("error {e}")
+}

@@ -1,0 +1,46 @@
+// expect: output
+// | [0, 1, 2, 3]
+// | 4
+// | [9]
+// rules: S33
+
+// an actor that cuts the end of a log off: the length is set on the pool of threads, and the write after it lands at the new end
+actor Journal(string path) {
+    pub void | IoError Start(int lines) {
+        f = File.OpenOrCreate(path)
+        for i in 0..<lines {
+            f.Write("{i}\n".Bytes)
+        }
+
+        f.FlushToDisk()
+        f.Close()
+    }
+
+    pub long | IoError Cut(long length) {
+        f = File.OpenOrCreate(path)
+        f.Seek(File.Size(path))
+        f.SetLength(length)
+        if length == 0 {
+            f.Write("9\n".Bytes)
+        }
+
+        f.FlushToDisk()
+        f.Close()
+        return File.Size(path)
+    }
+}
+
+void | IoError | InvalidUtf8 Run() {
+    log = spawn Journal("set-length-actor.txt")
+    log.Start(4)
+    print(File.ReadAllLines("set-length-actor.txt"))
+    print(log.Cut(4))
+    log.Cut(0)
+    print(File.ReadAllLines("set-length-actor.txt"))
+    File.Delete("set-length-actor.txt")
+}
+
+Run() else {
+    IoError e => print(e)
+    InvalidUtf8 => print("no UTF-8")
+}

@@ -1,0 +1,9 @@
+// expect: error param-not-crossing at 5
+// rules: U1
+
+actor Worker() {
+    pub int Count<R>(List<R> items) => items.Count
+}
+
+w = spawn Worker()
+print(w.Count([1, 2]))

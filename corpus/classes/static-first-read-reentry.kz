@@ -1,0 +1,22 @@
+// expect: throws static-reentry at 12
+// rules: K20
+
+// the compiler does not see which class stands behind an interface, so this loop, `Low` by way of `High` back to `Low`, is met as the
+// program runs: the read that closes it raises `static-reentry`, where it would wait for itself
+interface Limit {
+    int Value()
+}
+
+class FromLow : Limit {
+    pub int Value() =>
+        Bounds.Low + 1
+}
+
+int Of(Limit limit) => limit.Value()
+
+class Bounds {
+    pub static int Low = High / 2
+    pub static int High = Of(FromLow())
+}
+
+print(Bounds.Low)

@@ -1,0 +1,16 @@
+// expect: output
+// | 23
+// rules: C12
+
+mut found = 0
+outer: for i in 1..4 {
+    mut j = 1
+    while j <= 4 {
+        if i * j == 6 {
+            found = i * 10 + j
+            break outer
+        }
+        j = j + 1
+    }
+}
+print(found)

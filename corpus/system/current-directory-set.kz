@@ -1,0 +1,5 @@
+// expect: error syntax at 5
+// rules: S36
+
+// a child process gets a directory of its own by `Dir` of its `Command` (S17)
+Environment.CurrentDirectory = "data"

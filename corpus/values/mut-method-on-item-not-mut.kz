@@ -1,0 +1,12 @@
+// expect: error mut-required at 11
+// rules: M5
+
+data Point(int X, int Y) {
+    pub mut void Move() {
+        X = X + 1
+    }
+}
+
+ps = [Point(1, 2)]
+ps[0].Move()
+print(ps)

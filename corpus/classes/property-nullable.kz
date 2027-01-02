@@ -1,0 +1,26 @@
+// expect: output
+// | none
+// | 1
+// | no note
+// | 5
+// rules: K7
+
+class Page(string? Words) {
+    pub string? Note => Words
+
+    pub int Size() {
+        return (Note ?? "").Bytes.Count
+    }
+}
+
+print(Page(null).Note ?? "none")
+note = Page("a").Note
+if note != null {
+    print(note.Bytes.Count)
+}
+
+if Page(null).Note == null {
+    print("no note")
+}
+
+print(Page("notes").Size())

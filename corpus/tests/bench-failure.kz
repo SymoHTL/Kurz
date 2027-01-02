@@ -1,0 +1,13 @@
+// expect: error unlisted-case at 13
+// rules: Y28
+
+// the lambda of a benchmark that can fail handles its failure, as each lambda with no written type does
+data Odd(int Value)
+
+int | Odd Half(int n) => n % 2 == 0 ? n / 2 : Odd(n)
+
+Bench.Run("handled", () => Half(4) else {
+    Odd o => o.Value
+})
+
+Bench.Run("not handled", () => Half(3))

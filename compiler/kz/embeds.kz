@@ -1,0 +1,440 @@
+// ---- the files a program takes into its executable (S43) -----------------------------------------------------------------------
+
+// A file taken in: the name of the block of the module that holds its bytes, `null` for none, and the bytes.
+data TakenFile(string Block, Bytes Bytes)
+
+// A folder outside of a program's own that a line of its `project.kz` names, `embed "../../std" as "std"`: the name, and where it stands.
+data OutsideFolder(string Name, string Path)
+
+// What the calls of a program took in: each file by the path it was read at, and for each folder the paths of its files, from the folder on and in the
+// order of their bytes. `Own` is Embeds'. The emitter reads them (FilePart.Taken).
+data TakenFiles(Map<string, TakenFile> Files, Map<string, List<string>> Folders, Map<string, int> Own)
+
+// S43: `File.Embed`, `File.EmbedText` and `Directory.Embed` of a program, read where the parser meets the call, so that the text of a file is a literal
+// wherever a literal stands, and each path once, as the C# compiler's `Embeds` reads them. `Parts` is where the program's files stand,
+// `Refused` holds the error of each path that is not taken in, one beside every other of the program (E1), and `Found` where each path led to, by the
+// folder it is counted from and itself, since a hole of a string is parsed as often as its code is written (ParseHole). `Texts` are the tokens of the
+// program's files, whose first `Read` are in `Own`: those of `File` and `Directory` that the program gives to a field or a parameter (OwnsName), 2 for one that
+// a template calls an embed on.
+class Embeds(List<FilePart> Parts, mut Map<string, TakenFile> Files, mut Map<string, List<string>> Folders, mut List<Fail> Refused, mut Map<string, string> Found, mut List<List<Token>> Texts, mut int Read, mut Map<string, int> Own)
+
+Embeds NoEmbeds(List<FilePart> parts) => Embeds(parts, Map<string, TakenFile>(), Map<string, List<string>>(), List<Fail>(), Map<string, string>(), List<List<Token>>(), 0, Map<string, int>())
+
+// V9: whether a field or a parameter of the program has the name, so that a call on it can be one of that value's methods, which the parser does not
+// know: a name behind a type. Such a program's calls stay for the emitter, which knows what the name means at each (EmbedCall). A field of the type itself, `File File`
+// or `File? File`, hides none of the type's functions (K7, TypeBeside).
+bool OwnsName(Embeds embeds, string name) {
+    while embeds.Read < embeds.Texts.Count {
+        tokens = embeds.Texts[embeds.Read]
+        embeds.Read = embeds.Read + 1
+        for i in 1..<tokens.Count {
+            if tokens[i].Kind == Tk.Word && (tokens[i].Text == "File" || tokens[i].Text == "Directory") {
+                before = tokens[i - 1]
+                if IsSign(tokens[i + 1], ".") || IsSign(tokens[i + 1], "?") || tokens[i + 1].Kind == Tk.Word {
+                    continue // the function itself, `page File.EmbedText("a.html")`, or the type of what stands behind it, `pub File? Log`
+                }
+
+                if before.Text == tokens[i].Text || (i > 1 && IsSign(before, "?") && tokens[i - 2].Text == tokens[i].Text) {
+                    continue // K7: a field of the type itself
+                }
+                if before.Kind == Tk.Word || IsSign(before, ">") || IsSign(before, "?") || IsSign(before, "]") || IsSign(tokens[i + 1], "=") {
+                    embeds.Own[tokens[i].Text] = embeds.Own[tokens[i].Text] ?? 1
+                }
+            }
+        }
+    }
+
+    return embeds.Own.ContainsKey(name)
+}
+
+// Whether a call as the parser makes it is one of the three on one argument; another count is the emitter's error (EmbedCall).
+bool IsEmbed(Embeds embeds, Call k) => NamesEmbed(k) && !OwnsName(embeds, NameOf(k.Args[0]))
+
+bool NamesEmbed(Call k) {
+    if (k.Callee != ".Embed" && k.Callee != ".EmbedText") || k.Args.Count != 2 {
+        return false
+    }
+
+    named = NameOf(k.Args[0])
+    return named == "File" || (named == "Directory" && k.Callee == ".Embed")
+}
+
+// Keeps the line of the keyword for a call of its template that stays for the emitter, which reads the path from that line's file (J4): under the call's name, line
+// and path, and -1 where the templates of two keywords give one line such a call.
+void StayAt(Embeds embeds, Call k, int home) {
+    match Nameless(k.Args[1]) {
+        Str s => {
+            at = HomeKey(NameOf(k.Args[0]), k.Line, s.Value)
+            embeds.Own[at] = (embeds.Own[at] ?? home) == home ? home : -1
+        }
+        else => {}
+    }
+}
+
+string HomeKey(string named, int line, string path) => "{named} {line} {path}"
+
+// The call the parser made, one of the three with the path its file or folder was read at in place of the literal it wrote, "" for one that is
+// refused. A path that is no literal stays, for the emitter, which knows its type. The file that writes a template's path is the keyword's, wherever a use
+// stands (J4), and an error of one is its declaration's alone (E1).
+Call Located(Cursor c, Call k) {
+    embeds = c.Words.Embeds
+    name = k.Args.Count == 2 ? ArgumentName(k.Args[1]) : ""
+    if embeds == null || !IsEmbed(embeds, k) || (name != "" && name != "path") {
+        if embeds != null && c.Home > 0 && NamesEmbed(k) {
+            StayAt(embeds, k, c.Home)
+        }
+
+        return k
+    }
+
+    match Nameless(k.Args[1]) {
+        Str s => {
+            mut at = ""
+            match ReadIn(embeds, k, c.Home > 0 ? c.Home : k.Line, s.Value) {
+                string found => at = found
+                Fail f => {
+                    if c.Home == 0 {
+                        Refuse(embeds, Fail(k.Line, "not-embedded", "`{QuotedMark(s.Value)}` is not taken in: {f.Text} (S43)"))
+                    }
+                }
+            }
+
+            return Call(k.Line, k.Callee, [k.Args[0], Str(k.Line, at)])
+        }
+        else => return k
+    }
+}
+
+// S43, T6: a call of `File.EmbedText` as the constant it is, the literal of the file's text; every other call as it is.
+Expr TextTaken(Embeds? embeds, Call k) {
+    if embeds == null || k.Callee != ".EmbedText" || !IsEmbed(embeds, k) {
+        return k
+    }
+
+    match k.Args[1] {
+        Str s => return Str(k.Line, TextOfTaken(embeds.Files[s.Value]))
+        else => return k
+    }
+}
+
+string TextOfTaken(TakenFile? file) => file == null ? "" : string.FromUtf8Lossy(file.Bytes) // its bytes are UTF-8 (ReadIn)
+
+// An error once, however often the parser reads the call.
+void Refuse(Embeds embeds, Fail f) {
+    for met in embeds.Refused {
+        if met == f {
+            return
+        }
+    }
+
+    embeds.Refused.Add(f)
+}
+
+// Why a path is not taken in, the end of its error's text.
+Fail NotTaken(string why) => Fail(0, "", why)
+
+// Reads what a call names in the file that holds the line `line`, and gives the path it stands at.
+string | Fail ReadIn(Embeds embeds, Call k, int line, string path) {
+    at = PathReached(embeds, line, path)
+    folder = IsFolderPath(at)
+    if NameOf(k.Args[0]) == "Directory" {
+        if !folder {
+            return NotTaken("it is a file, which `File.Embed` takes")
+        }
+
+        if !embeds.Folders.ContainsKey(at) {
+            mut found = List<string>()
+            Gather(embeds, at, "", mut found)
+            found.Sort()
+            embeds.Folders[at] = found
+        }
+
+        return at
+    }
+
+    if folder {
+        return NotTaken("it is a folder, which `Directory.Embed` takes")
+    }
+
+    bytes = TakeFile(embeds, at, "it")
+    if k.Callee == ".EmbedText" {
+        match string.FromUtf8(bytes) {
+            string => return at
+            InvalidUtf8 x => return NotTaken("line {LineOfByte(bytes, x.At)} of it holds a byte that is no UTF-8, and `File.Embed` takes any bytes")
+        }
+    }
+
+    return at
+}
+
+// The line of a file that holds its byte `at`.
+int LineOfByte(Bytes bytes, int at) {
+    mut line = 1
+    for i in 0..<at {
+        if bytes[i] == 10 {
+            line = line + 1
+        }
+    }
+
+    return line
+}
+
+// The path that a literal names, from the folder of the file that holds the line of the call, the current folder for a program that is no file's
+// (`stage1 exec`). It leads nowhere but into that folder and the ones inside it, or into a folder outside that `project.kz` gives the name it begins with
+// (FolderOutside), and each of its names stands in its folder as it is written, a letter's case too, and is no link.
+string | Fail PathReached(Embeds embeds, int line, string path) {
+    windows = HostIsWindows()
+    file = embeds.Parts[PartAt(embeds.Parts, line)]
+    source = file.From == "" ? file.Path : file.From
+    mut at = source.Substring(0, LastPart(source, windows))
+    asked = "{at.Bytes.Count} {at}{path}"
+    known = embeds.Found[asked]
+    if known != null {
+        return known
+    }
+
+    names = path.Split("/")
+    mut stays = !path.Contains("\\") && !path.Contains(":") && !path.Contains("\0")
+    for name in names {
+        stays = stays && name != "" && name != "." && name != ".."
+    }
+
+    if !stays {
+        return NotTaken("a path stays in the folder of this file, written as names with `/` between them, without `.`, `..`, `\\`, `:` or a `/` in front")
+    }
+
+    mut start = 0
+    for folder in file.Outside ?? List<OutsideFolder>() {
+        if folder.Name == names[0] {
+            if EntryNamed(at, folder.Name) != "" {
+                return NotTaken("`{folder.Name}` stands in the folder of this file, and a line of `project.kz` gives a folder outside that name")
+            }
+
+            at = folder.Path
+            start = 1
+        }
+    }
+
+    for i in start..<names.Count {
+        name = names[i]
+        before = string.Join("/", names[0..<i])
+        Held(at, name, i == 0 ? "the folder" : "`{before}`", i == 0 ? "the folder of this file" : "`{before}`")
+        at = PathWithin(at, name, windows)
+        shown = i == 0 ? name : "{before}/{name}"
+        if IsLinkPath(at) {
+            return NotTaken("`{shown}` is a link, and only a file or a folder itself is taken in")
+        }
+
+        if i + 1 < names.Count && !IsFolderPath(at) {
+            return NotTaken("`{shown}` is no folder")
+        }
+    }
+
+    embeds.Found[asked] = at
+    return at
+}
+
+// That the folder at `at` holds `name` as it is written, or why not, the folder named as `folder` and, where it is read, as `shown`.
+void | Fail Held(string at, string name, string folder, string shown) {
+    entries = Directory.List(at == "" ? "." : at) else {
+        IoError => return NotTaken("{folder} cannot be read")
+    }
+    if !entries.Contains(name) {
+        mut other = ""
+        for entry in entries {
+            other = entry.ToLower() == name.ToLower() ? ", but `{entry}`" : other
+        }
+
+        return NotTaken("{shown} holds no `{name}`{other}")
+    }
+}
+
+// The entry of the folder at `at` that has the name, with another case of a letter too, since Windows takes the two for one; "" for none.
+string | Fail EntryNamed(string at, string name) {
+    entries = Directory.List(at == "" ? "." : at) else {
+        IoError => return NotTaken("the folder cannot be read")
+    }
+    for entry in entries {
+        if entry.ToLower() == name.ToLower() {
+            return entry
+        }
+    }
+
+    return ""
+}
+
+// S43: where the folder stands that the line `embed "path" as "name"` of the `project.kz` in the folder `home` names: names with `/` between them from there,
+// `..` at the front alone (assumed), each as it stands in its folder and no link. The name is one that a path begins with and no entry of the program's folder
+// has.
+string | Fail FolderOutside(string home, string path, string name, bool windows) {
+    if name == "" || name.StartsWith(".") || name.Contains("/") || name.Contains("\\") || name.Contains(":") || name.Contains("\0") {
+        return NotTaken("the name behind `as` is one name that a path begins with, without `/`, `\\`, `:` or a `.` in front")
+    }
+
+    names = path.Split("/")
+    mut up = 0
+    while up < names.Count && names[up] == ".." {
+        up = up + 1
+    }
+
+    mut stays = !path.Contains("\\") && !path.Contains(":") && !path.Contains("\0")
+    for i in up..<names.Count {
+        stays = stays && names[i] != "" && names[i] != "." && names[i] != ".."
+    }
+
+    if !stays {
+        return NotTaken("the path of a folder is written as names with `/` between them, `..` at its front alone, without `.`, `\\`, `:` or a `/` in front")
+    }
+
+    if EntryNamed(home, name) != "" {
+        return NotTaken("`{name}` stands in the folder of the program, and the line gives the name to a folder outside")
+    }
+
+    mut at = home
+    for i in 0..<names.Count {
+        before = string.Join("/", names[0..<i])
+        if i >= up {
+            Held(at, names[i], i == 0 ? "the folder" : "`{before}`", i == 0 ? "the folder of the program" : "`{before}`")
+        }
+
+        at = PathWithin(at, names[i], windows)
+        shown = i == 0 ? names[i] : "{before}/{names[i]}"
+        if i >= up && IsLinkPath(at) {
+            return NotTaken("`{shown}` is a link, and only a folder itself is taken in")
+        }
+
+        if !IsFolderPath(at) {
+            return NotTaken("`{shown}` is no folder")
+        }
+    }
+
+    return at
+}
+
+// Takes in the files of a folder and of those inside it, each by its path in there, but for a name that begins with a dot, as Go leaves it out.
+void | Fail Gather(Embeds embeds, string folder, string inside, mut List<string> found) {
+    windows = HostIsWindows()
+    here = inside == "" ? folder : PathWithin(folder, inside, windows)
+    names = Directory.List(here) else {
+        IoError => return NotTaken("{(inside == "" ? "the folder" : "`{inside}`")} cannot be read")
+    }
+    for name in names {
+        path = inside == "" ? name : "{inside}/{name}"
+        at = PathWithin(folder, path, windows)
+        if name.StartsWith(".") {
+            continue
+        }
+
+        if IsLinkPath(at) {
+            return NotTaken("`{path}` in it is a link, and only a file or a folder itself is taken in")
+        }
+
+        if IsFolderPath(at) {
+            Gather(embeds, folder, path, mut found)
+        } else {
+            TakeFile(embeds, at, "`{path}` in it")
+            found.Add(path)
+        }
+    }
+}
+
+// The bytes of a file, read once: none of one that shows none, since a pipe and a device do so and a read of them waits.
+Bytes | Fail TakeFile(Embeds embeds, string at, string it) {
+    held = embeds.Files[at]
+    if held != null {
+        return held.Bytes
+    }
+
+    size = File.Size(at) else {
+        IoError => return NotTaken("{it} cannot be read")
+    }
+    if size > int.MaxValue {
+        return NotTaken("{it} is of more bytes than a list holds")
+    }
+
+    if size == 0 {
+        embeds.Files[at] = TakenFile("null", Bytes())
+        return Bytes()
+    }
+
+    bytes = File.ReadAll(at) else {
+        IoError => return NotTaken("{it} cannot be read")
+    }
+    embeds.Files[at] = TakenFile("@\"stage1.embed.{Hex.Encode(Sha256.Hash(bytes))}\"", bytes)
+    return bytes
+}
+
+// S43: `File.Embed(path)`, the list of the file's bytes, `File.EmbedText(path)`, its text, and `Directory.Embed(path)`, a map made at the call, whose
+// values are such lists: the build has read the files (Located), so that a call has no `IoError` and reads nothing while the program runs.
+Value | Fail EmbedCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`{named}.{id}` takes one argument, a path (S43, F13)")
+    }
+
+    mut at = ""
+    match m.Args[1] {
+        Str s => at = s.Value
+        else => {
+            PathGiven(e, m, 1)
+            return Fail(m.Line, "not-embedded", "`{named}.{id}` takes its path as a literal with no hole, since the build reads the file (S43)")
+        }
+    }
+
+    mut taken = e.Files[0].Taken ?? TakenFiles(Map<string, TakenFile>(), Map<string, List<string>>(), Map<string, int>())
+    home = taken.Own[HomeKey(named, m.Line, at)] ?? m.Line
+    if home < 0 {
+        return Unsupported(m.Line, "`{named}.{id}` of one path in the templates of two keywords on one line, in a program that gives a field or a parameter the name `{named}` (S43)")
+    }
+
+    if taken.Own.ContainsKey(named) {
+        embeds = NoEmbeds(e.Files)
+        at = ReadIn(embeds, m, home, at) else {
+            Fail f => return Fail(m.Line, "not-embedded", "`{QuotedMark(at)}` is not taken in: {f.Text} (S43)")
+        }
+        taken = TakenFiles(embeds.Files, embeds.Folders, embeds.Own)
+    }
+
+    if id == "EmbedText" {
+        return Value(StringType(), Constant(e, TextOfTaken(taken.Files[at])), true)
+    }
+
+    if named == "File" {
+        return Value(BytesType(), TakenBlock(e, taken.Files[at]), false)
+    }
+
+    Type type = MapOf(TypeName(StringType()), TypeName(BytesType()))
+    slot = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {slot}")
+    for path in taken.Folders[at] ?? List<string>() {
+        block = TakenBlock(e, taken.Files[PathWithin(at, path, HostIsWindows())])
+        Line(e, "  call void {OtherHelper(e, "map.set", type)}(ptr {slot}, {Ir(StringType())} {Constant(e, path)}, ptr {block})")
+    }
+
+    return Value(type, Got(e, "load ptr, ptr {slot}"), false)
+}
+
+// The list of a file's bytes as constant data of the module, a block that is never freed and whose count carries the mark, as a list that keywords
+// fill has it (EntriesFilled): one for each content, whose name its hash is.
+string TakenBlock(Emit e, TakenFile? file) {
+    if file == null || file.Block == "null" {
+        return "null"
+    }
+
+    if !e.UsedAt.ContainsKey(file.Block) {
+        e.UsedAt[file.Block] = -1 // no line of its own among the declarations
+        count = file.Bytes.Count
+        Global(e, "{file.Block} = private unnamed_addr constant \{ i64, i32, i32, [{count} x i8] } \{ i64 -9223372036854775808, i32 {count}, i32 {count}, [{count} x i8] c\"{EscapedBytes(file.Bytes)}\" }\n")
+    }
+
+    return file.Block
+}
+
+// Whether a path names a link, which no path of a program is taken in through.
+bool IsLinkPath(string path) {
+    kind = File.Kind(path) else {
+        IoError => return false
+    }
+
+    return kind == FileKind.Link
+}

@@ -1,0 +1,10 @@
+// expect: error redeclared at 9
+// rules: J16
+
+// a cache's name is a name every function reads, which a function's name takes already
+int users() {
+    return 1
+}
+
+cache users<int, string> for 5min
+print(users())

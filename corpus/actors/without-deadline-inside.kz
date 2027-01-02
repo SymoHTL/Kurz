@@ -1,0 +1,86 @@
+// expect: output
+// | a bound of its own, from its own start
+// | a bound of its own: CallTimeout
+// | sent and heard
+// | CallTimeout for the caller
+// | a call, a parallel block and an attempt: 111
+// rules: U70, U49
+
+actor Clerk {
+    pub int Work(int n, duration pause) {
+        Environment.Sleep(pause)
+        return n
+    }
+
+    // waits past the bound of the call whose block sent it
+    pub void Note(string text) {
+        Environment.Sleep(250ms)
+        print(text)
+    }
+}
+
+actor Office(Clerk clerk) {
+    // the first call takes longer than the caller waits, and the two behind it begin once the caller left
+    pub void Three() {
+        me = clerk
+        without deadline {
+            mut n = me.Work(1, 400ms)
+            parallel {
+                a = me.Work(10, 1ms)
+            }
+
+            n = n + a + attempt { me.Work(100, 1ms) } else {
+                Crashed c => 0
+            }
+
+            print("a call, a parallel block and an attempt: {n}")
+        }
+    }
+
+    pub void Sends() {
+        without deadline {
+            send clerk.Note("sent and heard")
+        }
+    }
+
+    pub bool Idle() => true
+}
+
+clerk = spawn Clerk()
+office = spawn Office(clerk)
+attempt {
+    within 10ms {
+        without deadline {
+            Environment.Sleep(150ms)
+
+            // 120 ms from here: counted from the start of the block around it, they had passed
+            within 120ms {
+                Environment.Sleep(1ms)
+                print("a bound of its own, from its own start")
+            }
+
+            within 30ms {
+                Environment.Sleep(5s)
+            }
+        }
+    }
+} else {
+    Crashed c => print("a bound of its own: {c.Reason.Kind}")
+}
+
+attempt {
+    within 200ms { office.Sends() }
+} else {
+    Crashed c => print("{c.Reason.Kind} for the sender")
+}
+
+// behind the message sent
+clerk.Work(0, 1ms)
+attempt {
+    within 200ms { office.Three() }
+} else {
+    Crashed c => print("{c.Reason.Kind} for the caller")
+}
+
+// behind the call whose caller left
+office.Idle()

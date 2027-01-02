@@ -1,0 +1,589 @@
+// The indexes of a table: for each field with the mark `[Unique]` or `[Index]`, and for each `Ref`, a table of its own, "Users by Email", which has one
+// entry for each row and gets it in the commit of that row. An entry stands under the field, written as a part of a key, and behind it the key of its row. In an index in which no
+// two rows may have the same value it stands under the field alone and holds the key of its row, but for `null`, which any number of rows may have.
+
+// no two rows of the table have the same value in the field with this mark, `null` apart
+pub data UniqueAttribute : Attribute
+
+// marks a field by which a program looks for rows
+pub data IndexAttribute : Attribute
+
+// What an index has of one row. `Alone` says that no other row may have the same key there, and `Named` is the key of the row that a `Ref` names.
+data IndexEntry(Bytes Key, Bytes Value, bool Alone, Bytes? Named)
+
+// Another row has the value of this field, and nothing of the change was made.
+pub data Taken(string Field)
+
+// no field of a program's type can have such a name, nor can a type have a field with one
+string IndexName(string table, string field) => "{table} by {field}"
+
+// One index of a table, for one actor. `Kind` are the bytes of the layout of its field. `Of` gives the entry of a row by the row's bytes and those of its
+// key, and `Says` what an error calls a key. `To` says whose rows the field names, where it is a `Ref`, and `OrNull` whether it may name none.
+class RowIndex(string Table, string Field, bool Unique, Bytes Kind, RefTo? To, bool OrNull, List<Way> Ways, int At,
+    (Bytes, Bytes) => IndexEntry | NoKey Of, (Bytes) => string Says) {
+    string name = IndexName(Table, Field)
+
+    pub string Name => name
+
+    // the table whose rows the field names
+    pub string? Names => To?.Table
+
+    // How each entry of a row begins that names the one with this key. A text has its end marked there, and stands bare as the key of a table.
+    pub Bytes Under(Bytes key) {
+        mut b = Bytes()
+        if OrNull {
+            b.Add(1)
+        }
+
+        to = To
+        if to != null && to.ByText {
+            AddText(mut b, key)
+        } else {
+            b.AddRange(key)
+        }
+
+        return b
+    }
+
+    // the key of the row that has this entry, which names the row with the key `named`
+    pub Bytes RowOf(Bytes key, Bytes value, Bytes named) => Unique ? value : key[Under(named).Count..<key.Count]
+
+    // whether both rows of one key have the same field, and so the same entry, no row before it being an empty one
+    pub bool Same(Bytes before, Bytes row) => SameField(before, row, Ways, At)
+
+    // the entry of a row that stands in the table
+    pub IndexEntry | Damaged Had(Bytes row, Bytes key) {
+        return Of(row, key) else {
+            NoKey n => return Damaged(-1L, "a row of {Table}: {n.Why}")
+        }
+    }
+}
+
+// The indexes of the tables that the program's type `S` lists, by the names of the tables, one without any among them.
+Map<string, List<RowIndex>> IndexesOf<S>(TableWays known) {
+    tables = TablesOf<S>(Place(), known)
+    mut all = Map<string, List<RowIndex>>()
+    match S.Kind {
+        TypeKind.Data => {
+            for f in S.Fields {
+                IndexesIn(tables, f.Get(tables), mut all)
+            }
+        }
+        else => { }
+    }
+
+    return all
+}
+
+void IndexesIn<S, T>(S tables, T t, mut Map<string, List<RowIndex>> all) {
+    match T.Kind {
+        TypeKind.Data => IndexesAt(tables, t, mut all)
+        else => { }
+    }
+}
+
+void IndexesAt<S, T>(S tables, T t, mut Map<string, List<RowIndex>> all) {
+    for f in T.Fields {
+        match f.Has<QueriedAttribute>() {
+            true => AddIndexes(tables, t, mut all)
+            false => { }
+        }
+    }
+}
+
+void AddIndexes<S, K, V>(S tables, Table<K, V> t, mut Map<string, List<RowIndex>> all) {
+    match V.Kind {
+        TypeKind.Data => AddIndexesOf(tables, t, mut all)
+        // no row, which `KeyName` says as the one error of such a type
+        else => { }
+    }
+}
+
+void AddIndexesOf<S, K, V>(S tables, Table<K, V> t, mut Map<string, List<RowIndex>> all) {
+    HoldMarks<V>()
+    mut own = List<RowIndex>()
+    mut i = -1
+    for f in V.Fields {
+        at = After(mut i)
+        f.Type? field = null
+        named = TableNamed(tables, field)
+        // one index does for a `Ref` with a mark, and a field with neither has none
+        match f.Has<UniqueAttribute>() || f.Has<IndexAttribute>() {
+            true => own.Add(RowIndexOf<K, f.Type>(t.Name, f.Name, t.Rows.Ways, at, f.Has<UniqueAttribute>(), named))
+            false => AddWhereNamed(mut own, t, f.Name, at, named, List<f.Type>(), field)
+        }
+    }
+
+    all[t.Name] = own
+}
+
+// Holds that each mark of a row stands where it says something, and on a value that a key can have.
+void HoldMarks<V>() {
+    V? row = null
+    for f in V.Fields {
+        const assert(!(f.Has<KeyAttribute>() && f.Has<UniqueAttribute>()), "{V} has [Unique] on {f.Name}, which is its key: no two rows have the same key")
+        const assert(!(f.Has<KeyAttribute>() && f.Has<IndexAttribute>()), "{V} has [Index] on {f.Name}, which is its key: the rows stand in its order")
+        const assert(!(f.Has<UniqueAttribute>() && f.Has<IndexAttribute>()), "{V} has [Unique] and [Index] on {f.Name}: [Unique] is an index too")
+        f.Type? field = null
+        HoldRefsIn(row, field, 0)
+        match f.Has<UniqueAttribute>() {
+            true => HoldIndexed(row, field)
+            false => { }
+        }
+        match f.Has<IndexAttribute>() {
+            true => HoldIndexed(row, field)
+            false => { }
+        }
+    }
+}
+
+// The two values say which types these are, `P` without its `null`, and are not read.
+void HoldIndexed<V, P>(V? row, P? field) {
+    match P.Kind {
+        TypeKind.List => const assert(false, "{V} has a mark on a field of the type {P}, which no index holds: whole numbers, bool, string, timestamp, duration and data types of them stand in one")
+        TypeKind.Float => const assert(false, "{V} has a mark on a field of the type {P}, which no index holds: whole numbers, bool, string, timestamp, duration and data types of them stand in one")
+        TypeKind.Double => const assert(false, "{V} has a mark on a field of the type {P}, which no index holds: whole numbers, bool, string, timestamp, duration and data types of them stand in one")
+        TypeKind.Decimal => const assert(false, "{V} has a mark on a field of the type {P}, which no index holds: whole numbers, bool, string, timestamp, duration and data types of them stand in one")
+        else => { }
+    }
+}
+
+RowIndex RowIndexOf<K, P>(string table, string field, List<Way> ways, int i, bool unique, RefTo? named) =>
+    RowIndex(table, field, unique, LayoutBytes<P>(), named, P.Kind == TypeKind.Nullable, ways, i, (row, key) => EntryOf<P>(row, key, ways, i, unique),
+        key => KeySaid<K>(key))
+
+// Adds the index of a field that is a `Ref`, and compiles none for another one, whose type may stand in no index. `whole` says which type the field has, and
+// `of` the same without its `null`.
+void AddWhereNamed<K, V, P, Q>(mut List<RowIndex> own, Table<K, V> t, string field, int i, RefTo? named, List<P> whole, Q? of) {
+    match Q.Kind {
+        TypeKind.Data => {
+            match Q.Fields.Count(f => f.Has<OfRefAttribute>()) > 0 {
+                true => own.Add(RowIndexOf<K, P>(t.Name, field, t.Rows.Ways, i, false, named))
+                false => { }
+            }
+        }
+        else => { }
+    }
+}
+
+IndexEntry | NoKey EntryOf<P>(Bytes row, Bytes key, List<Way> ways, int i, bool unique) {
+    value = FieldIn<P>(row, ways, i).Value
+    mut b = Bytes()
+    AddPart(mut b, value)
+    named = NamedKey(value)
+    if unique && !IsNull(value) {
+        return IndexEntry(b, key, true, named)
+    }
+
+    b.AddRange(key)
+    return IndexEntry(b, Bytes(), false, named)
+}
+
+string KeySaid<K>(Bytes key) {
+    k = KeyFrom<K>(key) else {
+        NoKey => return "that is none"
+    }
+    return "{k}"
+}
+
+bool IsNull<P>(P value) {
+    match P.Kind {
+        TypeKind.Nullable => return value == null
+        else => return false
+    }
+}
+
+// Writes a field in front of a key, `null` before every other value.
+void AddPart<P>(mut Bytes b, P value) {
+    match P.Kind {
+        TypeKind.Nullable => {
+            v = value
+            if v == null {
+                b.Add(0)
+                return
+            }
+
+            b.Add(1)
+            AddValue(mut b, v)
+        }
+        else => AddValue(mut b, value)
+    }
+}
+
+// The values that `HoldIndexed` refuses are none here, so that its text is the one error of such a mark.
+void AddValue<P>(mut Bytes b, P value) {
+    match P.Kind {
+        TypeKind.List => throw "a list in an index"
+        TypeKind.Float => throw "a float in an index"
+        TypeKind.Double => throw "a double in an index"
+        TypeKind.Decimal => throw "a decimal in an index"
+        else => AddKey(mut b, value)
+    }
+}
+
+// whether no two rows have the same value in this field, which has an index
+bool IsUniqueIn<V>(string field) {
+    for f in V.Fields {
+        if f.Name == field {
+            f.Type? of = null
+            unique = f.Has<UniqueAttribute>()
+            if unique || f.Has<IndexAttribute>() || IsRef(of) {
+                return unique
+            }
+        }
+    }
+
+    throw "no index of {field}"
+}
+
+// the value says which type is asked for, and is not read
+bool IsRef<Q>(Q? of) {
+    match Q.Kind {
+        TypeKind.Data => return Q.Fields.Count(f => f.Has<OfRefAttribute>()) > 0
+        else => return false
+    }
+}
+
+// Reads what `AddPart` wrote, and goes on behind it.
+Read<P> | NoKey NextPart<P>(KeyReader r) {
+    match P.Kind {
+        TypeKind.Nullable => {
+            P none = null
+            return Read<P>(HasPart(r) ? PartIn(none, r) : none)
+        }
+        else => return Read<P>(NextKey<P>(r))
+    }
+}
+
+// goes on behind the mark that says whether there is a value
+bool | NoKey HasPart(KeyReader r) {
+    mark = r.Number(1)
+    if mark > 1UL {
+        return NoKey("a value without the mark that says whether it is null")
+    }
+
+    return mark == 1UL
+}
+
+// `of` says which type stands in the nullable one, and is not read
+U | NoKey PartIn<U>(U? of, KeyReader r) => NextKey<U>(r)
+
+// Goes on behind a part, of which no value is made.
+void | NoKey PassPart<P>(KeyReader r) {
+    match P.Kind {
+        TypeKind.Nullable => {
+            P none = null
+            if HasPart(r) {
+                PassIn(none, r)
+            }
+        }
+        else => PassKey<P>(r)
+    }
+}
+
+void | NoKey PassIn<U>(U? of, KeyReader r) => PassKey<U>(r)
+
+// Puts the row, and its entries into the indexes in the place of those that the row before it had. Who does so reads that row, and each one that the new row
+// names and the one before it did not, so a block loses where another one changed or deleted it meanwhile.
+void | Taken | NoSuchRow | Stopped | IoError | Damaged PutRow(Tx tx, TxRows rows, List<RowIndex> its, Bytes key, Bytes row) {
+    if its.Count == 0 {
+        rows.Put(key, row)
+        return
+    }
+
+    before = RowThere(rows, key)
+    mut moves = List<EntryMove>()
+    for x in its {
+        m = MoveOf(tx, x, before, key, row, rows.Rows.MostInKey)
+        if m == null {
+            continue
+        }
+
+        if m.Now.Alone && IsThere(m.Entries, m.Now.Key) {
+            return Taken(x.Field)
+        }
+
+        if NamesNobody(tx, x, key, m.Now) {
+            return NoSuchRow(x.Field)
+        }
+
+        moves.Add(m)
+    }
+
+    for m in moves {
+        was = m.Was
+        if was != null {
+            TakeOut(m.Entries, m.Of, was)
+        }
+
+        m.Entries.Put(m.Now.Key, m.Now.Value)
+    }
+
+    rows.Put(key, row)
+}
+
+// the row of this key, `null` where there is none
+Bytes? | Stopped | IoError | Damaged RowThere(TxRows rows, Bytes key) {
+    return rows.Get(key) else {
+        Missing => return null
+    }
+}
+
+// the entry of a row in one index, before and after
+class EntryMove(TxRows Entries, RowIndex Of, IndexEntry? Was, IndexEntry Now)
+
+// what a row that takes the place of `before`, or comes where that is null, changes in this index, or null for nothing
+EntryMove? | IoError | Damaged MoveOf(Tx tx, RowIndex x, Bytes? before, Bytes key, Bytes row, int most) {
+    // most changes leave a field with a mark as it is, and no entry is made to find that out
+    if before != null && x.Same(before, row) {
+        return null
+    }
+
+    now = x.Of(row, key) else {
+        NoKey n => throw n.Why
+    }
+    was = before == null ? null : x.Had(before, key)
+    if was == now {
+        return null
+    }
+
+    if now.Key.Count > most {
+        throw "{x.Field} of {x.Table} takes {now.Key.Count} bytes in the index, where an entry has at most {most}"
+    }
+
+    return EntryMove(tx.In(x.Name), x, was, now)
+}
+
+// whether the row with this key would name one that is not there; it may name itself
+bool | Stopped | IoError | Damaged NamesNobody(Tx tx, RowIndex x, Bytes key, IndexEntry now) {
+    named = now.Named
+    table = x.Names
+    return named != null && table != null && !(table == x.Table && named == key) && !IsThere(tx.In(table), named)
+}
+
+bool | Stopped | IoError | Damaged IsThere(TxRows entries, Bytes key) {
+    entries.Get(key) else {
+        Missing => return false
+    }
+    return true
+}
+
+void | Stopped | IoError | Damaged TakeOut(TxRows entries, RowIndex of, IndexEntry was) {
+    if !entries.Delete(was.Key) {
+        return Damaged(entries.Rows.Root, "the index {of.Name}, here or under this page: a row of the table has no entry in it")
+    }
+}
+
+// Whether there was one. It stays where another row names it: a block that says so read the place of the index where the names of this row stand, and one
+// that deletes it too, so it loses where another block put such a row meanwhile.
+bool | StillUsed | Stopped | IoError | Damaged DeleteRow(Tx tx, TxRows rows, Map<string, List<RowIndex>> all, string table, Bytes key) {
+    its = IndexesFor(all, table)
+    mut named = false
+    for e in all {
+        for x in e.Value {
+            named = named || x.Names == table
+        }
+    }
+
+    if its.Count == 0 && !named {
+        return rows.Delete(key)
+    }
+
+    before = rows.Get(key) else {
+        Missing => return false
+    }
+    if named {
+        for e in all {
+            for x in e.Value {
+                if x.Names == table && IsNamed(tx.In(x.Name), x, key, null) {
+                    return StillUsed(x.Table, x.Field)
+                }
+            }
+        }
+    }
+
+    for x in its {
+        TakeOut(tx.In(x.Name), x, x.Had(before, key))
+    }
+
+    return rows.Delete(key)
+}
+
+// One row that a query changes: it goes, or `Row` takes its place.
+data RowChange(Bytes Key, Bytes? Row)
+
+// How many rows a query changed. It changed none where one of the others says what stood against it: the field whose value another row has, the field that
+// names a row that is not there, or the row that still names one of them.
+data ManySaid(int Rows, string? Doubled, string? Nobody, StillUsed? By) {
+    // what a query over a table with rows of the type `V` says that ends in `delete`
+    pub vouch pure int | StillUsed when (Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<Ref<V>>() || f.Is<Ref<V>?>()) > 0) > 0) Deleted<V>() {
+        used = By
+        if used != null {
+            Stays<V>(used)
+        }
+
+        return Rows
+    }
+
+    // and one that ends in `update`
+    pub vouch pure int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) |
+        NoSuchRow when (Table.Uses.Count(t => V.Fields.Count(f => f.Is<Ref<t.V>>() || f.Is<Ref<t.V>?>()) > 0) > 0) Updated<V>() {
+        doubled = Doubled
+        if doubled != null {
+            Refused<V>(Taken(doubled))
+        }
+
+        nobody = Nobody
+        if nobody != null {
+            Unnamed<V>(NoSuchRow(nobody))
+        }
+
+        return Rows
+    }
+}
+
+// Changes the rows that a query found, as one change: what counts are the rows as they stand after all of it. So two rows may change the value of a field
+// with `[Unique]` between them, and a row goes though another one names it that goes too. What the rows say is read and looked at before the first change is
+// made, so that nothing has to be taken back where that stands against it. Damage that is met later ends the whole block, which then writes nothing (FirstError). The rows of one call all go, or all stay.
+ManySaid | Stopped | IoError | Damaged ChangeRows(Tx tx, TxRows rows, Map<string, List<RowIndex>> all, string table, List<RowChange> them) {
+    its = IndexesFor(all, table)
+    mut going = Map<Bytes, bool>()
+    for c in them {
+        if c.Row == null {
+            going[c.Key] = true
+        }
+    }
+
+    if going.Count > 0 {
+        for e in all {
+            for x in e.Value {
+                if x.Names != table {
+                    continue
+                }
+
+                entries = tx.In(x.Name)
+                for c in them {
+                    if IsNamed(entries, x, c.Key, going) {
+                        return ManySaid(0, null, null, StillUsed(x.Table, x.Field))
+                    }
+                }
+            }
+        }
+    }
+
+    mut moves = List<EntryMove>()
+    mut gone = List<Bytes>()
+    if its.Count > 0 {
+        for c in them {
+            gone.Add(rows.Get(c.Key) else {
+                Missing => return Damaged(-1L, "an index of the table {table} names a row that is not there")
+            })
+        }
+    }
+
+    for x in its {
+        entries = tx.In(x.Name)
+        first = moves.Count
+        mut free = Map<Bytes, bool>()
+        for n in 0..<them.Count {
+            row = them[n].Row
+            if row == null {
+                continue
+            }
+
+            m = MoveOf(tx, x, gone[n], them[n].Key, row, rows.Rows.MostInKey)
+            if m == null {
+                continue
+            }
+
+            if NamesNobody(tx, x, them[n].Key, m.Now) {
+                return ManySaid(0, null, x.Field, null)
+            }
+
+            was = m.Was
+            if was != null && was.Alone {
+                free[was.Key] = true
+            }
+
+            moves.Add(m)
+        }
+
+        // a value that a row of these gives up is free for one other row of them
+        mut taken = Map<Bytes, bool>()
+        for n in first..<moves.Count {
+            now = moves[n].Now
+            if !now.Alone {
+                continue
+            }
+
+            if taken[now.Key] != null || (free[now.Key] == null && IsThere(entries, now.Key)) {
+                return ManySaid(0, x.Field, null, null)
+            }
+
+            taken[now.Key] = true
+        }
+    }
+
+    for x in its {
+        entries = tx.In(x.Name)
+        for n in 0..<them.Count {
+            if them[n].Row == null {
+                TakeOut(entries, x, x.Had(gone[n], them[n].Key))
+            }
+        }
+    }
+
+    for m in moves {
+        was = m.Was
+        if was != null {
+            TakeOut(m.Entries, m.Of, was)
+        }
+    }
+
+    for m in moves {
+        m.Entries.Put(m.Now.Key, m.Now.Value)
+    }
+
+    for c in them {
+        row = c.Row
+        if row == null {
+            rows.Delete(c.Key)
+        } else {
+            rows.Put(c.Key, row)
+        }
+    }
+
+    return ManySaid(them.Count, null, null, null)
+}
+
+// whether a row names the one with this key, but for that row itself, and for the rows with the keys `going` where these are given
+bool | Stopped | IoError | Damaged IsNamed(TxRows entries, RowIndex x, Bytes key, Map<Bytes, bool>? going) {
+    from = x.Under(key)
+    walk = entries.Walk(from, Bytes())
+    while true {
+        e = walk.Next() else {
+            Missing => return false
+        }
+        if e.Key.Count < from.Count || e.Key[0..<from.Count] != from {
+            return false
+        }
+
+        if x.Table != x.Names {
+            return true
+        }
+
+        row = x.RowOf(e.Key, e.Value, key)
+        if row != key && (going == null || going[row] == null) {
+            return true
+        }
+    }
+}
+
+List<RowIndex> IndexesFor(Map<string, List<RowIndex>> all, string table) {
+    its = all[table]
+    if its == null {
+        throw "a table that the store was not opened with"
+    }
+
+    return its
+}

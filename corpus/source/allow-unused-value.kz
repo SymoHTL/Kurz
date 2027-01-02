@@ -1,0 +1,32 @@
+// expect: output
+// | 12
+// | no number
+// | 1
+// | a b
+// rules: E9
+
+class Counter(mut int N) {
+    pub int Up() {
+        N = N + 1
+        return N
+    }
+}
+
+// the call is written for its failure alone, so the mark keeps it where `unused-value` would warn
+void | ParseError Check(string text) {
+    allow unused-value int.Parse(text)
+    print(text)
+}
+
+Check("12") else { ParseError => print("no number") }
+Check("a12") else { ParseError => print("no number") }
+
+c = Counter(0)
+c.Up() // the value is dropped, and the call changes `c`: no lint
+print(c.N)
+
+name = " a b "
+allow unused-value {
+    name.Trim() // a new string, which nobody takes: `name` stays as it is
+}
+print(name.Trim())

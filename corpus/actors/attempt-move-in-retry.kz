@@ -1,0 +1,53 @@
+// expect: output
+// | run 1 reads 2
+// | run 2 reads 2
+// | 300
+// | 2
+// | run 1 reads 4
+// | run 2 reads 4
+// | 1500
+// | 4
+// rules: U47, J14
+
+class Cart(mut int Items)
+
+int Grow(move Cart c, int run) {
+    print("run {run} reads {c.Items}")
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+int Check(int n, int run) {
+    if run < 2 {
+        throw "run {run} fails"
+    }
+
+    return n * 100
+}
+
+// the block of an `attempt` inside the body of a `retry` takes with `move` the copy of `cart` that each run took; the build
+// warns `move-copies` at the `move`, and `cart` stays
+cart = Cart(2)
+retry 2 as k {
+    n = attempt { Grow(move cart, k) } else {
+        Crashed c => 0
+    }
+    print(Check(n, k))
+} else {
+    print(-1)
+}
+print(cart.Items)
+
+// so too a statement of a `parallel` block inside the body
+other = Cart(4)
+retry 2 as k {
+    parallel {
+        x = Grow(move other, k)
+        y = 10
+    }
+
+    print(Check(x + y, k))
+} else {
+    print(-1)
+}
+print(other.Items)

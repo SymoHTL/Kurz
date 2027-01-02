@@ -1,0 +1,29 @@
+// expect: output
+// | 4
+// | 2
+// | still held
+// rules: S33
+
+// a lock stops no `SetLength`, as it stops no `Write`: neither of the opening that holds it nor of another one; and the lock stays
+void | IoError Run() {
+    path = "set-length-locked.txt"
+    File.WriteAll(path, "abcdef".Bytes)
+    f = File.OpenOrCreate(path)
+    f.TryLock()
+    f.SetLength(4)
+    print(File.Size(path))
+    g = File.OpenOrCreate(path)
+    g.SetLength(2)
+    print(File.Size(path))
+    g.TryLock() else {
+        IoError => print("still held")
+    }
+
+    f.Close()
+    g.Close()
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+}

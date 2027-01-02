@@ -1,0 +1,961 @@
+// The call that makes a store's file shorter, against a model of each table: no row changes, whatever else happens meanwhile, and the file ends near what
+// stands in it.
+
+// What a run met: rounds, rounds that were refused, stores opened again after one, commits between two rounds, long values, and calls that shortened a file.
+class ShrinkRun {
+    pub mut string Wrong = ""
+    pub mut int Rounds = 0
+    pub mut int Refused = 0
+    pub mut int Reopened = 0
+    pub mut int Between = 0
+    pub mut int Longs = 0
+    pub mut int Shorter = 0
+}
+
+// the first one is the shortest name there is, and "empty" stays empty
+List<string> FewNames() => ["", "b", "empty", "c"]
+
+// What is wrong with the store: a table that says other rows than its model, or a page that is in use and belongs to none, the pages of the long values
+// among those that do.
+string | IoError | Damaged Unlike(Pages pages, List<Model> models) {
+    tables = Tables(pages, pages.Current.Root)
+    mut leaves = -1
+    mut count = 0
+    said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+    if said != "" {
+        return "the names: {said}"
+    }
+
+    names = FewNames()
+    for i in 0..<names.Count {
+        tree = tables.Of(names[i])
+        if tree.From(Bytes(), 1000000) != models[i].Rows {
+            return "the table {i} says other rows"
+        }
+
+        leaves = -1
+        of = Shape(pages, tree.Top.Ref, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+        if of != "" {
+            return "the table {i}: {of}"
+        }
+
+        count = count + OwnUnder(pages, tree.Top.Ref)
+    }
+
+    return pages.InUse() == long(count) + pages.Own() ? "" : "{pages.InUse()} pages in use, {count} of the tables and {pages.Own()} of the store"
+}
+
+// `count` rows put into the tables by draws, one in five with a long value, but none into "empty".
+void | Stopped | IoError | Damaged PutSome(Draws draws, Tables tables, List<Model> models, int count, int world, ShrinkRun run) {
+    size = tables.On.PageBytes
+    names = FewNames()
+    for i in 0..<count {
+        t = draws.Below(3)
+        at = t == 2 ? 3 : t
+        apart = draws.Below(5) == 0
+        row = Row(KeyOf(draws, world, 9, MostBytes(size)), apart ? LongOf(draws, LengthOf(draws, size)) : Filling(draws, 40))
+        PutInto(tables, names[at], row)
+        models[at].Put(row.Key, row.Value)
+        run.Longs = run.Longs + (row.Value.Count > MostBytes(size) ? 1 : 0)
+    }
+}
+
+// Each row deleted but one in `leaves`.
+void | IoError | Damaged Thinned(Draws draws, Tables tables, List<Model> models, int leaves) {
+    names = FewNames()
+    for t in 0..<names.Count {
+        for row in models[t].Rows {
+            if draws.Below(leaves) != 0 {
+                DeleteFrom(tables, names[t], row.Key)
+                models[t].Delete(row.Key)
+            }
+        }
+    }
+}
+
+// what is wrong where a call that shortens the file gave `said`
+string | IoError EndsNear(Pages pages, HinderedDisk disk, Shrunk said, int pageBytes) {
+    if said.To != disk.Size() || disk.Size() != pages.Current.Pages * long(pageBytes) {
+        return "it says {said.To} bytes, the file has {disk.Size()} and its head says {pages.Current.Pages} pages"
+    }
+
+    // the store itself used more where the goal was set: the list of the pages that a round wrote
+    most = pages.InUse() + long(pages.Waiting) + Spare(pages) + 32L
+    return pages.Current.Pages <= most ? "" : "{pages.Current.Pages} pages for {pages.InUse()} in use"
+}
+
+// A store that grows and is thinned out `times` times, and made shorter each time in rounds of `most` pages. Between two of them a commit changes rows, a
+// round meets a read or a write that the disk refuses, and the program ends, each by draws.
+ShrinkRun | Stopped | IoError | Damaged ShrinkBy(uint seed, int times, int most, int room) {
+    run = ShrinkRun()
+    draws = Draws(seed * 7727U + 3U)
+    pageBytes = room == Encrypted() ? LeastEncrypted() : 256
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    mut pages = Pages(disk, pageBytes, 0, RoomIn(room))
+    OpenBy(pages, room)
+    models = [Model(), Model(), Model(), Model()]
+    for time in 0..<times {
+        for n in 0..<4 {
+            tables = Tables(pages, pages.Current.Root)
+            PutSome(draws, tables, models, 120, 400, run)
+            pages.Commit(tables.Save(), n % 2 == 0)
+        }
+
+        thinner = Tables(pages, pages.Current.Root)
+        Thinned(draws, thinner, models, 2 + draws.Below(5))
+        pages.Commit(thinner.Save(), draws.Below(2) == 0)
+        stood = disk.Size()
+        mut c = Compacting(pages, most)
+        mut said = Shrunk(0L, -1L)
+        while said.To < 0L {
+            hurts = draws.Below(4)
+            disk.Reads = hurts == 0 ? draws.Below(12) : -1
+            disk.Writes = hurts == 1 ? draws.Below(24) : -1
+            mut refused = false
+            said = c.Round() else {
+                More => Shrunk(0L, -1L)
+                Stopped => return Stopped
+                IoError => {
+                    refused = true
+                    Shrunk(0L, -1L)
+                }
+                Damaged d => return d
+            }
+            disk.Reads = -1
+            disk.Writes = -1
+            run.Rounds = run.Rounds + 1
+            run.Refused = run.Refused + (refused ? 1 : 0)
+            if pages.IsStopped || (refused && draws.Below(3) == 0) {
+                run.Reopened = run.Reopened + 1
+                pages = Pages(disk, UsualPage(), 0)
+                OpenBy(pages, room)
+                c = Compacting(pages, most)
+            }
+
+            if draws.Below(3) == 0 {
+                tables = Tables(pages, pages.Current.Root)
+                PutSome(draws, tables, models, 1 + draws.Below(4), 400, run)
+                pages.Commit(tables.Save(), draws.Below(2) == 0)
+                run.Between = run.Between + 1
+            }
+
+            wrong = Unlike(pages, models)
+            if wrong != "" {
+                run.Wrong = "time {time}, round {run.Rounds}: {wrong}"
+                return run
+            }
+        }
+
+        // once more with nothing beside it, which takes what the commits between left at the end
+        while true {
+            said = Compacting(pages, 1000000).Round() else {
+                More => continue
+            }
+            break
+        }
+
+        run.Shorter = run.Shorter + (disk.Size() < stood ? 1 : 0)
+        mut wrong = EndsNear(pages, disk, said, pageBytes)
+        wrong = wrong == "" ? Unlike(pages, models) : wrong
+        // the head and the map say on the disk what they say here
+        pages = Pages(disk, UsualPage(), 0)
+        OpenBy(pages, room)
+        wrong = wrong == "" ? Unlike(pages, models) : wrong
+        if wrong != "" {
+            run.Wrong = "time {time}, at its end: {wrong}"
+            return run
+        }
+    }
+
+    return run
+}
+
+ShrinkRun Shrinks(uint seed, int times, int most, int room = 0) => ShrinkBy(seed, times, most, room) else {
+    Stopped => BrokenRun("stopped")
+    IoError e => BrokenRun("{e}")
+    Damaged d => BrokenRun("{d.Why} at page {d.Page}")
+}
+
+ShrinkRun BrokenRun(string why) {
+    run = ShrinkRun()
+    run.Wrong = why
+    return run
+}
+
+// eighteen times a file is made shorter and all its rows are read after each round, for which a loaded machine needed more than a minute
+test "a file that is made shorter ends near what stands in it, and no row changes" within 240s {
+    mut run = ShrinkRun()
+    mut shorter = 0
+    mut opened = 0
+    for seed in 1..6 {
+        // from one page a round to all of them
+        run = Shrinks(uint(seed), 3, [1, 7, 40, 1000][seed % 4])
+        check(run.Wrong == "")
+        check(run.Longs >= 150)
+        shorter = shorter + run.Shorter
+        opened = opened + run.Reopened
+    }
+
+    // a file that is thinned out to a half of its rows can be nearly as short as it gets
+    check(shorter >= 15)
+
+    // the last one of 40 pages a round met all of it
+    check(run.Rounds >= 12 && run.Refused >= 2 && run.Between >= 3)
+    check(opened >= 3)
+}
+
+// its many pages are each encrypted, without an instruction for AES in a program for Arm, where a loaded machine needed more than a minute
+test "an encrypted file is made shorter" within 240s {
+    run = Shrinks(3U, 2, 40, Encrypted())
+    check(run.Wrong == "")
+    check(run.Shorter == 2)
+}
+
+// What stands on the pages of a store in which each of `count` rows has so many bytes, and all but one in ten are gone.
+Pages | Stopped | IoError | Damaged Sparse(Disk disk, int count, Model model, int bytes = 900) {
+    pages = Pages(disk, UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    draws = Draws(11U)
+    tree = tables.Of("t")
+    for i in 0..<count {
+        row = Row(KeyBytes(long(i)), LongOf(draws, bytes))
+        tree.Put(row.Key, row.Value)
+        model.Put(row.Key, row.Value)
+    }
+
+    pages.Commit(tables.Save(), true)
+    for i in 0..<count {
+        if i % 10 != 9 {
+            tree.Delete(KeyBytes(long(i)))
+            model.Delete(KeyBytes(long(i)))
+        }
+    }
+
+    pages.Commit(tables.Save(), true)
+    return pages
+}
+
+List<Row> | IoError | Damaged SparseRows(Pages pages) => Tables(pages, pages.Current.Root).Of("t").From(Bytes(), 1000000)
+
+Shrunk | Stopped | IoError | Damaged AllRounds(Compacting c) {
+    while true {
+        return c.Round() else {
+            More => continue
+        }
+    }
+}
+
+// What a state that is held says over a call that shortens the file, how long the file is after it, and after one more once the state is let go of.
+string | Stopped | IoError | Damaged HeldOver() {
+    disk = TestDisk(Bytes(), Recorded())
+    model = Model()
+    pages = Sparse(disk, 300, model)
+    v = pages.Hold()
+    held = model.Rows
+    size = disk.Size()
+    // each row anew, so that the pages which the held state has are of no other use
+    tables = Tables(pages, pages.Current.Root)
+    for row in held {
+        tables.Of("t").Put(row.Key, KeyBytes(7L))
+    }
+
+    pages.Commit(tables.Save(), true)
+    c = Compacting(pages, 10)
+    first = AllRounds(c)
+    if ReadOnlyTables(pages, v).Of("t").From(Bytes(), 1000000) != held {
+        return "the held state says other rows"
+    }
+
+    pages.Release(v)
+    second = AllRounds(c)
+    rows = SparseRows(pages)
+    if rows.Count != held.Count || (from r in rows any r.Value != KeyBytes(7L)) {
+        return "the rows are others"
+    }
+
+    // each call says how long the file was where it began
+    third = AllRounds(c)
+    froms = first.From == size && second.From == first.To && third.From == second.To
+    // 300 rows of 900 bytes and 30 of them, in pages of 4 KiB
+    return froms && first.To <= size && second.To < 60L * 4096L ? "ok" : "{size}, {first}, {second}, {third}"
+}
+
+string SaidOfHeld() => HeldOver() else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => "{d.Why} at page {d.Page}"
+}
+
+test "a state that is held is read on while the file is made shorter, and its pages go with the next call" {
+    check(SaidOfHeld() == "ok")
+}
+
+// A store of 100 tables of one row each, behind the pages of a table that is gone.
+Pages | Stopped | IoError | Damaged SmallTables(Disk disk) {
+    pages = Pages(disk, UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    for i in 0..<1000 {
+        tables.Of("bulk").Put(KeyBytes(long(i)), LongOf(Draws(5U), 900))
+    }
+
+    pages.Commit(tables.Save(), true)
+    for i in 0..<100 {
+        tables.Of("t{i}").Put(KeyBytes(1L), KeyBytes(long(i)))
+    }
+
+    pages.Commit(tables.Save(), true)
+    for i in 0..<1000 {
+        tables.Of("bulk").Delete(KeyBytes(long(i)))
+    }
+
+    pages.Commit(tables.Save(), true)
+    return pages
+}
+
+// The pages of the file and those in use after rounds of five pages over two tables of which nine in ten rows are gone, each key of the first one behind all
+// of the second. The first one has the empty name.
+List<long> | Stopped | IoError | Damaged TwoTables() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    for i in 0..<800 {
+        tables.Of(i < 400 ? "" : "b").Put(KeyBytes(long(i < 400 ? 1000 + i : i - 400)), LongOf(Draws(5U), 900))
+    }
+
+    pages.Commit(tables.Save(), true)
+    for i in 0..<800 {
+        if i % 10 != 9 {
+            tables.Of(i < 400 ? "" : "b").Delete(KeyBytes(long(i < 400 ? 1000 + i : i - 400)))
+        }
+    }
+
+    pages.Commit(tables.Save(), true)
+    AllRounds(Compacting(pages, 5))
+    return [pages.Current.Pages, pages.InUse() + Spare(pages)]
+}
+
+test "a round that goes on in one table begins the one after it at its first key" {
+    said = TwoTables() else {
+        else => throw "it met an error"
+    }
+    check(said[0] <= said[1] + 5L)
+}
+
+// 300 rows of 900 bytes, each put anew
+void | Stopped | IoError | Damaged AllAnew(Pages pages, uint seed) {
+    tables = Tables(pages, pages.Current.Root)
+    for i in 0..<300 {
+        tables.Of("t").Put(KeyBytes(long(i)), LongOf(Draws(seed), 900))
+    }
+
+    pages.Commit(tables.Save(), true)
+}
+
+// How long the file is before a call and after it, where a state that is held uses one half of its pages and the current one the other.
+Shrunk | Stopped | IoError | Damaged OverHalf() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open()
+    AllAnew(pages, 1U)
+    v = pages.Hold()
+    AllAnew(pages, 2U)
+    said = AllRounds(Compacting(pages, 10))
+    pages.Release(v)
+    return said
+}
+
+test "a call over a state that is held does not make the file longer" {
+    said = OverHalf() else {
+        else => throw "it met an error"
+    }
+    check(said.To <= said.From)
+}
+
+// How many pages a second call takes off a file of 6,000 rows, put in one scattered order into pages of 256 bytes, of which draws take two in three away. Its tree has
+// more branches than the pages that are left free for a round, so one pass leaves about 100 pages.
+long | Stopped | IoError | Damaged LeftByACall(uint seed) {
+    draws = Draws(seed)
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    for time in 0..<20 {
+        tables = Tables(pages, pages.Current.Root)
+        for i in 0..<300 {
+            tables.Of("t").Put(KeyBytes(long((time * 300 + i) * 7919 % 6000)), LongOf(draws, 40))
+        }
+
+        pages.Commit(tables.Save(), true)
+    }
+
+    thinner = Tables(pages, pages.Current.Root)
+    for i in 0..<6000 {
+        if draws.Below(3) > 0 {
+            thinner.Of("t").Delete(KeyBytes(long(i)))
+        }
+    }
+
+    pages.Commit(thinner.Save(), true)
+    AllRounds(Compacting(pages, 100))
+    again = AllRounds(Compacting(pages, 100))
+    return (again.From - again.To) / 256L
+}
+
+test "a second call takes hardly anything off a file" within 60s {
+    for seed in 1..4 {
+        left = LeftByACall(uint(seed)) else {
+            else => throw "it met an error"
+        }
+        check(left <= 16L)
+    }
+}
+
+// How many rounds a call has where a block writes all 200 rows anew behind each of them, which takes more pages than the call leaves free. At most 1,000.
+int | Stopped | IoError | Damaged RoundsBesideWrites() {
+    pages = Sparse(TestDisk(Bytes(), Recorded()), 2000, Model())
+    c = Compacting(pages, 5)
+    mut rounds = 0
+    while rounds < 1000 {
+        c.Round() else {
+            More => {
+                rounds = rounds + 1
+                tables = Tables(pages, pages.Current.Root)
+                for i in 0..<200 {
+                    tables.Of("t").Put(KeyBytes(long(i * 10 + 9)), LongOf(Draws(uint(rounds)), 900))
+                }
+
+                pages.Commit(tables.Save(), true)
+                continue
+            }
+        }
+        break
+    }
+
+    return rounds
+}
+
+test "a call ends though rows are written between all its rounds" within 60s {
+    rounds = RoundsBesideWrites() else {
+        else => throw "it met an error"
+    }
+    check(rounds < 1000)
+}
+
+// How many whole pages the longest round wrote, how many rounds there were, what a call after the last one asked the disk to change, after how many rounds
+// the disk had not all, and how many reads the round with the most of them made.
+List<int> | Stopped | IoError | Damaged InRounds(int most, int bytes) {
+    log = Recorded()
+    mut disk = HinderedDisk(TestDisk(Bytes(), log))
+    pages = bytes == 0 ? SmallTables(disk) : Sparse(disk, 400, Model(), bytes)
+    c = Compacting(pages, most)
+    mut longest = 0
+    mut rounds = 0
+    mut open = 0
+    mut reads = 0
+    mut more = true
+    while more {
+        if rounds > 1000 {
+            throw "the rounds come no further"
+        }
+
+        before = log.All.Count
+        more = false
+        // it counts down from there, and refuses none
+        disk.Reads = -1
+        c.Round() else {
+            More => {
+                rounds = rounds + 1
+                more = true
+                Shrunk(0L, 0L)
+            }
+        }
+        // the last one too, which ends the call
+        written = from a in log.All[before..<log.All.Count] where a.Bytes.Count == UsualPage() count
+        longest = written > longest ? written : longest
+        open = open + (pages.ForceIn() == null ? 0 : 1)
+        reads = -1 - disk.Reads > reads ? -1 - disk.Reads : reads
+    }
+
+    before = log.All.Count
+    AllRounds(c)
+    return [longest, rounds, log.All.Count - before, open, reads]
+}
+
+test "a round is one commit of a bounded number of pages, and a file that is short already is left alone" {
+    // rows in their leaves, rows of which one leaf names forty, each on three pages and one that names them, and tables of one leaf each
+    for bytes in [900, 9000, 0] {
+        // a round of one page has none left where it is at the first leaf, and takes something from it all the same
+        for most in [1, 5] {
+            said = InRounds(most, bytes) else {
+                else => throw "it met an error"
+            }
+
+            // a leaf or a value more than asked for, the nodes over them, and what the store needs for itself
+            check(said[0] >= most && said[0] <= (most == 1 ? 10 : 11))
+            check(said[1] >= 4)
+            check(said[2] == 0 && said[3] == 0)
+            // one value of a few pages takes all that these rounds have, the page of its names among them
+            check(said[4] <= 5)
+        }
+    }
+}
+
+// A store with a value of 400 pages behind one of a few, which has its pages before that one and at one length only its list behind it. Then the long one goes
+// and the file is made shorter.
+string | Stopped | IoError | Damaged ListsBehind() {
+    mut lists = 0
+    for size in 20..60 {
+        pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+        pages.Open()
+        tables = Tables(pages, NoPage())
+        tree = tables.Of("t")
+        tree.Put(KeyBytes(1L), LongOf(Draws(1U), 30 * 256))
+        tree.Put(KeyBytes(2L), LongOf(Draws(2U), 400 * 256))
+        pages.Commit(tables.Save(), true)
+        tree.Delete(KeyBytes(1L))
+        pages.Commit(tables.Save(), true)
+        content = LongOf(Draws(3U), size * 256)
+        tree.Put(KeyBytes(3L), content)
+        pages.Commit(tables.Save(), true)
+        value = tree.Find(KeyBytes(3L)) else {
+            Missing => return "{size}: the value is not there"
+        }
+        on = pages.PagesOf(value.Raw)
+        // the list names the pages that hold the value
+        lists = lists + ((from r in on.Pages any r.Page >= 400L) && !(from r in on.Names any r.Page >= 400L) ? 1 : 0)
+        tree.Delete(KeyBytes(2L))
+        pages.Commit(tables.Save(), true)
+        AllRounds(Compacting(pages, 10))
+        most = pages.InUse() + Spare(pages) + 8L
+        if pages.Current.Pages > most {
+            return "{size}: {pages.Current.Pages} pages for {pages.InUse()} in use"
+        }
+
+        after = Tables(pages, pages.Current.Root).Of("t").Get(KeyBytes(3L)) else {
+            Missing => return "{size}: the value is gone"
+        }
+        if after != content {
+            return "{size}: the value is another"
+        }
+    }
+
+    return lists > 0 ? "ok" : "no list stood alone behind the value"
+}
+
+// A store with one value of 2,000 pages and the 100 of its list behind two others, of so many pages each. The two go, one after the other, and the file is
+// made shorter behind each: "" where that takes off what the value does not need, and it is the same.
+string | Stopped | IoError | Damaged LongBehind(List<int> others) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    tree = tables.Of("t")
+    for i in 0..<others.Count {
+        tree.Put(KeyBytes(long(i)), LongOf(Draws(uint(i)), others[i] * 256))
+        pages.Commit(tables.Save(), true)
+    }
+
+    content = LongOf(Draws(9U), 2000 * 256)
+    tree.Put(KeyBytes(9L), content)
+    pages.Commit(tables.Save(), true)
+    for i in 0..<others.Count {
+        now = Tables(pages, pages.Current.Root)
+        now.Of("t").Delete(KeyBytes(long(i)))
+        pages.Commit(now.Save(), true)
+        AllRounds(Compacting(pages, 10))
+        if pages.Current.Pages > pages.InUse() + Spare(pages) + 8L {
+            return "without {i + 1}: {pages.Current.Pages} pages for {pages.InUse()} in use"
+        }
+    }
+
+    after = Tables(pages, pages.Current.Root).Of("t").From(Bytes(), 10)
+    return after == [Row(KeyBytes(9L), content)] ? "" : "other rows"
+}
+
+test "a value of more pages than are free before it moves" within 60s {
+    // none of its pages is behind the end that the call aims at, or its list, or some of them, or most
+    for first in [1, 35, 60, 300, 1500] {
+        // the first pages of the value stand last in the file then, and one of them has most of the list written anew
+        for second in [1, 30, 33, 40] {
+            said = LongBehind([first, second]) else {
+                else => throw "it met an error"
+            }
+            check(said == "")
+        }
+    }
+}
+
+// What a call with rounds of 20 pages does with a value of 300 behind rows that go, where a block puts a row in behind each round, and behind the third one
+// does with the value what `then` says: how many rounds there were, how many pages the longest wrote, how many of them left a part of the value behind the
+// place that they aimed at, and "" where the rows are the right ones and the file ends near what is in use.
+data InParts(int Rounds, int Longest, int Within, string Wrong)
+
+InParts | Stopped | IoError | Damaged PartByPart(string then) {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), 256)
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    tree = tables.Of("t")
+    tree.Put(KeyBytes(1L), LongOf(Draws(1U), 400 * 256))
+    pages.Commit(tables.Save(), true)
+    mut content = LongOf(Draws(2U), 300 * 256)
+    tree.Put(KeyBytes(500L), content)
+    pages.Commit(tables.Save(), true)
+    tree.Delete(KeyBytes(1L))
+    pages.Commit(tables.Save(), true)
+
+    c = Compacting(pages, 20)
+    aimed = pages.InUse() + Spare(pages)
+    mut rows = List<Row>()
+    mut rounds = 0
+    mut longest = 0
+    mut within = 0
+    mut more = true
+    while more {
+        before = log.All.Count
+        more = false
+        c.Round() else {
+            More => {
+                more = true
+                Shrunk(0L, 0L)
+            }
+        }
+        wrote = from a in log.All[before..<log.All.Count] where a.Bytes.Count == 256 count
+        rounds = rounds + 1
+        longest = wrote > longest ? wrote : longest
+        store = Tables(pages, pages.Current.Root)
+        now = store.Of("t")
+        found = now.Find(KeyBytes(500L)) else {
+            Missing => LeafValue(Bytes(), false)
+        }
+        if found.Apart {
+            on = pages.PagesOf(found.Raw).Names
+            within = within + ((from r in on any r.Page < aimed) && (from r in on any r.Page >= aimed + 20L) ? 1 : 0)
+        }
+
+        if rounds <= 30 {
+            row = Row(KeyBytes(long(1000 + rounds)), LongOf(Draws(uint(rounds)), 60))
+            now.Put(row.Key, row.Value)
+            rows.Add(row)
+            if rounds == 3 {
+                match then {
+                    "goes" => {
+                        content = Bytes()
+                        now.Delete(KeyBytes(500L))
+                    }
+                    "gets shorter" => {
+                        content = LongOf(Draws(9U), 2 * 256)
+                        now.Put(KeyBytes(500L), content)
+                    }
+                    "is another" => {
+                        content = LongOf(Draws(9U), 310 * 256)
+                        now.Put(KeyBytes(500L), content)
+                    }
+                    else => {
+                    }
+                }
+            }
+
+            pages.Commit(store.Save(), true)
+        }
+    }
+
+    // once more with nothing beside it, which takes what the blocks left at the end
+    AllRounds(Compacting(pages, 20))
+    after = Tables(pages, pages.Current.Root).Of("t").From(Bytes(), 1000)
+    mut wanted = List<Row>()
+    if content.Count > 0 {
+        wanted.Add(Row(KeyBytes(500L), content))
+    }
+
+    wanted.AddRange(rows)
+    near = pages.Current.Pages <= pages.InUse() + Spare(pages) + 8L
+    return InParts(rounds, longest, within, after != wanted ? "other rows" : near ? "" : "{pages.Current.Pages} pages for {pages.InUse()} in use")
+}
+
+test "a value of more pages than a round takes moves in several, and blocks go in between them" within 60s {
+    for then in ["stays", "goes", "gets shorter", "is another"] {
+        said = PartByPart(then) else {
+            else => throw "it met an error"
+        }
+        check(said.Wrong == "")
+        // its list has 15 pages, which each part writes at most once, and the nodes over it and the store's own come to it
+        check(said.Longest <= 20 + 15 + 8)
+        check(said.Rounds >= (then == "stays" ? 15 : 3) && said.Within >= 2)
+    }
+}
+
+// How many rounds go through a value of 300 pages at the key 1 that aim at the first page of the file, before which nothing can go, where one before them was
+// through with so many pages of the value at `key`.
+int | Stopped | IoError | Damaged WithoutRoom(Bytes key, int behind) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    first = Tables(pages, NoPage())
+    first.Of("t").Put(KeyBytes(1L), LongOf(Draws(1U), 300 * 256))
+    pages.Commit(first.Save(), true)
+    mut rounds = 0
+    mut place = Reached("t".Bytes, key, behind)
+    while rounds < 100 {
+        rounds = rounds + 1
+        tables = Tables(pages, pages.Current.Root)
+        next = tables.Move(Moving(1L, 5), place) else {
+            Through => return rounds
+        }
+        place = next
+        pages.Commit(tables.Save(), true)
+    }
+
+    return rounds
+}
+
+test "each round comes further in a value, though what it writes stands behind the place it aims at too" {
+    // each takes as many pages of it as its list has, and one that was in a value which is gone goes on at the first page of the one behind that
+    for from in [Reached(Bytes(), KeyBytes(1L)), Reached(Bytes(), KeyBytes(1L), 285), Reached(Bytes(), KeyBytes(0L), 285)] {
+        rounds = WithoutRoom(from.Key, from.Behind) else {
+            else => throw "it met an error"
+        }
+        check(rounds == (from == Reached(Bytes(), KeyBytes(1L), 285) ? 1 : 300 / 15))
+    }
+}
+
+test "the list of a value moves where the value itself does not have to" {
+    said = ListsBehind() else {
+        else => throw "it met an error"
+    }
+    check(said == "ok")
+}
+
+// How many whole pages the rounds after the first one write where a block put 300 rows of 900 bytes in behind that one, how many pages are in use then, and
+// how many the file has.
+List<long> | Stopped | IoError | Damaged WithMore() {
+    log = Recorded()
+    pages = Sparse(TestDisk(Bytes(), log), 1000, Model())
+    c = Compacting(pages, 5)
+    c.Round() else {
+        More => Shrunk(0L, 0L)
+    }
+    tables = Tables(pages, pages.Current.Root)
+    for i in 0..<300 {
+        tables.Of("t").Put(KeyBytes(long(2000 + i)), LongOf(Draws(3U), 900))
+    }
+
+    pages.Commit(tables.Save(), true)
+    before = log.All.Count
+    AllRounds(c)
+    return [long(from a in log.All[before..<log.All.Count] where a.Bytes.Count == UsualPage() count), pages.InUse(), pages.Current.Pages]
+}
+
+// A call whose first force the disk refuses, and the one after it, on the store that was opened again; then rows that come and go, a call that nobody asks for
+// its second round, more rows, and a call that begins. Of both calls how long they say the file was, how long it was, and how many pages it has more than are
+// in use; and `[0]` where the first one met no refusal or the one that was left had nothing more to do.
+List<long> | Stopped | IoError | Damaged AfterOneThatEnded() {
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    model = Model()
+    pages = Sparse(disk, 400, model)
+    c = Compacting(pages, 1)
+    // something that the disk does not have
+    tables = Tables(pages, pages.Current.Root)
+    tables.Of("t").Put(KeyBytes(1000L), KeyBytes(1L))
+    pages.Commit(tables.Save(), false)
+    first = disk.Size()
+    disk.Forces = 0
+    mut refused = false
+    c.Round() else {
+        More => return [0L]
+        IoError => {
+            refused = true
+            Shrunk(0L, 0L)
+        }
+    }
+    if !refused {
+        return [0L]
+    }
+
+    pages.OpenAgain()
+    mut said = AllRounds(c)
+    mut all = [said.From, first, pages.Current.Pages - pages.InUse()]
+
+    more = Tables(pages, pages.Current.Root)
+    draws = Draws(5U)
+    for i in 0..<400 {
+        more.Of("t").Put(KeyBytes(long(i)), LongOf(draws, 900))
+    }
+
+    pages.Commit(more.Save(), true)
+    fewer = Tables(pages, pages.Current.Root)
+    for i in 0..<200 {
+        fewer.Of("t").Delete(KeyBytes(long(i)))
+    }
+
+    pages.Commit(fewer.Save(), true)
+    left = c.Round() else {
+        More => Shrunk(0L, 0L)
+    }
+    if left != Shrunk(0L, 0L) {
+        return [0L]
+    }
+
+    // the file grows
+    again = Tables(pages, pages.Current.Root)
+    for i in 1001..1600 {
+        again.Of("t").Put(KeyBytes(long(i)), LongOf(draws, 900))
+    }
+
+    pages.Commit(again.Save(), true)
+    second = disk.Size()
+    said = c.Round(true) else {
+        More => AllRounds(c)
+    }
+    all.AddRange([said.From, second, pages.Current.Pages - pages.InUse()])
+    return all
+}
+
+test "a call begins anew after one that the disk refused, and after one that was left in the middle" {
+    said = AfterOneThatEnded() else {
+        else => throw "it met an error"
+    }
+    check(said.Count == 6 && said[0] == said[1] && said[3] == said[4])
+    // four and five
+    check(said[2] < 60L && said[5] < 60L)
+}
+
+test "rows that come in while the file is made shorter are not moved for it" {
+    said = WithMore() else {
+        else => throw "it met an error"
+    }
+    // 156 pages, and 680 where the goal stays as the block found it
+    check(said[0] < 300L)
+    check(said[2] <= said[1] + 60L)
+}
+
+// A table and the tree of the names, of which only that tree stands behind the goal: whether each stands elsewhere after it.
+List<bool> | Stopped | IoError | Damaged OnlyNames() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    tables.Of("t").Put(KeyBytes(1L), KeyBytes(2L))
+    pages.Commit(tables.Save(), true)
+    names = pages.Current.Root
+    now = Tables(pages, names)
+    row = now.Of("t").Top.Ref
+    now.Move(Moving(names.Page, 100), Reached(Bytes(), Bytes())) else {
+        Through => Reached(Bytes(), Bytes())
+    }
+    root = now.Save()
+    return [row.Page < names.Page, now.Of("t").Top.Ref != row, root != names]
+}
+
+test "the tree of the names moves where no table does" {
+    said = OnlyNames() else {
+        else => throw "it met an error"
+    }
+    check(said == [true, false, true])
+}
+
+// A call that shortens the file, cut after each request.
+Cuts | Stopped | IoError | Damaged ShrinkCut(uint seed, int most) {
+    log = Recorded()
+    disk = TestDisk(Bytes(), log)
+    model = Model()
+    // four rows a page: a file that is much longer than the room a round needs
+    pages = Sparse(disk, 240, model)
+    start = log.All.Count
+    size = disk.Size()
+    // a commit that the disk may not have is under it
+    tables = Tables(pages, pages.Current.Root)
+    tables.Of("t").Put(KeyBytes(5L), KeyBytes(5L))
+    old = model.Rows
+    model.Put(KeyBytes(5L), KeyBytes(5L))
+    pages.Commit(tables.Save(), false)
+    done = [Done(0, start, true, Sums(old)), Done(start, log.All.Count, false, Sums(model.Rows))]
+    AllRounds(Compacting(pages, most))
+    if disk.Size() >= size {
+        return Cuts(0, 0, "the file is no shorter")
+    }
+
+    return CutEach(seed, log, done, Draws(seed), after => {
+        rows = SparseRows(after)
+        // and what is there can be made shorter again
+        AllRounds(Compacting(after, 1000)) else {
+            Stopped => return Damaged(0L, "stopped")
+        }
+        return SparseRows(after) == rows ? rows : List<Row>()
+    })
+}
+
+test "a disk cut while its file is made shorter has all rows, before the cut of the file and after it" within 60s {
+    for seed in 1..2 {
+        cuts = ShrinkCut(uint(seed), 6 * seed) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw "{d.Why} at page {d.Page}"
+        }
+
+        check(cuts.Wrong == "")
+        check(cuts.Disks >= 200)
+    }
+}
+
+// Two blocks that began before the file was made shorter and end after it: one read a long value, which moved, and one a short one, whose leaf did. How each
+// ends, and how the next run of the one that lost does.
+string | Stopped | IoError | Damaged BlocksOver() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    t = tables.Of("t")
+    // the first ones go, and leave the room
+    for i in 0..<60 {
+        t.Put(KeyBytes(long(i)), LongOf(Draws(1U), 9000))
+    }
+
+    pages.Commit(tables.Save(), true)
+    for i in 0..<40 {
+        t.Put(KeyBytes(long(100 + i)), LongOf(Draws(2U), i == 7 ? 9000 : 900))
+    }
+
+    pages.Commit(tables.Save(), true)
+    for i in 0..<60 {
+        t.Delete(KeyBytes(long(i)))
+    }
+
+    pages.Commit(tables.Save(), true)
+    writers = Writers(pages, Summing())
+    apart = writers.Begin()
+    plain = writers.Begin()
+    first = apart.In("t").Get(KeyBytes(107L)) else {
+        Missing => return "no long row"
+    }
+    second = plain.In("t").Get(KeyBytes(108L)) else {
+        Missing => return "no short row"
+    }
+    apart.In("t").Put(KeyBytes(1L), KeyBytes(1L))
+    plain.In("t").Put(KeyBytes(2L), KeyBytes(2L))
+    from = pages.Length()
+    // the two blocks hold the state before it, so the file does not get shorter
+    moved = AllRounds(Compacting(pages, 1000))
+    ends = writers.End([plain, apart], true)
+    mut said = "{ends[0].How} {ends[1].How} {first.Count} {second.Count} {moved.To >= from}"
+    again = ends[1].Again
+    if again == null {
+        return "{said}, and no next run"
+    }
+
+    run = writers.Start(again) else {
+        Waits => return "{said}, and it waits"
+    }
+    third = run.In("t").Get(KeyBytes(107L)) else {
+        Missing => return "no long row"
+    }
+    run.In("t").Put(KeyBytes(1L), KeyBytes(1L))
+    said = "{said}, {writers.End([run], true)[0].How} {third == first}"
+    shorter = AllRounds(Compacting(pages, 1000))
+    return "{said} {shorter.To < from}"
+}
+
+string SaidOfBlocks() => BlocksOver() else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => "{d.Why} at page {d.Page}"
+}
+
+test "a block goes in over a file that is made shorter, and one that read a long value which moved runs once more" {
+    check(SaidOfBlocks() == "Went Lost 9000 900 true, Went true true")
+}

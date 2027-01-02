@@ -1,0 +1,88 @@
+// expect: output
+// | byte: 0 wrong
+// | bool: 0 wrong
+// | int: 0 wrong
+// | int?: 0 wrong
+// | long: 0 wrong
+// | string: 0 wrong
+// | Pair: 0 wrong
+// | Named: 0 wrong
+// | Wide: 0 wrong
+// | List<int>: 0 wrong
+// | [30, 10, 20] [10, 20, 30]
+// rules: X8, M3
+
+data Pair(int A, int B)
+
+data Named(string Name, long At)
+
+data Wide(long A, long B, long C, string Name)
+
+// the items in the order of their keys from 0 to 6, those of one key in the order they stood in
+List<T> Ordered<T>(List<T> xs, (T) => int key) {
+    mut out = List<T>()
+    for k in 0..6 {
+        for x in xs {
+            if key(x) == k {
+                out.Add(x)
+            }
+        }
+    }
+
+    return out
+}
+
+string Said<T>(List<T> xs, (T) => string text) {
+    mut parts = List<string>()
+    for x in xs {
+        parts.Add(text(x))
+    }
+
+    return string.Join(" ", parts)
+}
+
+// lists of 0 to 90 items sorted by an `int`, whose pair with a position takes 8 bytes, by a `byte`, 8 as well, by a `long`, 16, and by a
+// `string`, 24, beside the order written out
+void Sorted<T>(string name, (int) => T make, (T) => int key, (T) => string text) {
+    mut wrong = 0
+    for n in 0..90 {
+        mut xs = List<T>()
+        for i in 0..<n {
+            xs.Add(make((i * 37 + n * 11) % 101))
+        }
+
+        right = Said(Ordered(xs, key), text)
+        mut a = xs
+        a.SortBy(key)
+        mut b = xs
+        b.SortBy(x => byte(key(x)))
+        mut c = xs
+        c.SortBy(x => long(key(x)))
+        mut d = xs
+        d.SortBy(x => "key {key(x)}")
+        for sorted in [a, b, c, d] {
+            if Said(sorted, text) != right {
+                wrong = wrong + 1
+            }
+        }
+    }
+
+    print("{name}: {wrong} wrong")
+}
+
+Sorted("byte", i => byte(i), x => int(x) % 7, x => "{x}")
+Sorted("bool", i => i % 3 == 0, x => x ? 4 : 2, x => "{x}")
+Sorted("int", i => i, x => x % 7, x => "{x}")
+Sorted("int?", i => i % 5 == 0 ? null : i, x => x == null ? 3 : x % 7, x => "{x}")
+Sorted("long", i => long(i) * 10000000000L, x => int(x / 10000000000L) % 7, x => "{x}")
+Sorted("string", i => "text {i}", x => x.Bytes.Count % 7, x => x)
+Sorted("Pair", i => Pair(i, i + 1), x => x.B % 7, x => "{x}")
+Sorted("Named", i => Named("n{i}", long(i)), x => int(x.At) % 7, x => "{x}")
+Sorted("Wide", i => Wide(long(i), 1L, 2L, "w{i}"), x => int(x.A) % 7, x => "{x}")
+Sorted("List<int>", i => [i, i], x => x[0] % 7, x => "{x}")
+
+// a list another value holds is copied before its items move (M3)
+kept = [30, 10, 20]
+mut moved = kept
+moved.SortBy(x => x)
+print("{kept} {moved}")

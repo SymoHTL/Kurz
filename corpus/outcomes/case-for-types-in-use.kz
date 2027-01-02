@@ -1,0 +1,31 @@
+// expect: output
+// | no row holds a chair
+// | in use
+// rules: O12, T33
+
+data Table<K, V>(string Name)
+data StillUsed
+
+data User(string Name)
+data Order(long Number, User Buyer)
+data Item(string Name)
+
+data Shop(Table<int, User> Users, Table<long, Order> Orders, Table<string, Item> Items)
+
+// Only a row that a row of another table can hold is in use, here a `User`.
+void | StillUsed when (Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<V>()) > 0) > 0) Free<V>(V row, bool held) {
+    match Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<V>()) > 0) > 0 {
+        true => {
+            if held {
+                return StillUsed
+            }
+        }
+        false => { }
+    }
+}
+
+Free(Item("chair"), true)
+print("no row holds a chair")
+Free(User("Ann"), true) else {
+    StillUsed => print("in use")
+}

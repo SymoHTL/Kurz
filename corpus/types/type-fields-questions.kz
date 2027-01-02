@@ -1,0 +1,26 @@
+// expect: output
+// | id 7
+// | text Ann
+// | text Graz
+// | 1 2 0
+// rules: T33
+
+data KeyAttribute : Attribute
+
+data User([Key] int Id, string Name, string Town)
+
+// takes no text, so that a copy that read it for a `string` would not build
+string Whole(int n) => "id {n}"
+
+void Show<T>(T row) {
+    for f in T.Fields {
+        match f.Has<KeyAttribute>() {
+            true => print(Whole(f.Get(row)))
+            false => print("text {f.Get(row)}")
+        }
+    }
+
+    print("{T.Fields.Count(f => f.Has<KeyAttribute>())} {T.Fields.Count(f => f.Is<string>())} {T.Fields.Count(f => f.Is<long>())}")
+}
+
+Show(User(7, "Ann", "Graz"))

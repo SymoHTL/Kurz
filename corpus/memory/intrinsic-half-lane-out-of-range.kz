@@ -1,0 +1,10 @@
+// expect: error lane-out-of-range at 9
+// rules: R18
+
+// the `index` of `ExtractVector64` names one of the eight lanes of its vectors
+a = Vector64.Create(byte(1))
+b = Vector64.Create(byte(2))
+if Arm.AdvSimd.IsSupported {
+    // eight bytes from the ninth on
+    print(Arm.AdvSimd.ExtractVector64(a, b, 8).GetElement(0))
+}

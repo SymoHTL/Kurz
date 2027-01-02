@@ -1,0 +1,205 @@
+// A store in which every page but the first and its copy is encrypted with AES-256-GCM (XAES-256-GCM, whose number has 24 bytes). It has a key of its own,
+// drawn when it is made, and the first page and its copy hold that key encrypted with the one the program gives, so that a change of the program's key writes
+// no other page.
+
+// what a program says in the place of a key: the pages stand in the file as they are
+pub data Plain
+
+// The key given is none of the store's.
+pub data WrongKey
+
+// A key was given, and the store stands in the clear.
+pub data NotEncrypted
+
+// No key was given, and the store is encrypted, which it is in a copy too.
+pub data KeyNeeded
+
+// The store has as many keys as its first page holds, six.
+pub data KeysFull
+
+// The key is the store's only one, without which nobody opens it.
+pub data LastKey
+
+// how the first page names the two kinds
+uint InClear() => 0U
+uint WithAes() => 1U
+
+int KeyBytes() => 32
+int TagBytes() => 16
+int NumberBytes() => 24
+
+// what an encrypted text is longer than the plain one: the tag and the number, both behind it
+int CoverBytes() => TagBytes() + NumberBytes()
+
+// The key of its own that a store has its pages under, for an opening that goes on whatever became of the program's key since the one before it.
+data StoreKey(Secret<Bytes> Own)
+
+// Encrypts for one opening of a store. Each text has a number of its own: 16 bytes drawn here, then a count, so none comes twice under the
+// key, where one made of the page and the commit would after a crash.
+class Cipher(Secret<Bytes> Key) {
+    Bytes drawn = SecureRandom.Bytes(16)
+    mut long given = 0L
+
+    // The content as it stands in the page, `CoverBytes` longer. It opens in no other page.
+    pub Bytes Encrypt(long page, Bytes content) {
+        given = given + 1L
+        mut number = drawn
+        PutLong(mut number, given)
+        mut text = XAesGcm.Encrypt(Key, number, content, Place(page))
+        text.AddRange(number)
+        return text
+    }
+
+    // The content, or `null` where the bytes are not what this store wrote in this page.
+    pub Bytes? Decrypt(long page, Bytes text) {
+        if text.Count < CoverBytes() {
+            return null
+        }
+
+        at = text.Count - NumberBytes()
+        match XAesGcm.Decrypt(Key, text[at..<text.Count], text[0..<at], Place(page)) {
+            Bytes content => return content
+            Tampered => return null
+        }
+    }
+
+    Bytes Place(long page) {
+        mut b = Bytes()
+        PutLong(mut b, page)
+        return b
+    }
+}
+
+// The keys have the second sector of the first page: a count that each change of them raises; the store's key once for each key of its program, encrypted
+// with that one; and a checksum, which tells damaged keys from a wrong one. Without them nobody reads the store, so the page behind the heads holds the
+// first two sectors once more. The copy is written first, and the first page once the disk has it: a write that the power cuts can take one of them, with
+// everything its sector holds, and the other one is whole.
+int KeysAt() => 512
+int KeysEnd() => 1024
+long CopyPage() => long(Heads() + 1)
+
+int SlotBytes() => KeyBytes() + CoverBytes()
+int SlotAt(int slot) => KeysAt() + 8 + (slot - 1) * SlotBytes()
+
+// how many keys that sector holds
+int MostKeys() => 6
+
+// the least page with which the first page and its copy never stand in one sector of 4 KiB
+int LeastEncrypted() => 2048
+
+// The store's key encrypted with `key`, bound to what the first page says.
+Bytes Slot(Secret<Bytes> key, Secret<Bytes> own, Bytes first) {
+    number = SecureRandom.Bytes(NumberBytes())
+    mut b = XAesGcm.Encrypt(key, number, own.Declassify(), first)
+    b.AddRange(number)
+    return b
+}
+
+// These first two sectors after a change: with `text` in the slot, a key, or zeros where one goes. No opening takes the largest number of changes, which only
+// a file that somebody forged comes to.
+Bytes | Damaged WithSlot(Bytes page, int slot, Bytes text) {
+    changes = LongAt(page, KeysAt())
+    if changes == long.MaxValue - 1L {
+        return Damaged(0L, "the keys have a number that no change comes after")
+    }
+
+    mut b = page[0..<KeysAt()]
+    PutLong(mut b, changes + 1L)
+    for i in 1..MostKeys() {
+        b.AddRange(i == slot ? text : page[SlotAt(i)..<SlotAt(i) + SlotBytes()])
+    }
+
+    b = Filled(b, KeysEnd() - 4)
+    PutUint(mut b, Crc32.Hash(b[KeysAt()..<KeysEnd() - 4]))
+    return b
+}
+
+// The first two sectors of the first page, or of its copy, as they were read.
+class Keys(Bytes Page) {
+    // whether they are what was written: no change comes after the largest number
+    pub bool Whole => Page.Count == KeysEnd() && Foreign(Page) == "" && CipherOf(Page) == WithAes() &&
+        UintAt(Page, KeysEnd() - 4) == Crc32.Hash(Page[KeysAt()..<KeysEnd() - 4]) && Changes < long.MaxValue
+
+    // how many changes the keys had
+    pub long Changes => LongAt(Page, KeysAt())
+
+    // how many there are
+    pub int Count() {
+        mut n = 0
+        for i in 1..MostKeys() {
+            n = n + (IsFree(i) ? 0 : 1)
+        }
+
+        return n
+    }
+
+    // the first slot that holds none, or 0
+    pub int Free => First(i => IsFree(i))
+
+    // the slot that `key` opens, or 0
+    pub int Of(Secret<Bytes> key) => First(i => Own(key, i) != null)
+
+    // the store's key, or `null` where `key` does not open the slot
+    pub Bytes? Own(Secret<Bytes> key, int slot) {
+        b = At(slot)
+        at = SlotBytes() - NumberBytes()
+        match XAesGcm.Decrypt(key, b[at..<SlotBytes()], b[0..<at], Page[0..<FirstBytes()]) {
+            Bytes own => return own
+            Tampered => return null
+        }
+    }
+
+    Bytes At(int slot) => Page[SlotAt(slot)..<SlotAt(slot) + SlotBytes()]
+
+    bool IsFree(int slot) => from b in At(slot) all b == 0
+
+    int First((int) => bool fits) {
+        for i in 1..MostKeys() {
+            if fits(i) {
+                return i
+            }
+        }
+
+        return 0
+    }
+}
+
+// The keys of a store: those of its first page and its copy that are whole and had more changes, whether the copy has them, and whether the first page has
+// older ones, so that the disk may lack the copy.
+data FoundKeys(Keys Keys, bool InCopy, bool Newer)
+
+// The bytes of an encrypted file with no commit: the first page, each head the state 0, and the copy.
+Bytes NewEncrypted(Secret<Bytes> key, int pageBytes) {
+    own = SecureRandom.Key(KeyBytes())
+    first = First(pageBytes, CoverBytes(), WithAes())
+    slots = WithSlot(Filled(first, KeysEnd()), 1, Slot(key, own, first)) else {
+        Damaged => throw "a new store that had changes"
+    }
+    keys = Filled(slots, pageBytes)
+    c = Cipher(own)
+    mut file = keys
+    for page in 1..Heads() {
+        file.AddRange(Filled(c.Encrypt(long(page), NewHead(true)), pageBytes))
+    }
+
+    file.AddRange(keys)
+    return file
+}
+
+// Whether this sector is one that `NewEncrypted` writes, told by its shape alone, since no key is at hand: the keys by their checksum and the count of one
+// change, the copy's first sector by its bytes, and a head by its place in the count of numbers, with zeros behind it.
+bool PartOfNewEncrypted(Bytes sector, int at, int pageBytes) {
+    if sector.Count < 512 {
+        return false
+    }
+
+    long page = long(at / pageBytes)
+    from = at % pageBytes
+    if page == 0L || page == CopyPage() {
+        keys = from == KeysAt() && UintAt(sector, 508) == Crc32.Hash(sector[0..<508]) && LongAt(sector, 0) == 1L
+        return keys || (page > 0L && from == 0 && sector == Filled(First(pageBytes, CoverBytes(), WithAes()), 512))
+    }
+
+    end = HeadBytes() + CoverBytes()
+    return from == 0 && LongAt(sector, end - 8) == page && (from b in sector[end..<512] all b == 0)
+}

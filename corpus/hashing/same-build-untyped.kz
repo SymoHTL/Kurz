@@ -1,0 +1,6 @@
+// expect: error cannot-infer at 4
+// rules: H13
+
+match SameBuild.Read(Bytes()) {
+    else => print("which type?")
+}

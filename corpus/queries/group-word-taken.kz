@@ -1,0 +1,8 @@
+// expect: error redeclared at 7
+// rules: Q6
+
+xs = [1, 1, 2]
+count = 3
+// where a variable `count` is visible, `count` would have two meanings in a group
+print(from x in xs group by x select { x, N = count })
+print(count)

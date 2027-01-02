@@ -1,0 +1,25 @@
+// expect: output
+// | a at 1
+// | 1 at 2
+// rules: U68
+
+// a condition may ask for the kind of its message's type, and the answer for one type says nothing of another: the call with a number, which
+// came first, waits on while the one with a string goes in
+actor Shelf {
+    mut int free = 0
+
+    pub void Take<T: Crosses>(T value) when free == (T.Kind == TypeKind.String ? 1 : 2) {
+        print("{value} at {free}")
+    }
+
+    pub void Give() {
+        free = free + 1
+    }
+}
+
+shelf = spawn Shelf()
+send shelf.Take(1)
+send shelf.Take("a")
+shelf.Give()
+shelf.Give()
+shelf.Give()

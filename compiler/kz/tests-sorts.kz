@@ -1,0 +1,120 @@
+// Tests of the sorts of a list (sorts.kz).
+
+test "a sort is a function of the module for its kind and its item, with the heap sort under the unstable one alone (X8)" {
+    both = "mut xs = [3, 1, 2]\nxs.Sort()\nxs.SortUnstable()\nmut ys = [2, 1]\nys.Sort()\nprint(xs)\nprint(ys)\n"
+    check(Verdict(both) == "ok true")
+    check(Writes(both, "define internal void @\"stage1.sorted.stable#int\"(ptr %a0)"))
+    check(Writes(both, "define internal void @\"stage1.sorted.unstable#int\"(ptr %a0)"))
+    check(Writes(both, "define internal void @stage1.sort.heap."))
+    check(!Writes("mut xs = [3, 1, 2]\nxs.Sort()\nprint(xs)\n", "@stage1.sort.heap."))
+}
+
+test "an item of 8 or 16 bytes with fields is moved as one integer, and one of 8 bytes or fewer takes the networks (X8)" {
+    check(Writes("mut xs = [\"b\", \"a\"]\nxs.Sort()\nprint(xs)\n", "(i128 %a, i128 %b) alwaysinline"))
+    check(Writes("mut xs = [2, 1]\nxs.SortUnstable()\nprint(xs)\n", "@stage1.sort.network.13."))
+    check(!Writes("mut xs = [\"b\", \"a\"]\nxs.SortUnstable()\nprint(xs)\n", "@stage1.sort.network.13."))
+}
+
+test "`Sort` of strings sorts pairs of a head and a position, and each run of equal heads again; `SortUnstable` compares strings (X8, issue K1348)" {
+    texts = "mut xs = [\"b\", \"a\"]\nxs.Sort()\nprint(xs)\n"
+    check(Verdict(texts) == "ok true")
+    check(WritesWithin(texts, "define internal void @\"stage1.sorted.stable#string\"(", "call void @stage1.sort.texts."))
+    check(WritesWithin(texts, "define internal void @stage1.sort.heads.", "call void @stage1.sort.heads."))
+    check(WritesWithin(texts, "define internal void @stage1.sort.heads.", "deep:\n  call void @stage1.sort.unstable.")) // no block while the list holds pairs
+    check(Writes(texts, "define internal i1 @\"stage1.sort.head\"(\{ i64, i64 } %a0, \{ i64, i64 } %a1)"))
+    check(!Writes("mut xs = [\"b\", \"a\"]\nxs.SortUnstable()\nprint(xs)\n", "@stage1.sort.heads."))
+    check(!Writes("mut xs = [2, 1]\nxs.Sort()\nprint(xs)\n", "@stage1.sort.heads."))
+}
+
+test "`SortBy` sorts pairs of a key and a position, of 4 bytes where that makes the pair smaller (X8)" {
+    narrow = "mut xs = [3, 1, 2]\nxs.SortBy(x => x % 2)\nprint(xs)\n"
+    check(Verdict(narrow) == "ok true")
+    check(Writes(narrow, "define internal void @\"stage1.sorted.by#int#int\"(ptr %a0, %kz.fn %a1)"))
+    check(Writes(narrow, "define internal i1 @\"stage1.sort.pair#int\"(\{ i32, i32 } %a0, \{ i32, i32 } %a1)"))
+    check(Writes("mut xs = [3, 1]\nxs.SortBy(x => double(x))\nprint(xs)\n", "@\"stage1.sort.pair#double\"(\{ double, i64 } %a0"))
+}
+
+test "`SortBy` counts the keys that are whole numbers, of items of 4, 8 or 16 bytes, and compares all others (X8, issue K1349)" {
+    head = "define internal void @\"stage1.sorted.by#"
+    check(WritesWithin("mut xs = [3, 1, 2]\nxs.SortBy(x => x % 2)\nprint(xs)\n", "{head}int#int\"(", "call i1 @\"stage1.sort.counted#4#8#int\"("))
+    check(WritesWithin("mut xs = [\"b\", \"a\"]\nxs.SortBy(x => 'a')\nprint(xs)\n", "{head}string#char\"(", "call i1 @\"stage1.sort.counted#16#8#char\"("))
+    unsigned = "mut xs = [3L, 1L]\nxs.SortBy(x => ulong(x))\nprint(xs)\n"
+    check(WritesWithin(unsigned, "define internal i1 @\"stage1.sort.counted#8#16#ulong\"(", "i64 16, i64 8, i1 false, ptr "))
+    check(!Writes("mut xs = [3, 1]\nxs.SortBy(x => \"\{x}\")\nprint(xs)\n", "stage1.sort.counted"))
+    check(!Writes("mut xs = [3, 1]\nxs.SortBy(x => double(x))\nprint(xs)\n", "stage1.sort.counted"))
+    check(!Writes("data Wide(long A, long B, long C)\n\nmut xs = [Wide(1L, 2L, 3L)]\nxs.SortBy(x => 1)\nprint(xs)\n", "stage1.sort.counted"))
+}
+
+test "`SortBy` reads an item no wider than its pair in the order of the pairs, and swaps a wider one (X8, issue K1344)" {
+    copied = "call void @llvm.memcpy.p0.p0.i64(ptr "
+    check(WritesWithin("mut xs = [3, 1, 2]\nxs.SortBy(x => x % 2)\nprint(xs)\n", "define internal void @\"stage1.sorted.by#int#int\"(", copied))
+    texts = "mut xs = [\"b\", \"a\"]\n"
+    check(WritesWithin("{texts}xs.SortBy(x => \"k\{x}\")\nprint(xs)\n", "define internal void @\"stage1.sorted.by#string#string\"(", copied))
+    wider = "{texts}xs.SortBy(x => x.Bytes.Count)\nprint(xs)\n"
+    head = "define internal void @\"stage1.sorted.by#string#int\"("
+    check(WritesWithin(wider, head, "call void @\"std.Free.") && !WritesWithin(wider, head, copied))
+}
+
+test "`SortBy` of a string key sorts the first bytes of the keys and reads a key again only where those are equal (X8, issue K1352)" {
+    texts = "mut xs = [\"b\", \"a\"]\nxs.SortBy(x => \"k\{x}\")\nprint(xs)\n"
+    check(WritesWithin(texts, "define internal void @\"stage1.sorted.by#string#string\"(", "call void @\"stage1.sort.keytexts\"(ptr "))
+    check(!Writes(texts, "sort.pair#string"))
+    sorted = "define internal void @\"stage1.sort.keytexts\"("
+    check(WritesWithin(texts, sorted, "call i64 @\"std.KeyHeads."))
+    check(WritesWithin(texts, sorted, "call void @\"stage1.sort.keytexts\"(ptr "))
+    check(!WritesWithin(texts, sorted, "@\"rt.common.Order."))
+    check(WritesWithin(texts, "define internal i1 @\"stage1.sort.keytext\"(", "call i32 @\"rt.common.Order."))
+    check(Writes("mut List<string?> xs = [\"b\", null]\nxs.SortBy(x => x)\nprint(xs)\n", "@\"stage1.sort.pair#string|null\"("))
+}
+
+test "a sort orders what `<` orders, and changes a list that a `mut` place holds (X8, M5, D11)" {
+    check(Verdict("xs = [2, 1]\nxs.Sort()\n") == "2 mut-required")
+    check(Verdict("xs = [2, 1]\nxs.SortBy(x => x)\n") == "2 mut-required")
+    check(Verdict("mut xs = [true]\nxs.Sort()\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [[1]]\nxs.SortUnstable()\n") == "2 type-mismatch")
+    check(Verdict("enum E \{ A, B }\nmut xs = [E.A]\nxs.Sort()\n") == "3 enum-number")
+    check(Verdict("mut List<int?> xs = [1, null]\nxs.Sort()\nprint(xs)\n") == "ok true")
+    check(Verdict("mut xs = [2, 1]\nxs.Sort(1)\n") == "2 argument-mismatch")
+    check(Verdict("mut xs = [2, 1]\nxs.SortBy()\n") == "2 argument-mismatch")
+    check(Verdict("mut xs = [2, 1]\nxs.SortBy((a, b) => a)\n") == "2 argument-mismatch")
+    check(Verdict("mut xs = [2, 1]\nxs.SortBy(x => [x])\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [2, 1]\nxs.SortBy(x => 1, x => 2)\n") == "2 argument-mismatch")
+    check(Verdict("class Box(List<int> Items)\nb = Box([1])\nb.Items.Sort()\n") == "3 mut-required")
+}
+
+test "a lambda given to `SortBy` takes the type of an item, and the key's type from its body (F7, F11, X8)" {
+    list = "mut xs = [2, 1]\n"
+    check(Verdict("{list}xs.SortBy((int x) => x * 2)\nprint(xs)\n") == "ok true")
+    check(Verdict("{list}f = (int x) => x * x\nxs.SortBy(f)\nprint(xs)\n") == "ok true")
+    check(Verdict("{list}xs.SortBy((string x) => 1)\n") == "2 type-mismatch")
+    check(Verdict("{list}xs.SortBy(x => print(x))\n") == "2 type-mismatch")
+    check(Verdict("{list}xs.SortBy(3)\n") == "2 type-mismatch")
+    check(Verdict("{list}xs.SortBy(x => x > 1 ? null : x)\nprint(xs)\n") == "ok true")
+    check(Verdict("enum E \{ A, B }\nmut xs = [E.A]\nxs.SortBy(x => x)\n") == "3 enum-number")
+    check(Verdict("enum E \{ A = 1, B = 2 }\nmut xs = [E.B, E.A]\nxs.SortBy(x => x)\nprint(xs)\n") == "ok true")
+    // NaN is before every other value, as `CompareTo` has it
+    check(Writes("mut xs = [1.5, 0.5]\nxs.SortBy(x => x)\nprint(xs)\n", "fcmp uno double"))
+}
+
+test "`SortBy` runs code of the program, and `Sort` keeps what is known (M7, N9)" {
+    check(Verdict("mut xs = [2, 1]\nxs.SortBy(x => xs.Count)\nprint(xs)\n") == "2 changed-while-held")
+    held = "class Box(mut int? N) \{\n    pub int Get(mut List<int> xs) \{\n        if N != null \{\n            HERE\n            return N\n        }\n\n        return 0\n    }\n}\nmut ys = [1]\nprint(Box(1).Get(mut ys))\n"
+    check(Verdict(held.Replace("HERE", "xs.Sort()")) == "ok true")
+    check(Verdict(held.Replace("HERE", "xs.SortBy(x => x)")) == "5 nullable-unchecked")
+}
+
+test "a sort of a list reached through a value a call gives is mut-required, and one a test shows not null is read (X8, M5, N3)" {
+    check(Verdict("class Box(List<int> Items)\nBox([1]).Items.Sort()\n") == "2 mut-required")
+    check(Verdict("mut List<int>? xs = [2, 1]\nif xs != null \{\n    xs.Sort()\n}\n") == "ok true")
+}
+
+test "a sort behind `?.` changes the list where it stands, a field of an instance among them (N5, X8, M5)" {
+    full = "class Full(mut List<int>? Items)\nclass Hold(mut Full? In)\nint Drop(Full b) \{\n    b.Items = null\n    return 5\n}\nc = Full([2, 1])\nh = Hold(c)\n"
+    check(Verdict("mut List<int>? xs = [3, 1, 2]\nxs?.Sort()\nxs?.SortBy(x => 0 - x)\nxs?.SortUnstable()\nprint(xs)\n") == "ok true")
+    check(Verdict("mut xs = [[3, 1], [2, 0]]\nxs[0].Sort()\nprint(xs)\nmut m = Map<int, List<int>>()\nm[1] = [2, 1]\nm[1]?.Sort()\nm[1]?.SortBy(x => 0 - x)\nprint(m[1])\n") == "ok true")
+    check(Verdict("{full}c.Items?.SortBy(x => x + Drop(c))\nh.In?.Items?.SortBy(x => x + Drop(c))\n") == "ok true")
+    check(Verdict("List<int>? xs = [3, 1, 2]\nxs?.Sort()\nprint(xs)\n") == "2 mut-required")
+    check(Verdict("{full}print(h.In == null)\ngot = c.Items?.SortBy(x => x + Drop(c))\n") == "10 syntax")
+    check(Verdict("{full}print(h.In == null)\nc.Items?.SortBy()\n") == "10 argument-mismatch")
+    check(Verdict("{full}print(h.In == null)\nc.Items?.Sort(1)\n") == "10 argument-mismatch")
+}

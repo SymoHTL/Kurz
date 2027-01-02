@@ -1,0 +1,61 @@
+// expect: output
+// | [1 1]
+// | []
+// | [1 null]
+// allow: raw
+// rules: Q14
+
+data KeyAttribute : Attribute
+data IndexAttribute : Attribute
+data StoreFailed
+data Waits
+data Ways
+data Ref<V>(int Key)
+data User([Key] int Id, Ref<User>? Boss)
+data Shop(Table<int, User> Users)
+
+// 1 for the first field of a row, and `null` for the other one
+F FieldOf<F>(int n) => SameBuild.Read<F>(n == 0 ? SameBuild.Write(1) : SameBuild.Write<Ref<User>?>(null)) else {
+    OtherBuild => throw "no field"
+    Invalid => throw "no value of a field"
+}
+
+// what a query calls of the package of a store: this cursor has one row
+class Cursor {
+    mut int moved = 0
+    pub bool Move() {
+        moved = moved + 1
+        return moved == 1
+    }
+    pub User Row() => User(1, null)
+    pub F Field<F>(int n) => FieldOf<F>(n)
+    pub bool Is<F>(int n, F value) => false
+}
+
+class IndexCursor<K, V, P> {
+    pub bool Move() => false
+}
+
+class Inside {
+    pub vouch pure Cursor | StoreFailed RowsFrom<K, V>(string table, Ways ways, K? from, bool after, K? to, bool itself, bool back) => Cursor()
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, Ways ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) => IndexCursor<K, V, P>()
+}
+
+actor Worker {
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, Ways) => R | StoreFailed body) => body(Inside(), Ways)
+}
+
+class Place {
+    pub Inside? Here() => null
+    pub Ways? Known() => null
+    pub Worker Asked(int tried) => spawn Worker()
+}
+
+data Table<K, V>([Queried] Place On, string Name)
+
+shop = Shop(Table<int, User>(Place(), "Users"))
+
+print((from u in shop.Users.Scan() join b in shop.Users on b.Id == u.Id select "{u.Id} {b.Id}") else { StoreFailed => [] })
+// the row names none, and `null` is the key of no row
+print((from u in shop.Users.Scan() join b in shop.Users on b.Id == u.Boss?.Key select "{u.Id} {b.Id}") else { StoreFailed => [] })
+print((from u in shop.Users.Scan() join b? in shop.Users on b.Id == u.Boss?.Key select "{u.Id} {b?.Id}") else { StoreFailed => [] })

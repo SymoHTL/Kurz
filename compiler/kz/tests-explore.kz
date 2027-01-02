@@ -1,0 +1,326 @@
+// The own tests of the orders of a test's actors (explore.kz, Y22), as the C# suite's `OrderWalkTests` holds its walk: on tests that are functions here.
+
+// A choice as the process of a test writes it.
+Bytes PointBytes(long ready, bool preempts, long who = 0) {
+    mut bytes = Bytes()
+    for word in [ready * 2 + (preempts ? 1 : 0), who] {
+        for k in 0..<8 {
+            bytes.Add(byte(word >> (8 * k) & 255))
+        }
+    }
+
+    return bytes
+}
+
+long IndexTaken(ActorOrder order, long choice) {
+    for s in order.Differs {
+        if s.Choice == choice {
+            return s.Index
+        }
+    }
+
+    return 0
+}
+
+// What a run of `ActedIn` gave: the letters of the actors in the order they acted, and the choices it made.
+data ActedRun(string Trace, Bytes Met)
+
+// A test of actors, each a count of its acts, every one but the last a send, in one turn after another: at a take the ready ones are the choice, and after each act
+// but the last of an actor, the sender against the others.
+ActedRun ActedIn(List<int> actors, ActorOrder order) {
+    mut met = Bytes()
+    mut left = actors
+    mut ready = List<int>()
+    for i in 0..<actors.Count {
+        ready.Add(i)
+    }
+
+    mut trace = ""
+    mut turn = -1
+    while ready.Count > 0 {
+        mut at = turn < 0 ? 0 : turn
+        if turn < 0 && ready.Count > 1 {
+            met.AddRange(PointBytes(ready.Count, false))
+            at = int(IndexTaken(order, ChoicesIn(met)))
+        }
+
+        who = ready[at]
+        ready.RemoveAt(at)
+        turn = -1
+        mut going = true
+        while going {
+            trace = "{trace}{"abcdef".Substring(who, 1)}"
+            left[who] = left[who] - 1
+            going = left[who] > 0
+            if going && ready.Count > 0 {
+                met.AddRange(PointBytes(ready.Count + 1, true))
+                other = int(IndexTaken(order, ChoicesIn(met)))
+                if other > 0 {
+                    ready.Add(who)
+                    turn = other - 1
+                    going = false
+                }
+            }
+        }
+    }
+
+    return ActedRun(trace, met)
+}
+
+TestRan RanWell() => TestRan(true, [], "", "", 1)
+
+TestRan RanBadly() => TestRan(false, ["check-failed"], "", "", 1)
+
+// The traces of the orders of a walk, `together` of them out at once, whose results come in another order than they went out; a trace that holds `never` fails.
+List<string> TracesOf(OrderWalk walk, List<int> actors, string never, int together) {
+    mut traces = List<string>()
+    while !walk.Ended() {
+        mut batch = List<int>()
+        mut number = walk.Next()
+        while number >= 0 {
+            batch.Add(number)
+            number = batch.Count < together ? walk.Next() : -1
+        }
+
+        if batch.Count == 0 {
+            traces.Add("a walk that has not ended gives out no order")
+            return traces
+        }
+
+        for i in 0..<batch.Count {
+            out = batch[batch.Count - 1 - i]
+            ran = ActedIn(actors, walk.Order(out))
+            traces.Add(ran.Trace)
+            walk.Took(out, never != "" && ran.Trace.Contains(never) ? RanBadly() : RanWell(), ran.Met, false)
+        }
+    }
+
+    return traces
+}
+
+List<string> TracesOnce(List<string> texts) {
+    mut once = List<string>()
+    for t in texts {
+        if !once.Contains(t) {
+            once.Add(t)
+        }
+    }
+
+    once.Sort()
+    return once
+}
+
+// What a walk over the orders ends with.
+TestRan WalkedTo(int bound, int most, List<int> actors, string never, int together) {
+    walk = OrderWalk(bound, most)
+    TracesOf(walk, actors, never, together)
+    return walk.Shown(Swept(0, 7), Tested("t", []), false)
+}
+
+test "actors that send nothing are walked in every order once, whatever the bound (Y22)" {
+    for bound in [0, 3] {
+        for row in [[1], [2, 2], [4, 24]] {
+            mut actors = List<int>()
+            for i in 0..<row[0] {
+                actors.Add(1)
+            }
+
+            traces = TracesOf(OrderWalk(bound, 1000), actors, "", 1)
+            check(traces.Count == row[row.Count - 1] && TracesOnce(traces).Count == traces.Count)
+        }
+    }
+}
+
+test "the bound holds the preemptions, and without one every way two actors can go is reached (Y22)" {
+    actors = [3, 3]
+    check(TracesOnce(TracesOf(OrderWalk(0, 100000), actors, "", 1)) == ["aaabbb", "bbbaaa"])
+    once = TracesOf(OrderWalk(1, 100000), actors, "", 1)
+    check(once.Contains("aabbba") && !once.Contains("ababab"))
+    all = TracesOf(OrderWalk(9, 100000), actors, "", 1)
+    check(TracesOnce(all).Count == 20 && all.Contains("ababab")) // three of six places
+}
+
+test "the order that fails is the one with the fewest preemptions, however many run at once (Y22)" {
+    alone = WalkedTo(3, 100000, [3, 3], "aba", 1)
+    check(!alone.Passed && alone.Schedule.StartsWith("{WalkedName(Tested("t", []))}-"))
+    match OrderOf(alone.Schedule) {
+        OrderGiven one => check(ActedIn([3, 3], one.Order).Trace.Contains("aba"))
+        null => check(false)
+    }
+
+    for together in [3, 16] {
+        check(WalkedTo(3, 100000, [3, 3], "aba", together) == alone)
+    }
+
+    // two preemptions reach it, and one does not
+    check(WalkedTo(1, 100000, [3, 3], "aba", 1).Passed && WalkedTo(2, 100000, [3, 3], "aba", 1).Schedule == alone.Schedule)
+    check(TestBlock(Tested("t", []), alone, 7) == "test \"t\" ... FAILED (seed 7)\n    check-failed\n    help: `kurz test --seed 7 --schedule {alone.Schedule} --release a.kz` repeats this run")
+    check(TestEventOf(Tested("t", []), alone, 7).EndsWith(",\"runs\":{alone.Runs},\"schedule\":\"{alone.Schedule}\"}"))
+}
+
+test "a walk that meets its limit with orders left is cut, and one that ends at it is not (Y22)" {
+    for together in [1, 4] {
+        for row in [[5, 5], [6, 6], [7, 6], [1, 1]] {
+            ran = WalkedTo(0, row[0], [1, 1, 1], "", together)
+            check(ran.Runs == row[1] && ran.Passed == (row[0] > 5) && ran.Schedule == "")
+        }
+    }
+
+    cut = WalkedTo(0, 5, [1, 1, 1], "", 1)
+    check(cut.Words == ["exploration cut after 5 schedules, none of them failed", "help: `--max-schedules <N>` raises the limit, and `--explore <N>` with fewer preemptions has fewer schedules"])
+    check(TestBlock(Tested("t", []), WalkedTo(0, 9, [1, 1, 1], "", 1), 7) == "test \"t\" ... ok (6 schedules)" && TestBlock(Tested("t", []), WalkedTo(0, 9, [3], "", 1), 7) == "test \"t\" ... ok (1 schedule)")
+}
+
+// The choices of a run, each how many stood ready, with one hash.
+Bytes PointsOf(List<int> ready, long who = 0) {
+    mut met = Bytes()
+    for r in ready {
+        met.AddRange(PointBytes(r, false, who))
+    }
+
+    return met
+}
+
+test "a run that does not repeat the one it follows fails and says so, after the results before it (Y22)" {
+    walk = OrderWalk(2, 100)
+    walk.Took(walk.Next(), RanWell(), PointsOf([2, 3]), false)
+    walk.Took(walk.Next(), RanWell(), PointsOf([2, 3]), false)
+    check(!walk.Ended())
+    first = walk.Next()
+    second = walk.Next()
+    check(ChoicesText(walk.Order(first)) == "2.1" && ChoicesText(walk.Order(second)) == "2.2")
+    walk.Took(second, RanWell(), PointsOf([4, 3]), false)
+    check(!walk.Ended()) // the result of 2.1 comes before it
+    walk.Took(first, RanWell(), PointsOf([2, 3]), false)
+    check(walk.Ended())
+    strayed = walk.Shown(Swept(0, 7), Tested("t", []), false)
+    check(!strayed.Passed && strayed.Runs == 4 && strayed.Schedule == "")
+    check(strayed.Words == ["the test does not repeat: after the same choices, other actors stood ready at choice 1", "help: a clock, a file, a socket or a sleep decides what its actors do; `advance` moves the clock with no wait"])
+}
+
+// What a walk shows whose second order, 1.1, met the choices `met` after the first met two of two actors with the hash 7.
+TestRan SecondMet(Bytes met, TestRan ran) {
+    walk = OrderWalk(2, 100)
+    walk.Took(walk.Next(), RanWell(), PointsOf([2, 2], 7), false)
+    walk.Took(walk.Next(), ran, met, false)
+    return walk.Shown(Swept(0, 7), Tested("t", []), false)
+}
+
+test "other actors at an equal count are no repeat, and the same ones are (Y22)" {
+    other = PointBytes(2, false, 9)
+    mut same = PointBytes(2, false, 7)
+    same.AddRange(other) // after the choice that differs any actors can stand ready
+    check(SecondMet(same, RanWell()).Passed)
+    failed = SecondMet(same, RanBadly())
+    check(failed.Schedule.EndsWith("-1.1") && failed.Words[0] == "check-failed" && failed.Words.Count == 2)
+    check(SecondMet(other, RanWell()).Words[0].StartsWith("the test does not repeat: ") && SecondMet(other, RanBadly()).Words[0] == "check-failed")
+    check(SecondMet(other, TestRan(false, ["callee-crashed \"...\""], "", "")).Words[0].StartsWith("the test does not repeat: ")) // cut off at a choice it does not have
+    check(SecondMet(other, RanWell() with { Unread = true }).Passed) // its file could not be written, which its result says
+}
+
+test "the text of an order reads back, and any other text is refused (Y22)" {
+    named = OrderGiven(WalkedName(Tested("a before b", [])), ActorOrder([OrderStep(4, 1), OrderStep(9, 2)]))
+    text = OrderText(named)
+    check(text == "{named.Name}-4.1-9.2" && named.Name.Bytes.Count == 8 && OrderOf(text) == named)
+    check(named.Name != WalkedName(Tested("b before a", [])))
+    check(OrderOf(named.Name) == OrderGiven(named.Name, ActorOrder([])))
+    check(OrderOf("00000000-1.123456789012345678") != null)
+    for wrong in ["", "4.1", "7f3a9c2", "7F3A9C21", "7f3a9c21-", "7f3a9c21-4", "7f3a9c21-4.0", "7f3a9c21-0.1", "7f3a9c21-4.1-4.2", "7f3a9c21-9.1-4.1", "7f3a9c21-4.1.1", "7f3a9c21-+4.1", "7f3a9c21-4.1234567890123456789", "7f3a9c21 "] {
+        check(OrderOf(wrong) == null)
+    }
+}
+
+test "an order the program does not have names the choice (Y22)" {
+    order = ActorOrder([OrderStep(1, 1), OrderStep(3, 2)])
+    check(Misfit(order, PointsOf([2, 5, 3])) == "")
+    check(Misfit(order, PointsOf([2, 5])) == "it names choice 3, and this run made 2")
+    check(Misfit(order, PointsOf([2, 5, 2])) == "at choice 3 it takes 2, and this run had 0 to 1")
+    replayed = ReplayedOrder(order, RanWell(), PointsOf([2, 5]))
+    check(replayed.Words == ["this program does not have the order of `--schedule`: it names choice 3, and this run made 2", "help: a change of the program can change its orders; run `--explore` again"])
+    check(!replayed.Passed && ReplayedOrder(order, RanWell(), PointsOf([2, 5, 3])).Passed && ReplayedOrder(order, RanWell() with { Unread = true }, Bytes()).Passed)
+    mut cut = PointBytes(5, true, -1)
+    check(ChoicesIn(cut) == 1 && ReadyAt(cut, 1) == 5 && PreemptsAt(cut, 1))
+    cut.Add(byte(4)) // a process that ended in its write
+    check(ChoicesIn(cut) == 1)
+}
+
+test "the board walks the orders of each test and waits for the result that decides which is due (Y22, Y18, Y17)" {
+    tests = [Tested("a", []), Tested("b", []) with { Skip = "no net" }, Tested("c", [])]
+    board = spawn TestBoard(tests, [0, 1, 2], Chosen(null, [], []), 5UL, true, Swept(0, 5) with { Explore = 0, Most = 9 })
+    check(TurnShown(board.Take()) == "0 0" && TurnShown(board.Take()) == "2 0") // the orders of "a" follow from its first run
+    check(TurnShown(board.Take()) == "-1 0")
+    board.PutOrder(2, 0, TestRan(true, [], "c", "", 3), Bytes())
+    check(board.Held().Rans.Count == 0)
+    check(board.Far() == "")
+    board.PutOrder(0, 0, TestRan(true, [], "plain", "", 3), PointsOf([2]))
+    check(board.Held().Rans.Count == 0 && board.Far() == "test \"a\": 1 schedules")
+    match board.Take() {
+        TestTurn turn => check(turn.At == 0 && turn.Under == 1 && ChoicesText(turn.Order ?? ActorOrder([])) == "1.1")
+        null => check(false)
+    }
+
+    board.PutOrder(0, 1, TestRan(true, [], "other", "", 4), PointsOf([2]))
+    held = board.Held().Rans
+    check(held.Count == 3 && held[0].Runs == 2 && held[0].Walked && held[0].Output == "plain" && held[0].Ms == 7 && held[1].Skip == "no net" && held[2].Runs == 1)
+    check(TurnShown(board.Take()) == "none" && board.Far() == "")
+}
+
+// The words of `--explore`, `--max-schedules` and `--schedule` read, or the refusal of what they are given with.
+string OrdersAsked(List<string> words) {
+    asked = TestAsking(words) else {
+        Fail f => return f.Text == "" ? "usage" : f.Text
+    }
+    refused = OrderRefused(asked)
+    return refused == "" ? "{asked.Explore} {asked.Most} {asked.Choice.Order == null} {asked.Rest}" : refused
+}
+
+test "--explore takes a number where digits follow it, and the options that do not go with it are refused (Y22)" {
+    check(OrdersAsked(["a.kz"]) == "-1 0 true [a.kz]" && OrdersAsked(["--explore", "a.kz"]) == "2 0 true [a.kz]")
+    check(OrdersAsked(["--explore", "0", "--max-schedules", "7", "a.kz"]) == "0 7 true [a.kz]" && OrdersAsked(["--explore"]) == "2 0 true []")
+    check(OrdersAsked(["--schedule", "7f3a9c21-4.1", "a.kz"]) == "-1 0 false [a.kz]")
+    for twice in [["--explore", "--explore"], ["--max-schedules", "1", "--max-schedules", "1"], ["--schedule", "7f3a9c21", "--schedule", "7f3a9c21"], ["--schedule"], ["--max-schedules"]] {
+        check(OrdersAsked(twice) == "usage")
+    }
+
+    for past in ["2147483648", "99999999999999999999999"] {
+        check(OrdersAsked(["--explore", past]) == "error: explore ({past})\n  help: give the most preemptions of an order, 0 to 2147483647, or none for 2")
+    }
+
+    for most in ["0", "2147483648", "x"] {
+        check(OrdersAsked(["--explore", "--max-schedules", most]) == "error: max-schedules ({most})\n  help: give the most orders of a test to run, 1 to 2147483647")
+    }
+
+    check(OrdersAsked(["--schedule", "4.1"]) == "error: schedule (4.1)\n  note: the text is one that a failure of --explore printed, as 7f3a9c21-4.1-9.2")
+    one = "7f3a9c21"
+    check(OrdersAsked(["--schedule", one, "--explore"]).StartsWith("error: explore (not with --schedule)\n"))
+    check(OrdersAsked(["--explore", "--seeds", "2"]).StartsWith("error: explore (not with --seeds)\n") && OrdersAsked(["--seeds", "2", "--schedule", one]).StartsWith("error: schedule (not with --seeds)\n"))
+    check(OrdersAsked(["--explore", "--accept"]).EndsWith("run --explore against them") && OrdersAsked(["--accept", "--schedule", one]).EndsWith("run --schedule against them"))
+    check(OrdersAsked(["--max-schedules", "3"]).StartsWith("error: max-schedules (only with --explore)\n"))
+    check(OrdersAsked(["--explore", "--fuzz", "1s"]).StartsWith("error: fuzz (not with --explore)\n") && OrdersAsked(["--fuzz", "1s", "--schedule", one]).StartsWith("error: fuzz (not with --schedule)\n"))
+}
+
+test "a text of --schedule picks the test of its name, no other and no inputs (Y22, Y18)" {
+    tests = [Tested("a", []), Tested("b", []), Tested("b", []) with { Part = Inputs(0) }]
+    choice = Chosen(null, [], []) with { Order = OrderOf(WalkedName(tests[1])) }
+    check(!Picks(choice, tests[0]) && Picks(choice, tests[1]) && !Picks(choice, tests[2]) && Unmatched(tests, choice) == "")
+    absent = Chosen(null, [], []) with { Order = OrderOf("00000000-1.1") }
+    check(Unmatched(tests, absent) == "error: schedule (00000000-1.1)\n  note: no test this run picks has the name the text stands for\n  help: a text of `--schedule` names its test by the first eight digits, so a renamed test has another")
+}
+
+// The IR of a program, in the build of the tests where a seed is given.
+string OrderedModule(string program, ulong? seed) {
+    match Linkable([Source("t.kz", program.Bytes, "")], false, Granted(), Unbuilt(), seed) {
+        Module m => return string.FromUtf8Lossy(m.Ir)
+        Fail f => return "{f.Line} {f.Id} {f.Text}"
+    }
+}
+
+test "a build of the tests asks for the order at its start, and a send and a spawn can make way in it alone (Y22)" {
+    program = "actor Echo \{\n    pub void Say() \{\n    }\n}\n\nvoid Go() \{\n    e = spawn Echo()\n    send e.Say()\n}\n\nGo()\n"
+    tested = OrderedModule("{program}\ntest \"t\" \{\n    Go()\n}\n", 1UL)
+    ways = tested.Split("  call void @\"rt.common.Preempted.\"()\n")
+    check(ways.Count == 3 && ways[0].Contains("@\"rt.common.ActorBuilt.\"(") && ways[1].Contains("@\"rt.common.Enqueue.\"(")) // each once its actor or its message stands
+    check(tested.Split("call i1 @\"rt.common.Explored.\"(").Count == 2 && tested.Contains("call void @\"rt.common.ChoicesFailed.\"("))
+    plain = OrderedModule(program, null)
+    check(plain.Contains("@\"rt.common.Enqueue.\"(") && !plain.Contains("Preempted") && !plain.Contains("Explored") && !plain.Contains("@kz.choices"))
+}

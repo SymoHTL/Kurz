@@ -1,0 +1,8 @@
+// expect: error redeclared at 5
+// rules: S42
+
+// `Stdout` names the program's output in every file
+class Stdout(string Path) {
+}
+
+print("a.txt")

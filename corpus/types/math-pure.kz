@@ -1,0 +1,9 @@
+// expect: output
+// | 7
+// | 0.5
+// rules: T43
+
+pure double Half(int a, int b) => double.Min(double(int.Max(a, b)) / 2.0, 0.5)
+
+print(int.Max(3, 7))
+print(Half(1, 2))

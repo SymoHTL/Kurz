@@ -1,0 +1,62 @@
+// expect: output
+// | crashed
+// | free after the crash
+// | cut
+// | free after the cut
+// rules: S32, U46
+
+// the lock goes where the code that holds its file falls, since a crash closes the file; and a wait for the lock that a deadline cut
+// took none, so that the lock is free once its holder closed the file
+void Boom() {
+    xs = List<int>()
+    print(xs[1])
+}
+
+int Crashing() => attempt {
+    f = File.OpenOrCreate("lock-crash.txt") else {
+        IoError e => return 1
+    }
+
+    f.Lock() else {
+        IoError e => return 2
+    }
+
+    Boom()
+    return 3
+} else {
+    Crashed c => 0
+}
+
+int Waiting() => attempt {
+    f = File.OpenOrCreate("lock-crash.txt") else {
+        IoError e => return 1
+    }
+
+    within 50ms {
+        f.Lock() else {
+            IoError e => return 2
+        }
+    }
+
+    return 3
+} else {
+    Crashed c => 0
+}
+
+void | IoError Run() {
+    print(Crashing() == 0 ? "crashed" : "not crashed")
+    f = File.OpenOrCreate("lock-crash.txt")
+    f.TryLock()
+    print("free after the crash")
+    print(Waiting() == 0 ? "cut" : "not cut")
+    f.Close()
+    g = File.OpenOrCreate("lock-crash.txt")
+    g.Lock()
+    print("free after the cut")
+    g.Close()
+    File.Delete("lock-crash.txt")
+}
+
+Run() else {
+    IoError e => print(e)
+}

@@ -1,0 +1,12 @@
+// expect: error assign-immutable at 6
+// rules: D16, M4
+
+data Shelf(List<string> Titles) {
+    pub void Swap(string title) {
+        Titles[0] = title
+    }
+}
+
+mut shelf = Shelf(["Dune"])
+shelf.Swap("Emma")
+print(shelf)

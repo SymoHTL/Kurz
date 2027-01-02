@@ -1,0 +1,48 @@
+// expect: output
+// | 1 12 3
+// | 2
+// | 7 7 7
+// rules: T33
+
+// a message that asks for the kind of its type has code of its own for each type, a `send` of it and a call that waits alike
+actor Desk {
+    mut int noted = 0
+
+    pub int Sort<T: Crosses>(T x, int more) {
+        match T.Kind {
+            TypeKind.Int => return 1 + more
+            TypeKind.String => return 2 + more
+            else => return 3 + more
+        }
+    }
+
+    pub void Note<T: Crosses>(T x) {
+        match T.Kind {
+            TypeKind.String => { noted = noted + 1 }
+            else => { }
+        }
+    }
+
+    pub int Noted() => noted
+
+    pub string Line<T: Crosses>(List<T> items) => Joined(items)
+}
+
+string Joined<T>(List<T> items) {
+    mut text = ""
+    for item in items {
+        match T.Kind {
+            TypeKind.Int => { text = text == "" ? "{item}" : "{text} {item}" }
+            else => { text = "{text}." }
+        }
+    }
+    return text
+}
+
+desk = spawn Desk()
+print("{desk.Sort(1, 0)} {desk.Sort("a", 10)} {desk.Sort([1], 0)}")
+send desk.Note("a")
+send desk.Note(1)
+desk.Note("b")
+print(desk.Noted())
+print(desk.Line([7, 7, 7]))

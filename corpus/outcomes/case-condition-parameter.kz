@@ -1,0 +1,9 @@
+// expect: error case-condition at 7
+// rules: O12
+
+data TooLong
+
+// a condition is read while the program compiles, where no call has given `text`
+int | TooLong when (T.Kind == TypeKind.String && text != "") Length<T>(string text, T value) => 1
+
+print("not run")

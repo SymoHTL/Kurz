@@ -1,0 +1,33 @@
+// expect: output
+// | -3 7
+// | 200 18446744073709551615
+// | -0.5 2.25
+// | 1.5 2
+// | 0 10 5
+// | -1.5 1.5 0.25
+// | 0.10 1 0.5
+// | 7 7 128
+// | 2.5 2.5 1.50
+// | -1 0 1
+// | -1 0 1
+// | -1 0 1
+// rules: T43
+
+// of two numbers of the type the call stands on
+print("{int.Min(7, -3)} {int.Max(7, -3)}")
+print("{byte.Max(200, 100)} {ulong.Max(1, ulong.MaxValue)}")
+print("{double.Min(2.25, -0.5)} {double.Max(2.25, -0.5)}")
+// two decimals that are equal keep the digits of the first
+print("{decimal.Min(1.5m, 1.50m)} {decimal.Max(1.5m, 2)}")
+
+// between two bounds, both of which the number may be
+print("{int.Clamp(-4, 0, 10)} {int.Clamp(40, 0, 10)} {int.Clamp(5, 0, 10)}")
+print("{double.Clamp(-7.0, -1.5, 1.5)} {double.Clamp(7.0, -1.5, 1.5)} {double.Clamp(0.25, -1.5, 1.5)}")
+print("{decimal.Clamp(0.01m, 0.10m, 1)} {decimal.Clamp(3, 0.10m, 1)} {decimal.Clamp(0.5m, 0.10m, 1)}")
+
+// the size of a number without its sign, and the sign alone
+print("{int.Abs(-7)} {long.Abs(7)} {short.Abs(-128)}")
+print("{double.Abs(-2.5)} {float.Abs(2.5f)} {decimal.Abs(-1.50m)}")
+print("{int.Sign(-7)} {int.Sign(0)} {long.Sign(long.MaxValue)}")
+print("{double.Sign(-0.1)} {double.Sign(-0.0)} {float.Sign(3.5f)}")
+print("{decimal.Sign(-0.1m)} {decimal.Sign(0.00m)} {decimal.Sign(3)}")

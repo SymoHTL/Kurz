@@ -1,0 +1,5 @@
+// expect: error unknown-name at 4
+// rules: M12
+
+total += 1
+print("done")

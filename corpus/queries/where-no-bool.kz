@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 9
+// rules: Q2
+
+data User(string Name, bool? Active)
+
+users = [User("Ann", true)]
+
+// `where` takes a `bool`, as an `if` does, and `u.Active` may be null
+print(from u in users where u.Active select u.Name)

@@ -1,0 +1,6 @@
+// expect: error raw-not-allowed at 4
+// rules: F19
+
+vouch pure int Twice(int n) => n * 2
+
+print(Twice(3))

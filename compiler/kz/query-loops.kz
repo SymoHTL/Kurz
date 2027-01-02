@@ -1,0 +1,202 @@
+// ---- a loop over a query over a table of a store (Q1, Q10) -----------------------------------------------------------------------------------
+
+// Q10: a store whose tables are known to be those of a block, or known not to be, inside a loop over one of them: the variable that the path to it starts
+// at, the path, and the names of the state of the block and of the ways of its tables.
+data KnownStore(int Root, string Path, bool InBlock, string Here, string Ways)
+
+// Q10: the two ways of a loop over a table: over the list of rows that the query gives, and over the rows themselves in the block that they stand in.
+int ListsRows() => -5
+int StreamsRows() => -6
+
+// Q10: a `for` over a query over a table. In a block it reads a row and runs the body with it; the rows of any other table come from an actor as a list.
+// The body stands in both, and once where a loop around it over the same store says which one it is.
+void | Fail EmitTableLoop(Emit e, KeptQuery kept, string exit, string again) {
+    line = kept.Line
+    of = FirstTable(e, kept)
+    place = of.Place
+    store = StoreAt(e, place)
+    known = KnownAround(e, store)
+    if known.Root >= 0 {
+        way = known.InBlock && IsRead(e, kept) ? StreamsRows() : ListsRows()
+        EmitWay(e, kept, known with { InBlock = way == StreamsRows() }, exit, again)
+        return
+    }
+
+    if !IsFieldPath(place) {
+        EmitWay(e, kept, store, exit, again)
+        return
+    }
+
+    from = Reader(List<Token>(), line)
+    words = from.Words
+    words.Hidden = LoopStart(e, kept)
+    table = HiddenName(from, "table")
+    on = HiddenName(from, "on")
+    here = HiddenName(from, "here")
+    ways = HiddenName(from, "known")
+    field = QueriedField(e, Resolved(e, WordType(of.Type)))
+    names = [here, ways]
+    choice = If(line, 0, Infix(line, "||", IsNo(line, Name(line, here)), IsNo(line, Name(line, ways))), Block([WayOver(kept, ListsRows(), names)]), Block([WayOver(kept, StreamsRows(), names)]))
+    mut items = List<Stmt>()
+    items.Add(RowLet(line, table, place, "row", "")) // what is read of a name of the query's own is the query's (IsOfQuery)
+    items.Add(RowLet(line, on, Member(line, Name(line, table), field), "row", ""))
+    items.Add(RowLet(line, here, CallOn(line, on, "Here", List<Expr>()), "row", ""))
+    items.Add(RowLet(line, ways, CallOn(line, on, "Known", List<Expr>()), "row", ""))
+    items.Add(choice)
+    Scoped(e, Block(items), exit, again)
+}
+
+// The names of a loop's own statements start behind those of its query (NewPlan).
+int LoopStart(Emit e, KeptQuery kept) => PlanNumber(e, kept) * 10000 + 9000
+
+// The statement that stands for one way of the loop, where the emitter plans the query (EmitRows).
+Stmt WayOver(KeptQuery kept, int kind, List<string> names) => QueryBlock(kept.Line, List<Stmt>(), names, kind) with { Types = [kept.Id] }
+
+// Q10: the first table that a query reads.
+QueriedTable FirstTable(Emit e, KeptQuery kept) {
+    mut table = NoTable()
+    for k in kept.Clauses {
+        if table.Type == "" && HasSource(k) {
+            table = TableOf(e, k.Values[0])
+        }
+    }
+
+    return table
+}
+
+// Whether the text is a path of fields, which gives the same value where it is read twice.
+bool IsFieldPath(Expr x) => match x {
+    Name => true
+    Member m => !m.Id.StartsWith("?") && IsFieldPath(m.Target)
+    else => false
+}
+
+KnownStore NoKnownStore() => KnownStore(-1, "", false, "", "")
+
+// The variable that the path to a table starts at, where nothing changes it, and the path to the value that holds the table; a `Root` of -1 for any other.
+KnownStore StoreAt(Emit e, Expr table) {
+    none = NoKnownStore()
+    path = StoreOf(table)
+    if path == "" || !IsFieldPath(table) {
+        return none
+    }
+
+    at = Find(e, path.Split(".")[0])
+    return at < 0 || e.Vars[at].Mut || IsClass(e, e.Vars[at].Type) ? none : KnownStore(at, path, false, "", "")
+}
+
+// What the loops around this one know of its store, the innermost one first; one around a lambda knows nothing inside of it, where its names are not seen.
+KnownStore KnownAround(Emit e, KnownStore store) {
+    mut found = NoKnownStore()
+    for s in e.Asides.Stores {
+        if store.Root >= 0 && s.Root == store.Root && s.Path == store.Path && Find(e, s.Here) >= 0 {
+            found = s
+        }
+    }
+
+    return found
+}
+
+// Whether the query has no error, by a reading that goes nowhere: one with an error says it in the way over a list.
+bool IsRead(Emit e, KeptQuery kept) {
+    saved = Saved(e)
+    graph = Graphed(e.Graph)
+    mut read = true
+    match Evaluate(e, ListedRows(kept), NoType()) {
+        Value => read = true
+        Fail => read = false
+    }
+
+    Restored(e, saved)
+    Regraphed(e.Graph, graph)
+    return read
+}
+
+// Q10: the rows of the query as the list that a call gives.
+Expr ListedRows(KeptQuery kept) => KeywordValue(kept.Line, QueryBlock(kept.Line, List<Stmt>(), List<string>(), 0), Null(kept.Line), kept.Id)
+
+// One way of the loop, and what it knows of the store for the loops in its body.
+void | Fail EmitWay(Emit e, KeptQuery kept, KnownStore store, string exit, string again) {
+    asides = e.Asides
+    around = asides.Stores
+    if store.Root >= 0 && store.Here != "" {
+        mut stores = around
+        stores.Add(store)
+        asides.Stores = stores
+    }
+
+    way = store.InBlock ? RowsStreamed(e, kept, store) : RowsListed(kept)
+    EmitStatement(e, way, exit, again)
+    asides.Stores = around
+}
+
+// Q10: one of the two ways of the statements of EmitTableLoop. The body of the second is a copy, whose warnings are those of the first.
+void | Fail EmitChosenWay(Emit e, Expansion x, string exit, string again) {
+    kept = KeptAt(e, x.Types[0], x.Line)
+    of = FirstTable(e, kept)
+    lints = e.Lints
+    streams = x.Given == StreamsRows()
+    EmitWay(e, kept, StoreAt(e, of.Place) with { InBlock = streams, Here = x.Free[0], Ways = x.Free[1] }, exit, again)
+    if streams {
+        e.Lints = lints
+    }
+}
+
+// Q1: the loop over the list of the rows, whose body stands as it does behind any other list.
+Stmt RowsListed(KeptQuery kept) {
+    loop = kept.Loop[0]
+    return For(kept.Line, loop.Variable.Text, "", ListedRows(kept), Num(0, 0, "", "", ""), false, 0, EachRow(loop.Rows, kept.Line, loop.Body), loop.Rows.Label, List<MatchArm>(), 0)
+}
+
+// Q10: the query's loops in the block that they read, with the loop's body inside. What a clause takes from the code around the query is copied in front, as a
+// function that runs in an actor takes it, so that the body changes no condition.
+Stmt | Fail RowsStreamed(Emit e, KeptQuery kept, KnownStore store) {
+    q = TablePlanned(e, kept, null)
+    s = q.Plan
+    line = kept.Line
+    TableProbed(e, q, NoType())
+    clauses = PlannedClauses(e, q)
+    mut items = s.Front
+    for n in s.Named {
+        items.Add(RowLet(line, n.Of, Member(line, n.Place, "Name"), "row", ""))
+    }
+
+    items.Add(Declare(line, false, WordType(s.Types.Inside), s.Inside, Name(line, store.Here)))
+    items.Add(Declare(line, false, WordType(s.Types.Ways), s.Ways, Name(line, store.Ways)))
+    r = NoRenames()
+    for id in NamesInClauses(clauses) {
+        at = Find(e, id)
+        if at >= 0 && e.Vars[at].Mut && !Has(q.RowNames, id) {
+            copy = HiddenName(s.From, "held")
+            r.Paths[id] = copy
+            items.Add(RowLet(line, copy, Name(line, id), "row", ""))
+        }
+    }
+
+    mut own = List<Clause>()
+    for k in clauses {
+        own.Add(ClauseRenamed(k, r))
+    }
+
+    loop = kept.Loop[0]
+    looped = RowsLooped(s.From, line, own, loop.Rows, loop.Variable, loop.Body)
+    match looped {
+        Expansion x => items.AddRange(x.Body.Items)
+        else => items.Add(looped)
+    }
+
+    return QueryBlock(line, items, List<string>(), HoldsRows())
+}
+
+// The names that the clauses read.
+List<string> NamesInClauses(List<Clause> clauses) {
+    mut all = List<Expr>()
+    for k in clauses {
+        all.AddRange(ReadBy(k))
+        for v in ReadsOf(k) {
+            all.Add(v.Value)
+        }
+    }
+
+    return NamesInAll(all)
+}

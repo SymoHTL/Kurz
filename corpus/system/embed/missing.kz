@@ -1,0 +1,5 @@
+// expect: error not-embedded at 5
+// rules: S43
+
+// a file that is not there stops the build, not the program
+print(File.Embed("none.txt").Count)

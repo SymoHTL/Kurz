@@ -1,0 +1,438 @@
+test "a raw block needs the grant raw, which the caller gives, and what reads or writes raw memory stands in one (R7)" {
+    program = "n = 1\nraw \{\n    print(n)\n}\n"
+    check(VerdictWith(program, ["raw"]) == "ok true")
+    check(VerdictWith(program, []) == "2 raw-not-allowed")
+    check(VerdictWith(program, ["native"]) == "2 raw-not-allowed")
+    check(VerdictWith("raw \{\n    print(x)\n}\n", []) == "1 raw-not-allowed")
+    check(IsGrant("raw") && IsGrant("native") && IsGrant("keywords") && !IsGrant("Raw") && !IsGrant(""))
+    check(Verdict("mut n = 1\np = &n\nprint(*p)\n") == "3 raw-required")
+    check(Verdict("mut n = 1\np = &n\n*p = 2\n") == "3 raw-required")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    print(n)\n}\n*p = 2\n") == "6 raw-required")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    *p = 2\n    print(*p)\n}\n") == "ok true")
+    check(Verdict("mut n = 1\np = &n\nprint(p[0])\n") == "3 raw-required")
+    check(Verdict("mut n = 1\np = &n\np[0] = 2\n") == "3 raw-required")
+    check(Verdict("s = \"a\"\np = s.Pointer\nprint(p == null)\n") == "2 raw-required")
+    check(Verdict("xs = [1]\np = xs.Pointer\nprint(p == null)\n") == "2 raw-required")
+    check(Verdict("p = string.Allocate(1)\nprint(p == null)\n") == "1 raw-required")
+    check(Verdict("p = List<int>.Allocate(1)\nprint(p == null)\n") == "1 raw-required")
+    check(Verdict("print(string.FromRaw(null, 0))\n") == "1 raw-required")
+    check(Verdict("print(List<int>.FromRaw(null, 0))\n") == "1 raw-required")
+    check(Verdict("int F() \{\n    raw \{\n        return 1\n    }\n}\nprint(F())\n") == "ok true")
+    check(Verdict("int F(int* p) \{\n    raw \{\n        x = 1\n        return *p + x\n    }\n}\nmut n = 1\nprint(F(&n))\n") == "ok true")
+    check(Verdict("while true \{\n    raw \{\n        break\n    }\n}\nprint(1)\n") == "ok true")
+}
+
+test "a pointer's type is its pointee's with `*`, which holds no counted reference and takes no `?` (R10)" {
+    check(Verdict("void F(int* p, void* q, byte** r) \{\n    print(p == null && q == null && r == null)\n}\nF(null, null, null)\n") == "ok true")
+    // `void*` as a field of the head and of the body, of a class, a `data` type and a generic class
+    for type in ["class A(int N, void* P)", "data A(int N, void* P)", "class A<T>(T N, void* P)"] {
+        check(Verdict("{type} \{\n    void* Q = null\n    pub bool Empty() => P == null && Q == null\n}\nprint(A(1, null).Empty())\n") == "ok true")
+    }
+    check(Verdict("void F(string* p) \{\n    print(p == null)\n}\nF(null)\n") == "1 counted-pointee")
+    check(Verdict("void F(List<int>* p) \{\n    print(p == null)\n}\nF(null)\n") == "1 counted-pointee")
+    check(Verdict("s = \"a\"\np = &s\nprint(p == null)\n") == "2 counted-pointee")
+    check(Verdict("union Cell(int, string)\ndata Box(Cell* At)\nprint(Box(null).At == null)\n") == "2 counted-pointee")
+    check(Verdict("union Cell(int, string)\nvoid F(Cell* p) \{\n    print(p == null)\n}\nF(null)\n") == "2 counted-pointee")
+    // a union that holds itself through a generic `data` type, and a value of that type
+    check(Verdict("data Box<T>(T Item)\nunion Tree(int, Box<Tree>)\nvoid F(Box<Tree>* p) \{\n    print(p == null)\n}\nF(null)\n") == "3 counted-pointee")
+    check(Verdict("data Box<T>(T Item)\nunion Tree(int, Box<Tree>)\nvoid F(Tree* p) \{\n    print(p == null)\n}\nF(null)\n") == "3 counted-pointee")
+    // a value of a type in a relation is a counted block, but where no type of it has a field: a constant, which this compiler points at in no case
+    tail = "void F(Base* p) \{\n    print(p == null)\n}\nF(null)\n"
+    check(Verdict("data Base(int N)\ndata Leaf : Base\n{tail}") == "3 counted-pointee")
+    check(Verdict("data Base\ndata Leaf(int N) : Base\n{tail}") == "3 counted-pointee")
+    check(Verdict("data Base\ndata Leaf : Base\n{tail}") == "3 not supported")
+    check(Verdict("data Base\ndata Leaf : Base\ndata Holder(Base B)\nvoid F(Holder* p) \{\n    print(p == null)\n}\nF(null)\n") == "4 not supported")
+    check(Verdict("data Base\ndata Leaf : Base\nstatic mut Base b = Leaf\nprint(1)\n") == "ok true")
+    check(Verdict("data Base\ndata Leaf(int N) : Base\nstatic mut Base b = Base\nprint(1)\n") == "3 static-state")
+    // an instance of a class is a counted block, with no field in its relation too
+    check(Verdict("class Base()\nclass Leaf() : Base()\n{tail}") == "3 counted-pointee")
+    check(Verdict("class Base()\nclass Leaf() : Base()\nclass Keep \{\n    static Base? Held = null\n}\nprint(1)\n") == "4 static-state")
+    // a `data` value that holds no counted reference is a pointee, and the distance of two pointers to it is counted by its size; one that
+    // holds a string is none; a pointer to a union and to a `data` value that takes no byte are not read
+    apart = "data P(int X, long Y)\nmut p = P(1, 2)\nq = &p\nprint(q + 1 - q)\n"
+    check(Writes(apart, ", 16\n") && !Writes(apart.Replace(", long Y", ", int Y"), ", 16\n") && Writes(apart.Replace(", long Y", ", int Y"), ", 8\n"))
+    check(Verdict("data P\nvoid F(P* p) \{\n    print(p == null)\n}\nF(null)\n") == "2 not supported")
+    check(Verdict("data Q\ndata P(Q X)\nvoid F(P* p) \{\n    print(p == null)\n}\nF(null)\n") == "3 not supported")
+    check(Verdict("data P(int X)\nvoid F(P* p) \{\n    print(p == null)\n}\nF(null)\n") == "ok true")
+    check(Verdict("data P(int X)\nmut p = P(1)\nq = &p\nraw \{\n    *q = P((*q).X + 1)\n    print(q[0].X)\n}\n") == "ok true")
+    check(Verdict("data P(string X)\nvoid F(P* p) \{\n    print(p == null)\n}\nF(null)\n") == "2 counted-pointee")
+    check(Verdict("union Cell(int, long)\nvoid F(Cell* p) \{\n    print(p == null)\n}\nF(null)\n") == "2 not supported")
+    check(Verdict("data P(int X)\ndata Box(P* At)\nprint(Box(null).At == null)\n") == "ok true")
+    check(Verdict("void F(int*? p) \{\n    print(1)\n}\nF(null)\n") == "1 syntax")
+    check(Verdict("data Box(int* At, int N)\nmut n = 1\nb = Box(&n, 2)\nprint(b.At == &n)\n") == "ok true")
+    check(Verdict("mut n = 1\nprint(&n)\n") == "2 not supported")
+    check(Verdict("mut n = 1\nps = [&n]\nprint(ps)\n") == "3 not supported")
+    check(Verdict("mut n = 1\nps = [&n]\nprint(ps.Contains(&n))\n") == "3 not supported")
+    check(Verdict("mut n = 1\nps = [&n]\nprint(ps == ps)\n") == "3 not supported")
+    check(Verdict("data Box(int* At, int N)\nmut n = 1\nb = Box(&n, 2)\nBox? c = b\nprint(b == c)\n") == "5 not supported")
+    check(ErrorText("data Box(int* At, int N)\nbool Same(Box? a, Box? b) => a == b\nprint(Same(null, null))\n") == "`==` on values that hold a raw pointer, a view of a word, a vector or a value of a type parameter (D3, M9, R10, R18, R19, T19)")
+    check(Verdict("mut m = Map<string, int*>()\nprint(m.Count)\n") == "1 not supported")
+    check(ErrorText("union U(int*, string)\nU u = \"a\"\nprint(1)\n") == "a nullable type, a raw pointer or a C function as a case of a named union")
+    check(Verdict("mut n = 1\np = &n\nprint(&3)\n") == "3 syntax")
+    check(Verdict("mut n = 1\np = &n\nprint(p == null)\n") == "ok true")
+    check(Verdict("data P(int X)\np = P(1)\nq = &p.X\nprint(q == null)\n") == "3 not supported")
+    check(Verdict("Ptr = 1\n") == "1 reserved-word" && Verdict("SizeOf = 1\n") == "1 reserved-word")
+    check(ErrorText("print(SizeOf<int>)\n") == "the sign `)` here")
+}
+
+test "a read and a write through a pointer take the pointee's type, the place found before the value (R10)" {
+    check(Writes("mut n = 7\np = &n\nraw \{\n    print(*p)\n}\n", "load i32, ptr %"))
+    check(Verdict("n = 1\nraw \{\n    print(*n)\n}\n") == "3 type-mismatch")
+    check(Verdict("n = 1\nraw \{\n    *n = 2\n}\n") == "3 type-mismatch")
+    check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(*p)\n}\n") == "4 type-mismatch")
+    check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(p[0])\n}\n") == "4 type-mismatch")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    *p = \"a\"\n}\n") == "4 type-mismatch")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    print(p[\"a\"])\n}\n") == "4 type-mismatch")
+    check(Verdict("mut byte n = 1\np = &n\nraw \{\n    *p = 300\n}\n") == "4 constant-overflow")
+    check(Writes("mut long n = 1\np = &n\nraw \{\n    *p = 3\n}\n", "  store i64 3, ptr %"))
+    check(Writes("mut long n = 1\np = &n\nraw \{\n    p[2] = 3\n}\n", "getelementptr i64, ptr %"))
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    (p + 0)[0] = 3\n    *(p + 0) = 4\n    print(*p * 2)\n}\n") == "ok true")
+}
+
+test "pointers of one pointee compare and count elements between them, a `void*` compares alone (R10, R14)" {
+    program = "mut long n = 1\np = &n\nq = p + 2\nprint(p == q)\n"
+    check(Writes("{program}print(q - p)\n", "sdiv exact i64 "))
+    check(Writes("{program}print(p < q)\n", "icmp ult ptr ") && Writes("{program}print(p >= q)\n", "icmp uge ptr "))
+    check(Writes("{program}print(p != null)\n", "icmp ne ptr ") && Writes("{program}print(null == p)\n", "icmp eq ptr null, "))
+    check(Writes("{program}r = q - 1\nprint(r == p)\n", "sub i64 0, 1"))
+    check(Verdict("{program}r = 1 + p\nprint(r == q)\n") == "ok true" && Verdict("{program}r = 1.5 + p\nprint(r == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(1 + v == v)\n") == "6 type-mismatch")
+    check(Verdict("{program}r = 1 - p\nprint(r == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}print(p * 2 == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}print(p + q == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}print(p + 1.5 == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(v == Ptr<void>(q))\n") == "ok true")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(v == p)\n") == "6 type-mismatch")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(v + 1 == v)\n") == "6 type-mismatch")
+}
+
+test "Ptr<T>(x) gives a pointer or an address another type, long(p) its address, and SizeOf<T>() the bytes of a value (R14)" {
+    check(Writes("long m = 64\np = Ptr<long>(m)\nprint(long(p))\n", "inttoptr i64 ") && Writes("long m = 64\np = Ptr<long>(m)\nprint(long(p))\n", "ptrtoint ptr "))
+    check(Verdict("p = Ptr<int>(\"a\")\nprint(p == null)\n") == "1 type-mismatch")
+    check(Verdict("p = Ptr<int>()\nprint(p == null)\n") == "1 syntax")
+    check(Verdict("p = Ptr<string>(0)\nprint(p == null)\n") == "1 counted-pointee")
+    check(Verdict("mut n = 1\np = Ptr<int>(mut n)\nprint(p == null)\n") == "2 mut-at-call")
+    check(Writes("print(SizeOf<longtimestamp>())\n", "i64 16") && Writes("print(SizeOf<short>())\n", "i64 2") && Writes("print(SizeOf<int*>())\n", "i64 8"))
+    check(Verdict("print(SizeOf<void>())\n") == "1 type-mismatch")
+    check(Verdict("print(SizeOf<string>())\n") == "1 counted-pointee")
+    check(Verdict("print(SizeOf<int>(1))\n") == "1 syntax" && Verdict("print(SizeOf<int, int>())\n") == "1 syntax")
+}
+
+test "the memory of a string and of a list is its block's, which FromRaw takes over from Allocate (R15)" {
+    text = "raw \{\n    p = string.Allocate(2)\n    p[0] = 104\n    p[1] = 105\n    print(string.FromRaw(p, 2))\n}\n"
+    check(Verdict(text) == "ok true")
+    // past the largest `int` the program ends as at a refused allocation
+    check(Writes(text, "icmp sgt i64 ") && Writes(text, "\"rt.common.AllocationFailed."))
+    list = "raw \{\n    p = List<int>.Allocate(2)\n    p[0] = 1\n    xs = List<int>.FromRaw(p, 1)\n    print(xs)\n}\n"
+    check(Writes(list, "\"std.ListAllocate.") && Writes(list, "\"std.ListTakeOver."))
+    check(Writes("xs = List<long>()\nraw \{\n    print(xs.Pointer == null)\n}\n", "inttoptr i64 8 to ptr"))
+    check(Verdict("xs = [\"a\"]\nraw \{\n    print(xs.Pointer == null)\n}\n") == "3 counted-pointee")
+    check(Verdict("raw \{\n    p = List<string>.Allocate(1)\n    print(p == null)\n}\n") == "2 counted-pointee")
+    check(Verdict("raw \{\n    p = List<void>.Allocate(1)\n    print(p == null)\n}\n") == "2 type-mismatch")
+    check(Verdict("raw \{\n    p = string.Allocate()\n    print(1)\n}\n") == "2 argument-mismatch")
+    check(Verdict("raw \{\n    p = string.Allocate(\"a\")\n    print(1)\n}\n") == "2 type-mismatch" && Verdict("raw \{\n    p = List<int>.Allocate(2.5)\n    print(p == null)\n}\n") == "2 type-mismatch")
+}
+
+test "a raw form that takes no pointer keeps what is known of a path through a mut field, and one given a pointer, a write through one and a call of a C function end it (N9, R10, R14, R15, R16)" {
+    head = "extern \"C\" \{\n    int f(int a)\n}\nclass A(mut string? E)\na = A(\"x\")\nraw \{\n    p = Ptr<int>(0)\n    q = List<int>.Allocate(1)\n    b = string.Allocate(1)\n    mut ps = [p]\n    if a.E != null \{\n        "
+    shown = "\n        print(a.E.Bytes.Count)\n    }\n    print(p == q && b == null && ps.Count > 0)\n}\n"
+    for kept in ["print(SizeOf<int>())", "print(Ptr<int>(8) == p)", "print(string.Allocate(1) == b)", "print(List<int>.Allocate(1) == q)", "print(Bytes.Allocate(1) == b)", "ps.Clear()"] {
+        check(Verdict("{head}{kept}{shown}") == "ok true")
+    }
+
+    for ended in ["print(Ptr<int>(p) == q)", "print(long(p))", "ps.Add(p)", "print(string.FromRaw(b, 1))", "print(List<int>.FromRaw(q, 1))", "*q = 1", "q[0] = 1", "(q + 0)[0] = 1", "print(f(1))"] {
+        check(Verdict("{head}{ended}{shown}") == "13 nullable-unchecked")
+    }
+}
+
+test "a string appended to itself grows in its block where nothing else holds it, and another assignment makes a block (X16)" {
+    grows = "call ptr @\"stage1.append.room.string\"(ptr "
+    check(Writes("mut s = \"a\"\ns = \"\{s}b\"\nprint(s)\n", grows))
+    check(Writes("mut s = \"a\"\nn = 1\ns = \"\{s}\{n}\{s}\"\nprint(s)\n", grows) && Writes("mut s = \"a\"\ns = \"\{s}\{s}\"\nprint(s)\n", "icmp ne ptr "))
+    check(!Writes("mut s = \"a\"\ns = \"b\{s}\"\nprint(s)\n", grows))
+    // N9: it is the assignment of a variable the function declares, which keeps what is known of a path through a `mut` field
+    check(Verdict("class A(mut string? E)\na = A(\"x\")\nmut s = \"a\"\nif a.E != null \{\n    s = \"\{s}b\"\n    print(a.E.Bytes.Count)\n}\nprint(s)\n") == "ok true")
+    check(!Writes("mut s = \"a\"\nt = \"b\"\ns = \"\{t}\{s}\"\nprint(s)\n", grows))
+    check(!Writes("mut s = \"a\"\ns = \"\{s}\"\nprint(s)\n", grows))
+    check(!Writes("mut n = 1\nn = 2\nt = \"\{n}b\"\nprint(t)\n", grows))
+    check(!Writes("class Box(mut string Text)\nb = Box(\"a\")\nb.Text = \"\{b.Text}b\"\nprint(b.Text)\n", grows))
+    // a `mut` parameter names a variable of the caller's, which grows in its place
+    check(Writes("void F(mut string s, string t) \{\n    s = \"\{s}\{t}\"\n}\nmut a = \"a\"\nF(mut a, \"b\")\nprint(a)\n", grows))
+}
+
+test "a longtimestamp is the 128 bits of a time, which a timestamp widens into and a wide span beside one gives (T29)" {
+    now = "t = timestamp.Now\nw = longtimestamp(t)\nprint(t != w)\n"
+    check(Writes(now, "sext i64 ") && Writes("{now}print(w)\n", "lshr i128 "))
+    check(Verdict("{now}longtimestamp x = t\nprint(x == w)\n") == "ok true")
+    check(Verdict("{now}timestamp x = w\nprint(x)\n") == "4 narrowing-conversion")
+    check(Writes("{now}print(timestamp(w))\n", "trunc i128 "))
+    check(Writes("{now}print(t < w)\n", "icmp slt i128 ") && Writes("{now}print(t == t)\n", "icmp eq i64 "))
+    check(Verdict("{now}longduration d = w - t\nlongtimestamp x = w + 1s\nlongtimestamp y = 1s + w\nlongtimestamp z = w - 1s\nprint(d)\nprint(x == y || y == z)\n") == "ok true")
+    check(Verdict("{now}d = longduration(1s)\nlongtimestamp x = t + d\nlongtimestamp y = d + t\nprint(x == y)\n") == "ok true")
+    check(Verdict("{now}print(w + w)\n") == "4 type-mismatch" && Verdict("{now}print(1s - w)\n") == "4 type-mismatch")
+    check(Verdict("{now}print(w.Year)\n") == "4 unknown-name")
+    check(Verdict("{now}print(longduration(w))\n") == "4 type-mismatch")
+    check(Verdict("i = instant.Now\nt = timestamp.Now\nprint(i == t)\n") == "3 type-mismatch")
+}
+
+test "a time is a key of a map by its nanoseconds (M9)" {
+    check(Verdict("mut m = Map<instant, int>()\nm[instant.Now] = 1\nprint(m.Count)\n") == "ok true")
+    check(Verdict("mut m = Map<duration, int>()\nm[1s] = 1\nprint(m.Count)\n") == "ok true")
+    check(Verdict("mut m = Map<longtimestamp, int>()\nprint(m.Count)\n") == "ok true")
+}
+
+test "a `static mut` and a `thread static mut` at the top level are globals of the module, read and written in raw code alone (R13)" {
+    check(Writes("static mut int n = 3\nraw \{\n    print(n)\n}\n", "@\"s.n\" = internal global i32 3\n"))
+    check(Writes("thread static mut int n = 3\nraw \{\n    print(n)\n}\n", "@\"s.n\" = internal thread_local(localexec) global i32 3\n"))
+    check(Writes("static mut long* p = null\nraw \{\n    print(p == null)\n}\n", "@\"s.p\" = internal global ptr null\n"))
+    check(Verdict("static mut int n = 3\nprint(n)\n") == "2 raw-required")
+    check(Verdict("static mut int n = 3\nn = 4\n") == "2 raw-required")
+    check(Verdict("static mut int n = 3\np = &n\nprint(p == null)\n") == "ok true")
+    check(Verdict("int F() \{\n    raw \{\n        n = n + 1\n        return n\n    }\n}\nprint(F())\nstatic mut int n = 3\n") == "ok true")
+    check(VerdictWith("static mut int n = 3\n", []) == "1 static-state" && VerdictWith("static mut int n = 3\n", ["raw"]) == "ok true")
+}
+
+test "state takes a constant of a type that holds no counted value, and no `pub` (R13)" {
+    check(Verdict("static mut int n\n") == "1 static-state")
+    check(Verdict("static mut string s = \"a\"\n") == "1 static-state")
+    check(Verdict("static mut s = \"a\"\n") == "1 static-state")
+    check(Verdict("int F() => 1\nstatic mut int n = F()\n") == "2 static-state")
+    check(Verdict("static mut int m = 1\nstatic mut int n = m\n") == "2 static-state")
+    check(Verdict("class C \{\n    pub static int M = 4\n}\nstatic mut int n = C.M\n") == "4 static-state")
+    check(Verdict("pub static mut int n = 1\n") == "1 static-state")
+    // comparisons of constants and what stands between them fold, and a value that the program makes does not; an error of its own stands first
+    for value in ["1 < 2", "!(1 == 2)", "\"a\" == \"a\" && true", "1.5 > 1.0", "!(-1.5 >= 1.5) && 0.1f != 0.1"] {
+        check(Verdict("static mut bool b = {value}\nraw \{\n    print(b)\n}\n") == "ok true")
+    }
+
+    for value in ["\"abc\".Bytes.Count", "[1].Count", "F() + 1", "-F()", "P(1).N"] {
+        check(Verdict("int F() => 1\ndata P(int N)\nstatic mut int n = {value}\nraw \{\n    print(n)\n}\n") == "3 static-state")
+    }
+
+    // a read of state within a block of the value or in a function value, which stands for every other error of it
+    for value in ["match s \{\n    1 => 2\n    else => 3\n}", "F(() => s)", "s + lenght", "F(() => match int.Parse(\"1\") \{\n    int n => n + s\n    ParseError => 0\n})"] {
+        check(Verdict("static mut int s = 1\nint F(() => int f) => f()\nstatic mut int t = {value}\n") == "3 static-state")
+    }
+
+    check(Verdict("static mut int n = \"a\"\nraw \{\n    print(n)\n}\n") == "1 type-mismatch")
+    check(Verdict("static mut int n = \"a\"\n") == "1 type-mismatch")
+    check(Verdict("static mut byte n = 1\nstatic mut long m = 1 + 2\n") == "ok true")
+    check(Verdict("data P(int X)\nstatic mut p = P(1)\n") == "ok true" && Verdict("data P(int X)\nstatic mut P p = P(1)\n") == "ok true")
+}
+
+test "state of a `data` type and of a union starts at a value written part by part, after the module's types (R13, F12, D11)" {
+    p = "data P(int X, double Y = 1.5)\n"
+    check(Writes("{p}static mut p = P(1)\n", "@\"s.p\" = internal global %\"stage1.d.P\" \{ i32 1, double 0x3FF8000000000000 }\n"))
+    check(Writes("{p}thread static mut P p = P(Y: 2.0, X: 3)\n", "@\"s.p\" = internal thread_local(localexec) global %\"stage1.d.P\" \{ i32 3, double 0x4000000000000000 }\n"))
+    check(Verdict("{p}data Q(P A, bool B)\nstatic mut Q q = Q(P(4), true)\nraw \{\n    print(q.A.X)\n}\n") == "ok true")
+    check(Verdict("static mut int? n = null\nstatic mut int | bool m = 3\n") == "ok true")
+    check(Verdict("{p}static mut P? p = P(7)\nraw \{\n    p = null\n}\n") == "ok true")
+    // a value that holds a counted one, one that needs code, and one of another type
+    check(Verdict("data P(string X)\nstatic mut P p = P(\"a\")\n") == "2 static-state")
+    check(Verdict("int F() => 1\n{p}static mut P p = P(F())\n") == "3 static-state" && Verdict("int F() => 1\n{p}static mut P p = P(X: F())\n") == "3 static-state")
+    check(Verdict("static mut int n = 1\n{p}static mut P p = P(n)\n") == "3 static-state")
+    check(Verdict("{p}static mut P p = 1\n") == "2 type-mismatch" && Verdict("{p}static mut P p = P(\"a\")\n") == "2 type-mismatch")
+    check(Verdict("{p}static mut p = P\n") == "2 syntax")
+}
+
+test "the name of state is one name of its file, and a local variable, a parameter and a loop's variable of the name are redeclared (R13, V9)" {
+    check(Verdict("static mut int n = 1\nstatic mut int n = 2\n") == "2 redeclared")
+    check(Verdict("int f() => 1\nstatic mut int f = 2\n") == "2 redeclared")
+    check(Verdict("static mut int n = 1\nraw \{\n    mut n = 2\n    print(n)\n}\n") == "3 redeclared")
+    check(Verdict("static mut int n = 1\nvoid F(int n) \{\n    print(n)\n}\nraw \{\n    print(n)\n}\n") == "2 redeclared")
+    check(Verdict("thread static mut int n = 1\nint F() \{\n    for n in 0..3 \{\n        print(n)\n    }\n    return 1\n}\nprint(F())\n") == "3 redeclared")
+    check(Verdict("static mut int n = 1\nraw \{\n    print(&n == null)\n}\n") == "ok true")
+}
+
+test "a block of C functions needs the grant native, and a declaration's types cross to C (R16)" {
+    block = "extern \"C\" \{\n    int abs(int n)\n}\nraw \{\n    print(abs(-3))\n}\n"
+    check(Writes(block, "declare i32 @abs(i32)") && Writes(block, "call i32 @abs(i32 -3)"))
+    check(VerdictWith(block, ["raw"]) == "1 native-not-allowed" && VerdictWith(block, ["native"]) == "4 raw-not-allowed")
+    check(VerdictWith("extern \"C\" \{\n    int abs(int n)\n}\nprint(abs(-3))\n", ["native"]) == "4 raw-required")
+    check(Verdict("extern \"C\" \{\n    void f(string s)\n}\n") == "2 native-type")
+    check(Verdict("extern \"C\" \{\n    string f()\n}\n") == "2 native-type")
+    check(Verdict("extern \"C\" \{\n    void f(mut int n)\n}\n") == "2 native-type")
+    check(Verdict("extern \"C\" \{\n    void f(void n)\n}\n") == "2 syntax")
+    check(Verdict("extern \"C\" \{\n    void f(int n, int n)\n}\n") == "2 redeclared")
+    check(Verdict("extern \"C\" \{\n    bool f(int* n, double d, bool b)\n}\n") == "ok true")
+    check(Verdict("void F() \{\n    extern \"C\" \{\n        int abs(int n)\n    }\n}\nF()\n") == "2 syntax")
+    check(Verdict("extern \"C\" \{\n    void f(int n,)\n}\n") == "2 syntax" && Verdict("extern = 1\n") == "1 reserved-word")
+    check(!Writes("extern \"C\" \{\n    int abs(int n)\n}\nprint(1)\n", "@abs"))
+    // R16, F9: `pub` before a declaration of the block, as before a function
+    check(Writes("extern \"C\" \{\n    pub int abs(int n)\n}\nraw \{\n    print(abs(-3))\n}\n", "call i32 @abs(i32 -3)"))
+    // R16, T1: an argument of another type, as at any call, and at its own line
+    given = "extern \"C\" \{\n    int abs(int n)\n}\nraw \{\n    print(abs("
+    check(Verdict("{given}\"a\"))\n}\n") == "5 type-mismatch" && Verdict("{given}3u))\n}\n") == "5 sign-mix")
+    check(Verdict("{given}3L))\n}\n") == "5 narrowing-conversion" && Verdict("{given}\n        true))\n}\n") == "6 type-mismatch")
+    check(Verdict("{given}null))\n}\n") == "5 type-mismatch")
+    check(Verdict("extern \"C\" long Twice(long n) => n * 2\nf = Twice\nraw \{\n    print(f(\"a\"))\n}\n") == "4 type-mismatch")
+    check(Writes("extern \"C\" \{\n    bool f(bool b)\n}\nraw \{\n    print(f(true))\n}\n", "call i1 @f(i1 zeroext true)"))
+}
+
+test "a C declaration has one name in its file (V9, R16)" {
+    abs = "extern \"C\" \{\n    int abs(int n)\n}\n"
+    check(Verdict("{abs}long abs(long n) => n\n") == "4 redeclared")
+    check(Verdict("long abs(long n) => n\n{abs}") == "3 redeclared")
+    check(Verdict("{abs}{abs}") == "5 redeclared")
+    check(Verdict("{abs}static mut int abs = 1\n") == "4 redeclared")
+    check(Verdict("extern \"C\" \{\n    int P(int n)\n}\ndata P(int X)\nprint(P(1))\n") == "4 redeclared")
+    check(Verdict("{abs}abs = 1\nprint(abs)\n") == "4 redeclared")
+}
+
+test "the call of a C function takes defaults and arguments by name, and further ones in the place of `...` (D11, F12, R16)" {
+    head = "extern \"C\" \{\n    int f(int a, long b = 7, ...)\n}\nraw \{\n    print(f("
+    tail = "))\n}\n"
+    check(Writes("{head}1{tail}", "call i32 (i32, i64, ...) @f(i32 1, i64 7)"))
+    check(Writes("{head}b: 2, a: 1{tail}", "@f(i32 1, i64 2)"))
+    check(Writes("{head}1, 2, 3, 4.5{tail}", "@f(i32 1, i64 2, i32 3, double "))
+    check(Verdict("{head}1, 2, true{tail}") == "5 native-type" && Verdict("{head}1, 2, float(1){tail}") == "5 native-type")
+    check(Verdict("{head}1, 2, byte(1){tail}") == "5 native-type" && Verdict("{head}1, 2, \"a\"{tail}") == "5 native-type")
+    check(Verdict("extern \"C\" \{\n    int f(int a, ...)\n}\nmut n = 1\nraw \{\n    print(f(1, mut n))\n}\n") == "6 mut-at-call")
+    check(Verdict("extern \"C\" \{\n    int f(int a)\n}\nmut n = 1\nraw \{\n    print(f(mut n))\n}\n") == "6 mut-at-call")
+    check(Verdict("{head}{tail}") == "5 argument-mismatch" && Verdict("{head}1, c: 2{tail}") == "5 argument-mismatch")
+    check(Verdict("{head}1, a: 2{tail}") == "5 argument-mismatch" && Verdict("{head}a: 1, 2{tail}") == "5 argument-mismatch")
+    check(Verdict("extern \"C\" \{\n    int f(int a, int b)\n}\nn = 1\nraw \{\n    print(f(a: 1, -n))\n}\n") == "6 argument-mismatch")
+    check(Verdict("extern \"C\" \{\n    int f(int a)\n}\nraw \{\n    print(f(1, 2))\n}\n") == "5 argument-mismatch")
+    check(Verdict("extern \"C\" \{\n    int f(int a = \"a\")\n}\n") == "2 type-mismatch")
+    check(Verdict("int G() => 1\nextern \"C\" \{\n    int f(int a = G())\n}\n") == "3 default-not-constant")
+    // in a hole too, and in one of a string inside it
+    check(Writes("extern \"C\" \{\n    int f(int a, int b)\n}\nraw \{\n    print(\"\{f(b: 2, a: 1)}\")\n}\n", "@f(i32 1, i32 2)"))
+    check(Writes("extern \"C\" \{\n    int f(int a, int b)\n}\nraw \{\n    print(\"x\{\"y\{f(b: 2, a: 1)}\"}\")\n}\n", "@f(i32 1, i32 2)"))
+    check(Verdict("int G(int n) => n\nprint(\"\{G(n: 1)}\")\n") == "ok true")
+    // after a declaration that takes a C function
+    check(Verdict("extern \"C\" \{\n    void q(void* p, extern \"C\" (void*, void*) => int f)\n    int g(int n)\n}\nraw \{\n    print(g(n: 1))\n}\n") == "ok true")
+}
+
+test "an integer narrower than an int crosses to C extended by its caller, and the type of a function takes no attribute (R16, issue K916)" {
+    head = "extern \"C\" \{\n    short f(sbyte a, byte b, short c, ushort d, int e)\n}\n"
+    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "call i16 @f(i8 signext 1, i8 zeroext 2, i16 signext 3, i16 zeroext 4, i32 5)"))
+    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "declare i16 @f(i8 signext, i8 zeroext, i16 signext, i16 zeroext, i32)"))
+    // what C gives, a result and a parameter of a function of the file, says nothing of the rest of its register
+    own = "extern \"C\" byte Same(byte n) \{\n    return n\n}\nprint(Same(4))\n"
+    check(Writes(own, "define internal zeroext i8 @\"f.Same.1\"(i8 %p0)") && Writes(own, "call i8 @\"f.Same.1\"(i8 zeroext 4)"))
+    check(Writes("{own}f = Same\nraw \{\n    print(f(4))\n}\n", "= call i8 %"))
+    check(Writes("extern \"C\" \{\n    ushort f(sbyte a, ...)\n}\nraw \{\n    print(f(1, 2))\n}\n", "call i16 (i8, ...) @f(i8 signext 1, i32 2)"))
+}
+
+test "a function of the file in the C calling convention is called without raw, and its type takes types that cross (R16)" {
+    own = "extern \"C\" bool Not(bool b) \{\n    return !b\n}\nprint(Not(true))\n"
+    check(Writes(own, "define internal zeroext i1 @\"f.Not.1\"(i1 %p0)") && Writes(own, "call i1 @\"f.Not.1\"(i1 zeroext true)"))
+    check(VerdictWith(own, ["raw"]) == "1 native-not-allowed" && VerdictWith(own, ["native"]) == "ok true")
+    check(Verdict("extern \"C\" long F(string s) \{\n    return s.Bytes.Count\n}\nprint(F(\"a\"))\n") == "1 not supported")
+    check(Verdict("extern \"C\" int F(int s) \{\n    return s\n}\nint F(long n) => 1\nprint(F(1))\n") == "1 not supported")
+}
+
+test "the name of a C function is a value of its type, called in raw code, null in its nullable form alone (R17)" {
+    head = "extern \"C\" long Twice(long x) \{\n    return x * 2\n}\n"
+    check(Writes("{head}extern \"C\" (long) => long f = Twice\nraw \{\n    print(f(4))\n}\n", "store ptr @\"f.Twice.1\", ptr "))
+    check(Verdict("{head}f = Twice\nraw \{\n    print(f(4))\n}\n") == "ok true")
+    check(Verdict("{head}f = Twice\nprint(f(4))\n") == "5 raw-required")
+    check(Verdict("{head}(extern \"C\" (long) => long)? f = Twice\nraw \{\n    print(f(4))\n}\n") == "ok true")
+    check(Verdict("{head}void G((extern \"C\" (long) => long)? f) \{\n    raw \{\n        print(f(4))\n    }\n}\nG(Twice)\n") == "6 nullable-unchecked")
+    check(Verdict("{head}extern \"C\" (int) => long f = Twice\nraw \{\n    print(f(4))\n}\n") == "4 type-mismatch")
+    check(Verdict("{head}f = Twice\nprint(f)\n") == "5 not supported" && Verdict("{head}f = Twice\nprint(f == f)\n") == "5 type-mismatch")
+    check(Verdict("{head}fs = [Twice]\nprint(fs.Contains(Twice))\n") == "5 type-mismatch" && Verdict("{head}print(long(Twice))\n") == "4 type-mismatch")
+    check(Verdict("union U(extern \"C\" (long) => long, int)\nU u = 1\nprint(1)\n") == "1 not supported")
+    check(Verdict("{head}f = Twice\nraw \{\n    print(f(4, 5))\n}\n") == "6 argument-mismatch")
+    check(Verdict("void F(extern \"C\" (string) => long f) \{\n}\n") == "1 not supported")
+    check(Verdict("void F(extern \"C\" (void) => long f) \{\n}\n") == "1 syntax")
+    check(Verdict("extern \"C\" \{\n    int f(int a, ...)\n}\ng = f\n") == "4 not supported")
+    check(Written(CFunctionOf(["int*", "c[long:void]", "byte"])) == "extern \"C\" (int*, extern \"C\" (long) => void) => byte")
+    check(Verdict("{head}mut extern \"C\" (long) => long f = Twice\np = &f\nmut q = p\npp = &q\nraw \{\n    h = **pp\n    print(h(4))\n}\n") == "ok true")
+    check(Verdict("long F(extern \"C\" (\n    long,\n    int\n) => long f) \{\n    return 1\n}\n") == "ok true")
+    check(Verdict("{head}extern \"C\" (\n    long\n) => long f = Twice\nraw \{\n    print(f(4))\n}\n") == "ok true")
+    check(Verdict("extern \"C\" long Sum(long x, int y) \{\n    return x + y\n}\nextern \"C\" (\n    long,\n    int\n) => long f = Sum\nraw \{\n    print(f(4, 5))\n}\n") == "ok true")
+    check(CParts("c[:void]").Count == 1 && CParts("c[c[int;long:void];int:long]").Count == 3)
+}
+
+test "a C function that a field, an item, a property or a call holds is called where it stands, in raw code (R17, F11)" {
+    twice = "extern \"C\" int Twice(int n) => n * 2\n\n"
+    three = "extern \"C\" int Three() => 3\n\n"
+    holds = "{twice}data Box(extern \"C\" (int) => int F)\n\n"
+    check(Verdict("{holds}b = Box(Twice)\nraw \{ print(b.F(4)) }\nraw \{ print(b.F(\"a\")) }\n") == "7 type-mismatch")
+    check(Verdict("{holds}Box? b = Box(Twice)\nraw \{ print(b?.F(4) ?? 0) }\n") == "ok true")
+    check(Verdict("{twice}xs = [Twice, Twice]\nraw \{ print(xs[1](21)) }\n") == "ok true")
+    check(Verdict("{twice}extern \"C\" (int) => int Pick() => Twice\n\nraw \{ print(Pick()(8)) }\n") == "ok true")
+    check(Verdict("{twice}class Box(extern \"C\" (int) => int f) \{\n    pub extern \"C\" (int) => int F => f\n}\n\nb = Box(Twice)\nraw \{ print(b.F(9)) }\n") == "ok true")
+    check(Verdict("{twice}data Box(extern \"C\" (int) => int F) \{\n    pub int Go(int n) \{\n        raw \{ return F(n) + this.F(n) }\n    }\n}\n\nprint(Box(Twice).Go(4))\n") == "ok true")
+    check(Verdict("extern \"C\" void Tell(int n) \{\n    print(n)\n}\n\ndata Box(extern \"C\" (int) => void F, string S)\n\nb = Box(Tell, \"a\{1}\")\nraw \{ b.F(3) }\nprint(b.S)\n") == "ok true")
+    // through a generic class, an interface, a `weak` field and a generic function
+    check(Verdict("{three}interface Counted \{\n    int Count()\n}\n\nclass Box<T>(T value) : Counted \{\n    pub T Value = value\n    pub mut int N = 5\n    pub mut weak Box<T>? Other = null\n\n    pub int Count() => N\n}\n\nint Of<T>(Box<T> x) => x.Count() + 1\n\nmut b = Box<extern \"C\" () => int>(Three)\nb.Other = b\nCounted n = b\nprint(\"\{n.Count()} \{Of(b)} \{b.Other?.N ?? 0}\")\nraw \{ print(b.Value()) }\n") == "ok true")
+    // outside of raw code, one that may be null, one out of sight, and a field that holds none
+    check(Verdict("{three}class Box(extern \"C\" () => int f) \{\n    pub extern \"C\" () => int F = f\n}\n\nb = Box(Three)\nprint(b.F())\n") == "8 raw-required")
+    check(Verdict("{three}class Box(extern \"C\" () => int f) \{\n    pub mut (extern \"C\" () => int)? F = f\n}\n\nb = Box(Three)\nraw \{ print(b.F()) }\n") == "8 nullable-unchecked")
+    check(Verdict("{three}class Box(extern \"C\" () => int f) \{\n    extern \"C\" () => int F = f\n}\n\nb = Box(Three)\nraw \{ print(b.F()) }\n") == "8 not-visible")
+    check(Verdict("{three}class Box \{\n    pub mut int N = 1\n}\n\nb = Box()\nraw \{ print(b.N()) }\n") == "8 type-mismatch")
+}
+
+test "the library a block of C functions names is linked where a function of it is named (R16)" {
+    text = "extern \"C\" in \"m\" \{\n    double cos(double x)\n}\n"
+    check(string.Join(",", Libraries("{text}raw \{\n    print(cos(0.0))\n}\n")) == "m")
+    check(Libraries("{text}print(1)\n").Count == 0)
+}
+
+List<string> Libraries(string text) {
+    mut libraries = List<string>()
+    match Linkable([Source("t.kz", text.Bytes, "")], false, Granted(), Unbuilt()) {
+        Module m => libraries = m.Libraries
+        Fail f => libraries.Add(f.Text)
+    }
+
+    return libraries
+}
+
+// Two integers in a list, a pointer `q` to the first as a `Plain`, and the statement in raw code written on the seventh line.
+string BehindIndex(string statement) => "data Plain(int A)\ndata Pair(Plain L, Plain R)\nmut all = [2, 3]\nn = 1\nraw \{\n    q = Ptr<Plain>(all.Pointer)\n    {statement}\n}\nprint(all)\nprint(n)\n"
+
+test "a field of the element that an index on a pointer names is written, its other fields kept (R10, M4)" {
+    for statement in ["q[1].A = 7", "q[1].A = q[1].A + 1", "q[n].A = 7", "q[1L].A = 7", "(q + 1)[0].A = 7", "(q)[0].A = q[0].A * 2", "Ptr<Pair>(q)[0].R.A = 9"] {
+        check(Verdict(BehindIndex(statement)) == "ok true")
+    }
+
+    check(Verdict(BehindIndex("q[1].Nope = 7")) == "7 unknown-name")
+    check(Verdict(BehindIndex("q[1].A = \"a\"")) == "7 type-mismatch")
+    check(Verdict(BehindIndex("q[\"a\"].A = 1")) == "7 type-mismatch")
+    check(Verdict(BehindIndex("q[0].A = nope")) == "7 unknown-name")
+    check(Verdict(BehindIndex("q[nope].A = 1")) == "7 unknown-name")
+    check(Verdict("data Cell(byte A)\nmut all = [Cell(1), Cell(2)]\nraw \{\n    q = all.Pointer\n    q[1].A = 300\n}\n") == "5 constant-overflow")
+    check(Verdict("data Cell(int A)\nmut all = [Cell(1), Cell(2)]\nq = all.Pointer\nq[1].A = 7\n") == "3 raw-required")
+    check(Verdict("data Cell(int A)\nvoid Set(Cell* q) \{\n    q[1].A = 7\n}\nprint(1)\n") == "3 raw-required")
+}
+
+test "a field written behind an index on a pointer is one in sight, of a value and not of a nullable one (F9, N2)" {
+    hidden = "data Cell(int A) \{\n    int B = 3\n    mut int C = 4\n}\nmut all = [Cell(1)]\nraw \{\n    q = all.Pointer\n    "
+    check(Verdict("{hidden}q[0].A = 5\n}\nprint(all)\n") == "ok true")
+    check(Verdict("{hidden}q[0].C = 5\n}\nprint(all)\n") == "8 not-visible")
+    check(Verdict("data Cell(int A)\ndata Holder(Cell? C)\nmut all = [Holder(Cell(1))]\nraw \{\n    q = all.Pointer\n    q[0].C.A = 3\n}\n") == "6 nullable-unchecked")
+    // an item of a list is a place of its own, with no pointer on the way (M4)
+    check(Verdict("data Cell(int A)\nmut all = [Cell(1)]\nall[0].A = 5\nprint(all)\n") == "ok true")
+}
+
+test "a pointer to a type that holds a type parameter is not supported (R10, T19)" {
+    check(Verdict("data Cell<T>(T A)\nvoid Put<T>(Cell<T>* q, T v) \{\n    raw \{\n        q[1].A = v\n    }\n}\nprint(1)\n") == "2 not supported")
+}
+
+test "the address of a field of an instance and of state, from which a write reaches the place itself (R10, R13)" {
+    box = "class Box(mut int Count)\n"
+    check(Verdict("{box}b = Box(1)\np = &b.Count\nraw \{\n    *p = 3\n}\nprint(b.Count)\n") == "ok true")
+    check(Verdict("class Box(mut int Count) \{\n    pub bool Same() => &(Count) == &(this.Count)\n}\nprint(Box(1).Same())\n") == "ok true")
+    check(Verdict("{box}Box Build(int n) => Box(n)\nprint(&Build(2).Count == null)\n") == "3 syntax")
+    check(Verdict("{box}class Outer(Box In) \{\n    pub Box Same => In\n}\no = Outer(Box(1))\np = &o.Same.Count\nprint(p == null)\n") == "6 syntax")
+    check(Verdict("class Box(mut string Name)\nb = Box(\"a\")\np = &b.Name\nprint(p == null)\n") == "3 counted-pointee")
+    // a field is read through a value that is known not to be `null`
+    maybe = "{box}class Outer(mut Box? In)\no = Outer(Box(1))\n"
+    check(Verdict("{maybe}p = &o.In.Count\nprint(p == null)\n") == "4 nullable-unchecked")
+    check(Verdict("{maybe}if o.In != null \{\n    p = &o.In.Count\n    print(p == null)\n}\n") == "ok true")
+    check(Verdict("{box}Box? b = Box(3)\np = &b?.Count\nprint(p == null)\n") == "3 syntax")
+    // K14: a constructor has assigned the field before its address is taken
+    made = "class Box \{\n    pub mut int Count\n    pub Box(int n) \{\n        Count = n\n        p = &Count\n        print(p == null)\n    }\n}\nprint(Box(3).Count)\n"
+    check(Verdict(made) == "ok true")
+    check(Verdict(made.Replace("        Count = n\n        p = &Count\n", "        p = &Count\n        Count = n\n")) == "4 field-unassigned")
+    // R13: state of the program, which no constant expression reads the address of
+    check(Verdict("static mut long changes = 0\nraw \{\n    p = &changes\n    *p = 1\n    print(changes)\n}\n") == "ok true")
+    check(Verdict("static mut long changes = 0\nstatic mut long* where = &changes\nprint(1)\n") == "2 static-state")
+    // what is no place, or is a name of something else
+    check(Verdict("p = &\"a\".Bytes\nprint(p == null)\n") == "1 syntax" && Verdict("{box}p = &Box\nprint(p == null)\n") == "2 syntax")
+    check(Verdict("int F() => 1\np = &F\nprint(p == null)\n") == "2 syntax" && Verdict("p = &print\nprint(p == null)\n") == "1 syntax")
+    check(Verdict("mut xs = [1, 2]\np = &xs[0]\nprint(p == null)\n") == "2 not supported")
+}

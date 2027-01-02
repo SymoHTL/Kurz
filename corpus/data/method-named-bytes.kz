@@ -1,0 +1,17 @@
+// expect: output
+// | 2
+// | 2 5 6
+// rules: D16, V10
+
+data Row(int N) {
+    pub int Bytes() => N
+    pub string Text() => "{Bytes()}"
+}
+
+data Wide(int N) {
+    pub int Bytes(int more = 0) => N + more
+    pub string Text() => "{Bytes()} {Bytes(3)} {Bytes(more: 4)}"
+}
+
+print(Row(2).Text())
+print(Wide(2).Text())

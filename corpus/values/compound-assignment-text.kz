@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 5
+// rules: M12
+
+mut s = "a"
+s += "b"
+print(s)

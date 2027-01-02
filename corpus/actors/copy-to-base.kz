@@ -1,0 +1,33 @@
+// expect: output
+// | 1 1 true false
+// | 7
+// | 1 true
+// | 3
+// | false
+// rules: U12
+
+class Item(mut int N)
+class Pair(Item A, Item B)
+
+class Twice(Item x) : Pair(copy x, copy x)
+
+class Made : Pair {
+    pub Made(Item x) : base(copy x, x) {
+        x.N = 7
+    }
+
+    pub Made(Item x, int n) : this(copy x) {
+        print(n)
+    }
+}
+
+item = Item(1)
+twice = Twice(item)
+item.N = 2
+print("{twice.A.N} {twice.B.N} {twice.A == twice.B} {twice.A == item}")
+item.N = 1
+made = Made(item)
+print(item.N)
+item.N = 1
+print("{made.A.N} {made.B == item}")
+print(Made(item, 3).B == item)

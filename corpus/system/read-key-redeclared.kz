@@ -1,0 +1,7 @@
+// expect: error redeclared at 5
+// rules: S41
+
+// `KeyPress` is a type every file sees
+data KeyPress(string Name)
+
+print("Enter")

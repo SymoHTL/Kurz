@@ -1,0 +1,38 @@
+// expect: output
+// | 150 0 0 131072
+// | 150 0 0 2147614720
+// | 4294967295 4294967295 4294967295 0
+// | 1.50
+// | -1.50
+// | 79228162514264337593543950335
+// | 0.0000000000000000000000000001
+// | invalid
+// | invalid
+// | invalid
+// rules: T41
+
+void Show(DecimalBits b) {
+    print("{b.Low} {b.Middle} {b.High} {b.Flags}")
+}
+
+void Back(DecimalBits b) {
+    match decimal.FromBits(b) {
+        decimal m => print(m)
+        Invalid => print("invalid")
+    }
+}
+
+// the integer's 96 bits in three parts, then the scale in bits 16 to 23 and the sign in bit 31
+price = 1.50m
+largest = 79228162514264337593543950335m
+Show(price.Bits)
+Show((-price).Bits)
+Show(largest.Bits)
+Back(price.Bits)
+Back((-price).Bits)
+Back(largest.Bits)
+// the largest scale, 28, one past it, and a bit on each side of the scale's that no `decimal` has
+Back(DecimalBits(1, 0, 0, 1835008))
+Back(DecimalBits(1, 0, 0, 1900544))
+Back(DecimalBits(1, 0, 0, 1))
+Back(DecimalBits(1, 0, 0, 16777216))

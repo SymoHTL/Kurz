@@ -1,0 +1,42 @@
+// expect: output
+// | 5 6
+// | 7 3
+// | pointer
+// | value
+// | 9
+// allow: raw
+// rules: R10
+
+// a write of a field through a pointer changes that field in its place, a field of a value inside it and of a value further on among
+// them, and leaves the other fields as they are; the pointer is read before the value, as in `*p = v`
+data Cell(int A, long B)
+
+data Pair(int N, Cell Part)
+
+Pair* Same(Pair* place) {
+    print("pointer")
+    return place
+}
+
+int Nine() {
+    print("value")
+    return 9
+}
+
+mut one = Pair(1, Cell(2, 3))
+mut all = [Pair(1, Cell(2, 3)), Pair(4, Cell(2, 3))]
+p = &one
+raw {
+    (*p).N = 5
+    (*p).Part.B = 6
+    q = all.Pointer
+    q[1].Part.A = 7
+}
+
+print("{one.N} {one.Part.B}")
+print("{all[1].Part.A} {all[1].Part.B}")
+raw {
+    (*Same(p)).N = Nine()
+}
+
+print(one.N)

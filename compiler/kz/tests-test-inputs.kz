@@ -1,0 +1,286 @@
+// ---- tests of a test with parameters, its rows and its generated inputs (chapter 20, Y17) ---------------------------------------------------
+
+// The types the parameters of these tests have, on the lines 1 to 17, so that the test stands on line 18.
+string InputTypesText() => string.Join("", ["class Cart(int n) \{ pub int N() => n }\nactor Bot \{ pub int F() => 1 }\ninterface Sized \{ int Size() }\nclosed data Shape\ndata Circle(int R) : Shape\n",
+    "data Loop(int N, Loop Next)\ndata Tree(int N, List<Tree> Kids)\ndata Chain(int N, Chain? Next)\ndata Held(string Name, List<Cart> Carts)\ndata Box<T>(T Item)\n",
+    "flags Set \{ A, B }\nenum Color \{ Red, Green }\nunion Expr(Num, Add)\ndata Num(int N)\ndata Add(Expr Left, Expr Right)\nunion Json(string, double, bool, List<Json>, Map<string, Json>)\n\n"])
+
+string OfParameters(string parameters, string words) => Verdict("{InputTypesText()}test \"t\" ({parameters}){words} \{\n    check(true)\n}\n")
+
+test "a test with parameters is read with its rows and its words, and each type that has a generator needs none (Y17)" {
+    for parameters in ["sbyte a, byte b, short c, ushort d, int e, uint f, long g, ulong h", "float a, double b, decimal c, duration d, bool e, char f, string g", "Color a, Color? b, int? c, int | string d", "List<int?> e, Map<string, List<Color>> f", "Circle a, Tree b, Chain c, Box<Box<int>> d, Expr e, Json f"] {
+        check(OfParameters(parameters, "") == "ok true")
+    }
+
+    for words in [" rows (1)", " rows (1), (2)", " rows (1),\n    (2) tags slow", " within 2s rows (-1) skip \"why\""] {
+        check(OfParameters("int n", words) == "ok true")
+    }
+
+    check(Verdict("test \"a\" () \{\n    check(true)\n}\n") == "ok true")
+    for words in ["rows (1)", "() rows (), ()", "() rows", "() skip \"why\" rows ()"] {
+        check(Verdict("n = 1\nprint(n)\ntest \"a\" {words} \{\n    check(true)\n}\n") == "3 syntax")
+    }
+}
+
+test "a type no input is made of is no-generator at the line of a test without rows, and its rows stand in for it (Y17)" {
+    for parameters in ["Cart c", "Bot b", "Sized s", "(int) => int f", "List<Cart?> c", "int | Cart u", "Box<Cart> b", "int n, Held h", "Shape? s", "Loop l", "Set s", "instant i", "timestamp t", "longduration d", "Secret<string> s"] {
+        check(OfParameters(parameters, "") == "18 no-generator")
+    }
+
+    check(OfParameters("Cart c, int n", " rows (Cart(1), 2)") == "ok true" && OfParameters("Shape s, Set t", " rows (Circle(1), Set.A)") == "ok true")
+    check(Verdict("data A(B Of)\ndata B((A | B) Next)\ntest \"t\" (A a) \{\n    check(true)\n}\n") == "3 no-generator")
+}
+
+test "a row is a call of its test, and what stands where a row does not is syntax (Y17)" {
+    for row in ["(true)", "(\"1\")", "(1), (1.5)"] {
+        check(OfParameters("int n", " rows {row}") == "18 type-mismatch")
+    }
+
+    check(OfParameters("int n", " rows (1, 2)") == "18 argument-mismatch" && OfParameters("int n", " rows (missing)") == "18 unknown-name")
+    for words in [" rows", " rows 1", " rows (1),", " rows (1) rows (2)"] {
+        check(OfParameters("int n", words).EndsWith(" syntax"))
+    }
+
+    check(OfParameters("mut int n", "") == "18 syntax" && Verdict("test \"a\" rows (1) \{\n    check(true)\n}\n") == "1 syntax" && Verdict("test \"\" (int n) \{\n    check(true)\n}\n") == "1 syntax")
+    check(Verdict("test \"a\" (int n) \{\n    check(missing)\n}\n") == "2 unknown-name")
+}
+
+test "a row's function, the one of the inputs and what the start of the program asks stand in the build of the tests alone (Y17)" {
+    program = "test \"a\" (int n) rows (1), (2) \{\n    check(n > 0)\n}\n"
+    tested = TestedModule(program, 7UL)
+    for part in ["define internal void @\"f.test.1.0\"()", "define internal void @\"f.test.1.1\"()", "define internal void @\"stage1.input.run.1\"()", "[3 x \{ ptr, %kz.str, i64, i64, %kz.str, i64, i64 }]", "@kz.inputs = internal global [304 x i8] zeroinitializer, align 8", "InputsStart", "InputsRun", "InputWhole"] {
+        check(tested.Contains(part))
+    }
+
+    plain = TestedModule(program, null)
+    check(!plain.Contains("f.test") && !plain.Contains("@kz.inputs"))
+    none = TestedModule("class Cart(int n) \{ pub int N() => n }\ntest \"a\" (Cart c) rows (Cart(1)) \{\n    check(c.N() > 0)\n}\n", 7UL)
+    check(none.Contains("[1 x \{ ptr, %kz.str, i64, i64, %kz.str, i64, i64 }]") && !none.Contains("@kz.inputs"))
+}
+
+test "a case of a union whose text could stand for another is named by its type (Y17)" {
+    tested = TestedModule("union Two(List<int>, List<string>)\ntest \"a\" (Two t, int | string u, int? n) \{\n    check(true)\n}\n", 7UL)
+    check(tested.Contains("InputTyped") && !TestedModule("test \"a\" (int | string u, int? n) \{\n    check(true)\n}\n", 7UL).Contains("InputTyped"))
+}
+
+// ---- the run ----
+
+// The bytes of a number of 8 bytes, the lowest first.
+Bytes WordOf(long number) {
+    mut out = Bytes()
+    mut left = number
+    for i in 0..<8 {
+        out.Add(byte(left % 256))
+        left = left / 256
+    }
+
+    return out
+}
+
+Bytes RecordBytes(int kind, long number, int draws, string text, string words) {
+    mut out = Bytes()
+    for part in [long(kind) + 1024, number, long(draws), long(text.Bytes.Count), long(words.Bytes.Count)] {
+        out.AddRange(WordOf(part))
+    }
+
+    out.AddRange(text.Bytes)
+    for i in 0..<draws {
+        out.AddRange(WordOf(i + 1))
+    }
+
+    out.AddRange(words.Bytes)
+    out.AddRange(WordOf(long(kind) + 1024))
+    return out
+}
+
+test "the record of a search is read whole or not at all (Y17)" {
+    whole = RecordBytes(102, 5, 2, "1000", "check-failed")
+    match RecordRead(whole) {
+        InputRecord r => {
+            check(r.Kind == 102 && r.Number == 5 && r.Text == "1000" && r.Words == "check-failed")
+            check(r.Draws.Count == 16 && int(r.Draws[0]) == 1 && int(r.Draws[8]) == 2)
+        }
+        null => check(false)
+    }
+
+    for cut in [0, 7, 40, 47, whole.Count - 1] {
+        check(RecordRead(whole[0..<cut]) == null)
+    }
+
+    mut other = whole
+    other[16] = 200
+    check(RecordRead(other) == null)
+    other[23] = 255
+    check(RecordRead(other) == null)
+}
+
+TestPlan Planned(string file, bool windows, TestChoice choice, long inputs) => TestPlan("run", "place", file, "", windows, choice, inputs, 7UL, SnapshotRun(List<SnapshotEntry>(), false, null, 7UL))
+
+test "a failed input is a row to paste, and the command that repeats the run names the test and what the run was given (Y17)" {
+    alone = Tested("t", []) with { Part = Inputs(0) }
+    after = Tested("t", []) with { Part = Inputs(2) }
+    check(RowHelp(alone, "(1)") == ["help: add `rows (1)` to the test"] && RowHelp(after, "(1)") == ["help: add `(1)` to the rows of the test"])
+    check(RowHelp(alone, "(a\nb)") == ["help: add `rows (a", "b)` to the test"])
+    check(InputLine(InputRecord(102, 5, Bytes(), "a\nb", "check-failed"), 100) == "input: (a b), the smallest found, at input 5 of 100")
+    check(InputLine(InputRecord(102, 5, Bytes(), "1", "deadlock \"x\""), 100) == "input: (1), at input 5 of 100" && InputLine(InputRecord(105, 5, Bytes(), "1", ""), 7) == "input: (1), at input 5 of 7")
+    plain = Chosen(null, [], [])
+    check(RepeatHelp(Planned("a.kz", false, plain, 100), alone) == "help: `kurz test --seed 7 --filter \"t\" a.kz` repeats this run")
+    check(RepeatHelp(Planned("a b.kz", false, plain, 9), alone) == "help: `kurz test --seed 7 --filter \"t\" --inputs 9 \"a b.kz\"` repeats this run")
+    picked = Chosen("$x", ["net"], ["db"])
+    check(PickedBy(Planned("a.kz", false, picked, 100), "a $x") == "--filter '$x' --only net --exclude db " && PickedBy(Planned("a.kz", false, plain, 100), "50%") == "")
+    check(QuotedWord("it's $5", false) == "'it'\\''s $5'" && QuotedWord("a\\b\"c\\", true) == "\"a\\b\\\"c\\\\\"")
+    check(RunAgain(Planned("a\\b.kz", true, plain, 100)) == "a\\b.kz" && RunAgain(Planned("a\\b.kz", false, plain, 100)) == "'a\\b.kz'")
+}
+
+test "the result of a search is that of its record, and its line and its event name the count (Y17)" {
+    ended = TestRan(false, ["callee-crashed"], "", "")
+    good = SearchRan(ended, InputRecord(101, 100, Bytes(), "", ""), 100)
+    one = Tested("t", []) with { Part = Inputs(0) }
+    check(TestBlock(one, good, 7) == "test \"t\" ... ok (100 inputs)" && TestBlock(one, good with { Inputs = 1 }, 7) == "test \"t\" ... ok (1 input)")
+    check(TestEventOf(one, good, 7).EndsWith(",\"output\":\"\",\"inputs\":100}"))
+    check(TestBlock(one, SearchRan(ended, InputRecord(101, 0, Bytes(), "", "why"), 5), 7) == "test \"t\" ... FAILED (seed 7)\n    no input was made for the test: each of 50 crashed while its values were made, the last with\n    why")
+    check(SearchRan(ended, InputRecord(98, 5, Bytes(), "", ""), 9).Words == ["callee-crashed", "the values of input 5 of 9 were being made"])
+    failed = SearchRan(ended, InputRecord(102, 5, Bytes(), "\"q\"", "check-failed"), 9)
+    check(failed.Words == ["check-failed"] && failed.Input == "(\"q\")" && TestEventOf(one, failed, 7).EndsWith(",\"inputs\":5,\"input\":\"(\\\"q\\\")\"}"))
+    check(SearchRan(ended, InputRecord(105, 5, Bytes(), "1", ""), 9).Words == ["callee-crashed"])
+    none = one with { Part = NoInputs(0, "Cart") }
+    idle = TestRan(false, [], "", "") with { Idle = IdleLine(none), Inputs = 0 }
+    check(TestBlock(none, idle, 7) == "test \"t\" ... no inputs (`Cart` has no generator)")
+    check(TestEventOf(none, idle, 7) == "\{\"type\":\"test\",\"name\":\"t\",\"result\":\"skipped\",\"ms\":0,\"seed\":\"7\",\"output\":\"no inputs (`Cart` has no generator)\",\"inputs\":0}")
+}
+
+test "the count of the inputs is a number from 1 to 1000000000, given once, and 100 where none is given (Y17)" {
+    for value in ["7", "1000000000"] {
+        asked = TestAsking(["--inputs", value]) else {
+            Fail => TestAsked(Chosen(null, [], []), null, null, [], 0)
+        }
+        check("{asked.Inputs}" == value)
+    }
+
+    plain = TestAsking(["a.kz"]) else {
+        Fail => TestAsked(Chosen(null, [], []), null, null, [], 0)
+    }
+    check(plain.Inputs == 100 && AskedShown(["--inputs", "1", "--inputs", "1"]) == "usage" && AskedShown(["--inputs"]) == "usage")
+    for value in ["0", "1000000001", "-1", "x", ""] {
+        check(AskedShown(["--inputs", value]) == "error: inputs ({value})\n  help: give the count of the generated inputs of a test with parameters, 1 to 1000000000")
+    }
+}
+
+// ---- the search of `--fuzz` (Y26) ----
+
+// The words after `test` read, as the milliseconds of the search, or the text of the refusal.
+string FuzzAskedFor(List<string> words) {
+    match TestAsking(words) {
+        TestAsked asked => {
+            match asked.Fuzz {
+                FuzzTime time => return "{time.Ms}"
+                null => return "none"
+            }
+        }
+        Fail f => return f.Text == "" ? "usage" : f.Text
+    }
+}
+
+test "--fuzz takes a time as a program writes one, once, and goes with no option that asks for other runs (Y26, A12)" {
+    given = ["30s", "5min", "1min 30s", "1500us", "30000000000ns", "1ms", "2h", "115days"]
+    read = ["30000", "300000", "90000", "2", "30000", "1", "7200000", "9936000000"]
+    for i in 0..<given.Count {
+        check(FuzzAskedFor(["--fuzz", given[i]]) == read[i])
+    }
+
+    for value in ["999us", "0s", "5", "5 min", "-5s", "1.5s", "5parsecs", "", " ", "5s\n", "5s ", "116days", "9999999999999999days", "99999999999999999ns", "9000000000s 9000000000s"] {
+        check(FuzzAskedFor(["--fuzz", value]) == "error: fuzz ({value})\n  help: give the time for each test with parameters, as `30s` or `5min`")
+    }
+
+    check(FuzzAskedFor([]) == "none" && FuzzAskedFor(["--fuzz"]) == "usage" && FuzzAskedFor(["--fuzz", "1s", "--fuzz", "1s"]) == "usage")
+    refused = "\n  note: --fuzz makes its own inputs for a bound of time\n  help: run the two one after the other"
+    check(FuzzAskedFor(["--inputs", "5", "--fuzz", "1s"]) == "error: fuzz (not with --inputs){refused}")
+    check(FuzzAskedFor(["--fuzz", "1s", "--seeds", "5"]) == "error: fuzz (not with --seeds){refused}")
+    check(FuzzAskedFor(["--accept", "--fuzz", "1s"]) == "error: fuzz (not with --accept){refused}")
+    check(FuzzAskedFor(["--fuzz", "1s", "--seed", "5", "--jobs", "2", "--release"]) == "1000")
+}
+
+test "a search picks the tests with parameters alone, and one that picks none of them does not run (Y26, Y18)" {
+    choice = TestChoice(null, [], [], false, false, true)
+    plain = Tested("plain", [])
+    row = Tested("rows", []) with { Part = OneRow(0, "(1)") }
+    made = Tested("rows", []) with { Part = Inputs(1) }
+    none = Tested("none", []) with { Part = NoInputs(0, "Box") }
+    check(!Picks(choice, plain) && Picks(choice, row) && Picks(choice, made) && Picks(choice, none))
+    check(!Picks(choice with { Filter = "none" }, made) && Picks(choice with { Fuzz = false }, plain))
+    empty = "error: no test to fuzz\n  note: --fuzz makes the inputs of a `test` with parameters, and this run picks none whose types it can make"
+    check(NoneFuzzed([plain], choice) == empty && NoneFuzzed([plain, made], choice) == "" && NoneFuzzed([plain, none], choice) == "")
+    check(NoneFuzzed([plain, made], choice with { Filter = "none" }) == empty)
+}
+
+test "a search says how many inputs met new code, its failure names no count of them, and its command repeats the time (Y26, Y17)" {
+    ended = TestRan(false, ["callee-crashed"], "", "")
+    one = Tested("t", []) with { Part = Inputs(0) }
+    good = SearchRan(ended, InputRecord(101, 40117, WordOf(9), "", ""), 0)
+    check(TestBlock(one, good, 7) == "test \"t\" ... ok (40117 inputs, 9 reached new code)" && TestEventOf(one, good, 7).EndsWith("\"inputs\":40117}"))
+    check(SearchRan(ended, InputRecord(101, 100, WordOf(9), "", ""), 100).Reached == -1)
+    check(InputLine(InputRecord(102, 5, Bytes(), "1", "check-failed"), 0) == "input: (1), the smallest found, at input 5")
+    check(SearchRan(ended, InputRecord(98, 5, Bytes(), "", ""), 0).Words == ["callee-crashed", "the values of input 5 were being made"])
+    never = SearchRan(ended, InputRecord(101, 0, Bytes(), "", "why", 8), 0)
+    check(never.Words[0] == "no input was made for the test: each of 8 crashed while its values were made, the last with")
+    plan = Planned("a.kz", false, TestChoice(null, [], [], false, false, true), 100) with { Fuzz = FuzzTime(30000, "30s") }
+    check(RepeatHelp(plan, one) == "help: `kurz test --fuzz 30s --seed 7 --filter \"t\" a.kz` searches again with this seed")
+    check(RepeatHelp(plan with { Fuzz = FuzzTime(90000, "1min 30s") }, one).StartsWith("help: `kurz test --fuzz \"1min 30s\" --seed 7 "))
+}
+
+// The IR of a program in the build of `stage1 test`, with the search of `--fuzz` where `fuzz` holds.
+string FuzzedModule(string program, bool fuzz) {
+    match Linkable([Source("t.kz", program.Bytes, "")], false, Granted(), fuzz ? Unbuilt() with { Fuzz = NothingFuzzed() } : Unbuilt(), 1UL) {
+        Module m => return string.FromUtf8Lossy(m.Ir)
+        Fail f => return "{f.Line} {f.Id} {f.Text}"
+    }
+}
+
+test "a line on a terminal says how many inputs a search ran, the second word of its record less one (Y26)" {
+    check(SearchFar("\"a\"", 1, 10) == "test \"a\": 1 input in 10 s" && SearchFar("\"a\"", 90000, 20) == "test \"a\": 90000 inputs in 20 s")
+    path = "{WatchPlace()}.record"
+    check(RecordWord(path, 0) == 0)
+    mut record = Bytes()
+    for at in 0..<15 {
+        record.Add(at == 0 ? byte(3) : at == 9 ? byte(1) : byte(0))
+    }
+
+    File.WriteAll(path, record) else {
+        IoError => {}
+    }
+    check(RecordWord(path, 0) == 0) // its head is not whole
+    record.Add(byte(0))
+    File.WriteAll(path, record) else {
+        IoError => {}
+    }
+    check(RecordWord(path, 0) == 3 && RecordWord(path, 8) == 256)
+    File.Delete(path) else {
+        IoError => {}
+    }
+}
+
+test "the build of a search counts the functions of the source alone and hands the search their literals (Y26)" {
+    program = "int Half(int n) => n == 77 ? -8 : n / 2\ntest \"named\" (int n, char c, string s) \{\n    check c != 'x' && Half(n) != 77 && s != \"schön\" && s != \"\" && n != 77 && n != 1\n}\n"
+    made = FuzzedModule(program, true)
+    check(made.Contains("\ndefine ")) // no error text
+    mut counted = 0
+    mut all = 0
+    for line in made.Split("\n") {
+        if line.StartsWith("define ") {
+            all = all + 1
+            counted = counted + (line.Contains(" optforfuzzing") ? 1 : 0)
+            // each function says one of the two
+            check(line.Contains(" optforfuzzing") != line.Contains(" nosanitize_coverage"))
+        }
+    }
+
+    check(counted >= 2)
+    check(all > counted)
+    check(made.Contains("@kz.fuzz.numbers = internal constant [5 x i64] [i64 77, i64 8, i64 -8, i64 2, i64 120], align 8\n"))
+    check(made.Contains("@kz.fuzz.texts = internal constant [1 x %kz.str] ["))
+    check(made.Contains("call void @\"rt.common.FuzzCounted.\"(ptr ") && made.Contains("define void @__sanitizer_cov_8bit_counters_init("))
+    plain = FuzzedModule(program, false)
+    for word in ["optforfuzzing", "nosanitize_coverage", "@kz.fuzz", "FuzzCounted", "__sanitizer_cov"] {
+        check(!plain.Contains(word))
+    }
+}

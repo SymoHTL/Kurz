@@ -1,0 +1,43 @@
+// expect: output
+// | 5
+// | 8 2
+// | none
+// allow: keywords
+// rules: N4, C11, J11
+
+// A `loop` and a keyword's use on the right of `??` are of the left side's type without `null` where each value they give fits that.
+keyword twice <int n> {
+    doubled = n * 2
+    doubled
+}
+
+keyword size <bool large> {
+    asked = large
+    asked ? 1 : 2
+}
+
+int? Missing() => null
+
+mut at = 0
+int found = Missing() ?? loop {
+    at = at + 1
+    if at > 4 {
+        break at
+    }
+}
+print(found)
+
+int made = Missing() ?? twice 4
+int sized = Missing() ?? size false
+print("{made} {sized}")
+
+string? NoName() => null
+
+// a `break` that gives `null` keeps the nullable type
+string? name = NoName() ?? loop {
+    at = at + 1
+    if at > 7 {
+        break null
+    }
+}
+print(name ?? "none")

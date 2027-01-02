@@ -1,0 +1,743 @@
+// ---- a type argument that grows in a loop over the fields of a type (T34) --------------------------------------------------------
+
+// T34: a function that reads its type (T33) is checked in its copies alone, but for the calls in its loops over `T.Fields`, which the C#
+// checker's `FindGrowingCycles` reads on its text: a type argument the text gives a type parameter of the function called, which holds one
+// of the function's own, is noted as `CopyFor` notes one (`e.Passed`). The type of a field, `f.Type` and what `f.Get(x)` gives, is a type of
+// its own there, and a call in an arm of a `match` on `T.Kind` takes no part, but for one in a loop over the fields inside that arm. A call
+// that can lead back to the function with a type argument the text does not show here (TextType) is not read. A use of a keyword is read as the
+// block it stands for, where the name of a type slot stands for the type the use's values give it (SlotsHeld).
+void | Fail FieldPasses(Emit e, Generic g) {
+    mut held = Map<string, string>()
+    for p in g.Of.Params {
+        held[p.Id] = TypeName(p.Type)
+    }
+
+    LoopPasses(e, g, g.Of.Body.Items, held, false)
+}
+
+// The calls of statements, `inside` a loop over the fields, each with the types of the names in sight, those of a block's own among them, which
+// the answer holds too, for the value a block ends in.
+Map<string, string> | Fail LoopPasses(Emit e, Generic g, List<Stmt> items, Map<string, string> outer, bool inside) {
+    mut held = outer
+    for s in items {
+        held = CallPasses(e, g, StatedBy(s), held, inside)
+        match s {
+            Declare d => held[d.Id] = d.Type == NoType() ? BoundType(e, g, d.Value, held) : TypeHeld(TypeName(d.Type), held)
+            Assign a => {
+                // a field of the value a method runs on keeps the type it is declared with
+                if !held.ContainsKey(a.Id) && MemberShown(e, held["this"] ?? "", a.Id) == Unshown() {
+                    held[a.Id] = BoundType(e, g, a.Value, held)
+                }
+            }
+            If x => {
+                LoopPasses(e, g, x.Then.Items, held, inside)
+                LoopPasses(e, g, x.Else.Items, held, inside)
+            }
+            While w => LoopPasses(e, g, w.Body.Items, held, inside)
+            For f => {
+                LoopPasses(e, g, f.Body.Items, LoopNames(e, g, f, held), inside || OfParameter(g, f.From, "Fields") || OfParameter(g, f.From, "Cases"))
+                ArmPasses(e, g, f.Arms, held, "", inside)
+            }
+            MatchStmt m => ArmPasses(e, g, m.Arms, held, BoundType(e, g, m.Subject, held), inside && !OfParameter(g, m.Subject, "Kind"))
+            RawBlock r => LoopPasses(e, g, r.Body.Items, held, inside)
+            Deadline d => LoopPasses(e, g, d.Body.Items, held, inside)
+            Together t => LoopPasses(e, g, t.Items, held, inside)
+            Expansion x => LoopPasses(e, g, x.Body.Items, SlotsHeld(g, e, x, held), inside)
+            else => {
+            }
+        }
+    }
+
+    return held
+}
+
+// J5: the names in sight in the block of a keyword's use: those outside it, and what each type slot of the keyword stands for, read from the
+// values the use gives as a type argument is from a call's, "" where the text shows no type of one that holds none of the type parameters.
+Map<string, string> SlotsHeld(Generic g, Emit e, Expansion x, Map<string, string> outer) {
+    mut held = outer
+    if x.Types.Count == 0 {
+        return held
+    }
+
+    call = UseAsCall(x)
+    given = GivenTypes(e, call, UseAsGeneric(x), outer)
+    for i in 0..<x.Types.Count {
+        held["{SlotMark()}{x.Types[i]}"] = NamesType(given[i], Unshown()) && !HoldsParameter(g, call, outer) ? "" : given[i]
+    }
+
+    return held
+}
+
+// What stands before the name of a type slot among the names in sight; no name of a file holds a space.
+string SlotMark() => "0slot "
+
+// A type the text writes, with what each type slot in sight stands for in the place of its name; `Unshown()` where a form that TypeFilled does
+// not read names one.
+string TypeHeld(string written, Map<string, string> held) {
+    mut names = List<string>()
+    mut given = List<string>()
+    for name, type in held {
+        if name.StartsWith(SlotMark()) {
+            names.Add(After(name, SlotMark().Bytes.Count))
+            given.Add(type)
+        }
+    }
+
+    return TypeFilled(written, names, given)
+}
+
+// The names in sight in the body of a loop: a field of a type, the item of a list, the key and the value of a map, and those outside it.
+Map<string, string> LoopNames(Emit e, Generic g, For f, Map<string, string> outer) {
+    mut held = outer
+    mut first = ""
+    mut second = ""
+    if f.RangeLine <= 0 && (OfParameter(g, f.From, "Fields") || OfParameter(g, f.From, "Cases")) {
+        first = FieldMark()
+    } else if f.RangeLine <= 0 {
+        whole = NotNull(BoundType(e, g, f.From, held))
+        first = whole
+        second = whole
+        if whole.StartsWith("List<") {
+            first = TypeParts(whole.Substring(5, whole.Bytes.Count - 6))[0]
+            second = ""
+        } else if whole.StartsWith("Map<") {
+            parts = TypeParts(whole.Substring(4, whole.Bytes.Count - 5))
+            first = f.Second == "" ? "Entry<{string.Join(", ", parts)}>" : parts[0]
+            second = parts[parts.Count - 1]
+        }
+    }
+
+    held[f.Id] = first
+    if f.Second != "" {
+        held[f.Second] = second
+    }
+
+    return held
+}
+
+// What stands for the type of a field a loop over the fields of a type binds, `f`; no type of a file has the name.
+string FieldMark() => "0field"
+
+// N1: a type without the `null` it may be, which a test before the value's parts are read rules out.
+string NotNull(string type) {
+    if type.EndsWith("?") {
+        return NotNull(type.Substring(0, type.Bytes.Count - 1))
+    }
+
+    // the type of a field of the file is held by the name of its union (UnionType), and a `weak` field's with its word
+    if type.EndsWith("|null") {
+        return type.Substring(0, type.Bytes.Count - 5)
+    }
+
+    return type.StartsWith("weak ") ? After(type, 5) : type
+}
+
+// The type of a value a variable, a loop or an arm takes, "" where the text does not show it whole and the value names none that holds one of the
+// type parameters.
+string BoundType(Emit e, Generic g, Expr x, Map<string, string> held) {
+    type = TextType(e, x, held)
+    return NamesType(type, Unshown()) && !HoldsParameter(g, x, held) ? "" : type
+}
+
+// The calls of the arms of a `match` or an `else`, each with the name the arm binds: a value of the type it writes, or of the one given.
+void | Fail ArmPasses(Emit e, Generic g, List<MatchArm> arms, Map<string, string> outer, string rest, bool inside) {
+    for arm in arms {
+        mut held = outer
+        if arm.Bind != "" {
+            held[arm.Bind] = arm.Kind == 0 ? TypeHeld(TypeName(arm.Type), held) : rest
+        }
+
+        held = LoopPasses(e, g, arm.Body.Items, held, inside)
+        CallPasses(e, g, arm.Result, held, inside)
+    }
+}
+
+// Whether an expression is the member of one of the function's type parameters, `T.Kind`.
+bool OfParameter(Generic g, Expr x, string member) {
+    mut found = false
+    match x {
+        Member m => found = m.Id == member && Has(g.Types, NameOf(m.Target))
+        else => found = false
+    }
+
+    return found
+}
+
+// The calls of generic functions and methods in an expression, `inside` a loop over the fields, each with what it gives their type parameters, and
+// those of the blocks that stand in it. The answer holds the names in sight, and the type of the value of each use of a keyword in it by the use's
+// name.
+Map<string, string> | Fail CallPasses(Emit e, Generic g, Expr x, Map<string, string> outer, bool inside) {
+    mut held = outer
+    match x {
+        MatchExpr m => {
+            held = CallPasses(e, g, m.Subject, held, inside)
+            ArmPasses(e, g, m.Arms, held, BoundType(e, g, m.Subject, held), inside && !OfParameter(g, m.Subject, "Kind"))
+            return held
+        }
+        Rescue r => {
+            held = CallPasses(e, g, r.Target, held, inside)
+            ArmPasses(e, g, r.Arms, held, BoundType(e, g, r.Target, held), inside)
+            return held
+        }
+        Lambda l => {
+            mut own = held
+            for p in l.Params {
+                own[p.Id] = p.Type == NoType() ? Unshown() : TypeHeld(TypeName(p.Type), held)
+            }
+
+            LoopPasses(e, g, l.Body, own, inside)
+            return held
+        }
+        Endless b => {
+            LoopPasses(e, g, b.Body, held, inside)
+            return held
+        }
+        KeywordValue k => {
+            block = LoopPasses(e, g, k.Use.Body.Items, SlotsHeld(g, e, k.Use, held), inside)
+            held[k.Id] = BoundType(e, g, k.Last, CallPasses(e, g, k.Last, block, inside))
+            return held
+        }
+        Call c => {
+            if inside && Siblings(e, Stem(c.Callee)).Count > 1 {
+                takers = TakersOnText(e, g, c, held)
+                if takers.Count > 1 {
+                    return Unsupported(c.Line, "a call in a loop over the fields of a type that more than one generic function of the name may take by the text (F13, T33)")
+                }
+
+                for key in takers {
+                    to = e.Generics[e.GenericAt[key] ?? 0]
+                    GivenPasses(e, g, c, to, GivenTypes(e, c, to, held), held)
+                }
+            } else if inside && IsGeneric(e, c.Callee) {
+                to = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
+                if !to.Data {
+                    GivenPasses(e, g, c, to, GivenTypes(e, c, to, held), held)
+                }
+            } else if inside {
+                MethodPasses(e, g, c, held)
+            }
+        }
+        else => {
+        }
+    }
+
+    for part in InnerParts(x) {
+        held = CallPasses(e, g, part, held, inside)
+    }
+
+    return held
+}
+
+// F13, T34: the keys of the generic functions of a call's name that may take its arguments by the text of the function around it (MayTake); a call that
+// none of them takes there gives no type parameter a type, and each copy says which of them it calls.
+List<string> TakersOnText(Emit e, Generic g, Call c, Map<string, string> held) {
+    mut keys = List<string>()
+    for key in Siblings(e, Stem(c.Callee)) {
+        to = e.Generics[e.GenericAt[key] ?? 0]
+        if MayTake(e, g, c, to.Of.Params, to.Types, held) {
+            keys.Add(key)
+        }
+    }
+
+    return keys
+}
+
+// F13, T33: the place of the one generic function of a call's name that may take its arguments by the text of the function `g` around it, where no
+// function of the name without type parameters may (MayTake); -1 where the text does not show which of them the call takes.
+int OnlyTaker(Emit e, Generic g, Call c, Map<string, string> held) {
+    name = Stem(c.Callee)
+    takers = TakersOnText(e, g, c, held)
+    if takers.Count != 1 {
+        return -1
+    }
+
+    if name == c.Callee {
+        for f in FunctionsUnder(e, name) {
+            if f.Id == name && MayTake(e, g, c, f.Params, List<string>(), held) {
+                return -1
+            }
+        }
+    }
+
+    return e.GenericAt[takers[0]] ?? -1
+}
+
+// Whether a function of these parameters, whose own type parameters are `types`, may take a call's arguments by their number and by the types the text of
+// the function `g` shows them to have.
+bool MayTake(Emit e, Generic g, Call c, List<Param> parameters, List<string> types, Map<string, string> held) {
+    if c.Args.Count > parameters.Count || (c.Callee.Contains("<") && ArgumentsIn(c.Callee).Count > types.Count) {
+        return false
+    }
+
+    for x in c.Args {
+        if ArgumentName(x) != "" {
+            return true
+        }
+    }
+
+    for k in 0..<parameters.Count {
+        p = parameters[k]
+        if k >= c.Args.Count && !p.Defaulted {
+            return false
+        }
+
+        if k < c.Args.Count && !MayStand(g, types, TypeName(p.Type), TextType(e, c.Args[k], held)) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// Whether a value whose type the text of the function `g` shows as `type` may stand where a parameter's type is written `written`, which names the
+// type parameters in `names`: a value of a type parameter of `g`, or of the type of a field a loop binds, stands where a type parameter alone does,
+// or, where `g` has a limit, where the type of that limit may; one of a generic type stands where one of the same type does. `Bytes` at a `List<T>` is
+// left out, though a list of `byte` stands there (StandsFor): beside a function that takes a `T` there, the call fits both exactly, `ambiguous-call` (F13),
+// which its own reading tells, and two takers here would make it `not supported`.
+bool MayStand(Generic g, List<string> names, string written, string type) {
+    shown = NotNull(type)
+    place = NotNull(written)
+    if shown == "" || NamesType(shown, Unshown()) || Has(names, place) {
+        return true
+    }
+
+    cases = Cases(place)
+    if cases.Count > 1 {
+        for one in cases {
+            if MayStand(g, names, one, shown) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    open = Has(g.Types, shown) || shown.EndsWith(".Type")
+    if !NamesAny(place, names) {
+        return open ? g.Limits.Count > 0 : place == shown || !(NamesAny(shown, g.Types) || shown.Contains(".Type"))
+    }
+
+
+    if open || !shown.Contains("<") || !place.Contains("<") {
+        return !open && (shown.StartsWith("f(") || place.StartsWith("f("))
+    }
+
+    given = ArgumentsIn(shown)
+    taken = ArgumentsIn(place)
+    if Stem(shown) != Stem(place) || given.Count != taken.Count {
+        return false
+    }
+
+    for i in 0..<given.Count {
+        if !MayStand(g, names, taken[i], given[i]) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// D16, T34: the call of a method that is a template, one with type parameters of its own or one of a generic `data` type, gives them types as the
+// call of a function does (OwnGiven). One on a value whose type the text does not show is refused where an argument holds one of the function's
+// type parameters and a method of its name can lead back.
+void | Fail MethodPasses(Emit e, Generic g, Call c, Map<string, string> held) {
+    on = MethodCalled(e, c, held)
+    if on.At >= 0 {
+        GivenPasses(e, g, c, e.Generics[on.At], OwnGiven(e, c, on, held), held)
+    } else if on.Owner == Unshown() && HoldsParameter(g, c, held) {
+        name = LinkName(Stem(c.Callee))
+        for to in e.Generics {
+            if to.Of.Id.EndsWith(name) && LeadsTo(e, to.Of.Id, g.Of.Id) {
+                return Unsupported(c.Line, "in a loop over the fields of a type, a call of `{MemberCalled(name)}` on a value whose type stage 1 does not find on the function's text; a variable that names its type gives it (T34)")
+            }
+        }
+    }
+}
+
+Fail UnshownPass(int line) => Unsupported(line, "a call in a loop over the fields of a type, whose type arguments stage 1 does not find on the function's text (T34)")
+
+// What a call in a loop over the fields gives the type parameters of the template it runs, noted where one of the function's own stands in it.
+void | Fail GivenPasses(Emit e, Generic g, Call c, Generic to, List<string> given, Map<string, string> held) {
+    for i in 0..<given.Count {
+        // N1: `T?` is no larger than `T`
+        type = NotNull(given[i])
+        mut names = false
+        for from in g.Types {
+            if NamesType(type, from) {
+                names = true
+                e.Passed.Add(Passes("{g.Of.Id} {from}", "{to.Of.Id} {to.Types[i]}", Larger(type, from), c.Line, type))
+            }
+        }
+
+        if !names && NamesType(type, Unshown()) && HoldsParameter(g, c, held) && LeadsTo(e, to.Of.Id, g.Of.Id) {
+            return UnshownPass(c.Line)
+        }
+    }
+}
+
+// What stands for a type the text does not show; no type of a file has the name.
+string Unshown() => "0shown"
+
+// Whether an expression names one of the function's type parameters or a value whose type names one or is not shown, but for the value `f.Get` reads a
+// field of, where `f` is what a loop over the fields binds.
+bool HoldsParameter(Generic g, Expr x, Map<string, string> held) {
+    mut found = false
+    mut fields = false
+    match x {
+        Name n => found = Has(g.Types, n.Id) || NamesAny(held[n.Id] ?? "", g.Types) || NamesType(held[n.Id] ?? "", Unshown())
+        Call c => {
+            fields = ReadsField(c, held)
+            callee = TypeHeld(c.Callee, held)
+            found = NamesAny(callee, g.Types) || NamesType(callee, Unshown())
+        }
+        KeywordValue k => {
+            type = held[k.Id] ?? Unshown()
+            found = NamesAny(type, g.Types) || NamesType(type, Unshown())
+        }
+        else => found = false
+    }
+
+    if !fields {
+        for part in InnerParts(x) {
+            found = found || HoldsParameter(g, part, held)
+        }
+    }
+
+    return found
+}
+
+// Whether a call is the `Get` of a field a loop over the fields of a type binds.
+bool ReadsField(Call c, Map<string, string> held) => c.Callee == ".Get" && c.Args.Count == 2 && held[NameOf(c.Args[0])] == FieldMark()
+
+// Whether a member is the `Default` of such a field.
+bool ReadsDefault(Member m, Map<string, string> held) => m.Id == "Default" && held[NameOf(m.Target)] == FieldMark()
+
+// Whether the text of a generic function names the other one, itself or through others.
+bool LeadsTo(Emit e, string from, string to) {
+    mut met = [from]
+    mut at = 0
+    while at < met.Count {
+        if met[at] == to {
+            return true
+        }
+
+        for word in e.Generics[e.GenericAt[met[at]] ?? 0].Words {
+            if e.GenericAt.ContainsKey(word) && !Has(met, word) {
+                met.Add(word)
+            }
+        }
+
+        at = at + 1
+    }
+
+    return false
+}
+
+// The type each type parameter gets from a call as its text shows it: the one the call writes, else what it stands for in the type of an argument
+// (StandsFor); `Unshown()` where the text shows none.
+List<string> GivenTypes(Emit e, Call c, Generic to, Map<string, string> held) {
+    mut given = List<string>()
+    if c.Callee.Contains("<") {
+        from = Stem(c.Callee).Bytes.Count + 1
+        for written in TypeParts(c.Callee.Substring(from, c.Callee.Bytes.Count - from - 1)) {
+            given.Add(TypeHeld(written, held))
+        }
+
+        return given.Count == to.Types.Count ? given : List<string>()
+    }
+
+    for t in to.Types {
+        mut shown = Unshown()
+        for k in 0..<c.Args.Count {
+            if k < to.Of.Params.Count && shown == Unshown() {
+                shown = StandsFor(t, TypeName(to.Of.Params[k].Type), TextType(e, c.Args[k], held))
+            }
+        }
+
+        given.Add(shown)
+    }
+
+    return given
+}
+
+// What the type parameter `name` stands for where a parameter's type is written `written` and its argument has the type `type`, found by the parts of
+// the two; `Unshown()` where the parts are not alike.
+string StandsFor(string name, string written, string type) {
+    if written == name {
+        return type
+    }
+
+    place = NotNull(written)
+    shown = NotNull(type)
+    if place != written {
+        return StandsFor(name, place, shown) // N1
+    }
+
+    if shown == "Bytes" && place.StartsWith("List<") {
+        return StandsFor(name, ArgumentsIn(place)[0], "byte")
+    }
+
+    for one in [place, shown] {
+        if !one.EndsWith(">") || one.StartsWith("f(") || Cases(one).Count > 1 {
+            return Unshown()
+        }
+    }
+
+    taken = ArgumentsIn(place)
+    given = ArgumentsIn(shown)
+    if Stem(place) != Stem(shown) || taken.Count != given.Count {
+        return Unshown()
+    }
+
+    for i in 0..<taken.Count {
+        found = StandsFor(name, taken[i], given[i])
+        if found != Unshown() {
+            return found
+        }
+    }
+
+    return Unshown()
+}
+
+// The type of an expression as the text of a generic function shows it: a parameter's and a variable's, that of a new value of a `data` type or
+// a class, of a member of one, of a call of a function that is generic or the only one of its name, of a method (MethodCalled, CallShown) and of
+// the value of a function's type, of a list literal, of an item and a part of a list, of a choice, of a `??` whose sides have one type, of the
+// field a loop over `T.Fields` reads, `f.Type`, by `f.Get` or as `f.Default`, of its attribute, and of the value of a use of a keyword (CallPasses);
+// `Unshown()` for any other.
+string TextType(Emit e, Expr written, Map<string, string> held) {
+    mut type = Unshown()
+    match Unmarked(written) {
+        Name n => type = held[n.Id] ?? MemberShown(e, held["this"] ?? "", n.Id) // a field of the value a method runs on, by its name alone
+        Member m => type = ReadsDefault(m, held) ? "{NameOf(m.Target)}.Type" : MemberShown(e, NotNull(TextType(e, m.Target, held)), LinkName(m.Id))
+        Either c => {
+            type = TextType(e, c.Then, held)
+            if NamesType(type, Unshown()) {
+                type = TextType(e, c.Else, held)
+            }
+        }
+        Call c => {
+            if ReadsField(c, held) {
+                type = "{NameOf(c.Args[0])}.Type"
+            } else if ReadsAttribute(c) && c.Callee.Contains("<") && held[NameOf(c.Args[0])] == FieldMark() {
+                type = "{WrittenTypes(c.Callee)[0]}?" // D25
+            } else if c.Callee.StartsWith("List<") || c.Callee.StartsWith("Map<") || c.Callee.StartsWith("Secret<") {
+                type = TypeHeld(c.Callee, held)
+            } else if c.Callee == "Secret" && c.Args.Count == 1 {
+                type = "Secret<{TextType(e, c.Args[0], held)}>"
+            } else if c.Callee == "[" && c.Args.Count > 0 {
+                type = "List<{TextType(e, c.Args[0], held)}>"
+            } else if ReadsItems(c) {
+                whole = NotNull(TextType(e, c.Args[0], held))
+                if c.Callee != "[]" {
+                    type = whole
+                } else if whole.StartsWith("List<") {
+                    type = TypeParts(whole.Substring(5, whole.Bytes.Count - 6))[0]
+                } else if whole.StartsWith("Map<") {
+                    parts = TypeParts(whole.Substring(4, whole.Bytes.Count - 5))
+                    type = parts[parts.Count - 1].EndsWith("?") ? parts[parts.Count - 1] : "{parts[parts.Count - 1]}?"
+                }
+            } else if Siblings(e, Stem(c.Callee)).Count == 1 {
+                to = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
+                given = GivenTypes(e, c, to, held)
+                if given.Count == to.Types.Count {
+                    type = TypeFilled(TypeName(to.Of.Type), to.Types, given)
+                }
+            } else {
+                on = MethodCalled(e, c, held)
+                if on.At >= 0 {
+                    given = OwnGiven(e, c, on, held)
+                    if given.Count == e.Generics[on.At].Types.Count {
+                        type = TypeFilled(TypeName(e.Generics[on.At].Of.Type), e.Generics[on.At].Types, given)
+                    }
+                } else if LinkName(c.Callee).StartsWith(".") && c.Args.Count > 0 {
+                    type = CallShown(e, OwnerShown(e, c.Args[0], held), After(LinkName(c.Callee), 1))
+                } else if held.ContainsKey(c.Callee) {
+                    type = ResultShown(held[c.Callee] ?? "")
+                } else if FindFunction(e, c.Callee) < 0 {
+                    type = e.RecordAt.ContainsKey(c.Callee) ? c.Callee : CallShown(e, held["this"] ?? "", c.Callee)
+                } else if !e.Overloaded.ContainsKey(c.Callee) {
+                    type = TypeName(e.Functions[FindFunction(e, c.Callee)].Type)
+                }
+            }
+        }
+        Infix b => {
+            left = b.Op == "??" ? NotNull(TextType(e, b.Left, held)) : Unshown()
+            type = left == NotNull(TextType(e, b.Right, held)) ? left : Unshown()
+        }
+        KeywordValue k => type = held[k.Id] ?? Unshown()
+        else => type = Unshown()
+    }
+
+    return type
+}
+
+// N5: the name a link has in the tree without the mark of `?.`, which changes nothing of the types a call gives.
+string LinkName(string id) => id.StartsWith("?") ? After(id, 1) : id
+
+// The type a member's call finds its method in, without a `null`: that of the value before the `.`, or the type of the file named there, whose
+// `static` method it calls.
+string OwnerShown(Emit e, Expr target, Map<string, string> held) {
+    type = TextType(e, target, held)
+    match Unmarked(target) {
+        Name n => {
+            if type == Unshown() && !held.ContainsKey(n.Id) && e.RecordAt.ContainsKey(n.Id) {
+                return n.Id
+            }
+        }
+        else => {
+        }
+    }
+
+    return NotNull(type)
+}
+
+// What the call of a member gives: the result of a method that is the only one of its name, or that of the function a field holds (F7).
+string CallShown(Emit e, string owner, string id) {
+    at = FindFunction(e, "{owner}.{id}")
+    if at >= 0 {
+        return e.Overloaded.ContainsKey("{owner}.{id}") ? Unshown() : TypeName(e.Functions[at].Type)
+    }
+
+    shown = MemberShown(e, owner, id)
+    if e.RecordAt.ContainsKey(owner) && !owner.EndsWith(">") {
+        return ResultShown(shown)
+    }
+
+    if !IsGeneric(e, owner) {
+        return shown
+    }
+
+    // a method of a generic type has its result there already, and a field its own type
+    for p in e.Generics[e.GenericAt[Stem(owner)] ?? 0].Of.Params {
+        if p.Id == id {
+            return ResultShown(shown)
+        }
+    }
+
+    return shown
+}
+
+// F7: the type of what the call of a value of this type gives, `Unshown()` for one that is no function's.
+string ResultShown(string type) {
+    if !type.StartsWith("f(") {
+        return Unshown()
+    }
+
+    parts = FunctionParts(type)
+    return parts[parts.Count - 1]
+}
+
+// The method of a generic `data` type, or one with type parameters of its own, that a call runs as the text of generic code shows it: the place
+// of its template, -1 where the text shows none, and the type of the value it is called on, that of `this` where a method calls another by its
+// name alone.
+data CalledOn(int At, string Owner)
+
+CalledOn MethodCalled(Emit e, Call c, Map<string, string> held) {
+    mut name = LinkName(Stem(c.Callee))
+    mut owner = ""
+    if name.StartsWith(".") && c.Args.Count > 0 {
+        owner = OwnerShown(e, c.Args[0], held)
+        if owner == "" {
+            owner = Unshown() // a variable whose value's type the text does not show (BoundType)
+        }
+
+        name = After(name, 1)
+    } else if held.ContainsKey("this") && FindFunction(e, name) < 0 {
+        owner = held["this"] ?? ""
+    }
+
+    mut at = owner == "" || owner == Unshown() ? -1 : e.GenericAt["{Stem(owner)}.{name}"] ?? -1
+    // K7: a class has the methods of the classes above it
+    while at < 0 && e.RecordAt.ContainsKey(owner) && TheRecord(e, owner).Kin.Base != "" {
+        owner = TheRecord(e, owner).Kin.Base
+        at = e.GenericAt["{Stem(owner)}.{name}"] ?? -1
+    }
+
+    // F12: the text tells no one of several
+    return Siblings(e, "{Stem(owner)}.{name}").Count > 1 ? CalledOn(-1, Unshown()) : CalledOn(at, owner)
+}
+
+// The type arguments a written type has between its `<` and its `>`.
+List<string> ArgumentsIn(string type) {
+    from = Stem(type).Bytes.Count + 1
+    return TypeParts(type.Substring(from, type.Bytes.Count - from - 1))
+}
+
+// The type of a field, a property or a method's result of a value whose generic `data` type or class the text shows, of a field of one of another
+// type of the file, and of the key and the value of a map's entry (M7); `Unshown()` for any other.
+string MemberShown(Emit e, string owner, string id) {
+    if owner.StartsWith("Entry<") && (id == "Key" || id == "Value") {
+        return TypeParts(owner.Substring(6, owner.Bytes.Count - 7))[id == "Key" ? 0 : 1]
+    }
+
+    if owner.StartsWith("Secret<") && id == "Declassify" {
+        return owner.Substring(7, owner.Bytes.Count - 8) // H8
+    }
+
+    if e.RecordAt.ContainsKey(owner) && !owner.EndsWith(">") {
+        at = FieldIndex(TheRecord(e, owner), id)
+        return at < 0 ? Unshown() : TypeName(TheRecord(e, owner).Fields[at].Type)
+    }
+
+    if !owner.EndsWith(">") || !IsGeneric(e, owner) {
+        return Unshown()
+    }
+
+    of = e.Generics[e.GenericAt[Stem(owner)] ?? 0]
+    stem = Stem(owner)
+    given = TypeParts(owner.Substring(stem.Bytes.Count + 1, owner.Bytes.Count - stem.Bytes.Count - 2))
+    if !of.Data || given.Count != of.Types.Count {
+        return Unshown()
+    }
+
+    for p in of.Of.Params {
+        if p.Id == id {
+            return TypeFilled(TypeName(p.Type), of.Types, given)
+        }
+    }
+
+    mut shown = Unshown()
+    for m in of.Members {
+        if MemberName(m) == id {
+            if shown != Unshown() {
+                return Unshown() // F12: the text tells no one of several
+            }
+
+            shown = TypeFilled(TypeName(m.Type), of.Types, given)
+        }
+    }
+
+    return shown
+}
+
+// The type a generic function or `data` type writes with its type parameters filled in: one of them, or a generic type of such;
+// `Unshown()` for another form that names one.
+string TypeFilled(string written, List<string> names, List<string> given) {
+    for i in 0..<names.Count {
+        if names[i] == written {
+            return given[i]
+        }
+    }
+
+    if !NamesAny(written, names) {
+        return written
+    }
+
+    if written.EndsWith("?") {
+        // N1: a type that may be `null` already stays as it is
+        filled = TypeFilled(written.Substring(0, written.Bytes.Count - 1), names, given)
+        return filled.EndsWith("?") || filled == Unshown() ? filled : "{filled}?"
+    }
+
+    if !written.EndsWith(">") || IsFieldTyped(written) {
+        return Unshown()
+    }
+
+    stem = Stem(written)
+    mut parts = List<string>()
+    for part in TypeParts(written.Substring(stem.Bytes.Count + 1, written.Bytes.Count - stem.Bytes.Count - 2)) {
+        parts.Add(TypeFilled(part, names, given))
+    }
+
+    return "{stem}<{string.Join(", ", parts)}>"
+}

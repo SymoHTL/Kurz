@@ -1,0 +1,10 @@
+// expect: error no-bytes at 10
+// rules: H14
+
+actor Desk {
+    pub int Free() => 1
+}
+
+data Office(string Name, Desk At)
+
+print(SameBuild.Write(Office("first", spawn Desk())).Count)

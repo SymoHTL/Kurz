@@ -1,0 +1,34 @@
+// expect: output
+// | [1]
+// | []
+// | a
+// | nothing
+// | 4
+// | 9
+// rules: T40
+
+data Nothing
+
+void All(List<long> xs) => print(xs)
+
+void Said(string | Nothing said) {
+    match said {
+        string s => print(s)
+        Nothing => print("nothing")
+    }
+}
+
+void Run((int) => int change) => print(change(3))
+
+// a parameter's type reaches both sides, as the written type of a variable does
+for n in 1..2 {
+    All(n == 1 ? [1] : [])
+}
+
+for n in 1..2 {
+    Said(n == 1 ? "a" : Nothing)
+}
+
+for n in 1..2 {
+    Run(n == 1 ? (x) => x + 1 : (x) => x * 3)
+}

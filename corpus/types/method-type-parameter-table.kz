@@ -1,0 +1,48 @@
+// expect: output
+// | begin users
+// | commit users
+// | 2
+// | bob is 7
+// | nobody
+// | true
+// rules: T19
+
+data User(string Id, int Age)
+
+data Table<K, T>(string Name, List<K> Keys, List<T> Rows) {
+    pub mut void Put(K key, T row) {
+        mut keys = Keys
+        mut rows = Rows
+        keys.Add(key)
+        rows.Add(row)
+        Keys = keys
+        Rows = rows
+    }
+
+    pub U Read<U>((K) => bool wanted, (T) => U found, U missing) {
+        for i in 0..<Keys.Count {
+            if wanted(Keys[i]) {
+                return found(Rows[i])
+            }
+        }
+
+        return missing
+    }
+
+    pub R Within<R>(() => R run) {
+        print("begin {Name}")
+        made = run()
+        print("commit {Name}")
+        return made
+    }
+}
+
+data Shop(Table<string, User> Users)
+
+mut shop = Shop(Table<string, User>("users", [], []))
+shop.Users.Put("ann", User("ann", 41))
+shop.Users.Put("bob", User("bob", 7))
+print(shop.Users.Within<int>(() => 2))
+print(shop.Users.Read(id => id == "bob", user => "{user.Id} is {user.Age}", "nobody"))
+print(shop.Users.Read(id => id == "eve", user => "{user.Id} is {user.Age}", "nobody"))
+print(shop.Users.Read(id => id == "ann", user => user.Age > 40, false))

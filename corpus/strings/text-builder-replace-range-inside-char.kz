@@ -1,0 +1,10 @@
+// expect: throws not-char-boundary at 9
+// | hä
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("hä")
+print(tb)
+// the part starts at byte 2, inside `ä`: the position is read as `Substring` reads it
+tb.Replace("a", "b", 2, 1)
+print(tb)

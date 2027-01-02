@@ -1,0 +1,43 @@
+// expect: output
+// | 0 []
+// | 4 [a, b, c, d]
+// | [a, b, c, d] [z, b, c, d]
+// | 1000 999
+// | 0 [7]
+// | [[1, 2], [3]]
+// rules: M9
+
+// room for three items, and no item
+mut names = List<string>(3)
+print("{names.Count} {names}")
+
+// the room is where a list starts, and it grows past it
+names.Add("a")
+names.Add("b")
+names.Add("c")
+names.Add("d")
+print("{names.Count} {names}")
+
+// a list with room is a value as any other
+kept = names
+names[0] = "z"
+print("{kept} {names}")
+
+// the argument has C#'s name, and an integer that fits an `int` is one
+short many = 1000
+mut squares = List<long>(capacity: many)
+for i in 0..<1000 {
+    squares.Add(i)
+}
+print("{squares.Count} {squares[999]}")
+
+// no room is what `List<T>()` has
+mut none = List<int>(0)
+before = none
+none.Add(7)
+print("{before.Count} {none}")
+
+mut rows = List<List<int>>(2)
+rows.Add([1, 2])
+rows.Add([3])
+print(rows)

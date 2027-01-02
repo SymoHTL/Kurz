@@ -1,0 +1,516 @@
+// Blocks that run in other actors than the one that commits: what these read by themselves, and what goes between the two.
+
+Pages | IoError | Damaged OpenedToRead(Disk disk, int pageBytes, long memory, Secret<Bytes> | Plain key = Plain) {
+    own = Pages(disk, pageBytes, memory)
+    own.OpenToRead(key) else {
+        WrongKey => throw "the key does not open the store"
+        NotEncrypted => throw "the store stands in the clear"
+        KeyNeeded => throw "no key was given"
+    }
+
+    return own
+}
+
+Reader | IoError | Damaged ReaderOn(Disk disk) => Reader(OpenedToRead(disk, 512, 65536L), Summing())
+
+test "blocks that run in other actors go in as if one ran after the other" within 60s {
+    mut refused = 0
+    mut ended = 0
+    mut found = 0
+    for seed in [1, 2, 5, 8] {
+        for ran in [TurnsFor(uint(seed), 400, 6, 8, 4, false, 3), TurnsFor(uint(seed), 400, 8, 12, 2, true, 2), TurnsFor(uint(seed), 400, 4, 20, 1000, true, 4)] {
+            check(ran.Wrong == "")
+            check(ran.Second >= 50)
+            check(ran.Third >= 5)
+            check(ran.WaitsAtRow >= 30)
+            check(ran.WaitsAtEnd >= 30)
+            check(ran.Moves >= 30)
+            check(ran.Asked >= 500)
+            refused = refused + ran.Refused
+            ended = ended + ran.Ended
+            found = found + ran.Found
+        }
+    }
+
+    // One run in three finds that the store was opened again only where a page that it reads has another content, so there are as many as it takes.
+    mut more = 9
+    while ended == 0 && more < 40 {
+        ran = TurnsFor(uint(more), 400, 8, 12, 2, true, 2)
+        check(ran.Wrong == "")
+        ended = ran.Ended
+        more = more + 1
+    }
+
+    check(refused >= 1000)
+    check(ended >= 1)
+    check(found >= 5)
+}
+
+test "a block in another actor that waited at a row goes on from the state it is told" {
+    for given in [0, 1, 4, 5, 7, 22, 23] {
+        check(PlayedOut(Scene.ForwardApart, given) == "")
+        check(PlayedOut(Scene.BackwardApart, given) == "")
+    }
+}
+
+// The references of the pages of a tree of two levels or one.
+List<PageRef> | IoError | Damaged RefsOf(Pages pages, PageRef root) {
+    mut refs = [root]
+    node = Tree(pages, root, true).Open(OnTop(OnPage(root)))
+    if !node.Leaf {
+        for i in 0..<node.Count {
+            refs.Add(node.ChildAt(i).Ref)
+            pages.Read(node.ChildAt(i).Ref)
+        }
+    }
+
+    return refs
+}
+
+// `Gone` are the references read before whose page has another content in the state that is shown, and `Kept` those that memory still had.
+data MemoryRun(string Wrong, int Gone, int Kept, int All, int Reopened)
+
+// A store that commits, refuses a request now and then and is opened again, and an actor that reads its states with a memory of its own. After each state
+// that this one is shown, its memory has no page that has another content there: a reference from before is read from the disk, where it finds none.
+MemoryRun | Stopped | IoError | Damaged MemoryBy(uint seed, int steps) {
+    draws = Draws(seed)
+    disk = DoubtfulDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 512, 0, MostWait: 1days)
+    pages.Open()
+    counted = CountingDisk(disk.Under)
+    own = OpenedToRead(counted, 512, 1048576L)
+    mut last = 0L
+    mut before = Map<PageRef, bool>()
+    mut gone = 0
+    mut kept = 0
+    mut all = 0
+    mut reopened = 0
+    for step in 0..<steps {
+        for i in 0..<draws.Below(4) {
+            tree = Tree(pages, pages.Current.Root)
+            disk.Changes = draws.Below(6) == 0 ? draws.Below(12) : -1
+            disk.Does = draws.Below(2) == 0
+            MoreRows(pages, tree, draws) else {
+                Stopped => {}
+                IoError => pages.Undo()
+            }
+            disk.Changes = -1
+            pages.Commit(pages.Current.Root, draws.Below(3) == 0) else {
+                Stopped => {
+                    pages.Open()
+                    reopened = reopened + 1
+                }
+            }
+            // a hold of somebody else
+            if draws.Below(3) == 0 {
+                pages.Release(pages.Hold())
+            }
+        }
+
+        if pages.Current.Root.Page == 0L {
+            continue
+        }
+
+        v = pages.Hold()
+        own.Show(pages.ShownTo(v, last))
+        last = v.Number
+        mut there = Map<long, uint>()
+        for r in RefsOf(pages, v.At.Root) {
+            there[r.Page] = r.Sum
+        }
+
+        for e in before {
+            sum = there[e.Key.Page]
+            if sum == null {
+                continue
+            }
+
+            all = all + 1
+            reads = counted.Reads
+            own.Read(e.Key) else {
+                Damaged => {
+                    gone = gone + 1
+                    if sum == e.Key.Sum {
+                        return MemoryRun("seed {seed}, step {step}: a page of the state is damaged", gone, kept, all, reopened)
+                    }
+
+                    continue
+                }
+            }
+
+            kept = kept + (counted.Reads == reads ? 1 : 0)
+            if sum != e.Key.Sum {
+                return MemoryRun("seed {seed}, step {step}: memory has the page {e.Key.Page} as it was", gone, kept, all, reopened)
+            }
+        }
+
+        for r in RefsOf(own, v.At.Root) {
+            before[r] = true
+        }
+
+        own.Release(v)
+        pages.Release(v)
+    }
+
+    return MemoryRun("", gone, kept, all, reopened)
+}
+
+void | Stopped | IoError | Damaged MoreRows(Pages pages, Tree tree, Draws draws) {
+    for k in 0..draws.Below(5) {
+        mut value = Bytes()
+        for b in 0..<20 {
+            value.Add(byte(draws.Below(256)))
+        }
+
+        tree.Put(KeyAt(draws.Below(300)), value)
+    }
+
+    pages.Commit(tree.Save(), draws.Below(3) == 0)
+}
+
+test "an actor that reads has no page in memory as it was before another content stood there" within 20s {
+    for seed in 1..6 {
+        run = MemoryBy(uint(seed), 200) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw "{d.Why} at page {d.Page}"
+        }
+        check(run.Wrong == "")
+        check(run.Gone >= 10000)
+        check(run.Kept >= 1000)
+        check(run.Reopened >= 1)
+    }
+}
+
+// How long a store knows what was written since a state that somebody was shown: up to 4,096 pages, and as long as it is not opened again.
+string | Stopped | IoError | Damaged KnownSince() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512, MostPages: 1000000, MostWait: 1days)
+    pages.Open()
+    first = pages.ShownTo(pages.Hold(), 0L)
+    none = pages.ShownTo(pages.Hold(), first.View.Number)
+    mut tree = Tree(pages, pages.Current.Root)
+    tree.Put(KeyAt(1), [1])
+    pages.Commit(tree.Save(), false)
+    second = pages.ShownTo(pages.Hold(), none.View.Number)
+    mut long early = 0L
+    mut counts = List<int>()
+    mut long middle = 0L
+    // a value of 1,000 pages and their list, five times
+    for i in 0..<5 {
+        tree = Tree(pages, pages.Current.Root)
+        tree.Put(KeyAt(2 + i), Filled([byte(i)], 512000))
+        pages.Commit(tree.Save(), false)
+        s = pages.ShownTo(pages.Hold(), second.View.Number)
+        counts.Add(s.Anew?.Count ?? -1)
+        middle = i == 2 ? s.View.Number : middle
+        early = s.View.Number
+    }
+
+    since = pages.ShownTo(pages.Hold(), middle).Anew?.Count ?? -1
+    pages.Commit(pages.Current.Root, true)
+    pages.Open()
+    after = pages.ShownTo(pages.Hold(), early)
+    other = pages.ShownTo(pages.Hold(), middle)
+    known = pages.ShownTo(pages.Hold(), after.View.Number)
+    return Each([
+        Unless("the first one is told what it has to forget", first.Anew == null),
+        Unless("nothing was written, and it says otherwise", none.Anew?.Count == 0),
+        Unless("one commit wrote {second.Anew?.Count ?? -1} pages", (second.Anew?.Count ?? -1) >= 1),
+        Unless("after each of five long ones: {counts}", counts[0] > 1000 && counts[2] > 3000 && counts[2] < 4096 && counts[3] < 0 && counts[4] < 0),
+        Unless("since the third one {since}", since > 2000 && since < 2400),
+        Unless("it was opened again, and says what was written before", after.Anew == null && other.Anew == null && known.Anew?.Count == 0)
+    ])
+}
+
+test "a store knows for a while what those who read by themselves have to forget" {
+    said = KnownSince() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "")
+}
+
+// an encrypted store takes no smaller pages
+int SizeIn(int room) => room == Encrypted() ? LeastEncrypted() : 512
+
+Secret<Bytes> | Plain KeyIn(int room) {
+    if room == Encrypted() {
+        return KeyOfTests()
+    }
+
+    return Plain
+}
+
+// whether these pages neither force nor commit
+bool | IoError | Damaged IsRefused(Pages pages, PageRef root) {
+    pages.Force() else {
+        Stopped => {
+            pages.Commit(root, false) else {
+                Stopped => return true
+                IoError e => return e
+            }
+
+            return false
+        }
+        IoError e => return e
+    }
+
+    return false
+}
+
+// What a reader sees of a store, a row and a value on pages of its own, that it neither forces, commits nor writes, and that its block goes in.
+string | Stopped | IoError | Damaged ReadBeside(int room) {
+    log = Recorded()
+    disk = TestDisk(Bytes(), log)
+    pages = Pages(disk, SizeIn(room), 0)
+    OpenBy(pages, room)
+    w = Writers(pages, Summing())
+    much = Filled("a value on pages of its own".Bytes, 5000)
+    b = w.Begin()
+    Sets(b, 1, 7)
+    b.In("t").Put(KeyAt(2), much)
+    w.End([b], false)
+    desk = Desk(pages, w)
+    asked = log.All.Count
+    reader = Reader(OpenedToRead(disk, SizeIn(room), 65536L, KeyIn(room)), Summing())
+    r = reader.Begin(desk.Begin(0L))
+    seven = Saw(r, 1)
+    value = r.In("t").Get(KeyAt(2)) else {
+        Missing => Bytes()
+    }
+    Sets(r, 1, 8)
+    refused = IsRefused(reader.Own, r.Of.At.Root)
+    quiet = log.All.Count == asked
+    ends = desk.End([reader.So(r)], false)
+    reader.End(r, ends[0])
+    job = desk.Begin(reader.Last)
+    again = reader.Begin(job)
+    return Each([
+        Unless("it has to forget {job.On.Anew?.Count ?? -1} pages", (job.On.Anew?.Count ?? -1) > 0),
+        Unless("it reads {seven}", seven == 7),
+        Unless("the long value", value == much),
+        Unless("it can force or commit", refused),
+        Unless("it wrote", quiet),
+        Unless("its block did not go in", ends[0].How == How.Went && Saw(again, 1) == 8)
+    ])
+}
+
+// A store that is opened by another actor counts its holds from one again, and a reader goes by the number that it was shown last.
+string | Stopped | IoError | Damaged CountsAnew() {
+    w = TwentyRows()
+    before = Desk(w.On, w)
+    reader = ReaderOn(w.On.On)
+    for i in 0..<9 {
+        reader.Begin(before.Begin(reader.Last))
+    }
+
+    many = reader.Last
+    pages = Pages(w.On.On, 512)
+    pages.Open()
+    other = Writers(pages, Summing())
+    desk = Desk(pages, other)
+    reader.Begin(desk.Begin(0L))
+    few = reader.Last
+    OneMore(other, 1)
+    job = desk.Begin(reader.Last)
+    return Each([
+        Unless("it was shown {few} after {many}", few < many),
+        Unless("it has to forget {job.On.Anew?.Count ?? -1} pages", (job.On.Anew?.Count ?? -1) > 0)
+    ])
+}
+
+test "a reader of a store that was opened anew hears what was written since" {
+    said = CountsAnew() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+    check(said == "")
+}
+
+// what an opening to read says of this file and key
+string OpensToRead(Bytes file, Secret<Bytes> | Plain key) {
+    own = Pages(TestDisk(file, Recorded()), LeastEncrypted())
+    own.OpenToRead(key) else {
+        IoError e => return "{e}"
+        Damaged d => return "damaged"
+        WrongKey => return "wrong key"
+        NotEncrypted => return "not encrypted"
+        KeyNeeded => return "key needed"
+    }
+
+    return ""
+}
+
+Bytes | IoError | Damaged FileOf(int room) {
+    disk = TestDisk(Bytes(), Recorded())
+    OpenBy(Pages(disk, SizeIn(room)), room)
+    return disk.Held
+}
+
+test "an actor that reads opens the file with the store's key, and writes nothing" {
+    for room in [0, Encrypted()] {
+        said = ReadBeside(room) else {
+            Stopped => "stopped"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }
+        check(said == "")
+    }
+
+    clear = FileOf(0) else {
+        else => throw "no file"
+    }
+    keyed = FileOf(Encrypted()) else {
+        else => throw "no file"
+    }
+    check(OpensToRead(clear, Plain) == "")
+    check(OpensToRead(keyed, KeyOfTests()) == "")
+    check(OpensToRead(clear, KeyOfTests()) == "not encrypted")
+    check(OpensToRead(keyed, Plain) == "key needed")
+    check(OpensToRead(keyed, KeyOfTests(2)) == "wrong key")
+    check(OpensToRead("a letter".Bytes, Plain) == "damaged")
+}
+
+// 0: a state is shown to the store itself, 1: a hold that is not the newest one is handed on, 2: a store that is open is opened to read, 3: a key is too short,
+// 4: none of these
+string | Stopped | IoError | Damaged OutOfPlace(int kind) {
+    w = TwentyRows()
+    v = w.On.Hold()
+    if kind == 0 {
+        w.On.Show(Shown(v, null))
+    }
+
+    if kind == 1 {
+        w.On.Hold()
+    }
+
+    if kind == 2 {
+        w.On.OpenToRead(Plain) else {
+            else => return "it was not opened"
+        }
+    }
+
+    if kind == 3 {
+        Pages(TestDisk(Bytes(), Recorded()), 512).OpenToRead(Secret(Filled(Bytes(), KeyBytes() - 1))) else {
+            else => return "it was not opened"
+        }
+    }
+
+    w.On.ShownTo(v, 0L)
+    return ""
+}
+
+test "a state is shown to those who only read, the newest hold alone is handed on, and an open store is not opened to read" {
+    contracts = ["Pages.Show", "Pages.ShownTo", "Pages.OpenToRead", "Pages.OpenToRead", ""]
+    for kind in 0..<contracts.Count {
+        said = attempt {
+            OutOfPlace(kind) else {
+                else => "an error"
+            }
+        } else {
+            Crashed c => "{c.Reason}"
+        }
+        check(contracts[kind] == "" ? said == "" : said.Contains(contracts[kind]))
+    }
+}
+
+// The messages of a block at a reader go in with its rows, those of one that lost do not, and one that only sends goes in too.
+string | Stopped | IoError | Damaged SendsFromThere() {
+    w = TwentyRows()
+    desk = Desk(w.On, w)
+    reader = ReaderOn(w.On.On)
+    first = reader.Begin(desk.Begin(0L))
+    loses = reader.Begin(desk.Begin(reader.Last))
+    alone = reader.Begin(desk.Begin(reader.Last))
+    Sets(first, 1, 5)
+    first.Send("x", [1])
+    first.Send("y", [2, 3])
+    Sets(loses, 2, Saw(loses, 1))
+    loses.Send("z", [4])
+    alone.Send("x", [5])
+    mut hows = List<How>()
+    for b in [first, loses, alone] {
+        hows.Add(desk.End([reader.So(b)], false)[0].How)
+    }
+
+    came = Outbox(w.On).Behind(0UL, 9, 1000)
+    return Each([
+        Unless("they ended as {hows}", hows == [How.Went, How.Lost, How.Went]),
+        Unless("{came} came", came == [Message(1UL, "x", [1]), Message(2UL, "y", [2, 3]), Message(3UL, "x", [5])])
+    ])
+}
+
+// A block at a reader has a place at a crowded row. Where it is given up, or the store is opened again before it asks once more, its state is held no more, its
+// place is free, and a run of it that is ended says that it lost. While it has the place it asks for none at another crowded row.
+string | Stopped | IoError | Damaged GivesBack(bool openedAgain) {
+    w = TwentyRows()
+    MadeCrowded(w, 3)
+    MadeCrowded(w, 7)
+    desk = Desk(w.On, w)
+    reader = ReaderOn(w.On.On)
+    b = reader.Begin(desk.Begin(0L))
+    asks = reader.Asks(b, "t", KeyAt(3))
+    came = desk.Come(reader.So(b), "t", KeyAt(3), reader.Last)
+    reader.Come(b, came) else {
+        Waits => return "it waits"
+    }
+    had = b.Number
+    again = reader.Asks(b, "t", KeyAt(7))
+    held = w.On.Holds(b.Of)
+    before = w.Begin()
+    waits = !MayRead(w, before, 3)
+    w.Drop(before)
+    if openedAgain {
+        w.On.Open()
+        c = desk.Come(reader.So(b), "t", KeyAt(3), reader.Last)
+        reader.Come(b, c) else {
+            Waits => return "it waits for a place that nobody has"
+        }
+        if c.Number != 0L || c.On != null || b.Number != 0L {
+            return "its place is {c.Number}"
+        }
+    } else {
+        desk.Drop(b.Of, b.Number)
+    }
+
+    after = w.Begin()
+    Sets(b, 1, 5)
+    return Each([
+        Unless("it does not ask", asks),
+        Unless("it has a place and asks for another one", !again),
+        Unless("it has the place {had}, its state is held: {held}, and others wait: {waits}", had > 0L && held && waits),
+        Unless("its state is held", !w.On.Holds(b.Of)),
+        Unless("another one waits for it", MayRead(w, after, 3)),
+        Unless("its run went in", desk.End([reader.So(b)], false)[0].How == How.Lost)
+    ])
+}
+
+// Two blocks at one reader: the row was crowded when the first one began, and not any more when the second one did.
+string | Stopped | IoError | Damaged AsksByItself() {
+    w = TwentyRows()
+    MadeCrowded(w, 3)
+    desk = Desk(w.On, w)
+    reader = ReaderOn(w.On.On)
+    a = reader.Begin(desk.Begin(0L))
+    b = reader.Begin(desk.Begin(reader.Last) with { Crowded = [] })
+    return Each([
+        Unless("the first one does not ask", reader.Asks(a, "t", KeyAt(3))),
+        Unless("the second one asks", !reader.Asks(b, "t", KeyAt(3))),
+        Unless("it asks for a row that nobody wants", !reader.Asks(a, "t", KeyAt(4)))
+    ])
+}
+
+string | Stopped | IoError | Damaged FromThere(int part) => part == 0 ? SendsFromThere() : part == 3 ? AsksByItself() : GivesBack(part == 2)
+
+test "a block in another actor sends, is given up and asks for a row as one of the store does" {
+    for part in 0..<4 {
+        said = FromThere(part) else {
+            Stopped => "stopped"
+            IoError e => "{e}"
+            Damaged d => "{d.Why} at page {d.Page}"
+        }
+        check(said == "")
+    }
+}

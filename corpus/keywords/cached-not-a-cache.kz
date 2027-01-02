@@ -1,0 +1,6 @@
+// expect: error cached-not-a-cache at 6
+// rules: J16
+
+// `cached` reads a cache, and a map is none
+names = Map<int, string>()
+print(cached names[1] { "a" })

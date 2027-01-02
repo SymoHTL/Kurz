@@ -1,0 +1,12 @@
+// expect: output
+// | Node { Left = Leaf { Value = 1 }, Right = Node { Left = Leaf { Value = 2 }, Right = Leaf { Value = 3 } } }
+// rules: A3, A4, D22
+
+// a value of a named union in a field is written as the `data` value of the case it holds, a field of a case in its own text
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(t)

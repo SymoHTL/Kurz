@@ -1,0 +1,57 @@
+// expect: output
+// | 012
+// | 5
+// | 012ab56789
+// | one
+// | one
+// | TWO
+// | six
+// | 012
+// | 012XY56789
+// rules: S30
+
+// one position for the reads and the writes: a write after a read of 3 bytes lands at the fourth, though the handle's buffer holds the
+// whole file, and a read after it goes on behind the bytes written; a write after a line lands behind the line; and one after a `Fill`
+// and a `Consume` behind the bytes consumed
+void | IoError | InvalidUtf8 Run() {
+    path = "open-or-create-position.txt"
+    File.WriteAll(path, "0123456789".Bytes)
+    f = File.OpenOrCreate(path)
+    mut head = Bytes()
+    f.Read(mut head, 3)
+    print(string.FromUtf8(head))
+    f.Write("ab".Bytes)
+    mut rest = Bytes()
+    print(f.Read(mut rest, 100))
+    f.Close()
+    print(string.FromUtf8(File.ReadAll(path)))
+
+    File.WriteAll(path, "one\ntwo\nsix\n".Bytes)
+    g = File.OpenOrCreate(path)
+    for line in g.Lines() {
+        print(line)
+        break
+    }
+
+    g.Write("TWO".Bytes)
+    g.Close()
+    for line in File.ReadAllLines(path) {
+        print(line)
+    }
+
+    File.WriteAll(path, "0123456789".Bytes)
+    h = File.OpenOrCreate(path)
+    mut looked = Bytes()
+    h.Fill(mut looked)
+    h.Consume(3)
+    print(string.FromUtf8(looked[0..<3]))
+    h.Write("XY".Bytes)
+    h.Close()
+    print(string.FromUtf8(File.ReadAll(path)))
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+    InvalidUtf8 => print("no UTF-8")
+}

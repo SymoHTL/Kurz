@@ -1,0 +1,462 @@
+// ---- the limits of type parameters (T19, A10) ----------------------------------------------------------------------------------------------------
+
+// T19: a limit after a type parameter, `T: Shape + Named`, stands in `Generic.Limits` as a parameter does, by the name of its type parameter, its
+// type and its line. Where the body is checked on its text, the type that stands for the type parameter names its limits as a class names its
+// base and its interfaces (Limited), so that a call, a conversion and a text of a value of it are read as those of an instance of such a class
+// are; a copy reads the same body on the type the call gives, whose methods those of the limits are, as Rust's copies do.
+
+// T19: the interface or the class each limit names, read once the classes have their bases (Lineages) and before any type a use of a generic
+// `data` type stands in.
+void | Fail Limits(Emit e) {
+    for i in 0..<e.Generics.Count {
+        g = e.Generics[i]
+        if g.Limits.Count > 0 {
+            mut read = List<Param>()
+            for l in g.Limits {
+                read.Add(LimitOf(e, g, l, read))
+            }
+
+            e.Generics[i] = g with { Limits = read }
+        }
+    }
+}
+
+// T19: a limit names an interface or a class, and another type is `limit-not-interface`; one named twice after a type parameter is `syntax`.
+// U1: `Crosses`, a limit of no declaration, which a type meets by its structure (MeetsCrosses), stands as its name, and M9: so does `Key`, which
+// a type meets that a map takes as its key (Unkeyed), where the program declares no type of that name. A generic type, a second
+// class, a class after an interface and `Crosses` beside a type of that name are not read, by the C# checker neither.
+Param | Fail LimitOf(Emit e, Generic g, Param l, List<Param> read) {
+    name = TypeName(l.Type)
+    if Has(g.Types, name) {
+        return NoLimit(l.Line, name)
+    }
+
+    if IsGeneric(e, name) {
+        return Unsupported(l.Line, "`{name}` as a limit (T19)")
+    }
+
+    if IsCrosses(l) {
+        if e.RecordAt.ContainsKey(name) || e.EnumAt.ContainsKey(name) || e.UnionAt.ContainsKey(name) {
+            return Unsupported(l.Line, "the limit `Crosses` beside a type of that name (U1, T19)")
+        }
+
+        for r in read {
+            if r.Id == l.Id && IsCrosses(r) {
+                return Fail(l.Line, "syntax", "`Crosses` is named twice among the limits of `{l.Id}` (T19)")
+            }
+        }
+
+        return l
+    }
+
+    if name == "Key" && !e.RecordAt.ContainsKey(name) && !e.EnumAt.ContainsKey(name) && !e.UnionAt.ContainsKey(name) {
+        for r in read {
+            if r.Id == l.Id && IsKeyLimit(r) {
+                return Fail(l.Line, "syntax", "`Key` is named twice among the limits of `{l.Id}` (T19)")
+            }
+        }
+
+        return Param(l.Line, KeyLimit(), l.Id, false)
+    }
+
+    type = Resolve(e, l.Type, l.Line)
+    if !IsData(type) || !TheRecord(e, TypeName(type)).Class {
+        return NoLimit(l.Line, name)
+    }
+
+    mut before = 0
+    for r in read {
+        if r.Id == l.Id && !IsCrosses(r) && !IsKeyLimit(r) {
+            if r.Type == type {
+                return Fail(l.Line, "syntax", "`{name}` is named twice among the limits of `{l.Id}` (T19)")
+            }
+
+            before = before + 1
+        }
+    }
+
+    if before > 0 && !IsFace(e, name) {
+        return Unsupported(l.Line, "a class after another limit of `{l.Id}` (T19)")
+    }
+
+    return Param(l.Line, type, l.Id, false)
+}
+
+// U1: whether a limit is `Crosses`, which every value of the type meets that crosses into an actor with no word.
+bool IsCrosses(Param l) => TypeName(l.Type) == "Crosses"
+
+// M9, T19: whether a limit is the prelude's `Key`, which every type meets that a map takes as its key (LimitOf).
+bool IsKeyLimit(Param l) => l.Type == KeyLimit()
+
+// The type that stands for the limit `Key`, which no type of the program is.
+Type KeyLimit() => Prim("Key")
+
+Fail NoLimit(int line, string name) => Fail(line, "limit-not-interface", "`{name}` is neither an interface nor a class that can have derived classes, which a limit names (T19)")
+
+// T19: gives the type that stands for each type parameter where the text is checked the limits of it, and their members (MembersThrough).
+void Limited(Emit e, Generic g) {
+    for name in g.Types {
+        if IsTemplate(g.Of) && (g.Of.Place?.Types.Contains(name) ?? true) {
+            e.CountAt["keys {name}"] = 2 // J2: a type slot takes no limit, so that no text can give it `Key` (KindOfKey)
+        }
+
+        mut above = ""
+        mut faces = List<Upper>()
+        for l in g.Limits {
+            if l.Id == name && IsCrosses(l) {
+                e.CountAt["crosses {name}"] = 1 // U12: a value of it crosses (Crossing)
+            } else if l.Id == name && IsKeyLimit(l) {
+                e.CountAt["keys {name}"] = 1 // M9: a map takes it as its key (KindOfKey)
+            } else if l.Id == name && IsFace(e, TypeName(l.Type)) {
+                faces.Add(Upper(TypeName(l.Type), l.Line, false))
+            } else if l.Id == name {
+                above = TypeName(l.Type)
+            }
+        }
+
+        if above != "" || faces.Count > 0 {
+            at = e.RecordAt[name] ?? 0
+            r = e.Records[at]
+            e.Records[at] = r with { Kin = NoKin() with { Base = above, Faces = faces } }
+            for l in g.Limits {
+                if l.Id == name && !IsCrosses(l) && !IsKeyLimit(l) {
+                    MembersThrough(e, name, TypeName(l.Type))
+                }
+            }
+        }
+    }
+}
+
+// T19: the methods of a limit as those of the type parameter, a class's before an interface's, one that nothing outside its class sees and a
+// `static` one giving way to an interface's, and methods of one name with other parameters beside each other (NamedAlike). `Opaque` holds 2
+// for the key of a method two limits declare with the same parameters (TwiceDeclared), and 4 for the name of a field or a property of a
+// class (OfLimit).
+void MembersThrough(Emit e, string name, string limit) {
+    mut ids = List<string>()
+    for id, at in e.FunctionAt {
+        if id.StartsWith("{limit}.") && !id.Contains(".new ") && !id.EndsWith("=") {
+            ids.Add(After(id, limit.Bytes.Count + 1))
+        }
+    }
+
+    for id in ids {
+        at = FindFunction(e, "{limit}.{id}")
+        f = e.Functions[at]
+        own = FindFunction(e, "{name}.{id}")
+        if f.Property {
+            e.Opaque["{name}.{id}"] = 4
+        } else if own < 0 || !e.Functions[own].Pub || IsStatic(e.Functions[own]) {
+            e.FunctionAt["{name}.{id}"] = at
+        } else if id.Contains("(") {
+            e.Opaque["{name}.{id}"] = 2
+        }
+
+        if e.Overloaded.ContainsKey("{limit}.{id}") || (own >= 0 && MethodKey(e.Functions[own]) != MethodKey(f)) {
+            e.Overloaded["{name}.{id}"] = 1
+        }
+    }
+
+    for f in TheRecord(e, limit).Fields {
+        e.Opaque["{name}.{f.Id}"] = 4
+    }
+}
+
+// T19: refuses the member `id` of a value of a type parameter that is a field or a property of its class limit (MembersThrough), which the C#
+// checker does not read either.
+void | Fail OfLimit(Emit e, Type type, string id, int line) {
+    if e.Drafting != "" && (e.Opaque["{TypeName(type)}.{id}"] ?? 0) == 4 {
+        return Unsupported(line, "the field or the property `{id}` of a class limit, read through a value of the type parameter (T19)")
+    }
+}
+
+// T19, F13: a call through a type parameter of a method that two of its limits declare with the same parameters is `ambiguous-call`, after the
+// errors of its arguments, as the C# checker's `CallThroughLimits` judges the method the arguments pick.
+void | Fail TwiceDeclared(Emit e, Type type, Function f, int line) {
+    if e.Drafting != "" && (e.Opaque["{TypeName(type)}.{MethodKey(f)}"] ?? 0) == 2 {
+        mut both = List<string>()
+        kin = TheRecord(e, TypeName(type)).Kin
+        if kin.Base != "" && FindFunction(e, "{kin.Base}.{MethodKey(f)}") >= 0 {
+            both.Add(kin.Base)
+        }
+
+        for x in kin.Faces {
+            if FindFunction(e, "{x.Id}.{MethodKey(f)}") >= 0 {
+                both.Add(x.Id)
+            }
+        }
+
+        named = both.Count > 1 ? "the limits `{both[0]}` and `{both[1]}`" : "two limits"
+        return Fail(line, "ambiguous-call", "`{MemberName(f)}` is declared with the same parameters by {named} of `{Written(type)}`, so the call fits both (F13, T19)")
+    }
+}
+
+// T19: whether the type each type parameter stands for meets its limits, `type-mismatch` at the call or the use of the type where one does not.
+void | Fail WithinLimits(Emit e, Generic g, Map<string, string> bound, int line) {
+    for l in g.Limits {
+        type = KeyType(e, bound[l.Id] ?? "")
+        mut unmet = Fail(0, "", "")
+        mut met = false
+        if IsCrosses(l) && !e.Opaque.ContainsKey(TypeName(type)) {
+            unmet = Uncrossable(e, g, l, type, line)
+            met = unmet.Line == 0
+        } else if IsCrosses(l) {
+            met = e.CountAt.ContainsKey("crosses {TypeName(type)}")
+        } else if IsKeyLimit(l) && !e.Opaque.ContainsKey(TypeName(type)) {
+            unmet = Unkeyed(e, g, l, type, line)
+            met = unmet.Line == 0
+        } else if IsKeyLimit(l) {
+            mark = e.CountAt["keys {TypeName(type)}"] ?? 0
+            if mark == 2 {
+                return Unsupported(line, "a type slot of a keyword, which takes no limit, given to a type parameter whose limit is `Key` (J2, M9)")
+            }
+
+            met = mark == 1
+        } else if !e.Fielded && !e.Opaque.ContainsKey(TypeName(type)) && TextAlone(e, TypeName(l.Type)) {
+            e.Asides.Texts.Add(TextAsk(g.Of.Id, l, type, line))
+            met = true
+        } else {
+            met = Meets(e, type, l.Type, line)
+        }
+
+        if !met {
+            if unmet.Line != 0 {
+                return unmet
+            }
+
+            limit = TypeName(l.Type)
+            if e.Opaque.ContainsKey(TypeName(type)) {
+                return Fail(line, "type-mismatch", "`{Written(type)}` has no limit `{limit}`, which `{l.Id}` of `{g.Of.Id}` requires (T19)")
+            }
+
+            if IsFace(e, limit) {
+                return NotImplemented(g.Of.Id, l, type, line)
+            }
+
+            return Fail(line, "type-mismatch", "`{Written(type)}` does not derive from `{limit}`, the limit of `{l.Id}` of `{g.Of.Id}` (T19)")
+        }
+    }
+}
+
+Fail NotImplemented(string of, Param l, Type type, int line) => Fail(line, "type-mismatch", "`{Written(type)}` does not implement `{Written(l.Type)}`, the limit of `{l.Id}` of `{of}` (T19)")
+
+// T19, A10: a type given to the type parameter of `Of` whose limit has `string Text()` alone, before the types have the fields their text is made of.
+data TextAsk(string Of, Param Limit, Type Type, int Line)
+
+// T19, A10: whether each type given before the types had their fields (WithinLimits) has the text its limit asks for.
+void | Fail TextsAsked(Emit e) {
+    mut last = Fail(0, "", "")
+    for a in e.Asides.Texts {
+        if !Texted(e, a.Type, a.Line) {
+            if last.Line != 0 {
+                Noted(e, last)
+            }
+
+            last = NotImplemented(a.Of, a.Limit, a.Type, a.Line)
+        }
+    }
+
+    if last.Line != 0 {
+        return last
+    }
+}
+
+// M9, T19: why a type does not meet `Key`, `type-mismatch` with the reason a map does not take it as its key (Keyed), and one whose hash this
+// compiler has not, not read; an error of line 0 where it meets it. One whose fields may have no type here is judged where every type has them,
+// by the types that name it (HeldKeys).
+Fail Unkeyed(Emit e, Generic g, Param l, Type type, int line) {
+    if !e.Fielded && (IsData(type) || IsList(type) || IsUnion(type)) {
+        return Fail(0, "", "")
+    }
+
+    Keyed(e, type, line) else {
+        Fail x => {
+            if x.Id == "" {
+                return x
+            }
+
+            return Fail(line, "type-mismatch", "`{Written(type)}` does not meet `Key`, the limit of `{l.Id}` of `{Unnumbered(g.Of.Id)}`: {x.Text}")
+        }
+    }
+    return Fail(0, "", "")
+}
+
+// U1, U12, T19: why a type does not meet `Crosses`: what it reaches that no word or a word alone makes cross, `type-mismatch`, and one past what
+// this compiler copies, not read; an error of line 0 where it meets it. One whose fields may have no type here is judged where every type has them,
+// by the types that name it (HeldKeys).
+Fail Uncrossable(Emit e, Generic g, Param l, Type type, int line) {
+    if !e.Fielded && (IsData(type) || IsList(type) || IsUnion(type) || IsMap(type)) {
+        return Fail(0, "", "")
+    }
+
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, type, mut walked, mut found)
+    for kind in ["pointer", "never", "alone", "word", "limit"] {
+        for part in found {
+            if !part.StartsWith(kind) {
+                continue
+            }
+
+            if kind == "limit" {
+                return Unsupported(line, "{After(part, 6)}, given to `{l.Id}` of `{g.Of.Id}`, whose limit is `Crosses` (U12, T19)")
+            }
+
+            mut why = "{After(part, 8)}, which crosses into no actor (U12, R19, T19)"
+            if kind == "never" {
+                why = "{NeverWhy(part)}, which no word makes cross into an actor (U12, T19)"
+            }
+
+            if kind == "alone" {
+                why = "{After(part, 6)}, which crosses into an actor only with `move` (U12, T19)"
+            }
+
+            if kind == "word" {
+                why = "an instance of{After(part, 4)}, and crosses into an actor only with `copy` or `move` (U12, T19)"
+            }
+
+            return Fail(line, "type-mismatch", "`{Written(type)}` does not meet `Crosses`, the limit of `{l.Id}` of `{g.Of.Id}`: it reaches {why}")
+        }
+    }
+
+    return Fail(0, "", "")
+}
+
+// V10: the errors of a name and of a call that nothing declares.
+string NoneInSight(string id) => "no `{id}` is visible here (V10)"
+string NoneVisible(string id) => "no `{id}` is visible here (V10)"
+
+// T19, A10: a type meets a limit that is the type, a class it derives from or an interface it implements, a type parameter by its own limits
+// (Limited); and every type that has a text meets an interface whose one method is `string Text()`, with no name of it.
+bool | Fail Meets(Emit e, Type type, Type limit, int line) {
+    if TextAlone(e, TypeName(limit)) {
+        return Texted(e, type, line)
+    }
+
+    // U1: an actor's reference meets no limit by the interfaces its actor names, whose calls would be messages
+    return type == limit || (!IsReference(type) && Inherits(e, type, limit))
+}
+
+// T19, A10: whether a type parameter has the interface as a limit of a text alone, which a type that does not name the interface meets, so that
+// a value of it is no value of the interface, as the C# checker reads it; a class limit that names the interface makes it one.
+bool ByTextAlone(Emit e, Type from, Type to) {
+    if e.Drafting == "" || !e.Opaque.ContainsKey(TypeName(from)) {
+        return false
+    }
+
+    r = TheRecord(e, TypeName(from))
+    return Lists(r.Kin.Faces, TypeName(to)) && TextAlone(e, TypeName(to)) && !Implements(e, r.Kin.Base, TypeName(to))
+}
+
+bool TextAlone(Emit e, string face) {
+    names = TheRecord(e, face).Kin.Virtual
+    if !IsFace(e, face) || names.Count != 1 || MethodWord(names[0]) != "Text" {
+        return false
+    }
+
+    return GivesText(e.Functions[FindFunction(e, "{face}.Text")])
+}
+
+// T19, A10: whether the call of `Text` on an actor's reference in a copy is of the limit its type meets by its text alone, which gives the
+// text `print` does, `A#1`, and is no message: the variable is a parameter whose written type names a type parameter, `T` or a `T?` known
+// not null. One written with the actor's type gets the message, and another value in a copy with a type parameter that stands for the
+// actor is not read.
+bool | Fail TextOfLimit(Emit e, Call m, Type held) {
+    if m.Callee != ".Text" || e.Drafting != "" || !e.Bound.ContainsKey("0 copy") {
+        return false
+    }
+
+    g = e.Generics[TemplateOf(e, ThisCopy(e).Of)]
+    mut stands = false
+    for name in g.Types {
+        stands = stands || e.Bound[name] == TypeName(held)
+    }
+
+    if !stands {
+        return false
+    }
+
+    for p in g.Of.Params {
+        if p.Id == NameOf(m.Args[0]) {
+            return NamesAny(TypeName(p.Type), g.Types)
+        }
+    }
+
+    return Unsupported(m.Line, "`Text` of a value that is no parameter, where a type parameter stands for its actor (T19, A10)")
+}
+
+// A4, T19: whether a method is `string Text()`, with no type parameters of its own.
+bool GivesText(Function f) => !IsStatic(f) && !f.Property && f.Own == 0 && f.Params.Count == 1 && f.Type == StringType()
+
+// A4, A10: whether a value of the type has a text for a limit that asks for one; one asked of before the fields of the types are read is not read.
+bool | Fail Texted(Emit e, Type type, int line) {
+    if MaySecret(e, type) {
+        return false // H8: `[secret]` stands in the text of a larger value alone
+    }
+
+    if !e.Fielded {
+        return TextUnread(type, line)
+    }
+
+    mut entered = Map<string, int>()
+    return HasText(e, type, line, mut entered)
+}
+
+Fail TextUnread(Type type, int line) => Unsupported(line, "a type given to a type parameter whose limit has `string Text()` alone, {Article(type)}, whose text stage 1 does not read (T19, A10)")
+
+// A2 to A15: whether a value of the type has a text, as the C# checker's `HasText` reads it: an instance has the text its class declares, and a value
+// holds one where each of its parts has one. The types in `entered` stand around this one, or beside it, and add nothing. A type parameter in a
+// larger type is not read.
+bool | Fail HasText(Emit e, Type type, int line, mut Map<string, int> entered) {
+    if IsSecret(type) {
+        return true // H8: `[secret]`, whatever it holds
+    }
+
+    if IsClass(e, type) || DataText(e, type) {
+        at = TextPlace(e, TypeName(type))
+        if at >= 0 && !GivesText(e.Functions[at]) {
+            return TextUnread(type, line)
+        }
+
+        return at >= 0
+    }
+
+    mut parts = List<Type>()
+    match type {
+        DataOf d => {
+            if e.Opaque.ContainsKey(d.Name) {
+                return TextUnread(type, line)
+            }
+
+            if !entered.ContainsKey(d.Name) {
+                entered[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    parts.Add(f.Type)
+                }
+
+                parts.AddRange(Heirs(e, d.Name))
+            }
+        }
+        UnionOf u => {
+            if !entered.ContainsKey(u.Key) {
+                entered[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        WeakOf w => parts = One(RecordType(w.Target))
+        FunOf => return false
+        AtomOf => return false
+        VectorOf => return false
+        Prim => return !Textless(e, type)
+        else => parts = List<Type>() // an address among them: what is asked for its text is not read
+    }
+
+    for part in parts {
+        if !HasText(e, part, line, mut entered) {
+            return false
+        }
+    }
+
+    return true
+}

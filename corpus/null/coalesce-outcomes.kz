@@ -1,0 +1,27 @@
+// expect: output
+// | Anna's bill
+// | no title
+// | no bill 9
+// rules: N4
+
+data NoBill(int Id)
+
+string? | NoBill Title(int id) {
+    if id > 2 {
+        return NoBill(id)
+    }
+
+    return id == 1 ? "Anna's bill" : null
+}
+
+// `??` takes the success of the call; its other case leaves this function
+string | NoBill Shown(int id) {
+    return Title(id) ?? "no title"
+}
+
+for id in [1, 2, 9] {
+    title = Shown(id) else {
+        NoBill b => "no bill {b.Id}"
+    }
+    print(title)
+}

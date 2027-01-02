@@ -1,0 +1,16 @@
+// expect: output
+// | fail 1
+// | fail 2
+// | 3
+// rules: U72
+
+// `fail` is a word before a name that ends the statement, and a name everywhere else
+void fail(int n) {
+    print("fail {n}")
+}
+
+data Text(int fail)
+
+fail(1)
+fail (2)
+print(Text(3).fail)

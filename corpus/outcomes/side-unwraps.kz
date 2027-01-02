@@ -1,0 +1,51 @@
+// expect: output
+// | 5
+// | left
+// | whole!
+// | left
+// | whole
+// | left
+// | given
+// rules: O4, T40
+
+data TooLong
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+int Size(string text) => text.Bytes.Count
+
+// where the call alone is unwrapped, a side is too: its other case leaves the function
+void | TooLong Measured(string text) {
+    print(Size(text == "" ? "none" : Cut(text)))
+}
+
+void | TooLong Joined(string text) {
+    print("{(text == "" ? "none" : Cut(text))}!")
+}
+
+// the right side of `??` is an operand
+void | TooLong Given(string? given, string text) {
+    print(given ?? (text == "" ? "none" : Cut(text)))
+}
+
+for text in ["whole", "longer"] {
+    Measured(text) else {
+        TooLong => print("left")
+    }
+}
+
+for text in ["whole", "longer"] {
+    Joined(text) else {
+        TooLong => print("left")
+    }
+}
+
+for text in ["whole", "longer"] {
+    Given(null, text) else {
+        TooLong => print("left")
+    }
+}
+
+Given("given", "longer") else {
+    TooLong => print("left")
+}

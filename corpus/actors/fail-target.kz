@@ -1,0 +1,12 @@
+// expect: error fail-target at 9
+// rules: U72
+
+int Run(int n) {
+    return attempt { 10 / n } else {
+        // a function ends no call of an actor: it throws, or gives a case of its result
+        Crashed c => {
+            print("crashed")
+            fail c
+        }
+    }
+}

@@ -1,0 +1,23 @@
+// expect: output
+// | 0
+// | 7
+// | 0 4
+// rules: K7
+
+// A nullable field `Price? Price` counts as one of its type: `Price(7)` makes a value, `Price.Zero()` calls the type's function, and behind a
+// check `Price.Cents` reads the field's value.
+data Price(int Cents) {
+    pub static Price Zero() => Price(0)
+}
+
+data Order(Price? Price) {
+    pub Price Paid() => Price != null ? Price : Price.Zero()
+
+    pub Order Set() => Order(Price(7))
+
+    pub int Cents() => Price != null ? Price.Cents : 0
+}
+
+print(Order(null).Paid().Cents)
+print(Order(null).Set().Paid().Cents)
+print("{Order(null).Cents()} {Order(Price(4)).Cents()}")

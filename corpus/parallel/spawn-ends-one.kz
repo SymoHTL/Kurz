@@ -1,0 +1,12 @@
+// expect: throws actor-gone at 12
+// rules: Z1
+
+actor Worker {
+    pub int Get() => 7
+}
+
+// the one statement of a block of one runs as a child too, and an actor it spawns ends with it
+parallel {
+    w = spawn Worker()
+}
+print(w.Get())

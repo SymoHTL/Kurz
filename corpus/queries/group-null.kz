@@ -1,0 +1,10 @@
+// expect: output
+// | [{ City = null, N = 2 }, { City = Linz, N = 1 }]
+// rules: Q6
+
+data User(string Name, string? City)
+
+users = [User("Ann", null), User("Bob", "Linz"), User("Cid", null)]
+
+// the rows whose value is `null` are one group
+print(from u in users group by u.City select { City, N = count })

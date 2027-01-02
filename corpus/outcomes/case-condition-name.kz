@@ -1,0 +1,17 @@
+// expect: output
+// | 3 of 4
+// | 0 of 4
+// rules: O12
+
+// behind a case, `when` before a list of parameters and a body is the name of the function, as everywhere else
+data Full
+
+int | Full when(int seats, int asked) {
+    if asked > seats {
+        return Full
+    }
+    return asked
+}
+
+print("{when(4, 3) else { Full => 0 }} of 4")
+print("{when(4, 5) else { Full => 0 }} of 4")

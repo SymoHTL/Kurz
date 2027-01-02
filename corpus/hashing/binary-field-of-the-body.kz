@@ -1,0 +1,9 @@
+// expect: error no-bytes at 9
+// rules: H15
+
+data Order([DataId(Number: 1)] int Id) {
+    mut int seen = 0
+}
+
+// `seen` is no field of the constructor, so that a read would give an order back without it
+print(Binary.Write(Order(7)))

@@ -1,0 +1,50 @@
+// expect: output
+// | ran 0
+// | ran 2
+// | ran 1
+// | [Row { Left = Seat { N = 3 }, Ns = [1, 2] }, Row { Left = null, Ns = null }]
+// | [Row { Left = Seat { N = 1 }, Ns = [1] }, Row { Left = null, Ns = null }]
+// | Row { Left = Seat { N = 3 }, Ns = [1, 2] }
+// | Row { Left = Seat { N = 1 }, Ns = [1] }
+// | [Row { Left = Seat { N = 13 }, Ns = [10, 3] }, Row { Left = null, Ns = null }]
+// rules: N5
+
+// a `mut` call after `?.` changes a value past an item of a list, or in a value a field of an instance holds, where it stands: a copy made before keeps
+// what it had, the index runs once, before the test of `null`, and at `null` no argument runs
+data Seat(int N) {
+    pub mut void Up(int n) {
+        N = N + n
+    }
+}
+
+data Row(Seat? Left, List<int>? Ns)
+
+class Desk {
+    pub mut Row Both = Row(Seat(1), [1])
+    pub mut List<Row> All = [Row(Seat(10), [10]), Row(null, null)]
+}
+
+int Said(int n) {
+    print("ran {n}")
+    return n
+}
+
+mut rows = [Row(Seat(1), [1]), Row(null, null)]
+kept = rows
+rows[Said(0)].Left?.Up(Said(2))
+rows[0].Ns?.Add(2)
+rows[Said(1)].Left?.Up(Said(3))
+rows[1].Ns?.Add(3)
+print(rows)
+print(kept)
+
+desk = Desk()
+row = desk.Both
+desk.Both.Left?.Up(2)
+desk.Both.Ns?.Add(2)
+desk.All[0].Left?.Up(3)
+desk.All[0].Ns?.Add(3)
+desk.All[1].Left?.Up(3)
+print(desk.Both)
+print(row)
+print(desk.All)

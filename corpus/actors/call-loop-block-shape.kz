@@ -1,0 +1,42 @@
+// expect: output
+// | 21 true
+// rules: U56
+
+data NotSaved
+
+// what the caller's block gives back, unless the block says that nothing is saved
+actor Shelf {
+    mut int count = 0
+
+    pub R | NotSaved Change<R: Crosses>((int) => R | NotSaved block) {
+        given = block(count)
+        count = count + 1
+        return given
+    }
+}
+
+actor Clerk(Shelf On) {
+    mut int said = 0
+
+    pub void Go() {
+        said = On.Change(n => {
+            if n > 100 {
+                return NotSaved
+            }
+
+            return n + 21
+        }) else {
+            NotSaved => -1
+        }
+    }
+
+    pub int Said() => said
+}
+
+bool Holds((int) => bool f) => f(21)
+
+shelf = spawn Shelf()
+clerk = spawn Clerk(shelf)
+clerk.Go()
+// this lambda cannot be a block of the shelf, which calls none without a `NotSaved`: no loop of `Clerk` and `Shelf`
+print("{clerk.Said()} {Holds(n => n == clerk.Said())}")

@@ -1,0 +1,429 @@
+// ---- the orders of a test's actors, `--explore` and `--schedule` (chapter 20, Y22) -------------------------------------------------------
+//
+// `--explore` starts the program once for each order of a test's actors. The runtime takes the order from `KURZ_SCHEDULE` (`Explored`) and writes each
+// choice it makes, how many stood ready and a hash of their numbers, to the file `KURZ_CHOICES` names; from the choices of the orders that ran the walk says
+// which order runs, as `OrderWalk` of the C# compiler does. `--schedule` runs one order.
+
+// ---- in the program ----
+
+// Before the test runs: where `KURZ_SCHEDULE` is set the order of the actors is the one it holds, and the file of the choices is opened once.
+void OrderAsked(Emit e) {
+    Global(e, "@kz.choices = internal global i32 -1\n")
+    kept = OtherHelper(e, "choices.keep", VoidType())
+    opens = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.Explored.")}({Setting(e, "KURZ_SCHEDULE")}, ptr {kept})")}, label %{opens}, label %{done}")
+    Open(e, opens)
+    value = Setting(e, "KURZ_CHOICES").Split(", %kz.str ")[1]
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {value})")
+    opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenFile.")}(ptr {copy}, i1 true)")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {value})")
+    FailsBelow(e, opened, "0", "ChoicesFailed")
+    Line(e, "  store i32 {Got(e, "trunc i64 {opened} to i32")}, ptr @kz.choices")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// The function that writes the bytes of a choice to that file.
+void ChoicesKept(Emit e, string key) {
+    file = Got(e, "load i32, ptr @kz.choices")
+    FailsBelow(e, Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {file}, ptr %bytes, i64 %count)"), "%count", "ChoicesFailed")
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{key}\"(ptr %bytes, i64 %count) \{")
+}
+
+// After a `send` or a `spawn`, in the build of the tests alone, the place where a run that explores an order can let another actor go first.
+void MayMakeWay(Emit e) {
+    if RunsTests(e) {
+        Line(e, "  call void {Fn(e, "rt.common.Preempted.")}()")
+    }
+}
+
+// ---- an order ----
+
+// A choice that differs from the plain run's: its number in the run, from 1 on, and the index it takes, where the plain run takes 0.
+data OrderStep(long Choice, long Index)
+
+// An order of a test's actors, named by the choices that differ from the plain run's, so that the plain run, first in, first out and each sender going on, has
+// none; and how many of them take the turn from a sender that could go on.
+data ActorOrder(List<OrderStep> Differs, int Preemptions = 0)
+
+// The order `--schedule` gives, and the eight digits of the test it is of.
+data OrderGiven(string Name, ActorOrder Order)
+
+// What the process of the run reads, `4.1-9.2`, "" for the plain run.
+string ChoicesText(ActorOrder order) {
+    mut parts = List<string>()
+    for s in order.Differs {
+        parts.Add("{s.Choice}.{s.Index}")
+    }
+
+    return string.Join("-", parts)
+}
+
+// The text `--schedule` takes: the digits of the test and the choices.
+string OrderText(OrderGiven given) => given.Order.Differs.Count == 0 ? given.Name : "{given.Name}-{ChoicesText(given.Order)}"
+
+// The eight digits an order's text names its test by, the first half of the hash of its name, a row's of its own.
+string WalkedName(TestEntry test) => "{NameHash(EventName(test)) >> 32:x8}"
+
+// The test and the order a text names, null where it is no such text.
+OrderGiven? OrderOf(string text) {
+    parts = text.Split("-")
+    if parts[0].Bytes.Count != 8 {
+        return null
+    }
+
+    for b in parts[0].Bytes {
+        if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) {
+            return null
+        }
+    }
+
+    mut differs = List<OrderStep>()
+    mut before = 0L
+    for i in 1..<parts.Count {
+        words = parts[i].Split(".")
+        choice = OrderNumbered(words[0])
+        index = words.Count == 2 ? OrderNumbered(words[1]) : 0
+        if choice <= before || index < 1 {
+            return null
+        }
+
+        differs.Add(OrderStep(choice, index))
+        before = choice
+    }
+
+    return OrderGiven(parts[0], ActorOrder(differs))
+}
+
+// A number from 1 on of at most 18 digits, as many as the runtime reads; 0 for any other text.
+long OrderNumbered(string digits) {
+    if digits.Bytes.Count > 18 {
+        return 0
+    }
+
+    number = AskedNumber(digits) else {
+        Fail => return 0
+    }
+    return long(number)
+}
+
+// ---- the choices of a run ----
+//
+// The bytes the process wrote, 16 for each choice: how many could go on, times 2, and 1 more where another than the first takes the turn from a sender that would
+// go on, then the hash of the numbers of those among whom it was made. A last one cut short, of a process that ended in its write, is none.
+
+long ChoicesIn(Bytes met) => long(met.Count) / 16
+
+long ReadyAt(Bytes met, long choice) => WordIn(met, int(choice - 1) * 16) / 2
+
+bool PreemptsAt(Bytes met, long choice) => WordIn(met, int(choice - 1) * 16) % 2 != 0
+
+bool SameChoice(Bytes one, Bytes other, long choice) {
+    at = int(choice - 1) * 16
+    return WordIn(one, at) == WordIn(other, at) && WordIn(one, at + 8) == WordIn(other, at + 8)
+}
+
+// Why a run that made the choices is not the order, "" where it is: a choice it never came to, or one with fewer actors.
+string Misfit(ActorOrder order, Bytes met) {
+    for s in order.Differs {
+        if s.Choice > ChoicesIn(met) {
+            return "it names choice {s.Choice}, and this run made {ChoicesIn(met)}"
+        }
+
+        if s.Index >= ReadyAt(met, s.Choice) {
+            return "at choice {s.Choice} it takes {s.Index}, and this run had 0 to {ReadyAt(met, s.Choice) - 1}"
+        }
+    }
+
+    return ""
+}
+
+// ---- the walk ----
+
+// An order the walk gives out, the choices of the run it follows, and, once it ran, its result and its own choices.
+data WalkedOrder(ActorOrder Order, Bytes Before, TestRan? Ran, Bytes Met)
+
+// The orders one choice longer than `Order`, whose run made the choices `Met`, those that preempt or those that do not, from the choice and the index on.
+data OrderFollowers(ActorOrder Order, Bytes Met, bool Preempts, long Choice, long Index)
+
+// The same from its first order on, null where none is left. They are made as they are asked for, since a long run has more than a walk runs.
+OrderFollowers? FollowersFrom(OrderFollowers f) {
+    mut choice = f.Choice
+    mut index = f.Index
+    while choice <= ChoicesIn(f.Met) {
+        if PreemptsAt(f.Met, choice) == f.Preempts && index < ReadyAt(f.Met, choice) {
+            return f with { Choice = choice, Index = index }
+        }
+
+        choice = choice + 1
+        index = 1
+    }
+
+    return null
+}
+
+// The orders of one count of preemptions that the walk found, handed out in the order they were found.
+class OrderLevel {
+    mut Map<int, OrderFollowers> found = Map<int, OrderFollowers>()
+    mut int first = 0
+    mut int count = 0
+
+    pub bool Left() => first < count
+
+    pub void Put(OrderFollowers? followers) {
+        match followers {
+            OrderFollowers f => {
+                found[count] = f
+                count = count + 1
+            }
+            null => {}
+        }
+    }
+
+    pub WalkedOrder? Take() {
+        match found[first] {
+            OrderFollowers f => {
+                match FollowersFrom(f with { Index = f.Index + 1 }) {
+                    OrderFollowers more => found[first] = more
+                    null => {
+                        found.Remove(first)
+                        first = first + 1
+                    }
+                }
+
+                mut differs = f.Order.Differs
+                differs.Add(OrderStep(f.Choice, f.Index))
+                return WalkedOrder(ActorOrder(differs, f.Order.Preemptions + (f.Preempts ? 1 : 0)), f.Met, null, Bytes())
+            }
+            null => return null
+        }
+    }
+}
+
+// The orders of one test's actors that `--explore` runs, each once: an order's followers differ from it at one choice more, after its last. Those with fewer
+// preemptions come first, as CHESS's iterative context bounding takes them, and those of one count in the order they were found, so that the first that fails
+// has the fewest. Runs go beside one another, and their results are taken in the order they were given out, so that what the walk finds does not hang on how
+// many run at once. `Bound` is the most preemptions of an order, and `Most` the most orders.
+class OrderWalk(int Bound, int Most) {
+    mut List<OrderLevel> levels = List<OrderLevel>()
+    mut Map<int, WalkedOrder> given = Map<int, WalkedOrder>() // the orders given out whose result was not taken, by their numbers
+    mut int handed = 0
+    mut int ran = 0
+    mut bool ended = false
+    mut bool cut = false // it ended with orders it did not run, none of those before them having failed
+    mut bool strayed = false // it ended at a run that did not repeat the one it follows, so that no text repeats it
+    mut ActorOrder? failed = null
+    mut TestRan? kept = null // the result the walk shows: the one that failed, else the plain run's
+    mut long ms = 0
+
+    pub bool Ended() => ended
+
+    // How many orders ran whose results were taken.
+    pub int Ran() => ran
+
+    // The number of the order to run now, -1 where the walk ended or a result under way decides which it is.
+    pub int Next() {
+        if ended || handed == Most {
+            return -1
+        }
+
+        if handed == 0 {
+            return Gives(WalkedOrder(ActorOrder(List<OrderStep>()), Bytes(), null, Bytes()))
+        }
+
+        for i in 0..<levels.Count {
+            // the followers of an order with fewer preemptions come before these; the orders given out never have fewer than those before them
+            match given[ran] {
+                WalkedOrder w => {
+                    if w.Order.Preemptions < i {
+                        return -1
+                    }
+                }
+                null => {}
+            }
+
+            match levels[i].Take() {
+                WalkedOrder w => return Gives(w)
+                null => {}
+            }
+        }
+
+        return -1
+    }
+
+    int Gives(WalkedOrder order) {
+        given[handed] = order
+        handed = handed + 1
+        return handed - 1
+    }
+
+    pub ActorOrder Order(int number) => given[number]?.Order ?? ActorOrder(List<OrderStep>())
+
+    // The run of the order of that number gave the result and made the choices; `still` where no other order of the test runs, as of its generated inputs.
+    pub void Took(int number, TestRan result, Bytes met, bool still) {
+        match given[number] {
+            WalkedOrder w => given[number] = w with { Ran = result, Met = met }
+            null => return
+        }
+
+        mut open = true
+        while open && !ended {
+            open = false
+            match given[ran] {
+                WalkedOrder w => {
+                    match w.Ran {
+                        TestRan made => {
+                            given.Remove(ran)
+                            Takes(w, made, still)
+                            open = true
+                        }
+                        null => {}
+                    }
+                }
+                null => {}
+            }
+        }
+    }
+
+    void Takes(WalkedOrder order, TestRan made, bool still) {
+        ran = ran + 1
+        ms = ms + made.Ms
+        kept = kept ?? made
+        result = RepeatedOrder(order, made)
+        if !result.Passed {
+            kept = result
+            failed = order.Order
+            ended = true
+            strayed = result != made
+            return
+        }
+
+        if still {
+            ended = true
+            return
+        }
+
+        steps = order.Order.Differs
+        last = steps.Count == 0 ? 0 : steps[steps.Count - 1].Choice
+        LevelOf(order.Order.Preemptions).Put(FollowersFrom(OrderFollowers(order.Order, order.Met, false, last + 1, 1)))
+        if order.Order.Preemptions < Bound {
+            LevelOf(order.Order.Preemptions + 1).Put(FollowersFrom(OrderFollowers(order.Order, order.Met, true, last + 1, 1)))
+        }
+
+        mut left = false
+        for level in levels {
+            left = left || level.Left()
+        }
+
+        ended = ran == Most || (ran == handed && !left)
+        cut = ran == Most && left
+    }
+
+    OrderLevel LevelOf(int preemptions) {
+        while levels.Count <= preemptions {
+            levels.Add(OrderLevel())
+        }
+
+        return levels[preemptions]
+    }
+
+    // The test's result: the count of its orders, and under a failure the command that repeats that run alone, none for a run that does not repeat.
+    pub TestRan Shown(TestPlan plan, TestEntry test, bool still) {
+        result = kept ?? TestRan(false, List<string>(), "", "")
+        if still || result.Still {
+            return result
+        }
+
+        walked = result with { Runs = ran, Walked = true, Seed = plan.Seed, Ms = ms }
+        if cut {
+            return walked with { Passed = false, Words = ["exploration cut after {Most} schedules, none of them failed", "help: `--max-schedules <N>` raises the limit, and `--explore <N>` with fewer preemptions has fewer schedules"] }
+        }
+
+        if strayed || failed == null {
+            return walked
+        }
+
+        text = OrderText(OrderGiven(WalkedName(test), failed ?? ActorOrder(List<OrderStep>())))
+        mut words = result.Words
+        words.Add("help: `kurz test --seed {plan.Seed} --schedule {text} {RunAgain(plan)}` repeats this run")
+        return walked with { Words = words, Schedule = text }
+    }
+}
+
+// The result of a run, failed where it did not repeat the run it follows up to the choice it differs at.
+TestRan RepeatedOrder(WalkedOrder order, TestRan made) {
+    steps = order.Order.Differs
+    shared = steps.Count == 0 ? 0 : steps[steps.Count - 1].Choice
+    mut same = 0L
+    while same < shared && same < ChoicesIn(order.Met) && SameChoice(order.Met, order.Before, same + 1) {
+        same = same + 1
+    }
+
+    if same == shared || made.Unread {
+        return made
+    }
+
+    // a run cut off at a choice it does not have ended by that alone, and one that failed has its own words first
+    alone = made.Passed || (ChoicesIn(order.Met) == same + 1 && made.Words.Count > 0 && made.Words[0].StartsWith("callee-crashed"))
+    mut words = alone ? List<string>() : made.Words
+    words.Add("the test does not repeat: after the same choices, other actors stood ready at choice {same + 1}")
+    words.Add("help: a clock, a file, a socket or a sleep decides what its actors do; `advance` moves the clock with no wait")
+    return made with { Passed = false, Words = words }
+}
+
+// The result of a run of `--schedule`, failed where the program does not have its order.
+TestRan ReplayedOrder(ActorOrder order, TestRan made, Bytes met) {
+    why = made.Unread || made.Still ? "" : Misfit(order, met)
+    return why == "" ? made : made with { Passed = false, Words = ["this program does not have the order of `--schedule`: {why}", "help: a change of the program can change its orders; run `--explore` again"] }
+}
+
+// ---- the words of the command ----
+
+// The most preemptions of an order where `--explore` names none, and the most orders of a test where `--max-schedules` names none.
+int PreemptionsPlain() => 2
+
+int SchedulesPlain() => 10000
+
+// Whether a text is digits alone, one at the least: a word after `--explore` is its value only where it is, so that `--explore users.kz` names a file.
+bool IsDigits(string word) {
+    mut digits = word != ""
+    for b in word.Bytes {
+        digits = digits && b >= 48 && b <= 57
+    }
+
+    return digits
+}
+
+// The refusal of an option that does not go with `--explore` or `--schedule`, the same whatever their order; "" where each goes with the others.
+string OrderRefused(TestAsked asked) {
+    explores = asked.Explore >= 0
+    replays = asked.Choice.Order != null
+    if explores && replays {
+        return "error: explore (not with --schedule)\n  note: --schedule repeats one order, and --explore walks them all\n  help: give the one you mean"
+    }
+
+    if explores && asked.Seeds > 0 {
+        return "error: explore (not with --seeds)\n  note: --explore holds a test to each order of its actors under one seed\n  help: run the two one after the other"
+    }
+
+    if replays && asked.Seeds > 0 {
+        return "error: schedule (not with --seeds)\n  note: --schedule repeats one order under one seed\n  help: give the seed with --seed"
+    }
+
+    if explores && asked.Mutate {
+        return "error: explore (not with --mutate)\n  note: --explore holds the program as it is to many orders, and --mutate holds changed programs to one\n  help: run the two one after the other"
+    }
+
+    if replays && asked.Mutate {
+        return "error: schedule (not with --mutate)\n  note: the text names an order of the program as it is\n  help: run the two one after the other"
+    }
+
+    if (explores || replays) && asked.Accept {
+        option = explores ? "explore" : "schedule"
+        return "error: accept (not with --{option})\n  note: a snapshot stores one text, and a test can give another in each order\n  help: store the texts with --accept alone, and run --{option} against them"
+    }
+
+    return !explores && asked.Most > 0 ? "error: max-schedules (only with --explore)\n  note: it limits the orders --explore runs" : ""
+}

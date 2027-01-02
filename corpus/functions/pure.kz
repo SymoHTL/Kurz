@@ -1,0 +1,59 @@
+// expect: output
+// | 6
+// | 15
+// | 12
+// | 9
+// | 7
+// | 3
+// rules: F19
+
+int Both(pure (int) => int f) => f(1) + f(2)
+
+class Total {
+    mut int count = 0
+
+    pub void Add(int more) {
+        count = count + more
+    }
+
+    pub int Count => count
+}
+
+int Square(int x) => x * x
+
+int Apply((int) => int f, int x) => f(x)
+
+void Change(pure (Total) => void f) {
+    t = Total()
+    f(t)
+    print(t.Count)
+}
+
+n = 3
+print(Both(x => x * 2))
+// a list and an instance that the lambda makes are its own
+print(Both(x => {
+    mut xs = [x, 2]
+    xs.Add(4)
+    mine = Total()
+    for i in xs {
+        mine.Add(i)
+    }
+    return mine.Count
+}))
+// a variable it reads is a copy, and a function that takes a function is looked into with the lambda that is written there
+print(Both(x => Apply(i => Square(i) + n, x) + x / 3) + 1)
+// what it was handed it can change
+Change(t => {
+    t.Add(4)
+    t.Add(5)
+})
+total = Total()
+total.Add(2)
+print(Both(x => total.Count + x))
+// the function that it gives can change what that one is handed, since the type of what it gives says `pure` too
+pure (int) => pure (Total) => int adding = (int i) => (Total t) => {
+    t.Add(i)
+    return t.Count
+}
+print(Both(x => adding(x)(Total())))

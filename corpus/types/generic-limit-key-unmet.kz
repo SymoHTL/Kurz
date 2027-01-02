@@ -1,0 +1,14 @@
+// expect: error type-mismatch at 14
+// rules: T19, M9
+
+// a map takes no `==`, so it can be no key, and the call says so
+int Distinct<K: Key>(List<K> items) {
+    mut seen = Map<K, bool>()
+    for item in items {
+        seen[item] = true
+    }
+    return seen.Count
+}
+
+ages = Map<string, int>()
+print(Distinct([ages]))

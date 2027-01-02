@@ -1,0 +1,20 @@
+// expect: output
+// | dropped
+// | 4
+// | four
+// rules: F13
+
+void Run(() => void f) {
+    f()
+    print("dropped")
+}
+
+T Run<T>(() => T f) => f()
+
+int Four() => 4
+void Nothing() {
+}
+
+Run(() => Nothing())
+print(Run(() => Four())) // the value goes before the preference for the function without type parameters
+print(Run(() => "four"))

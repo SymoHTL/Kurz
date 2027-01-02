@@ -1,0 +1,30 @@
+// expect: output
+// | asked
+// | 3
+// | asked
+// | 7
+// allow: raw
+// rules: F19
+
+actor Kept {
+    mut int n = 0
+
+    pub int Next(int more) {
+        print("asked")
+        n = n + more
+        return n
+    }
+}
+
+// it asks another actor, which nobody looks into, and the package promises that the answer is all a caller needs to know
+class Tally(Kept In) {
+    pub vouch pure int Next(int more) => In.Next(more)
+}
+
+void Write(Tally to, pure (Tally) => int f) {
+    print(f(to))
+}
+
+tally = Tally(spawn Kept())
+Write(tally, t => t.Next(3))
+Write(tally, t => t.Next(4))

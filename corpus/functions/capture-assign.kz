@@ -1,0 +1,11 @@
+// expect: error capture-assign at 8
+// rules: F11
+
+bool Test(int x, (int) => bool test) => test(x)
+
+mut total = 0
+print(Test(1, x => {
+    total = total + x
+    return x > 0
+}))
+print(total)

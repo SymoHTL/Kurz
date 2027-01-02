@@ -1,0 +1,21 @@
+// expect: output
+// | one
+// rules: O5
+
+// where the call's success is `void`, a `match` that opens an arm of `else` is a `match` used as a statement
+data NotFound
+
+void | NotFound Save(int n) {
+    if n == 0 {
+        return
+    }
+
+    return NotFound
+}
+
+Save(1) else {
+    NotFound => match 1 {
+        1 => print("one")
+        else => print("other")
+    }
+}

@@ -1,0 +1,90 @@
+// expect: output
+// | Character a
+// | Character é
+// | Enter null
+// | Escape null
+// | Up null
+// | F5 null
+// | Other null
+// | CallTimeout
+// | a line
+// | Character q
+// allow: raw native
+// system: linux
+// rules: S41, U46
+
+// the program makes a terminal of its own its input, into whose other end an actor types
+extern "C" {
+    int openpty(int* end, int* terminal, byte* name, int* modes, byte* size)
+    int dup2(int from, int to)
+    long write(int fd, byte* from, long count)
+    int tcgetattr(int fd, void* modes)
+}
+
+// whether the terminal gives whole lines alone, as it does where no call waits for a key
+bool GivesLines(int end) {
+    mut modes = List<int>()
+    for i in 0..<64 {
+        modes.Add(0)
+    }
+
+    raw {
+        tcgetattr(end, Ptr<void>(modes.Pointer))
+    }
+
+    return (modes[3] & 2) != 0
+}
+
+void Type(int end, string keys) {
+    typed = keys.Bytes
+    raw {
+        write(end, typed.Pointer, long(typed.Count))
+    }
+}
+
+actor Typist(int End) {
+    pub void Types(string keys) {
+        while GivesLines(End) {
+            Environment.Sleep(1ms)
+        }
+
+        Type(End, keys)
+    }
+}
+
+mut ends = [-1]
+mut terminal = [-1]
+raw {
+    openpty(ends.Pointer, terminal.Pointer, null, null, null)
+    dup2(terminal[0], 0)
+}
+
+typist = spawn Typist(ends[0])
+// Ctrl+D, the last of them, is a key with no kind of its own
+for keys in ["a", "é", "\r", "\u001B", "\u001B[A", "\u001B[15~", "\u0004"] {
+    send typist.Types(keys)
+    match Stdin.ReadKey() {
+        KeyPress key => print("{key.Kind} {key.Char}")
+        IoError e => print(e)
+    }
+}
+
+attempt {
+    within 20ms {
+        match Stdin.ReadKey() {
+            KeyPress key => print(key.Kind)
+            IoError e => print(e)
+        }
+    }
+} else {
+    Crashed c => print(c.Reason.Kind)
+}
+
+// the terminal gives lines again, and what was typed behind one waits for the next key
+Type(ends[0], "a line\nq")
+line = Stdin.ReadLine() else { else => null }
+print(line)
+match Stdin.ReadKey() {
+    KeyPress key => print("{key.Kind} {key.Char}")
+    IoError e => print(e)
+}

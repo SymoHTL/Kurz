@@ -1,0 +1,1988 @@
+//// Under mutate the rows alone hold a mutant and a survivor has no note of the line which catches none (InputsTests)
+-- caught.kz
+class Cart(int n) {
+    pub int Items() => n
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart) rows (Cart(2)) {
+    check Twice(cart.Items()) == 4
+}
+$ KURZ_TRACE=0 kurz test --mutate --seed 1 caught.kz
+| mutant caught.kz:5:23 caught by test "total" (Cart(2)): `+%` changed to `-%`
+| 1 mutant: 1 caught, 0 survived, 0 refused, 0 failed to run, 0 not run (seed 1)
+! 1 mutant; the tests took <n> ms with no change
+-- left.kz
+class Cart(int n) {
+    pub int Items() => n
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart) rows (Cart(2)) {
+    check Twice(0) == 0
+}
+$ KURZ_TRACE=0 kurz test --mutate --seed 1 left.kz
+| mutant left.kz:5:23 survived: `+%` changed to `-%`
+|     int Twice(int n) => n +% n
+|     no test failed
+| 1 mutant: 0 caught, 1 survived, 0 refused, 0 failed to run, 0 not run (seed 1)
+! 1 mutant; the tests took <n> ms with no change
+! help: `kurz test --mutate --seed 1 left.kz` repeats this run
+? 1
+//// A sample of documentation holds no mock (MockTests)
+-- a.kz
+class A() { pub int F() => 1 }
+class B() { pub int F() => 2 }
+/// ```
+/// mock A with B
+/// check Go() == 2
+/// ```
+int Go() => A().F()
+$ KURZ_TRACE=0 kurz test a.kz
+| test "Go (line 3)" ... FAILED (seed <seed>)
+|     the sample does not compile:
+|         a.kz:4: syntax: `mock X with Y` stands in a `test` block, and in no sample of documentation (Y9, Y19)
+|     help: a block that is no Kurz carries the name of its language after the fence, as in ```text
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A swap reaches the type arguments of a generic class and a field and a method no test reaches refuse none (MockTests)
+-- a.kz
+class Box<T>(T value) { pub T Get() => value }
+interface Teller { string Tell() }
+class Clock() {
+    Clock? backup = Make()
+    pub int Hour() => 1
+    pub int Zone() => 2
+    pub Box<Clock> All() => Box<Clock>(Clock())
+}
+class Morning() {
+    pub int Hour() => 8
+    pub Box<Morning> All() => Box<Morning>(Morning())
+}
+class Kept<T>(T value) {
+    T? first = First(value)
+    pub int Hour() => Clock().Hour() + 0 * Clock().Zone()
+}
+class Wall() : Teller {
+    pub int Now() => Clock().Hour()
+    pub string Tell() {
+        a = Clock().Zone()
+        b = Clock().Zone()
+        return "{a} {b}"
+    }
+}
+T? First<T>(T value) => value
+Clock? Make() => null
+test "real" {
+    check Clock().All().Get().Hour() == 1
+    check Kept(1).Hour() == 1
+}
+test "swapped" {
+    mock Clock with Morning
+    check Clock().All().Get().Hour() == 8
+    check Wall().Now() == 8
+}
+$ KURZ_TRACE=0 kurz test --seed 1 a.kz
+| test "real" ... ok
+| test "swapped" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+//// A test that swaps catches no change in the swapped type and a change that undoes its swap is refused (MockTests)
+-- a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+int Tick() {
+    mut int n = 5
+    n = Clock().Now()
+    return n
+}
+test "swapped" {
+    mock Clock with Fake
+    check Tick() == 2
+}
+\
+$ KURZ_TRACE=0 kurz test --mutate --jobs 2 a.kz
+| mutant a.kz:1:34 survived: `1` changed to `0`
+|     class Clock() { pub int Now() => 1 }
+|     no test failed
+| mutant a.kz:2:33 caught by test "swapped": `2` changed to `0`
+| mutant a.kz:4:17 survived: `5` changed to `0`
+|     mut int n = 5
+|     no test failed
+| mutant a.kz:5:5 refused: `n = Clock().Now()` taken out
+|     a.kz:9: mock-unreached: nothing that the test "swapped" runs reaches `Clock`, so that this `mock` swaps nothing (Y9)
+| 4 mutants: 1 caught, 2 survived, 1 refused, 0 failed to run, 0 not run (seed <seed>)
+! 4 mutants; the tests took <n> ms with no change
+! help: `kurz test --mutate --seed <seed> a.kz` repeats this run
+? 1
+//// Accept writes beside the test that swaps and the run after it passes under every option (MockTests)
+-- a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick())
+}
+$ KURZ_TRACE=0 kurz test --accept --allow-skips a.kz
+| test "one" ... ok
+| test "two" ... ok
+|     said
+| test "three" ... skipped (off)
+| test "four" ... ok
+|     snapshot accepted at a.kz:26
+|     new:    "2"
+| 4 tests: 3 passed, 0 failed, 1 not run
+! 1 snapshot written (seed <seed>)
+++ a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+}
+$ KURZ_TRACE=0 kurz test --seeds 3 --only slow a.kz
+| test "four" ... ok (3 seeds)
+| 4 tests: 1 passed, 0 failed, 3 not run
+$ KURZ_TRACE=0 kurz test --explore 1 --filter two a.kz
+| test "two" ... ok (1 schedule)
+|     said
+| 4 tests: 1 passed, 0 failed, 3 not run
+$ KURZ_TRACE=0 kurz test --seed 9 --format json --filter two a.kz
+| {"type":"test","name":"two","result":"passed","ms":<n>,"seed":"9","output":"said\n"}
+| {"type":"summary","name":"a.kz","result":"passed","ms":<n>,"seed":"9","output":"4 tests: 1 passed, 0 failed, 3 not run"}
+$ KURZ_TRACE=0 kurz test --mutate --allow-skips --jobs 2 a.kz
+| mutant a.kz:1:34 caught by test "one": `1` changed to `0`
+| mutant a.kz:2:33 caught by test "two": `2` changed to `0`
+| mutant a.kz:3:32 survived: `5` changed to `0`
+|     class Off() { pub int Now() => 5 }
+|     no test failed
+| 3 mutants: 2 caught, 1 survived, 0 refused, 0 failed to run, 0 not run (seed <seed>)
+! 3 mutants; the tests took <n> ms with no change
+! note: 1 of the 4 tests did not run, and one of them may catch a mutant that survived
+! help: `kurz test --mutate --seed <seed> --allow-skips a.kz` repeats this run
+? 1
+-- cases/b.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+}
+$ KURZ_TRACE=0 kurz test --filter "b.kz: two" cases
+| test b.kz: "two" ... ok
+|     said
+| 4 tests: 1 passed, 0 failed, 3 not run
+//// An order that fails in a test that swaps is found and repeated by its text (MockTests)
+-- a.kz
+class Word() { pub string Of() => "real" }
+class Fake() { pub string Of() => "fake" }
+actor Journal {
+    mut string said = ""
+    pub void Say(string word) { said = "{said}{word}" }
+    pub string All() => said
+}
+actor Speaker(string word, Journal journal) {
+    pub void Speak() { journal.Say(word) }
+}
+test "in order" {
+    mock Word with Fake
+    journal = spawn Journal()
+    a = spawn Speaker("a", journal)
+    b = spawn Speaker(Word().Of(), journal)
+    send a.Speak()
+    send b.Speak()
+    advance 1s
+    check journal.All() == "afake"
+}
+\
+$ KURZ_TRACE=0 kurz test --seed 7 --explore 2 a.kz
+| test "in order" ... FAILED (seed 7)
+|     check-failed "journal.All() == \"afake\" (fakea == afake)" at a.kz:19
+|     help: `kurz test --seed 7 --schedule f3d85c7b-3.1 a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 7 --schedule f3d85c7b-3.1 a.kz
+| test "in order" ... FAILED (seed 7)
+|     check-failed "journal.All() == \"afake\" (fakea == afake)" at a.kz:19
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// Code the test does not reach refuses no swap and the program runs as without the mock (MockTests)
+-- a.kz
+interface Named { string Name() }
+class Db(string path) {
+    pub int Size() => path.Bytes.Count
+    pub int Rows() => 3
+}
+class Fake(string p) { pub int Rows() => 30 }
+class Real(string s) : Named {
+    pub string Name() => Db(s).path
+    pub Real() : this(Db("z").path) {
+        print(Db("y").path)
+    }
+    pub int Other() {
+        return Db("a").Size()
+    }
+}
+class Held(int n) {
+    mut int size = Db("abc").Size()
+    pub int Get() => size + n
+}
+data Pair(int a) {
+    int b = Db("abc").Size()
+    pub int Sum() => Db("abc").Size()
+}
+data Begun(int n)
+per run Begun start = Begun(Db("x").Size())
+int Never(Db db) => db.path.Bytes.Count + db.Size()
+actor Boss {
+    pub int Ask() => Db("q").Size()
+}
+int Rows() => Made().Rows()
+Db Made() => Db("m")
+x = Db("top").Size()
+print(x + Never(Db("k")))
+test "real" {
+    check Rows() == 3
+    check start.n == 1
+    check Real("s").Name() == "s"
+}
+test "swapped" {
+    mock Db with Fake
+    check Rows() == 30
+}
+$ KURZ_TRACE=0 kurz test --seed 1 a.kz
+| test "real" ... ok
+| test "swapped" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz run a.kz
+| 5
+//// Each test keeps its place its snapshots and the values of the run (MockTests)
+-- a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick())
+}
+$ KURZ_TRACE=0 kurz test --seed 3 --allocator counted a.kz
+| test "one" ... ok
+| test "two" ... ok
+|     said
+| test "three" ... skipped (off)
+| test "four" ... FAILED (seed 3)
+|     check-failed "snapshot(Tick()): no stored text" at a.kz:26
+|     new:    "2"
+|     help: `kurz test --seed 3 --accept --allocator counted a.kz` stores the new text
+| 4 tests: 2 passed, 1 failed, 1 not run
+? 1
+//// Each test keeps its place its snapshots and the values of the run (MockTests) 2
+-- a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick())
+}
+$ KURZ_TRACE=0 kurz test --seed 3 --release a.kz
+| test "one" ... ok
+| test "two" ... ok
+|     said
+| test "three" ... skipped (off)
+| test "four" ... FAILED (seed 3)
+|     check-failed "snapshot(Tick()): no stored text" at a.kz:26
+|     new:    "2"
+|     help: `kurz test --seed 3 --accept --release a.kz` stores the new text
+| 4 tests: 2 passed, 1 failed, 1 not run
+? 1
+//// Each test keeps its place its snapshots and the values of the run (MockTests) 3
+-- a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick())
+}
+$ KURZ_TRACE=0 kurz test --seed 3 --allocator fenced a.kz
+| test "one" ... ok
+| test "two" ... ok
+|     said
+| test "three" ... skipped (off)
+| test "four" ... FAILED (seed 3)
+|     check-failed "snapshot(Tick()): no stored text" at a.kz:26
+|     new:    "2"
+|     help: `kurz test --seed 3 --accept --allocator fenced a.kz` stores the new text
+| 4 tests: 2 passed, 1 failed, 1 not run
+? 1
+//// Each test keeps its place its snapshots and the values of the run (MockTests) 4
+-- a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick())
+}
+$ KURZ_TRACE=0 kurz test --seed 3 --jobs 4 a.kz
+| test "one" ... ok
+| test "two" ... ok
+|     said
+| test "three" ... skipped (off)
+| test "four" ... FAILED (seed 3)
+|     check-failed "snapshot(Tick()): no stored text" at a.kz:26
+|     new:    "2"
+|     help: `kurz test --seed 3 --accept a.kz` stores the new text
+| 4 tests: 2 passed, 1 failed, 1 not run
+? 1
+//// Each test keeps its place its snapshots and the values of the run (MockTests) 5
+-- a.kz
+class Clock() { pub int Now() => 1 }
+class Fake() { pub int Now() => 2 }
+class Off() { pub int Now() => 5 }
+int Tick() => Clock().Now()
+data Base(int n)
+per run Base base = Base(Tick())
+
+test "one" {
+    check snapshot(Tick(), "1")
+}
+
+test "two" {
+    mock Clock with Fake
+    check snapshot(Tick(), "2")
+    check base.n == 1
+    print("said")
+}
+
+test "three" skip "off" {
+    mock Clock with Off
+    check snapshot(Tick(), "7")
+}
+
+test "four" tags slow {
+    mock Clock with Fake
+    check snapshot(Tick())
+}
+$ KURZ_TRACE=0 kurz test --seed 3 --jobs 1 a.kz
+| test "one" ... ok
+| test "two" ... ok
+|     said
+| test "three" ... skipped (off)
+| test "four" ... FAILED (seed 3)
+|     check-failed "snapshot(Tick()): no stored text" at a.kz:26
+|     new:    "2"
+|     help: `kurz test --seed 3 --accept a.kz` stores the new text
+| 4 tests: 2 passed, 1 failed, 1 not run
+? 1
+//// Every command refuses a swap that does not build in a skipped test too (MockTests)
+-- a.kz
+class A() { pub int F() => 1 }
+class B() { }
+print(1)
+test "t" skip "off" {
+    mock A with B
+    check A().F() == 1
+}
+$ KURZ_TRACE=0 kurz build a.kz
+! a.kz:5: mock-mismatch: `B` has no `F()`, which `A().F()` at a.kz:6 calls (Y9)
+? 1
+$ KURZ_TRACE=0 kurz run a.kz
+! a.kz:5: mock-mismatch: `B` has no `F()`, which `A().F()` at a.kz:6 calls (Y9)
+? 1
+$ KURZ_TRACE=0 kurz test a.kz
+! a.kz:5: mock-mismatch: `B` has no `F()`, which `A().F()` at a.kz:6 calls (Y9)
+? 1
+//// The code a test reaches runs with the type that stands in (MockTests)
+-- a.kz
+class Box<T>(T value) {
+    pub T Get() => value
+    pub int Kind() => 1
+}
+class IntBox(int v) {
+    pub int Get() => v + 1
+    pub int Kind() => 2
+}
+class Fake<T>(T value) {
+    pub T Get() => value
+    pub int Kind() => 3
+}
+string Use() {
+    b = Box(3)
+    s = Box("x")
+    return "{b.Get()}{b.Kind()}{s.Get()}{s.Kind()}"
+}
+class Card(int n) { pub int Pan() => n }
+class FakeCard(int n) { pub int Pan() => n * 2 }
+class Net() { pub int Go(Card c) => c.Pan() + 1 }
+class FakeNet() { pub int Go(Card c) => c.Pan() + 100 }
+class Clock(int start) { pub int Now() => start }
+class Counting(int start) {
+    Clock real = Clock(5)
+    pub int Now() => real.Now() + start
+}
+data Late(string why)
+class Store() {
+    pub int | Late Read() {
+        return Late("real")
+    }
+}
+class Memory() { pub int Read() => 5 }
+int Read() => Store().Read() else { Late l => -1 }
+test "one instance of a generic class" {
+    mock Box<int> with IntBox
+    check Use() == "42x1"
+}
+test "by another generic class" {
+    mock Box<int> with Fake<int>
+    check Use() == "33x1"
+}
+test "two" {
+    mock Card with FakeCard
+    mock Net with FakeNet
+    check Net().Go(Card(3)) == 106
+}
+test "two the other way" {
+    mock Net with FakeNet
+    mock Card with FakeCard
+    check Net().Go(Card(3)) == 106
+}
+test "a fake that wraps" {
+    mock Clock with Counting
+    check Clock(100).Now() == 105
+}
+test "fewer cases" {
+    mock Store with Memory
+    check Read() == 5
+}
+test "rows alone" (Card card) rows (Card(3)), (Card(4)) {
+    mock Card with FakeCard
+    check card.Pan() >= 6
+}
+test "none" {
+    check Read() == -1
+    check Clock(1).Now() == 1
+}
+\
+$ KURZ_TRACE=0 kurz test --jobs 3 a.kz
+| test "one instance of a generic class" ... ok
+| test "by another generic class" ... ok
+| test "two" ... ok
+| test "two the other way" ... ok
+| test "a fake that wraps" ... ok
+| test "fewer cases" ... ok
+| test "rows alone" (Card(3)) ... ok
+| test "rows alone" (Card(4)) ... ok
+| test "rows alone" ... no inputs (`Card` has no generator)
+| test "none" ... ok
+| 10 tests: 9 passed, 0 failed, 1 not run
+//// The code a test reaches runs with the type that stands in (MockTests) 2
+-- a.kz
+interface Sender { int Send(string s) }
+class Clock() { pub int Now() => 1 }
+class FakeClock() { pub int Now() => 2 }
+actor Mail : Sender {
+    pub int Send(string s) => Clock().Now()
+}
+actor FakeMail : Sender {
+    pub int Send(string s) => 7
+}
+actor Runner {
+    Mail mail = spawn Mail()
+    mut int seen = 0
+    pub void Tick() { seen = seen + Clock().Now() }
+    pub void Go() { send Tick() }
+    pub int Seen() => seen
+    pub int Mailed() => mail.Send("x")
+}
+actor Cache per node {
+    mut int hits = 0
+    pub int Hit() {
+        hits = hits + 1
+        return hits
+    }
+}
+actor FakeCache per node {
+    pub int Hit() => 50
+}
+int Via(Sender s) => s.Send("x")
+int Apply(int n, (int) => int f) => f(n)
+int Kept() {
+    r = attempt { Clock().Now() } else {
+        Crashed c => -1
+    }
+    return r
+}
+class Bad() {
+    pub int Now() {
+        throw "no clock"
+    }
+}
+test "real" {
+    check Via(spawn Mail()) == 1
+    check Cache.Hit() == 1
+    check Kept() == 1
+}
+test "through an interface" {
+    mock Clock with FakeClock
+    check Via(spawn Mail()) == 2
+}
+test "sent" {
+    mock Clock with FakeClock
+    r = spawn Runner()
+    r.Go()
+    r.Seen()
+    check r.Seen() == 2
+}
+test "in a lambda" {
+    mock Clock with FakeClock
+    check Apply(1, n => n + Clock().Now()) == 3
+}
+test "an actor" {
+    mock Mail with FakeMail
+    check spawn Runner().Mailed() == 7
+}
+test "per node" {
+    mock Cache with FakeCache
+    check Cache.Hit() == 50
+}
+test "crashes" {
+    mock Clock with Bad
+    check Kept() == -1
+}
+\
+$ KURZ_TRACE=0 kurz test --jobs 3 a.kz
+| test "real" ... ok
+| test "through an interface" ... ok
+| test "sent" ... ok
+| test "in a lambda" ... ok
+| test "an actor" ... ok
+| test "per node" ... ok
+| test "crashes" ... ok
+| 7 tests: 7 passed, 0 failed, 0 not run
+//// The code a test reaches runs with the type that stands in (MockTests) 3
+-- a.kz
+class Clock() { pub int Now() => 23 }
+class Fake() { pub int Now() => 8 }
+int | IoError HourOfABadLine(string file) {
+    File.WriteAll(file, [byte(255), byte(10)])
+    f = File.Open(file)
+    for line in f.Lines() {
+        print(line)
+    } else {
+        IoError => { return -1 }
+        InvalidUtf8 => { return Clock().Now() }
+    }
+    return 0
+}
+int Asked(int n) requires n < Clock().Now() => n
+int Given(int n) ensures result < Clock().Now() => n
+cache hours<int, int> for 5min
+int Kept() => cached hours[1] { Clock().Now() }
+test "real" {
+    hour = HourOfABadLine("real.txt") else { IoError => -2 }
+    check hour == 23
+    check Asked(10) == 10
+    check Given(10) == 10
+    check Kept() == 23
+}
+test "the arm of a loop" {
+    mock Clock with Fake
+    hour = HourOfABadLine("fake.txt") else { IoError => -2 }
+    check hour == 8
+}
+test "a cache" {
+    mock Clock with Fake
+    check Kept() == 8
+}
+test "contracts" {
+    mock Clock with Fake
+    check Asked(7) == 7
+    check Given(7) == 7
+    asked = attempt { Asked(10) } else { Crashed c => -1 }
+    given = attempt { Given(10) } else { Crashed c => -1 }
+    check asked == -1
+    check given == -1
+}
+\
+$ KURZ_TRACE=0 kurz test --jobs 3 a.kz
+| test "real" ... ok
+| test "the arm of a loop" ... ok
+| test "a cache" ... ok
+| test "contracts" ... ok
+| 4 tests: 4 passed, 0 failed, 0 not run
++ fake.txt
++ real.txt
+//// The code a test reaches runs with the type that stands in (MockTests) 4
+-- a.kz
+interface Sized { int Size() }
+class Db(string path) : Sized {
+    pub mut int writes = 0
+    pub int Size() => 10
+    pub int Rows => 3
+    pub static int Max = 1
+    pub void Put(string s) { writes = writes + 1 }
+    pub Db Self() => this
+    pub string Text() => "db"
+}
+class FakeDb(string path) : Sized {
+    pub mut int writes = 0
+    pub int Size() => 20
+    pub int Rows => 30
+    pub static int Max = 1000
+    pub void Put(string s) { writes = writes + 10 }
+    pub FakeDb Self() => this
+    pub string Text() => "fake"
+}
+data Row(Db db, int n)
+data Fail(string why)
+union Either(Db, Fail)
+int Total(List<Sized> all) => from s in all sum s.Size()
+int Fill(Db db) {
+    db.Put("a")
+    f = (Db d) => d.Put("b")
+    f(db)
+    Db? maybe = db
+    maybe?.Put("c")
+    row = Row(db.Self(), 2)
+    row.db.writes = row.db.writes + 1
+    return db.writes + db.Rows + Db.Max
+}
+Db | Fail Find(int n) {
+    if n == 0 {
+        return Fail("none")
+    }
+    return Db("x")
+}
+int Matched(Either e) => match e {
+    Db d => d.Rows
+    Fail f => 0
+}
+T Same<T>(T x) => x
+int Limited<T: Db>(T x) => x.Size()
+class Node(Db d) {
+    weak Db? back = d
+    pub int Back() {
+        b = back
+        return b == null ? 0 : b.Rows
+    }
+}
+test "real" {
+    d = Db("p")
+    check Fill(d) == 8
+    check Total([d]) == 10
+    check "{d}" == "db"
+}
+test "swapped" {
+    mock Db with FakeDb
+    d = Db("p")
+    check Fill(d) == 1061
+    check Total([d]) == 20
+    check "{d}" == "fake"
+    found = Find(1) else {
+        Fail f => { return }
+    }
+    check found.Rows == 30
+    check Matched(d) == 30
+    check Same(d).Rows == 30
+    check Same<Db>(d).Rows == 30
+    check Limited(d) == 20
+    check Node(d).Back() == 30
+}
+test "rows" (int n) rows (30), (31) {
+    mock Db with FakeDb
+    check n < 30 || Db("p").Rows == 30
+}
+\
+$ KURZ_TRACE=0 kurz test --jobs 3 a.kz
+| test "real" ... ok
+| test "swapped" ... ok
+| test "rows" (30) ... ok
+| test "rows" (31) ... ok
+| test "rows" ... ok (100 inputs)
+| 5 tests: 5 passed, 0 failed, 0 not run
+//// A lint of a sample fails the run with no change under warnings as errors (MutationTests)
+-- a.kz
+/// ```
+/// check Md5.Hash(Bytes()).Count == 16 * One()
+/// ```
+int One() => 1
+$ kurz test --seed 5 --mutate a.kz
+| mutant a.kz:4:14 caught by test "One (line 1)": `1` changed to `0`
+| 1 mutant: 1 caught, 0 survived, 0 refused, 0 failed to run, 0 not run (seed 5)
+! 1 mutant; the tests took <n> ms with no change
+$ kurz test --seed 5 --mutate --warnings-as-errors a.kz
+! error: a test fails with no change made, so no mutant ran
+! test "One (line 1)" ... FAILED (seed 5)
+!     the sample does not compile:
+!         a.kz:2: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+? 1
+//// A run that checked nothing or whose tests fail with no change ends with 1 and no mutant (MutationTests)
+-- none.kz
+int Same(int a) => a
+
+test "same" {
+    check Same(2) == 2
+}
+$ kurz test --seed 5 --mutate none.kz
+! error: nothing to mutate in none.kz
+!   note: a run that checked nothing is no pass (Y4, Y21)
+? 1
+-- red.kz
+int Two() => 2
+
+test "two" {
+    check Two() == 3
+}
+$ kurz test --seed 5 --mutate red.kz
+! error: a test fails with no change made, so no mutant ran
+! test "two" ... FAILED (seed 5)
+!     check-failed "Two() == 3 (2 == 3)" at red.kz:4
+? 1
+-- skip.kz
+int Two() => 2
+
+test "two" skip "slow" {
+    check Two() == 2
+}
+$ kurz test --seed 5 --mutate --allow-skips skip.kz
+! error: every picked test is skipped, so no mutant ran
+? 1
+-- half.kz
+int Two() => 2
+
+test "two" {
+    check Two() == 2
+}
+
+test "slow" skip "not here" {
+    check false
+}
+$ kurz test --seed 5 --mutate half.kz
+! error: a picked test is skipped, so no mutant ran
+! test "slow" ... skipped (not here)
+!   help: --allow-skips runs the mutants against the other tests
+? 1
+$ kurz test --seed 5 --mutate --allow-skips half.kz
+| mutant half.kz:1:14 caught by test "two": `2` changed to `0`
+| 1 mutant: 1 caught, 0 survived, 0 refused, 0 failed to run, 0 not run (seed 5)
+! 1 mutant; the tests took <n> ms with no change
+-- cases/a.kz
+test "a" {
+    check true
+}
+$ kurz test --seed 5 --mutate cases
+! error: --mutate takes a program, not case files
+!   help: name one file with `test` blocks, or a folder that holds project.kz
+? 1
+$ kurz test --seed 5 --mutate --accept none.kz
+! error: accept (not with --mutate)
+!   note: the text of a changed program is never stored
+!   help: store the texts with --accept first, then run --mutate
+? 1
+//// A run whose every change the checker refuses ends with 1 (MutationTests)
+-- a.kz
+int Same(int a) {
+    n = a
+    return n
+}
+
+test "same" {
+    check Same(2) == 2
+}
+$ kurz test --seed 5 --mutate a.kz
+| mutant a.kz:2:5 refused: `n = a` taken out
+|     a.kz:3: unknown-name: no `n` is visible here (V10)
+| 1 mutant: 0 caught, 0 survived, 1 refused, 0 failed to run, 0 not run (seed 5)
+! 1 mutant; the tests took <n> ms with no change
+! error: no mutant ran in a.kz, the checker refused all 1
+? 1
+//// A sample catches what every test let pass and a program of samples alone is mutated (MutationTests)
+-- a.kz
+/// ```
+/// check Two() == 2
+/// ```
+int Two() => 2
+$ kurz test --seed 5 --mutate a.kz
+| mutant a.kz:4:14 caught by test "Two (line 1)": `2` changed to `0`
+| 1 mutant: 1 caught, 0 survived, 0 refused, 0 failed to run, 0 not run (seed 5)
+! 1 mutant; the tests took <n> ms with no change
+//// A snapshot that differs and a value for the run that fails catch a change (MutationTests)
+-- a.kz
+int Two() => 2
+
+data Halves(int Of)
+
+per run Halves Start = Halves(10 / Two())
+
+test "two" {
+    check snapshot(Start.Of, "5")
+}
+$ kurz test --seed 5 --mutate a.kz
+| mutant a.kz:1:14 caught by the value for the run `Start`: `2` changed to `0`
+| mutant a.kz:5:31 caught by test "two": `10` changed to `0`
+| mutant a.kz:5:34 caught by test "two": `/` changed to `*`
+| 3 mutants: 3 caught, 0 survived, 0 refused, 0 failed to run, 0 not run (seed 5)
+! 3 mutants; the tests took <n> ms with no change
+//// A test that outlasts its bound catches a change by it and the first test that fails is the one named (MutationTests)
+-- a.kz
+uint Count(uint limit) {
+    mut n = 0u
+    while n < limit {
+        n = n + 1
+    }
+
+    return n
+}
+
+test "counts" within 2s {
+    check Count(3) == 3
+}
+
+test "again" {
+    check Count(3) == 3
+}
+$ kurz test --seed 5 --mutate --filter counts a.kz
+| mutant a.kz:2:13 survived: `0` changed to `1`
+|     mut n = 0u
+|     no test failed
+| mutant a.kz:3:13 caught by test "counts": `<` changed to `<=`
+| mutant a.kz:3:13 caught by test "counts": `<` changed to `>=`
+| mutant a.kz:4:9 caught by the bound of time of test "counts": `n = n + 1` taken out
+| mutant a.kz:4:15 caught by test "counts": `+` changed to `-`
+| mutant a.kz:4:17 caught by the bound of time of test "counts": `1` changed to `0`
+| 6 mutants: 5 caught (2 by the bound of time), 1 survived, 0 refused, 0 failed to run, 0 not run (seed 5)
+! 6 mutants; the tests took <n> ms with no change
+! note: 1 of the 2 tests did not run, and one of them may catch a mutant that survived
+! help: `kurz test --mutate --seed 5 --filter "counts" a.kz` repeats this run
+? 1
+$ kurz test --seed 5 --mutate a.kz
+| mutant a.kz:2:13 survived: `0` changed to `1`
+|     mut n = 0u
+|     no test failed
+| mutant a.kz:3:13 caught by test "counts": `<` changed to `<=`
+| mutant a.kz:3:13 caught by test "counts": `<` changed to `>=`
+| mutant a.kz:4:9 caught by the bound of time of test "counts": `n = n + 1` taken out
+| mutant a.kz:4:15 caught by test "counts": `+` changed to `-`
+| mutant a.kz:4:17 caught by the bound of time of test "counts": `1` changed to `0`
+| 6 mutants: 5 caught (2 by the bound of time), 1 survived, 0 refused, 0 failed to run, 0 not run (seed 5)
+! 6 mutants; the tests took <n> ms with no change
+! help: `kurz test --mutate --seed 5 a.kz` repeats this run
+? 1
+//// Each change has its line a survivor ends with 1 and the same tests with the missing check end with 0 (MutationTests)
+-- a.kz
+bool Adult(int age) => age >= Limit(age)
+
+int Limit(int age) {
+    n = age / 1000
+    return 18 + n
+}
+
+test "adult" {
+    check Adult(30)
+    check !Adult(3)
+}
+$ kurz test --seed 5 --mutate a.kz
+| mutant a.kz:1:28 survived: `>=` changed to `>`
+|     bool Adult(int age) => age >= Limit(age)
+|     no test failed
+| mutant a.kz:1:28 caught by test "adult": `>=` changed to `<`
+| mutant a.kz:4:5 refused: `n = age / 1000` taken out
+|     a.kz:5: unknown-name: no `n` is visible here (V10)
+| mutant a.kz:4:13 caught by test "adult": `/` changed to `*`
+| mutant a.kz:4:15 refused: `1000` changed to `0`
+|     a.kz:4: constant-divide-by-zero: `/` by a constant zero can never succeed (T25)
+| mutant a.kz:5:12 caught by test "adult": `18` changed to `0`
+| mutant a.kz:5:15 survived: `+` changed to `-`
+|     return 18 + n
+|     no test failed
+| 7 mutants: 3 caught, 2 survived, 2 refused, 0 failed to run, 0 not run (seed 5)
+! 7 mutants; the tests took <n> ms with no change
+! help: `kurz test --mutate --seed 5 a.kz` repeats this run
+? 1
+-- b.kz
+bool Adult(int age) => age >= 18
+
+test "adult" {
+    check Adult(18)
+    check !Adult(17)
+}
+$ kurz test --seed 5 --mutate --format json b.kz
+| {"type":"mutant","name":"b.kz:1:28: `>=` changed to `>`","result":"caught","ms":<n>,"seed":"5","output":"mutant b.kz:1:28 caught by test \"adult\": `>=` changed to `>`\n"}
+| {"type":"mutant","name":"b.kz:1:28: `>=` changed to `<`","result":"caught","ms":<n>,"seed":"5","output":"mutant b.kz:1:28 caught by test \"adult\": `>=` changed to `<`\n"}
+| {"type":"mutant","name":"b.kz:1:31: `18` changed to `0`","result":"caught","ms":<n>,"seed":"5","output":"mutant b.kz:1:31 caught by test \"adult\": `18` changed to `0`\n"}
+| {"type":"summary","name":"b.kz","result":"passed","ms":<n>,"seed":"5","output":"3 mutants: 3 caught, 0 survived, 0 refused, 0 failed to run, 0 not run (seed 5)"}
+! 3 mutants; the tests took <n> ms with no change
+//// The help line quotes a filter as the shell reads it (MutationTests)
+-- a.kz
+int Two() => 2
+
+test "it's $two" {
+    check Two() < 3
+}
+$ kurz test --seed 5 --mutate --filter "it's $two" a.kz
+| mutant a.kz:1:14 survived: `2` changed to `0`
+|     int Two() => 2
+|     no test failed
+| 1 mutant: 0 caught, 1 survived, 0 refused, 0 failed to run, 0 not run (seed 5)
+! 1 mutant; the tests took <n> ms with no change
+! help: `kurz test --mutate --seed 5 --filter 'it'\''s $two' a.kz` repeats this run
+? 1
+//// The program of a change has the grants of the folder (MutationTests)
+-- a.kz
+int One() {
+    x = 1
+    raw {
+        return *&x
+    }
+}
+
+test "one" {
+    check One() == 1
+}
+-- project.kz
+allow raw
+$ kurz test --seed 5 --mutate
+| mutant a.kz:2:5 refused: `x = 1` taken out
+|     a.kz:4: unknown-name: no `x` is visible here (V10)
+| mutant a.kz:2:9 caught by test "one": `1` changed to `0`
+| 2 mutants: 1 caught, 0 survived, 1 refused, 0 failed to run, 0 not run (seed 5)
+! 2 mutants; the tests took <n> ms with no change
+//// What a changed program does to its files reaches no file of the person and no other change (MutationTests)
+-- a.kz
+bool Never() => false
+
+int Read() {
+    if Never() {
+        File.WriteAll("data.txt", "gone".Bytes) else {
+            IoError e => return 1
+        }
+    }
+
+    bytes = File.ReadAll("data.txt") else {
+        IoError e => return 2
+    }
+
+    return bytes.Count
+}
+
+int Unused() => 7
+
+test "reads" {
+    check Read() == 5
+}
+-- data.txt
+hello
+\
+$ kurz test --seed 5 --mutate --jobs 1 a.kz
+| mutant a.kz:1:17 caught by test "reads": `false` changed to `true`
+| mutant a.kz:4:8 caught by test "reads": the condition `Never()` turned
+| mutant a.kz:5:9 survived: `File.WriteAll("data.txt", "gone".Bytes) else {` taken out
+|     File.WriteAll("data.txt", "gone".Bytes) else {
+|     no test failed
+| mutant a.kz:5:23 survived: the string changed to `""`
+|     File.WriteAll("data.txt", "gone".Bytes) else {
+|     no test failed
+| mutant a.kz:5:35 survived: the string changed to `""`
+|     File.WriteAll("data.txt", "gone".Bytes) else {
+|     no test failed
+| mutant a.kz:6:33 survived: `1` changed to `0`
+|     IoError e => return 1
+|     no test failed
+| mutant a.kz:10:5 refused: `bytes = File.ReadAll("data.txt") else {` taken out
+|     a.kz:14: unknown-name: no `bytes` is visible here (V10)
+| mutant a.kz:10:26 caught by test "reads": the string changed to `""`
+| mutant a.kz:11:29 survived: `2` changed to `0`
+|     IoError e => return 2
+|     no test failed
+| mutant a.kz:17:17 survived: `7` changed to `0`
+|     int Unused() => 7
+|     no test failed
+| 10 mutants: 3 caught, 6 survived, 1 refused, 0 failed to run, 0 not run (seed 5)
+! 10 mutants; the tests took <n> ms with no change
+! help: `kurz test --mutate --seed 5 a.kz` repeats this run
+? 1
+//// A folder s files each compute their own values and a failing one fails its file alone (RunValueTests)
+-- cases/bad.kz
+data Config(int Port)
+
+Config Load(int port) {
+    List<int> ports = [1]
+    print(ports[port])
+    return Config(port)
+}
+
+per run Config config = Config(1)
+per run Config other = Load(2)
+
+test "first" {
+    check config.Port == 1
+}
+
+test "second" {
+    check other.Port == 2
+}
+-- cases/early/a.kz
+data Config(int Port)
+
+per run Config first = Config(config.Port)
+-- cases/early/b.kz
+per run Config config = Config(1)
+
+test "reads" {
+    check first.Port == config.Port
+}
+-- cases/early/project.kz
+-- cases/good.kz
+data Config(int Port)
+
+Config Load() {
+    print("loading")
+    return Config(1)
+}
+
+per run Config config = Load()
+
+test "reads" {
+    check config.Port == 1
+}
+-- cases/shop/a.kz
+data Config(int Port)
+
+per run Config config = Config(1)
+-- cases/shop/b.kz
+per run Config next = Config(config.Port + 1)
+
+test "both" {
+    check next.Port == config.Port + 1
+}
+-- cases/shop/project.kz
+-- cases/twice/a.kz
+data Config(int Port)
+
+per run Config config = Config(1)
+-- cases/twice/b.kz
+per run Config config = Config(2)
+
+test "reads" {
+    check config.Port == 1
+}
+-- cases/twice/project.kz
+$ kurz test --seed 7 <root>/cases
+| test "bad.kz" ... FAILED
+|     error: index-out-of-range at bad.kz:5
+|       at Load in bad.kz:5
+|       at main in bad.kz:10
+|       note: the value for the run `other` failed, so no test of the file ran (seed 7)
+|       help: `kurz test --seed 7 <root>/cases/bad.kz` computes it with the same seed
+| test "early" ... FAILED
+|     the program does not compile:
+|         early/a.kz:3: unknown-name: `config` is a value for the run, which the tests and the values for the run declared after it read, and no other code (Y15, V10)
+| test good.kz: "reads" ... ok
+| test shop: "both" ... ok
+| test "twice" ... FAILED
+|     the program does not compile:
+|         twice/b.kz:1: redeclared: `config` is already declared: the value for the run at line 1 of twice/b.kz declares a name that the value for the run at line 3 of twice/a.kz declares (Y15, V9)
+| 7 tests: 2 passed, 3 failed, 2 not run
+! loading
+? 1
+//// A count that is none is refused (SeedSweepTests)
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seeds ten a.kz
+! error: seeds (ten)
+? 1
+//// A count that is none is refused (SeedSweepTests) 2
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seeds -1 a.kz
+! error: seeds (-1)
+? 1
+//// A count that is none is refused (SeedSweepTests) 3
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seeds 0 a.kz
+! error: seeds (0)
+? 1
+//// A count that is none is refused (SeedSweepTests) 4
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seeds 2147483648 a.kz
+! error: seeds (2147483648)
+? 1
+//// A name a shell would read is not put into the command that repeats the run (SeedSweepTests)
+-- a.kz
+test "costs $HOME" {
+    check false
+}
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 18446744073709551615 --seeds 3 --filter costs a.kz
+| test "costs $HOME" ... FAILED (seed <seed>)
+|     check-failed "false" at a.kz:2
+|     help: `kurz test --seed <seed> --filter "costs" a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A skipped test and a sample its build decides name no seeds (SeedSweepTests)
+-- a.kz
+/// ```error unknown-name
+/// Nothing()
+/// ```
+int Two() => 2
+
+test "away" skip "no server" {
+    check false
+}
+
+test "two" {
+    check Two() == 2
+}
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seeds 1 --allow-skips a.kz
+| test "away" ... skipped (no server)
+| test "two" ... ok (1 seed)
+| test "Two (line 1)" ... ok
+| 3 tests: 2 passed, 0 failed, 1 not run
+//// A sweep names the first seed that fails alone and the command it gives repeats that run (SeedSweepTests)
+-- a.kz
+data Base(int Value)
+
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Speaker(string word, Journal journal) {
+    pub void Speak() {
+        journal.Say(word)
+    }
+}
+
+per run Base base = Base(42)
+
+/// ```
+/// check Twice(2) == 4
+/// ```
+int Twice(int n) => n * 2
+
+test "always" {
+    print("ran")
+    check Twice(3) == 6
+}
+
+test "a before b" {
+    journal = spawn Journal()
+    a = spawn Speaker("a", journal)
+    b = spawn Speaker("b", journal)
+    c = spawn Speaker("c", journal)
+    send a.Speak()
+    send b.Speak()
+    send c.Speak()
+    advance 1s
+    check base.Value == 42
+    check journal.All() != "cba"
+}
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 2 --filter "a before b" a.kz
+| test "a before b" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 3 --filter "a before b" a.kz
+| test "a before b" ... FAILED (seed 3)
+|     check-failed "journal.All() != \"cba\" (cba != cba)" at a.kz:41
+| 3 tests: 0 passed, 1 failed, 2 not run
+? 1
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 2 --seeds 100 --jobs 1 a.kz
+| test "always" ... ok (100 seeds)
+|     ran
+| test "a before b" ... FAILED (seed 3)
+|     check-failed "journal.All() != \"cba\" (cba != cba)" at a.kz:41
+|     help: `kurz test --seed 3 --filter "a before b" a.kz` repeats this run
+| test "Twice (line 21)" ... ok (100 seeds)
+| 3 tests: 2 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 2 --seeds 100 --jobs 7 a.kz
+| test "always" ... ok (100 seeds)
+|     ran
+| test "a before b" ... FAILED (seed 3)
+|     check-failed "journal.All() != \"cba\" (cba != cba)" at a.kz:41
+|     help: `kurz test --seed 3 --filter "a before b" a.kz` repeats this run
+| test "Twice (line 21)" ... ok (100 seeds)
+| 3 tests: 2 passed, 1 failed, 0 not run
+? 1
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 3 --filter "a before b" a.kz
+| test "a before b" ... FAILED (seed 3)
+|     check-failed "journal.All() != \"cba\" (cba != cba)" at a.kz:41
+| 3 tests: 0 passed, 1 failed, 2 not run
+? 1
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 2 --seeds 100 --format json a.kz
+| {"type":"test","name":"always","result":"passed","ms":<n>,"seed":"2","output":"ran\n","runs":100}
+| {"type":"test","name":"a before b","result":"failed","ms":<n>,"seed":"3","output":"check-failed \"journal.All() != \\\"cba\\\" (cba != cba)\" at a.kz:41\nhelp: `kurz test --seed 3 --filter \"a before b\" a.kz` repeats this run\n","runs":2}
+| {"type":"test","name":"Twice (line 21)","result":"passed","ms":<n>,"seed":"2","output":"","runs":100}
+| {"type":"summary","name":"a.kz","result":"failed","ms":<n>,"seed":"2","output":"3 tests: 2 passed, 1 failed, 0 not run"}
+? 1
+//// A value for the run is computed again for each seed and its failure under one fails the test there (SeedSweepTests)
+-- a.kz
+data Base(int Value)
+
+Base Load() {
+    made = File.Exists("made") else {
+        IoError e => throw "no answer"
+    }
+    if made {
+        throw "made already"
+    }
+
+    File.WriteAll("made", "x".Bytes) else {
+        IoError e => throw "no file"
+    }
+    return Base(1)
+}
+
+per run Base base = Load()
+
+test "reads" {
+    check base.Value == 1
+}
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 5 --seeds 3 --jobs 1 a.kz
+| test "reads" ... FAILED (seed 6)
+|     the value for the run `base` failed under this seed, so the test did not run:
+|     error: thrown at a.kz:8:
+|     made already
+|     help: `kurz test --seed 6 --filter "reads" a.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+++ made
+x
+\
+//// What does not go with a sweep is refused before the build (SeedSweepTests)
+-- cases/a.kz
+test "a" {
+    check true
+}
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seeds 2 cases
+! error: --seeds takes a program, not case files
+!   help: name one file with `test` blocks, or a folder that holds project.kz
+? 1
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --mutate --seeds 2 a.kz
+! error: seeds (not with --mutate)
+!   note: a sweep holds the program as it is to many seeds, and --mutate holds changed programs to one
+!   help: run the two one after the other
+? 1
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seeds 2 --accept a.kz
+! error: accept (not with --seeds)
+!   note: a snapshot stores one text, and a test can give another under each seed
+!   help: store the texts under one seed with --accept, and run --seeds against them
+? 1
+//// With a count of threads of 1 no seed changes the order and a callers KURZ SEED reaches no test (SeedSweepTests)
+-- a.kz
+data Base(int Value)
+
+actor Journal {
+    mut string said = ""
+
+    pub void Say(string word) {
+        said = "{said}{word}"
+    }
+
+    pub string All() => said
+}
+
+actor Speaker(string word, Journal journal) {
+    pub void Speak() {
+        journal.Say(word)
+    }
+}
+
+per run Base base = Base(42)
+
+/// ```
+/// check Twice(2) == 4
+/// ```
+int Twice(int n) => n * 2
+
+test "always" {
+    print("ran")
+    check Twice(3) == 6
+}
+
+test "a before b" {
+    journal = spawn Journal()
+    a = spawn Speaker("a", journal)
+    b = spawn Speaker("b", journal)
+    c = spawn Speaker("c", journal)
+    send a.Speak()
+    send b.Speak()
+    send c.Speak()
+    advance 1s
+    check base.Value == 42
+    check journal.All() != "cba"
+}
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 1 --filter "a before b" a.kz
+| test "a before b" ... FAILED (seed 1)
+|     check-failed "journal.All() != \"cba\" (cba != cba)" at a.kz:41
+| 3 tests: 0 passed, 1 failed, 2 not run
+? 1
+$ KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 2 --filter "a before b" a.kz
+| test "a before b" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 1 --seeds 100 --filter "a before b" a.kz
+| test "a before b" ... ok (100 seeds)
+| 3 tests: 1 passed, 0 failed, 2 not run
+$ KURZ_SEED=1 KURZ_THREADS=2 KURZ_TRACE=0 kurz test --seed 2 --filter "a before b" a.kz
+| test "a before b" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
+//// A folder of files stores each text beside its own file and writes to no case with a header (SnapshotTests)
+-- cases/in/two.kz
+test "b" {
+    check snapshot("1\n2")
+}
+-- cases/one.kz
+test "a" {
+    check snapshot(1)
+}
+-- cases/shop/a.kz
+test "s" {
+    check snapshot("3\n4")
+}
+-- cases/shop/b.kz
+test "t" {
+    check snapshot(5)
+}
+-- cases/shop/project.kz
+-- cases/three.kz
+// expect: throws check-failed at 10
+// | test "c" ... FAILED (seed 0)
+// |     check-failed "snapshot(3): no stored text" at three.kz:10
+// |     new:    "3"
+// | 1 test: 0 passed, 1 failed, 0 not run
+// command: test
+// rules: Y20
+
+test "c" {
+    check snapshot(3)
+}
+$ kurz test --seed 5 --accept <root>/cases
+| test in/two.kz: "b" ... ok
+|     snapshot accepted at in/two.kz:2
+|     + 1
+|     + 2
+| test one.kz: "a" ... ok
+|     snapshot accepted at one.kz:2
+|     new:    "1"
+| test shop: "s" ... ok
+|     snapshot accepted at shop/a.kz:2
+|     + 3
+|     + 4
+| test shop: "t" ... ok
+|     snapshot accepted at shop/b.kz:2
+|     new:    "5"
+| test "three.kz" ... ok
+| 5 tests: 5 passed, 0 failed, 0 not run
+! 4 snapshots written (seed 5)
+++ cases/in/snapshots/two.b.snap
+1
+2
+++ cases/one.kz
+test "a" {
+    check snapshot(1, "1")
+}
+++ cases/shop/b.kz
+test "t" {
+    check snapshot(5, "5")
+}
+++ cases/shop/snapshots/a.s.snap
+3
+4
+$ kurz test --seed 5 <root>/cases
+| test in/two.kz: "b" ... ok
+| test one.kz: "a" ... ok
+| test shop: "s" ... ok
+| test shop: "t" ... ok
+| test "three.kz" ... ok
+| 5 tests: 5 passed, 0 failed, 0 not run
+-- cases/in/two.kz
+test "b" {
+    check snapshot("1\n2\r")
+}
+$ kurz test --seed 5 --accept <root>/cases
+| test in/two.kz: "b" ... ok
+|     snapshot accepted at in/two.kz:2
+|     stored in in/snapshots/two.b.snap
+|     @@ line 1 @@
+|       1
+|     - 2
+|     + 2\r
+| test one.kz: "a" ... ok
+| test shop: "s" ... ok
+| test shop: "t" ... ok
+| test "three.kz" ... ok
+| 5 tests: 5 passed, 0 failed, 0 not run
+! error: the snapshot at in/two.kz:2 is not stored
+!   note: the text has a carriage return at its end or before a line break, which its file does not keep
+! 0 snapshots written (seed 5)
+? 1
+//// A sample of documentation holds no snapshot (SnapshotTests)
+-- sample.kz
+/// ```
+/// check snapshot(1)
+/// ```
+int One() => 1
+$ kurz test --seed 5 <root>/sample.kz
+| test "One (line 1)" ... FAILED (seed 5)
+|     the sample does not compile:
+|         <root>/sample.kz:2: snapshot-outside: `check snapshot(...)` stands in a `test` block, and in no sample of documentation (Y20, Y19)
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A source that changed during the run is an error for each of its texts and no file of one stays (SnapshotTests)
+-- users.kz
+test "a" {
+    File.WriteAll("<root>/users.kz", "// by hand\n".Bytes) else {
+        IoError e => throw e
+    }
+    check snapshot(7)
+    check snapshot("3\n4", "3")
+}
+$ kurz test --seed 5 --accept <root>/users.kz
+| test "a" ... ok
+|     snapshot accepted at <root>/users.kz:5
+|     new:    "7"
+|     snapshot accepted at <root>/users.kz:6
+|     @@ line 1 @@
+|       3
+|     + 4
+| 1 test: 1 passed, 0 failed, 0 not run
+! error: the snapshot at <root>/users.kz:5 is not stored
+!   note: <root>/users.kz changed while the tests ran
+! error: the snapshot at <root>/users.kz:6 is not stored
+!   note: <root>/users.kz changed while the tests ran
+! 0 snapshots written (seed 5)
+? 1
++ snapshots/
+++ users.kz
+// by hand
+//// A text that changes its size changes its place and a file no check reads is named (SnapshotTests)
+-- snapshots/other.gone.snap
+old
+-- snapshots/users.a.2.snap
+one
+two
+-- snapshots/users.gone.snap
+old
+-- users.kz
+test "a" {
+    check snapshot("x\ny", "x")
+    check snapshot(7)
+}
+$ kurz test --seed 5 --accept <root>/users.kz
+| test "a" ... ok
+|     snapshot accepted at <root>/users.kz:2
+|     @@ line 1 @@
+|       x
+|     + y
+|     snapshot accepted at <root>/users.kz:3
+|     stored in <root>/snapshots/users.a.2.snap
+|     @@ line 1 @@
+|     - one
+|     - two
+|     + 7
+| 1 test: 1 passed, 0 failed, 0 not run
+! note: the text at <root>/users.kz:2 is taken out of the source: the new one has a line feed and stands in <root>/snapshots/users.a.snap
+! note: <root>/snapshots/users.a.2.snap is removed: the new text has no line feed and stands at <root>/users.kz:3
+! note: no check reads <root>/snapshots/users.gone.snap
+! 2 snapshots written (seed 5)
+++ snapshots/users.a.snap
+x
+y
+++ users.kz
+test "a" {
+    check snapshot("x\ny")
+    check snapshot(7, "7")
+}
+- snapshots/users.a.2.snap
+$ kurz test --seed 5 <root>/users.kz
+| test "a" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+! note: no check reads <root>/snapshots/users.gone.snap
+//// A text with a line feed stands in its file and a change shows the lines that differ (SnapshotTests)
+-- users.kz
+test "report: a/b" {
+    check snapshot("1\n2\n3\n4\n5\n6  \n7")
+    check snapshot("two\n2")
+}
+$ kurz test --seed 5 --accept <root>/users.kz
+| test "report: a/b" ... ok
+|     snapshot accepted at <root>/users.kz:2
+|     + 1
+|     + 2
+|     + 3
+|     + 4
+|     + 5
+|     + 6··
+|     + 7
+|     snapshot accepted at <root>/users.kz:3
+|     + two
+|     + 2
+| 1 test: 1 passed, 0 failed, 0 not run
+! 2 snapshots written (seed 5)
+++ snapshots/users.report%3A a%2Fb.2.snap
+two
+2
+++ snapshots/users.report%3A a%2Fb.snap
+1
+2
+3
+4
+5
+6  
+7
+$ kurz test --seed 5 <root>/users.kz
+| test "report: a/b" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+-- snapshots/users.report%3A a%2Fb.snap
+1
+2
+3
+4
+5
+6  
+7
+$ kurz test --seed 5 <root>/users.kz
+| test "report: a/b" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+-- users.kz
+test "report: a/b" {
+    check snapshot("1\n2\n3\n4\n5\n6\n\u001B7\n")
+    check snapshot("two\n2")
+}
+$ kurz test --seed 5 <root>/users.kz
+| test "report: a/b" ... FAILED (seed 5)
+|     check-failed "snapshot(\"1\\n2\\n3\\n4\\n5\\n6\\n\\u001B7\\n\"): the text differs" at <root>/users.kz:2
+|     stored in <root>/snapshots/users.report%3A a%2Fb.snap
+|     @@ line 3 @@
+|       3
+|       4
+|       5
+|     - 6··
+|     - 7
+|     + 6
+|     + \u001B7
+|     +
+|     help: `kurz test --seed 5 --accept <root>/users.kz` stores the new text
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A value s text is the one print writes under the fenced allocator too and the words of an event hold it (SnapshotTests)
+-- value.kz
+data Point(int X, int Y)
+
+class Shape(string Name) {
+    pub string Text() => "shape {Name}"
+}
+
+test "texts" {
+    check snapshot(Point(1, 2), "Point \{ X = 1, Y = 2 }")
+    check snapshot(Shape("a"), "shape a")
+    check snapshot([1, 2], "[1, 2]")
+    check snapshot("a\r\nb", "a\nb")
+    check snapshot(true, "no")
+}
+$ kurz test --seed 5 --format json <root>/value.kz
+| {"type":"test","name":"texts","result":"failed","ms":<n>,"seed":"5","output":"check-failed \"snapshot(true): the text differs\" at <root>/value.kz:12\nstored: \"no\"\nnew:    \"true\"\nhelp: `kurz test --seed 5 --accept <root>/value.kz` stores the new text\n"}
+| {"type":"summary","name":"<root>/value.kz","result":"failed","ms":<n>,"seed":"5","output":"1 test: 0 passed, 1 failed, 0 not run"}
+? 1
+$ kurz test --seed 5 --allocator fenced --format json <root>/value.kz
+| {"type":"test","name":"texts","result":"failed","ms":<n>,"seed":"5","output":"check-failed \"snapshot(true): the text differs\" at <root>/value.kz:12\nstored: \"no\"\nnew:    \"true\"\nhelp: `kurz test --seed 5 --accept --allocator fenced <root>/value.kz` stores the new text\n"}
+| {"type":"summary","name":"<root>/value.kz","result":"failed","ms":<n>,"seed":"5","output":"1 test: 0 passed, 1 failed, 0 not run"}
+? 1
+//// Accept neither writes over nor removes a file that changed during the run or that no check read (SnapshotTests)
+-- snapshots/users.a.snap
+1
+2
+-- snapshots/users.b.snap
+a person's
+-- users.kz
+test "a" {
+    File.WriteAll("<root>/snapshots/users.a.snap", "by hand\nkept\n".Bytes) else {
+        IoError e => throw e
+    }
+    check snapshot(7)
+}
+
+test "b" {
+    check snapshot("3\n4", "3")
+}
+$ kurz test --seed 5 --accept <root>/users.kz
+| test "a" ... ok
+|     snapshot accepted at <root>/users.kz:5
+|     stored in <root>/snapshots/users.a.snap
+|     @@ line 1 @@
+|     - 1
+|     - 2
+|     + 7
+| test "b" ... ok
+|     snapshot accepted at <root>/users.kz:9
+|     @@ line 1 @@
+|       3
+|     + 4
+| 2 tests: 2 passed, 0 failed, 0 not run
+! error: the snapshot at <root>/users.kz:5 is not stored
+!   note: <root>/snapshots/users.a.snap changed while the tests ran
+! error: the snapshot at <root>/users.kz:9 is not stored
+!   note: <root>/snapshots/users.b.snap is there and no check read it: take it away, or take the text beside the value out
+! note: no check reads <root>/snapshots/users.b.snap
+! 0 snapshots written (seed 5)
+? 1
+++ snapshots/users.a.snap
+by hand
+kept
+//// Accept stores no text of a test that fails or gives two and none where CI is set (SnapshotTests)
+-- users.kz
+test "wrong" {
+    check snapshot(1)
+    check 1 == 2
+}
+
+test "loop" {
+    for i in 0..<2 {
+        check snapshot(i)
+    }
+}
+
+test "same" {
+    for i in 0..<2 {
+        check snapshot(i / 2)
+    }
+}
+$ CI=true kurz test --seed 5 --accept <root>/users.kz
+! error: accept (CI is set)
+!   note: a run that stores what its tests gave checks no snapshot
+!   help: run the tests with --accept on your machine and commit the texts it writes
+? 1
+$ kurz test --seed 5 --accept <root>/users.kz
+| test "wrong" ... FAILED (seed 5)
+|     check-failed "1 == 2 (1 == 2)" at <root>/users.kz:3
+|     no snapshot of a test that fails is stored
+| test "loop" ... FAILED (seed 5)
+|     snapshot(i) at <root>/users.kz:8 gave two texts, and a check stores one:
+|     one: "0"
+|     two: "1"
+| test "same" ... ok
+|     snapshot accepted at <root>/users.kz:14
+|     new:    "0"
+| 3 tests: 1 passed, 2 failed, 0 not run
+! 1 snapshot written (seed 5)
+? 1
+++ users.kz
+test "wrong" {
+    check snapshot(1)
+    check 1 == 2
+}
+
+test "loop" {
+    for i in 0..<2 {
+        check snapshot(i)
+    }
+}
+
+test "same" {
+    for i in 0..<2 {
+        check snapshot(i / 2, "0")
+    }
+}
+//// Accept writes a text with no line feed beside its value and the run after it passes (SnapshotTests)
+-- users.kz
+﻿// é
+test "adds" {
+    total = 41
+    check snapshot(total) // the sum
+    check snapshot("a \"b\" \{c} \\ \t\u202E", "old")
+    check total == 41
+}
+$ kurz test --seed 5 <root>/users.kz
+| test "adds" ... FAILED (seed 5)
+|     check-failed "snapshot(total): no stored text" at <root>/users.kz:4
+|     new:    "41"
+|     help: `kurz test --seed 5 --accept <root>/users.kz` stores the new text
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ kurz test --seed 5 --accept <root>/users.kz
+| test "adds" ... ok
+|     snapshot accepted at <root>/users.kz:4
+|     new:    "41"
+|     snapshot accepted at <root>/users.kz:5
+|     stored: "old"
+|     new:    "a \"b\" \{c} \\ \t\u202E"
+| 1 test: 1 passed, 0 failed, 0 not run
+! 2 snapshots written (seed 5)
+++ users.kz
+﻿// é
+test "adds" {
+    total = 41
+    check snapshot(total, "41") // the sum
+    check snapshot("a \"b\" \{c} \\ \t\u202E", "a \"b\" \{c} \\ \t\u202E")
+    check total == 41
+}
+$ kurz test --seed 5 <root>/users.kz
+| test "adds" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test --seed 5 --accept <root>/users.kz
+| test "adds" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+! 0 snapshots written (seed 5)
+//// The command of the help line holds the options of the build and quotes a path with a space (SnapshotTests)
+-- two words.kz
+test "a" {
+    check snapshot(1)
+}
+$ kurz test --seed 5 --release --allocator counted "<root>/two words.kz"
+| test "a" ... FAILED (seed 5)
+|     check-failed "snapshot(1): no stored text" at <root>/two words.kz:2
+|     new:    "1"
+|     help: `kurz test --seed 5 --accept --release --allocator counted "<root>/two words.kz"` stores the new text
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// What a watch does not go with ends the command at once (WatchTests)
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+$ KURZ_TRACE=0 TERM=xterm kurz test --watch --mutate a.kz
+! error: watch (not with --mutate)
+!   note: --mutate changes the program itself, and runs every test against each change
+!   help: run --mutate alone
+? 1
+//// What a watch does not go with ends the command at once (WatchTests) 2
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+$ CI=true KURZ_TRACE=0 TERM=xterm kurz test --watch a.kz
+! error: watch (CI is set)
+!   note: a watch ends when a person ends it
+!   help: run `kurz test` without --watch
+? 1
+//// What a watch does not go with ends the command at once (WatchTests) 3
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+$ KURZ_TRACE=0 TERM=xterm kurz test --watch cases
+! error: the source cannot be read
+!   note: not found: cases
+!   help: name a Kurz source file that can be read
+? 1
+//// What a watch does not go with ends the command at once (WatchTests) 4
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+$ KURZ_TRACE=0 TERM=xterm kurz test --watch --changed a.kz
+! error: watch (not with --changed)
+!   note: --watch runs what a save reaches, and --changed what differs from HEAD
+!   help: give one of the two
+? 1
+//// What a watch does not go with ends the command at once (WatchTests) 5
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+$ KURZ_TRACE=0 TERM=xterm kurz test --watch missing.kz
+! error: the source cannot be read
+!   note: not found: missing.kz
+!   help: name a Kurz source file that can be read
+? 1
+//// What a watch does not go with ends the command at once (WatchTests) 6
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+$ KURZ_TRACE=0 TERM=xterm kurz test --watch --accept a.kz
+! error: watch (not with --accept)
+!   note: a watch stores no text, since each save would accept what its tests gave
+!   help: store the texts with --accept once, beside the watch
+? 1

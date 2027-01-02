@@ -1,0 +1,68 @@
+// expect: output
+// | the guest in a class
+// | the guest in data
+// | the guest in a list
+// rules: U12
+
+// a stream goes into another actor inside the value that holds it, an instance, a `data` value and a list, each given with `move`, and
+// the actor that has it then writes on it
+class Seat(string Name, TcpStream Stream)
+
+data Card(string Name, TcpStream Stream)
+
+void | IoError Greet(TcpStream stream, string name) {
+    stream.Write("the guest {name}".Bytes)
+    stream.Close()
+}
+
+actor Host {
+    pub void Seated(move Seat seat) {
+        Greet(seat.Stream, seat.Name) else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Written(move Card card) {
+        Greet(card.Stream, card.Name) else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Listed(move List<TcpStream> all) {
+        for stream in all {
+            Greet(stream, "in a list") else {
+                IoError e => print(e)
+            }
+        }
+    }
+}
+
+string | IoError Heard(TcpStream stream) {
+    mut got = Bytes()
+    mut n = 1
+    while n > 0 {
+        n = stream.Read(mut got, 100)
+    }
+
+    return string.FromUtf8Lossy(got)
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    address = "127.0.0.1:{listener.Port}"
+    host = spawn Host()
+    first = TcpStream.Connect(address)
+    host.Seated(move Seat("in a class", listener.Accept()))
+    print(Heard(first))
+    second = TcpStream.Connect(address)
+    host.Written(move Card("in data", listener.Accept()))
+    print(Heard(second))
+    third = TcpStream.Connect(address)
+    all = [listener.Accept()]
+    host.Listed(move all)
+    print(Heard(third))
+}
+
+Main() else {
+    IoError e => print(e)
+}

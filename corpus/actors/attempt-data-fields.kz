@@ -1,0 +1,24 @@
+// expect: output
+// | 7
+// | -2
+// | 3
+// | 0
+// rules: U47
+
+data Row(List<int> Xs, int N) {
+    pub int At(int i) => attempt { Xs[i] + this.N } else {
+        Crashed c => -N
+    }
+}
+
+data Named(string? Name) {
+    pub int Size() => attempt { (Name ?? "").Bytes.Count } else {
+        Crashed c => -1
+    }
+}
+
+row = Row([5], 2)
+print(row.At(0))
+print(row.At(3))
+print(Named("abc").Size())
+print(Named(null).Size())

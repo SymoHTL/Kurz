@@ -1,0 +1,9 @@
+// expect: output
+// | 1
+// rules: K1
+
+class Tally() {
+    pub mut int Count = 1
+}
+
+print(Tally().Count)

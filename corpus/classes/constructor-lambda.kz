@@ -1,0 +1,31 @@
+// expect: output
+// | 11
+// | 30
+// | 2
+// | 7
+// rules: F15, K14
+
+int Passing(List<int> xs, (int) => bool test) => from x in xs where test(x) count
+
+// a lambda in a constructor takes the value of a field without `mut` that every path to it assigned, and not the instance; one made
+// after every field has its value takes the instance for a `mut` field, as in a method (issue K1085)
+class Steps {
+    pub int Start
+    pub List<(int) => int> All
+    pub mut int Seen
+
+    pub Steps(int start) {
+        Start = start
+        All = [n => n + Start, n => n * Start]
+        Seen = Passing([1, 20, 30], n => n > Start)
+        up = () => {
+            Seen = Seen + 5
+        }
+        print(All[0](1))
+        print(All[1](3))
+        print(Seen)
+        up()
+    }
+}
+
+print(Steps(10).Seen)

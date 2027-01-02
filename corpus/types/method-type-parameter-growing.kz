@@ -1,0 +1,8 @@
+// expect: error growing-type-argument at 5
+// rules: T34
+
+class Box(int n) {
+    pub int Deep<T>(T value, int more) => more == 0 ? n : Deep([value], more - 1)
+}
+
+print(Box(1).Deep("a", 3))

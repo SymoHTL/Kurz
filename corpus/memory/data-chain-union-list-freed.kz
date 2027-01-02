@@ -1,0 +1,17 @@
+// expect: output
+// | 999999
+// | freed
+// rules: R1
+
+data End
+data U(int Value, List<U | End> Rest)
+
+mut U head = U(0, [])
+for i in 1..<1000000 {
+    List<U | End> rest = [head]
+    head = U(i, rest)
+}
+
+print(head.Value)
+head = U(-1, [])
+print("freed")

@@ -1,0 +1,21 @@
+// expect: output
+// | nothing
+// | 2
+// | abc
+// | 0 and 7
+// rules: F12, U12
+
+// a parameter written `move` has a default as any other, which the call that leaves the argument out gives
+class Cart(mut int Items)
+
+data Place(int X)
+
+string Take(move Cart? cart = null) => cart == null ? "nothing" : "{cart.Items}"
+string Name(move string name = "abc") => name
+string At(int n, move Place at = Place(7)) => "{n} and {at.X}"
+
+c = Cart(2)
+print(Take())
+print(Take(move c))
+print(Name())
+print(At(0))

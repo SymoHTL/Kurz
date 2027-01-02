@@ -1,0 +1,89 @@
+// The checks of compounds.kz: which of `+=` and its kin are read, on which targets, what each takes on a target narrower than `int`, and what the errors
+// say (M12). CompoundTests.cs holds the C# compiler to the same rows.
+
+string BeforeCompound() => "class Box(mut int N) \{\n    pub mut List<int> Items = [1]\n}\ndata Point(int X, int Y)\nint One() => 1\nbox = Box(1)\ni = 1\nl = 5L\nmut p = Point(1, 2)\nmut xs = [1, 2, 3]\nmut names = Map<string, int>()\nmut s = \"a\"\nmut n = 1\nmut d = 1.5\nmut byte b = 250\nmut sbyte tiny = 1\nmut short w = 1\n"
+
+// The errors of a line behind the variables above, each of which is read: their ids, and the line of one that is told at another. An error of the
+// parser ends the reading, which AllOf says with a word behind it.
+string CompoundErrors(string line) {
+    before = BeforeCompound()
+    own = before.Split("\n").Count
+    said = AllErrors("{before}{line}\nprint(\"\{box.N} \{i} \{l} \{p} \{xs} \{names} \{s} \{n} \{d} \{b} \{tiny} \{w} \{One()}\")\n")
+    return said.Replace("{own} ", "").Replace("syntax alone", "syntax")
+}
+
+test "each operator of two numbers writes every target an assignment has (M12)" {
+    for op in ["+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="] {
+        for target in ["n", "box.N", "p.X", "xs[0]", "xs[i]", "xs[One()]", "xs[i - 1]", "box.Items[0]", "b", "tiny", "w"] {
+            check(CompoundErrors("{target} {op} 2") == "ok")
+        }
+
+        check(CompoundErrors("i {op} 2") == "assign-immutable")
+        check(CompoundErrors("One() {op} 2") == "syntax")
+        check(CompoundErrors("Box(1).N {op} 2") == "assign-immutable")
+    }
+}
+
+test "what only looks like one is syntax, `++` and `--` among it (M12)" {
+    for line in ["xs[0..1] += 2", "n ??= 2", "n &&= 2", "n + = 2", "n >>>= 2", "n + 1 += 2", "k = n += 2", "int k += 2", "n++", "n--", "++n", "--n", "k = n++", "k = --n", "k = ++n", "xs[n++] = 1"] {
+        check(CompoundErrors(line) == "syntax")
+    }
+
+    check(Verdict("a = 5\nb = 3\nprint(a--b)\nprint(a - -b)\nprint(-(-a))\n") == "ok true")
+}
+
+test "a target narrower than `int` takes what widens into its type and a constant the type holds, and a shift takes any count (M12, T28)" {
+    for line in ["b += 10", "b += b", "b += 255", "tiny += -1", "tiny += 127", "w += b", "w += tiny", "b <<= i", "b >>= tiny", "n += b", "d += n"] {
+        check(CompoundErrors(line) == "ok")
+    }
+
+    for line in ["b += i", "b += l", "n += l"] {
+        check(CompoundErrors(line) == "narrowing-conversion")
+    }
+
+    for line in ["b += d", "b += 1.5", "n += 1.5"] {
+        check(CompoundErrors(line) == "type-mismatch")
+    }
+
+    check(CompoundErrors("b += 256") == "constant-overflow" && CompoundErrors("w += 40000") == "constant-overflow")
+    check(CompoundErrors("b += -1") == "constant-overflow" && CompoundErrors("xs[One()] += 2 + 3") == "ok")
+    check(CompoundErrors("b += tiny") == "sign-mix" && CompoundErrors("tiny += b") == "sign-mix")
+    check(CompoundErrors("b /= 0") == "constant-divide-by-zero" && CompoundErrors("b %= 0") == "constant-divide-by-zero")
+}
+
+test "an error of the target is told once, though the line both reads and writes it (M12, E1)" {
+    for line in ["s += \"b\"", "n += \"b\"", "n += true", "xs[\"a\"] += 1"] {
+        check(CompoundErrors(line) == "type-mismatch")
+    }
+
+    for line in ["nope += 1", "nope.N += 1", "nope[0] += 1", "box.Nope += 1", "n += nope", "xs[nope] += 1"] {
+        check(CompoundErrors(line) == "unknown-name")
+    }
+
+    check(CompoundErrors("names[\"a\"] += 1") == "nullable-unchecked")
+}
+
+test "the errors say what to write instead (M12)" {
+    said = ErrorText("mut s = \"a\"\ns += \"b\"\nprint(s)\n")
+    check(said.Contains("`+=`"))
+    check(ErrorText("mut n = 1\nn++\nprint(n)\n").Contains("write `n += 1` (M12)"))
+    check(ErrorText("mut n = 1\nprint(--n)\n").Contains("write `n -= 1`, or `-(-n)`"))
+}
+
+test "a parameter with a written type may have the name of a top-level variable, and nothing else in a function may (F16)" {
+    after = "mut n = 1\nn = 2\nprint(n)\n"
+    for function in ["int F(int n) => n + 1", "void F(mut int n) \{\n    n += 1\n}", "int F(int n = 3) => n"] {
+        check(AllErrors("{function}\n{after}") == "ok")
+    }
+
+    check(AllErrors("int F(int a) \{\n    n = a\n    return n\n}\n{after}") == "2 redeclared")
+    check(AllErrors("int F(int a) \{\n    n += a\n    return a\n}\n{after}") == "2 unknown-name")
+    check(AllErrors("int F(int a) \{\n    for n in 0..<a \{\n        print(n)\n    }\n    return a\n}\n{after}") == "2 redeclared")
+    check(AllErrors("int F(int a) \{\n    f = (int n) => n\n    return f(a)\n}\n{after}") == "2 redeclared")
+    check(AllErrors("int F(int a) => a + n\n{after}") == "1 unknown-name")
+}
+
+test "a closing brace is written with a backslash too, and a lone one stays a brace (L7)" {
+    check(Verdict("print(\"\\\{ \{1} \\}\")\nprint(\"} \\}\")\nprint(\"\{\"\\}\"}\")\n") == "ok true")
+    check(Verdict("print(\"\\]\")\n") == "1 unknown-escape")
+}

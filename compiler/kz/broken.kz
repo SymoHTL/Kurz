@@ -1,0 +1,663 @@
+// ---- the errors behind one in a declaration -------------------------------------------------------------------------------------------------
+
+// E1: an error in a declaration ends the reading before any code is read. The errors behind it are found by reading the program again with a stand-in for
+// that declaration, as the C# checker goes on with it. Of two declarations of one name the first one stands, and the second is read under a name of its own
+// (Renamed), so that its code is judged too, or is left out where it is a type (Dropped); where the two are of different kinds, the name is in doubt. So is that of a
+// `static` variable that may not stand, which is left out (Unstated). A type that is not known is an `int` in the stand-in (Untyped),
+// and the names that hang on it are in doubt: no statement that names one is judged (InDoubt), and no error of a line that names one is told. A
+// declaration without a stand-in ends the readings, and the errors met until then are the program's. A program without an error comes here not at all.
+
+// The program with the stand-in, the names in doubt behind it, one of a single function behind the line of that (InOne), and every error of the declaration.
+data Mended(Program Program, List<string> Doubted, List<Fail> Told)
+
+// How many declarations of a program get a stand-in, each of which reads the declarations again.
+int MostMended() => 24
+
+// How many functions of a program may name what is in doubt: each is read for every error, which takes the state of the program once more (ErrorsOf).
+int MostDoubting() => 200
+
+// What makes the name of the second declaration its own, behind it and before a number. No text of an error shows it (Unrenamed).
+string AgainMark() => "_declared_again_"
+
+// E1: the errors of a program whose declarations end with `first`, in `errors`: those of the declarations and those of the code.
+void BehindDeclaration(ProgramRead r, Emit e, Fail first, Errors errors) {
+    mut told = errors.All.Count == 0 ? [first] : errors.All
+    mut read = r
+    mut state = e
+    mut at = first
+    mut doubted = Map<string, int>()
+    mut typed = Map<int, int>()
+    mut rounds = 0
+    while at.Line != 0 {
+        rounds = rounds + 1
+        if at.Id == "" || rounds > MostMended() || typed.ContainsKey(at.Line) || InStd(r.Files, at.Line) {
+            errors.All = AsWritten(told)
+            return
+        }
+
+        mended = MendedAt(state, read.Program, at, rounds)
+        if mended == null {
+            errors.All = AsWritten(told)
+            return
+        }
+
+        if mended.Doubted.Count > 0 {
+            typed[at.Line] = 1
+        }
+
+        told.AddRange(mended.Told)
+        for name in mended.Doubted {
+            doubted[name] = 1
+        }
+
+        read = read with { Program = mended.Program }
+        state = Started(read)
+        at = Fail(0, "", "")
+        Declarations(state) else {
+            Fail f => at = f
+        }
+
+        if at.Line != 0 && at.Id != "" && !RestsOn(read, doubted, at) {
+            told.Add(at)
+        }
+    }
+
+    marks = Doubting(read.Program, doubted)
+    errors.All = AsWritten(told)
+    if marks.Count > MostDoubting() {
+        return
+    }
+
+    behind = Errors(List<Fail>())
+    EveryErrorOf(read, Fail(0, "", ""), marks, List<string>(), false, doubted, behind)
+    for f in behind.All {
+        if f.Line != 0 && f.Id != "" && !RestsOn(read, doubted, f) {
+            told.Add(f)
+        }
+    }
+
+    errors.All = AsWritten(told)
+    errors.Unread = behind.Unread
+}
+
+// Each error once, in the names the program is written with (Unrenamed).
+List<Fail> AsWritten(List<Fail> told) {
+    mut all = List<Fail>()
+    for f in OnceEach(told) {
+        all.Add(Fail(f.Line, f.Id, Unrenamed(f.Text)))
+    }
+
+    return all
+}
+
+// The text without the marks of the names that the second declarations have (AgainMark).
+string Unrenamed(string text) {
+    parts = text.Split(AgainMark())
+    mut plain = parts[0]
+    for i in 1..<parts.Count {
+        mut past = 0
+        while past < parts[i].Bytes.Count && IsDigit(parts[i].Bytes[past]) {
+            past = past + 1
+        }
+
+        plain = "{plain}{After(parts[i], past)}"
+    }
+
+    return plain
+}
+
+// Whether the error can rest on a name in doubt: its line or a name its text gives holds one, but for a name that nothing declares (TellUnknown). One of a single
+// function is asked by the statements alone.
+bool RestsOn(ProgramRead r, Map<string, int> doubted, Fail f) {
+    if doubted.Count == 0 || (f.Id == "unknown-name" && f.Text.StartsWith("no `") && !doubted.ContainsKey(f.Text.Split("`")[1])) {
+        return false
+    }
+
+    for t in r.Tokens {
+        if t.Line == f.Line && t.Kind == Tk.Word && doubted.ContainsKey(t.Text) {
+            return true
+        }
+    }
+
+    named = Untouched()
+    parts = f.Text.Split("`")
+    for i in 0..<parts.Count {
+        if i % 2 == 1 {
+            WordsIn(parts[i], named)
+        }
+    }
+
+    for name, one in named.Names {
+        if doubted.ContainsKey(name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The mark of a name that is in doubt in the function of the line alone.
+string InOne(int line, string name) => "{line} {name}"
+
+// What is in doubt where the code of the function of the line begins, 0 for the code outside every function: the values for the run without a type
+// (RunsInDoubt), and the names of the declarations that have a stand-in.
+Map<string, int> DoubtAtStart(Emit e, int line) {
+    mut doubt = RunsInDoubt(e)
+    doubted = e.Bodies.Doubted
+    if doubted != null {
+        for name, one in doubted {
+            if !name.Contains(" ") {
+                doubt[name] = 0
+            } else if name.StartsWith(InOne(line, "")) {
+                doubt[After(name, InOne(line, "").Bytes.Count)] = 0
+            }
+        }
+    }
+
+    return doubt
+}
+
+// The marks of the functions and the tests that are read for every error from the start, since they name what is in doubt.
+Map<string, int> Doubting(Program p, Map<string, int> doubted) {
+    mut marks = Map<string, int>()
+    if doubted.Count == 0 {
+        return marks
+    }
+
+    for name, one in doubted {
+        if name.Contains(" ") {
+            marks["wrong {name.Split(" ")[0]}"] = 1
+        }
+    }
+
+    for some in [p.Functions, p.Tests] {
+        for f in some {
+            named = Untouched()
+            TouchedByBlock(f.Body, named)
+            for name, one in doubted {
+                if named.Names.ContainsKey(name) || named.Unsure.ContainsKey(name) {
+                    marks["wrong {f.Line}"] = 1
+                }
+            }
+        }
+    }
+
+    return marks
+}
+
+// The program with a stand-in for the declaration that ended the reading `e` with the error, null where it has none; `round` makes the name of a second
+// declaration its own.
+Mended? MendedAt(Emit e, Program p, Fail f, int round) {
+    if f.Id == "redeclared" || f.Id == "duplicate-function" {
+        return Renamed(e, p, f, "{AgainMark()}{round}")
+    }
+
+    if f.Id == "static-state" {
+        return Unstated(p, f)
+    }
+
+    return Untyped(e, p, f.Line)
+}
+
+// V9, F12: the program with the second of two declarations of one name, which the error `wrong` stands at, under that name with `mark` behind it. Of two of one
+// kind, two functions, methods, properties, fields or values, the first is what the uses mean, and they are judged; of two of other kinds, a function with the
+// name of a type or a field with that of a `static` one, a use says nothing more in the C# compiler, and the name is in doubt. Null where two functions of
+// the name begin on the line, for a constructor, a method of an interface, whose names other types have to give, and a declaration of another kind.
+Mended? Renamed(Emit e, Program p, Fail wrong, string mark) {
+    line = wrong.Line
+    mut functions = p.Functions
+    mut at = -1
+    for i in 0..<functions.Count {
+        if functions[i].Line == line && IsGiven(wrong, MemberOrName(functions[i]), functions[i].Id) {
+            if at >= 0 || !IsOwnName(e, functions[i]) {
+                return null
+            }
+
+            at = i
+        }
+    }
+
+    if at >= 0 {
+        f = functions[at]
+        mut alike = wrong.Id == "duplicate-function"
+        for other in p.Functions {
+            alike = alike || (f.Property && other.Property && other.Id == f.Id && other.Line < line)
+        }
+
+        functions[at] = f with { Id = "{f.Id}{mark}" }
+        mut doubted = List<string>()
+        if !alike {
+            doubted.Add(MemberOrName(f))
+        }
+
+        return Mended(p with { Functions = functions }, doubted, [])
+    }
+
+    mut generics = p.Generics
+    for i in 0..<generics.Count {
+        g = generics[i]
+        if !g.Data && g.Of.Line == line && IsGiven(wrong, MemberOrName(g.Of), g.Of.Id) {
+            if at >= 0 || !IsNamedGeneric(e, g) {
+                return null
+            }
+
+            at = i
+        }
+    }
+
+    if at >= 0 {
+        g = generics[at]
+        generics[at] = g with { Of = g.Of with { Id = "{g.Of.Id}{mark}" } }
+        for i in 0..<generics.Count { // the type on whose body a method stands lists it too (D16)
+            members = generics[i].Members
+            if generics[i].Data && (from m in members where m.Id == g.Of.Id && m.Line == line select m).Count > 0 {
+                generics[i] = generics[i] with { Members = (from m in members select m.Id == g.Of.Id && m.Line == line ? m with { Id = "{m.Id}{mark}" } : m) }
+            }
+        }
+
+        return Mended(p with { Generics = generics }, wrong.Id == "duplicate-function" ? [] : [MemberOrName(g.Of)], [])
+    }
+
+    mut enums = p.Enums
+    for i in 0..<enums.Count {
+        mut values = enums[i].Values
+        for j in 0..<values.Count {
+            if values[j].Line == line && ValuedBefore(values, j) {
+                values[j] = values[j] with { Id = "{values[j].Id}{mark}" }
+                enums[i] = enums[i] with { Values = values }
+                return Mended(p with { Enums = enums }, [], [])
+            }
+        }
+    }
+
+    return RenamedField(p, wrong, mark) ?? Dropped(p, wrong)
+}
+
+// The first name that the text of the error gives, "" for none.
+string FirstNamed(Fail wrong) {
+    words = wrong.Text.Split("`")
+    return words.Count > 1 ? words[1] : ""
+}
+
+// Whether the text of the error gives the name of a function, alone or behind its type.
+bool IsGiven(Fail wrong, string name, string id) {
+    words = wrong.Text.Split("`")
+    for i in 0..<words.Count {
+        if i % 2 == 1 && (words[i] == name || words[i] == id) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// V9: the program with the field that the error stands at, one of a type or a `static` one, under its name with `mark` behind it. One with the name of a field before it
+// leaves that one to the uses; of one with the name of a field of a base, or of a field and a `static` one, the name is in doubt, and so are
+// the type, whose construction gives it a value, and those below it. Null where the error is no field's.
+Mended? RenamedField(Program p, Fail wrong, string mark) {
+    name = FirstNamed(wrong)
+    mut records = p.Records
+    for i in 0..<records.Count {
+        mut fields = records[i].Fields
+        for j in 0..<fields.Count {
+            if fields[j].Line == wrong.Line && fields[j].Id == name && name != records[i].Id {
+                before = NamedBefore(fields, j)
+                if !before && IsNamedBehind(fields, j) {
+                    continue // the second of the two
+                }
+
+                fields[j] = fields[j] with { Id = "{name}{mark}" }
+                records[i] = records[i] with { Fields = fields }
+                mut doubted = List<string>()
+                if !before {
+                    doubted = WithThoseBelow(p, records[i].Id)
+                    doubted.Add(name)
+                }
+
+                return Mended(p with { Records = records }, doubted, [])
+            }
+        }
+    }
+
+    mut statics = p.Statics
+    for i in 0..<statics.Count {
+        if statics[i].Line == wrong.Line && statics[i].Id == name {
+            statics[i] = statics[i] with { Id = "{name}{mark}" }
+            return Mended(p with { Statics = statics }, [name], [])
+        }
+    }
+
+    return null
+}
+
+// V9: the program without the second declaration of a type, which stands on the line, and without its methods, whose code the C# checker reads as little. Null where
+// there is none, where the program keeps more of it by its name, and where the error names something in the type first and not the type. One with type parameters
+// stands among the generic declarations, and its methods there beside it (T19). Of an `enum` it
+// keeps no more: an attribute there is `unknown-name`, and an `impl` for one is read by neither compiler.
+Mended? Dropped(Program p, Fail wrong) {
+    line = wrong.Line
+    mut records = p.Records
+    for i in 0..<records.Count {
+        if records[i].Line == line {
+            id = records[i].Id
+            records.RemoveAt(i)
+            if HoldsMore(p, id) || FirstNamed(wrong) != id {
+                return null
+            }
+
+            return Mended(WithoutMethods(p, id, line) with { Records = records }, [], [])
+        }
+    }
+
+    mut enums = p.Enums
+    for i in 0..<enums.Count {
+        if enums[i].Line == line {
+            id = enums[i].Id
+            enums.RemoveAt(i)
+            return FirstNamed(wrong) == id ? Mended(p with { Enums = enums }, [], []) : null
+        }
+    }
+
+    mut unions = p.Unions
+    for i in 0..<unions.Count {
+        if unions[i].Line == line {
+            id = unions[i].Id
+            unions.RemoveAt(i)
+            if HoldsMore(p, id) || FirstNamed(wrong) != id {
+                return null
+            }
+
+            return Mended(WithoutMethods(p, id, line) with { Unions = unions }, [], [])
+        }
+    }
+
+    for g in p.Generics {
+        if g.Data && g.Of.Line == line {
+            id = g.Of.Id
+            return HoldsMore(p, id) || FirstNamed(wrong) != id ? null : Mended(WithoutMethods(p, id, line), [], [])
+        }
+    }
+
+    return null
+}
+
+// R13, K18: the program without the variable outside every function that may not stand, whose uses say nothing more. Null where the error is of something else, and for
+// a field of an actor, behind whose first such error the C# checker reads no other field of it.
+Mended? Unstated(Program p, Fail wrong) {
+    mut statics = p.Statics
+    for i in 0..<statics.Count {
+        id = statics[i].Id
+        if statics[i].Line == wrong.Line && IsGiven(wrong, id, id) {
+            for r in p.Records {
+                if r.Id == statics[i].Owner && r.Kin.Actor {
+                    return null
+                }
+            }
+
+            statics.RemoveAt(i)
+            return Mended(p with { Statics = statics }, [id], [])
+        }
+    }
+
+    mut states = p.States
+    for i in 0..<states.Count {
+        id = states[i].Id
+        if states[i].Line == wrong.Line {
+            states.RemoveAt(i)
+            return Mended(p with { States = states }, [id], [])
+        }
+    }
+
+    return null
+}
+
+// Whether the generic function has a name of its own in the file, or is the method of a generic `data` type and has no type parameters of its own (T19).
+bool IsNamedGeneric(Emit e, Generic g) {
+    f = g.Of
+    if IsTemplate(f) || IsFolders(f) || f.Place != null || f.Own != 0 || f.Id.Contains("<") || f.Id.Contains(" ") {
+        return false
+    }
+
+    if !IsMethod(g) {
+        return true
+    }
+
+    at = e.GenericAt[f.Id.Split(".")[0]] ?? -1
+    return at >= 0 && e.Generics[at].Data && !IsClassTemplate(e.Generics[at]) && f.Id.Split(".").Count == 2 && IsWrittenOut(MemberName(f))
+}
+
+// Whether the function has a name of its own in the file, or is the method of a type without type parameters that is no interface.
+bool IsOwnName(Emit e, Function f) {
+    if IsTemplate(f) || IsFolders(f) || IsTested(f) || f.Id.Contains("<") || f.Id.Contains(" ") || f.Own != 0 {
+        return false
+    }
+
+    if !f.Id.Contains(".") {
+        return true
+    }
+
+    return e.RecordAt.ContainsKey(OwnerOf(f)) && !IsFace(e, OwnerOf(f)) && TheRecord(e, OwnerOf(f)).Kin.Virtual.Count == 0
+}
+
+bool NamedBefore(List<Field> fields, int at) {
+    for i in 0..<at {
+        if fields[i].Id == fields[at].Id {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a field behind the one at the place has its name, on its line.
+bool IsNamedBehind(List<Field> fields, int at) {
+    for i in (at + 1)..<fields.Count {
+        if fields[i].Id == fields[at].Id && fields[i].Line == fields[at].Line {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool ValuedBefore(List<Choice> values, int at) {
+    for i in 0..<at {
+        if values[i].Id == values[at].Id {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether what a program keeps of a type by its name alone holds the type: a `static` field, an attribute, a condition of a case or an `impl`.
+bool HoldsMore(Program p, string id) {
+    for s in p.Statics {
+        if Stem(s.Owner) == id {
+            return true
+        }
+    }
+
+    for t in p.Tags {
+        if t.Owner == id {
+            return true
+        }
+    }
+
+    return p.Whens.Count > 0 || p.Impls.Count > 0
+}
+
+// The program without the methods of the type's second declaration, which stands on the line, those between it and a third, and without that declaration where it has
+// type parameters.
+Program WithoutMethods(Program p, string id, int line) {
+    mut end = int.MaxValue
+    for r in p.Records {
+        if r.Id == id && r.Line > line && r.Line < end {
+            end = r.Line
+        }
+    }
+
+    for u in p.Unions {
+        if u.Id == id && u.Line > line && u.Line < end {
+            end = u.Line
+        }
+    }
+
+    for g in p.Generics {
+        if g.Data && g.Of.Id == id && g.Of.Line > line && g.Of.Line < end {
+            end = g.Of.Line
+        }
+    }
+
+    mut functions = List<Function>()
+    for f in p.Functions {
+        if !f.Id.StartsWith("{id}.") || f.Line < line || f.Line >= end {
+            functions.Add(f)
+        }
+    }
+
+    mut generics = List<Generic>()
+    for g in p.Generics {
+        its = (g.Data && g.Of.Id == id && g.Of.Line == line) || g.Of.Id.StartsWith("{id}.")
+        if !its || g.Of.Line < line || g.Of.Line >= end {
+            generics.Add(g)
+        }
+    }
+
+    return p with { Functions = functions, Generics = generics }
+}
+
+// V10: the program with an `int` for each type on the line that is none: of a parameter or the result of a function, of a field or a `static` one. Null where the line has no
+// such type, for a constructor and a declaration with type parameters, and for a method whose name a program need not write.
+Mended? Untyped(Emit e, Program p, int line) {
+    mut functions = p.Functions
+    mut given = List<string>()
+    for i in 0..<functions.Count {
+        f = functions[i]
+        if f.Line == line && IsFieldValue(f) && ErrorOfType(e, f.Type, line, false).Line != 0 {
+            functions[i] = f with { Type = IntType() }
+            given.Add(InOne(line, ReturnMark()))
+            continue // the field itself is among those of its type
+        }
+
+        mut params = f.Params
+        mut doubted = List<string>()
+        mut told = List<Fail>()
+        for j in 0..<params.Count {
+            if params[j].Line != line {
+                continue
+            }
+
+            wrong = ErrorOfType(e, params[j].Type, line, true)
+            if wrong.Line != 0 {
+                told.Add(wrong)
+                doubted.Add(InOne(f.Line, params[j].Id))
+                params[j] = params[j] with { Type = IntType(), Default = params[j].Defaulted ? Zero(line) : params[j].Default }
+            }
+        }
+
+        mut result = f.Type
+        wrong = f.Line == line ? ErrorOfType(e, f.Type, line, false) : Fail(0, "", "")
+        if wrong.Line != 0 {
+            told.Add(wrong)
+            doubted.Add(InOne(f.Line, ReturnMark()))
+            doubted.Add(InOne(f.Line, UnsureEnd()))
+            doubted.Add(InOne(f.Line, CasesMark()))
+            result = IntType()
+        }
+
+        if doubted.Count > 0 {
+            if IsConstructor(f) || f.Id.Contains("<") || f.Id.Contains(" ") || IsFolders(f) || f.Own != 0 || !IsWrittenOut(MemberOrName(f)) {
+                return null
+            }
+
+            doubted.Add(MemberOrName(f))
+            functions[i] = f with { Params = params, Type = result }
+            return Mended(p with { Functions = functions }, doubted, told)
+        }
+    }
+
+    mut records = p.Records
+    for i in 0..<records.Count {
+        mut fields = records[i].Fields
+        mut doubted = List<string>()
+        mut told = List<Fail>()
+        for j in 0..<fields.Count {
+            if fields[j].Line != line {
+                continue
+            }
+
+            wrong = ErrorOfType(e, fields[j].Type, line, false)
+            if wrong.Line != 0 {
+                told.Add(wrong)
+                doubted.Add(fields[j].Id)
+                fields[j] = fields[j] with { Type = IntType(), Default = fields[j].Defaulted || fields[j].Body ? Zero(line) : fields[j].Default }
+            }
+        }
+
+        if doubted.Count > 0 {
+            if records[i].Id.Contains("<") {
+                return null
+            }
+
+            doubted.AddRange(given)
+            doubted.AddRange(WithThoseBelow(p, records[i].Id))
+            records[i] = records[i] with { Fields = fields }
+            return Mended(p with { Records = records, Functions = functions }, doubted, told)
+        }
+    }
+
+    mut statics = p.Statics
+    for i in 0..<statics.Count {
+        if statics[i].Line != line || statics[i].Owner.Contains("<") {
+            continue
+        }
+
+        wrong = ErrorOfType(e, statics[i].Type, line, false)
+        if wrong.Line != 0 {
+            statics[i] = statics[i] with { Type = IntType(), Valued = true, Value = Zero(line) }
+            return Mended(p with { Statics = statics }, [statics[i].Id], [wrong])
+        }
+    }
+
+    return null
+}
+
+// The error of a written type, one of a parameter or another, on line 0 where it has none.
+Fail ErrorOfType(Emit e, Type written, int line, bool parameter) => match parameter ? ParameterType(e, written, line) : Resolve(e, written, line) {
+    Type => Fail(0, "", "")
+    Fail f => f
+}
+
+Expr Zero(int line) => Num(line, 0, "", "", "")
+
+// D16, K7: whether the function gives the initial value of a field of a type's body, `Shop.Most=`.
+bool IsFieldValue(Function f) => f.Id.EndsWith("=") && f.Id.Contains(".") && IsWrittenOut(MemberName(f))
+
+string MemberOrName(Function f) => f.Id.Contains(".") ? MemberName(f) : f.Id
+
+// Whether a use of the method names it: an operator, an index and the text of a value are asked without the name.
+bool IsWrittenOut(string name) => name != "Text" && name.Bytes.Count > 0 && IsLetter(name.Bytes[0])
+
+// The type and those that derive from it, a generic one among them, whose constructors take its fields (D6, K6, T19).
+List<string> WithThoseBelow(Program p, string id) {
+    mut names = [id]
+    mut at = 0
+    while at < names.Count {
+        for r in p.Records {
+            if r.Kin.Base == names[at] && !names.Contains(r.Id) {
+                names.Add(r.Id)
+            }
+        }
+
+        for g in p.Generics {
+            if g.Data && g.Whole.Kin.Base != "" && Stem(g.Whole.Kin.Base) == names[at] && !names.Contains(g.Whole.Id) {
+                names.Add(g.Whole.Id)
+            }
+        }
+
+        at = at + 1
+    }
+
+    return names
+}

@@ -1,0 +1,7 @@
+// expect: error unused-variable at 6
+// build: release
+// rules: V5
+
+x = 1
+y = 2
+print(x)

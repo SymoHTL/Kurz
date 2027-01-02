@@ -1,0 +1,9 @@
+// expect: error duplicate-function at 6
+// rules: F12
+
+data Shelf<T>(T First) {
+    pub int Find(T item) => 1
+    pub int Find(T other) => 2
+}
+
+print(Shelf(4).Find(0))

@@ -1,0 +1,680 @@
+// A program's store on a disk that counts what it is asked for and refuses it (`Platter`), and what a block sees beside others.
+
+data HallOn(Platter Disk, Store<Hall> Store)
+
+// the keeper and the actor of the calls in no block, before the tables are registered
+data Bare(Platter Disk, Keeper Keeper, Single One)
+
+Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded ReadOn(Platter disk) {
+    pages = Pages(FarDisk(disk), UsualPage(), 65536L)
+    pages.OpenToRead(Plain)
+    return pages
+}
+
+// of the layouts alone, which a test writes to, and which have none
+Map<string, List<RowIndex>> OfLayouts() {
+    mut all = Map<string, List<RowIndex>>()
+    all[LayoutsTable()] = []
+    return all
+}
+
+Bare BareOne() => BareOn(spawn Platter())
+
+Bare BareOn(Platter disk) {
+    keeper = spawn Keeper(() => {
+        disk.Opens()
+        pages = Pages(FarDisk(disk), UsualPage())
+        pages.Open()
+        return pages
+    }, () => FieldAdder())
+    Opened(keeper) else {
+        else => throw "the store does not open"
+    }
+    return Bare(disk, keeper, spawn Single(keeper, 2, () => ReadOn(disk), () => OfLayouts(), Map<string, TableLayouts>()))
+}
+
+// the store that `KurzDb.Open` makes, but for its disk, fewer actors and no clock
+HallOn OnPlatter() {
+    bare = BareOne()
+    disk = bare.Disk
+    keeper = bare.Keeper
+    kept = RegisteredBy(bare.One, WantedBy<Hall>()) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    layouts = kept.Tables
+    forcer = spawn Forcer(keeper, () => FarDisk(disk))
+    singles = [spawn Single(keeper, 3, () => ReadOn(disk), () => IndexesOf<Hall>(TableWays(layouts)), layouts, forcer)]
+    freeWorkers = spawn FreeWorkers(2)
+    mut workers = List<StoreWorker<Hall>>()
+    for i in 0..<2 {
+        workers.Add(spawn StoreWorker<Hall>(keeper, freeWorkers, i, layouts, () => ReadOn(disk), (on, ways) => TablesOf<Hall>(on, ways), () => IndexesOf<Hall>(TableWays(layouts)), forcer))
+    }
+
+    return HallOn(disk, Store<Hall>(keeper, singles, workers, freeWorkers, layouts, forcer))
+}
+
+// the calls that change something, and a query that does
+enum Changing { Put, Insert, Delete, Add, Block, Update, Sweep }
+
+void | StoreFailed | Unsure Richer(Hall of) {
+    from p in of.People where p.Id <= 2 update p with { Coins = p.Coins + 1 }
+}
+
+void | StoreFailed | Unsure Swept(Hall of) {
+    from p in of.People where p.Id <= 2 && p.Coins == 1 delete
+}
+
+// Changes the rows 1 and 2, of which the first is there and the second is not.
+string Changes(Store<Hall> store, Changing what, bool wait) {
+    people = store.Tables().People
+    match what {
+        Changing.Put => people.Put(Person(1, "Ann", 2), wait) else {
+            StoreFailed f => return "{f.Fault}"
+            Unsure => return "unsure"
+        }
+        Changing.Insert => people.Insert(Person(2, "Ben", 2), wait) else {
+            StoreFailed f => return "{f.Fault}"
+            Unsure => return "unsure"
+        }
+        Changing.Delete => people.Delete(1, wait) else {
+            StoreFailed f => return "{f.Fault}"
+            Unsure => return "unsure"
+        }
+        Changing.Add => people.Add<CoinsAttribute>(1, 1, wait: wait) else {
+            StoreFailed f => return "{f.Fault}"
+            Unsure => return "unsure"
+        }
+        Changing.Block => store.Begin().Write(tx => {
+            tx.People.Put(Person(1, "Ann", 2))
+            tx.People.Put(Person(2, "Ben", 2))
+            return 0
+        }, wait) else {
+            StoreFailed f => return "{f.Fault}"
+            Unsure => return "unsure"
+            GivenUp => return "given up"
+        }
+        Changing.Update => Richer(store.Tables()) else {
+            StoreFailed f => return "{f.Fault}"
+            Unsure => return "unsure"
+        }
+        Changing.Sweep => Swept(store.Tables()) else {
+            StoreFailed f => return "{f.Fault}"
+            Unsure => return "unsure"
+        }
+    }
+    return "in"
+}
+
+// the coins of the rows 1 and 2, -1 for none
+string Stand(Store<Hall> store) {
+    people = store.Tables().People
+    one = people.Get(1) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    two = people.Get(2) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    return "{one?.Coins ?? -1} {two?.Coins ?? -1}"
+}
+
+string After(Changing what) => match what {
+    Changing.Put => "2 -1"
+    Changing.Insert => "1 2"
+    Changing.Delete => "-1 -1"
+    Changing.Add => "2 -1"
+    Changing.Block => "2 2"
+    Changing.Update => "2 -1"
+    Changing.Sweep => "-1 -1"
+}
+
+HallOn WithAnn() {
+    on = OnPlatter()
+    on.Store.Tables().People.Put(Person(1, "Ann", 1)) else {
+        else => throw "no row"
+    }
+    return on
+}
+
+test "a call that changes something waits for the disk unless it says that it does not" within 60s {
+    for what in [Changing.Put, Changing.Insert, Changing.Delete, Changing.Add, Changing.Block] {
+        for wait in [true, false] {
+            on = WithAnn()
+            before = on.Disk.Asked().Forces
+            check(Changes(on.Store, what, wait) == "in")
+            check(on.Disk.Asked().Forces - before == (wait ? 1 : 0))
+            check(Stand(on.Store) == After(what))
+        }
+    }
+
+    // and it waits where it says nothing
+    on = WithAnn()
+    before = on.Disk.Asked().Forces
+    Fine(() => {
+        on.Store.Tables().People.Put(Person(2, "Ben", 2))
+        on.Store.Tables().People.Insert(Person(3, "Cid", 3))
+        on.Store.Tables().People.Delete(3)
+        on.Store.Begin().Write(tx => tx.People.Delete(2)) else {
+            GivenUp => false
+        }
+    })
+    check(on.Disk.Asked().Forces - before == 4)
+}
+
+test "each call and each query tells what the disk refused, or that nobody knows whether its change went in" within 60s {
+    for what in [Changing.Put, Changing.Insert, Changing.Delete, Changing.Add, Changing.Block, Changing.Update, Changing.Sweep] {
+        mut told = Map<string, int>()
+        mut after = 0
+        mut came = true
+        // each write and force of its commit is refused in its turn
+        while came {
+            on = WithAnn()
+            on.Disk.Refuse(after, false)
+            said = Changes(on.Store, what, true)
+            came = on.Disk.Refused()
+            on.Disk.Refuse(-1, false)
+            told[said] = (told[said] ?? 0) + 1
+            check(said == "in" || said == "unsure" || said == "Disk")
+            check(said == "unsure" || Stand(on.Store) == (said == "in" ? After(what) : "1 -1"))
+            check(Stand(on.Store) == After(what) || Stand(on.Store) == "1 -1")
+            after = after + 1
+        }
+
+        check((told["unsure"] ?? 0) >= 1)
+        check((told["Disk"] ?? 0) >= 1)
+    }
+}
+
+test "a store whose disk refuses everything says so at each call, and goes on once it does not" within 60s {
+    on = WithAnn()
+    on.Disk.Break(true)
+    for what in [Changing.Put, Changing.Update, Changing.Sweep] {
+        check(Changes(on.Store, what, true) == "Disk")
+    }
+
+    on.Disk.Break(false)
+    check(Changes(on.Store, Changing.Put, true) == "in")
+    check(Stand(on.Store) == "2 -1")
+}
+
+string CoinsOf(Store<Hall> store) {
+    all = (from p in store.Tables().People.Scan() sum p.Coins) else {
+        StoreFailed f => return "{f.Fault}"
+    }
+    return "{all}"
+}
+
+test "a query tells that its disk cannot be read, and reads once it can" within 60s {
+    on = OnPlatter()
+    for i in 0..<400 {
+        on.Store.Tables().People.Put(Person(i, LongText(i % 7), 1), wait: false) else {
+            else => throw "no row"
+        }
+    }
+
+    on.Disk.Blind(true)
+    check(CoinsOf(on.Store) == "Disk")
+    on.Disk.Blind(false)
+    check(CoinsOf(on.Store) == "400")
+}
+
+string RegisteredOn(Bare bare) {
+    kept = RegisteredBy(bare.One, WantedBy<Hall>()) else {
+        StoreFailed f => return "{f.Fault}"
+    }
+    return kept.Wrong == null ? "in" : "no fit"
+}
+
+// what the one call says that puts the layouts in
+string RegisteredOnce(Bare bare) {
+    kept = bare.One.Register(WantedBy<Hall>()) else {
+        StoreFailed f => return "{f.Fault}"
+        Unsure => return "unsure"
+        Waits => return "waits"
+    }
+    return kept.Wrong == null ? "in" : "no fit"
+}
+
+test "an opening whose commit nobody knows the end of asks once more" within 60s {
+    mut refused = 0
+    mut unsure = 0
+    mut after = 0
+    mut came = true
+    while came {
+        one = BareOne()
+        one.Disk.Refuse(after, false)
+        once = RegisteredOnce(one)
+        came = one.Disk.Refused()
+        bare = BareOne()
+        bare.Disk.Refuse(after, false)
+        check(RegisteredOn(bare) == (once == "unsure" ? "in" : once))
+        bare.Disk.Refuse(-1, false)
+        check(RegisteredOn(bare) == "in")
+        refused = refused + (once == "Disk" ? 1 : 0)
+        unsure = unsure + (once == "unsure" ? 1 : 0)
+        after = after + 1
+    }
+
+    check(refused >= 1)
+    check(unsure >= 1)
+}
+
+test "a damaged layout names its table and no page" within 60s {
+    bare = BareOne()
+    check(RegisteredOn(bare) == "in")
+    bare.One.Put(LayoutsTable(), LayoutPlace("People", 0), [255], false, true) else {
+        else => throw "no row"
+    }
+    RegisteredBy(bare.One, WantedBy<Hall>()) else {
+        StoreFailed f => {
+            check(f.Fault == StoreFault.Damaged)
+            check(f.Why.StartsWith("a layout of the table People: "))
+            check(!f.Why.Contains(" at page "))
+            return
+        }
+    }
+    check(false)
+}
+
+// What an opening says after a change to what the file has of the table `People`.
+string SaidAfter((Single) => void change) {
+    bare = BareOne()
+    check(RegisteredOn(bare) == "in")
+    change(bare.One)
+    return SaidOfFile(bare)
+}
+
+string SaidOfFile(Bare bare) {
+    kept = RegisteredBy(bare.One, WantedBy<Hall>()) else {
+        StoreFailed f => return "{f.Fault}: {f.Why}"
+    }
+    wrong = kept.Wrong
+    return wrong == null ? "in" : "{wrong.Table}.{wrong.Field}"
+}
+
+void PutInLayouts(Single one, int number, Bytes bytes) {
+    one.Put(LayoutsTable(), LayoutPlace("People", number), bytes, false, true) else {
+        else => throw "no row"
+    }
+}
+
+void TakeFromLayouts(Single one, int number) {
+    said = one.Delete(LayoutsTable(), LayoutPlace("People", number), true) else {
+        else => throw "no row"
+    }
+    check(said.Said.Done)
+}
+
+test "a file that has the key of a table without a layout, a layout without the key, or no name of the key is damaged" within 60s {
+    check(SaidAfter(one => TakeFromLayouts(one, -1)) == "Damaged: the table People has a layout and no key")
+    check(SaidAfter(one => TakeFromLayouts(one, 0)) == "Damaged: the table People has a key and no layout")
+    // the same with a key that is not the program's
+    check(SaidAfter(one => {
+        PutInLayouts(one, -1, [0, 2, 73, 100])
+        TakeFromLayouts(one, 0)
+    }) == "Damaged: the table People has a key and no layout")
+    check(SaidAfter(one => {
+        TakeFromLayouts(one, 0)
+        TakeFromLayouts(one, -1)
+    }) == "in")
+
+    // the name of the key's field with its length in front: a length that the file has not the bytes for, by one and by many, and one that it has
+    tooLong = "the name of its field is longer than what the file has of it"
+    check(SaidAfter(one => PutInLayouts(one, -1, [0, 3, 73, 100])) == "Damaged: the key of the table People: {tooLong}")
+    check(SaidAfter(one => PutInLayouts(one, -1, [255, 255, 73, 100])) == "Damaged: the key of the table People: {tooLong}")
+    check(SaidAfter(one => PutInLayouts(one, -1, [0, 2, 73, 100])) == "People.Id")
+    check(SaidAfter(one => PutInLayouts(one, -1, [0])).StartsWith("Damaged: the key of the table People: "))
+    check(SaidAfter(one => PutInLayouts(one, -1, NoKeyBytes())) == "People.")
+}
+
+// A store whose table `People` has this many layouts, all of them the one of the program.
+Bare WithLayouts(int count) {
+    disk = TestDisk(Bytes(), Recorded())
+    PutLayouts(Pages(disk, UsualPage()), count) else {
+        else => throw "no store"
+    }
+    platter = spawn Platter()
+    Replace(platter, disk.Held)
+    return BareOn(platter)
+}
+
+void | Stopped | IoError | Damaged PutLayouts(Pages pages, int count) {
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    rows = tables.Of(LayoutsTable())
+    for w in WantedBy<Hall>() {
+        rows.Put(LayoutPlace(w.Table, -1), w.Key)
+        for i in 0..<(w.Table == "People" ? count : 1) {
+            rows.Put(LayoutPlace(w.Table, i), w.Own)
+        }
+    }
+
+    pages.Commit(tables.Save(), true)
+}
+
+test "a file with more layouts of a table than a row can name is damaged" within 60s {
+    check(SaidOfFile(WithLayouts(Large())) == "in")
+    check(SaidOfFile(WithLayouts(Large() + 1)) == "Damaged: the table People has more than 32768 layouts")
+}
+
+// the bytes of a new store that is encrypted
+Bytes EncryptedOne() {
+    disk = TestDisk(Bytes(), Recorded())
+    OpenKeyed(Pages(disk, UsualPage()), KeyOfTests()) else {
+        else => throw "it does not open"
+    }
+    return disk.Held
+}
+
+void Replace(Platter disk, Bytes other) {
+    disk.Cut(0L) else {
+        else => throw "no cut"
+    }
+    disk.Write(0L, other) else {
+        else => throw "no write"
+    }
+}
+
+test "a store whose file another one took the place of says so" within 60s {
+    // the first worker has the file open, and the second one opens it at its first block
+    on = WithAnn()
+    check(PeopleBy(on.Store.Begin()) == "1")
+    Replace(on.Disk, EncryptedOne())
+    check(PeopleBy(on.Store.Workers[1]).StartsWith("OtherFile: the file at the path of this store is not its own "))
+
+    // the keeper that the disk stopped opens the file again with the key it has, by which the head of another store is damaged
+    stopped = WithAnn()
+    mut turn = 0
+    mut said = ""
+    while said != "unsure" {
+        stopped.Disk.Refuse(turn, false)
+        said = Changes(stopped.Store, Changing.Put, true)
+        stopped.Disk.Refuse(-1, false)
+        turn = turn + 1
+    }
+
+    Replace(stopped.Disk, EncryptedOne())
+    check(Changes(stopped.Store, Changing.Put, true) == "Damaged")
+}
+
+string PeopleBy(StoreWorker<Hall> one) {
+    n = one.Read(s => s.People.Range(0, 100).Count) else {
+        StoreFailed f => return ToldBy(f)
+    }
+    return "{n}"
+}
+
+// takes the program's type, so it works in a block and outside of one
+int | StoreFailed Coins(Hall hall) {
+    mut sum = 0
+    for p in hall.People.Range(0, 100) {
+        sum = sum + p.Coins
+    }
+
+    return sum
+}
+
+test "one function takes the tables of a block and those of outside" within 60s {
+    Fine(() => InBoth(WithAnn().Store))
+}
+
+void | StoreFailed | Unsure InBoth(Store<Hall> store) {
+    inside = store.Begin().Write(tx => {
+        tx.People.Put(Person(2, "Ben", 20))
+        return Coins(tx)
+    }) else {
+        GivenUp => -1
+    }
+    check(inside == 21)
+    check(Coins(store.Tables()) == 21)
+    check(store.Begin().Read(s => Coins(s)) == 21)
+}
+
+test "a block that only reads sees one state while others change it" within 60s {
+    Fine(() => OneState(WithAnn().Store))
+}
+
+void | StoreFailed | Unsure OneState(Store<Hall> store) {
+    beside = spawn Visitor(store)
+    seen = store.Begin().Read(s => {
+        first = Coins(s)
+        if !PutBy(beside, Person(1, "Ann", 5)) || !PutBy(beside, Person(2, "Ben", 7)) {
+            return "not written"
+        }
+
+        return "{first} {s.People.Get(1)?.Coins ?? -1} {s.People.Get(2)?.Coins ?? -1} {Coins(s)}"
+    })
+    check(seen == "1 1 -1 1")
+    check(Coins(store.Tables()) == 12)
+}
+
+test "a worker goes on with what the block before read, and without it after a crash" within 60s {
+    Fine(() => Unasked(WithAnn()))
+}
+
+string FirstCoins(StoreWorker<Hall> one) {
+    coins = one.Read(s => s.People.Get(1)?.Coins ?? -1) else {
+        StoreFailed => return "the disk was asked"
+    }
+    return "{coins}"
+}
+
+void | StoreFailed | Unsure Unasked(HallOn on) {
+    one = on.Store.Workers[0]
+    check(FirstCoins(one) == "1")
+    on.Disk.Blind(true)
+    check(FirstCoins(one) == "1")
+    fell = attempt { CrashesIn(one) } else {
+        Crashed => "crashed"
+    }
+    check(fell == "crashed")
+    check(FirstCoins(one) == "the disk was asked")
+    on.Disk.Blind(false)
+    check(FirstCoins(one) == "1")
+}
+
+string CrashesIn(StoreWorker<Hall> one) {
+    one.Read<int>(s => {
+        throw "a block that crashes"
+    }) else {
+        StoreFailed => return "refused"
+    }
+    return "ended"
+}
+
+test "a copy that crashes ends its call and nothing else: its worker takes the next block at once" within 60s {
+    Fine(() => AfterEachCopy(HallIn("typed-fall.db")))
+    for name in ["typed-fall.db", "typed-copy.db.part"] {
+        Gone(name)
+    }
+}
+
+string CopyIn(StoreWorker<Hall> one, Secret<Bytes> key) {
+    one.Copy(CopyTask("typed-copy.db", key)) else {
+        FileExists => return "a file is there"
+        StoreFailed => return "refused"
+    }
+    return "copied"
+}
+
+void | StoreFailed | Unsure AfterEachCopy(Store<Hall> store) {
+    one = store.Workers[0]
+    store.Tables().People.Put(Person(1, "Ann", 1))
+    began = instant.Now
+    // a restart after each of these would take 12 seconds in all, longer than a call waits
+    for i in 0..<8 {
+        // `CopyTo` holds the key to its length, and a worker that gets another one crashes in the middle of the copy
+        fell = attempt { CopyIn(one, Secret(Filled(Bytes(), 5))) } else {
+            Crashed c => "{c.Reason.Kind}"
+        }
+        check(fell == "CalleeCrashed")
+        check(FirstCoins(one) == "1")
+    }
+
+    check(began.Elapsed < 10s)
+}
+
+vouch pure void Rests(duration time) {
+    Environment.Sleep(time)
+}
+
+// one coin more for Ann, by a block that rests before it ends
+string CoinMore(StoreWorker<Hall> one, duration rest) {
+    one.Write(tx => {
+        tx.People.Put(Person(1, "Ann", (tx.People.Get(1)?.Coins ?? 0) + 1))
+        Rests(rest)
+        return 0
+    }) else {
+        else => return "refused"
+    }
+    return "in"
+}
+
+test "a block whose time is over ends its call, nothing of it is in, and its worker comes back" within 60s {
+    Fine(() => Overdue(HallIn("typed-overdue.db")))
+    Gone("typed-overdue.db")
+}
+
+void | StoreFailed | Unsure Overdue(Store<Hall> store) {
+    one = store.Workers[0]
+    store.Tables().People.Put(Person(1, "Ann", 1))
+    mut said = ""
+    within 300ms {
+        said = attempt { CoinMore(one, 700ms) } else {
+            Crashed c => "{c.Reason.Kind}"
+        }
+    }
+    check(said == "CallTimeout")
+    check(CoinMore(one, 0ms) == "in")
+    check(FirstCoins(one) == "2")
+}
+
+// makes one change that waits for the disk, and tells `To` what its caller hears
+actor Changer(Store<Hall> Of, Hears To) {
+    pub void Does(Changing what) {
+        To.Add(Changes(Of, what, true))
+    }
+
+    pub void Adds(int id) {
+        done = Of.Tables().People.Insert(Person(id, "Cem", 1)) else {
+            StoreFailed f => {
+                To.Add(ToldBy(f))
+                return
+            }
+            Unsure => {
+                To.Add("unsure")
+                return
+            }
+        }
+        To.Add("{done}")
+    }
+}
+
+Hears AddsOne(HallOn on, int id) {
+    to = spawn Hears()
+    c = spawn Changer(on.Store, to)
+    send c.Adds(id)
+    return to
+}
+
+// which commit of all is the newest one, on the disk or not
+long NewestOf(Keeper k) {
+    begun = k.Begin(Seat(97, 0L), null, 0L) else {
+        else => throw "the keeper gives no state"
+    }
+    k.Free(97) else {
+        Waits => throw "it is busy"
+    }
+    return begun.Job.On.View.At.Commit
+}
+
+// adds this row, and gives what its caller hears once the disk is at the force of it, which does not end
+Hears HeldAdd(HallOn on, int id) {
+    begun = on.Disk.Begun()
+    on.Disk.Hold(true)
+    to = AddsOne(on, id)
+    while on.Disk.Begun() == begun {
+        Environment.Sleep(1ms)
+    }
+
+    return to
+}
+
+test "calls that wait for the disk at the same time share a force, all of them at one actor" within 60s {
+    on = WithAnn()
+    newest = NewestOf(on.Store.Keeper)
+    forces = on.Disk.Asked().Forces
+    first = HeldAdd(on, 3)
+    mut others = List<Hears>()
+    for id in 4..9 {
+        others.Add(AddsOne(on, id))
+    }
+
+    // all of them are in the file, and the actor that ran them is free, while the disk has none
+    while NewestOf(on.Store.Keeper) < newest + 7L {
+        Environment.Sleep(1ms)
+    }
+
+    check(Silent(first) && Stand(on.Store) == "1 -1")
+    for h in others {
+        check(Silent(h))
+    }
+
+    on.Disk.Hold(false)
+    check(HeardOf(first) == "true")
+    for h in others {
+        check(HeardOf(h) == "true")
+    }
+
+    check(on.Disk.Asked().Forces == forces + 2)
+}
+
+test "a call whose commit went with a refused force runs again, and one whose force it was is in doubt" within 60s {
+    for what in [Changing.Insert, Changing.Delete, Changing.Add, Changing.Block] {
+        on = WithAnn()
+        on.Disk.Forgets()
+        first = HeldAdd(on, 3)
+        newest = NewestOf(on.Store.Keeper)
+        to = spawn Hears()
+        second = spawn Changer(on.Store, to)
+        send second.Does(what)
+        while NewestOf(on.Store.Keeper) == newest {
+            Environment.Sleep(1ms)
+        }
+
+        on.Disk.Refuse(0, false)
+        on.Disk.Hold(false)
+        check(HeardOf(first) == "unsure" && HeardOf(to) == "in")
+        check(Stand(on.Store) == After(what))
+        there = on.Store.Tables().People.Get(3) else {
+            StoreFailed f => throw ToldBy(f)
+        }
+        check(there == null)
+    }
+}
+
+test "a call that changes nothing for what another one waits for hears nothing before the disk has that" within 60s {
+    for refused in [false, true] {
+        on = WithAnn()
+        on.Disk.Forgets()
+        first = HeldAdd(on, 3)
+        // the row is there, but not on the disk
+        second = AddsOne(on, 3)
+        for _i in 0..<30 {
+            check(Silent(second))
+            Environment.Sleep(1ms)
+        }
+
+        if refused {
+            on.Disk.Refuse(0, false)
+        }
+
+        on.Disk.Hold(false)
+        check(HeardOf(first) == (refused ? "unsure" : "true"))
+        // and where it is gone, this one puts it in
+        check(HeardOf(second) == (refused ? "true" : "false"))
+        there = on.Store.Tables().People.Get(3) else {
+            StoreFailed f => throw ToldBy(f)
+        }
+        check(there?.Name == "Cem")
+    }
+}

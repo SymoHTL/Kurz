@@ -1,0 +1,130 @@
+test "a call on Environment is the runtime's function, and a name it does not have is unknown-name (S13, S14, S23, S28)" {
+    check(Verdict("print(Environment.Args())\n") == "ok true")
+    check(Writes("print(Environment.Args().Count)\n", "@\"rt.sys.Arguments.\"(i32 0, ptr"))
+    check(Writes("print(Environment.Args().Count)\n", "invalid-argument"))
+    check(Verdict("match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n    EnvError x => print(\"\{x} \{x.Kind} \{x.Name}\")\n}\n") == "ok true")
+    check(Writes("match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n    EnvError x => print(x)\n}\n", "@\"rt.sys.Variable.\"(ptr"))
+    // the helper of the error's text is one of its own, and none of a lambda's captures, whose helpers are named `env.` and a number
+    shown = "match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n    EnvError x => print(x)\n}\n"
+    check(Writes(shown, "define internal %kz.str @\"stage1.variable.text.EnvError\"(%\"stage1.d.EnvError\" %a0) \{\n") && !Writes(shown, "stage1.env."))
+    check(Verdict("print(Environment.Variable(\"HOME\"))\n") == "1 unlisted-case")
+    check(Verdict("match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n}\n") == "1 match-not-exhaustive")
+    check(Writes("Environment.Sleep(5ms)\n", "@\"rt.common.Slept.\"(i64 5000000, "))
+    check(Verdict("Environment.Sleep(5)\n") == "1 type-mismatch")
+    check(Verdict("Environment.Sleep()\n") == "1 argument-mismatch")
+    check(Verdict("print(Environment.Args(1))\n") == "1 argument-mismatch")
+    check(Verdict("print(Environment.Variable(1))\n") == "1 type-mismatch")
+    check(Verdict("Environment.Stop()\n") == "1 unknown-name")
+    check(VerdictSeeing("EnvError EnvKind", "data EnvError(int A)\nprint(EnvError(1).A)\n") == "1 redeclared")
+    check(VerdictSeeing("EnvError EnvKind", "enum EnvKind \{ A }\nprint(EnvKind.A)\n") == "1 redeclared")
+}
+
+test "Environment.ProcessorCount is an int read without parentheses, the runtime's count of the cores anew at each read (S34)" {
+    check(Verdict("int n = Environment.ProcessorCount\nprint(n >= 1)\n") == "ok true")
+    check(Writes("print(Environment.ProcessorCount > 0)\n", "= call i32 @\"rt.sys.Cores.\"()"))
+    check(Verdict("T Same<T>(T x) => x\nprint(Same(Environment.ProcessorCount) >= 1)\n") == "ok true")
+    check(Verdict("print(Environment.ProcessorCount())\n") == "1 unknown-name")
+    check(Verdict("print(Environment.Processorcount)\n") == "1 unknown-name")
+    check(Verdict("print(Environment.Processorcount())\n") == "1 unknown-name")
+    check(Verdict("Environment.ProcessorCount = 3\n") == "1 unknown-name")
+    check(Verdict("x = Environment.Args\nprint(x.Count)\n") == "1 syntax")
+    check(Verdict("byte n = Environment.ProcessorCount\nprint(n)\n") == "1 narrowing-conversion")
+}
+
+test "Environment.ProcessPath() gives its cases as a call does, from the runtime's function (S44)" {
+    read = "match Environment.ProcessPath() \{\n    string s => print(s)\n    IoError x => print(\"\{x} [\{x.Path}]\")\n}\n"
+    check(Verdict(read) == "ok true")
+    check(Writes(read, "= call i64 @\"rt.sys.ProcessPath.\"(ptr %"))
+    check(Verdict("string | IoError F() => Environment.ProcessPath()\nprint(F() else \{ IoError => \"\" })\n") == "ok true")
+    check(Verdict("print(Environment.ProcessPath())\n") == "1 unlisted-case")
+    check(Verdict("print(Environment.ProcessPath(1) else \{ IoError => \"\" })\n") == "1 argument-mismatch")
+    check(ErrorText("print(Environment.ProcessPath)\n") == "`Environment.ProcessPath` is a function, and no value stands here (F11)")
+}
+
+test "Environment.CurrentDirectory is read without parentheses and gives its cases as a call does, from the runtime's function (S36)" {
+    read = "match Environment.CurrentDirectory \{\n    string s => print(s)\n    IoError x => print(\"\{x} [\{x.Path}]\")\n}\n"
+    check(Verdict(read) == "ok true")
+    check(Writes(read, "= call i64 @\"rt.sys.CurrentDirectory.\"(ptr %"))
+    check(Verdict("string | IoError F() => Environment.CurrentDirectory\nprint(F() else \{ IoError => \"\" })\n") == "ok true")
+    check(Verdict("print((Environment.CurrentDirectory else \{ IoError => \"\" }).Bytes.Count)\n") == "ok true")
+    check(Verdict("print(Environment.CurrentDirectory)\n") == "1 unlisted-case")
+    check(Verdict("match Environment.CurrentDirectory \{\n    string s => print(s)\n}\n") == "1 match-not-exhaustive")
+    check(Verdict("print(Environment.CurrentDirectory())\n") == "1 unknown-name")
+    check(Verdict("print(Environment.Currentdirectory)\n") == "1 unknown-name")
+
+    // no statement, no place that is assigned and no call that is sent (F5, U14)
+    check(Verdict("string | IoError F() \{\n    Environment.CurrentDirectory\n    return \"a\"\n}\nprint(F() else \{ IoError => \"\" })\n") == "2 syntax")
+    check(Verdict("Environment.CurrentDirectory else \{ IoError => \"\" }\n") == "1 syntax")
+    check(Verdict("print(1)\nEnvironment.CurrentDirectory = \"a\"\n") == "2 syntax")
+    check(Verdict("Environment.CurrentDirectory.X = 1\n") == "1 assign-immutable")
+    check(Verdict("send Environment.CurrentDirectory\n") == "1 syntax")
+
+    // K7: a class's field of that name is the field, which the parser does not know of
+    place = "class Place \{\n    pub string CurrentDirectory = \"a\"\n    pub string Other = \"b\"\n}\n\nclass Site \{\n    Place Environment = Place()\n    pub string Of() => Environment.Other\n}\n\nprint(Site().Of())\n"
+    check(Verdict(place) == "ok true")
+    check(Verdict(place.Replace("Environment.Other", "Environment.CurrentDirectory")).StartsWith("8 not supported"))
+    assigned = "class Place \{\n    pub mut string CurrentDirectory = \"a\"\n    pub mut string Other = \"b\"\n}\n\nclass Site \{\n    Place Environment = Place()\n    pub void Set(string s) \{\n        Environment.Other = s\n    }\n}\n\nSite().Set(\"c\")\n"
+    check(Verdict(assigned) == "ok true")
+    check(Verdict(assigned.Replace("Environment.Other", "Environment.CurrentDirectory")).StartsWith("9 not supported"))
+}
+
+test "Environment.NextSignal is the runtime's wait, whose number is the value's of the enum Signal (S37)" {
+    read = "signal = Environment.NextSignal()\nprint(\"\{signal} \{signal.Number}\")\n"
+    check(Verdict(read) == "ok true")
+    check(Writes(read, "= call i32 @\"rt.common.SignalNext.\"("))
+    arms = "match Environment.NextSignal() \{\n    Signal.HangUp => print(1)\n    Signal.Interrupt => print(2)\n    Signal.Quit => print(3)\n    Signal.Terminate => print(15)\n}\n"
+    check(Verdict(arms) == "ok true")
+    check(Verdict(arms.Replace("    Signal.Quit => print(3)\n", "")) == "1 match-not-exhaustive")
+    check(Verdict("Environment.NextSignal()\nprint(1)\n") == "ok true")
+    check(Verdict("print(Environment.NextSignal(1))\n") == "1 argument-mismatch")
+    check(Verdict("print(Environment.NextSignal)\n") == "1 syntax")
+    check(Verdict("print(Environment.Signal())\n") == "1 unknown-name")
+    check(Verdict("print(Signal.Kill)\n") == "1 unknown-name")
+    check(Verdict("int n = Environment.NextSignal()\nprint(n)\n") == "1 type-mismatch")
+    check(VerdictSeeing("Signal", "enum Signal \{ Red }\nprint(1)\n") == "1 redeclared")
+    check(VerdictSeeing("Signal", "data Signal(int A)\nprint(1)\n") == "1 redeclared")
+
+    // each value is given out by the number the runtime counts it under
+    check(Writes("print(Signal.HangUp.Number)\n", "(i64 1)") && Writes("print(Signal.Interrupt.Number)\n", "(i64 2)"))
+    check(Writes("print(Signal.Quit.Number)\n", "(i64 3)") && Writes("print(Signal.Terminate.Number)\n", "(i64 15)"))
+}
+
+test "the four calls on Path are the library's, which gives the path itself or a string of its own (S35)" {
+    check(Verdict("string p = Path.Combine(Path.GetDirectoryName(\"a\"), Path.GetFileName(\"b\"))\nprint(Path.GetExtension(p))\n") == "ok true")
+    check(Writes("print(Path.GetDirectoryName(\"a/b\"))\n", "= call ptr @\"std.PathFolder.\"(ptr"))
+    check(Writes("print(Path.GetFileName(\"a/b\"))\n", "= call ptr @\"std.PathName.\"(ptr"))
+    check(Writes("print(Path.GetExtension(\"a/b\"))\n", "= call ptr @\"std.PathExtension.\"(ptr"))
+    check(Writes("print(Path.Combine(path2: \"b\", path1: \"a\"))\n", "= call ptr @\"std.PathCombined.\"(ptr"))
+    check(Verdict("print(Path.Combine(\"a\"))\n") == "1 argument-mismatch")
+    check(Verdict("print(Path.Combine(\"a\", \"b\", \"c\"))\n") == "1 argument-mismatch")
+    check(Verdict("print(Path.GetFileName(name: \"a\"))\n") == "1 argument-mismatch")
+    check(Verdict("print(Path.GetFileName(3))\n") == "1 type-mismatch")
+    check(Verdict("print(Path.Join(\"a\", \"b\"))\n") == "1 unknown-name")
+    check(Verdict("print(Path.Separator)\n") == "1 unknown-name")
+    check(Verdict("x = Path\nprint(x)\n") == "1 unknown-name")
+    check(VerdictSeeing("Path", "data Path(string Text)\nprint(Path(\"a\").Text)\n") == "1 redeclared")
+
+    // M7: the first path is read where it stands, so that no arm of the second changes it
+    check(Verdict("mut s = \"a\"\nstring | int F() => 3\nprint(Path.Combine(s, F() else \{\n    int n => \{\n        s = \"c\"\n        \"b\"\n    }\n}))\n") == "5 changed-while-held")
+    check(Verdict("class Site \{\n    string Path = \"a\"\n    pub int Of() => Path.Bytes.Count\n}\n\nprint(Site().Of())\n") == "ok true")
+}
+
+test "no path goes on after Environment.Exit, as after a throw (S23, F3)" {
+    check(Writes("Environment.Exit(3)\n", "  call void @\"rt.sys.Exit.\"(i32 3)\n  unreachable\n"))
+    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    Environment.Exit(1)\n}\nprint(F(1))\n") == "ok true")
+    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    Environment.Sleep(1ms)\n}\nprint(F(1))\n") == "1 missing-return")
+    check(Verdict("string? s = args.Count > 5 ? \"a\" : null\nif s == null \{\n    Environment.Exit(2)\n}\nprint(s.Bytes.Count)\n") == "ok true")
+    check(Verdict("Environment.Exit(\"a\")\n") == "1 type-mismatch")
+    check(Verdict("Environment.Exit(5L)\n") == "1 narrowing-conversion")
+}
+
+test "Hex.Decode is the library's, a union of the bytes and HexError (H7)" {
+    decoded = "match Hex.Decode(\"0a\") \{\n    Bytes b => print(b)\n    HexError x => print(\"\{x} \{x.Kind} \{x.At}\")\n}\n"
+    check(Verdict(decoded) == "ok true")
+    check(Writes(decoded, "@\"std.HexDecode.\"(ptr"))
+    check(Writes("{decoded}{decoded}", "@\"stage1.hex.digits\" = private unnamed_addr constant [256 x i8] [i8 255, "))
+    check(Verdict("print(Hex.Decode(1))\n") == "1 type-mismatch")
+    check(Verdict("print(Hex.Decode())\n") == "1 argument-mismatch")
+    check(Verdict("print(Hex.Encode([byte(1)]))\n") == "ok true")
+    check(VerdictSeeing("HexError HexKind", "data HexError(int A)\nprint(HexError(1).A)\n") == "1 redeclared")
+}

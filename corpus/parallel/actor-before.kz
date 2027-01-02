@@ -1,0 +1,28 @@
+// expect: output
+// | 7
+// | 16
+// rules: Z1, Z5
+
+actor Counter {
+    mut int count = 0
+
+    pub int Bump(int amount) {
+        count = count + amount
+        return count
+    }
+}
+
+// an actor spawned before the block crosses into the statements by its reference, and keeps running after them
+k = spawn Counter()
+parallel {
+    a = k.Bump(3)
+    b = k.Bump(4)
+}
+
+if a > b {
+    print(a)
+} else {
+    print(b)
+}
+
+print(k.Bump(9))

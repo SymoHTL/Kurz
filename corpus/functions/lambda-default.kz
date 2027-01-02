@@ -1,0 +1,8 @@
+// expect: error syntax at 7
+// rules: D11
+
+int Twice(int n = 1) => n * 2
+
+print(Twice())
+twice = (int n = 1) => n * 2
+print(twice(3))

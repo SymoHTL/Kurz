@@ -1,0 +1,90 @@
+// expect: output
+// | 2
+// | 4
+// | true
+// | 4
+// | 4
+// | 3
+// | 3
+// | a list of 2 1
+// rules: M7
+
+// a value read by the name of a `mut` parameter stays what it was where code of the same expression gives the place it names, a field of an
+// instance, another value
+data T(List<int> Ns) {
+    pub int Gone(Keeper k) {
+        k.D = T([3])
+        return Ns.Count + Ns[0]
+    }
+}
+
+class Cell {
+    pub mut List<int> Ns = [1, 2]
+
+    pub int Gone(Keeper k) {
+        k.C = Cell()
+        return Ns.Count + Ns[0]
+    }
+}
+
+class Keeper {
+    pub mut List<int> Ns = [1, 2]
+    pub mut string S = "a list of {1 + 1}"
+    pub mut T D = T([1, 2])
+    pub mut Cell C = Cell()
+
+    pub int Item() => ItemOf(mut Ns, this)
+
+    pub int Passed() => PassedTo(mut Ns, this)
+
+    pub bool Has() => HasOne(mut Ns, this)
+
+    pub int Called() => Calling(mut Ns, this)
+
+    pub int Field() => FieldOf(mut D, this)
+
+    pub int Data() => OfData(mut D, this)
+
+    pub int Class() => OfClass(mut C, this)
+
+    pub string Text() => TextOf(mut S, this)
+}
+
+int Dropped(Keeper k) {
+    k.Ns = [5, 6]
+    k.S = "another text of {2 + 2}"
+    k.D = T([4])
+    return 1
+}
+
+int Sum(List<int> xs, int n) => xs.Count + xs[0] + n
+
+int Late(List<int> xs, Keeper k) {
+    n = Dropped(k)
+    return xs.Count + xs[0] + n
+}
+
+int ItemOf(mut List<int> xs, Keeper k) => xs[Dropped(k)]
+
+int PassedTo(mut List<int> xs, Keeper k) => Sum(xs, Dropped(k))
+
+bool HasOne(mut List<int> xs, Keeper k) => xs.Contains(Dropped(k))
+
+int Calling(mut List<int> xs, Keeper k) => Late(xs, k)
+
+int FieldOf(mut T d, Keeper k) => Sum(d.Ns, Dropped(k))
+
+int OfData(mut T d, Keeper k) => d.Gone(k)
+
+int OfClass(mut Cell c, Keeper k) => c.Gone(k)
+
+string TextOf(mut string s, Keeper k) => "{s} {Dropped(k)}"
+
+print(Keeper().Item())
+print(Keeper().Passed())
+print(Keeper().Has())
+print(Keeper().Called())
+print(Keeper().Field())
+print(Keeper().Data())
+print(Keeper().Class())
+print(Keeper().Text())

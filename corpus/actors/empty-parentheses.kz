@@ -1,0 +1,17 @@
+// expect: output
+// | 1
+// | 2
+// rules: U1
+
+actor Desk() {
+    mut int calls = 0
+
+    pub int Ask() {
+        calls = calls + 1
+        return calls
+    }
+}
+
+desk = spawn Desk()
+print(desk.Ask())
+print(desk.Ask())

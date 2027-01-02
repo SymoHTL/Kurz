@@ -1,0 +1,822 @@
+// ---- every mistake in the text of a program ---------------------------------------------------------------------------------------------------
+//
+// E1: a build gives every error, each mistake in the text of the program's files among them (issue K1442). A program without one is read once, and its
+// first mistake ends that reading. The files are read again then, by a reading that tells the mistake and goes on: the lexer behind the text that no
+// rule gives a meaning, and the parser behind the statement, as the C# compiler's `Lexer` and `Parser` go on. Nothing is made of what that reading
+// reads. It can tell fewer mistakes than the C# compiler: a statement gives its first one alone, a template and its uses among them.
+//
+// The parser ends at each mistake as ever. The statement with it, the innermost one where its blocks hold others, goes out of the tokens, and the
+// declaration around it is read again, so that the functions of the parser know nothing of this reading and take no more of the stack (issue K958).
+
+// The mistakes told so far, the lines on which the lexer met one, where a `syntax` of the parser would be a second error for one text, and of `All` those in the functions
+// that a template declares, at the template and at its uses.
+class Mistakes(mut List<Fail> All, mut Map<int, int> Bad, mut List<Fail> OfTemplates, mut List<Fail> OfUses)
+
+// The brackets open at a place of a statement: the parentheses and brackets behind the last open brace (`Inside`), those before it, and the braces.
+data OpenHere(int Inside, int Around, int Braces)
+
+// Where the statement of a file that holds a token starts (`Top`), the brace of the innermost block around the token (`Block`), -1 for none, and how
+// many blocks are open around it.
+data AroundToken(int Top, int Block, int Blocks)
+
+// Whether a mistake is one of the text. What else the parser of this compiler refuses, the checker of the other does, which reads no program with such a
+// mistake, and so are the forms that this compiler does not read.
+bool IsOfText(Fail f) => Has(["syntax", "semicolon", "braces-required", "unknown-escape", "block-indentation", "reserved-word", "label-not-loop", "keyword-no-match", "keyword-redefined", "keyword-jump", "keyword-place"], f.Id) && !(from text in OfMeaning() any f.Text.Contains(text))
+
+// What a `syntax` says that the checker of the C# compiler tells, and not its parser.
+List<string> OfMeaning() => [
+    "is a type, and no value stands here", "has no meaning before a function of a file", "is a function, and no value stands here", "`void` is no type of a", "used as a value is an expression", "used as a value has an arm", "which has no constructor to take them",
+    "lists the signatures of its methods alone (K7)", "a test's name is its own", "a data type has one base", "is no member of its body", "a `static` method takes no `mut`",
+    "an arm of `else` names a case type", "takes no type arguments (T19; E4", "type argument (M9, T17; E4", "type arguments (M9, T17; E4",
+    "expected a name after the type, found `}`", "expected a name after the type, found line break", "a value on its own is none", "before a class is text no rule gives a meaning", "expected `(`, found `<`", "has a body, which opens on the line of its signature (K7, F2",
+]
+
+// The sign of a token that stands for text no rule gives a meaning, which no construct takes.
+string WrongSign() => "\0"
+
+// The place behind the text at `at` that the lexer cannot read (`f`), for which a token stands then; where the first mistake ends the reading, `f` itself.
+// A run of such text on one line is one mistake.
+int | Fail PastWrong(Mistakes? told, Fail f, Bytes source, int at, mut int line, mut List<Token> tokens) {
+    if told == null {
+        return f
+    }
+
+    n = tokens.Count
+    if n == 0 || tokens[n - 1].Line != line || !IsSign(tokens[n - 1], WrongSign()) {
+        told.All.Add(f)
+    }
+
+    told.Bad[line] = 1
+    told.Bad[f.Line] = 1
+    tokens.Add(Token(Tk.Sign, WrongSign(), line))
+    end = WrongEnd(source, at)
+    for i in at..<end {
+        if source[i] == 10 {
+            line = line + 1
+        }
+    }
+
+    return end
+}
+
+// Where the text that starts at a place and that the lexer cannot read ends.
+int WrongEnd(Bytes source, int at) {
+    c = source[at]
+    if c == 34 || (c == 114 && AtRaw(source, at + 1)) {
+        return LiteralEnd(source, at)
+    }
+
+    mut i = at + 1
+    if c == 39 {
+        while i < source.Count && source[i] != 10 {
+            if source[i] == 39 {
+                return i + 1
+            }
+
+            i = i + (source[i] == 92 && i + 1 < source.Count && source[i + 1] != 10 ? 2 : 1)
+        }
+
+        return i
+    }
+
+    if !InWord(c) && c != 46 {
+        return i
+    }
+
+    while i < source.Count && (InWord(source[i]) || (IsDigit(c) && source[i] == 46 && i + 1 < source.Count && IsDigit(source[i + 1]))) {
+        i = i + 1
+    }
+
+    return i
+}
+
+// L9: whether a byte belongs to a word, one of a wider alphabet and C#'s `@` among them.
+bool InWord(byte c) => IsLetter(c) || IsDigit(c) || c > 127 || c == 64
+
+// Where the string literal that starts at a place ends, whatever is wrong in it: behind its closing quotes, at the end of its line where they are
+// missing there, and at the end of the file where those of a block are.
+int LiteralEnd(Bytes source, int at) {
+    n = source.Count
+    mut i = at
+    mut marks = 0
+    if source[i] == 114 {
+        i = i + 1
+        while i < n && source[i] == 35 {
+            marks = marks + 1
+            i = i + 1
+        }
+    }
+
+    plain = i > at
+    // L20: no block opens behind `r#`, whose text stands on one line
+    if marks == 0 && i + 2 < n && source[i + 1] == 34 && source[i + 2] == 34 {
+        mut from = i + 3
+        mut beside = false // L13: text beside the opening quotes, with whose mistake more than three closing quotes go
+        while from < n && source[from] != 10 {
+            if AtQuotes(source, from, n) {
+                return PastQuotes(source, from + 3)
+            }
+
+            beside = beside || (source[from] != 32 && source[from] != 9 && source[from] != 13)
+            from = from + 1
+        }
+
+        while from < n {
+            mut here = from + 1
+            while here < n && (source[here] == 32 || source[here] == 9) {
+                here = here + 1
+            }
+
+            if AtQuotes(source, here, n) {
+                return beside ? PastQuotes(source, here + 3) : here + 3
+            }
+
+            from = here
+            while from < n && source[from] != 10 {
+                from = from + 1
+            }
+        }
+
+        return n
+    }
+
+    i = i + 1
+    mut holes = 0
+    while i < n && source[i] != 10 {
+        c = source[i]
+        if c == 34 && holes > 0 {
+            i = LiteralEnd(source, i)
+        } else if c == 34 && MarksAt(source, i + 1) >= marks {
+            return i + 1 + marks
+        } else if c == 92 && !plain && i + 1 < n && source[i + 1] != 10 {
+            i = i + 2
+        } else {
+            holes = plain ? 0 : c == 123 ? holes + 1 : c == 125 && holes > 0 ? holes - 1 : holes
+            i = i + 1
+        }
+    }
+
+    return i
+}
+
+// The `#` from a place on.
+int MarksAt(Bytes source, int at) {
+    mut i = at
+    while i < source.Count && source[i] == 35 {
+        i = i + 1
+    }
+
+    return i - at
+}
+
+// The place behind the `"` that stand at one.
+int PastQuotes(Bytes source, int at) {
+    mut i = at
+    while i < source.Count && source[i] == 34 {
+        i = i + 1
+    }
+
+    return i
+}
+
+// The place of the token that a mistake is at, which the parser may have taken before it told the mistake: the one its text names, and the end of the
+// line that the mistake names where a later line starts at the cursor.
+int FoundAt(List<Token> tokens, int pos, Fail f) {
+    if pos == 0 || f.Text.Contains("found {FoundText(tokens[pos])}") {
+        return pos
+    }
+
+    past = tokens[pos - 1].Kind == Tk.Newline && f.Line < tokens[pos].Line
+    return past || f.Text.Contains("found {FoundText(tokens[pos - 1])}") ? pos - 1 : pos
+}
+
+// Whether the line's end at a place ends a statement: none where the line goes on behind an operator, a `,` or a `=>` (L4).
+bool EndsLine(List<Token> tokens, int at) {
+    if tokens[at].Kind != Tk.Newline {
+        return false
+    }
+
+    mut i = at - 1
+    while i >= 0 && tokens[i].Kind == Tk.Newline {
+        i = i - 1
+    }
+
+    return i < 0 || !IsOpenAt(tokens[i]) || (IsSign(tokens[i], ">") && AmongTypes(tokens, i - 1)) || IsSign(tokens[i], "?") || IsSign(tokens[i], "\{")
+}
+
+// Where the statement of the file that holds the token at `at` starts, from `start` on, where one does, and the `\{` of the innermost block, body or list of arms around
+// that token, -1 where it stands in none: no brace behind `with` and none of an enum's names, which hold no statements.
+AroundToken AroundAt(List<Token> tokens, int start, int at) {
+    mut top = start
+    mut opened = List<int>()
+    for i in start..<at {
+        t = tokens[i]
+        if opened.Count == 0 && EndsLine(tokens, i) {
+            top = i + 1
+        } else if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            opened.Add(i)
+        } else if IsSign(t, "}") {
+            while opened.Count > 0 && !IsSign(tokens[opened[opened.Count - 1]], "\{") {
+                opened.RemoveAt(opened.Count - 1)
+            }
+
+            if opened.Count > 0 {
+                opened.RemoveAt(opened.Count - 1)
+            }
+        } else if (IsSign(t, ")") || IsSign(t, "]")) && opened.Count > 0 && !IsSign(tokens[opened[opened.Count - 1]], "\{") {
+            opened.RemoveAt(opened.Count - 1)
+        }
+    }
+
+    blocks = from i in opened where IsSign(tokens[i], "\{") && !OfNames(tokens, i) select i
+    return AroundToken(top, blocks.Count == 0 ? -1 : blocks[blocks.Count - 1], blocks.Count)
+}
+
+// Whether the brace at a place opens what stands behind `with` or `select` or the names of an enum or of a flags type, between which a line's end ends nothing (L4).
+bool OfNames(List<Token> tokens, int at) => at > 0 && (IsWord(tokens[at - 1], "with") || IsWord(tokens[at - 1], "select") || (at > 1 && tokens[at - 1].Kind == Tk.Word && (IsWord(tokens[at - 2], "enum") || IsWord(tokens[at - 2], "flags"))))
+
+// Tells the mistake of a file whose reading it ended, and takes the statement with it out of the tokens; where the declaration around it starts, from which
+// the file is read again, and -1 where nothing is left to read. The reading started at `start`, and the file ends at the line `last`.
+int WithoutWrong(Cursor c, Mistakes told, Fail met, int start, int last) {
+    words = from k in c.Words.All where k.Wrong.Line != 0 && k.Wrong.Id == met.Id && k.Wrong.Line == met.Line && k.Wrong.Text == met.Text select k.Word
+    if words.Count > 0 {
+        if !told.Bad.ContainsKey(met.Line) && !(from f in told.All any f.Line == met.Line && f.Text == met.Text) {
+            told.All.Add(met)
+        }
+
+        return WithoutKeyword(c, words, start)
+    }
+
+    mut at = Max(start, FoundAt(c.Tokens, c.Pos, met))
+    atEnd = c.Tokens[at].Kind == Tk.End && met.Text.EndsWith("found end of file")
+    f = atEnd ? met with { Line = last } : met
+    mut around = AroundAt(c.Tokens, start, at)
+    if (f.Id != "syntax" && f.Id != "braces-required") || !told.Bad.ContainsKey(f.Line) {
+        told.All.Add(f)
+    }
+
+    if PutRight(c, at, f) {
+        return f.Text.Contains("the loop's block") ? start : around.Top // whose loop stands before the `else`
+    }
+
+    if around.Blocks == 0 && f.Text == "expected an expression, found `}`" && at > start && !IsOpenAt(Beside(c.Tokens, at, -1)) {
+        TakeOut(c, at, StatementEnd(c.Tokens, at + 1, 0, 0), false) // the statement before it is right, and the brace closes no block
+        return around.Top
+    }
+
+    mut from = around.Block < 0 ? around.Top : LineStart(c.Tokens, around.Block, at)
+    if !atEnd && (c.Tokens[from].Line > f.Line || c.Tokens[at].Line < f.Line) {
+        // the mistake is one of a line that the cursor is behind, or before
+        for i in start..<c.Tokens.Count {
+            if c.Tokens[i].Line == f.Line && !Ends(c.Tokens[i]) {
+                at = i
+                break
+            }
+        }
+
+        around = AroundAt(c.Tokens, start, at)
+        from = around.Block < 0 ? around.Top : LineStart(c.Tokens, around.Block, at)
+    }
+
+    if c.Tokens[at].Kind == Tk.End {
+        // each block that the file's end leaves open is a mistake of its own
+        open = Unfinished(c, c.Tokens[at]) with { Line = last }
+        for i in 0..<around.Blocks {
+            if i > 0 || f.Text != open.Text {
+                told.All.Add(open)
+            }
+        }
+
+        return -1
+    }
+
+    here = OpenAt(c.Tokens, from, at)
+    all = here.Inside + here.Around + here.Braces
+    closes = f.Text.StartsWith("expected `)`") || f.Text.StartsWith("expected `]`") || f.Text.StartsWith("expected `}`")
+    counted = closes ? Max(0, all - 1) : all
+    mut end = StatementEnd(c.Tokens, at, here.Inside > counted && ClosesAhead(c.Tokens, at, here.Inside) ? here.Inside : counted, here.Braces)
+    if end == from {
+        end = end + 1
+    }
+
+    // C1: a block that opens on the line after its head is read there, once the lines' ends before it are gone
+    if f.Id == "braces-required" {
+        below = Below(c.Tokens, at)
+        if below > at {
+            TakeOut(c, at, below, false)
+            JoinElse(c, BracketEnd(c.Tokens, at))
+            return around.Top
+        }
+    }
+
+    TakeOut(c, from, end, OpenAt(c.Tokens, from, end).Inside > 0)
+    return around.Top
+}
+
+// J1, J2: takes a keyword whose declaration has a mistake out of the tokens from a place on, with the statements that use it, by its words: what follows its pattern
+// is not known. Where it starts, from which the file is read again, and -1 where no such token stands there.
+int WithoutKeyword(Cursor c, List<string> words, int start) {
+    mut i = start
+    mut taken = false
+    while c.Tokens[i].Kind != Tk.End {
+        if StartsKeyword(c.Tokens, i) && Has(words, c.Tokens[i + 1].Text) {
+            mut open = i + 2
+            while !Ends(c.Tokens[open]) && !IsSign(c.Tokens[open], "\{") {
+                open = open + 1
+            }
+
+            TakeOut(c, i, Ends(c.Tokens[open]) ? open : BracketEnd(c.Tokens, open), false)
+            taken = true
+        } else if c.Tokens[i].Kind == Tk.Word && Has(words, OutOfFolder(c.Tokens[i].Text)) {
+            around = AroundAt(c.Tokens, start, i)
+            from = around.Block < 0 ? around.Top : LineStart(c.Tokens, around.Block, i)
+            here = OpenAt(c.Tokens, from, i)
+            TakeOut(c, from, Max(StatementEnd(c.Tokens, i, here.Inside + here.Around + here.Braces, here.Braces), i + 1), false)
+            taken = true
+            i = from
+        } else {
+            i = i + 1
+        }
+    }
+
+    return taken ? start : -1
+}
+
+// Whether the mistake at a place leaves what stands around it as it is: a `;` ends its statement all the same (L5), and a core word, or one that means something else
+// in the file, is the name in whose place it stands (L12, V9). Puts the end of a line for the first and another name for the second.
+bool PutRight(Cursor c, int at, Fail f) {
+    if f.Id == "semicolon" {
+        mut i = at > 0 && IsSign(c.Tokens[at - 1], ";") ? at - 1 : at
+        from = i
+        while IsSign(c.Tokens[i], ";") {
+            c.Tokens[i] = Token(Tk.Newline, "", c.Tokens[i].Line)
+            i = i + 1
+        }
+
+        return i > from
+    }
+
+    if f.Text.StartsWith("`else` follows the closing brace") {
+        // C2: the block behind it is read, as one of its own or as the loop's arms
+        word = at > 0 && IsWord(c.Tokens[at - 1], "else") ? at - 1 : at
+        body = Below(c.Tokens, word + 1)
+        if !IsWord(c.Tokens[word], "else") || (body == 0 && !IsWord(c.Tokens[word + 1], "if")) {
+            return false
+        }
+
+        loop = LoopBefore(c.Tokens, word)
+        if body > 0 {
+            TakeOut(c, loop < 0 ? word : word + 1, body, false)
+        } else if loop < 0 {
+            TakeOut(c, word, word + 1, false) // behind a loop the `else` stays, whose arms stand between braces
+        }
+
+        if loop >= 0 {
+            TakeOut(c, loop, word, false)
+        }
+
+        return true
+    }
+
+    if f.Id == "label-not-loop" && f.Text.Contains("stands before what is no loop") {
+        // C12: what the label stands before is read without it
+        mut i = at
+        while i > 0 && !IsLabel(c.Tokens, i, f) {
+            i = i - 1
+        }
+
+        if i > 0 {
+            TakeOut(c, i - 1, i + 1, false)
+        }
+
+        return i > 0
+    }
+
+    if f.Text.Contains("before a function declared in a block") || f.Text.Contains("no variable around it, with no word before it") {
+        // F20: the function is read without the words before it
+        mut i = Max(0, at - 1)
+        while c.Tokens[i].Line <= f.Line && c.Tokens[i].Kind != Tk.End && !IsBeforeMember(c.Tokens[i]) {
+            i = i + 1
+        }
+
+        mut end = i
+        while IsBeforeMember(c.Tokens[end]) {
+            end = end + 1
+        }
+
+        TakeOut(c, i, end, false)
+        return end > i
+    }
+
+    if f.Id != "reserved-word" && f.Id != "redeclared" {
+        return false
+    }
+
+    typed = f.Text.EndsWith("a name after the type")
+    for i in Max(1, at - 2)..<Min(c.Tokens.Count, at + 3) {
+        t = c.Tokens[i]
+        before = c.Tokens[i - 1]
+        fits = typed ? TypeMayEnd(before) : i == at || i == at - 1
+        if fits && t.Kind == Tk.Word && f.Text.StartsWith("`{t.Text}` ") {
+            c.Tokens[i] = t with { Text = f.Text.EndsWith("the name of the type") ? "Reserved" : "reserved", Reserved = false, Typed = false, Raw = Spelling(t.Text) }
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether the token at a place is the `:` of the label that the mistake names (C12).
+bool IsLabel(List<Token> tokens, int at, Fail f) => IsSign(tokens[at], ":") && tokens[at - 1].Line == f.Line && f.Text.StartsWith("the label `{tokens[at - 1].Text}` ")
+
+// Whether the token is a word that has a meaning before a member or a declaration of the file, and none before a function of a block (F20).
+bool IsBeforeMember(Token t) => t.Kind == Tk.Word && Has(["static", "pub", "prot", "mut", "virtual", "override", "internal", "closed"], t.Text)
+
+// Whether a type may end with the token.
+bool TypeMayEnd(Token t) => IsTypeWord(t) || IsWord(t, "void") || IsCapital(t) || IsSign(t, ">") || IsSign(t, "?") || IsSign(t, "*") || IsSign(t, "]") || IsSign(t, ")") || NamesUnseen(t)
+
+
+// Where the statement that holds the token at `at` starts: behind the last line's end between the lines of its block, which opens at `open`.
+int LineStart(List<Token> tokens, int open, int at) {
+    mut start = open + 1
+    mut deep = 0
+    for i in (open + 1)..<at {
+        t = tokens[i]
+        if deep == 0 && EndsLine(tokens, i) {
+            start = i + 1
+        } else if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            deep = deep + 1
+        } else if IsCloser(t) {
+            deep = Max(0, deep - 1)
+        }
+    }
+
+    return start
+}
+
+// What the tokens from one place to another leave open.
+OpenHere OpenAt(List<Token> tokens, int start, int at) {
+    mut outside = List<int>()
+    mut open = 0
+    for i in start..<at {
+        t = tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") {
+            open = open + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") {
+            open = Max(0, open - 1)
+        } else if IsSign(t, "\{") {
+            outside.Add(open)
+            open = 0
+        } else if IsSign(t, "}") && outside.Count > 0 {
+            open = outside[outside.Count - 1]
+            outside.RemoveAt(outside.Count - 1)
+        }
+    }
+
+    mut around = 0
+    for n in outside {
+        around = around + n
+    }
+
+    return OpenHere(open, around, outside.Count)
+}
+
+// Whether so many parentheses and brackets close behind a place, before the block around them ends; a block that opens behind it is passed over.
+bool ClosesAhead(List<Token> tokens, int at, int opened) {
+    mut open = opened
+    mut deep = 0
+    mut i = at
+    while tokens[i].Kind != Tk.End {
+        t = tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") {
+            open = open + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") {
+            open = open - 1
+            if open == 0 {
+                return true
+            }
+        } else if IsSign(t, "\{") {
+            deep = deep + 1
+        } else if IsSign(t, "}") {
+            if deep == 0 {
+                return false
+            }
+
+            deep = deep - 1
+        }
+
+        i = i + 1
+    }
+
+    return false
+}
+
+// Where a statement with a mistake at a place ends, as the C# parser's `Recover` finds it: at the end of its line once what it opened is closed, `braces` of
+// them braces that are no block's, behind a block that it opened with the `else` that follows, and at the `}` of the block around it.
+int StatementEnd(List<Token> tokens, int at, int opened, int braces) {
+    mut open = opened
+    mut left = braces
+    mut deep = 0
+    mut i = at
+    while tokens[i].Kind != Tk.End {
+        t = tokens[i]
+        if deep == 0 && open == 0 && (t.Kind == Tk.Newline || (i > at && BeginsLine(tokens, i))) {
+            return i
+        }
+
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") {
+            open = open + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") {
+            open = Max(0, open - 1)
+        } else if IsSign(t, "\{") {
+            deep = deep + 1
+        } else if IsSign(t, "}") && deep > 0 {
+            deep = deep - 1
+            if deep == 0 && open == 0 && !IsWord(tokens[i + 1], "else") {
+                return i + 1
+            }
+        } else if IsSign(t, "}") {
+            if left == 0 {
+                return i
+            }
+
+            left = left - 1
+            open = Max(0, open - 1)
+        }
+
+        i = i + 1
+    }
+
+    return i
+}
+
+// Whether a token is the first of its line, no end of a line before it where that one ends nothing (L4).
+bool BeginsLine(List<Token> tokens, int at) => tokens[at - 1].Kind != Tk.Newline && tokens[at].Line > tokens[at - 1].Line + LinesWithin(tokens[at - 1])
+
+// The brace that opens on a line after the one that ends at a place, 0 where none does.
+int Below(List<Token> tokens, int at) {
+    mut i = at
+    while tokens[i].Kind == Tk.Newline {
+        i = i + 1
+    }
+
+    return IsSign(tokens[i], "\{") ? i : 0
+}
+
+// C2, E1: the `else` on a line behind the block that ends before a place stands on the line of its brace then, with its own block: an `if` whose block was told is one
+// mistake. An `if` behind it is one of its own.
+void JoinElse(Cursor c, int end) {
+    mut word = Max(0, end)
+    while word > 0 && c.Tokens[word].Kind == Tk.Newline {
+        word = word + 1
+    }
+
+    if word > 0 && IsWord(c.Tokens[word], "else") {
+        body = Below(c.Tokens, word + 1)
+        if body > word + 1 {
+            TakeOut(c, word + 1, body, false)
+        }
+
+        TakeOut(c, end, word, false)
+    }
+}
+
+// The place behind the brace that closes the block of a `for` on the line before a place, -1 where no such block ends there (S16).
+int LoopBefore(List<Token> tokens, int at) {
+    mut i = at - 1
+    while i > 0 && tokens[i].Kind == Tk.Newline {
+        i = i - 1
+    }
+
+    if i <= 0 || !IsSign(tokens[i], "}") {
+        return -1
+    }
+
+    end = i + 1
+    mut deep = 0
+    while i > 0 {
+        deep = deep - Nests(tokens[i])
+        if deep == 0 && (IsWord(tokens[i], "for") || tokens[i - 1].Kind == Tk.Newline) {
+            return IsWord(tokens[i], "for") ? end : -1
+        }
+
+        i = i - 1
+    }
+
+    return IsWord(tokens[0], "for") ? end : -1
+}
+
+// Takes the tokens from one place to another out. Where they left a parenthesis open (`open`), between which the lexer took no line's end, those behind them get
+// the ends of their lines anew (L4).
+void TakeOut(Cursor c, int from, int to, bool open) {
+    old = c.Tokens
+    mut made = old[0..<from]
+    if open {
+        mut around = List<string>()
+        for i in 0..<from {
+            Nest(mut around, old, i)
+        }
+
+        mut tail = List<Token>()
+        for i in to..<old.Count {
+            inside = around.Count > 0 && around[around.Count - 1] != "\{"
+            if !inside && i > to && BeginsLine(old, i) && !IsSign(old[i], ".") && !IsSign(old[i], "?.") {
+                tail.Add(Token(Tk.Newline, "", old[i - 1].Line))
+            }
+
+            Nest(mut around, old, i)
+            tail.Add(old[i])
+        }
+
+        made.AddRange(TypesJoined(tail))
+    } else {
+        made.AddRange(old[to..<old.Count])
+    }
+
+    // J1: the declarations of keywords behind the place, each found by its first byte
+    mut starts = Map<int, int>()
+    mut moved = Map<string, int>()
+    for place, k in c.Words.Starts {
+        at = int.Parse(place) else {
+            ParseError => 0
+        }
+        if at < from {
+            moved[place] = k
+        } else if at >= to {
+            starts[old[at].At] = k
+        }
+    }
+
+    for i in from..<made.Count {
+        k = starts[made[i].At]
+        if k != null && IsWord(made[i], "keyword") {
+            moved["{i}"] = k
+            mut body = i + 1
+            while !IsSign(made[body], "\{") {
+                body = body + 1
+            }
+
+            past = BracketEnd(made, body)
+            c.Words.All[k].After = past == 0 ? made.Count - 1 : past
+        }
+    }
+
+    words = c.Words
+    words.Starts = moved
+    c.Tokens = made
+}
+
+// The brackets open behind a token, those of the names of an enum and behind `with` as a parenthesis (L4).
+void Nest(mut List<string> around, List<Token> tokens, int at) {
+    t = tokens[at]
+    if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") {
+        around.Add("(")
+    } else if IsSign(t, "\{") {
+        around.Add(OfNames(tokens, at) ? "(" : "\{")
+    } else if IsCloser(t) && around.Count > 0 {
+        around.RemoveAt(around.Count - 1)
+    }
+}
+
+// Every mistake in the text of the program whose reading ended with `first`, by the reading that goes on, in the order that it met them; none where
+// that reading does not start with it, so that no error is told that the one of every program would not meet, or meets no mistake of the text.
+List<Fail> WrongInText(List<Source> sources, List<string> allow, Runtime rt, List<Keywords> keywords, Fail first) {
+    told = NoMistakes()
+    ReadsOn(sources, allow, rt, keywords, told) else {
+        Fail f => told.All.Add(f)
+    }
+    if told.All.Count == 0 || told.All[0].Line != first.Line || told.All[0].Id != first.Id {
+        return List<Fail>()
+    }
+
+    // F20, J1: a function that a template declares stands at each use too, where its mistake has the line of the use and is told no second time
+    return from f in told.All where IsOfText(f) && !(told.OfUses.Contains(f) && (from t in told.OfTemplates any t.Text == f.Text)) select f
+}
+
+Mistakes NoMistakes() => Mistakes(List<Fail>(), Map<int, int>(), List<Fail>(), List<Fail>())
+
+// F20: reads each function that a block of the file declares once more for each mistake in it.
+void TakenWrong(Cursor c, Mistakes told, int last) {
+    words = c.Words
+    taken = words.Taken
+    if taken == null {
+        return
+    }
+
+    words.Starts = Map<string, int>() // those of the file's own tokens
+    mut at = 0
+    while at < taken.Found.Count {
+        one = taken.Found[at]
+        at = at + 1
+        taken.Inside = one.Inside
+        words.Base = one.Base
+        mut tokens = one.Tokens
+        mut wrong = true
+        mut left = tokens.Count
+        count = told.All.Count
+        while wrong && left > 0 {
+            left = left - 1
+            inner = TemplateCursor(c, tokens, Map<string, int>(), List<Block>(), one.Deep, null)
+            wrong = HoldsWrong(inner, one, told, last) && inner.Tokens[0] == one.Tokens[0]
+            tokens = inner.Tokens
+        }
+
+        for i in count..<told.All.Count {
+            if one.Place.Template {
+                told.OfTemplates.Add(told.All[i])
+            } else if one.Deep > 0 {
+                told.OfUses.Add(told.All[i])
+            }
+        }
+    }
+}
+
+// Whether a function of a block, read at the cursor, has a mistake, which is told and taken out of its tokens.
+bool HoldsWrong(Cursor inner, TakenFunction one, Mistakes told, int last) {
+    mut functions = List<Function>()
+    mut generics = List<Generic>()
+    ReadOneTaken(inner, one, mut functions, mut generics) else {
+        Fail f => {
+            again = one.Deep > 0 && (from t in told.All any t.Line == f.Line && t.Text == f.Text)
+            count = told.All.Count
+            from = WithoutWrong(inner, told, f, 0, last)
+            if again && told.All.Count > count {
+                told.All.RemoveAt(count)
+            }
+
+            return from >= 0
+        }
+    }
+
+    return false
+}
+
+// The reading that goes on over the program's own files.
+void | Fail ReadsOn(List<Source> sources, List<string> allow, Runtime rt, List<Keywords> keywords, Mistakes told) {
+    parts = Parts(sources)
+    folders = (from s in sources where s.Folder != "" && s.Folder != Std() select s.Folder)
+    mut uses = Map<string, int>()
+    inner = FoldersOf(sources, rt.Names)
+    if inner.Paths.Count > 1 {
+        ReadFolders(inner, sources, parts, folders, mut uses)
+    }
+
+    embeds = NoEmbeds(parts)
+    for words in keywords {
+        words.Embeds = embeds
+    }
+
+    files = OwnTokens(sources, parts, inner, folders, allow, keywords, null, null, null, mut uses, told)
+    for i in 0..<files.Count {
+        if i > 0 {
+            HandOn(keywords[i - 1], keywords[i])
+        }
+
+        mut tokens = files[i]
+        ends = FileReader(tokens, parts[i].First, keywords[i])
+        ends.Pos = tokens.Count - 1
+        last = LineAt(ends, Peek(ends)) // that of the file's end, which the tokens taken out do not change
+        mut words = keywords[i]
+        words.Taken = null
+        mut start = 0
+        mut wrong = false
+        mut left = tokens.Count // a reading behind a mistake has a token less or one put right, so that no file is read more often than it has tokens
+        while start >= 0 && left > 0 {
+            left = left - 1
+            c = FileReader(tokens, parts[i].First, keywords[i])
+            c.Pos = start
+            mut tests = 0
+            begun = start
+            start = -1
+            match ParseProgram(c, mut tests) {
+                Program => {}
+                Fail f => {
+                    wrong = true
+                    taken = words.Taken
+                    if taken != null {
+                        taken.Kept = true
+                    }
+
+                    if taken?.Inside == null {
+                        start = WithoutWrong(c, told, f, begun, last)
+                        tokens = c.Tokens
+                    }
+                }
+            }
+        }
+
+        if wrong {
+            TakenWrong(ends, told, last)
+        }
+
+        taken = words.Taken
+        if taken != null {
+            for one in taken.Found {
+                line = one.Tokens[0].Line
+                if VouchedAmid(one.Place, line, uses) {
+                    told.All.Add(VouchedInBlock(line)) // F19: the word stands no longer among the tokens
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,83 @@
+// The bits of a floating-point number, as IEEE 754 has them, and back, by arithmetic that loses nothing: each factor is a power of two. `Digits` counts
+// the bits behind the point, `Bias` is the exponent of 1.
+data Floating(int Bytes, int Digits, int Bias)
+
+Floating Doubles() => Floating(8, 52, 1023)
+
+Floating Floats() => Floating(4, 23, 127)
+
+ulong BitsOf(double n, Floating as) {
+    sign = n < 0.0 || (n == 0.0 && 1.0 / n < 0.0) ? 1UL << (8 * as.Bytes - 1) : 0UL
+    mut a = n < 0.0 ? -n : n
+    if n == 0.0 {
+        return sign
+    }
+
+    // each NaN is one: which one it is cannot be told here
+    none = ulong(2 * as.Bias + 1) << as.Digits
+    if n != n {
+        return none + (1UL << (as.Digits - 1))
+    }
+
+    if a > double.MaxValue {
+        return sign + none
+    }
+
+    // from 1 up to 2 to the 63, or below 1 with the least exponent
+    mut e = as.Bias
+    while a < 1.0 && e > 1 {
+        step = e > 62 ? 62 : e - 1
+        a = a * double(1UL << step)
+        e = e - step
+    }
+
+    while a >= double(1UL << 62) {
+        a = a / double(1UL << 62)
+        e = e + 62
+    }
+
+    one = double(1UL << as.Digits)
+    if a < 1.0 {
+        return sign + ulong(a * one)
+    }
+
+    mut whole = ulong(a)
+    mut up = 0
+    mut half = 32
+    while half > 0 {
+        if whole >> half > 0UL {
+            whole = whole >> half
+            up = up + half
+        }
+
+        half = half / 2
+    }
+
+    // the 1 in front of the point is not written
+    return sign + (ulong(e + up) << as.Digits) + ulong((a / double(1UL << up) - 1.0) * one)
+}
+
+double NumberOf(ulong bits, Floating as) {
+    sign = bits >> (8 * as.Bytes - 1) == 1UL ? -1.0 : 1.0
+    e = int(bits >> as.Digits) & (2 * as.Bias + 1)
+    rest = bits & ((1UL << as.Digits) - 1UL)
+    if e == 2 * as.Bias + 1 {
+        return rest == 0UL ? sign / 0.0 : 0.0 / 0.0
+    }
+
+    mut n = double(e == 0 ? rest : rest + (1UL << as.Digits))
+    mut up = (e == 0 ? 1 : e) - as.Bias - as.Digits
+    while up > 0 {
+        step = up > 62 ? 62 : up
+        n = n * double(1UL << step)
+        up = up - step
+    }
+
+    while up < 0 {
+        step = up < -62 ? 62 : -up
+        n = n / double(1UL << step)
+        up = up + step
+    }
+
+    return sign * n
+}

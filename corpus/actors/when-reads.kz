@@ -1,0 +1,41 @@
+// expect: output
+// | in with 3
+// rules: U69
+
+// a condition calls what it likes that only reads: a list a function builds for itself and changes is no one else's
+int Even(List<int> items) {
+    mut kept = List<int>()
+    for item in items {
+        if item % 2 == 0 {
+            kept.Add(item)
+        }
+    }
+
+    kept.Sort()
+    return kept.Count
+}
+
+actor Room {
+    mut List<int> items = []
+
+    pub int Enter() when Even(items) == 3 && (from i in items any i > 5) => Even(items)
+
+    pub void Put(int item) {
+        items.Add(item)
+    }
+}
+
+actor Guest(Room room) {
+    pub void Go() => print("in with {room.Enter()}")
+
+    pub void Done() { }
+}
+
+room = spawn Room()
+guest = spawn Guest(room)
+send guest.Go()
+for item in 1..6 {
+    room.Put(item)
+}
+
+guest.Done()

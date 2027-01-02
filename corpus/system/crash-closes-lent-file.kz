@@ -1,0 +1,77 @@
+// expect: output
+// | 3 open, 3 descriptors more
+// | 5 open, 5 descriptors more
+// | gone, 0 descriptors more
+// | 2 open, 2 descriptors more
+// | closed, 0 descriptors more
+// | 4 open, 4 descriptors more
+// | fell, 0 descriptors more
+// system: linux
+// threads: 1
+// rules: U71, S5
+
+// the files a lent value holds stay open from call to call, and close at a crash of the block, at `= null` and with the actor's own crash
+class Opened {
+    mut List<File> files = []
+
+    pub int Open(int n) {
+        for i in 0..<n {
+            files.Add(File.Open("/proc/self/exe") else {
+                IoError e => throw e
+            })
+        }
+
+        return files.Count
+    }
+}
+
+actor Holder {
+    mut Opened? opened = null
+
+    pub string Open(int n) {
+        return attempt lend opened {
+            all = opened ?? Opened()
+            opened = all
+            count = all.Open(n)
+            if count > 9 {
+                throw "too many"
+            }
+
+            return "{count} open"
+        } else {
+            Crashed => "gone"
+        }
+    }
+
+    pub void Close() {
+        opened = null
+    }
+
+    pub void Fall() {
+        throw "fall"
+    }
+}
+
+int Descriptors() {
+    names = Directory.List("/proc/self/fd") else {
+        IoError e => throw e
+    }
+    return names.Count
+}
+
+holder = spawn Holder()
+
+// what the runtime opens at its first use of a file stands on both sides of each count
+holder.Open(1)
+holder.Close()
+before = Descriptors()
+print("{holder.Open(3)}, {Descriptors() - before} descriptors more")
+print("{holder.Open(2)}, {Descriptors() - before} descriptors more")
+print("{holder.Open(5)}, {Descriptors() - before} descriptors more")
+print("{holder.Open(2)}, {Descriptors() - before} descriptors more")
+holder.Close()
+print("closed, {Descriptors() - before} descriptors more")
+print("{holder.Open(4)}, {Descriptors() - before} descriptors more")
+attempt { holder.Fall() } else {
+    Crashed => print("fell, {Descriptors() - before} descriptors more")
+}

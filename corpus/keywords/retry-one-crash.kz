@@ -1,0 +1,21 @@
+// expect: output
+// | work 1
+// | -1
+// rules: J14, U46
+
+// a count of 1 runs the body once, and where that run crashes the value of `else` stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(1)
+} else {
+    -1
+}
+print(x)

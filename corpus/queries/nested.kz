@@ -1,0 +1,11 @@
+// expect: output
+// | [5, 3]
+// | [{ x = 5, Near = [3] }, { x = 3, Near = [] }, { x = 9, Near = [3, 5, 5] }]
+// rules: Q1
+
+xs = [5, 3, 9]
+ys = [3, 5, 5]
+
+// a query inside another one reads the names of the outer one's row
+print(from x in xs where (from y in ys any y == x) select x)
+print(from x in xs select { x, Near = from y in ys where y < x select y })

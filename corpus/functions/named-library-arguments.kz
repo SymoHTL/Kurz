@@ -1,0 +1,35 @@
+// expect: output
+// | [9, 8, 1, 2, 3]
+// | 1
+// | [8, 1, 2, 3]
+// | [8, 3, 2, 1]
+// | true
+// | -b
+// | a+b+c
+// | a+b+c
+// | 1,2
+// | 1xxx
+// rules: D11
+
+// the members of a list, a map, a string and a builder take their arguments by the names of their parameters, in any order
+mut xs = [1, 2, 3]
+xs.Insert(index: 0, item: 9)
+xs.Insert(item: 8, index: 1)
+print(xs)
+print(xs.IndexOf(item: 8) ?? -1)
+xs.RemoveAt(index: 0)
+print(xs)
+xs.SortBy(keySelector: x => -x)
+print(xs)
+mut m = Map<string, int>()
+m["a"] = 1
+print(m.ContainsKey(key: "a"))
+s = "a-b-c"
+print(s.Substring(length: 2, startIndex: 1))
+print(s.Replace(oldValue: "-", newValue: "+"))
+print(s.Replace(newChar: '+', oldChar: '-'))
+print(string.Join(values: [1, 2], separator: ","))
+mut b = TextBuilder()
+b.Append(value: 1)
+b.Append(repeatCount: 3, value: 'x')
+print(b.ToString())

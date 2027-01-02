@@ -1,0 +1,103 @@
+// expect: output
+// | first: 1 hit, 9 left; the other: 9 left
+// | in a map: 2 hits, 5 left; the other: 7 left, 2 in all
+// | a new one: 3 hits, 5 left; the other: 7 left, 3 in all
+// | a part: root 11, next 102
+// | in place of it: new 1
+// | in a loop up to the count: 2 hits; the other: 1 left
+// | one less: 2 hits as before, 1 left in the list
+// rules: M3, M5, M9, D16
+
+// A write that keeps the length is made in the list the method works in, so that it stands beside what the method writes.
+data Unit(int Left, int Hits) {
+    pub mut void Fire(World w) {
+        w.Units[1] = Unit(9, 0)
+        w.Units[0]?.Refill(9)
+        Hits = Hits + 1
+    }
+
+    pub mut void Trade(World w) {
+        w.Named["b"] = Unit(7, 0)
+        w.Named["a"]?.Refill(5)
+        Hits = Hits + 2
+    }
+
+    // a new entry is no such write: the map gets a block of its own for it, in which the entry holds what the method had written
+    pub mut void Found(World w) {
+        Hits = Hits + 1
+        w.Named["c"] = Unit(1, 0)
+        Left = 0
+    }
+
+    pub mut void Refill(int left) {
+        Left = left
+    }
+
+    pub mut void Replaced(World w) {
+        w.Units[0] = Unit(1, 0)
+        Hits = Hits + 1
+    }
+
+    // the bound is a number that was read, and holds no list
+    pub mut void Fill(World w) {
+        for i in 1..<w.Units.Count {
+            w.Units[i] = Unit(i, 0)
+        }
+        Hits = Hits + 1
+    }
+
+    // a list with an item less is a list of its own too
+    pub mut void Alone(World w) {
+        w.Units.RemoveAt(1)
+        Hits = Hits + 1
+    }
+}
+
+// a value that holds one of its own type stands in a block
+data Node(int N, Node? Next) {
+    pub mut void Grow(World w) {
+        Next?.Add(w)
+        N = N + 1
+    }
+
+    pub mut void Add(World w) {
+        w.Raise()
+        N = N + 100
+    }
+
+    pub mut void Raise() {
+        N = N + 10
+        Next = Node(2, null)
+    }
+}
+
+class World(mut List<Unit?> Units, mut Map<string, Unit> Named, mut Node Root) {
+    pub void Raise() {
+        Root.Raise()
+    }
+
+    pub void Grow() {
+        Root.Grow(this)
+    }
+}
+
+world = World([Unit(1, 0), Unit(2, 0)], Map<string, Unit>(), Node(0, Node(1, null)))
+world.Units[0]?.Fire(world)
+print("first: {world.Units[0]?.Hits} hit, {world.Units[0]?.Left} left; the other: {world.Units[1]?.Left} left")
+
+world.Named["a"] = Unit(1, 0)
+world.Named["b"] = Unit(2, 0)
+world.Named["a"]?.Trade(world)
+print("in a map: {world.Named["a"]?.Hits} hits, {world.Named["a"]?.Left} left; the other: {world.Named["b"]?.Left} left, {world.Named.Count} in all")
+world.Named["a"]?.Found(world)
+print("a new one: {world.Named["a"]?.Hits} hits, {world.Named["a"]?.Left} left; the other: {world.Named["b"]?.Left} left, {world.Named.Count} in all")
+
+world.Grow()
+print("a part: root {world.Root.N}, next {world.Root.Next?.N}")
+
+world.Units[0]?.Replaced(world)
+print("in place of it: new {world.Units[0]?.Hits}")
+world.Units[0]?.Fill(world)
+print("in a loop up to the count: {world.Units[0]?.Hits} hits; the other: {world.Units[1]?.Left} left")
+world.Units[0]?.Alone(world)
+print("one less: {world.Units[0]?.Hits} hits as before, {world.Units.Count} left in the list")

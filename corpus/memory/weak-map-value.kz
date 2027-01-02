@@ -1,0 +1,15 @@
+// expect: output
+// | Ann
+// | gone
+// | 1
+// rules: R3
+
+class Owner(string Name)
+
+mut Owner? o = Owner("Ann")
+mut keepers = Map<string, weak Owner?>()
+keepers["ann"] = o
+print(keepers["ann"]?.Name ?? "gone")
+o = null
+print(keepers["ann"]?.Name ?? "gone")
+print(keepers.Count)

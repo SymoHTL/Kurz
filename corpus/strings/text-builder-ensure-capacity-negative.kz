@@ -1,0 +1,9 @@
+// expect: throws index-out-of-range at 9
+// | 4
+// rules: X15
+
+n = 0
+mut tb = TextBuilder()
+print(tb.EnsureCapacity(n + 4))
+// the line under the error line names the capacity: `capacity -1 is negative`
+print(tb.EnsureCapacity(n - 1))

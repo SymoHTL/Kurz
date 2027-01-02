@@ -1,0 +1,123 @@
+// Whether two states have the same rows in a range. What was not changed between them stands on the same pages, so it is not read, however long the range is.
+
+// A node on the way down with where it hangs, and the entry of it that comes next.
+class Hung(Node At, Spot Place) {
+    pub mut int Entry = 0
+}
+
+// Goes over the entries of a tree, as far up as it can: a whole subtree at a time, until it is asked to go into one.
+class Front(Tree Of, Span In, int Levels) {
+    mut List<Hung> way = []
+    mut bool entered = false
+
+    // How many levels stand under the next entry, 0 for a row, or -1 where the range has none any more.
+    pub int Next() {
+        if !entered {
+            return Levels
+        }
+
+        while way.Count > 0 && way[way.Count - 1].Entry >= way[way.Count - 1].At.Count {
+            way.RemoveAt(way.Count - 1)
+        }
+
+        if way.Count == 0 {
+            return -1
+        }
+
+        s = way[way.Count - 1]
+        // of a subtree its first key, or one before it
+        return Behind(s.At.Key(s.Entry), In) ? -1 : Levels - way.Count
+    }
+
+    pub Spot Subtree() {
+        if !entered {
+            return OnTop(Of.Top)
+        }
+
+        s = way[way.Count - 1]
+        return ChildOf(s.At, s.Entry, s.Place)
+    }
+
+    pub bool SameRow(Front other) {
+        s = way[way.Count - 1]
+        o = other.way[other.way.Count - 1]
+        return s.At.RowAt(s.Entry) == o.At.RowAt(o.Entry)
+    }
+
+    pub void Pass() {
+        if entered {
+            s = way[way.Count - 1]
+            s.Entry = s.Entry + 1
+        }
+
+        entered = true
+    }
+
+    pub void | IoError | Damaged Into() {
+        place = Subtree()
+        node = Of.Open(place)
+        if node.Leaf != (way.Count + 1 == Levels) {
+            return Damaged(place.At.Ref.Page, "a leaf on another level than the first one")
+        }
+
+        Pass()
+        s = Hung(node, place)
+        s.Entry = node.Leaf ? node.From(In.From) : node.Under(In.From)
+        way.Add(s)
+    }
+}
+
+// whether the key stands behind the end of the range
+bool Behind(Bytes key, Span s) {
+    order = KeyOrder(key, s.To)
+    return (s.To.Count > 0 || s.AndTo) && (order > 0 || (order == 0 && !s.AndTo))
+}
+
+int | IoError | Damaged LevelsIn(Tree tree) {
+    mut place = OnTop(tree.Top)
+    for n in 1..MostDepth() {
+        node = tree.Open(place)
+        if node.Leaf {
+            return n
+        }
+
+        place = ChildOf(node, 0, place)
+    }
+
+    return Damaged(place.At.Ref.Page, "a tree without an end")
+}
+
+// Whether the rows of the range are the same in both trees, of which the first one is of a state that is held.
+bool | IoError | Damaged SameRows(Tree held, Tree now, Span range) {
+    a = Front(held, range, LevelsIn(held))
+    b = Front(now, range, LevelsIn(now))
+    while true {
+        left = a.Next()
+        right = b.Next()
+        if left < 0 && right < 0 {
+            return true
+        }
+
+        if left == 0 && right == 0 {
+            if !a.SameRow(b) {
+                return false
+            }
+
+            a.Pass()
+            b.Pass()
+        } else if left > 0 && left == right && a.Subtree().At == b.Subtree().At {
+            a.Pass()
+            b.Pass()
+        } else if left <= 0 && right <= 0 {
+            return false
+        } else {
+            if left >= right {
+                a.Into()
+            }
+
+            if right >= left {
+                b.Into()
+            }
+        }
+    }
+}

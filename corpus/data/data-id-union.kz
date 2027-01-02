@@ -1,0 +1,10 @@
+// expect: error data-id at 7
+// rules: D26
+
+data Card(string Number)
+data Cash(int Amount)
+
+union Payment([DataId(Number: 1)] Card, [DataId(Number: 1)] Cash)
+
+Payment paid = Cash(3)
+print(paid)

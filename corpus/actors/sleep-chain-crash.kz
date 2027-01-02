@@ -1,0 +1,22 @@
+// expect: throws callee-crashed at 22
+// threads: 1
+// rules: S28, U20, U35
+
+// the crash of a child escalates while `Outer` sleeps: the fall takes the sleep off the timers and wakes the caller
+actor Child {
+    pub void Boom() {
+        throw "boom"
+    }
+}
+
+actor Napper {
+    pub int Outer() {
+        child = spawn Child() on crash escalate
+        send child.Boom()
+        Environment.Sleep(50ms)
+        return 1
+    }
+}
+
+a = spawn Napper()
+print(a.Outer())

@@ -1,0 +1,77 @@
+// expect: output
+// | ActorGone
+// | lines again
+// | Character q
+// allow: raw native
+// system: linux
+// rules: U13, U19, S41
+
+// a message waits for a key, and the supervisor of the actor that runs it crashes: the message stops where it waits, the terminal gives lines
+// again, and the key typed after that is the next wait's
+extern "C" {
+    int openpty(int* end, int* terminal, byte* name, int* modes, byte* size)
+    int dup2(int from, int to)
+    long write(int fd, byte* from, long count)
+    int tcgetattr(int fd, void* modes)
+}
+
+// whether the terminal gives whole lines alone, as it does where no call waits for a key
+bool GivesLines(int end) {
+    mut modes = List<int>()
+    for i in 0..<64 {
+        modes.Add(0)
+    }
+
+    raw {
+        tcgetattr(end, Ptr<void>(modes.Pointer))
+    }
+
+    return (modes[3] & 2) != 0
+}
+
+actor Reader {
+    pub string Next() => match Stdin.ReadKey() {
+        KeyPress key => "{key.Kind} {key.Char}"
+        IoError e => "{e}"
+    }
+}
+
+actor Boss {
+    pub Reader Make() => spawn Reader()
+
+    pub void Falls(int end) {
+        while GivesLines(end) {
+            Environment.Sleep(1ms)
+        }
+
+        throw "the boss falls"
+    }
+}
+
+mut ends = [-1]
+mut terminal = [-1]
+raw {
+    openpty(ends.Pointer, terminal.Pointer, null, null, null)
+    dup2(terminal[0], 0)
+}
+
+boss = spawn Boss() on crash stop
+reader = boss.Make()
+got = attempt {
+    send boss.Falls(ends[0])
+    return reader.Next()
+} else {
+    Crashed c => "{c.Reason.Kind}"
+}
+
+print(got)
+print(GivesLines(ends[0]) ? "lines again" : "keys still")
+typed = "q\n".Bytes
+raw {
+    write(ends[0], typed.Pointer, 2)
+}
+
+print(match Stdin.ReadKey() {
+    KeyPress key => "{key.Kind} {key.Char}"
+    IoError e => "{e}"
+})

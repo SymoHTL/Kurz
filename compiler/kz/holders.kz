@@ -1,0 +1,233 @@
+// ---- the lint `move-copies` where another variable holds what a `move` gives away (U12, U47, Z5) -------------------------------
+
+// U12: what is proven to be held, read as the C# checker's `HeldValue` keeps it, beside what is known not null (`Known`), under `=h HOLDER VALUE LINE KIND`: a
+// statement at the line put the value the one variable holds into the other, both by their slots, on every way to here, since a join keeps it where
+// both ways hold it (Common), and nothing since has named the holder (`own`, a list, a map or a `data` value, which its own name alone changes) or a value of its
+// region (`shared`, an instance), or the value itself where that is no instance and its variable is `mut` (ChangedOwn). A program with no `move` has none.
+
+// U12: a variable the function made, or a parameter written `move`, whose value joins a region.
+bool IsOwnRegion(Emit e, Var v) => e.Known.ContainsKey(">v {v.Slot}") && JoinsRegion(e, v.Type)
+
+// The names whose values stand in the value itself: its own, and those of the items of a list literal and of the arguments of a construction by the fields of a
+// type's heading, not what a call makes of them.
+List<string> PutNames(Emit e, Expr value) {
+    mut names = List<string>()
+    match value {
+        Name n => names.Add(n.Id)
+        Call c => {
+            if c.Callee == "[" || KeepsArguments(e, c) {
+                for a in c.Args {
+                    names.AddRange(PutNames(e, Nameless(a)))
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    return names
+}
+
+// K1, D2: whether the call makes a value of a `data` type or an instance of a class with no constructor in its body, whose fields hold its arguments.
+bool KeepsArguments(Emit e, Call c) {
+    if c.Args.Count == 0 || c.Callee.StartsWith(".") {
+        return false
+    }
+
+    match WeighedType(e, c) {
+        DataOf d => {
+            if d.Name != c.Callee && !d.Name.StartsWith("{c.Callee}<") {
+                return false
+            }
+
+            for f in e.Functions {
+                if f.Id.StartsWith("{d.Name}.new ") {
+                    return false
+                }
+            }
+
+            return true
+        }
+        else => return false
+    }
+}
+
+// The variables a value names directly are held by the variable `holder` once the statement at the line ran.
+void PutInto(Emit e, string holder, Expr value, int line) {
+    at = Find(e, holder)
+    if holder == "" || at < 0 || !IsOwnRegion(e, e.Vars[at]) {
+        return
+    }
+
+    to = e.Vars[at]
+    kind = IsList(to.Type) || IsMap(to.Type) || (IsData(to.Type) && !IsClass(e, to.Type)) ? "own" : "shared"
+    for id in PutNames(e, value) {
+        from = Find(e, id)
+        if from >= 0 && from != at && IsOwnRegion(e, e.Vars[from]) {
+            slot = e.Vars[from].Slot
+            for m in Marks(e, "=h {to.Slot} {slot} ") {
+                e.Known.Remove("=h {to.Slot} {slot} {m}")
+            }
+
+            e.Known["=h {to.Slot} {slot} {line} {kind}"] = 1
+        }
+    }
+}
+
+// What a call puts into the variable it is called on: the item of `xs.Add(x)` and `xs.Insert(i, x)`, and the value of `xs[i] = x` and `m[k] = x`.
+void PutByCall(Emit e, Call c) {
+    if c.Callee == "[]=" && c.Args.Count == 3 {
+        PutInto(e, NameOf(c.Args[0]), c.Args[2], c.Line)
+    } else if AddsItem(e, c) {
+        PutInto(e, NameOf(c.Args[0]), Nameless(c.Args[c.Args.Count - 1]), c.Line)
+    }
+}
+
+// Whether the call adds an item to the list a variable holds and lets go of none.
+bool AddsItem(Emit e, Call c) {
+    if !(c.Callee == ".Add" || c.Callee == ".Insert") || c.Args.Count < 2 {
+        return false
+    }
+
+    at = Find(e, NameOf(c.Args[0]))
+    return at >= 0 && IsList(e.Vars[at].Type)
+}
+
+// M3: a read of a `mut` variable whose value is no instance, which may have changed it: the change gives the value a block of its own, which no holder has.
+// M7: a `mut` parameter it is given to (`given`) may get another instance too, which none has either.
+void ChangedOwn(Emit e, string id, bool given = false) {
+    at = Find(e, id)
+    if id == "" || at < 0 || !e.Vars[at].Mut || (IsClass(e, e.Vars[at].Type) && !given) {
+        return
+    }
+
+    for m in Marks(e, "=h ") {
+        if m.Split(" ")[1] == e.Vars[at].Slot {
+            e.Known.Remove("=h {m}")
+        }
+    }
+}
+
+// M3: an item is added to a list that is a second name for another: the one written gets a block of its own, and holds the other list no more.
+void ApartFrom(Emit e, string id) {
+    at = Find(e, id)
+    if at < 0 {
+        return
+    }
+
+    holder = e.Vars[at]
+    for m in Marks(e, "=h {holder.Slot} ") {
+        for v in e.Vars {
+            if v.Slot == m.Split(" ")[0] && v.Type == holder.Type {
+                e.Known.Remove("=h {holder.Slot} {m}")
+            }
+        }
+    }
+}
+
+// A read of the variable, after which a holder may hold no more what was put into it.
+void NamedAgain(Emit e, string id) {
+    ChangedOwn(e, id)
+    at = Find(e, id)
+    marks = Marks(e, "=h ")
+    if id == "" || at < 0 || marks.Count == 0 {
+        return
+    }
+
+    v = e.Vars[at]
+    reached = Reaching(e, RegionTags(e, v))
+    for m in marks {
+        words = m.Split(" ")
+        mut ends = words[0] == v.Slot
+        if words[3] == "shared" {
+            for t in Marks(e, ">t {words[0]} ") {
+                ends = ends || reached.Contains(t) || reached.Contains("-1")
+            }
+        }
+
+        if ends {
+            e.Known.Remove("=h {m}")
+        }
+    }
+}
+
+// The variables an expression reads (NamedAgain), but the argument of a `move`, which LintsHeld judges, one the block of an `attempt` takes with `move`, and a list
+// an item is added to.
+void NamesRead(Emit e, Expr x) {
+    if Marks(e, "=h ").Count == 0 {
+        return
+    }
+
+    match x {
+        Name n => NamedAgain(e, n.Id)
+        Call c => {
+            if IsMoving(c.Callee) && NameOf(c.Args[0]) != "" {
+                return
+            }
+
+            if AddsItem(e, c) {
+                ChangedOwn(e, NameOf(c.Args[0]))
+                ApartFrom(e, NameOf(c.Args[0]))
+                for i in 1..<c.Args.Count {
+                    NamesRead(e, Nameless(c.Args[i]))
+                }
+
+                return
+            }
+
+            NamedAgain(e, c.Callee.Split(".")[0])
+            for a in c.Args {
+                marked = AfterMut(a)
+                if marked != null {
+                    ChangedOwn(e, NameOf(marked), true)
+                    NamedAgain(e, Root(marked))
+                }
+            }
+        }
+        Lambda l => NamesTaken(e, l.Names.Split("\n"))
+        else => {
+        }
+    }
+
+    for part in PartsAround(x) {
+        NamesRead(e, part)
+    }
+}
+
+// The same for the names that a lambda or a statement of a `parallel` block takes, as NamesWritten writes them.
+void NamesTaken(Emit e, List<string> names) {
+    for n in names {
+        id = NameWritten(n)
+        if !n.EndsWith("?{id}") {
+            NamedAgain(e, id)
+        }
+    }
+}
+
+// U12, U47, Z5: the lint at a `move` that copies, of the variable at the line: into an actor, into the block of an `attempt` or into a statement of a `parallel`
+// block, for the first statement that put the value into a variable that holds it still. A handle has no copy to write in the place of the `move`.
+void LintsHeld(Emit e, int line, string id) {
+    at = Find(e, id)
+    if id == "" || at < 0 || AloneIn(e, e.Vars[at].Type) != "" {
+        return
+    }
+
+    mut since = 0
+    mut holder = ""
+    for m in Marks(e, "=h ") {
+        words = m.Split(" ")
+        put = int.Parse(words[2]) else { ParseError => 0 }
+        if words[1] == e.Vars[at].Slot && (since == 0 || put < since) {
+            for v in e.Vars {
+                if v.Slot == words[0] && v.Id != "" {
+                    since = put
+                    holder = v.Id
+                }
+            }
+        }
+    }
+
+    if since > 0 {
+        Linted(e, line, "move-copies", "`{id}` is still held by `{holder}`, which took it at {Lined(e.Files, since)}, so this `move` copies it: write `copy {id}`, or take it out of `{holder}` first (U12)", "move {id}")
+    }
+}

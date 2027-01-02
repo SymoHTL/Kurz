@@ -1,0 +1,67 @@
+// expect: output
+// | the peer is gone
+// rules: U13, U19
+
+// the message reads a connection whose peer never stops sending, so that no read of it waits: it stops at its next read once the
+// supervisor of its actor crashed, and the peer's write fails
+actor Server {
+    pub void Reads(move TcpStream stream) {
+        mut n = 1
+        while n > 0 {
+            mut bytes = Bytes()
+            n = stream.Read(mut bytes, 1) else {
+                IoError e => 0
+            }
+        }
+
+        print("after the reads")
+    }
+}
+
+actor Boss {
+    pub void Starts(move TcpStream stream) {
+        server = spawn Server()
+        send server.Reads(move stream)
+    }
+
+    pub void Falls() {
+        throw "the boss falls"
+    }
+}
+
+actor Peer(TcpStream Stream) {
+    pub void Sends() {
+        mut bytes = Bytes()
+        for i in 0..<10000 {
+            bytes.Add(65)
+        }
+
+        mut going = true
+        while going {
+            Stream.Write(bytes) else {
+                IoError e => {
+                    going = false
+                }
+            }
+        }
+    }
+
+    pub string Ended() => "the peer is gone"
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    near = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    far = listener.Accept()
+    peer = spawn Peer(move near) on crash stop
+    boss = spawn Boss() on crash stop
+    boss.Starts(move far)
+    send peer.Sends()
+    Environment.Sleep(50ms)
+    send boss.Falls()
+    print(peer.Ended())
+}
+
+Main() else {
+    IoError e => print(e)
+}

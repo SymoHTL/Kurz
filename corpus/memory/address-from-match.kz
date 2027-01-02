@@ -1,0 +1,32 @@
+// expect: output
+// | 5
+// | 6
+// allow: raw
+// rules: R15
+
+// the list whose address an arm gives, in a value of a type of the program too, lives to the end of the statement around the `match`,
+// though the call gives its holder another list and uses the memory again
+class Holder(mut List<byte> Buf)
+
+data View(byte* At, int Count)
+
+List<byte> Four(int n) => [byte(n), 1, 1, 1]
+
+int First(View v, Holder to) {
+    to.Buf = Four(100)
+    made = [Four(101), Four(102)]
+    raw {
+        return int(*v.At) + made.Count - 2
+    }
+}
+
+a = Holder(Four(5))
+b = Holder(Four(6))
+for n in 1..2 {
+    raw {
+        print(First(match n {
+            1 => View(a.Buf.Pointer, 4)
+            else => View(b.Buf.Pointer, 4)
+        }, n == 1 ? a : b))
+    }
+}

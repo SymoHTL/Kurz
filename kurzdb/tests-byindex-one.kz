@@ -1,0 +1,34 @@
+// A query for one value of a field that no two rows have alike.
+
+// what another one does while a block looks for the row with one number, and whether that block runs again
+data MeanwhileOne(Deal Row, bool Again)
+
+test "a block that looked for one value of a unique field runs again where another one gave it to a row or took it from one, and only there" within 60s {
+    all = [MeanwhileOne(Plain4(7, 300) with { Number = 70L }, true), MeanwhileOne(Plain4(7, 300) with { Number = 71L }, false), MeanwhileOne(Plain4(7, 300), false),
+        MeanwhileOne(Plain4(1, 100), true), MeanwhileOne(Plain4(1, 101) with { Number = 50L }, false)]
+    for one in all {
+        // the number that is looked for is 70, which nobody has, or 50, which the first row has
+        asked = one.Row.Id == 1 ? 50L : 70L
+        Gone("byindex-g.db")
+        store = OpenedAs<Fair>("byindex-g.db")
+        AllDealt(store, [Plain4(1, 100) with { Number = 50L }, Plain4(2, 200) with { Number = 60L }])
+        other = spawn Rival(store, one.Row)
+        store.Begin().Write(tx => {
+            found = SaidBy<long?, long>(tx, "Number", Bounds<long>(asked, false, asked, true, false), Nulls.Among, 1)
+            // each run of the block says what it found
+            tx.Traders.Put(Trader(10 + PutsMeanwhile(other), "{found}"))
+            return 0
+        }, wait: false) else {
+            else => throw "no commit"
+        }
+        check(other.Puts() == (one.Again ? 3 : 2))
+        // the last run found what stood there as it began
+        last = store.Tables().Traders.Get(one.Again ? 12 : 11) else {
+            StoreFailed f => throw ToldBy(f)
+        }
+        holds = one.Row.Id == 1 ? one.Row.Number == 50L : one.Row.Number == 70L
+        check(last?.Name == (holds ? "[{asked} {one.Row.Id}]" : "[]"))
+    }
+
+    Gone("byindex-g.db")
+}

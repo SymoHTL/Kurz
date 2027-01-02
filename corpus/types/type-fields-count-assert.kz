@@ -1,0 +1,17 @@
+// expect: error const-assert-failed at 17
+// rules: T37
+
+data KeyAttribute : Attribute
+
+data User([Key] int Id, string Name)
+data Note([Key] int Id, [Key] string Text)
+
+string KeyName<T>() {
+    const assert(T.Fields.Count(f => f.Has<KeyAttribute>()) == 1, "{T} has {T.Fields.Count(f => f.Has<KeyAttribute>())} keys, and a row has one")
+    for f in T.Fields {
+        if f.Has<KeyAttribute>() { return f.Name }
+    }
+    return ""
+}
+print(KeyName<User>())
+print(KeyName<Note>())

@@ -1,0 +1,29 @@
+// expect: output
+// | 8 and 012
+// | P 6
+// | 0 2 [4]
+// | 20
+// allow: keywords
+// rules: J9, J11, L6
+
+// a use of a keyword that gives a value stands in a hole of a string as it stands anywhere in an expression: with a format, in a method, among
+// arguments, in a string inside the hole and in the template of another keyword
+keyword twice <int n> {
+    m = n
+    m * 2
+}
+
+int Same(int n) => n
+
+data P(int A) {
+    pub string Text() => "P {twice A}"
+}
+
+keyword show <int x> {
+    print("{twice x + 5}")
+}
+
+print("{twice 4} and {twice 6:D3}")
+print(P(3).Text())
+print("{Same(twice 0)} {twice 1} {"[{twice 2}]"}")
+show 5

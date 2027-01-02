@@ -1,0 +1,27 @@
+// expect: output
+// | Shelf { Titles = [Emma, Middlemarch], Loans = [Emma: 2] }
+// | Shelf { Titles = [Dune], Loans = [] }
+// | 2
+// rules: D16
+
+data Shelf(List<string> Titles, Map<string, int> Loans) {
+    pub mut void Take(string title) {
+        Titles.Add(title)
+        this.Loans[title] = Titles.Count
+    }
+
+    pub mut void Tidy() {
+        Titles.RemoveAt(0)
+        Titles.Insert(1, "Persuasion")
+        Titles[1] = "Middlemarch"
+        Loans.Remove("Persuasion")
+    }
+}
+
+mut shelf = Shelf(["Dune"], Map<string, int>())
+before = shelf
+shelf.Take("Emma")
+shelf.Tidy()
+print(shelf)
+print(before)
+print(shelf.Titles.Count)

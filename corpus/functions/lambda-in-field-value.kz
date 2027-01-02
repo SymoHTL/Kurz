@@ -1,0 +1,23 @@
+// expect: output
+// | one a
+// | 8
+// | two
+// | [2, 3]
+// rules: F15, K7
+
+List<int> Passing(List<int> xs, (int) => bool test) => from x in xs where test(x)
+
+// a lambda in the `=` of a field takes the value of each field it reads by its name that cannot change, and not the instance
+// (issue K1085), so that the field that holds it closes no ring
+class Named(string Name, int Side) {
+    pub mut () => string Say = () => "one {Name}"
+    pub () => int Twice = () => Side * 2
+    pub List<int> Sides = Passing([1, 2, 3], n => n * 4 > Side)
+}
+
+named = Named("a", 4)
+print(named.Say())
+print(named.Twice())
+named.Say = () => "two"
+print(named.Say())
+print(named.Sides)

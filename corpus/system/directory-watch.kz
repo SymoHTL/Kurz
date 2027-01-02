@@ -1,0 +1,46 @@
+// expect: output
+// | drafts/new.md, index.md
+// | notes, notes/2026, notes/2026/a.md
+// | notes/2026/a.md
+// | archive, archive/2026, archive/2026/a.md, notes
+// | archive, archive/2026, archive/2026/a.md
+// rules: S40
+
+// each answer names what a change happened to since the answer before, from the folder on, once and in order
+void | IoError Shown(DirectoryWatcher watcher) {
+    change = watcher.WaitForChange()
+    print(string.Join(", ", change.Names))
+}
+
+void | IoError Pages() {
+    Directory.Create("pages-w1/drafts")
+    watcher = Directory.Watch("pages-w1")
+    File.WriteAll("pages-w1/index.md", "one".Bytes)
+    File.WriteAll("pages-w1/index.md", "two".Bytes)
+    File.WriteAll("pages-w1/drafts/new.md", "three".Bytes)
+    Shown(watcher)
+
+    // a folder that comes gives what stands in it, and is watched from there on
+    Directory.Create("pages-w1/notes/2026")
+    File.WriteAll("pages-w1/notes/2026/a.md", "four".Bytes)
+    Shown(watcher)
+    File.WriteAll("pages-w1/notes/2026/a.md", "five".Bytes)
+    Shown(watcher)
+
+    // a rename gives both names
+    File.Rename("pages-w1/notes", "pages-w1/archive")
+    Shown(watcher)
+    File.Delete("pages-w1/archive/2026/a.md")
+    Directory.Delete("pages-w1/archive/2026")
+    Directory.Delete("pages-w1/archive")
+    Shown(watcher)
+    watcher.Close()
+    File.Delete("pages-w1/drafts/new.md")
+    Directory.Delete("pages-w1/drafts")
+    File.Delete("pages-w1/index.md")
+    Directory.Delete("pages-w1")
+}
+
+Pages() else {
+    IoError e => print(e)
+}

@@ -1,0 +1,114 @@
+// What the pages stand on: a file, or a stand-in of the tests that loses writes. A place is a count of bytes from the start.
+interface Disk {
+    // at most `count` bytes from `at` on, fewer where the disk ends
+    Bytes | IoError Read(long at, int count)
+
+    void | IoError Write(long at, Bytes bytes)
+
+    // what was written stands on the disk
+    void | IoError Force()
+
+    long | IoError Size()
+
+    // nothing stands from `at` on
+    void | IoError Cut(long at)
+}
+
+// The file at `Path`, opened to read and to write (`FileAt`) or to read alone (`FileToRead`), where each write is refused.
+class FileDisk(File Handle, string Path) : Disk {
+    pub Bytes | IoError Read(long at, int count) {
+        Handle.Seek(at)
+        mut into = Bytes()
+        while into.Count < count {
+            got = Handle.Read(mut into, count - into.Count)
+            if got == 0 {
+                return into
+            }
+        }
+
+        return into
+    }
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Handle.Seek(at)
+        Handle.Write(bytes)
+    }
+
+    pub void | IoError Force() {
+        Handle.FlushToDisk()
+    }
+
+    pub long | IoError Size() => File.Size(Path)
+
+    pub void | IoError Cut(long at) {
+        Handle.SetLength(at)
+    }
+}
+
+// The file at `path`, made where there is none, held against every other program for as long as it is open: a second opening is `WouldBlock`.
+FileDisk | IoError FileAt(string path, int pageBytes) {
+    f = File.OpenOrCreate(path)
+    f.TryLock()
+    // a file that holds no commit may be one just made, whose name the disk has once its folder was forced
+    if File.Size(path) <= MostNew(pageBytes) {
+        ForceFolder(path, folder => Directory.FlushToDisk(folder))
+    }
+
+    return FileDisk(f, path)
+}
+
+// The same file for one who only reads it, beside the one that holds it.
+FileDisk | IoError FileToRead(string path) => FileDisk(File.Open(path), path)
+
+// The same file for one who has the disk asked for what others wrote (`Forcer`), beside the one that holds it. A force is one of the file, by whichever handle
+// it was written: `fsync` on Linux, and `FlushFileBuffers` on Windows, which wants a handle that may write. None is made where there is no file,
+// but where the file goes in the moment after the look: no call of the library opens one to write that makes none.
+FileDisk | IoError FileToForce(string path) {
+    if !File.Exists(path) {
+        return IoError(IoKind.NotFound, 0, path)
+    }
+
+    return FileDisk(File.OpenOrCreate(path), path)
+}
+
+// the place of the last byte `b` of the text, or -1
+int LastOf(string text, byte b) {
+    bytes = text.Bytes
+    mut i = bytes.Count - 1
+    while i >= 0 && bytes[i] != b {
+        i = i - 1
+    }
+
+    return i
+}
+
+// Forces the entries of the folder the file at `path` stands in, each folder by `force`. No call of the library gives that folder, or says which system it is:
+// on Windows it is all up to the last `/` or `\`, itself with it, since the name of a drive alone is the folder a program works in there and not the drive's
+// top one; and on Linux up to the last `/`, where a `\` is a part of a name. So where a `\` comes last the folder up to it is asked first. Where that is none
+// it is the other one, whose error counts then; and where it is one, the other one is forced beside it, for a folder of such a name on Linux. That a program
+// may not open that one, or that there is none, says nothing of this file on Windows, and does not count. Another error can be one of the disk, and does.
+void | IoError ForceFolder(string path, (string) => void | IoError force) {
+    slash = LastOf(path, 47)
+    back = LastOf(path, 92)
+    mut found = false
+    if back > slash {
+        found = true
+        force(path.Substring(0, back + 1)) else {
+            IoError e => {
+                if e.Kind != IoKind.NotFound && e.Kind != IoKind.NotADirectory {
+                    return e
+                }
+
+                found = false
+            }
+        }
+    }
+
+    force(slash < 0 ? "." : path.Substring(0, slash + 1)) else {
+        IoError e => {
+            if !found || (e.Kind != IoKind.PermissionDenied && e.Kind != IoKind.NotFound) {
+                return e
+            }
+        }
+    }
+}

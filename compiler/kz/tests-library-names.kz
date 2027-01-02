@@ -1,0 +1,100 @@
+// Arguments of the standard library's members by the names of their parameters (library-names.kz).
+
+// The verdict on a statement after a list, a map, a string and a builder.
+string LibraryNaming(string statement) => Verdict("mut xs = [1, 2]\nmut m = Map<string, int>()\ns = \"a-b\"\nmut b = TextBuilder()\nn = 1\nb.Append(n)\nxs.Add(n)\nm[s] = n\n{statement}\n")
+
+test "a member of the library takes its arguments by the names of its parameters, in any order (D11)" {
+    check(LibraryNaming("xs.Insert(index: 0, item: 5)") == "ok true")
+    check(LibraryNaming("xs.Insert(item: 5, index: 0)") == "ok true")
+    check(LibraryNaming("xs.Insert(0, item: 5)") == "ok true")
+    check(LibraryNaming("print(xs.IndexOf(item: 5) ?? 0)") == "ok true")
+    check(LibraryNaming("xs.SortBy(keySelector: x => 0 - x)") == "ok true")
+    check(LibraryNaming("xs.Parallel().ForEach(action: x => print(x))") == "ok true")
+    check(LibraryNaming("print(m.ContainsKey(key: s))") == "ok true")
+    check(LibraryNaming("print(s.Replace(newValue: \"+\", oldValue: \"-\"))") == "ok true")
+    check(LibraryNaming("print(string.Join(values: xs, separator: \",\"))") == "ok true")
+    check(LibraryNaming("b.Append(repeatCount: 2, value: 'x')") == "ok true")
+    check(LibraryNaming("print(File.Exists(path: s) else \{\n    IoError => false\n})") == "ok true")
+}
+
+test "arguments by name that fit no form of the member are argument-mismatch (D11, F13)" {
+    check(LibraryNaming("xs.Insert(0, index: 5)") == "9 argument-mismatch")
+    check(LibraryNaming("xs.Insert(index: 0)") == "9 argument-mismatch")
+    check(LibraryNaming("xs.Insert(index: 0, 5)") == "9 argument-mismatch")
+    check(LibraryNaming("print(xs.Contains(value: 1))") == "9 argument-mismatch")
+    check(LibraryNaming("xs.SortBy(selector: x => 0 - x)") == "9 argument-mismatch")
+    check(LibraryNaming("xs.Parallel().ForEach(body: x => print(x))") == "9 argument-mismatch")
+    // a member the list does not have is told before its arguments
+    check(LibraryNaming("print(xs.Where(predicate: x => x > 1))") == "9 unknown-name")
+    check(LibraryNaming("print(m.ContainsKey(item: s))") == "9 argument-mismatch")
+    check(LibraryNaming("b.Append(repeatCount: 2, item: 'x')") == "9 argument-mismatch")
+    check(LibraryNaming("print(File.Exists(name: s) else \{\n    IoError => false\n})") == "9 argument-mismatch")
+}
+
+test "a name that one form of a member has asks for the type of that form (D11, F13)" {
+    check(LibraryNaming("print(s.Replace(oldChar: '-', newValue: \"+\"))") == "ok true")
+    check(LibraryNaming("print(s.Replace(oldValue: '-', newValue: \"+\"))") == "9 argument-mismatch")
+    check(LibraryNaming("print(s.Replace(oldChar: '-', newValue: '+'))") == "9 argument-mismatch")
+    check(LibraryNaming("print(s.Replace(oldChar: \"-\", newChar: '+'))") == "9 argument-mismatch")
+    check(LibraryNaming("print(xs.IndexOf(value: 1) ?? 0)") == "9 argument-mismatch")
+    check(LibraryNaming("print(xs.IndexOf(item: xs) ?? 0)") == "9 argument-mismatch")
+}
+
+test "the error of names that fit no form says what keeps the call from it, of several forms for each (D11, F13)" {
+    check(Listed("mut b = TextBuilder()\nb.Append(1, value: 2)\n") == "  `void Append<T>(T value)`: the parameter `value` gets two arguments (D11)\n  `void Append(char value, int repeatCount)`: the parameter `value` gets two arguments (D11)")
+    check(Listed("xs = [1]\nprint(xs.IndexOf(x: 1) ?? 0)\n") == "  `int? IndexOf(int item)`: no parameter is named `x` (D11)\n  `int? IndexOf(List<int> value)`: no parameter is named `x` (D11)")
+    check(Listed("print(\"a\".Trim(c: 'x'))\n") == "  `string Trim()`: no parameter is named `c` (D11)\n  `string Trim(char trimChar)`: no parameter is named `c` (D11)")
+    check(Listed("print(string.Join(\",\", separator: \";\"))\n").StartsWith("  `string Join<T>(string separator, List<T> values)`: the parameter `separator` gets two arguments (D11)\n"))
+    check(ErrorText("mut xs = [1]\nxs.Insert(index: 0)\n") == "the parameter `item` gets no argument and has no default (D11)")
+    check(ErrorText("m = Map<string, int>()\nprint(m.ContainsKey(item: \"a\"))\n") == "no parameter is named `item` (D11)")
+}
+
+test "the error of a math function that no form fits names the forms, which stand on no line (T44, F13)" {
+    program = "print(double.Round(2.5, \"up\"))\n"
+    check(ErrorText(program).StartsWith("the call fits none of the forms of `Round` (F13):\n  `double Round(double x)`: the call passes 2 arguments to 1 parameter (D11)\n"))
+    check(ErrorText("print(double.Round(mode: MidpointRounding.ToZero))\n").EndsWith("  `double Round(double x, int digits, MidpointRounding mode)`: the parameter `x` gets no argument and has no default (D11)"))
+}
+
+test "arguments by name are read in their parameters' order only where that is not seen (D11)" {
+    counted = "int Up(mut int c) \{\n    c = c + 1\n    return c\n}\n\nmut at = 0\nmut xs = [1, 2]\n"
+    check(Verdict("{counted}xs.Insert(index: 0, item: Up(mut at))\n") == "ok true")
+    check(Verdict("{counted}xs.Insert(item: Up(mut at), index: 0)\n") == "ok true")
+    check(Verdict("{counted}xs.Insert(item: Up(mut at), index: at)\n") == "8 not supported")
+    check(Verdict("{counted}xs.Insert(item: Up(mut at), index: Up(mut at))\n") == "8 not supported")
+}
+
+test "a property read by its name alone is a call, whose order among the arguments by name is seen (D11, K7)" {
+    row = "class Row \{\n    pub mut List<int> Xs = [1, 2]\n    pub mut int N = 1\n    pub int A => Up(9)\n    pub int B => Up(1)\n    pub int Up(int by1) \{\n        N = N + 1\n        return by1\n    }\n    pub void Go() \{\n        "
+    end = "\n        print(Xs)\n        print(N)\n    }\n}\n\nr = Row()\nr.Go()\n"
+    check(Verdict("{row}Xs.Insert(index: B, item: A){end}") == "ok true")
+    check(Verdict("{row}Xs.Insert(item: A, index: 1){end}") == "ok true")
+    check(Verdict("{row}Xs.Insert(item: A, index: B){end}") == "11 not supported")
+    check(Verdict("{row}Xs.Insert(item: N, index: B){end}") == "11 not supported")
+}
+
+test "a function value has no parameter names (D11, F11)" {
+    check(Verdict("f = (int a, int b) => a - b\nprint(f(2, 1))\n") == "ok true")
+    check(Verdict("f = (int a, int b) => a - b\nprint(f(b: 1, a: 2))\n") == "2 argument-mismatch")
+    check(Verdict("class Held(((int) => int) F)\n\nh = Held((int a) => a + 1)\nprint(h.F(a: 1))\n") == "4 argument-mismatch")
+}
+
+test "a made list, map or `Bytes` picks the overload that takes it (F13)" {
+    two = "void Take(Bytes b) \{\n    print(b.Count)\n}\n\nvoid Take(Map<string, int> m) \{\n    print(m.Count)\n}\n\n"
+    check(Verdict("{two}Take(Bytes())\nTake(Map<string, int>())\n") == "ok true")
+    check(Verdict("{two}Take(List<string>())\n") == "9 argument-mismatch")
+    three = "{two}void Take(List<int> xs) \{\n    print(xs.Count)\n}\n\n"
+    check(Verdict("{three}Take(Bytes())\nTake(Map<string, int>())\nTake(List<int>())\n") == "ok true")
+    check(Verdict("{three}Take(List<string>())\n") == "13 argument-mismatch")
+}
+
+test "a function of the library on a type's name takes its one argument by the name of its parameter (D11)" {
+    for call in ["int.Parse(s: \"1\")", "decimal.Parse(s: \"2.50\")", "Hex.Decode(s: \"ab\")", "string.FromUtf8(b: \"abc\".Bytes)", "K.From(number: 1)", "Environment.Variable(name: \"A\")"] {
+        check(Verdict("enum K \{ A = 1 }\nx = {call} else \{\n    else => \{\n        Environment.Exit(code: 1)\n        return\n    }\n}\nprint(x)\n") == "ok true")
+    }
+
+    check(Verdict("print(string.FromUtf8Lossy(b: \"abc\".Bytes))\nprint(duration.FromSeconds(count: 5))\n") == "ok true")
+
+    for call in ["int.Parse(text: \"1\")", "Hex.Decode(text: \"ab\")", "string.FromUtf8Lossy(bytes: \"abc\".Bytes)", "string.FromUtf8Lossy()", "duration.FromSeconds(seconds: 5)", "int.Parse(\"1\", s: \"2\")"] {
+        check(Verdict("print({call})\n") == "1 argument-mismatch")
+    }
+}

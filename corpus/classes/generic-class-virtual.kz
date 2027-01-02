@@ -1,0 +1,10 @@
+// expect: output
+// | 7 8
+// rules: K7, T19
+
+// a `virtual` method of a generic class, which nothing overrides, runs as any other
+class Shelf<T>(T First, int Room) {
+    pub virtual int Sum(int n) => n + Room
+}
+
+print("{Shelf("a", 4).Sum(3)} {Shelf(2.5, 5).Sum(3)}")

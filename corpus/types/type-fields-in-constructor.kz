@@ -1,0 +1,38 @@
+// expect: output
+// | insert Width, Height
+// | show Width, Height, Area
+// | Mail = none
+// | N = 3
+// rules: T33, D16
+
+data Rect(int Width, int Height) {
+    pub int Area = Width * Height
+}
+
+data Base(string Id, string Mail = "none")
+data Derived(int N = 3) : Base
+
+// The constructor takes `Width` and `Height`, and the body computes `Area`, which has an initializer and no default value
+string Names<T>(bool all) {
+    mut names = List<string>()
+    for f in T.Fields {
+        if f.InConstructor || all {
+            names.Add(f.Name)
+        }
+    }
+    return string.Join(", ", names)
+}
+
+// The constructor of `Derived` takes the fields it inherits, with their defaults
+void Defaults<T>() {
+    for f in T.Fields {
+        if f.InConstructor && f.HasDefault {
+            print("{f.Name} = {f.Default}")
+        }
+    }
+}
+
+print("insert {Names<Rect>(false)}")
+print("show {Names<Rect>(true)}")
+Defaults<Rect>()
+Defaults<Derived>()

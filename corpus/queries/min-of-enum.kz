@@ -1,0 +1,7 @@
+// expect: error enum-number at 7
+// rules: Q8
+
+enum Plan { Free, Pro }
+
+// `min` and `max` compare the values of an enum by their numbers, and `Plan` numbers none
+print(from p in [Plan.Pro, Plan.Free] min p)

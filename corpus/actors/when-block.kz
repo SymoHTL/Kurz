@@ -1,0 +1,34 @@
+// expect: output
+// | the lamp broke
+// | passed
+// | passed
+// rules: U28, U68
+
+// a block of `on crash` writes the fields of the actor that spawned the child, and the calls set aside there are asked after it
+actor Lamp {
+    pub void Break() {
+        print([1][1])
+    }
+}
+
+actor Room {
+    mut bool dark = false
+
+    pub void Sleep() when dark {
+        print("passed")
+    }
+
+    pub void Fall() {
+        lamp = spawn Lamp() on crash (c) {
+            print("the lamp broke")
+            dark = true
+            stop
+        }
+        send lamp.Break()
+    }
+}
+
+room = spawn Room()
+send room.Sleep()
+room.Fall()
+room.Sleep()

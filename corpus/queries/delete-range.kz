@@ -1,0 +1,5 @@
+// expect: error syntax at 5
+// rules: Q9
+
+// `delete` and `update` change the rows of one list that is a variable or a field, and a range is none
+from i in 1..3 delete

@@ -1,0 +1,10 @@
+// expect: error when-effect at 7
+// rules: U69
+
+actor Bell {
+    instant start = instant.Now
+
+    pub void Ring() when start.Elapsed > 1s {
+        print("ring")
+    }
+}

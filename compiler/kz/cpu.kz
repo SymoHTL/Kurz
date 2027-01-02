@@ -1,0 +1,223 @@
+// ---- the CPU of `--cpu` ---------------------------------------------------------------------------------------------------------
+
+// Section 2, R18: the CPU a build names: the classes of intrinsics it has, the features clang's driver passes for it, `+avx2`, the sets it
+// has beyond x86-64's baseline, by the macros clang defines for them, and the lines of the failure where clang or the start check refused
+// it, "" where neither did. One that was refused has no class, no feature and no set, so that the program is read as for the baseline and
+// its first error comes before the failure, as the C# compiler's command asks about the CPU once the program was accepted.
+data NamedCpu(string Name, List<string> Classes, List<string> Features, List<string> Sets, string Fault)
+
+NamedCpu RefusedCpu(string name, string fault) => NamedCpu(name, List<string>(), List<string>(), List<string>(), fault)
+
+// The CPU of the build, with no class, no feature and no set where none is named: what the baseline has is known without it.
+NamedCpu CpuOf(Runtime rt) => rt.Cpu ?? RefusedCpu("", "")
+
+// The option that names a CPU to clang, as rustc's `-C target-cpu` reaches LLVM.
+string CpuFlag(string name, bool arm) => "{(arm ? "-mcpu=" : "-march=")}{name}"
+
+// What clang wrote to a question, and the code it exited with.
+data ClangAnswer(int Code, string Out, string Error)
+
+ClangAnswer ClangAsked(string clang, List<string> words, Bytes? input = null) {
+    mut given = ClangAnswer(1, "", "")
+    match Command.New(clang).Args(words).Input(input ?? Bytes()).Output() {
+        ProcessOutput done => given = ClangAnswer(0, string.FromUtf8Lossy(done.Stdout), string.FromUtf8Lossy(done.Stderr))
+        IoError x => given = ClangAnswer(1, "", "{x}")
+        ExitError x => given = ClangAnswer(x.Output.Status.Code, string.FromUtf8Lossy(x.Output.Stdout), string.FromUtf8Lossy(x.Output.Stderr))
+    }
+
+    return given
+}
+
+// The CPU clang knows by a name, `native` the machine's own: what its driver passes for it, `-###`, and the macros it defines for it and for
+// the baseline, each asked over an empty C file. `aim` is clang's option for another machine, "" in a build for this one.
+NamedCpu CpuNamed(string clang, string name, bool arm, string aim) {
+    hasNative = aim == "" || !arm
+    if name == "native" && !hasNative {
+        return RefusedCpu(name, "error: a build for linux-arm64 cannot be for the CPU `native`\n  note: it is the CPU of the machine that builds, an x86-64 one\n  help: name a CPU of linux-arm64, or leave --cpu out")
+    }
+
+    flag = CpuFlag(name, arm)
+    driver = ClangAsked(clang, Aimed(aim, [flag, "-###", "-c", "-x", "c", "-"]))
+    if driver.Code != 0 && driver.Error.Contains("unsupported argument '{name}' to option '-mcpu='") {
+        return UnknownCpu(clang, name, arm, driver.Error, hasNative)
+    }
+
+    if driver.Code != 0 {
+        return UnansweredCpu(clang, name, driver)
+    }
+
+    asked = ClangAsked(clang, Aimed(aim, [flag, "-E", "-dM", "-x", "c", "-"]))
+    if asked.Code != 0 && asked.Error.Contains("unknown target CPU") {
+        return UnknownCpu(clang, name, arm, driver.Error, hasNative)
+    }
+
+    if asked.Code != 0 {
+        return UnansweredCpu(clang, name, asked)
+    }
+
+    mut words = ["-E", "-dM", "-x", "c", "-"]
+    if !arm {
+        words.Add(CpuFlag("x86-64", false))
+    }
+
+    baseline = ClangAsked(clang, Aimed(aim, words))
+    if baseline.Code != 0 {
+        return UnansweredCpu(clang, name, baseline)
+    }
+
+    return CpuFrom(name, arm, ClangRelease(clang), driver.Error, asked.Out, baseline.Out)
+}
+
+// The words of a question to clang, behind its option for another machine where there is one.
+List<string> Aimed(string aim, List<string> words) {
+    if aim == "" {
+        return words
+    }
+
+    mut all = [aim]
+    all.AddRange(words)
+    return all
+}
+
+// The CPU of clang's three answers, or the failure of one the start check cannot read: on 64-bit Arm any with a set beyond the baseline.
+NamedCpu CpuFrom(string name, bool arm, string release, string driver, string macros, string baseline) {
+    if arm {
+        without = baseline.Split("\n")
+        for line in macros.Split("\n") {
+            if line.StartsWith("#define __ARM_") && !Has(without, line) {
+                return RefusedCpu(name, "error: not supported: `{name}`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)\n  help: build without --cpu")
+            }
+        }
+
+        return NamedCpu(name, List<string>(), List<string>(), List<string>(), "")
+    }
+
+    has = DefinedMacros(macros)
+    below = DefinedMacros(baseline)
+    mut read = Map<string, int>()
+    for s in CpuSets() {
+        read[s.Macro] = 1
+    }
+
+    mut sets = List<string>()
+    for macro, v in has {
+        if NamesASet(macro) && !below.ContainsKey(macro) {
+            sets.Add(macro)
+        }
+    }
+
+    sets.Sort()
+    for macro in sets {
+        if !read.ContainsKey(macro) {
+            return RefusedCpu(name, "error: clang {release} gives the x86-64 CPU `{name}` a set the start check cannot read, `{macro}`\n  help: name a CPU without it, or none")
+        }
+    }
+
+    mut classes = List<string>()
+    for k in IntrinsicClasses() {
+        if k.Name.StartsWith("X86.") && (k.Base == "" || has.ContainsKey(MacroOf(k))) {
+            classes.Add(k.Name)
+        }
+    }
+
+    return NamedCpu(name, classes, DriverFeatures(driver), sets, "")
+}
+
+// `hasNative`: whether `native`, the CPU of the machine that builds, is one of those the build could name.
+NamedCpu UnknownCpu(string clang, string name, bool arm, string driver, bool hasNative) {
+    named = TargetOf(driver)
+    target = named == "" ? "the default target" : named
+    return RefusedCpu(name, "error: clang {ClangRelease(clang)} knows no {(arm ? "64-bit Arm" : "x86-64")} CPU named `{name}`\n  note: `clang --target={target} --print-supported-cpus` lists the ones it knows\n  help: name one of those{(hasNative ? ", or native" : "")}")
+}
+
+NamedCpu UnansweredCpu(string clang, string name, ClangAnswer asked) {
+    said = asked.Error.TrimEnd().Replace("\n", "\n    ")
+    return RefusedCpu(name, "error: clang did not answer which CPU `{name}` is\n  note: {clang} exited with {asked.Code} and wrote:\n    {said}\n  help: check that the clang found runs")
+}
+
+// The names of the macros without parameters that clang wrote, a line `#define __AVX2__ 1` each.
+Map<string, int> DefinedMacros(string text) {
+    mut names = Map<string, int>()
+    for line in text.Split("\n") {
+        if line.StartsWith("#define ") {
+            name = line.Split(" ")[1]
+            if !name.Contains("(") {
+                names[name] = 1
+            }
+        }
+    }
+
+    return names
+}
+
+// The features the driver passes for the CPU, `"-target-feature" "+avx2"`: the machine's for `native`, none for a CPU named by its name.
+List<string> DriverFeatures(string driver) {
+    mut features = List<string>()
+    parts = driver.Split("\"-target-feature\" \"")
+    for i in 1..<parts.Count {
+        features.Add(parts[i].Split("\"")[0])
+    }
+
+    return features
+}
+
+// Whether a macro clang defines for a CPU names an instruction set: `__AVX2__`, and the one macro of CMPXCHG16B; a CPU's own name,
+// `__znver4__`, is written in small letters.
+bool NamesASet(string macro) {
+    if macro == "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16" {
+        return true
+    }
+
+    bytes = macro.Bytes
+    for b in bytes {
+        if b != 95 && !(b >= 65 && b <= 90) && !IsDigit(b) {
+            return false
+        }
+    }
+
+    return bytes.Count > 4 && macro.StartsWith("__") && macro.EndsWith("__")
+}
+
+// The macro clang defines for a CPU that has the class's set, `__SSE4_1__` for the feature `sse4.1`.
+string MacroOf(IntrinsicClass k) => "__{k.Feature.ToUpper().Replace(".", "_")}__"
+
+// Whether the build's CPU can be built for, its failure written where not, but where the command has another: a program without top-level
+// code, or without a test, is refused before clang is asked.
+bool CpuKnown(Runtime rt, bool asked) {
+    fault = CpuOf(rt).Fault
+    if fault != "" && asked {
+        eprint(fault)
+    }
+
+    return fault == ""
+}
+
+// R18: the SHA instructions have no VEX form: on a CPU with AVX the first statement of a run that a test of `X86.Sha` guards is preceded by
+// cleaning the upper halves of the YMM registers, once a run, as the C# emitter's `CleanUpperHalves` writes it, since a legacy instruction
+// run while they are dirty pays a transition of the register state on Intel's cores. The code after the run may come from a path that did
+// not clean them, so StatementsFrom puts back what held before the run.
+void CleanUpperHalves(Emit e) {
+    if !HasAvx(e) || UpperClean(e) == 1 {
+        return
+    }
+
+    for k, v in e.Known {
+        if k.StartsWith("X86.") && Guards(k, "X86.Sha") {
+            Use(e, "llvm.x86.avx.vzeroupper", "declare void @llvm.x86.avx.vzeroupper()")
+            Line(e, "  call void @llvm.x86.avx.vzeroupper()")
+            UpperLeft(e, 1)
+            return
+        }
+    }
+}
+
+bool HasAvx(Emit e) => Has(CpuOf(e.Rt).Classes, "X86.Avx")
+
+int UpperClean(Emit e) => e.CountAt["upper clean"] ?? 0
+
+// The halves as a path left them: 1 for clean, 0 for the start of a function and for what follows one written inside another.
+void UpperLeft(Emit e, int clean) {
+    if HasAvx(e) {
+        e.CountAt["upper clean"] = clean
+    }
+}

@@ -1,0 +1,20 @@
+// expect: output
+// | 2
+// | 3
+// | 0
+// rules: T19
+
+// `Key` and `Crosses` name no member, so in an arm for a kind the value has the members of the type the copy is for, as without a limit
+enum Size { Small = 1, Big = 2 }
+
+int Of<K: Key + Crosses>(K key) {
+    match K.Kind {
+        TypeKind.Enum => return key.Number
+        TypeKind.String => return key.Bytes.Count
+        else => return 0
+    }
+}
+
+print(Of(Size.Big))
+print(Of("abc"))
+print(Of(1.5))

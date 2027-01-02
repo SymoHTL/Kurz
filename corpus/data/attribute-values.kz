@@ -1,0 +1,34 @@
+// expect: output
+// | Id: id, 10 wide
+// | Name: name, 80 wide, Bold
+// | Age: no column
+// | 1 of 2 columns are wide
+// rules: D25, T33
+
+enum Weight { Plain, Bold }
+
+data ColumnAttribute(string Name, int Width = 80) : Attribute
+data StyleAttribute(Weight As = Weight.Plain) : Attribute
+
+data User([Column("id", Width: 10)] int Id, [Column("name")] [Style(Weight.Bold)] string Name, [Style] int Age)
+
+void Show<T>() {
+    for f in T.Fields {
+        text = match f.Attribute<ColumnAttribute>() {
+            null => "no column"
+            ColumnAttribute c => "{c.Name}, {c.Width} wide"
+        }
+        bold = (f.Attribute<StyleAttribute>()?.As ?? Weight.Plain) == Weight.Bold
+        print("{f.Name}: {text}{(bold ? ", Bold" : "")}")
+    }
+}
+
+void Count<T>() {
+    // what an attribute holds is known while the program compiles, so that a count and a `const assert` read it
+    const assert(T.Fields.Count(f => f.Attribute<ColumnAttribute>()?.Name == null) < 2, "{T} has two fields without a column")
+    wide = T.Fields.Count(f => (f.Attribute<ColumnAttribute>()?.Width ?? 0) > 20)
+    print("{wide} of {T.Fields.Count(f => f.Attribute<ColumnAttribute>() != null)} columns are wide")
+}
+
+Show<User>()
+Count<User>()

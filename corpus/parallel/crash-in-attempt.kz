@@ -1,0 +1,18 @@
+// expect: output
+// | -1
+// rules: Z7
+
+xs = [1, 2]
+
+// a statement's exception is the code's own, so `attempt` around the block holds it as `Crashed`
+v = attempt {
+    parallel {
+        a = xs[0]
+        b = xs[5]
+    }
+
+    return a + b
+} else {
+    Crashed c => -1
+}
+print(v)

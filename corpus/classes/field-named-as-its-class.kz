@@ -1,0 +1,24 @@
+// expect: output
+// | 9 4
+// | 6
+// rules: K7
+
+// Beside a field `Shop Shop`, `Shop.Most` reads the `static` field of the class, `Shop.Made(...)` calls its `static` method, and `Shop.Size()` the
+// method of the field's instance.
+class Shop(int size) {
+    pub static int Most = 9
+
+    pub static Shop Made(int n) => Shop(n + 1)
+
+    pub int Size() => size
+}
+
+class Town(Shop Shop) {
+    pub string Told() => "{Shop.Most} {Shop.Size()}"
+
+    pub int Next() => Shop.Made(Shop.Size() + 1).Size()
+}
+
+t = Town(Shop(4))
+print(t.Told())
+print(t.Next())

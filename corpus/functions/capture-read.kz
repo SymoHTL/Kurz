@@ -1,0 +1,10 @@
+// expect: output
+// | true
+// | false
+// rules: F11
+
+bool Test(int x, (int) => bool test) => test(x)
+
+limit = 1
+print(Test(2, x => x > limit))
+print(Test(1, x => x > limit))

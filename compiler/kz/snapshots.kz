@@ -1,0 +1,406 @@
+// ---- the snapshots of a test (Y20) ---------------------------------------------------------------------------------------
+//
+// `check snapshot(value)` and `check snapshot(value, "text")`, as the C# compiler reads them (`SnapshotStatement`), checks them (`CheckSnapshot`) and
+// writes them: the runtime's `Snapshot` holds the value's text to the stored one, which the build read, and keeps one that differs for the runner.
+
+// The name of the call the statement is read as, which no function has.
+string SnapshotWord() => "check snapshot"
+
+// Whether the operand of `check` is the call `snapshot(...)` of one value or two, the form of a snapshot whatever the file declares; the token it
+// starts with tells it from one in parentheses. A name or a word before a value makes it a call.
+bool IsSnapshot(Expr condition) {
+    given = SnapshotValues(condition)
+    mut plain = given.Count == 1 || given.Count == 2
+    for x in given {
+        match x {
+            Unary u => plain = plain && u.Op != "mut" && !u.Op.StartsWith(":")
+            Call c => plain = plain && c.Callee != "move " && c.Callee != "copy " && c.Callee != "copy more"
+            else => plain = plain && true
+        }
+    }
+
+    return plain
+}
+
+List<Expr> SnapshotValues(Expr condition) => match condition {
+    Call c => c.Callee == "snapshot" ? c.Args : List<Expr>()
+    else => List<Expr>()
+}
+
+// The last token from `first` to `last` that is no line's end.
+int LastWritten(List<Token> tokens, int first, int last) {
+    mut at = last
+    while at > first && (tokens[at].Kind == Tk.Newline || tokens[at].Kind == Tk.End) {
+        at = at - 1
+    }
+
+    return at
+}
+
+// The statement whose call `condition` starts at the token `first` and ends before the cursor, read as the call of SnapshotWord with the value, the
+// place of the stored text, which names its entry (SnapshotAt), and the second argument where one stands. The comma of two stands outside every bracket, and
+// is the last that does, since one between the arguments of a type stands before it.
+Stmt ParsedSnapshot(Cursor c, int line, int first, Expr condition) {
+    given = SnapshotValues(condition)
+    last = LastWritten(c.Tokens, first, c.Pos - 1)
+    mut comma = last
+    mut depth = 0
+    for i in first + 2..<last {
+        t = c.Tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+        } else if depth == 0 && given.Count == 2 && IsSign(t, ",") {
+            comma = i
+        }
+    }
+
+    value = LastWritten(c.Tokens, first + 2, comma - 1)
+    end = EndOf(c.Tokens[LastWritten(c.Tokens, first + 2, last - 1)])
+    mut start = end
+    mut string? stored = null
+    mut arguments = [given[0]]
+    if given.Count == 2 {
+        mut at = comma + 1
+        while c.Tokens[at].Kind == Tk.Newline {
+            at = at + 1
+        }
+
+        start = c.Tokens[at].At
+        arguments.Add(given[1])
+        match given[1] {
+            Str s => stored = PlainLines(s.Value)
+            else => stored = null
+        }
+    }
+
+    // a token of a keyword's body stands in no place of the file (Token)
+    held = c.Tokens[first].At < 0
+    entry = SnapshotEntry(line, held ? -1 : EndOf(c.Tokens[value]), held ? -1 : start, held ? -1 : end, given.Count == 2, stored, Worded(c.Tokens, first + 2, comma))
+    words = c.Words
+    words.Snapshots.Add(entry)
+    arguments.Insert(1, Str(line, "{entry.Start}"))
+    return Run(line, Call(line, SnapshotWord(), arguments))
+}
+
+// A text as the comparison reads it: a carriage return before a line feed is none, on both sides, since version control may turn line ends.
+string PlainLines(string text) => text.Contains("\r") ? text.Replace("\r\n", "\n") : text
+
+// The value has the text `print` writes of it (A4), else it gets the error `print` gives it, and the form stands among a test's own statements alone,
+// as `advance` does (Y10), in no test with parameters, whose rows and inputs would share its one text (Y17), and in no body of a keyword; a second
+// argument that is no string literal without a hole is `snapshot-literal`. The build of `stage1 test` alone writes the call (Y7).
+void | Fail EmitSnapshot(Emit e, Run r) {
+    v = Evaluate(e, r.Target.Args[0], NoType())
+    mut wrongs = List<Fail>()
+    if v.Type == VoidType() {
+        wrongs.Add(Fail(r.Line, "syntax", "a call with a `void` success used as a value (O10)"))
+    } else {
+        match Showable(e, v.Type, r.Line, "for a snapshot") {
+            Fail f => wrongs.Add(f)
+            else => QuietRan(e, r.Target, false) // N9: as `print`
+        }
+    }
+
+    if r.Target.Args.Count == 3 && !IsPlainText(r.Target.Args[2]) {
+        Evaluate(e, r.Target.Args[2], NoType()) // E1: the variables it reads are read
+        wrongs.Add(Fail(StartOf(r.Target.Args[2]), "snapshot-literal", "the stored text of a snapshot is a string literal with no hole, which `kurz test --accept` writes (Y20)"))
+    }
+
+    outside = SnapshotOutside(e, r)
+    if outside != "" {
+        wrongs.Add(Fail(r.Line, "snapshot-outside", "`check snapshot(...)` stands {outside}"))
+    }
+
+    for i in 0..<wrongs.Count {
+        if i == wrongs.Count - 1 || e.Recovers == 0 {
+            return wrongs[i]
+        }
+
+        Noted(e, wrongs[i])
+    }
+
+    if !RunsTests(e) {
+        return
+    }
+
+    s = SnapshotAt(e, r)
+    shown = ShowOf(e, v)
+    stored = "i1 {(s.Stored == null ? "false" : "true")}, %kz.str {Constant(e, s.Stored ?? "")}"
+    Line(e, "  call void {Fn(e, "rt.common.Snapshot.")}(i64 {s.Number}, {stored}, %kz.str {shown.Ir}, %kz.str {Constant(e, s.Value)}, {Site(e, r.Line)})")
+    if shown.Made {
+        Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {shown.Ir})")
+    }
+}
+
+bool IsPlainText(Expr x) => match x {
+    Str => true
+    else => false
+}
+
+// Why the statement stands where no snapshot does, in the words after `stands` of its error; "" where it does.
+string SnapshotOutside(Emit e, Run r) {
+    if !e.InTest {
+        return "among a `test` block's own statements alone (Y20)"
+    }
+
+    s = SnapshotAt(e, r)
+    if s.Start < 0 {
+        return "in a `test` block itself, and in no keyword's body, which every use of it would share (Y20)"
+    }
+
+    return match SnapshotTest(e).Part {
+        WholeTest => ""
+        else => "in no test with parameters: its rows and inputs would share one stored text; write a test without parameters for the value (Y20, Y17)"
+    }
+}
+
+// The test whose code is written.
+TestEntry SnapshotTest(Emit e) => e.Entries[e.CountAt["test at"] ?? 0]
+
+// The entry of a statement of the test, one that stands in no place of the file where the test has none.
+SnapshotEntry SnapshotAt(Emit e, Run r) {
+    for s in SnapshotTest(e).Snapshots {
+        if "{s.Start}" == TextOf(r.Target.Args[1]) {
+            return s
+        }
+    }
+
+    return SnapshotEntry(r.Line, -1, -1, -1, false, null, "")
+}
+
+// Before the tests are written: the snapshots of the program, numbered in the order of its lines, each with its stored text, the literal beside the value or
+// what its file holds.
+void SnapshotsRead(Emit e) {
+    mut entries = List<TestEntry>()
+    mut number = 0
+    for t in e.Entries {
+        mut read = List<SnapshotEntry>()
+        for s in t.Snapshots {
+            part = e.Files[PartAt(e.Files, s.Line)]
+            file = part.Path
+            name = SnapshotFile(file, t.Name, read.Count + 1)
+            path = "{SnapshotFolder(file)}/{name}"
+            held = s.Literal ? HeldText(s.Stored) : HeldIn("{SnapshotFolder(ReadFrom(file, part.From))}/{name}")
+            read.Add(s with { Number = number, File = file, Own = OwnLine(e.Files, s.Line), Path = path, Stored = held.Text, Problem = held.Problem == "" ? "" : "{path} {held.Problem}", From = part.From })
+            number = number + 1
+        }
+
+        entries.Add(t with { Snapshots = read })
+    }
+
+    e.Entries = entries
+}
+
+// Before the test runs, what `KURZ_SNAPSHOTS` asks of the texts (the runtime's `SnapshotsStart`), and the function that writes them after it, for the table
+// of the tests; `null` for a program with no snapshot.
+string SnapshotsAsked(Emit e) {
+    mut any = false
+    for t in e.Entries {
+        any = any || t.Snapshots.Count > 0
+    }
+
+    if !any {
+        return "null"
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.SnapshotsStart.")}({Setting(e, "KURZ_SNAPSHOTS")})")
+    return OtherHelper(e, "snapshots.keep", VoidType())
+}
+
+// The function that writes the texts the process of one test kept to the file `KURZ_SNAPSHOTS` names after its first eight letters: nothing where it kept
+// none. A write that fails ends the process, so that the runner takes no part of the texts for the whole.
+void SnapshotsKept(Emit e, string key) {
+    count = Got(e, "call i64 {Fn(e, "rt.common.SnapshotCount.")}()")
+    writes = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {count}, 0")}, label %{writes}, label %{done}")
+    Open(e, writes)
+    value = Setting(e, "KURZ_SNAPSHOTS").Split(", %kz.str ")[1]
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {value})")
+    opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenFile.")}(ptr {Got(e, "getelementptr i8, ptr {copy}, i64 8")}, i1 true)")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {value})")
+    FailsBelow(e, opened, "0", "SnapshotsFailed")
+    file = Got(e, "trunc i64 {opened} to i32")
+    texts = Got(e, "call ptr {Fn(e, "rt.common.ValueBytes.")}()")
+    FailsBelow(e, Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {file}, ptr {texts}, i64 {count})"), count, "SnapshotsFailed")
+    FailsBelow(e, Got(e, "call i64 {Fn(e, "rt.sys.CloseFile.")}(i32 {file})"), "0", "SnapshotsFailed")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{key}\"() \{")
+}
+
+// ---- the files ----
+
+// The path a file is read from: the one it was named with where it has no other.
+string ReadFrom(string path, string from) => from == "" ? path : from
+
+// The file of a stored text as the system finds it, beside the test's file as it was read; `Path` is what the words of a run name.
+string TextAt(SnapshotEntry s) => "{SnapshotFolder(ReadFrom(s.File, s.From))}/{After(s.Path, SnapshotFolder(s.File).Bytes.Count + 1)}"
+
+// The folder beside a test's file that holds its texts with a line feed, as the words of a run name it by the name of the file.
+string SnapshotFolder(string file) {
+    mut end = 0
+    text = file.Bytes
+    for i in 0..<text.Count {
+        if text[i] == 47 || text[i] == 92 {
+            end = i + 1
+        }
+    }
+
+    return "{file.Substring(0, end)}snapshots"
+}
+
+// The file of a test's snapshot: the test's file without `.kz`, a dot and the test's name, and from the test's second snapshot on a dot and its place in the test.
+string SnapshotFile(string file, string test, int place) => "{SnapshotStem(file)}.{SafeName(test)}{(place > 1 ? ".{place}" : "")}.snap"
+
+// The name of a file without its folder and its last dot and what follows, as a part of a `.snap` file's name.
+string SnapshotStem(string file) {
+    text = file.Bytes
+    mut start = 0
+    mut end = text.Count
+    for i in 0..<text.Count {
+        if text[i] == 47 || text[i] == 92 {
+            start = i + 1
+            end = text.Count
+        } else if text[i] == 46 {
+            end = i
+        }
+    }
+
+    return SafeName(string.FromUtf8Lossy(text[start..<end]))
+}
+
+// A name with each character but a letter, a digit, a space, `-` and `_` as `%XX` of its bytes, so that no name leaves the folder and no two are one.
+string SafeName(string name) {
+    letters = IsPlainAscii(name) ? List<int>() : CategoryRanges(["l", "nd"])
+    bytes = name.Bytes
+    mut out = TextBuilder()
+    mut at = 0
+    while at < bytes.Count {
+        read = PointAt(bytes, at)
+        point = int(read.Point)
+        if point < 128 ? IsDigit(bytes[at]) || IsLetter(bytes[at]) || point == 32 || point == 45 : InRanges(letters, point) {
+            out.Append(Cut(bytes, at, read.End))
+        } else {
+            for i in at..<read.End {
+                out.Append("%{bytes[i]:X2}")
+            }
+        }
+
+        at = read.End
+    }
+
+    return out.ToString()
+}
+
+bool IsPlainAscii(string text) {
+    for b in text.Bytes {
+        if b > 127 {
+            return false
+        }
+    }
+
+    return true
+}
+
+// The ranges of the code points of the categories named, in order, two numbers each, from the table of the classes of `\p` that stage 1 writes into a
+// program with a `Regex` (G4): the length of the keys' part, then each key, the length of its bytes, a kind, 0 for a name alone, and the name, the place of its
+// first set and their number; then the sets, each its number of ranges, and for each range its gap from the last end and its length.
+List<int> CategoryRanges(List<string> names) {
+    mut table = ByteReader(Unpacked(PropertyStream()), 0)
+    keys = NumberAt(table)
+    sets = table.At + keys
+    mut starts = List<int>()
+    while table.At < sets {
+        size = int(table.Bytes[table.At])
+        key = string.FromUtf8Lossy(table.Bytes[table.At + 2..<table.At + 1 + size])
+        plain = table.Bytes[table.At + 1] == 0
+        table.At = table.At + 1 + size
+        start = NumberAt(table)
+        if plain && names.Contains(key) {
+            starts.Add(sets + start)
+            starts.Add(int(table.Bytes[table.At]))
+        }
+
+        table.At = table.At + 1
+    }
+
+    mut pairs = List<long>()
+    for i in 0..<starts.Count / 2 {
+        table.At = starts[2 * i]
+        for k in 0..<starts[2 * i + 1] {
+            count = NumberAt(table)
+            mut end = -1
+            for n in 0..<count {
+                first = end + 1 + NumberAt(table)
+                end = first + NumberAt(table)
+                pairs.Add(long(first) * 2097152 + long(end))
+            }
+        }
+    }
+
+    pairs.Sort()
+    mut ranges = List<int>()
+    for p in pairs {
+        ranges.Add(int(p / 2097152))
+        ranges.Add(int(p % 2097152))
+    }
+
+    return ranges
+}
+
+class ByteReader(Bytes Bytes, mut int At)
+
+// The number at the place, seven bits a byte, the lowest first, each byte but the last with its high bit set.
+int NumberAt(ByteReader r) {
+    mut value = 0
+    mut scale = 1
+    mut more = true
+    while more {
+        b = int(r.Bytes[r.At])
+        value = value + (b & 127) * scale
+        scale = scale * 128
+        r.At = r.At + 1
+        more = b >= 128
+    }
+
+    return value
+}
+
+bool InRanges(List<int> ranges, int point) {
+    mut low = 0
+    mut high = ranges.Count / 2 - 1
+    while low <= high {
+        middle = (low + high) / 2
+        if point < ranges[2 * middle] {
+            high = middle - 1
+        } else if point > ranges[2 * middle + 1] {
+            low = middle + 1
+        } else {
+            return true
+        }
+    }
+
+    return false
+}
+
+// What a file or a literal holds: the text, null where the file is not there, and what is wrong where it cannot be read, "" where nothing is.
+data HeldText(string? Text, string Problem = "")
+
+// The text a file holds, without the one line feed after it.
+HeldText HeldIn(string path) {
+    bytes = File.ReadAll(path) else {
+        IoError x => return x.Kind == IoKind.NotFound || x.Kind == IoKind.NotADirectory ? HeldText(null) : HeldText(null, "cannot be read: {x}")
+    }
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => return HeldText(null, "is not valid UTF-8")
+    }
+    return HeldText(TextOfFile(text))
+}
+
+string TextOfFile(string held) {
+    text = PlainLines(held)
+    return text.EndsWith("\n") ? text.Substring(0, text.Bytes.Count - 1) : text
+}

@@ -1,0 +1,3887 @@
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 4
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --watch mixed.kz
+! error: fuzz (not with --watch)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 5
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --inputs 5 mixed.kz
+! error: fuzz (not with --inputs)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 6
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --accept mixed.kz
+! error: fuzz (not with --accept)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 7
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --mutate mixed.kz
+! error: fuzz (not with --mutate)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 8
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --schedule 00000000 mixed.kz
+! error: fuzz (not with --schedule)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// An option that runs the tests in another way is refused beside it (FuzzTests) 9
+-- mixed.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --fuzz 1s --explore mixed.kz
+! error: fuzz (not with --explore)
+!   note: --fuzz makes its own inputs for a bound of time
+!   help: run the two one after the other
+? 1
+//// The rows run as ever and a test without inputs is not run (FuzzTests)
+-- mixed.kz
+test "plain" {
+    check 1 == 1
+}
+
+test "adds" (int a, int b) within 1s tags quick {
+    check a +% b == b +% a
+}
+
+test "rows" (int a) rows (1), (2) {
+    check a != 2
+}
+
+test "never" (int x) within 1s {
+    mut long i = 0
+    while x == 77 {
+        i = i +% 1
+    }
+}
+
+test "none" (Box b) rows (Box(1)) {
+    check b.N() == 1
+}
+
+class Box(int n) {
+    pub int N() => n
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --fuzz 100ms --filter rows mixed.kz
+| test "rows" (1) ... ok
+| test "rows" (2) ... FAILED (seed 1)
+|     check-failed "a != 2 (2 != 2)" at mixed.kz:10
+| test "rows" ... FAILED (seed 1)
+|     check-failed "a != 2 (2 != 2)" at mixed.kz:10
+|     input: (2), the smallest found, at input <n>
+|     help: add `(2)` to the rows of the test
+|     help: `kurz test --fuzz 100ms --seed 1 --filter "rows" mixed.kz` searches again with this seed
+| 8 tests: 1 passed, 2 failed, 5 not run
+? 1
+$ KURZ_TRACE=0 kurz test --fuzz 1s --filter plain mixed.kz
+! error: no test to fuzz
+!   note: --fuzz makes the inputs of a `test` with parameters, and this run picks none whose types it can make
+? 1
+$ KURZ_TRACE=0 kurz test --seed 1 --fuzz 1s --filter none mixed.kz
+| test "none" (Box(1)) ... ok
+| test "none" ... no inputs (`Box` has no generator)
+| 8 tests: 1 passed, 0 failed, 7 not run
+$ KURZ_TRACE=0 kurz test --fuzz 1s --filter absent mixed.kz
+! error: no test matches the filter (absent)
+? 1
+//// The same seed finds the same input after as many (FuzzTests)
+-- hidden.kz
+data Point(long X, byte B, string Name)
+
+int Depth(string s) {
+    mut open = 0
+    mut most = 0
+    for c in s.Bytes {
+        if c == 40 {
+            open = open + 1
+            most = open > most ? open : most
+        } else if c == 41 && open > 0 {
+            open = open - 1
+        }
+    }
+
+    return open == 0 ? most : 0
+}
+
+test "number" (int x) {
+    check x != 1000003
+}
+
+test "near" (long x) {
+    check !(x > -70000000000 && x < -69999999990)
+}
+
+test "tag" (List<byte> bs) {
+    if bs.Count > 2 && bs[0] == 75 {
+        if bs[1] == 85 {
+            check bs[2] != 82
+        }
+    }
+}
+
+test "word" (string s) {
+    check s != "schön"
+}
+
+test "case" (string s, int n) {
+    check match s {
+        "first" => 1
+        "second" => n == 77 ? 0 : 2
+        else => 3
+    } > 0
+}
+
+test "record" (Point p) {
+    check !(p.X > 5000 && p.X < 5010 && p.B == 200)
+}
+
+test "nested" (string s) {
+    check Depth(s) < 3
+}
+$ KURZ_TRACE=0 kurz test --seed 7 --fuzz "1min 5s" --filter number hidden.kz
+| test "number" ... FAILED (seed 7)
+|     check-failed "x != 1000003 (1000003 != 1000003)" at hidden.kz:19
+|     input: (1000003), the smallest found, at input <n>
+|     help: add `rows (1000003)` to the test
+|     help: `kurz test --fuzz "1min 5s" --seed 7 --filter "number" hidden.kz` searches again with this seed
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+$ KURZ_TRACE=0 kurz test --fuzz "1min 5s" --seed 7 --filter number hidden.kz
+| test "number" ... FAILED (seed 7)
+|     check-failed "x != 1000003 (1000003 != 1000003)" at hidden.kz:19
+|     input: (1000003), the smallest found, at input <n>
+|     help: add `rows (1000003)` to the test
+|     help: `kurz test --fuzz "1min 5s" --seed 7 --filter "number" hidden.kz` searches again with this seed
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+$ KURZ_TRACE=0 kurz test --fuzz "1min 5s" --seed 8 --filter number hidden.kz
+| test "number" ... FAILED (seed 8)
+|     check-failed "x != 1000003 (1000003 != 1000003)" at hidden.kz:19
+|     input: (1000003), the smallest found, at input <n>
+|     help: add `rows (1000003)` to the test
+|     help: `kurz test --fuzz "1min 5s" --seed 8 --filter "number" hidden.kz` searches again with this seed
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// The sample of the rule passes its hundred inputs and fails the search (FuzzTests)
+-- quotes.kz
+// the text between two quotes, or the text as it is
+string Unquoted(string text) {
+    if text.StartsWith("'") && text.EndsWith("'") {
+        return text.Substring(1, text.Bytes.Count - 2)
+    }
+
+    return text
+}
+
+test "unquoted" (string text) {
+    check Unquoted("'{text}'") == text
+    check Unquoted(text).Bytes.Count <= text.Bytes.Count
+}
+$ KURZ_TRACE=0 kurz test --seed 1234 quotes.kz
+| test "unquoted" ... ok (100 inputs)
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --fuzz 1min --seed 1234 quotes.kz
+| test "unquoted" ... FAILED (seed 1234)
+|     index-out-of-range at quotes.kz:4
+|     input: ("'"), the smallest found, at input <n>
+|     help: add `rows ("'")` to the test
+|     help: `kurz test --fuzz 1min --seed 1234 --filter "unquoted" quotes.kz` searches again with this seed
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// The search finds values that only its counters and the constants of the program lead to (FuzzTests)
+-- hidden.kz
+data Point(long X, byte B, string Name)
+
+int Depth(string s) {
+    mut open = 0
+    mut most = 0
+    for c in s.Bytes {
+        if c == 40 {
+            open = open + 1
+            most = open > most ? open : most
+        } else if c == 41 && open > 0 {
+            open = open - 1
+        }
+    }
+
+    return open == 0 ? most : 0
+}
+
+test "number" (int x) {
+    check x != 1000003
+}
+
+test "near" (long x) {
+    check !(x > -70000000000 && x < -69999999990)
+}
+
+test "tag" (List<byte> bs) {
+    if bs.Count > 2 && bs[0] == 75 {
+        if bs[1] == 85 {
+            check bs[2] != 82
+        }
+    }
+}
+
+test "word" (string s) {
+    check s != "schön"
+}
+
+test "case" (string s, int n) {
+    check match s {
+        "first" => 1
+        "second" => n == 77 ? 0 : 2
+        else => 3
+    } > 0
+}
+
+test "record" (Point p) {
+    check !(p.X > 5000 && p.X < 5010 && p.B == 200)
+}
+
+test "nested" (string s) {
+    check Depth(s) < 3
+}
+$ KURZ_TRACE=0 kurz test --seed 1 hidden.kz
+| test "number" ... ok (100 inputs)
+| test "near" ... ok (100 inputs)
+| test "tag" ... ok (100 inputs)
+| test "word" ... ok (100 inputs)
+| test "case" ... ok (100 inputs)
+| test "record" ... ok (100 inputs)
+| test "nested" ... ok (100 inputs)
+| 7 tests: 7 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 1 --fuzz 2min hidden.kz
+| test "number" ... FAILED (seed 1)
+|     check-failed "x != 1000003 (1000003 != 1000003)" at hidden.kz:19
+|     input: (1000003), the smallest found, at input <n>
+|     help: add `rows (1000003)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "number" hidden.kz` searches again with this seed
+| test "near" ... FAILED (seed 1)
+|     check-failed "!(x > -70000000000 && x < -69999999990)" at hidden.kz:23
+|     input: (-69999999991), the smallest found, at input <n>
+|     help: add `rows (-69999999991)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "near" hidden.kz` searches again with this seed
+| test "tag" ... FAILED (seed 1)
+|     check-failed "bs[2] != 82 (82 != 82)" at hidden.kz:29
+|     input: ([75, 85, 82]), the smallest found, at input <n>
+|     help: add `rows ([75, 85, 82])` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "tag" hidden.kz` searches again with this seed
+| test "word" ... FAILED (seed 1)
+|     check-failed "s != \"schön\" (schön != schön)" at hidden.kz:35
+|     input: ("sch\u00F6n"), the smallest found, at input <n>
+|     help: add `rows ("sch\u00F6n")` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "word" hidden.kz` searches again with this seed
+| test "case" ... FAILED (seed 1)
+|     check-failed "match s { \"first\" => 1 \"second\" => n == 77 ? 0 : 2 else => 3 } > 0 (0 > 0)" at hidden.kz:39
+|     input: ("second", 77), the smallest found, at input <n>
+|     help: add `rows ("second", 77)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "case" hidden.kz` searches again with this seed
+| test "record" ... FAILED (seed 1)
+|     check-failed "!(p.X > 5000 && p.X < 5010 && p.B == 200)" at hidden.kz:47
+|     input: (Point(5001, 200, "")), the smallest found, at input <n>
+|     help: add `rows (Point(5001, 200, ""))` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "record" hidden.kz` searches again with this seed
+| test "nested" ... FAILED (seed 1)
+|     check-failed "Depth(s) < 3 (3 < 3)" at hidden.kz:51
+|     input: ("((()))"), the smallest found, at input <n>
+|     help: add `rows ("((()))")` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "nested" hidden.kz` searches again with this seed
+| 7 tests: 0 passed, 7 failed, 0 not run
+? 1
+//// The search finds values that only its counters and the constants of the program lead to (FuzzTests) 2
+-- hidden.kz
+data Point(long X, byte B, string Name)
+
+int Depth(string s) {
+    mut open = 0
+    mut most = 0
+    for c in s.Bytes {
+        if c == 40 {
+            open = open + 1
+            most = open > most ? open : most
+        } else if c == 41 && open > 0 {
+            open = open - 1
+        }
+    }
+
+    return open == 0 ? most : 0
+}
+
+test "number" (int x) {
+    check x != 1000003
+}
+
+test "near" (long x) {
+    check !(x > -70000000000 && x < -69999999990)
+}
+
+test "tag" (List<byte> bs) {
+    if bs.Count > 2 && bs[0] == 75 {
+        if bs[1] == 85 {
+            check bs[2] != 82
+        }
+    }
+}
+
+test "word" (string s) {
+    check s != "schön"
+}
+
+test "case" (string s, int n) {
+    check match s {
+        "first" => 1
+        "second" => n == 77 ? 0 : 2
+        else => 3
+    } > 0
+}
+
+test "record" (Point p) {
+    check !(p.X > 5000 && p.X < 5010 && p.B == 200)
+}
+
+test "nested" (string s) {
+    check Depth(s) < 3
+}
+$ KURZ_TRACE=0 kurz test --seed 1 hidden.kz
+| test "number" ... ok (100 inputs)
+| test "near" ... ok (100 inputs)
+| test "tag" ... ok (100 inputs)
+| test "word" ... ok (100 inputs)
+| test "case" ... ok (100 inputs)
+| test "record" ... ok (100 inputs)
+| test "nested" ... ok (100 inputs)
+| 7 tests: 7 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --release --seed 1 --fuzz 2min hidden.kz
+| test "number" ... FAILED (seed 1)
+|     check-failed "x != 1000003 (1000003 != 1000003)" at hidden.kz:19
+|     input: (1000003), the smallest found, at input <n>
+|     help: add `rows (1000003)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "number" --release hidden.kz` searches again with this seed
+| test "near" ... FAILED (seed 1)
+|     check-failed "!(x > -70000000000 && x < -69999999990)" at hidden.kz:23
+|     input: (-69999999991), the smallest found, at input <n>
+|     help: add `rows (-69999999991)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "near" --release hidden.kz` searches again with this seed
+| test "tag" ... FAILED (seed 1)
+|     check-failed "bs[2] != 82 (82 != 82)" at hidden.kz:29
+|     input: ([75, 85, 82]), the smallest found, at input <n>
+|     help: add `rows ([75, 85, 82])` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "tag" --release hidden.kz` searches again with this seed
+| test "word" ... FAILED (seed 1)
+|     check-failed "s != \"schön\" (schön != schön)" at hidden.kz:35
+|     input: ("sch\u00F6n"), the smallest found, at input <n>
+|     help: add `rows ("sch\u00F6n")` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "word" --release hidden.kz` searches again with this seed
+| test "case" ... FAILED (seed 1)
+|     check-failed "match s { \"first\" => 1 \"second\" => n == 77 ? 0 : 2 else => 3 } > 0 (0 > 0)" at hidden.kz:39
+|     input: ("second", 77), the smallest found, at input <n>
+|     help: add `rows ("second", 77)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "case" --release hidden.kz` searches again with this seed
+| test "record" ... FAILED (seed 1)
+|     check-failed "!(p.X > 5000 && p.X < 5010 && p.B == 200)" at hidden.kz:47
+|     input: (Point(5001, 200, "")), the smallest found, at input <n>
+|     help: add `rows (Point(5001, 200, ""))` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "record" --release hidden.kz` searches again with this seed
+| test "nested" ... FAILED (seed 1)
+|     check-failed "Depth(s) < 3 (3 < 3)" at hidden.kz:51
+|     input: ("((()))"), the smallest found, at input <n>
+|     help: add `rows ("((()))")` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "nested" --release hidden.kz` searches again with this seed
+| 7 tests: 0 passed, 7 failed, 0 not run
+? 1
+//// The time is the test s and its bound each input s (FuzzTests)
+-- mixed.kz
+test "plain" {
+    check 1 == 1
+}
+
+test "adds" (int a, int b) within 1s tags quick {
+    check a +% b == b +% a
+}
+
+test "rows" (int a) rows (1), (2) {
+    check a != 2
+}
+
+test "never" (int x) within 1s {
+    mut long i = 0
+    while x == 77 {
+        i = i +% 1
+    }
+}
+
+test "none" (Box b) rows (Box(1)) {
+    check b.N() == 1
+}
+
+class Box(int n) {
+    pub int N() => n
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --fuzz 3s --filter adds mixed.kz
+| test "adds" ... ok (<n> inputs, 1 reached new code)
+| 8 tests: 1 passed, 0 failed, 7 not run
+$ KURZ_TRACE=0 kurz test --seed 1 --fuzz 2min --filter never mixed.kz
+| test "never" ... FAILED (seed 1)
+|     call-timeout "timed out after 1s" at mixed.kz:13
+|     input: (77), at input <n>
+|     help: add `rows (77)` to the test
+|     help: `kurz test --fuzz 2min --seed 1 --filter "never" mixed.kz` searches again with this seed
+| 8 tests: 0 passed, 1 failed, 7 not run
+? 1
+//// A deadlock and the event of a failed test show them too (HeldCrashTests)
+-- held.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held(string why) => attempt { return Fail(why) } else { Crashed c => 1 }
+
+actor Worker {
+    pub int Get() => 1
+    pub void Fail() {
+        throw "x"
+    }
+}
+
+test "asks" {
+    Held("before the deadlock")
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    send worker.Fail()
+    check worker.Get() == 1
+}
+
+test "retries" {
+    retry 2 {
+        throw "each try"
+    } else {
+        check 1 == 2
+    }
+}
+\
+$ KURZ_TRACE=0 kurz test --seed 5 --format json held.kz
+| {"type":"test","name":"asks","result":"failed","ms":<n>,"seed":"5","output":"deadlock \"test#1 waits at held.kz:21 on Worker#3 in chain 10ca3c36e8c84c726516dba61b1f35e4\\nWorker#3 waits for the decision of test#1 on its crash in chain 10ca3c36e8c84c726516dba61b1f35e4 branch b6344bb4fc344ac2\" at held.kz:21\n<time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown \"before the deadlock\" at held.kz:2\n"}
+| {"type":"test","name":"retries","result":"failed","ms":<n>,"seed":"5","output":"check-failed \"1 == 2 (1 == 2)\" at held.kz:28\n<time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown \"each try\" at held.kz:26\n<time> Error attempt{chain=<id>}: Kurz.Actor: attempt#3 crashed: thrown \"each try\" at held.kz:26\n"}
+| {"type":"summary","name":"held.kz","result":"failed","ms":<n>,"seed":"5","output":"2 tests: 0 passed, 2 failed, 0 not run"}
+? 1
+//// A failed test shows the crashes its attempts held after its words and one that passed shows none (HeldCrashTests)
+-- held.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held(string why) => attempt { return Fail(why) } else { Crashed c => 1 }
+
+test "passes" {
+    check Held("quiet") == 1
+}
+
+test "fails" {
+    print("before")
+    n = Held("first") + Held("second")
+    eprint("said after them")
+    check n == 3
+}
+
+test "again" {
+    attempt {
+        throw "held"
+    } else {
+        Crashed c => throw "again"
+    }
+}
+
+test "exits" {
+    Held("before the exit")
+    Environment.Exit(3)
+}
+
+test "late" within 5s {
+    Held("before the bound")
+    print("held it")
+    mut i = 0
+    while i >= 0 {
+        i = (i + 1) % 1000
+    }
+}
+\
+$ KURZ_TRACE=0 kurz test --seed 5 held.kz
+| test "passes" ... ok
+| test "fails" ... FAILED (seed 5)
+|     check-failed "n == 3 (2 == 3)" at held.kz:15
+|     before
+|     said after them
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "first" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#3 crashed: thrown "second" at held.kz:2
+| test "again" ... FAILED (seed 5)
+|     thrown "again" at held.kz:22
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "held" at held.kz:20
+| test "exits" ... FAILED (seed 5)
+|     callee-crashed "the test's process ended with exit code 3" at held.kz:26
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "before the exit" at held.kz:2
+| test "late" ... FAILED (seed 5)
+|     call-timeout "timed out after 5s" at held.kz:31
+|     held it
+| 5 tests: 1 passed, 4 failed, 0 not run
+? 1
+//// A failing input shows the crashes of its own run and of no other input (HeldCrashTests)
+-- held.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held(string why) => attempt { return Fail(why) } else { Crashed c => 1 }
+
+test "small" (int n) {
+    print("ran {n}")
+    Held("input {n}")
+    check n < 1000
+}
+$ KURZ_TRACE=0 kurz test --seed 5 held.kz
+| test "small" ... FAILED (seed 5)
+|     check-failed "n < 1000 (1000 < 1000)" at held.kz:10
+|     input: (1000), the smallest found, at input <n> of 100
+|     help: add `rows (1000)` to the test
+|     help: `kurz test --seed 5 --filter "small" held.kz` repeats this run
+|     ran 1000
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "input 1000" at held.kz:2
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// Of the held crashes of a failed test the last 64 KiB are kept and a line too long for them is left out (HeldCrashTests)
+-- held.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held(string why) => attempt { return Fail(why) } else { Crashed c => 1 }
+
+test "many" {
+    mut n = 0
+    for i in 1..3000 {
+        n = n + Held("crash {i}")
+    }
+
+    check n == 0
+}
+$ KURZ_TRACE=0 kurz test --seed 5 held.kz
+| test "many" ... FAILED (seed 5)
+|     check-failed "n == 0 (3000 == 0)" at held.kz:13
+|     note: 2692 crashes that an attempt held are left out
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2694 crashed: thrown "crash 2693" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2695 crashed: thrown "crash 2694" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2696 crashed: thrown "crash 2695" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2697 crashed: thrown "crash 2696" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2698 crashed: thrown "crash 2697" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2699 crashed: thrown "crash 2698" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2700 crashed: thrown "crash 2699" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2701 crashed: thrown "crash 2700" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2702 crashed: thrown "crash 2701" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2703 crashed: thrown "crash 2702" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2704 crashed: thrown "crash 2703" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2705 crashed: thrown "crash 2704" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2706 crashed: thrown "crash 2705" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2707 crashed: thrown "crash 2706" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2708 crashed: thrown "crash 2707" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2709 crashed: thrown "crash 2708" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2710 crashed: thrown "crash 2709" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2711 crashed: thrown "crash 2710" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2712 crashed: thrown "crash 2711" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2713 crashed: thrown "crash 2712" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2714 crashed: thrown "crash 2713" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2715 crashed: thrown "crash 2714" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2716 crashed: thrown "crash 2715" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2717 crashed: thrown "crash 2716" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2718 crashed: thrown "crash 2717" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2719 crashed: thrown "crash 2718" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2720 crashed: thrown "crash 2719" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2721 crashed: thrown "crash 2720" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2722 crashed: thrown "crash 2721" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2723 crashed: thrown "crash 2722" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2724 crashed: thrown "crash 2723" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2725 crashed: thrown "crash 2724" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2726 crashed: thrown "crash 2725" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2727 crashed: thrown "crash 2726" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2728 crashed: thrown "crash 2727" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2729 crashed: thrown "crash 2728" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2730 crashed: thrown "crash 2729" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2731 crashed: thrown "crash 2730" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2732 crashed: thrown "crash 2731" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2733 crashed: thrown "crash 2732" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2734 crashed: thrown "crash 2733" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2735 crashed: thrown "crash 2734" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2736 crashed: thrown "crash 2735" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2737 crashed: thrown "crash 2736" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2738 crashed: thrown "crash 2737" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2739 crashed: thrown "crash 2738" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2740 crashed: thrown "crash 2739" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2741 crashed: thrown "crash 2740" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2742 crashed: thrown "crash 2741" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2743 crashed: thrown "crash 2742" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2744 crashed: thrown "crash 2743" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2745 crashed: thrown "crash 2744" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2746 crashed: thrown "crash 2745" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2747 crashed: thrown "crash 2746" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2748 crashed: thrown "crash 2747" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2749 crashed: thrown "crash 2748" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2750 crashed: thrown "crash 2749" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2751 crashed: thrown "crash 2750" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2752 crashed: thrown "crash 2751" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2753 crashed: thrown "crash 2752" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2754 crashed: thrown "crash 2753" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2755 crashed: thrown "crash 2754" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2756 crashed: thrown "crash 2755" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2757 crashed: thrown "crash 2756" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2758 crashed: thrown "crash 2757" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2759 crashed: thrown "crash 2758" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2760 crashed: thrown "crash 2759" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2761 crashed: thrown "crash 2760" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2762 crashed: thrown "crash 2761" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2763 crashed: thrown "crash 2762" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2764 crashed: thrown "crash 2763" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2765 crashed: thrown "crash 2764" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2766 crashed: thrown "crash 2765" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2767 crashed: thrown "crash 2766" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2768 crashed: thrown "crash 2767" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2769 crashed: thrown "crash 2768" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2770 crashed: thrown "crash 2769" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2771 crashed: thrown "crash 2770" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2772 crashed: thrown "crash 2771" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2773 crashed: thrown "crash 2772" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2774 crashed: thrown "crash 2773" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2775 crashed: thrown "crash 2774" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2776 crashed: thrown "crash 2775" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2777 crashed: thrown "crash 2776" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2778 crashed: thrown "crash 2777" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2779 crashed: thrown "crash 2778" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2780 crashed: thrown "crash 2779" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2781 crashed: thrown "crash 2780" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2782 crashed: thrown "crash 2781" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2783 crashed: thrown "crash 2782" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2784 crashed: thrown "crash 2783" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2785 crashed: thrown "crash 2784" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2786 crashed: thrown "crash 2785" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2787 crashed: thrown "crash 2786" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2788 crashed: thrown "crash 2787" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2789 crashed: thrown "crash 2788" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2790 crashed: thrown "crash 2789" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2791 crashed: thrown "crash 2790" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2792 crashed: thrown "crash 2791" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2793 crashed: thrown "crash 2792" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2794 crashed: thrown "crash 2793" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2795 crashed: thrown "crash 2794" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2796 crashed: thrown "crash 2795" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2797 crashed: thrown "crash 2796" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2798 crashed: thrown "crash 2797" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2799 crashed: thrown "crash 2798" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2800 crashed: thrown "crash 2799" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2801 crashed: thrown "crash 2800" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2802 crashed: thrown "crash 2801" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2803 crashed: thrown "crash 2802" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2804 crashed: thrown "crash 2803" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2805 crashed: thrown "crash 2804" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2806 crashed: thrown "crash 2805" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2807 crashed: thrown "crash 2806" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2808 crashed: thrown "crash 2807" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2809 crashed: thrown "crash 2808" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2810 crashed: thrown "crash 2809" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2811 crashed: thrown "crash 2810" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2812 crashed: thrown "crash 2811" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2813 crashed: thrown "crash 2812" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2814 crashed: thrown "crash 2813" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2815 crashed: thrown "crash 2814" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2816 crashed: thrown "crash 2815" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2817 crashed: thrown "crash 2816" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2818 crashed: thrown "crash 2817" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2819 crashed: thrown "crash 2818" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2820 crashed: thrown "crash 2819" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2821 crashed: thrown "crash 2820" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2822 crashed: thrown "crash 2821" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2823 crashed: thrown "crash 2822" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2824 crashed: thrown "crash 2823" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2825 crashed: thrown "crash 2824" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2826 crashed: thrown "crash 2825" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2827 crashed: thrown "crash 2826" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2828 crashed: thrown "crash 2827" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2829 crashed: thrown "crash 2828" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2830 crashed: thrown "crash 2829" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2831 crashed: thrown "crash 2830" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2832 crashed: thrown "crash 2831" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2833 crashed: thrown "crash 2832" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2834 crashed: thrown "crash 2833" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2835 crashed: thrown "crash 2834" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2836 crashed: thrown "crash 2835" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2837 crashed: thrown "crash 2836" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2838 crashed: thrown "crash 2837" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2839 crashed: thrown "crash 2838" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2840 crashed: thrown "crash 2839" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2841 crashed: thrown "crash 2840" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2842 crashed: thrown "crash 2841" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2843 crashed: thrown "crash 2842" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2844 crashed: thrown "crash 2843" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2845 crashed: thrown "crash 2844" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2846 crashed: thrown "crash 2845" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2847 crashed: thrown "crash 2846" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2848 crashed: thrown "crash 2847" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2849 crashed: thrown "crash 2848" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2850 crashed: thrown "crash 2849" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2851 crashed: thrown "crash 2850" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2852 crashed: thrown "crash 2851" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2853 crashed: thrown "crash 2852" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2854 crashed: thrown "crash 2853" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2855 crashed: thrown "crash 2854" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2856 crashed: thrown "crash 2855" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2857 crashed: thrown "crash 2856" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2858 crashed: thrown "crash 2857" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2859 crashed: thrown "crash 2858" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2860 crashed: thrown "crash 2859" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2861 crashed: thrown "crash 2860" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2862 crashed: thrown "crash 2861" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2863 crashed: thrown "crash 2862" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2864 crashed: thrown "crash 2863" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2865 crashed: thrown "crash 2864" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2866 crashed: thrown "crash 2865" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2867 crashed: thrown "crash 2866" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2868 crashed: thrown "crash 2867" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2869 crashed: thrown "crash 2868" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2870 crashed: thrown "crash 2869" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2871 crashed: thrown "crash 2870" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2872 crashed: thrown "crash 2871" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2873 crashed: thrown "crash 2872" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2874 crashed: thrown "crash 2873" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2875 crashed: thrown "crash 2874" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2876 crashed: thrown "crash 2875" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2877 crashed: thrown "crash 2876" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2878 crashed: thrown "crash 2877" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2879 crashed: thrown "crash 2878" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2880 crashed: thrown "crash 2879" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2881 crashed: thrown "crash 2880" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2882 crashed: thrown "crash 2881" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2883 crashed: thrown "crash 2882" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2884 crashed: thrown "crash 2883" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2885 crashed: thrown "crash 2884" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2886 crashed: thrown "crash 2885" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2887 crashed: thrown "crash 2886" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2888 crashed: thrown "crash 2887" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2889 crashed: thrown "crash 2888" at held.kz:2
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2890 crashed: thrown "crash 2889" at held.kz:2
+|\ and 112 lines more
+? 1
+-- held.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held(string why) => attempt { return Fail(why) } else { Crashed c => 1 }
+
+test "long" {
+    mut why = ""
+    for i in 1..7000 {
+        why = "{why}0123456789"
+    }
+
+    Held(why)
+    check Held("short") == 2
+}
+$ KURZ_TRACE=0 kurz test --seed 5 held.kz
+| test "long" ... FAILED (seed 5)
+|     check-failed "Held(\"short\") == 2 (1 == 2)" at held.kz:14
+|     note: 1 crash that an attempt held is left out
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#3 crashed: thrown "short" at held.kz:2
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// The kept lines are counted by no allocator and stand before the error that ends the process at the limit (HeldCrashTests)
+-- held.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held(string why) => attempt { return Fail(why) } else { Crashed c => 1 }
+
+test "the count stays" {
+    Held("warm")
+    before = Allocator.Held()
+    Held("counted")
+    check Allocator.Held() == before
+}
+
+test "ends at the limit" {
+    Held("before the limit")
+    mut xs = List<long>()
+    for i in 1..10000000 {
+        xs.Add(i)
+    }
+
+    check xs.Count == 0
+}
+\
+$ KURZ_TRACE=0 kurz test --seed 5 --allocator counted --limit 4000000 held.kz
+| test "the count stays" ... ok
+| test "ends at the limit" ... FAILED (seed 5)
+|     callee-crashed "the test's process ended with exit code 1" at held.kz:14
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "before the limit" at held.kz:2
+|     error: allocation-failed (4194320 bytes)
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+//// A count of inputs that is none ends the command before its build (InputsTests)
+-- two.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --inputs -1 two.kz
+! error: inputs (-1)
+!   help: give the count of the generated inputs of a test with parameters, 1 to 1000000000
+? 1
+$ KURZ_TRACE=0 kurz test --inputs 1 --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+$ KURZ_TRACE=0 kurz run --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A count of inputs that is none ends the command before its build (InputsTests) 2
+-- two.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --inputs "" two.kz
+! error: inputs ()
+!   help: give the count of the generated inputs of a test with parameters, 1 to 1000000000
+? 1
+$ KURZ_TRACE=0 kurz test --inputs 1 --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+$ KURZ_TRACE=0 kurz run --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A count of inputs that is none ends the command before its build (InputsTests) 3
+-- two.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --inputs 1000000001 two.kz
+! error: inputs (1000000001)
+!   help: give the count of the generated inputs of a test with parameters, 1 to 1000000000
+? 1
+$ KURZ_TRACE=0 kurz test --inputs 1 --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+$ KURZ_TRACE=0 kurz run --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A count of inputs that is none ends the command before its build (InputsTests) 4
+-- two.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --inputs two.kz two.kz
+! error: inputs (two.kz)
+!   help: give the count of the generated inputs of a test with parameters, 1 to 1000000000
+? 1
+$ KURZ_TRACE=0 kurz test --inputs 1 --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+$ KURZ_TRACE=0 kurz run --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A count of inputs that is none ends the command before its build (InputsTests) 5
+-- two.kz
+no program
+\
+$ KURZ_TRACE=0 kurz test --inputs 0 two.kz
+! error: inputs (0)
+!   help: give the count of the generated inputs of a test with parameters, 1 to 1000000000
+? 1
+$ KURZ_TRACE=0 kurz test --inputs 1 --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+$ KURZ_TRACE=0 kurz run --inputs 1 two.kz
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests)
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter color found.kz
+| test "color" ... FAILED (seed 1)
+|     check-failed "c != Color.Blue || !b" at found.kz:66
+|     input: (Color.Blue, true), the smallest found, at input <n> of 100
+|     help: add `rows (Color.Blue, true)` to the test
+|     help: `kurz test --seed 1 --filter "color" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter color found.kz
+| test "color" ... FAILED (seed 2)
+|     check-failed "c != Color.Blue || !b" at found.kz:66
+|     input: (Color.Blue, true), the smallest found, at input <n> of 100
+|     help: add `rows (Color.Blue, true)` to the test
+|     help: `kurz test --seed 2 --filter "color" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter color found.kz
+| test "color" ... FAILED (seed 3)
+|     check-failed "c != Color.Blue || !b" at found.kz:66
+|     input: (Color.Blue, true), the smallest found, at input <n> of 100
+|     help: add `rows (Color.Blue, true)` to the test
+|     help: `kurz test --seed 3 --filter "color" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 2
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter over found.kz
+| test "over" ... FAILED (seed 1)
+|     check-failed "false" at found.kz:72
+|     input: ((() => { Under v1 = [] return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Under v1 = []
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 1 --filter "over" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter over found.kz
+| test "over" ... FAILED (seed 2)
+|     check-failed "false" at found.kz:72
+|     input: ((() => { Under v1 = [] return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Under v1 = []
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 2 --filter "over" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter over found.kz
+| test "over" ... FAILED (seed 3)
+|     check-failed "false" at found.kz:72
+|     input: ((() => { Under v1 = [] return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Under v1 = []
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 3 --filter "over" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 3
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter divide found.kz
+| test "divide" ... FAILED (seed 1)
+|     divide-by-zero at found.kz:102
+|     input: (0, 0), the smallest found, at input <n> of 100
+|     help: add `rows (0, 0)` to the test
+|     help: `kurz test --seed 1 --filter "divide" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter divide found.kz
+| test "divide" ... FAILED (seed 2)
+|     divide-by-zero at found.kz:102
+|     input: (0, 0), the smallest found, at input <n> of 100
+|     help: add `rows (0, 0)` to the test
+|     help: `kurz test --seed 2 --filter "divide" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter divide found.kz
+| test "divide" ... FAILED (seed 3)
+|     divide-by-zero at found.kz:102
+|     input: (0, 0), the smallest found, at input <n> of 100
+|     help: add `rows (0, 0)` to the test
+|     help: `kurz test --seed 3 --filter "divide" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 4
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter near found.kz
+| test "near" ... FAILED (seed 1)
+|     check-failed "false" at found.kz:84
+|     input: ((() => { Word v1 = 0 return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Word v1 = 0
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 1 --filter "near" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter near found.kz
+| test "near" ... FAILED (seed 2)
+|     check-failed "false" at found.kz:84
+|     input: ((() => { Word v1 = 0 return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Word v1 = 0
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 2 --filter "near" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter near found.kz
+| test "near" ... FAILED (seed 3)
+|     check-failed "false" at found.kz:84
+|     input: ((() => { Word v1 = 0 return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Word v1 = 0
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 3 --filter "near" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 5
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter least found.kz
+| test "least" ... FAILED (seed 1)
+|     check-failed "false" at found.kz:94
+|     input: (First([], [], P(X(Y(0))), [])), the smallest found, at input <n> of 100
+|     help: add `rows (First([], [], P(X(Y(0))), []))` to the test
+|     help: `kurz test --seed 1 --filter "least" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter least found.kz
+| test "least" ... FAILED (seed 2)
+|     check-failed "false" at found.kz:94
+|     input: (First([], [], P(X(Y(0))), [])), the smallest found, at input <n> of 100
+|     help: add `rows (First([], [], P(X(Y(0))), []))` to the test
+|     help: `kurz test --seed 2 --filter "least" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter least found.kz
+| test "least" ... FAILED (seed 3)
+|     check-failed "false" at found.kz:94
+|     input: (First([], [], P(X(Y(0))), [])), the smallest found, at input <n> of 100
+|     help: add `rows (First([], [], P(X(Y(0))), []))` to the test
+|     help: `kurz test --seed 3 --filter "least" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 6
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter smallest found.kz
+| test "smallest" ... FAILED (seed 1)
+|     check-failed "a != long.MinValue (-9223372036854775808 != -9223372036854775808)" at found.kz:106
+|     input: (-9223372036854775808), the smallest found, at input <n> of 100
+|     help: add `rows (-9223372036854775808)` to the test
+|     help: `kurz test --seed 1 --filter "smallest" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter smallest found.kz
+| test "smallest" ... FAILED (seed 2)
+|     check-failed "a != long.MinValue (-9223372036854775808 != -9223372036854775808)" at found.kz:106
+|     input: (-9223372036854775808), the smallest found, at input <n> of 100
+|     help: add `rows (-9223372036854775808)` to the test
+|     help: `kurz test --seed 2 --filter "smallest" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter smallest found.kz
+| test "smallest" ... FAILED (seed 3)
+|     check-failed "a != long.MinValue (-9223372036854775808 != -9223372036854775808)" at found.kz:106
+|     input: (-9223372036854775808), the smallest found, at input <n> of 100
+|     help: add `rows (-9223372036854775808)` to the test
+|     help: `kurz test --seed 3 --filter "smallest" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 7
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter tree found.kz
+| test "tree" ... FAILED (seed 1)
+|     check-failed "Size(t) < 4 (4 < 4)" at found.kz:45
+|     input: (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])])), the smallest found, at input <n> of 100
+|     help: add `rows (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])]))` to the test
+|     help: `kurz test --seed 1 --filter "tree" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter tree found.kz
+| test "tree" ... FAILED (seed 2)
+|     check-failed "Size(t) < 4 (4 < 4)" at found.kz:45
+|     input: (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])])), the smallest found, at input <n> of 100
+|     help: add `rows (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])]))` to the test
+|     help: `kurz test --seed 2 --filter "tree" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter tree found.kz
+| test "tree" ... FAILED (seed 3)
+|     check-failed "Size(t) < 4 (4 < 4)" at found.kz:45
+|     input: (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])])), the smallest found, at input <n> of 100
+|     help: add `rows (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])]))` to the test
+|     help: `kurz test --seed 3 --filter "tree" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 8
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter text found.kz
+| test "text" ... FAILED (seed 1)
+|     check-failed "!s.Contains(\"\\{\")" at found.kz:33
+|     input: ("\{"), the smallest found, at input <n> of 100
+|     help: add `rows ("\{")` to the test
+|     help: `kurz test --seed 1 --filter "text" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter text found.kz
+| test "text" ... FAILED (seed 2)
+|     check-failed "!s.Contains(\"\\{\")" at found.kz:33
+|     input: ("\{"), the smallest found, at input <n> of 100
+|     help: add `rows ("\{")` to the test
+|     help: `kurz test --seed 2 --filter "text" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter text found.kz
+| test "text" ... FAILED (seed 3)
+|     check-failed "!s.Contains(\"\\{\")" at found.kz:33
+|     input: ("\{"), the smallest found, at input <n> of 100
+|     help: add `rows ("\{")` to the test
+|     help: `kurz test --seed 3 --filter "text" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 9
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter sum found.kz
+| test "sum" ... FAILED (seed 1)
+|     check-failed "a < 100 || b < 7" at found.kz:29
+|     input: (100, 7), the smallest found, at input <n> of 100
+|     help: add `rows (100, 7)` to the test
+|     help: `kurz test --seed 1 --filter "sum" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter sum found.kz
+| test "sum" ... FAILED (seed 2)
+|     check-failed "a < 100 || b < 7" at found.kz:29
+|     input: (100, 7), the smallest found, at input <n> of 100
+|     help: add `rows (100, 7)` to the test
+|     help: `kurz test --seed 2 --filter "sum" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter sum found.kz
+| test "sum" ... FAILED (seed 3)
+|     check-failed "a < 100 || b < 7" at found.kz:29
+|     input: (100, 7), the smallest found, at input <n> of 100
+|     help: add `rows (100, 7)` to the test
+|     help: `kurz test --seed 3 --filter "sum" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A failing input is made as small as it fails whatever the seed (InputsTests) 10
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter time found.kz
+| test "time" ... FAILED (seed 1)
+|     check-failed "d < 5min || e < 3" at found.kz:98
+|     input: (300s, 3), the smallest found, at input <n> of 100
+|     help: add `rows (300s, 3)` to the test
+|     help: `kurz test --seed 1 --filter "time" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 2 --filter time found.kz
+| test "time" ... FAILED (seed 2)
+|     check-failed "d < 5min || e < 3" at found.kz:98
+|     input: (300s, 3), the smallest found, at input <n> of 100
+|     help: add `rows (300s, 3)` to the test
+|     help: `kurz test --seed 2 --filter "time" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 3 --filter time found.kz
+| test "time" ... FAILED (seed 3)
+|     check-failed "d < 5min || e < 3" at found.kz:98
+|     input: (300s, 3), the smallest found, at input <n> of 100
+|     help: add `rows (300s, 3)` to the test
+|     help: `kurz test --seed 3 --filter "time" found.kz` repeats this run
+| 15 tests: 0 passed, 1 failed, 14 not run
+? 1
+//// A mutant is caught by the inputs of a test and one they do not reach survives (InputsTests)
+-- mutants.kz
+int Twice(int n) => n +% n
+
+int Unread(int n) => n +% n
+
+test "twice" (int n) {
+    check Twice(n) == n *% 2
+}
+$ KURZ_TRACE=0 kurz test --mutate --seed 1 mutants.kz
+| mutant mutants.kz:1:23 caught by test "twice": `+%` changed to `-%`
+| mutant mutants.kz:3:24 survived: `+%` changed to `-%`
+|     int Unread(int n) => n +% n
+|     no test failed
+| 2 mutants: 1 caught, 1 survived, 0 refused, 0 failed to run, 0 not run (seed 1)
+! 2 mutants; the tests took <n> ms with no change
+! help: `kurz test --mutate --seed 1 mutants.kz` repeats this run
+? 1
+//// A test with parameters runs on 100 inputs after its rows and shows the smallest that fails as a row (InputsTests)
+-- users.kz
+List<int> Reversed(List<int> xs) {
+    mut ys = List<int>()
+    mut i = xs.Count - 1
+    while i > 0 {
+        ys.Add(xs[i])
+        i = i - 1
+    }
+
+    return ys
+}
+
+test "adds" (int a, int b) {
+    check a +% b == b +% a
+}
+
+test "small" (int a) rows (1), (2) {
+    print("a is {a}")
+    check a < 1000
+}
+
+test "reverse" (List<int> xs) {
+    check Reversed(xs).Count == xs.Count
+}
+$ KURZ_TRACE=0 kurz test --seed 1234 users.kz
+| test "adds" ... ok (100 inputs)
+| test "small" (1) ... ok
+|     a is 1
+| test "small" (2) ... ok
+|     a is 2
+| test "small" ... FAILED (seed 1234)
+|     check-failed "a < 1000 (1000 < 1000)" at users.kz:18
+|     input: (1000), the smallest found, at input <n> of 100
+|     help: add `(1000)` to the rows of the test
+|     help: `kurz test --seed 1234 --filter "small" users.kz` repeats this run
+|     a is 1000
+| test "reverse" ... FAILED (seed 1234)
+|     check-failed "Reversed(xs).Count == xs.Count (0 == 1)" at users.kz:22
+|     input: ([0]), the smallest found, at input <n> of 100
+|     help: add `rows ([0])` to the test
+|     help: `kurz test --seed 1234 --filter "reverse" users.kz` repeats this run
+| 5 tests: 3 passed, 2 failed, 0 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 1234 users.kz
+| test "adds" ... ok (100 inputs)
+| test "small" (1) ... ok
+|     a is 1
+| test "small" (2) ... ok
+|     a is 2
+| test "small" ... FAILED (seed 1234)
+|     check-failed "a < 1000 (1000 < 1000)" at users.kz:18
+|     input: (1000), the smallest found, at input <n> of 100
+|     help: add `(1000)` to the rows of the test
+|     help: `kurz test --seed 1234 --filter "small" users.kz` repeats this run
+|     a is 1000
+| test "reverse" ... FAILED (seed 1234)
+|     check-failed "Reversed(xs).Count == xs.Count (0 == 1)" at users.kz:22
+|     input: ([0]), the smallest found, at input <n> of 100
+|     help: add `rows ([0])` to the test
+|     help: `kurz test --seed 1234 --filter "reverse" users.kz` repeats this run
+| 5 tests: 3 passed, 2 failed, 0 not run
+? 1
+//// A type that refuses most values runs on fewer inputs than asked and by hand the first refused fails the test (InputsTests)
+-- few.kz
+data Seven(int N) {
+    pub int Same = Checked(N)
+}
+
+int Checked(int n) {
+    check n == 7
+    return n
+}
+
+test "seven" (Seven s) {
+    check s.N == 7
+}
+$ KURZ_TRACE=0 kurz test --seed 1 few.kz
+| test "seven" ... ok (7 inputs)
+| 1 test: 1 passed, 0 failed, 0 not run
+//// An end while the values are made names the input by its number and gives no row (InputsTests)
+-- made.kz
+data Half(int N) {
+    pub int Value = Halved(N)
+}
+
+int Halved(int n) {
+    if n > 3 {
+        Environment.Exit(3)
+    }
+
+    return n / 2
+}
+
+test "made" (Half h) within 1s {
+    print("n is {h.N}")
+    eprint("ran")
+}
+$ KURZ_TRACE=0 kurz test --seed 1 made.kz
+| test "made" ... FAILED (seed 1)
+|     callee-crashed "the test's process ended with exit code 3" at made.kz:13
+|     the values of input 5 of 100 were being made
+|     ran
+|     ran
+|     ran
+|     ran
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// An end while the values are made names the input by its number and gives no row (InputsTests) 2
+-- made.kz
+data Half(int N) {
+    pub int Value = Halved(N)
+}
+
+int Halved(int n) {
+    while n > 3 {
+    }
+
+    return n / 2
+}
+
+test "made" (Half h) within 1s {
+    print("n is {h.N}")
+    eprint("ran")
+}
+$ KURZ_TRACE=0 kurz test --seed 1 made.kz
+| test "made" ... FAILED (seed 1)
+|     call-timeout "timed out after 1s" at made.kz:12
+|     the values of input 5 of 100 were being made
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// An input whose values crash is none and one that ends its process is named as it was drawn (InputsTests)
+-- ends.kz
+data Odd(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 != 0
+    return n / 2
+}
+
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+int Deep(int n) => n == 0 ? 0 : Deep(n +% 1) +% 1
+
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "odd" (Odd o) {
+    check o.N < 50
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "ends" (int n) {
+    if n > 500 {
+        mut s = "a"
+        for i in 1..16 {
+            s = "{s}{s}"
+        }
+
+        print(s.Replace("a", s).Bytes.Count)
+    }
+}
+
+test "deep" (int n) {
+    if n == 2 {
+        print(Deep(1))
+    }
+}
+
+test "late" (int n) within 1s {
+    while n > 3 {
+    }
+}
+
+test "asks" (int n) {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    if n > 5 {
+        send worker.Fail()
+    }
+
+    check worker.Get() == 1
+}
+
+test "says" (int n) {
+    print("n is {n}")
+    check n > -5
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter ends ends.kz
+| test "ends" ... FAILED (seed 1)
+|     callee-crashed "the test's process ended with exit code 1" at ends.kz:37
+|     input: (2147483647), at input <n> of 100
+|     help: add `rows (2147483647)` to the test
+|     help: `kurz test --seed 1 --filter "ends" ends.kz` repeats this run
+|     error: allocation-failed (4294967296 bytes)
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// An input whose values crash is none and one that ends its process is named as it was drawn (InputsTests) 2
+-- ends.kz
+data Odd(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 != 0
+    return n / 2
+}
+
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+int Deep(int n) => n == 0 ? 0 : Deep(n +% 1) +% 1
+
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "odd" (Odd o) {
+    check o.N < 50
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "ends" (int n) {
+    if n > 500 {
+        mut s = "a"
+        for i in 1..16 {
+            s = "{s}{s}"
+        }
+
+        print(s.Replace("a", s).Bytes.Count)
+    }
+}
+
+test "deep" (int n) {
+    if n == 2 {
+        print(Deep(1))
+    }
+}
+
+test "late" (int n) within 1s {
+    while n > 3 {
+    }
+}
+
+test "asks" (int n) {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    if n > 5 {
+        send worker.Fail()
+    }
+
+    check worker.Get() == 1
+}
+
+test "says" (int n) {
+    print("n is {n}")
+    check n > -5
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter odd ends.kz
+| test "odd" ... FAILED (seed 1)
+|     check-failed "o.N < 50 (51 < 50)" at ends.kz:30
+|     input: (Odd(51)), the smallest found, at input <n> of 100
+|     help: add `rows (Odd(51))` to the test
+|     help: `kurz test --seed 1 --filter "odd" ends.kz` repeats this run
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// An input whose values crash is none and one that ends its process is named as it was drawn (InputsTests) 3
+-- ends.kz
+data Odd(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 != 0
+    return n / 2
+}
+
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+int Deep(int n) => n == 0 ? 0 : Deep(n +% 1) +% 1
+
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "odd" (Odd o) {
+    check o.N < 50
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "ends" (int n) {
+    if n > 500 {
+        mut s = "a"
+        for i in 1..16 {
+            s = "{s}{s}"
+        }
+
+        print(s.Replace("a", s).Bytes.Count)
+    }
+}
+
+test "deep" (int n) {
+    if n == 2 {
+        print(Deep(1))
+    }
+}
+
+test "late" (int n) within 1s {
+    while n > 3 {
+    }
+}
+
+test "asks" (int n) {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    if n > 5 {
+        send worker.Fail()
+    }
+
+    check worker.Get() == 1
+}
+
+test "says" (int n) {
+    print("n is {n}")
+    check n > -5
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter says ends.kz
+| test "says" ... FAILED (seed 1)
+|     check-failed "n > -5 (-5 > -5)" at ends.kz:73
+|     input: (-5), the smallest found, at input <n> of 100
+|     help: add `rows (-5)` to the test
+|     help: `kurz test --seed 1 --filter "says" ends.kz` repeats this run
+|     n is -5
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// An input whose values crash is none and one that ends its process is named as it was drawn (InputsTests) 4
+-- ends.kz
+data Odd(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 != 0
+    return n / 2
+}
+
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+int Deep(int n) => n == 0 ? 0 : Deep(n +% 1) +% 1
+
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "odd" (Odd o) {
+    check o.N < 50
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "ends" (int n) {
+    if n > 500 {
+        mut s = "a"
+        for i in 1..16 {
+            s = "{s}{s}"
+        }
+
+        print(s.Replace("a", s).Bytes.Count)
+    }
+}
+
+test "deep" (int n) {
+    if n == 2 {
+        print(Deep(1))
+    }
+}
+
+test "late" (int n) within 1s {
+    while n > 3 {
+    }
+}
+
+test "asks" (int n) {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    if n > 5 {
+        send worker.Fail()
+    }
+
+    check worker.Get() == 1
+}
+
+test "says" (int n) {
+    print("n is {n}")
+    check n > -5
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter late ends.kz
+| test "late" ... FAILED (seed 1)
+|     call-timeout "timed out after 1s" at ends.kz:54
+|     input: (2147483647), at input <n> of 100
+|     help: add `rows (2147483647)` to the test
+|     help: `kurz test --seed 1 --filter "late" ends.kz` repeats this run
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// An input whose values crash is none and one that ends its process is named as it was drawn (InputsTests) 5
+-- ends.kz
+data Odd(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 != 0
+    return n / 2
+}
+
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+int Deep(int n) => n == 0 ? 0 : Deep(n +% 1) +% 1
+
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "odd" (Odd o) {
+    check o.N < 50
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "ends" (int n) {
+    if n > 500 {
+        mut s = "a"
+        for i in 1..16 {
+            s = "{s}{s}"
+        }
+
+        print(s.Replace("a", s).Bytes.Count)
+    }
+}
+
+test "deep" (int n) {
+    if n == 2 {
+        print(Deep(1))
+    }
+}
+
+test "late" (int n) within 1s {
+    while n > 3 {
+    }
+}
+
+test "asks" (int n) {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    if n > 5 {
+        send worker.Fail()
+    }
+
+    check worker.Get() == 1
+}
+
+test "says" (int n) {
+    print("n is {n}")
+    check n > -5
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter deep ends.kz
+| test "deep" ... FAILED (seed 1)
+|     stack-overflow at ends.kz:19
+|     input: (2), the smallest found, at input <n> of 100
+|     help: add `rows (2)` to the test
+|     help: `kurz test --seed 1 --filter "deep" ends.kz` repeats this run
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// An input whose values crash is none and one that ends its process is named as it was drawn (InputsTests) 6
+-- ends.kz
+data Odd(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 != 0
+    return n / 2
+}
+
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+int Deep(int n) => n == 0 ? 0 : Deep(n +% 1) +% 1
+
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "odd" (Odd o) {
+    check o.N < 50
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "ends" (int n) {
+    if n > 500 {
+        mut s = "a"
+        for i in 1..16 {
+            s = "{s}{s}"
+        }
+
+        print(s.Replace("a", s).Bytes.Count)
+    }
+}
+
+test "deep" (int n) {
+    if n == 2 {
+        print(Deep(1))
+    }
+}
+
+test "late" (int n) within 1s {
+    while n > 3 {
+    }
+}
+
+test "asks" (int n) {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    if n > 5 {
+        send worker.Fail()
+    }
+
+    check worker.Get() == 1
+}
+
+test "says" (int n) {
+    print("n is {n}")
+    check n > -5
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter never ends.kz
+| test "never" ... FAILED (seed 1)
+|     no input was made for the test: each of 1000 crashed while its values were made, the last with
+|     check-failed "n != n (-444022792 != -444022792)" at ends.kz:15
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// An input whose values crash is none and one that ends its process is named as it was drawn (InputsTests) 7
+-- ends.kz
+data Odd(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 != 0
+    return n / 2
+}
+
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+int Deep(int n) => n == 0 ? 0 : Deep(n +% 1) +% 1
+
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "odd" (Odd o) {
+    check o.N < 50
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "ends" (int n) {
+    if n > 500 {
+        mut s = "a"
+        for i in 1..16 {
+            s = "{s}{s}"
+        }
+
+        print(s.Replace("a", s).Bytes.Count)
+    }
+}
+
+test "deep" (int n) {
+    if n == 2 {
+        print(Deep(1))
+    }
+}
+
+test "late" (int n) within 1s {
+    while n > 3 {
+    }
+}
+
+test "asks" (int n) {
+    worker = spawn Worker() on crash (c) {
+        restart
+    }
+
+    if n > 5 {
+        send worker.Fail()
+    }
+
+    check worker.Get() == 1
+}
+
+test "says" (int n) {
+    print("n is {n}")
+    check n > -5
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --filter asks ends.kz
+| test "asks" ... FAILED (seed 1)
+|     deadlock "test#1 waits at ends.kz:68 on Worker#2 in chain e2be5c38b4384c0ec7a3d18484295d43\nWorker#2 waits for the decision of test#1 on its crash in chain e2be5c38b4384c0ec7a3d18484295d43 branch f805bb0ef732014e" at ends.kz:68
+|     input: (2147483647), at input <n> of 100
+|     help: add `rows (2147483647)` to the test
+|     help: `kurz test --seed 1 --filter "asks" ends.kz` repeats this run
+| 7 tests: 0 passed, 1 failed, 6 not run
+? 1
+//// Each option picks the line of rows alone with the rows and starts nothing for it (InputsTests)
+-- alone.kz
+class Cart(int items) {
+    pub int Items() => items
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart, int most) rows (Cart(2), 1), (Cart(0), 0) {
+    check cart.Items() <= Twice(most)
+}
+
+test "named" (int n, List<Cart> carts) tags lists rows (1, [Cart(1)]) {
+    check carts.Count == n
+}
+
+test "plain" {
+    check Twice(2) == 4
+}
+$ KURZ_TRACE=0 kurz test --filter named alone.kz
+| test "named" (1, [Cart(1)]) ... ok
+| test "named" ... no inputs (`Cart` has no generator)
+| 6 tests: 1 passed, 0 failed, 5 not run
+$ KURZ_TRACE=0 kurz test --only lists alone.kz
+| test "named" (1, [Cart(1)]) ... ok
+| test "named" ... no inputs (`Cart` has no generator)
+| 6 tests: 1 passed, 0 failed, 5 not run
+$ KURZ_TRACE=0 kurz test --exclude lists alone.kz
+| test "total" (Cart(2), 1) ... ok
+| test "total" (Cart(0), 0) ... ok
+| test "total" ... no inputs (`Cart` has no generator)
+| test "plain" ... ok
+| 6 tests: 3 passed, 0 failed, 3 not run
+$ KURZ_TRACE=0 kurz test --inputs 5 --filter named alone.kz
+| test "named" (1, [Cart(1)]) ... ok
+| test "named" ... no inputs (`Cart` has no generator)
+| 6 tests: 1 passed, 0 failed, 5 not run
+$ KURZ_TRACE=0 kurz test --seeds 3 --filter named alone.kz
+| test "named" (1, [Cart(1)]) ... ok (3 seeds)
+| test "named" ... no inputs (`Cart` has no generator)
+| 6 tests: 1 passed, 0 failed, 5 not run
+$ KURZ_TRACE=0 kurz test --explore --filter named alone.kz
+| test "named" (1, [Cart(1)]) ... ok (1 schedule)
+| test "named" ... no inputs (`Cart` has no generator)
+| 6 tests: 1 passed, 0 failed, 5 not run
+$ KURZ_TRACE=0 kurz test --seed 3 --seeds 3 --format json alone.kz
+| {"type":"test","name":"total (Cart(2), 1)","result":"passed","ms":<n>,"seed":"3","output":"","runs":3}
+| {"type":"test","name":"total (Cart(0), 0)","result":"passed","ms":<n>,"seed":"3","output":"","runs":3}
+| {"type":"test","name":"total","result":"skipped","ms":<n>,"seed":"3","output":"no inputs (`Cart` has no generator)","inputs":0}
+| {"type":"test","name":"named (1, [Cart(1)])","result":"passed","ms":<n>,"seed":"3","output":"","runs":3}
+| {"type":"test","name":"named","result":"skipped","ms":<n>,"seed":"3","output":"no inputs (`Cart` has no generator)","inputs":0}
+| {"type":"test","name":"plain","result":"passed","ms":<n>,"seed":"3","output":"","runs":3}
+| {"type":"summary","name":"alone.kz","result":"passed","ms":<n>,"seed":"3","output":"6 tests: 4 passed, 0 failed, 2 not run"}
+$ KURZ_TRACE=0 kurz test --schedule d6a7a4ec alone.kz
+| test "named" (1, [Cart(1)]) ... ok
+| 6 tests: 1 passed, 0 failed, 5 not run
+$ KURZ_TRACE=0 kurz test --schedule afb715ff alone.kz
+! error: schedule (afb715ff)
+!   note: no test this run picks has the name the text stands for
+!   help: a text of `--schedule` names its test by the first eight digits, so a renamed test has another
+? 1
+//// Each seed of a sweep has inputs of its own and a walk of the orders runs them once (InputsTests)
+-- two.kz
+test "adds" (int a, int b) {
+    check a +% b == b +% a
+}
+
+test "small" (int a) rows (1) {
+    check a < 1000
+}
+$ KURZ_TRACE=0 kurz test --seeds 3 --inputs 20 --filter adds two.kz
+| test "adds" ... ok (3 seeds of 20 inputs)
+| 3 tests: 1 passed, 0 failed, 2 not run
+$ KURZ_TRACE=0 kurz test --seed 5 --seeds 3 --filter small two.kz
+| test "small" (1) ... ok (3 seeds)
+| test "small" ... FAILED (seed 5)
+|     check-failed "a < 1000 (1000 < 1000)" at two.kz:6
+|     input: (1000), the smallest found, at input <n> of 100
+|     help: add `(1000)` to the rows of the test
+|     help: `kurz test --seed 5 --filter "small" two.kz` repeats this run
+| 3 tests: 1 passed, 1 failed, 1 not run
+? 1
+$ KURZ_TRACE=0 kurz test --explore --filter adds two.kz
+| test "adds" ... ok (100 inputs)
+|     note: `--explore` runs the generated inputs in the plain order alone
+| 3 tests: 1 passed, 0 failed, 2 not run
+$ KURZ_TRACE=0 kurz test --seed 5 --explore --filter small two.kz
+| test "small" (1) ... ok (1 schedule)
+| test "small" ... FAILED (seed 5)
+|     check-failed "a < 1000 (1000 < 1000)" at two.kz:6
+|     input: (1000), the smallest found, at input <n> of 100
+|     help: add `(1000)` to the rows of the test
+|     note: `--explore` runs the generated inputs in the plain order alone
+|     help: `kurz test --explore --seed 5 --filter "small" two.kz` repeats this run
+| 3 tests: 1 passed, 1 failed, 1 not run
+? 1
+//// Every type s inputs and the smaller ones are the same under the fenced allocator (InputsTests)
+-- fenced.kz
+data Box<T>(T Item)
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Json(string, double, bool, List<Json>, Map<string, Json>)
+
+test "t0" (sbyte a, byte b, short c, ushort d, int e, uint f, long g, ulong h) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+}
+
+test "t1" (float a, double b, decimal c, duration d, bool e, char f, string g) {
+    print("{a} {b} {c} {d} {e} {f} {g}")
+}
+
+test "t2" (Color a, Color? b, int? c, int | string d, List<byte?> e, Map<string, List<Color>> f) {
+    print("{a} {b} {c} {d} {e} {f}")
+}
+
+test "t3" (Point a, Tree b, List<Tree> c, Two d, Json e, Map<int, float?> f, (sbyte | decimal)? g, Box<short> h) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+}
+
+test "small" (Color a, Color? b, int? c, int | string d, List<byte?> e, Map<string, List<Color>> f) {
+    print("{a} {b} {c} {d} {e} {f}")
+    check e.Count + f.Count < 3
+}
+
+test "deep" (Point a, Tree b, List<Tree> c, Two d, Json e, Map<int, float?> f, (sbyte | decimal)? g, Box<short> h) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+    check b.Kids.Count == 0 || c.Count == 0 || f.Count == 0
+}
+$ KURZ_TRACE=0 kurz test --seed 3 fenced.kz
+| test "t0" ... ok (100 inputs)
+| test "t1" ... ok (100 inputs)
+| test "t2" ... ok (100 inputs)
+| test "t3" ... ok (100 inputs)
+| test "small" ... FAILED (seed 3)
+|     check-failed "e.Count + f.Count < 3 (3 < 3)" at fenced.kz:26
+|     input: (Color.Red, null, null, 0, [null, null, null], Map<string, List<Color>>()), the smallest found, at input <n> of 100
+|     help: add `rows (Color.Red, null, null, 0, [null, null, null], Map<string, List<Color>>())` to the test
+|     help: `kurz test --seed 3 --filter "small" fenced.kz` repeats this run
+|     Red null null 0 [null, null, null] []
+| test "deep" ... FAILED (seed 3)
+|     check-failed "b.Kids.Count == 0 || c.Count == 0 || f.Count == 0" at fenced.kz:31
+|     input: (Point(0, 0), Tree(0, [Tree(0, [])]), [Tree(0, [])], (() => { List<int> v1 = [] return v1 })(), "", (() => { mut v1 = Map<int, float?>() v1[0] = null return v1 })(), null, Box<short>(0)), the smallest found, at input <n> of 100
+|     help: add `rows (Point(0, 0), Tree(0, [Tree(0, [])]), [Tree(0, [])], (() => {
+|     List<int> v1 = []
+|     return v1
+|     })(), "", (() => {
+|     mut v1 = Map<int, float?>()
+|     v1[0] = null
+|     return v1
+|     })(), null, Box<short>(0))` to the test
+|     help: `kurz test --seed 3 --filter "deep" fenced.kz` repeats this run
+|     Point { X = 0, Y = 0 } Tree { Value = 0, Kids = [Tree { Value = 0, Kids = [] }] } [Tree { Value = 0, Kids = [] }] []  [0: null] null Box { Item = 0 }
+| 6 tests: 4 passed, 2 failed, 0 not run
+? 1
+$ KURZ_TRACE=0 kurz test --allocator fenced --seed 3 fenced.kz
+| test "t0" ... ok (100 inputs)
+| test "t1" ... ok (100 inputs)
+| test "t2" ... ok (100 inputs)
+| test "t3" ... ok (100 inputs)
+| test "small" ... FAILED (seed 3)
+|     check-failed "e.Count + f.Count < 3 (3 < 3)" at fenced.kz:26
+|     input: (Color.Red, null, null, 0, [null, null, null], Map<string, List<Color>>()), the smallest found, at input <n> of 100
+|     help: add `rows (Color.Red, null, null, 0, [null, null, null], Map<string, List<Color>>())` to the test
+|     help: `kurz test --seed 3 --filter "small" --allocator fenced fenced.kz` repeats this run
+|     Red null null 0 [null, null, null] []
+| test "deep" ... FAILED (seed 3)
+|     check-failed "b.Kids.Count == 0 || c.Count == 0 || f.Count == 0" at fenced.kz:31
+|     input: (Point(0, 0), Tree(0, [Tree(0, [])]), [Tree(0, [])], (() => { List<int> v1 = [] return v1 })(), "", (() => { mut v1 = Map<int, float?>() v1[0] = null return v1 })(), null, Box<short>(0)), the smallest found, at input <n> of 100
+|     help: add `rows (Point(0, 0), Tree(0, [Tree(0, [])]), [Tree(0, [])], (() => {
+|     List<int> v1 = []
+|     return v1
+|     })(), "", (() => {
+|     mut v1 = Map<int, float?>()
+|     v1[0] = null
+|     return v1
+|     })(), null, Box<short>(0))` to the test
+|     help: `kurz test --seed 3 --filter "deep" --allocator fenced fenced.kz` repeats this run
+|     Point { X = 0, Y = 0 } Tree { Value = 0, Kids = [Tree { Value = 0, Kids = [] }] } [Tree { Value = 0, Kids = [] }] []  [0: null] null Box { Item = 0 }
+| 6 tests: 4 passed, 2 failed, 0 not run
+? 1
+//// Inputs N is the count and the event of a test has it and the input that failed (InputsTests)
+-- two.kz
+test "adds" (int a, int b) {
+    check a +% b == b +% a
+}
+
+test "small" (int a) rows (1) {
+    check a < 1000
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --inputs 7 --format json two.kz
+| {"type":"test","name":"adds","result":"passed","ms":<n>,"seed":"1","output":"","inputs":7}
+| {"type":"test","name":"small (1)","result":"passed","ms":<n>,"seed":"1","output":""}
+| {"type":"test","name":"small","result":"failed","ms":<n>,"seed":"1","output":"check-failed \"a < 1000 (1000 < 1000)\" at two.kz:6\ninput: (1000), the smallest found, at input <n> of 7\nhelp: add `(1000)` to the rows of the test\nhelp: `kurz test --seed 1 --filter \"small\" --inputs 7 two.kz` repeats this run\n","inputs":5,"input":"(1000)"}
+| {"type":"summary","name":"two.kz","result":"failed","ms":<n>,"seed":"1","output":"3 tests: 2 passed, 1 failed, 0 not run"}
+? 1
+$ KURZ_TRACE=0 kurz test --inputs 1 --filter adds two.kz
+| test "adds" ... ok (1 input)
+| 3 tests: 1 passed, 0 failed, 2 not run
+//// Nothing that an input past the bound or one before it wrote stands in its block (InputsTests)
+-- late.kz
+test "late" (int n) within 1s {
+    print("n is {n}")
+    eprint("n was {n}")
+    while n > 3 {
+    }
+}
+$ KURZ_TRACE=0 kurz test --seed 1 late.kz
+| test "late" ... FAILED (seed 1)
+|     call-timeout "timed out after 1s" at late.kz:1
+|     input: (2147483647), at input <n> of 100
+|     help: add `rows (2147483647)` to the test
+|     help: `kurz test --seed 1 --filter "late" late.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// Rows run alone where a type has no generator and a line says so that counts as not run and leaves the exit code (InputsTests)
+-- alone.kz
+class Cart(int items) {
+    pub int Items() => items
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart, int most) rows (Cart(2), 1), (Cart(0), 0) {
+    check cart.Items() <= Twice(most)
+}
+
+test "named" (int n, List<Cart> carts) tags lists rows (1, [Cart(1)]) {
+    check carts.Count == n
+}
+
+test "plain" {
+    check Twice(2) == 4
+}
+$ KURZ_TRACE=0 kurz test alone.kz
+| test "total" (Cart(2), 1) ... ok
+| test "total" (Cart(0), 0) ... ok
+| test "total" ... no inputs (`Cart` has no generator)
+| test "named" (1, [Cart(1)]) ... ok
+| test "named" ... no inputs (`Cart` has no generator)
+| test "plain" ... ok
+| 6 tests: 4 passed, 0 failed, 2 not run
+$ KURZ_TRACE=0 kurz test --allow-skips alone.kz
+| test "total" (Cart(2), 1) ... ok
+| test "total" (Cart(0), 0) ... ok
+| test "total" ... no inputs (`Cart` has no generator)
+| test "named" (1, [Cart(1)]) ... ok
+| test "named" ... no inputs (`Cart` has no generator)
+| test "plain" ... ok
+| 6 tests: 4 passed, 0 failed, 2 not run
+-- fails.kz
+class Cart(int items) {
+    pub int Items() => items
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart, int most) rows (Cart(2), 1), (Cart(1), 0) {
+    check cart.Items() <= Twice(most)
+}
+
+test "named" (int n, List<Cart> carts) tags lists rows (1, [Cart(1)]) {
+    check carts.Count == n
+}
+
+test "plain" {
+    check Twice(2) == 4
+}
+$ KURZ_TRACE=0 kurz test --seed 3 fails.kz
+| test "total" (Cart(2), 1) ... ok
+| test "total" (Cart(1), 0) ... FAILED (seed 3)
+|     check-failed "cart.Items() <= Twice(most) (1 <= 0)" at fails.kz:8
+| test "total" ... no inputs (`Cart` has no generator)
+| test "named" (1, [Cart(1)]) ... ok
+| test "named" ... no inputs (`Cart` has no generator)
+| test "plain" ... ok
+| 6 tests: 3 passed, 1 failed, 2 not run
+? 1
+-- off.kz
+class Cart(int items) {
+    pub int Items() => items
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart, int most) rows (Cart(2), 1), (Cart(0), 0) {
+    check cart.Items() <= Twice(most)
+}
+
+test "named" (int n, List<Cart> carts) tags lists skip "why" rows (1, [Cart(1)]) {
+    check carts.Count == n
+}
+
+test "plain" {
+    check Twice(2) == 4
+}
+$ KURZ_TRACE=0 kurz test off.kz
+| test "total" (Cart(2), 1) ... ok
+| test "total" (Cart(0), 0) ... ok
+| test "total" ... no inputs (`Cart` has no generator)
+| test "named" (1, [Cart(1)]) ... skipped (why)
+| test "named" ... skipped (why)
+| test "plain" ... ok
+| 6 tests: 3 passed, 0 failed, 3 not run
+? 1
+$ KURZ_TRACE=0 kurz test --allow-skips off.kz
+| test "total" (Cart(2), 1) ... ok
+| test "total" (Cart(0), 0) ... ok
+| test "total" ... no inputs (`Cart` has no generator)
+| test "named" (1, [Cart(1)]) ... skipped (why)
+| test "named" ... skipped (why)
+| test "plain" ... ok
+| 6 tests: 3 passed, 0 failed, 3 not run
+//// The event of rows alone is skipped with the words of the line and no inputs and the summary passed (InputsTests)
+-- alone.kz
+class Cart(int items) {
+    pub int Items() => items
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart, int most) rows (Cart(2), 1), (Cart(0), 0) {
+    check cart.Items() <= Twice(most)
+}
+
+test "named" (int n, List<Cart> carts) tags lists rows (1, [Cart(1)]) {
+    check carts.Count == n
+}
+
+test "plain" {
+    check Twice(2) == 4
+}
+$ KURZ_TRACE=0 kurz test --seed 3 --format json alone.kz
+| {"type":"test","name":"total (Cart(2), 1)","result":"passed","ms":<n>,"seed":"3","output":""}
+| {"type":"test","name":"total (Cart(0), 0)","result":"passed","ms":<n>,"seed":"3","output":""}
+| {"type":"test","name":"total","result":"skipped","ms":<n>,"seed":"3","output":"no inputs (`Cart` has no generator)","inputs":0}
+| {"type":"test","name":"named (1, [Cart(1)])","result":"passed","ms":<n>,"seed":"3","output":""}
+| {"type":"test","name":"named","result":"skipped","ms":<n>,"seed":"3","output":"no inputs (`Cart` has no generator)","inputs":0}
+| {"type":"test","name":"plain","result":"passed","ms":<n>,"seed":"3","output":""}
+| {"type":"summary","name":"alone.kz","result":"passed","ms":<n>,"seed":"3","output":"6 tests: 4 passed, 0 failed, 2 not run"}
+-- off.kz
+class Cart(int items) {
+    pub int Items() => items
+}
+
+int Twice(int n) => n +% n
+
+test "total" (Cart cart, int most) rows (Cart(2), 1), (Cart(0), 0) {
+    check cart.Items() <= Twice(most)
+}
+
+test "named" (int n, List<Cart> carts) skip "why" rows (1, [Cart(1)]) {
+    check carts.Count == n
+}
+
+test "plain" {
+    check Twice(2) == 4
+}
+$ KURZ_TRACE=0 kurz test --seed 3 --format json --filter named off.kz
+| {"type":"test","name":"named (1, [Cart(1)])","result":"skipped","ms":<n>,"seed":"3","output":"why"}
+| {"type":"test","name":"named","result":"skipped","ms":<n>,"seed":"3","output":"why"}
+| {"type":"summary","name":"off.kz","result":"failed","ms":<n>,"seed":"3","output":"6 tests: 0 passed, 0 failed, 6 not run"}
+? 1
+//// The program of the rule writes what the rule says and its row of a map is the one of the case (InputsTests)
+-- users.kz
+List<int> Reversed(List<int> xs) {
+    mut ys = List<int>()
+    mut i = xs.Count - 1
+    while i > 0 {
+        ys.Add(xs[i])
+        i = i - 1
+    }
+
+    return ys
+}
+
+test "adds" (int a, int b) rows (1, 2) {
+    check a +% b == b +% a
+}
+
+test "reverse" (List<int> xs) {
+    check Reversed(xs).Count == xs.Count
+}
+$ KURZ_TRACE=0 kurz test --seed 1234 users.kz
+| test "adds" (1, 2) ... ok
+| test "adds" ... ok (100 inputs)
+| test "reverse" ... FAILED (seed 1234)
+|     check-failed "Reversed(xs).Count == xs.Count (0 == 1)" at users.kz:17
+|     input: ([0]), the smallest found, at input <n> of 100
+|     help: add `rows ([0])` to the test
+|     help: `kurz test --seed 1234 --filter "reverse" users.kz` repeats this run
+| 3 tests: 2 passed, 1 failed, 0 not run
+? 1
+//// The row a failure prints pasted into the source gives the same failure (InputsTests)
+-- found.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) {
+    check false
+}
+
+test "time" (duration d, decimal e) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 found.kz
+| test "sum" ... FAILED (seed 1)
+|     check-failed "a < 100 || b < 7" at found.kz:29
+|     input: (100, 7), the smallest found, at input <n> of 100
+|     help: add `rows (100, 7)` to the test
+|     help: `kurz test --seed 1 --filter "sum" found.kz` repeats this run
+| test "text" ... FAILED (seed 1)
+|     check-failed "!s.Contains(\"\\{\")" at found.kz:33
+|     input: ("\{"), the smallest found, at input <n> of 100
+|     help: add `rows ("\{")` to the test
+|     help: `kurz test --seed 1 --filter "text" found.kz` repeats this run
+| test "letter" ... FAILED (seed 1)
+|     check-failed "c != '\\u0000' && c != '\\''" at found.kz:37
+|     input: ('\u0000'), the smallest found, at input <n> of 100
+|     help: add `rows ('\u0000')` to the test
+|     help: `kurz test --seed 1 --filter "letter" found.kz` repeats this run
+| test "map" ... FAILED (seed 1)
+|     check-failed "m.Count < 2 || n < 10" at found.kz:41
+|     input: ((() => { mut v1 = Map<string, List<int>>() v1["a"] = [] v1[""] = [] return v1 })(), 10), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     mut v1 = Map<string, List<int>>()
+|     v1["a"] = []
+|     v1[""] = []
+|     return v1
+|     })(), 10)` to the test
+|     help: `kurz test --seed 1 --filter "map" found.kz` repeats this run
+| test "tree" ... FAILED (seed 1)
+|     check-failed "Size(t) < 4 (4 < 4)" at found.kz:45
+|     input: (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])])), the smallest found, at input <n> of 100
+|     help: add `rows (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])]))` to the test
+|     help: `kurz test --seed 1 --filter "tree" found.kz` repeats this run
+| test "point" ... FAILED (seed 1)
+|     check-failed "p.Y > -1000 || d < 2.5" at found.kz:49
+|     input: (Point(0, -1000), 3.0), the smallest found, at input <n> of 100
+|     help: add `rows (Point(0, -1000), 3.0)` to the test
+|     help: `kurz test --seed 1 --filter "point" found.kz` repeats this run
+| test "infinite" ... FAILED (seed 1)
+|     check-failed "f - f == f - f (NaN == NaN)" at found.kz:53
+|     input: (1.0 / 0.0), the smallest found, at input <n> of 100
+|     help: add `rows (1.0 / 0.0)` to the test
+|     help: `kurz test --seed 1 --filter "infinite" found.kz` repeats this run
+| test "two" ... FAILED (seed 1)
+|     check-failed "s.Count == 0 (1 == 0)" at found.kz:60
+|     input: ((() => { List<string> v1 = [""] return v1 })(), sbyte(0)), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     List<string> v1 = [""]
+|     return v1
+|     })(), sbyte(0))` to the test
+|     help: `kurz test --seed 1 --filter "two" found.kz` repeats this run
+| test "color" ... FAILED (seed 1)
+|     check-failed "c != Color.Blue || !b" at found.kz:66
+|     input: (Color.Blue, true), the smallest found, at input <n> of 100
+|     help: add `rows (Color.Blue, true)` to the test
+|     help: `kurz test --seed 1 --filter "color" found.kz` repeats this run
+| test "over" ... FAILED (seed 1)
+|     check-failed "false" at found.kz:72
+|     input: ((() => { Under v1 = [] return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Under v1 = []
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 1 --filter "over" found.kz` repeats this run
+| test "near" ... FAILED (seed 1)
+|     check-failed "false" at found.kz:84
+|     input: ((() => { Word v1 = 0 return v1 })()), the smallest found, at input <n> of 100
+|     help: add `rows ((() => {
+|     Word v1 = 0
+|     return v1
+|     })())` to the test
+|     help: `kurz test --seed 1 --filter "near" found.kz` repeats this run
+| test "least" ... FAILED (seed 1)
+|     check-failed "false" at found.kz:94
+|     input: (First([], [], P(X(Y(0))), [])), the smallest found, at input <n> of 100
+|     help: add `rows (First([], [], P(X(Y(0))), []))` to the test
+|     help: `kurz test --seed 1 --filter "least" found.kz` repeats this run
+| test "time" ... FAILED (seed 1)
+|     check-failed "d < 5min || e < 3" at found.kz:98
+|     input: (300s, 3), the smallest found, at input <n> of 100
+|     help: add `rows (300s, 3)` to the test
+|     help: `kurz test --seed 1 --filter "time" found.kz` repeats this run
+| test "divide" ... FAILED (seed 1)
+|     divide-by-zero at found.kz:102
+|     input: (0, 0), the smallest found, at input <n> of 100
+|     help: add `rows (0, 0)` to the test
+|     help: `kurz test --seed 1 --filter "divide" found.kz` repeats this run
+| test "smallest" ... FAILED (seed 1)
+|     check-failed "a != long.MinValue (-9223372036854775808 != -9223372036854775808)" at found.kz:106
+|     input: (-9223372036854775808), the smallest found, at input <n> of 100
+|     help: add `rows (-9223372036854775808)` to the test
+|     help: `kurz test --seed 1 --filter "smallest" found.kz` repeats this run
+| 15 tests: 0 passed, 15 failed, 0 not run
+? 1
+-- pasted.kz
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Under(List<int>, string)
+union Over(List<byte>, Under)
+union Flag(int, bool)
+union Word(string, Flag)
+union Near(int, Word)
+data Y(int N)
+data X(Y Of)
+data P(X Of)
+data Z(int N)
+data Q(Z Of)
+union U(P, Q)
+union M(Second, First)
+data First(List<Y> Ys, List<X> Xs, U Of, List<M> More)
+data Second(P Of, List<M> More)
+
+int Size(Tree t) {
+    mut n = 1
+    for k in t.Kids {
+        n = n + Size(k)
+    }
+    return n
+}
+
+test "sum" (int a, int b) rows (100, 7) {
+    check a < 100 || b < 7
+}
+
+test "text" (string s) rows ("\{") {
+    check !s.Contains("\{")
+}
+
+test "letter" (char c) rows ('\u0000') {
+    check c != '\u0000' && c != '\''
+}
+
+test "map" (Map<string, List<int>> m, int n) rows ((() => {
+    mut v1 = Map<string, List<int>>()
+    v1["a"] = []
+    v1[""] = []
+    return v1
+    })(), 10) {
+    check m.Count < 2 || n < 10
+}
+
+test "tree" (Tree t) rows (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])])) {
+    check Size(t) < 4
+}
+
+test "point" (Point p, double d) rows (Point(0, -1000), 3.0) {
+    check p.Y > -1000 || d < 2.5
+}
+
+test "infinite" (float f) rows (1.0 / 0.0) {
+    check f - f == f - f
+}
+
+test "two" (Two t, sbyte? n) rows ((() => {
+    List<string> v1 = [""]
+    return v1
+    })(), sbyte(0)) {
+    if n != null {
+        match t {
+            List<int> _ => { }
+            List<string> s => { check s.Count == 0 }
+        }
+    }
+}
+
+test "color" (Color c, bool b) rows (Color.Blue, true) {
+    check c != Color.Blue || !b
+}
+
+test "over" (Over o) rows ((() => {
+    Under v1 = []
+    return v1
+    })()) {
+    match o {
+        List<byte> _ => { }
+        Under _ => { check false }
+    }
+}
+
+test "near" (Near n) rows ((() => {
+    Word v1 = 0
+    return v1
+    })()) {
+    match n {
+        int _ => { }
+        Word w => {
+            match w {
+                string _ => { }
+                Flag f => {
+                    match f {
+                        int _ => { check false }
+                        bool _ => { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "least" (M m) rows (First([], [], P(X(Y(0))), [])) {
+    check false
+}
+
+test "time" (duration d, decimal e) rows (300s, 3) {
+    check d < 5min || e < 3
+}
+
+test "divide" (int a, int b) rows (0, 0) {
+    check a / b * b + a % b == a
+}
+
+test "smallest" (long a) rows (-9223372036854775808) {
+    check a != long.MinValue
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --inputs 1 pasted.kz
+| test "sum" (100, 7) ... FAILED (seed 1)
+|     check-failed "a < 100 || b < 7" at pasted.kz:29
+| test "sum" ... ok (1 input)
+| test "text" ("\{") ... FAILED (seed 1)
+|     check-failed "!s.Contains(\"\\{\")" at pasted.kz:33
+| test "text" ... ok (1 input)
+| test "letter" ('\u0000') ... FAILED (seed 1)
+|     check-failed "c != '\\u0000' && c != '\\''" at pasted.kz:37
+| test "letter" ... ok (1 input)
+| test "map" ((() => { mut v1 = Map<string, List<int>>() v1["a"] = [] v1[""] = [] return v1 })(), 10) ... FAILED (seed 1)
+|     check-failed "m.Count < 2 || n < 10" at pasted.kz:46
+| test "map" ... ok (1 input)
+| test "tree" (Tree(0, [Tree(0, [Tree(0, [Tree(0, [])])])])) ... FAILED (seed 1)
+|     check-failed "Size(t) < 4 (4 < 4)" at pasted.kz:50
+| test "tree" ... ok (1 input)
+| test "point" (Point(0, -1000), 3.0) ... FAILED (seed 1)
+|     check-failed "p.Y > -1000 || d < 2.5" at pasted.kz:54
+| test "point" ... ok (1 input)
+| test "infinite" (1.0 / 0.0) ... FAILED (seed 1)
+|     check-failed "f - f == f - f (NaN == NaN)" at pasted.kz:58
+| test "infinite" ... ok (1 input)
+| test "two" ((() => { List<string> v1 = [""] return v1 })(), sbyte(0)) ... FAILED (seed 1)
+|     check-failed "s.Count == 0 (1 == 0)" at pasted.kz:68
+| test "two" ... ok (1 input)
+| test "color" (Color.Blue, true) ... FAILED (seed 1)
+|     check-failed "c != Color.Blue || !b" at pasted.kz:74
+| test "color" ... ok (1 input)
+| test "over" ((() => { Under v1 = [] return v1 })()) ... FAILED (seed 1)
+|     check-failed "false" at pasted.kz:83
+| test "over" ... ok (1 input)
+| test "near" ((() => { Word v1 = 0 return v1 })()) ... FAILED (seed 1)
+|     check-failed "false" at pasted.kz:98
+| test "near" ... ok (1 input)
+| test "least" (First([], [], P(X(Y(0))), [])) ... FAILED (seed 1)
+|     check-failed "false" at pasted.kz:108
+| test "least" ... FAILED (seed 1)
+|     check-failed "false" at pasted.kz:108
+|     input: (First([], [], P(X(Y(0))), [])), the smallest found, at input <n> of 1
+|     help: add `(First([], [], P(X(Y(0))), []))` to the rows of the test
+|     help: `kurz test --seed 1 --filter "least" --inputs 1 pasted.kz` repeats this run
+| test "time" (300s, 3) ... FAILED (seed 1)
+|     check-failed "d < 5min || e < 3" at pasted.kz:112
+| test "time" ... ok (1 input)
+| test "divide" (0, 0) ... FAILED (seed 1)
+|     divide-by-zero at pasted.kz:116
+| test "divide" ... FAILED (seed 1)
+|     divide-by-zero at pasted.kz:116
+|     input: (0, 0), the smallest found, at input <n> of 1
+|     help: add `(0, 0)` to the rows of the test
+|     help: `kurz test --seed 1 --filter "divide" --inputs 1 pasted.kz` repeats this run
+| test "smallest" (-9223372036854775808) ... FAILED (seed 1)
+|     check-failed "a != long.MinValue (-9223372036854775808 != -9223372036854775808)" at pasted.kz:120
+| test "smallest" ... ok (1 input)
+| 30 tests: 13 passed, 17 failed, 0 not run
+? 1
+//// The smallest found stands where the process ends while an input is made smaller (InputsTests)
+-- during.kz
+test "late" (List<int> xs) within 5s {
+    if xs.Count == 2 {
+        Environment.Exit(3)
+    }
+
+    check xs.Count < 6
+}
+$ KURZ_TRACE=0 kurz test --seed 1 during.kz
+| test "late" ... FAILED (seed 1)
+|     check-failed "xs.Count < 6 (6 < 6)" at during.kz:6
+|     input: ([0, 0, -743157280, -1, -1, 0]), the smallest found, at input <n> of 100
+|     help: add `rows ([0, 0, -743157280, -1, -1, 0])` to the test
+|     help: `kurz test --seed 1 --filter "late" during.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// The smallest found stands where the process ends while an input is made smaller (InputsTests) 2
+-- during.kz
+test "late" (List<int> xs) within 5s {
+    if xs.Count == 2 {
+        Environment.Sleep(60s)
+    }
+
+    check xs.Count < 6
+}
+$ KURZ_TRACE=0 kurz test --seed 1 during.kz
+| test "late" ... FAILED (seed 1)
+|     check-failed "xs.Count < 6 (6 < 6)" at during.kz:6
+|     input: ([0, 0, -743157280, -1, -1, 0]), the smallest found, at input <n> of 100
+|     help: add `rows ([0, 0, -743157280, -1, -1, 0])` to the test
+|     help: `kurz test --seed 1 --filter "late" during.kz` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1

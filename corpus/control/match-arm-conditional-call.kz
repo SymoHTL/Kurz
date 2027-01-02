@@ -1,0 +1,40 @@
+// expect: output
+// | 6
+// | 1
+// | 5
+// | true
+// | 8
+// rules: V3
+
+data Answer(bool Yes)
+
+int Twice(int k) => k * 2
+
+T Same<T>(T value) => value
+
+int Pick(string op, Answer a, bool yes) => match op {
+    "call" => yes ? Twice(3) : 1
+    "member" => a.Yes ? Twice(3) : 1
+    "generic" => yes ? Same<int>(5) : Twice(1)
+    else => 0
+}
+
+bool Below(string op, bool yes, int n) => match op {
+    "less" => yes ? n < 3 : false
+    else => false
+}
+
+// `yes ? Twice(3) : 1` is a conditional, and no function `Twice` whose result is a `yes` that may be `null`
+print(Pick("call", Answer(false), true))
+print(Pick("member", Answer(false), true))
+print(Pick("generic", Answer(false), true))
+print(Below("less", true, 2))
+
+ready = args.Count == 0
+made = attempt {
+    ready ? Twice(4) : 1
+} else {
+    Crashed => 0
+}
+
+print(made)

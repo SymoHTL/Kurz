@@ -1,0 +1,26 @@
+// expect: output
+// | 4
+// rules: Z5
+
+class Cart(mut int Items)
+
+Cart Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c
+}
+
+// a statement in the code of an actor takes the instance with `move` too, and gives it back changed
+actor Worker {
+    pub int Run() {
+        cart = Cart(2)
+        parallel {
+            grown = Grow(move cart)
+            m = 1
+        }
+
+        return grown.Items + m
+    }
+}
+
+w = spawn Worker()
+print(w.Run())

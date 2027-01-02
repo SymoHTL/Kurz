@@ -1,0 +1,12 @@
+// expect: error fail-target at 9
+// rules: U72
+
+actor Runner {
+    pub int Run(int n) => Ran(n)
+
+    int Ran(int n) {
+        return attempt { 10 / n } else {
+            Crashed c => fail c
+        }
+    }
+}

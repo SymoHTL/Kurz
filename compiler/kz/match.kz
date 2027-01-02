@@ -1,0 +1,1084 @@
+// C4, C9, O8: a `match`, as a statement or as a value. Its subject, a call's whole result among them (O4), has cases, a union's or
+// its type alone; a `void` one is `syntax` (O10). Each arm in its order, tested by the subject's tag and, for a literal, its value:
+// a type arm names a case, else `type-mismatch` (C4, D23), and binds the value as that case, a `void` case to no name (`syntax`,
+// O10); a literal or a value of an enum is of a case, else `type-mismatch`; an arm whose case the arms before it cover, a literal
+// named twice, and `else` after arms that cover every case are `unreachable-arm` (O8); `else` binds what is left, one case as that
+// case, more as their union (C9), a `void` among them to no name. A case is covered by a type arm, `bool` by both its literals and
+// an enum by all its values; a `match` whose arms leave a case and that has no `else` is `match-not-exhaustive` at its line (O8).
+// As a value, each arm gives a value of the type that stands there, or, with none, of the first arm's type, else `type-mismatch`
+// at the arm (C9); a `void` call there is `syntax` (O10), and a call with cases does with them what `sides` says (SideGiven). One that `spares`
+// the `null` of the type around it, the right side of `??`, is of that type without `null` where the value of each arm fits that, as a
+// conditional there is (N4, T40; assumed, section 4, issue K1200).
+Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool valued, Type want, bool spares, SideCases sides, string exit, string again) {
+    known = IsCall(subject) ? -1 : AnswerKnown(e, subject)
+    if known >= 0 {
+        // T33: a condition over the fields or the uses of a type, whose one arm the copy takes
+        return EmitMatch(e, line, Truth(LineOf(subject), known == 1), [AnswerArm(e, known == 1, line, arms)], valued, want, spares, sides, exit, again)
+    }
+
+    if Lowers(e, subject) {
+        // T33: a field's value, or the kind of a type parameter, whose one arm the copy takes, or a question to a field, whose one arm the pass does
+        FieldRead(e, subject)
+        mut taken = arms
+        match subject {
+            Member m => {
+                if m.Id == "Kind" {
+                    taken = [KindArm(e, Root(m.Target), line, arms)]
+                }
+            }
+            Call c => {
+                if IsFieldQuestion(e, c) {
+                    taken = [AnswerArm(e, FieldAnswer(e, c), line, arms)]
+                }
+            }
+            else => taken = arms
+        }
+
+        return EmitMatch(e, line, Lowered(e, subject), taken, valued, want, spares, sides, exit, again)
+    }
+
+    mut v = Value(NoType(), "", false)
+    match AsCall(e, subject, NoType()) {
+        Call c => {
+            if c.Callee.StartsWith("?.") || (c.Callee.StartsWith(".") && c.Args.Count > 0 && InChain(c.Args[0])) {
+                // O4, N5: a call after `?.` or in a chain keeps every case of its result, `null` among them (ChainCall)
+                kept = ChainCall(e, c, true)
+                v = Loose(e, kept.Value)
+            } else {
+                held = e.Held.Count
+                v = KeptRead(e, subject, Strong(e, Loose(e, EmitCall(e, c))), held)
+            }
+        }
+        else => v = HasSides(subject) ? SubjectSides(e, subject) : Evaluate(e, subject, NoType())
+    }
+
+    SeenHere(e, subject, v.Type)
+    PureSubject(e, subject, valued)
+    if v.Type == VoidType() {
+        return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
+    }
+
+    NoSecret(v.Type, LineOf(subject), "as the subject of a `match`")
+    if IsFlags(e, v.Type) {
+        // D13: a set holds any of its names, not one case, so a `match` cannot list it, `syntax` at the line of the `match` (E4)
+        return Fail(line, "syntax", "a set of `{Written(v.Type)}` holds any of its names, not one case, so a `match` cannot list it: test a name with `Has` (D13)")
+    }
+
+    // N3: a nullable variable or path of fields the arms test, known not null in an arm no `null` reaches
+    mut path = ""
+    if IsNullable(e, v.Type) {
+        path = PathOf(e, subject)
+    }
+
+    mut nullNamed = false
+
+    success = NullableSuccess(e, v.Type)
+    cases = ArmCases(e, v.Type)
+    whole = IsUnion(v.Type)
+    if success != NoType() {
+        v = Opened(e, v, success, cases)
+    }
+
+    mut tag = ""
+    if whole {
+        tag = Tag(e, v)
+    }
+
+    mut covered = List<Type>()
+    mut literals = List<string>()
+    mut named = Map<string, int>()
+    mut hasElse = false
+    mut result = want
+    mut slot = ""
+    mut fits = spares
+    if valued && want != NoType() {
+        e.Slots = e.Slots + 1
+        slot = "%v{e.Slots}"
+        Alloca(e, "  {slot} = alloca {Ir(want)}\n")
+    }
+
+    // T19, T34: an arm that the type arguments of a copy leave nothing, `string s` after `T x` where `T` is a `string`, is not written, as
+    // the first arm that takes a value is the one that runs, but in a copy read with its type, whose errors are its own (T33)
+    drops = Copying(e) && !(e.Bound.ContainsKey("0 copy") && ThisCopy(e).Reads)
+    done = Label(e)
+    // N3: each arm starts with what held after the subject, and after the `match` holds what every arm whose end a path reaches keeps,
+    // as the C# checker's `CheckMatch` reads it
+    start = e.Known
+    mut ways = List<Map<string, int>>()
+    mut flows = List<int>()
+    for arm in arms {
+        At(e, arm.Line)
+        body = Label(e)
+        skip = Label(e)
+        mut Type bound = NoType()
+        mut left = List<Type>()
+        mut held = "" // C4: the place of the value as a type that is no case of the subject alone (Tested)
+        if arm.Kind == 2 {
+            for c in cases {
+                if !Full(e, c, covered, named) {
+                    left.Add(c)
+                }
+            }
+
+            if left.Count == 0 && drops {
+                continue
+            }
+
+            if left.Count == 0 {
+                why = "`else` where `{Written(v.Type)}` has no values to reach it: a `match` with no arms covers it (C4, D12)"
+                return Fail(arm.Line, "unreachable-arm", covered.Count + literals.Count == 0 ? why : "`else` after arms that cover every case (C4, C9)")
+            }
+
+            if arm.Bind != "" && HasType(left, VoidType()) {
+                return Fail(arm.Line, "syntax", "`else` here takes the `void` case, which holds no value for a name: write `else =>` (O10, C9)")
+            }
+
+            hasElse = true
+            Line(e, "  br label %{body}")
+        } else if arm.Kind == 0 {
+            type = Resolve(e, arm.Type, arm.Line)
+            // D9: `User? u` over a `User? | IoError` takes the success whole, its `null` with it; so does `T t` in a copy whose `T` is an `int?`
+            wholly = IsNullable(e, type) && (type == success || (type == v.Type && Copying(e)))
+            over = wholly ? CasesOf(e, type) : ArmOver(e, type, cases)
+            BlockArm(e, type, over, arm.Line)
+            if over.Count == 0 && type != NullType() {
+                return Fail(arm.Line, "type-mismatch", "{NoCaseOf(e, type, v.Type, cases)}{WhyAbsent(e, LineOf(subject), type)}")
+            }
+
+            if over.Count == 0 && HoldsOpaque(e, cases) {
+                return NoNull(v.Type, arm.Line)
+            }
+
+            if Full(e, type, covered, named) || (over.Count > 0 && Subsumed(e, type, over, covered)) {
+                if drops {
+                    continue
+                }
+
+                return Fail(arm.Line, "unreachable-arm", CoveredArm(e, type, v.Type, over, covered, cases))
+            }
+
+            if type == VoidType() && arm.Bind != "" {
+                return Fail(arm.Line, "syntax", "`void` is no type of a name an arm binds: write `void =>` (F4)")
+            }
+
+            covered.Add(type)
+            if wholly {
+                for c in over {
+                    covered.Add(c)
+                }
+            }
+
+            bound = type
+            if over.Count == 0 {
+                // N1: an arm of `null` over a subject whose type has no `null` is an arm no value reaches, with no diagnostic, as C#
+                // compiles `case null` on a `string`, and a second one `unreachable-arm` (Full), as the C# checker reads them
+                Line(e, "  br label %{skip}")
+            } else if over.Count > 1 || over[0] != type {
+                held = Tested(e, v, tag, over, type, body, skip)
+            } else if whole {
+                hit = Temp(e)
+                Line(e, "  {hit} = icmp eq {TagIr(e, v.Type)} {tag}, {TagOf(e, type)}")
+                Line(e, "  br i1 {hit}, label %{body}, label %{skip}")
+            } else {
+                Line(e, "  br label %{body}")
+            }
+        } else {
+            mut Type type = NoType()
+            mut ir = ""
+            mut key = ""
+            match arm.Value {
+                Num n => {
+                    // L10, L11, C9: a number takes its type as it does where a value of the subject's type stands, so over a union of
+                    // `int` and `long` it is an arm of the `int` case where its value fits one, as the C# compiler reads it
+                    number = LiteralValue(e, n, v.Type)
+                    type = number.Type
+                    ir = number.Ir
+                    key = LiteralKey(number)
+                }
+                Call c => {
+                    // L14, T29: a count with a unit of time
+                    count = UnitValue(e, c, v.Type)
+                    type = count.Type
+                    ir = count.Ir
+                    key = LiteralKey(count)
+                }
+                Str s => {
+                    type = StringType()
+                    ir = Constant(e, s.Value)
+                    key = "s{s.Value}"
+                }
+                Truth t => {
+                    type = BoolType()
+                    ir = "{t.Value}"
+                    key = "b{t.Value}"
+                }
+                Letter l => {
+                    type = CharType()
+                    ir = l.Point
+                    key = "c{l.Point}"
+                }
+                Member m => {
+                    mut owner = ""
+                    match m.Target {
+                        Name n => owner = n.Id
+                        else => owner = ""
+                    }
+
+                    if !e.EnumAt.ContainsKey(owner) {
+                        return Unsupported(arm.Line, "a path that is no value of an enum of the file as an arm")
+                    }
+
+                    if IsFlags(e, EnumType(owner)) {
+                        // D13: a set is no one of its names, so no arm names one, of a case of a union neither
+                        return SetArm(arm.Line, owner)
+                    }
+
+                    x = TheEnum(e, owner)
+                    for i in 0..<x.Values.Count {
+                        if x.Values[i].Id == m.Id {
+                            ir = "{Stored(x, i)}"
+                        }
+                    }
+
+                    if ir == "" {
+                        return Fail(arm.Line, "unknown-name", "`{owner}` has no value `{m.Id}` (D12, V10)")
+                    }
+
+                    type = EnumType(owner)
+                    key = "{owner}.{m.Id}"
+                }
+                else => return Unsupported(arm.Line, "this pattern of an arm")
+            }
+
+            if !HasType(cases, type) {
+                return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case of `{Written(v.Type)}` (C9)")
+            }
+
+            if Full(e, type, covered, named) || Has(literals, key) {
+                taken = Covering(e, type, covered) ? "the arm of `{Written(type)}` above takes every value (C4, C9)" : IsEnum(type) ? "an earlier arm names the same value (C4, D12)" : "an earlier arm names the same literal (C4)"
+                return Fail(arm.Line, "unreachable-arm", taken)
+            }
+
+            literals.Add(key)
+            named[key] = 1
+            mut value = v
+            if whole {
+                hit = Temp(e)
+                compare = Label(e)
+                Line(e, "  {hit} = icmp eq {TagIr(e, v.Type)} {tag}, {TagOf(e, type)}")
+                Line(e, "  br i1 {hit}, label %{compare}, label %{skip}")
+                Open(e, compare)
+                value = Payload(e, v, type)
+            }
+
+            same = Equal(e, type, value.Ir, ir)
+            Line(e, "  br i1 {same}, label %{body}, label %{skip}")
+        }
+
+        Open(e, body)
+        e.Known = start
+        // N3: in an arm no `null` reaches, a type's other than `null`, a literal's, or an `else` after the arm of `null`, the subject's
+        // path is known not null, as the C# checker's `CheckMatch` reads it
+        if path != "" && ((arm.Kind == 0 && bound != NullType()) || arm.Kind == 1 || (arm.Kind == 2 && nullNamed)) {
+            e.Known[path] = PathKind(e, subject)
+        }
+
+        nullNamed = nullNamed || (arm.Kind == 0 && bound == NullType())
+        Push(e)
+        if arm.Bind != "" {
+            mut given = v
+            if held != "" {
+                given = Value(bound, Got(e, "load {Ir(bound)}, ptr {held}"), false)
+            } else if arm.Kind == 0 && whole {
+                given = Payload(e, v, bound)
+            } else if arm.Kind == 2 && whole && left.Count == 1 {
+                given = Payload(e, v, left[0])
+            } else if arm.Kind == 2 && whole {
+                given = Recase(e, v, left, LeftType(e, left, success), false)
+            }
+
+            FreshName(e, arm.Bind, arm.Line)
+            place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
+            Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
+            Retained(e, given)
+            BindArm(e, arm, RegionOf(e, subject))
+        }
+
+        Counts(e, arm.Counted)
+        // C9, O6: an arm of a `match` used as a value that throws gives none, and ends as a statement does
+        if valued && arm.Body.Items.Count == 0 {
+            Enter(e)
+            Counts(e, arm.Gives)
+            ArmMoves(e, arm.Result)
+            value = Owned(e, SideGiven(e, arm.Result, want, sides))
+            if value.Type == VoidType() && sides != SideCases.Gather {
+                return Unvalued(arm.Result, arm.Line)
+            }
+
+            mut given = value
+            if want != NoType() {
+                fits = fits && Assignable(e, value.Type, NonNull(e, want))
+                given = Coerce(e, value, want, StartOf(arm.Result))
+            } else if slot == "" {
+                result = value.Type
+                e.Slots = e.Slots + 1
+                slot = "%v{e.Slots}"
+                Alloca(e, "  {slot} = alloca {Ir(result)}\n")
+            } else if value.Type != result {
+                if sides == SideCases.Gather {
+                    e.Bodies.Apart = true
+                }
+
+                return Fail(arm.Line, "type-mismatch", "the arm is {Article(value.Type)} where the arms above are `{Written(result)}`: the arms of a `match` used as a value have one type (C9)")
+            }
+
+            Line(e, "  store {Ir(result)} {given.Ir}, ptr {slot}")
+            Alloca(e, LeaveBranch(e, result, false))
+            flows.Add(0)
+        } else {
+            EmitBlock(e, arm.Body, exit, again)
+            flows.Add(Flow(arm.Body))
+        }
+
+        ways.Add(e.Known)
+        Pop(e)
+        Line(e, "  br label %{done}")
+        Open(e, skip)
+    }
+
+    if !hasElse {
+        mut left = List<string>()
+        mut open = List<string>()
+        for c in cases {
+            if !Full(e, c, covered, named) {
+                kept = LeftOf(e, c, cases.Count == 1, covered, named)
+                left.AddRange(kept.Names)
+                open.AddRange(kept.Open)
+            }
+        }
+
+        if left.Count > 0 {
+            listed = cases.Count > 1 || named.Count == 0 || cases[0] == BoolType() || IsEnum(cases[0])
+            return listed ? MissingArms(line, left, open) : Fail(line, "match-not-exhaustive", "the arms name some values of `{Written(cases[0])}`, and none takes the others: end the `match` in `else` (O8, C9)")
+        }
+    }
+
+    // C9: a `match` used as a value whose every arm throws is `syntax` at its line, after the errors of its arms and of a case they
+    // leave, in the C# checker's order
+    mut gives = !valued
+    for arm in arms {
+        gives = gives || arm.Body.Items.Count == 0
+    }
+
+    if !gives {
+        return Fail(line, "syntax", "a `match` used as a value has an arm that is a value (C9)")
+    }
+
+    if valued && slot == "" {
+        return Unsupported(line, "a `match` of a copy whose arms that give a value are the ones its type arguments leave nothing")
+    }
+
+    met = Meet(ways, flows, start)
+    if !met.Sure {
+        return Unsupported(line, Undecided())
+    }
+
+    e.Known = met.Known
+    Line(e, "  unreachable")
+    Open(e, done)
+    if valued {
+        r = Temp(e)
+        Line(e, "  {r} = load {Ir(result)}, ptr {slot}")
+        given = Value(result, r, false)
+        return fits ? Payload(e, given, NonNull(e, result)) : given
+    }
+
+    return Value(VoidType(), "", false)
+}
+
+// D9: a value of a union whose success is nullable as one of the union of the cases its arms name (ArmCases), one tag for the two, as the C#
+// emitter's `Opened` makes it; it holds what the value holds and takes no count of its own.
+Value Opened(Emit e, Value v, Type success, List<Type> open) {
+    to = UnionType(e, open)
+    slot = NewSlot(e, Ir(to))
+    done = Label(e)
+    cases = CasesOf(e, v.Type)
+    labels = ByCase(e, v, cases)
+    for i in 1..<cases.Count {
+        Open(e, labels[i])
+        Line(e, "  store {Ir(to)} {MakeUnion(e, to, cases[i], Payload(e, v, cases[i]).Ir)}, ptr {slot}")
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, labels[0])
+    held = Payload(e, v, success)
+    parts = CasesOf(e, success)
+    inner = ByCase(e, held, parts)
+    for i in 0..<parts.Count {
+        Open(e, inner[i])
+        Line(e, "  store {Ir(to)} {MakeUnion(e, to, parts[i], Payload(e, held, parts[i]).Ir)}, ptr {slot}")
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+    return Value(to, Got(e, "load {Ir(to)}, ptr {slot}"), false)
+}
+
+// O5: a call's postfix `else`. Its arms take the cases of the call's result after its success, read as arms of `match` (C4): an arm
+// of a type names one of them, else `type-mismatch`; an arm whose case an arm before it takes, `else` after arms that take every
+// case, and an `else` of no arms after a call with no case beside its success are `unreachable-arm`; `else` with a name binds what
+// is left, a `void` among it to no name (C9); an arm of a value is not read. Where the success is `void` an arm is a statement or a
+// block, after which the code goes on after the call (O10); else it recovers with a value of the success's type, returns, or is a
+// block whose last statement does one of these, and an arm that completes with no value is `syntax`, as is a call with a `void`
+// success used as a value there. The cases no arm takes leave the function as `Unwrap` passes them on (O2, O3, O9).
+Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
+    exit = e.Exit
+    again = e.Again
+    whole = statement || IsWhole(e.Stated, r)
+    if IsCached(r) {
+        e.Whole = false
+        PureCaches(e, r)
+        return EmitCached(e, r, whole)
+    }
+
+    // M7: its arms run after the call, so that a `mut` argument they name changes nothing the statement holds, as in a call that is its
+    // statement whole; an assignment of a path is not read so, whose place may be found before
+    e.Whole = whole && !AssignsPath(e.Stated) && WholeCall(e, r.Target)
+    v = EmitCall(e, r.Target) else {
+        Fail f => {
+            if InChain(r.Target) && f.Id == "unlisted-case" {
+                // N5, O5: the arms after a chain are refused first, whatever its call can end with
+                ArmsOfNone(e, r.Arms, r.Line, "a call with no case beside its success", "the call can return beside its success", "O5")
+            }
+
+            return f
+        }
+    }
+    PureSubject(e, r.Target, false)
+    e.Whole = false
+    if AttemptOf(r) {
+        return AttemptArms(e, r, v, statement, whole, exit, again)
+    }
+
+    if statement {
+        LoneGives(e, v.Type)
+    }
+
+    if !IsUnnamed(e, v.Type) || InChain(r.Target) {
+        // N5: the call that ends a chain of `?.` keeps no case an arm could take
+        ArmsOfNone(e, r.Arms, r.Line, "a call with no case beside its success", "the call can return beside its success", "O5")
+        return v
+    }
+
+    if r.Arms.Count == 0 {
+        return Unwrap(e, v, r.Line)
+    }
+
+    return ArmsTaken(e, r.Arms, r.Line, v, RegionOf(e, r.Target), statement, whole, exit, again)
+}
+
+// M7: whether a call with a postfix `else` is the whole value a statement declares or assigns a variable with, returns or prints, so that
+// nothing of the statement is read before its arms run: the statement's own `else` by its line, where no other one stands in it on that line.
+bool IsWhole(Expr stated, Rescue r) {
+    mut whole = false
+    match stated {
+        Rescue s => {
+            whole = s.Line == r.Line && !HoldsRescue(s.Target, r.Line)
+            for arm in s.Arms {
+                if HoldsRescue(arm.Result, r.Line) {
+                    whole = false
+                }
+            }
+        }
+        Infix b => {
+            if b.Op == "=" {
+                whole = IsWhole(b.Right, r)
+            }
+        }
+        else => whole = false
+    }
+
+    return whole
+}
+
+// Whether a statement assigns a path, a field or an item, and not a variable by its name.
+bool AssignsPath(Expr stated) {
+    mut path = false
+    match stated {
+        Infix b => {
+            if b.Op == "=" {
+                path = NameOf(b.Left) == ""
+            }
+        }
+        else => path = false
+    }
+
+    return path
+}
+
+// Whether an expression holds a postfix `else` on the line, or may: a part of it that this walk does not read counts as one that does.
+bool HoldsRescue(Expr x, int line) {
+    mut found = false
+    match x {
+        Call c => {
+            for a in c.Args {
+                if HoldsRescue(a, line) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = HoldsRescue(u.Operand, line)
+        Infix b => found = HoldsRescue(b.Left, line) || HoldsRescue(b.Right, line)
+        Member m => found = HoldsRescue(m.Target, line)
+        Either c => found = HoldsRescue(c.Condition, line) || HoldsRescue(c.Then, line) || HoldsRescue(c.Else, line)
+        Num => found = false
+        Str => found = false
+        Truth => found = false
+        Letter => found = false
+        Name => found = false
+        else => found = true
+    }
+
+    return found
+}
+
+// O5, S16: the arms of an `else` on `line`, which take the cases of the outcome `v` after its first: a call's (EmitRescue) or a loop's
+// over the lines of a file (EmitForLines); `made` is the region of the call's result (U12, BindArm).
+Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, List<string> made, bool statement, bool whole, string exit, string again) {
+    cases = CasesOf(e, v.Type)
+    success = cases[0]
+    mut rest = List<Type>()
+    for i in 1..<cases.Count {
+        rest.Add(cases[i])
+    }
+
+    if !statement && success == VoidType() {
+        return Fail(line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    mut slot = ""
+    if success != VoidType() {
+        e.Slots = e.Slots + 1
+        slot = "%v{e.Slots}"
+        Alloca(e, "  {slot} = alloca {Ir(success)}\n")
+    }
+
+    tag = Tag(e, v)
+    done = Label(e)
+    ok = Label(e)
+    mut skip = Label(e)
+    hit = Temp(e)
+    Line(e, "  {hit} = icmp eq {TagIr(e, v.Type)} {tag}, {TagOf(e, success)}")
+    Line(e, "  br i1 {hit}, label %{ok}, label %{skip}")
+    Open(e, ok)
+    if success != VoidType() {
+        Line(e, "  store {Ir(success)} {Payload(e, v, success).Ir}, ptr {slot}")
+    }
+
+    Line(e, "  br label %{done}")
+    // N3: the success goes on with what held after the call, an arm starts with that too, and after both holds what each whose end a
+    // path reaches keeps, as the C# checker's `CheckElseArms` reads them
+    start = e.Known
+    mut ways = [start]
+    mut flows = [0]
+    mut handled = List<Type>()
+    mut hasElse = false
+    for arm in arms {
+        Open(e, skip)
+        At(e, arm.Line)
+        body = Label(e)
+        skip = Label(e)
+        mut left = List<Type>()
+        mut Type bound = NoType()
+        mut held = ""
+        if arm.Kind == 1 {
+            return Fail(arm.Line, "syntax", "an arm of `else` names a case type (O5)")
+        }
+
+        if arm.Kind == 2 {
+            for c in rest {
+                if !Covering(e, c, handled) {
+                    left.Add(c)
+                }
+            }
+
+            if left.Count == 0 {
+                return Fail(arm.Line, "unreachable-arm", "`else` after arms that take every case (O5, C4)")
+            }
+
+            if arm.Bind != "" && HasType(left, VoidType()) {
+                return Fail(arm.Line, "syntax", "`else` here takes the `void` case, which holds no value for a name: write `else =>` (O10, C9)")
+            }
+
+            hasElse = true
+            Line(e, "  br label %{body}")
+        } else {
+            type = Resolve(e, arm.Type, arm.Line)
+            over = ArmOver(e, type, rest)
+            BlockArm(e, type, over, arm.Line)
+            if over.Count == 0 {
+                return Fail(arm.Line, "type-mismatch", "`{Written(type)}` is no case the call can return beside its success (O5, T1){WhyAbsent(e, line, type)}")
+            }
+
+            if Covering(e, type, handled) || Subsumed(e, type, over, handled) {
+                return Fail(arm.Line, "unreachable-arm", "an arm before it takes {Article(type)} (O5, C4)")
+            }
+
+            if type == VoidType() && arm.Bind != "" {
+                return Fail(arm.Line, "syntax", "`void` is no type of a name an arm binds: write `void =>` (F4)")
+            }
+
+            handled.Add(type)
+            bound = type
+            if over.Count > 1 || over[0] != type {
+                held = Tested(e, v, tag, over, type, body, skip)
+            } else {
+                arrived = Temp(e)
+                Line(e, "  {arrived} = icmp eq {TagIr(e, v.Type)} {tag}, {TagOf(e, type)}")
+                Line(e, "  br i1 {arrived}, label %{body}, label %{skip}")
+            }
+        }
+
+        Open(e, body)
+        e.Known = start
+        Push(e)
+        mut taken = v
+        if held != "" {
+            taken = Value(bound, Got(e, "load {Ir(bound)}, ptr {held}"), false)
+        } else if arm.Kind == 0 && bound != VoidType() {
+            taken = Payload(e, v, bound)
+        }
+
+        if arm.Bind != "" {
+            mut given = v
+            if arm.Kind == 0 {
+                given = taken
+            } else if left.Count == 1 {
+                given = Payload(e, v, left[0])
+            } else {
+                given = Recase(e, v, left, UnionType(e, left), false)
+            }
+
+            FreshName(e, arm.Bind, arm.Line)
+            place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
+            Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
+            BindArm(e, arm, made)
+        } else if arm.Kind == 0 && bound != VoidType() {
+            Hold(e, taken, arm.Line)
+        } else if arm.Kind == 2 {
+            Hold(e, v, arm.Line)
+        }
+
+        // M7: an arm inside an expression changes no place declared before it that the expression holds (ArmChange), or that the expressions
+        // around the arms it stands in hold (AroundArm)
+        kept = e.Kept
+        within = e.Within
+        if !whole {
+            e.Within = AroundArm(e)
+            e.Kept = e.Depth
+        }
+
+        // O7: the case the arm took, which a bare `throw` in it throws (ArmCase)
+        outer = e.Bare
+        e.Bare = ArmCase(arm, v, bound, success, rest, left)
+        if held != "" {
+            e.Bare = BareCase(1, taken, List<Type>())
+        }
+
+        e.Bare = e.Bare with { Named = arm.Bind }
+
+        Counts(e, arm.Counted)
+        Recover(e, arm, success, slot, exit, again)
+        e.Bare = outer
+        e.Kept = kept
+        e.Within = within
+        ways.Add(e.Known)
+        flows.Add(Flow(arm.Body))
+        Pop(e)
+        Line(e, "  br label %{done}")
+    }
+
+    met = Meet(ways, flows, start)
+    if !met.Sure {
+        return Unsupported(line, Undecided())
+    }
+
+    e.Known = met.Known
+    Open(e, skip)
+    mut untaken = List<Type>()
+    if !hasElse {
+        for c in rest {
+            if !Covering(e, c, handled) {
+                untaken.Add(c)
+            }
+        }
+    }
+
+    Pass(e, v, untaken, line)
+    Open(e, done)
+    if success == VoidType() {
+        return Value(VoidType(), "", false)
+    }
+
+    loaded = Temp(e)
+    Line(e, "  {loaded} = load {Ir(success)}, ptr {slot}")
+    return Value(success, loaded, false)
+}
+
+// O7: the case an arm of `else` took (BareCase), as the C# emitter's `ElseArms` gives `elseCase`: an arm of a type, its case, or nothing
+// where that is `void`; `else v`, the cases no arm before it took (`left`); `else` after a call with a `void` success, the cases beside
+// it (`rest`); `else` after a union with a `void` case beside its success, nothing where no arm before it took that case, else the cases
+// none took; `else` after any other, the call's union as it is.
+BareCase ArmCase(MatchArm arm, Value v, Type bound, Type success, List<Type> rest, List<Type> left) {
+    if arm.Kind == 0 {
+        if bound == VoidType() {
+            return BareCase(2, v, List<Type>())
+        }
+
+        mut one = List<Type>()
+        one.Add(bound)
+        return BareCase(1, v, one)
+    }
+
+    if arm.Bind != "" {
+        return BareCase(1, v, left)
+    }
+
+    if success == VoidType() {
+        return BareCase(1, v, rest)
+    }
+
+    if HasType(rest, VoidType()) {
+        if HasType(left, VoidType()) {
+            return BareCase(3, v, List<Type>())
+        }
+
+        return BareCase(1, v, left)
+    }
+
+    return BareCase(1, v, List<Type>())
+}
+
+// O5: what an arm of `else` does. After a `void` success, its statements; after another, the value it recovers with, stored in
+// `slot`, or a block whose statements before the last are statements and whose last recovers, returns or ends otherwise. A bare
+// `throw` stands in the last statement, not in those before it (Statements, BareCase).
+void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit, string again) {
+    value = !arm.Braced && arm.Body.Items.Count == 0
+    if success == VoidType() {
+        if value {
+            done = Stood(arm.Result, arm.Line)
+            if FlowAfter(done, false, true) != 0 {
+                return Unsupported(arm.Line, "a `match` that ends the program in an arm of `else` after a call with a `void` success")
+            }
+
+            EmitStatement(e, WithNumber(done, arm.Gives), exit, again)
+            return
+        }
+
+        body = Standing(arm.Body)
+        Statements(e, body, exit, again, true)
+        return
+    }
+
+    if value {
+        ArmsGive(arm.Result)
+        Counts(e, arm.Gives)
+        return Rescued(e, arm.Result, success, slot, arm.Line)
+    }
+
+    items = arm.Body.Items
+    if items.Count == 0 {
+        return Fail(arm.Line, "syntax", "an arm of `else` recovers with a value, returns or throws; an empty block does none (O5)")
+    }
+
+    Counts(e, arm.Body.Counted)
+    // a statement after one that ends is checked as one a path reaches is, and no path runs it (E4, N3)
+    before = items.Count - 1
+    bare = e.Bare
+    gone = e.Gone
+    e.Bare = NoBare()
+    for i in 0..<before {
+        EmitStatement(e, items[i], exit, again)
+        e.Gone = Unreached(e.Gone, StatementFlow(items[i], true))
+    }
+
+    e.Bare = bare
+    last = items[items.Count - 1]
+    match last {
+        Run x => Rescued(e, x.Target, success, slot, x.Line, x.Counted)
+        Gives g => Rescued(e, g.Value, success, slot, g.Line, g.Counted)
+        Print p => return Fail(p.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        Handle h => Rescued(e, h.Value, success, slot, h.Line, h.Counted)
+        else => {
+            EmitStatement(e, last, exit, again)
+            flow = StatementFlow(last, true)
+            if flow == 0 {
+                return Fail(StatementLine(last), "syntax", "an arm of `else` recovers with a value, returns or throws; a statement that completes does none (O5)")
+            }
+
+            if flow == 2 {
+                return Unsupported(StatementLine(last), "an arm of `else` whose end this compiler does not know to be reached or not")
+            }
+        }
+    }
+
+    e.Gone = gone
+}
+
+// Whether the statement is a value alone (ParseArmBlock).
+bool GivesValue(Stmt s) => match s {
+    Gives => true
+    else => false
+}
+
+// O5: the value an arm of `else` recovers with, of the success's type (T1); a call with a `void` success is `syntax` (O10).
+void | Fail Rescued(Emit e, Expr x, Type success, string slot, int line, int counted = 0, bool cached = false) {
+    Enter(e)
+    Counts(e, counted)
+    ArmMoves(e, x)
+    value = Owned(e, Given(e, x, success))
+    if value.Type == VoidType() {
+        return Unvalued(x, line)
+    }
+
+    said = cached ? "{Article(value.Type)} where the cache's value, {Article(success)}, is required" : "the arm recovers with {Article(value.Type)} where the success is {Article(success)}"
+    given = CoerceAs(e, value, success, StartOf(x), said, cached ? "J16" : "O5")
+    Line(e, "  store {Ir(success)} {given.Ir}, ptr {slot}")
+    Alloca(e, LeaveBranch(e, success, false))
+}
+
+// The case as the text of one nothing can pass on names it: `Crashed` without its type argument.
+string CaseName(Type one) => Written(one).StartsWith("Crashed<") ? "Crashed" : Written(one)
+
+// O3: why a case of a call's result cannot leave the code around the call: a template, whose code is read where it is declared, passes none on (J2),
+// a lambda has a result with no case of its own (F7), and one case that two listed ones could take goes to neither (T8, D6).
+string Unlisted(Emit e, Type one, List<Type> listed) {
+    to = CasesFor(e, one, listed)
+    if to.Count > 1 {
+        return "the case `{Written(one)}` can leave this function and would go to {to.Count} cases of its return type after the success, `{Written(to[0])}` and `{Written(to[1])}`: a `match` on the call picks one (O3, T8, D6)"
+    }
+
+    if e.Graph.Inside {
+        return "the case `{Written(one)}` can leave this lambda, whose result is inferred from its value and lists no case (O3, F7)"
+    }
+
+    if e.CountAt.ContainsKey("template {e.CountAt["in function"] ?? -1}") {
+        return "the case `{Written(one)}` can leave the code of the template of `{CheckedKeyword(e)}`, which J2 reads at its declaration as code that passes no case on: handle every case at the call (O3, J2)"
+    }
+
+    if IsUnion(e.Returns) {
+        return "the case `{Written(one)}` can leave this function, whose return type does not list it after its first case, the success (O3, O1)"
+    }
+
+    return "the case `{Written(one)}` can leave this function, whose return type is no union and lists no case beside its success (O3, O1)"
+}
+
+
+// C4, D12: the text of an arm over a type that has no values, of the first such arm of a `match`; `whole` where that type is the subject's own, which then needs no
+// arm at all.
+string NoValues(Type type, bool whole) => "`{Written(type)}` has no values, so no arm of it is reached: {(whole ? "a `match` with no arms covers it" : "leave this arm out")} (C4, D12)"
+
+// C4, D23: the text of an arm of a type that is no case of the subject: a case of a named union that is one itself is reached through an arm of that
+// union.
+string NoCaseOf(Emit e, Type type, Type subject, List<Type> cases) {
+    for c in cases {
+        if IsUnion(c) && HasType(CasesOf(e, c), type) {
+            return "`{Written(type)}` is a case of `{Written(c)}`, which is one case of `{Written(subject)}`: an arm of `{Written(c)}` takes it, and a `match` on that arm's value reaches `{Written(type)}` (C4, D23)"
+        }
+    }
+
+    wrong = "`{Written(type)}` is no case of `{Written(subject)}` and derived from none"
+    face = IsFace(e, TypeName(type))
+    if face {
+        mut faced = false
+        for c in cases {
+            faced = faced || IsFace(e, TypeName(c))
+        }
+
+        none = faced ? "no case implements it, and no class implements both it and an interface that is a case" : "no case implements it"
+        return "`{Written(type)}` is no case of `{Written(subject)}`, {none} (C4, K6, T1)"
+    }
+
+    if IsClass(e, type) {
+        return "{wrong}, and no case derives from it (C4, K6, T1)"
+    }
+
+    return IsData(type) ? "{wrong}, and no case derives from it (C4, D6, T1)" : "{wrong} (C4, T1)"
+}
+
+// C4, K6: why no value reaches an arm of the type behind the arms before it, whose types are `covered`, and that takes the cases `over`.
+string CoveredArm(Emit e, Type type, Type subject, List<Type> over, List<Type> covered, List<Type> cases) {
+    if Full(e, type, List<Type>(), Map<string, int>()) {
+        return NoValues(type, type == subject)
+    }
+
+    if type == NullType() {
+        return "an earlier arm names the same literal (C4)"
+    }
+
+    if IsEnum(type) && !HasType(covered, type) {
+        return "the arms above name every value of `{Written(type)}` (C4, D12)"
+    }
+
+    mut below = !HasType(cases, type) && !HasType(covered, type) && over.Count > 0
+    for c in over {
+        below = below && (IsFace(e, TypeName(type)) || Inherits(e, c, type)) && Full(e, c, covered, Map<string, int>())
+    }
+
+    if !below {
+        return "an earlier arm covers `{Written(type)}` (C4)"
+    }
+
+    reached = IsFace(e, TypeName(type)) ? "implements" : "derives from"
+    return "the arms above cover every case of `{Written(subject)}` that {reached} `{Written(type)}` (C4, K6)"
+}
+
+// O2, O3, O9: the cases of a call's result that no arm of its `else` takes leave the function, as `Unwrap` passes them on; with none
+// left, the path is one nothing takes.
+void | Fail Pass(Emit e, Value v, List<Type> cases, int line) {
+    if cases.Count == 0 || GoesPastCases(e) {
+        Line(e, "  unreachable")
+        return
+    }
+
+    if !e.InFunction {
+        return Fail(line, "unlisted-case", "top-level code has no caller to pass `{CaseName(cases[0])}` to: handle every case at the call (O9)")
+    }
+
+    mut listed = List<Type>()
+    if IsUnnamed(e, e.Returns) {
+        returned = CasesOf(e, e.Returns)
+        for i in 1..<returned.Count {
+            listed.Add(returned[i])
+        }
+    }
+
+    for c in cases {
+        if CasesFor(e, c, listed).Count != 1 {
+            return Fail(line, "unlisted-case", Unlisted(e, c, listed))
+        }
+    }
+
+    LeaveWith(e, v, cases, listed)
+}
+
+// O8: whether the arms before an arm cover a case: by a type arm, of a type above it or of each below a `closed` one (Covering), `bool` by both its literals, an enum by all its values, which an
+// enum of no values has before any arm (D12).
+bool Full(Emit e, Type type, List<Type> covered, Map<string, int> named) {
+    if Covering(e, type, covered) {
+        return true
+    }
+
+    if type == BoolType() {
+        return named.ContainsKey("btrue") && named.ContainsKey("bfalse")
+    }
+
+    mut owner = ""
+    match type {
+        EnumOf x => owner = x.Name
+        else => owner = ""
+    }
+
+    if owner == "" || TheEnum(e, owner).Flags {
+        // D17: a set is covered by an arm of its type alone, one of a type without names too
+        return false
+    }
+
+    values = TheEnum(e, owner).Values
+    if named.Count < values.Count {
+        return false // asked at every arm, so that an enum of many values is looked through at the last ones alone (issue K1391)
+    }
+
+    for value in values {
+        if !named.ContainsKey("{owner}.{value.Id}") {
+            return false
+        }
+    }
+
+    return true
+}
+
+// What the arms of a `match` leave of a case: each name as an arm writes it, the generic types among them, of which no arm takes every instance (T19), and
+// whether an arm takes something of the case.
+data LeftArms(List<string> Names, List<string> Open, bool Taken)
+
+// O8, C9: the error of a `match` whose arms leave a case, with up to three of what they leave as an arm writes it, and a count of the
+// others, as Rust's E0004 (issue K1415). With a generic type among them `else` alone takes the rest.
+Fail MissingArms(int line, List<string> left, List<string> open) {
+    mut names = List<string>()
+    for name in left {
+        if !Has(names, "`{name}`") {
+            names.Add("`{name}`")
+        }
+    }
+
+    last = names.Count > 3 ? "{names.Count - 3} more" : names[names.Count - 1]
+    named = names.Count > 3 ? 3 : names.Count - 1
+    listed = names.Count == 1 ? last : "{string.Join(", ", names[0..<named])} and {last}"
+    write = open.Count > 0 ? ", and no arm takes every `{open[0]}`: write `else`" : ": write {(names.Count == 1 ? "one" : "them")}, or `else`"
+    return Fail(line, "match-not-exhaustive", "the `match` has no arm for {listed}{write} (O8, C9)")
+}
+
+// The arms that would take what is left of a case (MissingArms): the values of an enum and of `bool` and the types right below a `closed` one
+// (K21), where it is the one case of the subject or an arm takes one of them or something under one, or else its type.
+LeftArms LeftOf(Emit e, Type type, bool alone, List<Type> covered, Map<string, int> named) {
+    mut names = List<string>()
+    mut open = List<string>()
+    mut taken = false
+    if type == BoolType() {
+        for word in ["true", "false"] {
+            if named.ContainsKey("b{word}") {
+                taken = true
+            } else {
+                names.Add(word)
+            }
+        }
+    } else if IsEnum(type) {
+        for value in TheEnum(e, TypeName(type)).Values {
+            if named.ContainsKey("{TypeName(type)}.{value.Id}") {
+                taken = true
+            } else {
+                names.Add("{Written(type)}.{value.Id}")
+            }
+        }
+    } else if IsData(type) && TheRecord(e, TypeName(type)).Kin.Closed {
+        for r in RightBelow(e, TypeName(type)) {
+            below = OfRecord(e, r.Id)
+            if r.Id.Contains("<") {
+                names.Add(Written(below))
+                open.Add(Written(below))
+            } else if Covering(e, below, covered) {
+                taken = true
+            } else {
+                inner = LeftOf(e, below, false, covered, named)
+                names.AddRange(inner.Names)
+                open.AddRange(inner.Open)
+                taken = taken || inner.Taken
+            }
+        }
+    }
+
+    return names.Count > 0 && (alone || taken) ? LeftArms(names, open, taken) : LeftArms([Written(type)], List<string>(), taken)
+}
+
+// K21: the types that name a `closed` one after `:`, in the order they are declared, a generic one by its declaration and not by its instances.
+List<Record> RightBelow(Emit e, string id) {
+    mut below = List<Record>()
+    for r in e.Records {
+        if Beneath(r, id) && !r.Id.Contains("<") {
+            below.Add(r)
+        }
+    }
+
+    for g in e.Generics {
+        if Beneath(g.Whole, id) {
+            below.Add(g.Whole with { Id = "{g.Whole.Id}<{string.Join(", ", g.Types)}>" })
+        }
+    }
+
+    below.SortBy(r => r.Line)
+    return below
+}
+
+// D13: the error of an arm that names a name of a set of flags, a case of a union, the first of a `match` alone (E1).
+Fail SetArm(int line, string owner) => Fail(line, "syntax", "a set of `{owner}` holds any of its names, not one case, so no arm names one: test a name with `Has` (D13)")

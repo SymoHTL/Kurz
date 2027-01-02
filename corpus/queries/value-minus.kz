@@ -1,0 +1,6 @@
+// expect: error syntax at 6
+// rules: Q1
+
+xs = [4, 1, 7]
+// `max - x` reads as a subtraction, so a value that starts with `-` stands in parentheses, `max (-x)`
+print(from x in xs max -x)

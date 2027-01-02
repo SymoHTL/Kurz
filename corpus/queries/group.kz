@@ -1,0 +1,26 @@
+// expect: output
+// | [{ City = Wien, N = 2, Sum = 7 }, { City = Linz, N = 1, Sum = 7 }]
+// | [{ City = Wien, Ids = [1, 3], Most = 5 }, { City = Linz, Ids = [2], Most = 7 }]
+// | [{ City = Wien, Big = true }, { City = Linz, Big = true }, { City = Wien, Big = false }]
+// | [{ City = Wien, Large = 1 }, { City = Linz, Large = 1 }]
+// | [Wien]
+// | 2
+// rules: Q6
+
+data Order(int Id, string City, decimal Total)
+
+orders = [Order(1, "Wien", 5m), Order(2, "Linz", 7m), Order(3, "Wien", 2m)]
+
+// the groups come in the order of their first rows, and a word such as `sum` reads the rows of one group
+print(from o in orders group by o.City select { City, N = count, Sum = sum o.Total })
+print(from o in orders group by o.City select { City, Ids = list o.Id, Most = max o.Total })
+
+// two values group the rows in which both are equal, and `Big =` names one that has no name of its own
+print(from o in orders group by o.City, Big = o.Total > 4m select { City, Big })
+
+// a query over the rows of a group reads them as a list
+print(from o in orders group by o.City select { City, Large = (from p in list o where p.Total > 4m count) })
+
+// a `where` after it reads the groups, and `count` at the end counts them
+print(from o in orders group by o.City where count > 1 select City)
+print(from o in orders group by o.City count)

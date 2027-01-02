@@ -1,0 +1,8 @@
+// expect: error type-mismatch at 8
+// rules: Q3
+
+data Order(long Buyer, int Id)
+
+orders = [Order(1, 10)]
+// the joined source's value is not widened to the type of the rows before it: a conversion, `long(i)`, says so
+print(from o in orders join i in [1, 2] on i == o.Buyer select i)

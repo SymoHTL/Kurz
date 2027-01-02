@@ -1,0 +1,20 @@
+// expect: error used-after-move at 16
+// rules: U47
+
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+// the block takes `cart` where it starts, since the body of the `retry` inside it writes `move cart`; each run copies from the
+// instance the block took, and a read of `cart` in the block after the `retry` reads what that `move` took
+cart = Cart(2)
+v = attempt {
+    w = retry 2 { Grow(move cart) } else { 0 }
+    return w + cart.Items
+} else {
+    Crashed c => 0
+}
+print(v)

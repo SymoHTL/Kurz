@@ -1,0 +1,6 @@
+// expect: error syntax at 6
+// rules: Q6
+
+xs = [1, 1, 2]
+// a group is no value of its own, so a `select` says what to give for it
+print(from x in xs group by x)

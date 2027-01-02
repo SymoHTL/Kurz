@@ -1,0 +1,37 @@
+// expect: output
+// | 10
+// | 0
+// | denied to Ann
+// | -1
+// rules: O5
+
+// in a postfix `else`, `else v` binds the cases no arm before it handled, here the one case `Denied`
+data NotFound
+data Denied(string Who)
+
+int | NotFound | Denied Find(int id) {
+    if id == 1 {
+        return 10
+    }
+
+    if id == 2 {
+        return NotFound
+    }
+
+    return Denied("Ann")
+}
+
+int OrZero(int id) {
+    value = Find(id) else {
+        NotFound => 0
+        else v => {
+            print("denied to {v.Who}")
+            return -1
+        }
+    }
+    return value
+}
+
+print(OrZero(1))
+print(OrZero(2))
+print(OrZero(3))

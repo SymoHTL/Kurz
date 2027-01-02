@@ -1,0 +1,29 @@
+// expect: output
+// | 1.5 null User { Name = Ann } P { X = 1 }
+// | 1 text
+// | null false Fault { Why = no } null
+// | null null
+// rules: X15
+
+data User(string Name)
+data Fault(string Why)
+data P(int X)
+
+// a value that may be null and one of several types, each written as a hole of an interpolation writes it
+string Line(double? d, bool? b, User | Fault u, P? p, int? n, string? s) {
+    mut tb = TextBuilder()
+    tb.Append(b)
+    tb.Append(' ')
+    tb.Append(u)
+    tb.Append(' ')
+    tb.AppendLine(p)
+    tb.Append(n)
+    tb.Append(' ')
+    tb.Append(s)
+    tb.Insert(0, ' ')
+    tb.Insert(0, d)
+    return tb.ToString()
+}
+
+print(Line(1.5, null, User("Ann"), P(1), 1, "text"))
+print(Line(null, false, Fault("no"), null, null, null))

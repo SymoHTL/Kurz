@@ -1,0 +1,15 @@
+// expect: error unknown-name at 10
+// rules: T33
+
+data User(string Name, string Role = "guest")
+
+// The condition is read from the left: `all` is not known while the program compiles, so nothing excludes the block
+void Show<T>(bool all) {
+    for f in T.Fields {
+        if all && f.HasDefault {
+            print(f.Default)
+        }
+    }
+}
+
+Show<User>(true)

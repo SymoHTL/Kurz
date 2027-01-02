@@ -1,0 +1,29 @@
+// expect: output
+// | 3
+// | 4
+// | 5
+// rules: U71
+
+// `lend` is a word between `attempt` and the name before a `{`, and a name everywhere else
+int lend(int n) => n + 1
+
+actor Desk {
+    mut List<int>? lent = null
+
+    pub int Lend(int n) {
+        return attempt lend lent {
+            lent = [n]
+            return n
+        } else {
+            Crashed => 0
+        }
+    }
+}
+
+desk = spawn Desk()
+print(desk.Lend(3))
+print(lend(3))
+value = attempt { lend(4) } else {
+    Crashed => 0
+}
+print(value)

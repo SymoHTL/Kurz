@@ -1,0 +1,50 @@
+// expect: output
+// | test "the first test computes the field" ... ok
+// |     computing 1
+// | test "the next test computes it anew" ... ok
+// |     computing 1
+// | test "two actors read it in every order" ... ok
+// |     computing 1
+// | 3 tests: 3 passed, 0 failed, 0 not run
+// command: test
+// rules: K20, Y12
+
+// each test runs in a process of its own, so that a field is computed anew in each test that reads it, and never in one that does not
+int Announced(int n) {
+    print("computing {n}")
+    return n
+}
+
+class T {
+    pub static int A = Announced(1)
+    pub static List<int> B = [A, A + 1]
+    pub static int Never = Announced(9)
+}
+
+actor Reader {
+    mut int seen = 0
+
+    pub void Take() {
+        seen = seen + T.B.Count + T.A
+    }
+
+    pub int Seen() => seen
+}
+
+test "the first test computes the field" {
+    check T.A == 1
+    check T.B == [1, 2]
+}
+
+test "the next test computes it anew" {
+    check T.B[1] == 2
+}
+
+test "two actors read it in every order" {
+    a = spawn Reader()
+    b = spawn Reader()
+    send a.Take()
+    send b.Take()
+    check a.Seen() == 3
+    check b.Seen() == 3
+}

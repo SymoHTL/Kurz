@@ -1,0 +1,28 @@
+// expect: output
+// | 5
+// | 3
+// rules: N9
+
+// a call in a test ends nothing of a variable no call can change, nor of a path that the test reads after the call
+
+class Account(mut string? Email)
+
+int? Maybe() => 5
+
+int Five() => 5
+
+string Clear(Account account) {
+    account.Email = "abc"
+    return "abc"
+}
+
+x = Maybe()
+if x == Five() {
+    int y = x
+    print(y)
+}
+
+a = Account(null)
+if Clear(a) == a.Email {
+    print(a.Email.Bytes.Count)
+}

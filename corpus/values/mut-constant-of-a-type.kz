@@ -1,0 +1,8 @@
+// expect: error mut-at-call at 8
+// rules: M7
+
+void Raise(mut int n) {
+    n = n + 1
+}
+
+Raise(mut int.MaxValue)

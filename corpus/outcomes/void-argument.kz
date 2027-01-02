@@ -1,0 +1,26 @@
+// expect: output
+// | void
+// | none
+// | void
+// rules: O10
+
+data NotFound
+
+void | NotFound Remove(int id) {
+    if id != 1 {
+        return NotFound
+    }
+}
+
+void Show(void | NotFound done) {
+    match done {
+        void => print("void")
+        NotFound => print("none")
+    }
+}
+
+Show(Remove(1))
+Show(Remove(2))
+
+void | NotFound kept = Remove(1)
+Show(kept)

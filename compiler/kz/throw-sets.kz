@@ -1,0 +1,559 @@
+// ---- what the code of a program throws (U30, U32, U46) ---------------------------------------------------------------------------------
+
+// What a unit of code does that the `Reason` of a child is made of, noted while the emitter reads it (NotesThrow), in the block of the `attempt` of
+// the number `Block`, or outside of one where that is 0. By its `Kind` it throws a value of the type `Text`, first on the line (0); takes a crash of
+// the child `Text` for one of its own (1); makes the actor whose construction is the unit `Text` (2); holds the `attempt` of the name `Text`, whose
+// block is `Block` (3); runs code that nothing here names (4); or makes a value of the instance `Text` of a generic `data` type with a base (5),
+// which throws nothing itself (KinBuilt).
+data ThrowNote(string From, int Block, int Kind, string Text, int Line)
+
+// The unit whose code is read, as its throws are told by: the graph's, and in the text of generic code that unit in the text (OfText); "" where no
+// actor, no `attempt`, no generic `data` type with a base, no `mock` and no field computed at its first read is, and in what the module itself runs for a
+// message (U13).
+string UnitRead(Emit e) {
+    told = e.CountAt.ContainsKey("actors") || e.CountAt.ContainsKey("derives") || e.Graph.Mocked.Count > 0 || HasFirstReads(e)
+    if !told || (e.CountAt["in function"] ?? 0) == -2 {
+        return ""
+    }
+
+    return OfText(e, e.Graph.At)
+}
+
+// T19: the name of a unit in the text of generic code, `text Box/Box<T>.Get@3`, which is no unit of the program.
+string OfText(Emit e, string unit) {
+    if e.Drafting == "" || unit == "" {
+        return unit
+    }
+
+    return "text {e.Drafting}/{unit}"
+}
+
+// T33: whether the function or the type of the name reads its type, so that its copies are code of their own and its text is that of none of them.
+bool ReadsType(Emit e, string id) => e.Generics[e.GenericAt[id] ?? 0].Reads
+
+// The number of the `attempt` in whose block the code read stands, 0 outside of one.
+int BlockIn(Emit e) {
+    node = e.CountAt["in function"] ?? 0
+    return InAttempt(e) ? node : 0
+}
+
+// Each note once, with the first of its lines.
+void NotesThrow(Emit e, int block, int kind, string text, int line) {
+    from = UnitRead(e)
+    if from == "" {
+        return
+    }
+
+    graph = e.Graph
+    key = "throws {kind} {block} {from}\n{text}"
+    if line < (graph.Noted[key] ?? line + 1) {
+        graph.Noted[key] = line
+        graph.Throws.Add(ThrowNote(from, block, kind, text, line))
+    }
+}
+
+// ---- the sets solved -------------------------------------------------------------------------------------------------------------------
+
+// A unit of code, the block of an `attempt` in one, or all the code of an actor, `all Desk`.
+data ThrowEnd(string Unit, int Block)
+
+// That the code at the place `From` runs the code at `To`, where the type parameters of the text there stand for `Bound`; `Before` is the place of the
+// edge met before it that leads to the same code, -1 for none.
+data ThrowEdge(int From, int To, Map<string, string> Bound, int Before)
+
+// That the code at the place throws a value of the type, first on the line.
+data ThrowFound(int At, string Type, int Line)
+
+// A unit, and what the type parameters of its text stand for where a name of a copy or an instance leads to it.
+data Stands(string Unit, Map<string, string> Bound)
+
+// The types that code throws, itself and by what it runs, as the C# compiler's `ThrowSets` finds them: generic code is read on its text, and a type it
+// throws gets the type arguments of each call on the way up. `Ends` holds the code that is asked of and what it reaches, `At` the place of each there,
+// `Into` for each the place of the last edge that leads to it, and `Found` the line of the first `throw` of each type of each, by the place and the
+// type's name, in the order of `News`. `Ran` and `Did` hold the places of the passages and of the notes of each, and `Texts` the texts of generic code by
+// what the names of a copy and of its text share (TextKey).
+class ThrowSets(mut List<ThrowEnd> Ends, mut Map<string, int> At, mut List<ThrowEdge> Edges, mut List<int> Into, mut Map<string, int> Found, mut List<ThrowFound> News, Map<string, List<int>> Ran, Map<string, List<int>> Did, Map<string, string> Texts)
+
+ThrowSets SetsBegun(Emit e) {
+    mut ran = Map<string, List<int>>()
+    for i in 0..<e.Graph.Passages.Count {
+        p = e.Graph.Passages[i]
+        if p.Runs {
+            key = "{p.Block} {p.From}"
+            mut places = ran[key] ?? List<int>()
+            places.Add(i)
+            ran[key] = places
+        }
+    }
+
+    mut did = Map<string, List<int>>()
+    for i in 0..<e.Graph.Throws.Count {
+        n = e.Graph.Throws[i]
+        key = "{n.Block} {n.From}"
+        mut places = did[key] ?? List<int>()
+        places.Add(i)
+        did[key] = places
+    }
+
+    return ThrowSets(List<ThrowEnd>(), Map<string, int>(), List<ThrowEdge>(), List<int>(), Map<string, int>(), List<ThrowFound>(), ran, did, GenericTexts(e))
+}
+
+// T19, T33: the units of the texts of generic code, each by what its name and that of a copy share (TextKey), but of code that reads its type, whose copies
+// are code of their own.
+Map<string, string> GenericTexts(Emit e) {
+    mut texts = Map<string, string>()
+    for key, _ in e.Graph.Noted {
+        if key.StartsWith("read text ") {
+            unit = After(key, 5)
+            own = InText(unit)
+            if IsNamed(own) && !ReadsType(e, After(unit.Split("/")[0], 5)) {
+                texts[TextKey(own)] = unit
+            }
+        }
+    }
+
+    return texts
+}
+
+// The name a unit has in the text of generic code (OfText).
+string InText(string unit) => After(unit, unit.Split("/")[0].Bytes.Count + 1)
+
+// Whether the unit is the code of a function, a method or a construction, whose name tells the type arguments of a copy.
+bool IsNamed(string unit) {
+    for word in ["lambda ", "helper ", "when ", "crash ", "text ", "all "] {
+        if unit.StartsWith(word) {
+            return false
+        }
+    }
+
+    return unit != "top"
+}
+
+// What the name of a copy, of an instance's method and of their text share: the names without type arguments and without the number of a further
+// function of a name (Unnumbered), and the line, which tells several of one name apart.
+string TextKey(string unit) {
+    parts = unit.Split("@")
+    id = Unnumbered(parts[0])
+    owner = id.Split(".")[0]
+    mut key = Stem(owner)
+    if id.Contains(".") {
+        key = "{key}.{Stem(After(id, owner.Bytes.Count + 1))}"
+    }
+
+    return parts.Count > 1 ? "{key}@{parts[1]}" : key
+}
+
+// T19: the unit whose notes tell what the one of the name does: the text of generic code for each of its copies and instances, with the type arguments
+// of the name where `known` holds, else with none, as the C# compiler's edges from a method to those below it have none; and the unit itself where it
+// is no generic code or reads its type.
+Stands StandFor(ThrowSets s, string unit, bool known) {
+    mut bound = Map<string, string>()
+    text = s.Texts[TextKey(unit)] ?? ""
+    if !IsNamed(unit) || !unit.Contains("<") || text == "" {
+        return Stands(unit, bound)
+    }
+
+    if known {
+        given = unit.Split("@")[0]
+        written = InText(text).Split("@")[0]
+        owner = given.Split(".")[0]
+        of = written.Split(".")[0]
+        ArgumentsPaired(mut bound, of, owner)
+        if given.Contains(".") && written.Contains(".") {
+            ArgumentsPaired(mut bound, After(written, of.Bytes.Count + 1), After(given, owner.Bytes.Count + 1))
+        }
+    }
+
+    return Stands(text, bound)
+}
+
+// The type arguments of a name by the type parameters that stand in their places in the name of the text.
+void ArgumentsPaired(mut Map<string, string> bound, string written, string given) {
+    if !written.Contains("<") || !given.Contains("<") {
+        return
+    }
+
+    names = ArgumentsIn(written)
+    types = ArgumentsIn(given)
+    for i in 0..<names.Count {
+        if i < types.Count {
+            bound[names[i]] = types[i]
+        }
+    }
+}
+
+// The place of the code among the ends, a new one where it was not met.
+int EndPlace(ThrowSets s, string unit, int block) {
+    key = "{block} {unit}"
+    known = s.At[key] ?? -1
+    if known >= 0 {
+        return known
+    }
+
+    at = s.Ends.Count
+    s.At[key] = at
+    s.Ends.Add(ThrowEnd(unit, block))
+    s.Into.Add(-1)
+    return at
+}
+
+// The code at the place runs the unit of the name.
+void RunsTo(ThrowSets s, int from, string unit, bool known) {
+    stands = StandFor(s, unit, known)
+    to = EndPlace(s, stands.Unit, 0)
+    s.Edges.Add(ThrowEdge(from, to, stands.Bound, s.Into[to]))
+    s.Into[to] = s.Edges.Count - 1
+}
+
+// The mark, in the place of a type, that the code runs some that nothing here names, so that it may throw what any code does (ReasonOf).
+string AnyThrown() => "?"
+
+void Finds(ThrowSets s, int at, string type, int line) {
+    key = "{at} {type}"
+    if line < (s.Found[key] ?? line + 1) {
+        s.Found[key] = line
+        s.News.Add(ThrowFound(at, type, line))
+    }
+}
+
+// Every end's code read, those it reaches among them, and each type handed on along each edge as long as one is new.
+void SetsSolved(Emit e, ThrowSets s) {
+    mut at = 0
+    while at < s.Ends.Count {
+        end = s.Ends[at]
+        if end.Unit.StartsWith("all ") {
+            ReadsActor(e, s, at, After(end.Unit, 4))
+        } else {
+            ReadsUnit(e, s, at, end)
+        }
+
+        at = at + 1
+    }
+
+    mut told = 0
+    while told < s.News.Count {
+        f = s.News[told]
+        told = told + 1
+        mut i = s.Into[f.At]
+        while i >= 0 {
+            edge = s.Edges[i]
+            i = edge.Before
+            for type in TypesPut(e, f.Type, edge.Bound) {
+                Finds(s, edge.From, type, f.Line)
+            }
+        }
+    }
+}
+
+// The type in the terms of the code that runs the text: its type parameters replaced by what they stand for there, and one that is a type parameter
+// itself by each case of a union it stands for.
+List<string> TypesPut(Emit e, string type, Map<string, string> bound) {
+    if type == AnyThrown() || bound.Count == 0 {
+        return [type]
+    }
+
+    known = bound[type] ?? ""
+    if known == "" {
+        return [TypeName(Reworded(Named(type), bound))]
+    }
+
+    mut names = List<string>()
+    for part in ThrownParts(e, KeyType(e, known)) {
+        names.Add(TypeName(part))
+    }
+
+    return names
+}
+
+// The code of an actor: its construction, its constructors and every method it declares, one with type parameters of its own on its text, or each of
+// its copies where it reads its type (T33).
+void ReadsActor(Emit e, ThrowSets s, int at, string id) {
+    if id.Contains("<") && NamesOpaque(e, id) {
+        ReadsText(e, s, at, id)
+        return
+    }
+
+    RunsTo(s, at, "{id}.new own", true)
+    for f in FunctionsUnder(e, id) {
+        if !f.Id.Contains(".") || OwnerOf(f) != id {
+            continue
+        }
+
+        if f.Own == 0 {
+            RunsTo(s, at, UnitOf(f), true)
+            continue
+        }
+
+        g = e.Generics[TemplateOf(e, f)]
+        if !g.Reads {
+            RunsTo(s, at, "{f.Id}<{string.Join(", ", OwnTypes(g))}>@{f.Line}", true)
+            continue
+        }
+
+        for c in e.Copies {
+            if OwnerOf(c.Of) == id && c.Of.Line == f.Line {
+                RunsTo(s, at, UnitOf(c.Of), true)
+            }
+        }
+    }
+}
+
+// The code of an actor that the text of generic code makes, `Pool<T>`, which has no functions there: that of the actor's own text, with the type
+// arguments of the name. One whose text reads its type is not known.
+void ReadsText(Emit e, ThrowSets s, int at, string id) {
+    mut met = false
+    for key, _ in e.Graph.Noted {
+        own = key.StartsWith("read text ") ? InText(After(key, 5)) : "top"
+        of = own.Split("@")[0].Split(".")[0]
+        if IsNamed(own) && Stem(of) == Stem(id) && !ReadsType(e, After(key.Split("/")[0], 10)) {
+            RunsTo(s, at, "{id}{After(own, of.Bytes.Count)}", true)
+            met = true
+        }
+    }
+
+    if !met || ReadsType(e, Stem(id)) {
+        Finds(s, at, AnyThrown(), 0)
+    }
+}
+
+// What the unit throws itself, and what it runs: the functions it names with the methods below them, each lambda that a call of a function value can
+// run (F11), the construction of an actor it makes and all the code of one whose crash it passes on (U25, U28).
+void ReadsUnit(Emit e, ThrowSets s, int at, ThrowEnd end) {
+    if !IsFollowed(e, end.Unit) && !RunsNone(e, s, end.Unit) {
+        Finds(s, at, AnyThrown(), 0)
+    }
+
+    key = "{end.Block} {end.Unit}"
+    for i in s.Did[key] ?? List<int>() {
+        n = e.Graph.Throws[i]
+        if n.Kind == 0 {
+            Finds(s, at, n.Text, n.Line)
+        } else if n.Kind == 1 {
+            RunsTo(s, at, "all {n.Text}", true)
+        } else if n.Kind == 2 {
+            RunsTo(s, at, n.Text, true)
+        } else if n.Kind == 4 {
+            Finds(s, at, AnyThrown(), 0)
+        }
+    }
+
+    for i in s.Ran[key] ?? List<int>() {
+        p = e.Graph.Passages[i]
+        if p.To != "" {
+            ReadsCall(e, s, at, p.To)
+            continue
+        }
+
+        for l in e.Graph.Lambdas {
+            if !l.Copied && MayRun(e, l.Type, p.Held) {
+                RunsTo(s, at, l.Unit, true)
+            }
+        }
+    }
+}
+
+// Whether the reading met the code of the unit, or it has none of its own: a method of an interface, and a helper of the module that picks a method
+// (PicksMethod), each of which the call names beside it.
+bool IsFollowed(Emit e, string unit) {
+    if unit.StartsWith("helper ") && PicksMethod(After(unit, 7)) {
+        return true
+    }
+
+    if e.Graph.Noted.ContainsKey("read {unit}") || unit.StartsWith("text ") || (!unit.Contains("<") && !unit.StartsWith("helper ")) {
+        return true
+    }
+
+    owner = unit.Split(".")[0]
+    return e.RecordAt.ContainsKey(owner) && IsFace(e, owner)
+}
+
+// T19: whether a helper of the module for a type that the text of generic code names, which has no body there, runs no code of the program: where the
+// reading met those of its word for the types that the copies give, and none of them throws, calls a function or leads to a helper that does.
+bool RunsNone(Emit e, ThrowSets s, string unit) {
+    if !unit.StartsWith("helper ") {
+        return false
+    }
+
+    words = unit.Split("<")[0]
+    parts = words.Split(".")
+    word = words.Substring(0, words.Bytes.Count - parts[parts.Count - 1].Bytes.Count)
+    mut open = List<string>()
+    for key, _ in e.Graph.Noted {
+        if key.StartsWith("read {word}") {
+            open.Add(After(key, 5))
+        }
+    }
+
+    met = open.Count > 0
+    mut seen = Map<string, int>()
+    mut place = 0
+    while place < open.Count {
+        from = "0 {open[place]}"
+        place = place + 1
+        if seen.ContainsKey(from) {
+            continue
+        }
+
+        seen[from] = 1
+        if (s.Did[from] ?? List<int>()).Count > 0 {
+            return false
+        }
+
+        for i in s.Ran[from] ?? List<int>() {
+            to = e.Graph.Passages[i].To
+            if !to.StartsWith("helper ") || PicksMethod(After(to, 7)) {
+                return false
+            }
+
+            open.Add(to)
+        }
+    }
+
+    return met
+}
+
+// The units a call of the function runs (Targets); through a limit that every type with a text meets, the `Text()` of each type (A10).
+void ReadsCall(Emit e, ThrowSets s, int at, string to) {
+    units = Targets(e, to)
+    for k in 0..<units.Count {
+        RunsTo(s, at, units[k], k == 0)
+    }
+
+    if IsNamed(to) && to.Contains(".") && !to.Contains(".new ") {
+        owner = to.Split(".")[0]
+        if Shadowed(e, owner) {
+            Finds(s, at, AnyThrown(), 0)
+        }
+
+        if e.RecordAt.ContainsKey(owner) && IsFace(e, owner) && TextAlone(e, owner) {
+            for f in e.Functions {
+                if f.Id.Contains(".") && MethodWord(MemberName(f)) == "Text" && GivesText(f) && !IsActor(e, OwnerOf(f)) {
+                    RunsTo(s, at, UnitOf(f), false)
+                }
+            }
+        }
+    }
+}
+
+// K6, K7, T19: whether a generic class can have a method that a call of one of the type runs and Targets does not name: a class the program makes no
+// instance of, or any below a type that the text of generic code names.
+bool Shadowed(Emit e, string owner) {
+    open = owner.Contains("<") && NamesOpaque(e, owner)
+    for g in e.Generics {
+        if IsClassTemplate(g) && !g.Whole.Kin.Actor && (open || !HasInstance(e, g.Of.Id)) && IsBelow(e, g.Whole, owner) {
+            return true
+        }
+    }
+
+    if open {
+        for r in e.Records {
+            if !e.Opaque.ContainsKey(r.Id) && IsBelow(e, r, owner) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+bool HasInstance(Emit e, string id) {
+    for r in e.Records {
+        if r.Id.StartsWith("{id}<") && !NamesOpaque(e, r.Id) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether the class names the type, any instance of a generic one, as its base or an interface, or one that is below it.
+bool IsBelow(Emit e, Record r, string owner) {
+    mut above = List<string>()
+    if r.Kin.Base != "" {
+        above.Add(r.Kin.Base)
+    }
+
+    for u in r.Kin.Faces {
+        above.Add(u.Id)
+    }
+
+    for id in above {
+        if Stem(id) == Stem(owner) || (e.RecordAt.ContainsKey(id) && e.RecordAt.ContainsKey(owner) && Inherits(e, RecordType(id), RecordType(owner))) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// F11, T19: whether a call of a function value of the type `call` can run a lambda of the type, as the C# checker's `Fits`: where one of the two names a
+// type parameter, wherever one type can be both.
+bool MayRun(Emit e, Type lambda, Type call) {
+    mut held = call
+    if IsNullable(e, call) {
+        held = NonNull(e, call)
+    }
+
+    if NamesOpaque(e, TypeName(lambda)) || NamesOpaque(e, TypeName(held)) {
+        return MeetNames(e, TypeName(lambda), TypeName(held))
+    }
+
+    return FitsCall(e, lambda, call)
+}
+
+// Whether some type arguments make one type of the two, by their names: a type parameter meets every type, and a union with one each type that has its
+// other cases, as the C# checker's `Meets`.
+bool MeetNames(Emit e, string one, string two) {
+    if e.Opaque.ContainsKey(one) || e.Opaque.ContainsKey(two) {
+        return true
+    }
+
+    if !NamesOpaque(e, one) && !NamesOpaque(e, two) {
+        return one == two
+    }
+
+    cases = Cases(one)
+    others = Cases(two)
+    if cases.Count > 1 || others.Count > 1 {
+        return EachMeets(e, cases, others) && EachMeets(e, others, cases)
+    }
+
+    if one.StartsWith("f(") && two.StartsWith("f(") {
+        return AllMeet(e, FunctionParts(one), FunctionParts(two))
+    }
+
+    if one.EndsWith("*") && two.EndsWith("*") {
+        return MeetNames(e, one.Substring(0, one.Bytes.Count - 1), two.Substring(0, two.Bytes.Count - 1))
+    }
+
+    if one.StartsWith("weak ") && two.StartsWith("weak ") {
+        return MeetNames(e, one.Substring(5, one.Bytes.Count - 6), two.Substring(5, two.Bytes.Count - 6))
+    }
+
+    return one.EndsWith(">") && two.EndsWith(">") && Stem(one) == Stem(two) && AllMeet(e, ArgumentsIn(one), ArgumentsIn(two))
+}
+
+bool AllMeet(Emit e, List<string> ones, List<string> others) {
+    mut meet = ones.Count == others.Count
+    for i in 0..<ones.Count {
+        meet = meet && MeetNames(e, ones[i], others[i])
+    }
+
+    return meet
+}
+
+// Whether each of the types meets one of the others.
+bool EachMeets(Emit e, List<string> ones, List<string> others) {
+    for one in ones {
+        mut met = false
+        for other in others {
+            met = met || MeetNames(e, one, other)
+        }
+
+        if !met {
+            return false
+        }
+    }
+
+    return true
+}

@@ -1,0 +1,55 @@
+// ---- the recorded programs (recorded.kz) -------------------------------------------------------------------------------------
+
+string RecordedRead(string text) => match RecordedIn("01", text) {
+    List<RecordedProgram> programs => string.Join(" ", from p in programs select "{p.Build} {p.Name} {p.Text.Replace("\n", "/")}")
+    Fail f => "line {f.Line}: {f.Text}"
+}
+
+test "a file of programs is read as its programs, each named after its place (issue K1451)" {
+    check(RecordedRead("//// plain\n// expect: output\n// | 1\n\nprint(1)\n//// counted\n// expect: output\n\n//// release\n")
+        == "plain 01-2.kz // expect: output/// | 1//print(1)/ counted 01-7.kz // expect: output// release 01-10.kz ")
+    check(RecordedRead("//// quick\nprint(1)\n") == "line 1: `quick` is no build: a program stands behind `//// plain`, `release`, `fenced` or `counted`")
+    check(RecordedRead("print(1)\n//// plain\n") == "line 1: a file of programs starts with a line `//// BUILD`")
+    // a last line without an end is a line of its program
+    check(RecordedRead("//// plain\n// expect: output\n\nprint(1)") == "plain 01-2.kz // expect: output//print(1)/")
+    check(RecordedRead("print(1)") == "line 1: a file of programs starts with a line `//// BUILD`" && RecordedRead("") == RecordedRead("print(1)"))
+}
+
+test "the programs of a run stand in folders that it makes, so that none of an earlier run is beside them (issue K1451)" {
+    root = PlacesFolder("recorded")
+    one = RecordedProgram("plain", "01-2.kz", "print(1)\n")
+    PutRecorded("{root}/plain", one, true) else {
+        IoError e => check("{e}" == "")
+    }
+    PutRecorded("{root}/plain", one with { Name = "01-9.kz" }, false) else {
+        IoError e => check("{e}" == "")
+    }
+    check(NamesIn("{root}/plain") == "01-2.kz 01-9.kz")
+    mut refused = false
+    PutRecorded("{root}/plain", one, true) else {
+        IoError => refused = true
+    }
+    check(refused)
+    Removed(root, HostIsWindows())
+}
+
+test "a program for the other system is left out, and on Arm one with what was read on x86-64 (issue K1451)" {
+    linux = "// expect: output\n// system: linux\n\nprint(1)\n"
+    check(RunsHere(linux, false, false) && !RunsHere(linux, true, false))
+    check(RunsHere("raw \{\n    asm(\"nop\")\n}\n", true, false) && !RunsHere("raw \{\n    asm(\"nop\")\n}\n", false, true))
+    check(RunsHere("print(1)\n", false, true))
+}
+
+test "each build that a program names is one that `test` takes (issue K1451)" {
+    check(string.Join(", ", from b in RecordedBuilds() select string.Join(" ", RecordedOptions(b))) == ", --release, --allocator fenced, --allocator counted")
+}
+
+test "a case of x86-64 is left out on Arm where the build does not read it, and not for an error (issue K1453)" {
+    unread = [Refusal(3, "", "a.kz:3: not supported: an `asm`")]
+    check(ForOtherProcessor("raw \{\n    asm(\"nop\")\n}\n".Bytes, unread) && ForOtherProcessor("print(X86.Sse2.IsSupported)\n".Bytes, unread))
+    check(!ForOtherProcessor("print(1)\n".Bytes, unread))
+    check(!ForOtherProcessor("raw \{\n    asm(\"nop\")\n}\n".Bytes, [Refusal(3, "type-mismatch", "a.kz:3: type-mismatch: a `string`")]))
+    byClang = Refusal(4, "asm-refused", "a.kz:4: asm-refused: clang does not take `mov eax, 7`")
+    check(ForOtherProcessor("naked long Seven() \{\n    asm(\"mov eax, 7\", \"ret\")\n}\n".Bytes, [byClang]))
+    check(!ForOtherProcessor("naked long Seven() \{\n    asm(\"mov eax, 7\", \"ret\")\n}\n".Bytes, [byClang, Refusal(9, "unknown-name", "a.kz:9: unknown-name: `x`")]))
+}

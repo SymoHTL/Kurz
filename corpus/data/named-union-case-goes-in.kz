@@ -1,0 +1,28 @@
+// expect: output
+// | cat Kit
+// | cat Tom
+// | dog Rex
+// | dog Max
+// rules: D23
+
+data Cat(string Name)
+data Dog(string Name)
+
+union Pet(Cat, Dog)
+
+Pet Adopt(bool quiet) {
+    if quiet {
+        return Cat("Tom")
+    }
+
+    return Dog("Rex")
+}
+
+Pet first = Cat("Kit")
+List<Pet> pets = [first, Adopt(true), Adopt(false), Dog("Max")]
+for pet in pets {
+    match pet {
+        Cat c => print("cat {c.Name}")
+        Dog d => print("dog {d.Name}")
+    }
+}

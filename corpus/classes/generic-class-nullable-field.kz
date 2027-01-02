@@ -1,0 +1,36 @@
+// expect: output
+// | null 5 5
+// | null b b
+// | true false
+// rules: K1
+
+// a field written `T?` is read by its name as the type the instance gives it: `T?` as it stands, and `T` where a test showed it is not null
+class Last<T>(T first) {
+    mut T? held = null
+
+    pub T? Get() => held
+
+    pub void Set(T now) {
+        held = now
+    }
+
+    pub bool Has() => held != null
+
+    pub T Kept() {
+        if held != null {
+            return held
+        }
+
+        return first
+    }
+}
+
+number = Last(3)
+before = number.Get()
+number.Set(5)
+print("{before} {number.Get()} {number.Kept()}")
+text = Last("a")
+none = text.Get()
+text.Set("b")
+print("{none} {text.Get()} {text.Kept()}")
+print("{text.Has()} {Last(1).Has()}")

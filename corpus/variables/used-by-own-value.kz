@@ -1,0 +1,12 @@
+// expect: output
+// | built
+// build: release
+// rules: V6
+
+mut c = Command.New("true")
+c = c.Arg("x")
+mut n = 1
+n = n + 1
+mut s = "a"
+s = "{s}b"
+print("built")

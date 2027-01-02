@@ -1,0 +1,19 @@
+// expect: error lent-read at 14
+// rules: U71, U47
+
+// a block that is not lent the field takes no copy of it
+actor Desk {
+    mut List<int>? kept = null
+
+    pub int Lend() => attempt lend kept { 1 } else {
+        Crashed => 0
+    }
+
+    pub string Text() {
+        return attempt {
+            return "{kept}"
+        } else {
+            Crashed => ""
+        }
+    }
+}

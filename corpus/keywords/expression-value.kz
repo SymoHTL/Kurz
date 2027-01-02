@@ -1,0 +1,12 @@
+// expect: output
+// | 6
+// allow: keywords
+// rules: J11
+
+// the use's value is the template's last statement, an expression, after the statements before it
+keyword twice <int n> {
+    m = n * 2
+    m
+}
+
+print(twice 3)

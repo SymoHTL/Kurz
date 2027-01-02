@@ -1,0 +1,12 @@
+// expect: output
+// | 1.4142135623730951 1.4142135 NaN -0
+// | 0 5.551115123125783E-17
+// | -3 3 -2.5
+// rules: T44
+
+// the root is the nearest `double` to the true one
+print("{double.Sqrt(2.0)} {float.Sqrt(2.0f)} {double.Sqrt(-1.0)} {double.Sqrt(-0.0)}")
+// 0.1 is a little more than a tenth, which a product rounded before the sum loses
+x = 0.1
+print("{x * 10.0 - 1.0} {double.FusedMultiplyAdd(x, 10, -1)}")
+print("{double.CopySign(3, -0.0)} {double.CopySign(-3, 1)} {float.CopySign(2.5f, -1f)}")

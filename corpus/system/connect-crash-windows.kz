@@ -1,0 +1,120 @@
+// expect: output
+// | TimedOut
+// | connect running, more handles: true
+// | CalleeCrashed
+// | done
+// | connect ended, more handles: false
+// allow: raw native
+// system: windows
+// threads: 1
+// rules: S10, U20
+
+// `connect-crash.kz` on Windows: the crash of a child of `Napper` escalates (U25) while `Outer`'s `TcpStream.Connect` waits in the poller for its
+// connection, and the fall closes the socket that call opened, which no `TcpStream` holds. The connection is to a port of this machine that nobody
+// listens on, which Windows tries again for about two seconds before it refuses it (`connect-refused-windows`). While it waits the process has that
+// socket more than before, and after the crash none, counted again while there are more, 100 ms apart, at most 100 times. The connections made before the
+// count, one that waits in `Waiter` among them, open what Winsock and the poller of the thread keep for the process
+extern "C" {
+    int GetHandleInformation(byte* handle, uint* information)
+}
+
+actor Child {
+    pub void Boom(int before) {
+        Environment.Sleep(300ms)
+        print("connect running, more handles: {Count() - before > 0}")
+        throw "boom"
+    }
+}
+
+actor Napper {
+    pub int Outer(string address, int before) {
+        child = spawn Child() on crash escalate
+        send child.Boom(before)
+        stream = TcpStream.Connect(address) else {
+            IoError e => return -e.Code
+        }
+
+        stream.Close() else {
+            IoError e => return -2
+        }
+
+        return 1
+    }
+}
+
+actor Waiter {
+    pub string Wait(string address) {
+        stream = TcpStream.Connect(address, 100ms) else {
+            IoError e => return "{e.Kind}"
+        }
+
+        stream.Close() else {
+            IoError e => return "not closed"
+        }
+
+        return "connected"
+    }
+}
+
+actor Caller(Napper N) {
+    pub void Go(string address, int before) {
+        print(N.Outer(address, before))
+    }
+
+    pub string Done() => "done"
+}
+
+// the handles the process holds open: each is a multiple of 4, this small process has far fewer than 4096 of them, and `GetHandleInformation` fails for one not open
+int Count() {
+    mut count = 0
+    raw {
+        mut uint information = 0
+        for i in 1..4096 {
+            if GetHandleInformation(Ptr<byte>(long(i) * 4), &information) != 0 {
+                count = count + 1
+            }
+        }
+    }
+
+    return count
+}
+
+// the handles more than `before`, read again 100 ms apart while there are more, at most 100 times
+int Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more > 0 && tries < 100 {
+        Environment.Sleep(100ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    first = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    port = listener.Port
+    listener.Close()
+    waiter = spawn Waiter()
+    print(waiter.Wait("127.0.0.1:{port}"))
+    napper = spawn Napper()
+    c = spawn Caller(napper) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    before = Count()
+    send c.Go("127.0.0.1:{port}", before)
+    print(c.Done())
+    print("connect ended, more handles: {Settled(before) > 0}")
+    first.Close()
+}
+
+Main() else {
+    IoError e => print(e)
+}

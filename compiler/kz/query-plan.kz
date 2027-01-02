@@ -1,0 +1,1413 @@
+// ---- the plan of a query over a table (Q10 to Q15) -------------------------------------------------------------------------------------
+
+// Q10: a query over a table is read three times. Its clauses are copied with a variable in the place of each field of a row (Read), so that the loops can ask
+// the cursor for that field alone. Written with every table whole they give the type of the result, the errors of the clauses and the types of the values
+// that the conditions compare (TableProbed). Then the plan says by which key or index each table goes (Q11), what of the order the index has (Q12) and which
+// condition no index answers (Q13), and gives the clauses that the writer of the loops writes (PlannedClauses).
+
+// What a query over a table shares with the queries inside it, which read the same state: where its hidden names come from, the first number of them, the types
+// of the package, the statements in front of its code, what of an instance around it they took, by its path, the names of the tables, by the type of a row what
+// looks one up and which name of a table that takes, what stands in an error for a hidden name, and the names of the block's state in the code.
+class TablePlan(Cursor From, int Start, StoreTypes Types, mut List<Stmt> Front, mut Map<string, string> Taken, mut List<NamedPlace> Named, mut Map<string, string> Looks, mut Map<string, string> NameOfLook, mut Map<string, string> Shown, string Inside, string Ways)
+
+// Q10: the variable that holds the name of a table, and the table.
+data NamedPlace(string Of, Expr Place)
+
+// A query over a table: its place among those planned (Asides), its clauses as they were read, what it shares, the places of those around it, the word of a change, its parts and its tables in their order, the
+// names that its clauses declare, by a name the field that it holds and by one that holds a `Ref` the type of the row that it names, what is read of those
+// rows, the queries inside it, and how many conditions and asks it has.
+class TableQuery(int At, KeptQuery Of, TablePlan Plan, List<int> Around, string Change, mut List<PlanPart> Parts, mut List<RowsOf> Tables, mut List<string> RowNames, mut Map<string, FieldOn> FieldOf, mut Map<string, string> Refs, mut List<LookedUp> LookedUps, mut List<InnerQuery> Inner, mut int Whole, mut int Single, mut int Count, mut List<Clause> Ahead, mut List<string> Seen, mut bool Closed)
+
+// A clause, or the table at this place among the query's, -1 for a clause.
+data PlanPart(Clause Clause, int Table)
+
+// A field of the rows of the table at this place; with `OfKey` the key that its `Ref` holds (Q14).
+data FieldOn(int Table, string Field, bool OfKey = false)
+
+// Q14: what is read of the row that a `Ref` names: the variable that holds it, the field or "" for the row, whether `?.` reads it, and the variable for it.
+data LookedUp(string Ref, string Field, bool OrNull, string Of)
+
+// A query in a clause: the hidden name of the one that reads its tables whole, and its place among those planned (Asides).
+data InnerQuery(string Id, int Query)
+
+// The queries around one, the innermost first.
+List<TableQuery> QueriesAround(Emit e, TableQuery q) {
+    mut around = List<TableQuery>()
+    for at in q.Around {
+        around.Add(e.Asides.Planned[at])
+    }
+
+    return around
+}
+
+// The rows of a table of the query: its place among them, its clause, the table, the variable that holds its name, whether `join o?` reads it, its indexes, the
+// fields of a row; the variables that hold a field; whether its rows are read once into a list; the way that the conditions name, those that go before it, and
+// the `on` of a `join`, with its two sides, the one of this table once more as it is read of a row in a list.
+class RowsOf(int At, Clause Of, QueriedTable Table, string Named, bool Optional, List<IndexOver> Indexes, List<Field> Fields, mut List<FieldName> Names, mut bool Listed, mut RowsWay? Goes, mut List<RowsWay> Picks, mut AskTest? On, mut Expr Outer, mut Expr Inner, mut Expr InList)
+
+data FieldName(string Field, string Of)
+
+// Q14: the index of a field, or the key of the table.
+data IndexOver(string Field, bool Unique, bool Key)
+
+// A part of a `where` between two `&&`, or the `on` of a `join`: whether it names no row, and what it asks of which tables.
+class AskTest(int At, Expr Condition, int Line, bool Free, mut List<Ask> Asks)
+
+// Q11: what a condition asks a field for: `==`, `null`, `not null`, an end of a range by its sign, `begins`, or `` for nothing. `Pairs` is an `on`, where null is
+// no partner of null, and `OfKey` asks for the key of the row that a `Ref` names (Q14). `Wide` is the type of the value where it is an integer with values that the
+// field's type does not have, `OneOf` the type of one value where the value is a list of them, and `Unless` the condition in front of a `||`, which names no
+// row and where it holds asks for nothing.
+data Ask(int Id, int Of, int Line, int Table, string Field, string Kind, bool Valued, Expr Value, bool Pairs, bool OfKey, string Wide, string OneOf, List<Expr> Unless)
+
+bool IsEqual(Ask a) => a.Kind == "==" || a.Kind == "null"
+
+bool IsLow(Ask a) => a.Kind == ">=" || a.Kind == ">" || a.Kind == "begins"
+
+bool IsHigh(Ask a) => a.Kind == "<" || a.Kind == "<=" || a.Kind == "begins"
+
+// The rows to go over: by an index, or by the keys where it is that of the key or none. `By` asks its field for one value or a range, or for nothing.
+data RowsWay(bool Indexed, IndexOver Index, List<Ask> By)
+
+RowsWay EveryRow() => RowsWay(false, IndexOver("", false, true), List<Ask>())
+
+string FieldBy(RowsWay w) => w.Indexed ? w.Index.Field : ""
+
+Ask? EqualOf(RowsWay w) {
+    for a in w.By {
+        if IsEqual(a) {
+            return a
+        }
+    }
+
+    return null
+}
+
+Ask? LowOf(RowsWay w) {
+    for a in w.By {
+        if IsLow(a) {
+            return a
+        }
+    }
+
+    return null
+}
+
+// The lower end stands in front of the upper one, and a text's beginning can be either.
+Ask? HighOf(RowsWay w) {
+    mut Ask? last = null
+    for a in w.By {
+        if IsHigh(a) {
+            last = a
+        }
+    }
+
+    return last
+}
+
+// Q11, the fixed order: the key asked for one value, a unique field asked for one, another index asked for one, the key asked for a range, another index asked
+// for a range.
+int RankOf(RowsWay w) {
+    one = EqualOf(w)
+    if w.Index.Key {
+        return one == null ? 4 : 1
+    }
+
+    return one == null ? 5 : w.Index.Unique && one.Kind == "==" ? 2 : 3
+}
+
+// Whether each row of the way holds what this asks. The beginning of a text does it with both of its ends alone.
+bool Holds(RowsWay w, Ask a) {
+    if a.Unless.Count > 0 {
+        return false
+    }
+
+    if a.Kind != "begins" {
+        return true
+    }
+
+    low = LowOf(w)
+    high = HighOf(w)
+    return low != null && high != null && low.Id == a.Id && high.Id == a.Id
+}
+
+// Of a way that goes before the others, the conditions of which one has to ask.
+List<Ask> ChosenBy(RowsWay w) {
+    mut some = List<Ask>()
+    for a in w.By {
+        if a.Unless.Count > 0 {
+            some.Add(a)
+        }
+    }
+
+    return some
+}
+
+bool HasAsk(List<Ask> all, Ask one) {
+    for a in all {
+        if a.Id == one.Id {
+            return true
+        }
+    }
+
+    return false
+}
+
+// ---- the query's parts (Q10) --------------------------------------------------------------------------------------------------------------
+
+// Q10: the query with its tables, on the state that the query around it reads where there is one.
+TableQuery | Fail TablePlanned(Emit e, KeptQuery kept, TableQuery? outer) {
+    mut found = List<QueriedTable>()
+    TablesOf(e, kept, outer, mut found)
+    plan = outer == null ? NewPlan(e, kept, found) : outer.Plan
+    asides = e.Asides
+    mut around = List<int>()
+    if outer != null {
+        around.Add(outer.At)
+        around.AddRange(outer.Around)
+    }
+
+    q = TableQuery(asides.Planned.Count, kept, plan, around, ChangeWord(kept), List<PlanPart>(), List<RowsOf>(), List<string>(), Map<string, FieldOn>(), Map<string, string>(), List<LookedUp>(), List<InnerQuery>(), -1, -1, 0, List<Clause>(), List<string>(), false)
+    asides.Planned.Add(q)
+    for i in 0..<kept.Clauses.Count {
+        k = kept.Clauses[i]
+        q.RowNames.AddRange(NamesOf(k))
+        table = found[i]
+        if table.Type != "" {
+            of = HiddenName(plan.From, "name")
+            plan.Named.Add(NamedPlace(of, table.Place))
+            q.Tables.Add(NewRows(e, q.Tables.Count, k, table, of))
+        }
+    }
+
+    mut next = 0
+    for i in 0..<kept.Clauses.Count {
+        k = kept.Clauses[i]
+        if k.Word == "delete" || k.Word == "update" {
+            ChangeRead(e, q, k)
+            continue
+        }
+
+        if found[i].Type == "" {
+            q.Parts.Add(PlanPart(ClauseRead(e, q, k), -1))
+            continue
+        }
+
+        r = q.Tables[next]
+        q.Parts.Add(PlanPart(k, next))
+        if k.Word == "join" {
+            q.Whole = next
+            r.Outer = Read(e, q, k.Values[1])
+            r.InList = Read(e, q, k.Values[2])
+            q.Whole = -1
+            q.Single = next
+            r.Inner = Read(e, q, k.Values[2])
+            q.Single = -1
+            r.Outer = FieldFor(e, q, r.Inner) == null ? r.Outer : ValueMarked(e, q, r.Outer)
+        }
+
+        next = next + 1
+    }
+
+    return q
+}
+
+string ChangeWord(KeptQuery kept) {
+    word = kept.Clauses[kept.Clauses.Count - 1].Word
+    return word == "delete" || word == "update" ? word : ""
+}
+
+int PlanNumber(Emit e, KeptQuery kept) {
+    key = "{kept.Id} {kept.Line}"
+    asides = e.Asides
+    mut number = asides.Numbers[key] ?? 0
+    if number == 0 {
+        number = asides.Numbers.Count + 1
+        asides.Numbers[key] = number
+    }
+
+    return number
+}
+
+// The names of the query start at a number of its own, so that each reading of it writes the same ones and no two queries share one.
+TablePlan | Fail NewPlan(Emit e, KeptQuery kept, List<QueriedTable> found) {
+    number = PlanNumber(e, kept)
+    from = Reader(List<Token>(), kept.Line)
+    words = from.Words
+    words.Hidden = number * 10000
+    mut types = NoStore()
+    for t in found {
+        if t.Type != "" && types.Place == "" {
+            types = StoreKnown(e, PlaceOf(e, t))
+        }
+    }
+
+    return TablePlan(from, number, types, List<Stmt>(), Map<string, string>(), List<NamedPlace>(), Map<string, string>(), Map<string, string>(), Map<string, string>(), HiddenName(from, "inside"), HiddenName(from, "ways"))
+}
+
+// The type of the field of a table that says where its rows are.
+string PlaceOf(Emit e, QueriedTable t) {
+    r = TheRecord(e, t.Type)
+    at = FieldIndex(r, QueriedField(e, Resolved(e, WordType(t.Type))))
+    return at < 0 ? "" : TypeName(r.Fields[at].Type)
+}
+
+// Q10: the tables among the sources of the query, by their clauses, none for a clause that has no table (NoTable).
+void | Fail TablesOf(Emit e, KeptQuery kept, TableQuery? outer, mut List<QueriedTable> found) {
+    mut places = List<Expr>()
+    if outer != null {
+        places.Add(outer.Plan.Named[0].Place)
+    }
+
+    for k in kept.Clauses {
+        table = HasSource(k) ? TableOf(e, k.Values[0]) : NoTable()
+        found.Add(table)
+        if table.Type == "" {
+            continue
+        }
+
+        r = TheRecord(e, table.Type)
+        said = FieldIndex(r, "Name")
+        if StoreKnown(e, PlaceOf(e, table)).Place == "" || said < 0 || r.Fields[said].Type != StringType() {
+            return Unsupported(k.Line, "`{Stem(table.Type)}` as a table: its field with `[Queried]` or its name is not as a query needs them (Q10)")
+        }
+
+        if k.Word == "from" && k.Second != "" {
+            key = KeyField(e, table.Row)
+            return Unsupported(k.SecondAt, "two names over a table of a store: name the row alone, `{(key == "" ? "the key" : key)}` of it is the key (Q10)")
+        }
+
+        if table.Row.Contains("<") {
+            return Unsupported(k.Line, "a query over a table whose rows are of the generic type `{table.Row}`: give them a `data` type of their own, without type parameters (Q10)")
+        }
+
+        FreshName(e, k.Id, k.At)
+        places.Add(table.Place)
+    }
+
+    OfOneStore(places)
+}
+
+// Q10: a query reads its tables at one moment, so all of them are fields of one value, `shop.Users` and `shop.Orders`.
+void | Fail OfOneStore(List<Expr> tables) {
+    one = StoreOf(tables[0])
+    for i in 1..<tables.Count {
+        if one == "" || StoreOf(tables[i]) != one {
+            return Fail(LineOf(tables[i]), "two-stores", WithHelp("`{SourceOf(tables[0]) ?? "the first table"}` and `{SourceOf(tables[i]) ?? "the second table"}` do not name two tables of one value, and a query reads one store at one moment (Q10)", "name each of them as a field of one value, as `shop.Users` and `shop.Orders`"))
+        }
+    }
+}
+
+// The value that a table is a field of, as it is written, "" for a table that is none.
+string StoreOf(Expr table) => match table {
+    Member m => m.Id.StartsWith("?") ? "" : SourceOf(m.Target) ?? ""
+    else => ""
+}
+
+RowsOf | Fail NewRows(Emit e, int at, Clause k, QueriedTable table, string named) {
+    mut fields = List<Field>()
+    for f in TheRecord(e, table.Row).Fields {
+        if !f.Body {
+            fields.Add(f)
+        }
+    }
+
+    none = Truth(k.Line, false)
+    return RowsOf(at, k, table, named, k.Word == "join" && k.Second == "?", IndexesOf(e, table, fields), fields, List<FieldName>(), false, null, List<RowsWay>(), null, none, none, none)
+}
+
+// The names that a clause declares for the clauses behind it.
+List<string> NamesOf(Clause k) {
+    mut names = List<string>()
+    if k.Word == "from" || k.Word == "join" || k.Word == "let" || k.Word == "table$" {
+        names.Add(k.Id)
+    }
+
+    if k.Word == "from" && k.Second != "" {
+        names.Add(k.Second)
+    }
+
+    group = k.Group
+    if k.Word == "group" && group != null {
+        names.AddRange(k.Texts)
+        for v in group.Values {
+            names.Add(v.Id)
+        }
+    }
+
+    if k.Word == "table$" || k.Word == "reads$" {
+        for v in ReadsOf(k) {
+            names.Add(v.Id)
+        }
+    }
+
+    return names
+}
+
+// A clause with the values given, and what the words behind a `group by` count, and the names that they read.
+Clause ClauseWith(Clause k, List<Expr> values, List<GroupCount> counts) {
+    mut read = values
+    for v in counts {
+        read.AddRange(v.Value)
+    }
+
+    group = k.Group
+    return k with { Values = values, Group = k.Word == "group" && group != null ? Grouping(group.Around, counts) : group, Named = NamesInAll(read) }
+}
+
+List<GroupCount> CountsOf(Clause k) {
+    group = k.Group
+    return k.Word == "group" && group != null ? group.Values : List<GroupCount>()
+}
+
+Clause | Fail ClauseRenamed(Clause k, Renames r) {
+    mut counts = List<GroupCount>()
+    for v in CountsOf(k) {
+        counts.Add(v with { Value = AllRenamed(v.Value, r) })
+    }
+
+    mut made = ClauseWith(k, AllRenamed(k.Values, r), counts)
+    rows = k.Rows
+    if rows != null {
+        mut reads = List<RowValued>()
+        for v in rows.Reads {
+            reads.Add(v with { Value = Renamed(v.Value, r) })
+        }
+
+        made = made with { Rows = rows with { Reads = reads }, Named = k.Word == "value$" ? NamesInAll([reads[0].Value]) : made.Named }
+    }
+
+    return made
+}
+
+// A clause with the variables of its rows' fields; a `let` or a key of a `group by` that is a `Ref` alone names the same row.
+Clause | Fail ClauseRead(Emit e, TableQuery q, Clause k) {
+    mut read = ClauseRenamed(k, RowsNamed(e, q))
+    if k.Word == "let" {
+        SameRef(e, q, k.Id, read.Values[0])
+        at = FieldFor(e, q, read.Values[0])
+        if at != null {
+            q.FieldOf[k.Id] = at
+        }
+    } else if k.Word == "group" {
+        for i in 0..<k.Texts.Count {
+            SameRef(e, q, k.Texts[i], read.Values[i])
+        }
+    } else if k.Word == "where" || k.Word == "any" {
+        mut marked = List<Expr>()
+        for x in read.Values {
+            marked.Add(ValuesMarked(e, q, x))
+        }
+
+        read = read with { Values = marked }
+    }
+
+    return read
+}
+
+void SameRef(Emit e, TableQuery q, string id, Expr value) {
+    match value {
+        Name n => {
+            to = NamedIn(e, q, n.Id)
+            if to != "" {
+                q.Refs[id] = to
+            }
+        }
+        else => {
+        }
+    }
+}
+
+// Q14: the type of the row that a variable's `Ref` names, a variable of a query around this one too; "" for none.
+string NamedIn(Emit e, TableQuery q, string id) {
+    mut to = q.Refs[id] ?? ""
+    for around in QueriesAround(e, q) {
+        to = to == "" ? around.Refs[id] ?? "" : to
+    }
+
+    return to
+}
+
+// Q15: what stands in the place of `delete` or `update`, so that the query finds rows as any other does: a `select` of the key of each row that goes, or of its
+// key and the row that takes its place, which the package makes and the store changes together.
+void | Fail ChangeRead(Emit e, TableQuery q, Clause end) {
+    at = end.Line
+    r = q.Tables[0]
+    plan = q.Plan
+    mut field = ""
+    for f in r.Fields {
+        if field == "" && IsKeyOf(e, r, f.Id) {
+            field = f.Id
+        }
+    }
+
+    if plan.Types.Served == "" || field == "" {
+        return Unsupported(at, "`{end.Word}` at the end of a query over `{Stem(r.Table.Type)}`, which does not say how its rows are changed: change them by its own calls (Q15)")
+    }
+
+    key = Read(e, q, Member(at, Name(at, r.Of.Id), field))
+    select = Clause(at, "select", List<Expr>(), List<string>(), List<int>(), List<string>())
+    if end.Values.Count == 0 {
+        q.Parts.Add(PlanPart(ClauseWith(select, [CallTyped(at, Name(at, plan.Inside), "Goes", [r.Table.Key], [key])], List<GroupCount>()), -1))
+        return
+    }
+
+    set = KeySet(end.Values[0], r.Of.Id, field)
+    if set > 0 {
+        return Fail(set, "update-key", WithHelp("`{field}` is the key of `{r.Of.Id}`, which an `update` does not change (Q15)", "delete the row, and put another one with the other key"))
+    }
+
+    now = HiddenName(plan.From, "new")
+    q.Parts.Add(PlanPart(ValueClause(RowValued(at, now, Resolved(e, WordType(r.Table.Row)), true, Read(e, q, end.Values[0]))), -1))
+    q.Parts.Add(PlanPart(ClauseWith(select, [CallTyped(at, Name(at, plan.Inside), "Comes", [r.Table.Key, r.Table.Row], [Name(at, r.Named), Name(at, plan.Ways), key, Name(at, now)])], List<GroupCount>()), -1))
+}
+
+// Q15: the line where the value of an `update`, the row with other fields, gives it another key; 0 for none.
+int KeySet(Expr value, string row, string key) {
+    match value {
+        Either c => {
+            first = KeySet(c.Then, row, key)
+            return first > 0 ? first : KeySet(c.Else, row, key)
+        }
+        Call c => {
+            if IsWith(c.Callee) {
+                return FieldPath(RowOfWith(c)) == row ? KeyGiven(c, key) : 0
+            }
+        }
+        else => return 0
+    }
+
+    return 0
+}
+
+// The value that a `with`, or several behind each other, gives other fields.
+Expr RowOfWith(Call c) => match c.Args[0] {
+    Call inner => IsWith(inner.Callee) ? RowOfWith(inner) : inner
+    else => c.Args[0]
+}
+
+int KeyGiven(Call c, string key) {
+    match c.Args[0] {
+        Call inner => {
+            first = IsWith(inner.Callee) ? KeyGiven(inner, key) : 0
+            if first > 0 {
+                return first
+            }
+        }
+        else => {
+        }
+    }
+
+    names = c.Callee.Split(" ")
+    for i in 1..<names.Count {
+        if names[i] == key {
+            return LineOf(c.Args[i])
+        }
+    }
+
+    return 0
+}
+
+// ---- the names in the place of fields (Q10, Q14) ------------------------------------------------------------------------------------------
+
+Expr | Fail Read(Emit e, TableQuery q, Expr x) => Renamed(x, RowsNamed(e, q))
+
+// The variable that is read in the place of a path of fields, "" for none: the one that holds the field of a row or of the row that a `Ref` names, of this query
+// or one around it, or a part of an instance around the query, which is read in front of it, since the instance does not cross into the actor that runs
+// the query: `this.Limit`, and `settings.Limit` of a class.
+string | Fail VariableFor(Emit e, TableQuery q, Expr x) {
+    mut own = OfRows(e, q, x)
+    for around in QueriesAround(e, q) {
+        own = own == "" ? OfRows(e, around, x) : own
+    }
+
+    return own == "" ? OfInstance(e, q, x) : own
+}
+
+string | Fail OfRows(Emit e, TableQuery q, Expr x) {
+    match x {
+        Member m => {
+            orNull = m.Id.StartsWith("?")
+            id = orNull ? After(m.Id, 1) : m.Id
+            holder = id == "Key" ? "" : RefOf(e, q, m.Target)
+            if holder != "" {
+                found = LookedAt(e, q, holder, id, orNull, m.Line)
+                if found != "" {
+                    return found
+                }
+            }
+
+            match m.Target {
+                Name n => {
+                    for r in q.Tables {
+                        if r.Of.Id == n.Id && !orNull && r.At != q.Whole && (!r.Optional || r.At == q.Single) && FieldType(r, id) != "" {
+                            return NameFor(q, r, id)
+                        }
+                    }
+                }
+                else => {
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    return ""
+}
+
+// Q14: the variable that holds the `Ref` that an expression of the query gives, a field of a row or of a row that is named itself; "" for any other.
+string | Fail RefOf(Emit e, TableQuery q, Expr x) {
+    mut id = ""
+    match x {
+        Member m => id = VariableFor(e, q, m)
+        Name n => id = n.Id
+        else => id = ""
+    }
+
+    return id != "" && q.Refs.ContainsKey(id) ? id : ""
+}
+
+// The type of a field of a row, "" for none.
+string FieldType(RowsOf r, string id) {
+    for f in r.Fields {
+        if f.Id == id {
+            return TypeName(f.Type)
+        }
+    }
+
+    return ""
+}
+
+string NameFor(TableQuery q, RowsOf r, string id) {
+    for n in r.Names {
+        if n.Field == id {
+            return n.Of
+        }
+    }
+
+    of = HiddenName(q.Plan.From, "field")
+    r.Names.Add(FieldName(id, of))
+    q.FieldOf[of] = FieldOn(r.At, id)
+    HeldAs(q, of, FieldType(r, id), "{r.Of.Id}.{id}")
+    return of
+}
+
+void HeldAs(TableQuery q, string of, string type, string shown) {
+    q.RowNames.Add(of)
+    q.Plan.Shown[of] = shown
+    to = RefTo(type)
+    if to != "" {
+        q.Refs[of] = to
+    }
+}
+
+// Q14: the type of the row that a type's `Ref` names, "" for another type.
+string RefTo(string type) {
+    whole = WithoutNull(type)
+    return whole.Contains("<") && IsNamed(Stem(whole), "Ref") ? WrittenTypes(whole)[0] : ""
+}
+
+// Q14: `o.Buyer.City`, a field of the row that a `Ref` names, or that row where it is asked for anything else that its type has.
+string | Fail LookedAt(Emit e, TableQuery q, string holder, string id, bool orNull, int line) {
+    to = q.Refs[holder] ?? ""
+    r = TheRecord(e, to)
+    at = FieldIndex(r, id)
+    own = at >= 0 && !r.Fields[at].Body
+    if at < 0 && FindFunction(e, "{to}.{id}") < 0 {
+        return "" // no name of the row, which the reading of the clause reports
+    }
+
+    plan = q.Plan
+    shown = plan.Shown[holder] ?? holder
+    if !plan.Looks.ContainsKey(to) {
+        FindsRow(e, q, to, line, shown)
+    }
+
+    field = own ? id : ""
+    mut of = ""
+    for l in q.LookedUps {
+        if l.Ref == holder && l.Field == field && l.OrNull == orNull {
+            of = l.Of
+        }
+    }
+
+    if of == "" {
+        of = HiddenName(plan.From, own ? "field" : "named")
+        q.LookedUps.Add(LookedUp(holder, field, orNull, of))
+        HeldAs(q, of, own ? TypeName(r.Fields[at].Type) : to, own ? MemberPath(shown, orNull ? "?{id}" : id) : shown)
+    }
+
+    return own ? of : "{of}.{(orNull ? "?" : "")}{id}"
+}
+
+// Q14: whether the store has the table of the rows that a `Ref` names, one field of the value that the query's own tables are fields of.
+void | Fail FindsRow(Emit e, TableQuery q, string to, int at, string shown) {
+    plan = q.Plan
+    mut tables = List<string>()
+    mut store = Null(at)
+    match plan.Named[0].Place {
+        Member m => {
+            if !m.Id.StartsWith("?") {
+                store = m.Target
+                type = ReadsAs(e, store) else {
+                    Fail => NoType()
+                }
+
+                for f in TheRecord(e, TypeName(type)).Fields {
+                    if !f.Body && QueriedField(e, f.Type) != "" && WrittenTypes(TypeName(f.Type))[1] == to {
+                        tables.Add(f.Id)
+                    }
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    if tables.Count != 1 || ResultOf(e, plan.Types.Inside, "Named") == "" || to.Contains("<") {
+        return Unsupported(at, "a field of the row that `{shown}` names, where the query's own table is no field of a store with one table of `{to}`: `join` that table on the `Ref` (Q14)")
+    }
+
+    place = Member(q.Of.Line, store, tables[0])
+    mut same = ""
+    for n in plan.Named {
+        if same == "" && SourceOf(n.Place) == SourceOf(place) {
+            same = n.Of
+        }
+    }
+
+    if same == "" {
+        same = HiddenName(plan.From, "name")
+        plan.Named.Add(NamedPlace(same, place))
+    }
+
+    look = HiddenName(plan.From, "look")
+    plan.Looks[to] = look
+    plan.NameOfLook[look] = same
+}
+
+string | Fail OfInstance(Emit e, TableQuery q, Expr x) {
+    path = InstancePath(e, q, x)
+    if path == "" {
+        return ""
+    }
+
+    plan = q.Plan
+    mut held = plan.Taken[path] ?? ""
+    if held == "" {
+        type = ReadsAs(e, x) else {
+            Fail => return ""
+        }
+        if type == NoType() || type == VoidType() || IsClass(e, type) {
+            return ""
+        }
+
+        held = HiddenName(plan.From, "held")
+        plan.Taken[path] = held
+        plan.Shown[held] = path
+        plan.Front.Add(RowLet(LineOf(x), held, x, "row", ""))
+    }
+
+    return held
+}
+
+// The text of a path of fields that starts at an instance around the query; "" for anything else.
+string InstancePath(Emit e, TableQuery q, Expr x) {
+    mut fields = 0
+    mut root = x
+    mut more = true
+    while more {
+        more = false
+        match root {
+            Member m => {
+                if m.Id.StartsWith("?") {
+                    return ""
+                }
+
+                fields = fields + 1
+                root = m.Target
+                more = true
+            }
+            else => more = false
+        }
+    }
+
+    mut starts = false
+    match root {
+        Name n => {
+            at = Find(e, n.Id)
+            if n.Id == "this" {
+                starts = fields > 0
+            } else if IsOfRow(e, q, n.Id) || n.Id.Contains("$") {
+                starts = false
+            } else if at >= 0 {
+                starts = fields > 0 && IsClass(e, e.Vars[at].Type)
+            } else {
+                starts = e.Class != "" && (FieldIndex(TheRecord(e, e.Class), n.Id) >= 0 || PropertyIn(e, RecordType(e.Class), n.Id) >= 0)
+            }
+        }
+        else => starts = false
+    }
+
+    return starts ? FieldPath(x) : ""
+}
+
+bool IsOfRow(Emit e, TableQuery q, string id) {
+    mut found = Has(q.RowNames, id)
+    for around in QueriesAround(e, q) {
+        found = found || Has(around.RowNames, id)
+    }
+
+    return found
+}
+
+// A query in a clause of this one, over tables of the same store: it reads the state that this one reads. One over a list stays.
+KeywordValue | Fail InnerRead(Emit e, TableQuery q, KeywordValue v) {
+    kept = IsQueryValue(v) ? OverTable(e, v.Id, v.Line) : NoQuery()
+    if kept.Id == "" {
+        return v
+    }
+
+    word = ChangeWord(kept)
+    if word != "" {
+        return Unsupported(kept.Clauses[kept.Clauses.Count - 1].Line, "`{word}` in a query within one over a table of a store: write the change as a statement of its own, in a `for` over the outer one (Q15)")
+    }
+
+    inner = TablePlanned(e, kept, q)
+    whole = WholeQuery(q.Plan.From, kept.Line, WholeClauses(e, inner))
+    q.Inner.Add(InnerQuery(whole.Id, inner.At))
+    return whole
+}
+
+// ---- the values that conditions compare (Q11) ------------------------------------------------------------------------------------------------
+
+// Marks each value that a condition compares with a field of a row, so that the reading with whole tables writes its type down (TypeAt).
+Expr ValuesMarked(Emit e, TableQuery q, Expr x) {
+    mut made = x
+    match x {
+        Unary u => {
+            if u.Op == "!" {
+                made = u with { Operand = ValuesMarked(e, q, u.Operand) }
+            }
+        }
+        Infix b => {
+            if b.Op == "&&" || b.Op == "||" {
+                made = b with { Left = ValuesMarked(e, q, b.Left), Right = ValuesMarked(e, q, b.Right) }
+            } else if FieldFor(e, q, b.Left) != null {
+                made = b with { Right = ValueMarked(e, q, b.Right) }
+            } else if FieldFor(e, q, b.Right) != null {
+                made = b with { Left = ValueMarked(e, q, b.Left) }
+            }
+        }
+        Call c => {
+            if c.Callee == ".Contains" && c.Args.Count == 2 && FieldFor(e, q, c.Args[1]) != null {
+                made = c with { Args = [ValueMarked(e, q, c.Args[0]), c.Args[1]] }
+            }
+        }
+        else => made = x
+    }
+
+    return made
+}
+
+Expr ValueMarked(Emit e, TableQuery q, Expr x) {
+    if IsPlainValue(x) || FieldFor(e, q, x) != null {
+        return x
+    }
+
+    asides = e.Asides
+    asides.Typed.Add(NoType())
+    return Call(LineOf(x), "typed$", [x, Whole(LineOf(x), asides.Typed.Count - 1)])
+}
+
+bool IsPlainValue(Expr x) => match x {
+    Num => true
+    Str => true
+    Interp => true
+    Truth => true
+    Letter => true
+    Name n => n.Id == "null"
+    Unary u => u.Op == "-" && IsPlainValue(u.Operand)
+    else => false
+}
+
+// The value without the mark around it.
+Expr Bare(Expr x) => match x {
+    Call c => c.Callee == "typed$" ? Bare(c.Args[0]) : x
+    else => x
+}
+
+// The type of an expression where every table was read whole, on which the plan rests.
+Type TypeAt(Emit e, TableQuery q, Expr x) {
+    match x {
+        Call c => {
+            if c.Callee == "typed$" {
+                match c.Args[1] {
+                    Num n => return e.Asides.Typed[int(n.Value)]
+                    else => return NoType()
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    at = FieldFor(e, q, x)
+    if at != null {
+        type = Resolved(e, WordType(FieldType(q.Tables[at.Table], at.Field)))
+        if !at.OfKey {
+            return type
+        }
+
+        // `o.Giver?.Key` is `null` where the row names none
+        key = KeyOfRef(e, TypeName(type))
+        return IsNullable(e, type) ? Resolved(e, WordType(OrNull(TypeName(key)))) : key
+    }
+
+    return WeighedType(e, x)
+}
+
+bool CanBeNull(Emit e, TableQuery q, Expr value) => IsNull(value) || IsNullable(e, TypeAt(e, q, value))
+
+// Whether what a condition asks for can be `null`, for which there are rows only where the field can be.
+bool AskCanBeNull(Emit e, TableQuery q, Ask a) => a.OneOf == "" ? CanBeNull(e, q, a.Value) : MaybeNull(a.OneOf)
+
+// The field whose value an expression is, or, Q14, whose `Ref` has the key `o.Buyer.Key` or `o.Buyer?.Key`, which stands in the order of its keys.
+FieldOn? FieldFor(Emit e, TableQuery q, Expr x) {
+    match x {
+        Name n => return q.FieldOf[n.Id]
+        Member m => {
+            if m.Id == "Key" || m.Id == "?Key" {
+                match m.Target {
+                    Name n => return q.Refs.ContainsKey(n.Id) ? KeyOn(q.FieldOf[n.Id]) : null
+                    else => return null
+                }
+            }
+        }
+        Call c => {
+            if c.Callee == "typed$" {
+                return FieldFor(e, q, c.Args[0])
+            }
+        }
+        else => {
+        }
+    }
+
+    return null
+}
+
+FieldOn? KeyOn(FieldOn? at) => at == null ? null : at with { OfKey = true }
+
+// The type of the key of the rows that a `Ref` names.
+Type KeyOfRef(Emit e, string type) {
+    row = RefTo(type)
+    id = KeyField(e, row)
+    r = TheRecord(e, row)
+    at = FieldIndex(r, id)
+    return at < 0 ? NoType() : r.Fields[at].Type
+}
+
+// The field of a row that is marked as its key, "" for none.
+string KeyField(Emit e, string row) {
+    for f in TheRecord(e, row).Fields {
+        if !f.Body && FieldHas(e, row, f.Id, "KeyAttribute") {
+            return f.Id
+        }
+    }
+
+    return ""
+}
+
+bool IsKeyOf(Emit e, RowsOf r, string field) => IsKeyIn(e, r.Table, r.Fields, field)
+
+bool IsKeyIn(Emit e, QueriedTable t, List<Field> fields, string field) {
+    for f in fields {
+        if f.Id == field {
+            return TypeName(f.Type) == t.Key && FieldHas(e, t.Row, field, "KeyAttribute")
+        }
+    }
+
+    return false
+}
+
+// Q14: the indexes of a table's rows: the key, and each field with a mark or a `Ref`.
+List<IndexOver> IndexesOf(Emit e, QueriedTable t, List<Field> fields) {
+    mut keys = List<IndexOver>()
+    mut others = List<IndexOver>()
+    for f in fields {
+        unique = FieldHas(e, t.Row, f.Id, "UniqueAttribute")
+        if IsKeyIn(e, t, fields, f.Id) {
+            keys.Add(IndexOver(f.Id, true, true))
+        } else if unique || FieldHas(e, t.Row, f.Id, "IndexAttribute") || RefTo(TypeName(f.Type)) != "" {
+            others.Add(IndexOver(f.Id, unique, false))
+        }
+    }
+
+    keys.AddRange(others)
+    return keys
+}
+
+// ---- what a condition asks (Q11) ------------------------------------------------------------------------------------------------------------------
+
+bool NamesRow(TableQuery q, Expr x) => RowNamesIn(q, x).Count > 0
+
+// The names of the query's own rows that an expression reads.
+List<string> RowNamesIn(TableQuery q, Expr x) {
+    mut names = List<string>()
+    for n in NamesInAll([x]) {
+        if Has(q.RowNames, n) {
+            names.Add(n)
+        }
+    }
+
+    return names
+}
+
+// The conditions between the words `&&`.
+List<Expr> PartsBetween(Expr x, string op) {
+    match x {
+        Infix b => {
+            if b.Op == op {
+                mut all = PartsBetween(b.Left, op)
+                all.AddRange(PartsBetween(b.Right, op))
+                return all
+            }
+        }
+        else => {
+        }
+    }
+
+    return [x]
+}
+
+Ask NewAsk(TableQuery q, AskTest t, FieldOn at, string kind, bool valued, Expr value) {
+    q.Count = q.Count + 1
+    return Ask(q.Count, t.At, t.Line, at.Table, at.Field, kind, valued, value, false, false, "", "", List<Expr>())
+}
+
+AskTest NewTest(TableQuery q, Expr condition, int line, bool free) {
+    q.Count = q.Count + 1
+    return AskTest(q.Count, condition, line, free, List<Ask>())
+}
+
+// Q11: what a condition asks of a field: a value, or an end of a range.
+AskTest TestOf(Emit e, TableQuery q, Expr condition, int line) {
+    t = NewTest(q, condition, line, !NamesRow(q, condition))
+    mut x = condition
+    mut not = false
+    mut more = true
+    while more {
+        more = false
+        match x {
+            Unary u => {
+                if u.Op == "!" {
+                    x = u.Operand
+                    not = !not
+                    more = true
+                }
+            }
+            else => more = false
+        }
+    }
+
+    flag = FieldFor(e, q, x)
+    if flag != null {
+        if !flag.OfKey {
+            t.Asks.Add(NewAsk(q, t, flag, "==", true, Truth(LineOf(x), !not)))
+        }
+
+        return t
+    }
+
+    match x {
+        Infix b => {
+            if b.Op == "||" {
+                if !not && !t.Free {
+                    OneOfSides(e, q, t, b)
+                }
+            } else {
+                SideAsks(e, q, t, b.Left, b.Right, not ? OppositeOf(b.Op) : b.Op)
+                SideAsks(e, q, t, b.Right, b.Left, not ? OppositeOf(TurnedOf(b.Op)) : TurnedOf(b.Op))
+            }
+        }
+        Call c => {
+            if !not && c.Args.Count == 2 && !(NamesRow(q, c.Args[0]) && NamesRow(q, c.Args[1])) {
+                CallAsks(e, q, t, c)
+            }
+        }
+        else => {
+        }
+    }
+
+    return t
+}
+
+// `ids.Contains(u.Id)`, `u.Name.StartsWith(s)`.
+void CallAsks(Emit e, TableQuery q, AskTest t, Call c) {
+    if c.Callee == ".Contains" {
+        at = FieldFor(e, q, c.Args[1])
+        type = TypeName(TypeAt(e, q, c.Args[0]))
+        if at != null && type.StartsWith("List<") {
+            one = WrittenTypes(type)[0]
+            fit = FitsType(e, q, Resolved(e, WordType(one)), at, at.OfKey)
+            if fit != "no" {
+                t.Asks.Add(NewAsk(q, t, at, "==", true, c.Args[0]) with { OfKey = at.OfKey, OneOf = one, Wide = fit })
+            }
+        }
+    } else if c.Callee == ".StartsWith" {
+        at = FieldFor(e, q, c.Args[0])
+        if at != null && !at.OfKey && WithoutNull(FieldType(q.Tables[at.Table], at.Field)) == "string" {
+            t.Asks.Add(NewAsk(q, t, at, "begins", true, c.Args[1]))
+        }
+    }
+}
+
+// `a || b`: one of several values of one field, or a condition that names no row in front of one that asks for something.
+void OneOfSides(Emit e, TableQuery q, AskTest t, Infix either) {
+    mut asked = List<AskTest>()
+    mut free = List<Expr>()
+    for s in PartsBetween(either, "||") {
+        if NamesRow(q, s) {
+            asked.Add(TestOf(e, q, s, t.Line))
+        } else {
+            free = free.Count == 0 ? [s] : [Infix(t.Line, "||", free[0], s)]
+        }
+    }
+
+    if asked.Count == 1 {
+        for a in asked[0].Asks {
+            if a.Valued && a.OneOf == "" && a.Unless.Count == 0 {
+                q.Count = q.Count + 1
+                t.Asks.Add(a with { Id = q.Count, Of = t.At, Line = t.Line, Unless = free })
+            }
+        }
+
+        return
+    }
+
+    if free.Count > 0 {
+        return
+    }
+
+    for first in asked[0].Asks {
+        mut values = List<Expr>()
+        for o in asked {
+            mut met = false
+            for a in o.Asks {
+                if !met && IsOne(first) && IsOne(a) && a.Table == first.Table && a.Field == first.Field && a.OfKey == first.OfKey {
+                    met = true
+                    values.Add(a.Valued ? a.Value : Null(t.Line))
+                }
+            }
+        }
+
+        if values.Count == asked.Count {
+            type = FieldType(q.Tables[first.Table], first.Field)
+            field = WithoutNull(first.OfKey ? TypeName(KeyOfRef(e, type)) : type)
+            nulls = from v in values any CanBeNull(e, q, v)
+            t.Asks.Add(NewAsk(q, t, FieldOn(first.Table, first.Field), "==", true, Call(t.Line, "[", values)) with { OfKey = first.OfKey, OneOf = nulls ? OrNull(field) : field })
+            return
+        }
+    }
+}
+
+bool IsOne(Ask a) => IsEqual(a) && a.OneOf == "" && a.Unless.Count == 0 && a.Wide == ""
+
+void SideAsks(Emit e, TableQuery q, AskTest t, Expr side, Expr value, string op) {
+    at = FieldFor(e, q, side)
+    if at == null {
+        return
+    }
+
+    if IsNull(Bare(value)) {
+        if op == "==" || op == "!=" {
+            t.Asks.Add(NewAsk(q, t, at, op == "==" ? "null" : "not null", false, value))
+        }
+
+        return
+    }
+
+    if !Has(["==", ">", ">=", "<", "<="], op) {
+        return
+    }
+
+    fit = FitsValue(e, q, value, at, at.OfKey)
+    if fit != "no" {
+        t.Asks.Add(NewAsk(q, t, at, op, true, value) with { OfKey = at.OfKey, Wide = fit })
+    }
+}
+
+string TurnedOf(string op) => match op {
+    "<" => ">"
+    "<=" => ">="
+    ">" => "<"
+    ">=" => "<="
+    else => op
+}
+
+string OppositeOf(string op) => match op {
+    "<" => ">="
+    "<=" => ">"
+    ">" => "<="
+    ">=" => "<"
+    "==" => "!="
+    "!=" => "=="
+    else => op
+}
+
+// Q3: the `on` of a `join` as a condition, in which null is no partner of null.
+AskTest OnOf(Emit e, TableQuery q, RowsOf r) {
+    at = r.Of.Line
+    t = NewTest(q, Infix(at, "==", r.Inner, r.Outer), at, false)
+    field = FieldFor(e, q, r.Inner)
+    if field != null && field.Table == r.At {
+        fit = FitsValue(e, q, r.Outer, field, field.OfKey)
+        if fit != "no" {
+            t.Asks.Add(NewAsk(q, t, field, "==", true, r.Outer) with { Pairs = true, OfKey = field.OfKey, Wide = fit })
+        }
+    }
+
+    return t
+}
+
+string FitsValue(Emit e, TableQuery q, Expr value, FieldOn at, bool ofKey) => IsWholeNumber(value) ? "" : FitsType(e, q, TypeAt(e, q, value), at, ofKey)
+
+// Whether the value is an integer literal without a suffix, which takes the type of the field.
+bool IsWholeNumber(Expr x) => match x {
+    Num n => n.Digits == "" && n.Suffix == ""
+    Unary u => u.Op == "-" && IsWholeNumber(u.Operand)
+    else => false
+}
+
+// Whether an index of the field finds a value of this type, "no" where it does not: one of the field's own, "", or an integer of a wider type, which it has
+// or not, that type.
+string FitsType(Emit e, TableQuery q, Type value, FieldOn at, bool ofKey) {
+    field = Resolved(e, WordType(FieldType(q.Tables[at.Table], at.Field)))
+    of = ofKey ? KeyOfRef(e, TypeName(field)) : field
+    if value == NoType() {
+        return "no"
+    }
+
+    if Assignable(e, value, UnionType(e, [of, NullType()])) {
+        return ""
+    }
+
+    from = IsNullable(e, value) ? NonNull(e, value) : value
+    to = IsNullable(e, of) ? NonNull(e, of) : of
+    return IsInteger(from) && IsInteger(to) ? TypeName(from) : "no"
+}
+
+// ---- the ways (Q11, Q12) ---------------------------------------------------------------------------------------------------------------------------------
+
+// Q11: the way that the conditions name, or null where none goes by the key or an index: the first one in the fixed order, of two at one place the one
+// whose condition stands first.
+RowsWay? WayOf(RowsOf r, List<Ask> asks, IndexOver? only, Ask? pick) {
+    mut RowsWay? best = null
+    mut rank = 0
+    for x in r.Indexes {
+        if only != null && only.Field != x.Field {
+            continue
+        }
+
+        way = WayBy(x, asks, pick)
+        if way == null {
+            continue
+        }
+
+        mut first = asks.Count
+        for i in 0..<asks.Count {
+            if first == asks.Count && HasAsk(way.By, asks[i]) {
+                first = i
+            }
+        }
+
+        own = RankOf(way) * 1000 + first
+        if best == null || own < rank {
+            best = way
+            rank = own
+        }
+    }
+
+    return best
+}
+
+// What the conditions ask of the field of an index: for one value, or else for a range. A condition that asks for something only where the one in front of it
+// does not hold is an end of a range beside another one, and more only as `pick`.
+RowsWay? WayBy(IndexOver x, List<Ask> asks, Ask? pick) {
+    mut one = List<Ask>()
+    for a in asks {
+        if one.Count == 0 && a.Field == x.Field && IsEqual(a) && AsksAlways(a, pick) {
+            one.Add(a)
+        }
+    }
+
+    way = RowsWay(true, x, one.Count > 0 ? one : RangeOf(x.Field, asks))
+    mut goes = false
+    for a in way.By {
+        goes = goes || (pick == null ? AsksAlways(a, pick) : a.Id == pick.Id)
+    }
+
+    return goes ? way : null
+}
+
+bool AsksAlways(Ask a, Ask? pick) => a.Unless.Count == 0 || (pick != null && a.Id == pick.Id)
+
+// The ends of a range that the conditions ask of a field: those that always ask before those that do so only where the condition in front does not hold.
+List<Ask> RangeOf(string field, List<Ask> asks) {
+    mut same = List<Ask>()
+    mut later = List<Ask>()
+    for a in asks {
+        if a.Field == field && !IsEqual(a) {
+            if a.Unless.Count == 0 {
+                same.Add(a)
+            } else {
+                later.Add(a)
+            }
+        }
+    }
+
+    same.AddRange(later)
+    mut range = List<Ask>()
+    for a in same {
+        if range.Count == 0 && IsLow(a) {
+            range.Add(a)
+        }
+    }
+
+    lows = range.Count
+    mut highs = 0
+    for a in same {
+        if highs == 0 && IsHigh(a) {
+            highs = 1
+            if lows == 0 || range[0].Id != a.Id {
+                range.Add(a)
+            }
+        }
+    }
+
+    for a in same {
+        if a.Kind == "not null" {
+            range.Add(a)
+        }
+    }
+
+    return range
+}
+
+// Q11: the ways that go before the one that is always there, in the fixed order, by the conditions that ask for something only where the one in front of them does
+// not hold.
+List<RowsWay> PicksOf(RowsOf r, List<Ask> asks, RowsWay? always, IndexOver? only) {
+    mut found = List<RowsWay>()
+    mut picks = List<Ask>()
+    for a in asks {
+        if a.Unless.Count > 0 {
+            way = WayOf(r, asks, only, a)
+            if way != null {
+                // in the fixed order, of two at one place the one whose condition stands first
+                mut at = found.Count
+                while at > 0 && RankOf(found[at - 1]) > RankOf(way) {
+                    at = at - 1
+                }
+
+                found.Insert(at, way)
+                picks.Insert(at, a)
+            }
+        }
+    }
+
+    mut goes = List<RowsWay>()
+    mut ranges = List<string>()
+    for i in 0..<found.Count {
+        way = found[i]
+        if always != null && RankOf(way) >= RankOf(always) {
+            continue
+        }
+
+        if !IsEqual(picks[i]) {
+            if Has(ranges, way.Index.Field) {
+                continue // by both ends of the range
+            }
+
+            ranges.Add(way.Index.Field)
+        }
+
+        goes.Add(way)
+    }
+
+    return goes
+}
+
+// Q12: the order that a query asks for: by which fields, null for a key that is none, each with its turn, beside which conditions, and whether no other source
+// stands behind the table; no keys for none.
+data SortedBy(List<SortKey> Keys, List<AskTest> Tests, bool Alone)
+
+data SortKey(FieldOn? At, bool Descending)
+
+// Q12: whether the rows of the way come in the order of these keys: 1 from the last one on, 0 from the first, and -1 not so. A field that is asked for one value
+// is the same in every row; behind the field of an index its rows come in the order of their keys. With another source behind the table each key has to be
+// a field of its row, since one row of it can stand in more than one of the query.
+int Backward(Emit e, TableQuery q, RowsOf r, RowsWay way, SortedBy sorted) {
+    mut keys = List<SortKey>()
+    fixedOnes = FixedFields(q, r, sorted.Tests)
+    for k in sorted.Keys {
+        at = k.At
+        own = at != null && at.Table == r.At
+        if !sorted.Alone && !own {
+            return -1
+        }
+
+        if at == null || !own || !Has(fixedOnes, at.Field) {
+            keys.Add(own ? k : k with { At = null })
+        }
+    }
+
+    one = EqualOf(way)
+    if r.Picks.Count > 0 || (one != null && one.OneOf != "") {
+        return keys.Count == 0 ? 0 : -1 // no order of one index
+    }
+
+    if one != null && one.Kind == "==" && (way.Index.Key || (way.Index.Unique && !MayAskNull(e, q, one))) {
+        return 0 // one row
+    }
+
+    mut order = List<string>()
+    if one == null && way.Indexed && !way.Index.Key {
+        order.Add(way.Index.Field)
+    }
+
+    for f in r.Fields {
+        if IsKeyOf(e, r, f.Id) {
+            order.Add(f.Id)
+        }
+    }
+
+    for i in 0..<keys.Count {
+        if i < order.Count {
+            at = keys[i].At
+            if at == null || at.Field != order[i] || keys[i].Descending != keys[0].Descending {
+                return -1
+            }
+        }
+    }
+
+    return keys.Count == 0 || !keys[0].Descending ? 0 : 1
+}
+
+// The fields of a table's rows that a condition asks for one value, which names no row.
+List<string> FixedFields(TableQuery q, RowsOf r, List<AskTest> tests) {
+    mut fields = List<string>()
+    for t in tests {
+        for a in t.Asks {
+            if a.Table == r.At && IsOneValue(a) && (!a.Valued || !NamesRow(q, a.Value)) {
+                fields.Add(a.Field)
+            }
+        }
+    }
+
+    return fields
+}
+
+bool IsOneValue(Ask a) => IsEqual(a) && a.OneOf == "" && a.Unless.Count == 0
+
+// Whether the rows without a value in this field can be asked for: any number of them stand in an index that no two rows may share.
+bool MayAskNull(Emit e, TableQuery q, Ask a) => MaybeNull(FieldType(q.Tables[a.Table], a.Field)) && (!a.Valued || CanBeNull(e, q, a.Value))

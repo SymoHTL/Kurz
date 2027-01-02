@@ -1,0 +1,27 @@
+// expect: output
+// | 9
+// | 3
+// | 13
+// rules: T35
+
+int Area<const int N>(bool square) => match square {
+    true => N * N
+    false => N
+}
+
+int Sum<const int N, const int M>(List<int> items) {
+    mut total = 0
+    for n in items {
+        part = match n > 1 {
+            true => N * M
+            false => n
+        }
+        total = total + part
+    }
+
+    return total
+}
+
+print(Area<3>(true))
+print(Area<3>(false))
+print(Sum<2, 3>([1, 2, 3]))

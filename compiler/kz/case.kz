@@ -1,0 +1,73 @@
+// ---- the change of case by Unicode's mapping (X3) ---------------------------------------------------------------------------------
+
+// X3: `s.ToLower()` and `s.ToUpper()`, the string the standard library's `UnicodeCase` makes by Unicode's full mapping with the table of
+// the direction, or the string itself where nothing changes, as the C# emitter's `EmitStringCase` makes it (MadeText); a block the system
+// refuses ends the program (M9).
+Value CaseChanged(Emit e, Value text, bool upper) {
+    made = Asked(e)
+    asked = Asked(e)
+    result = Got(e, "call ptr {Fn(e, "std.UnicodeCase.")}(ptr {TextBytes(e, text)}, i64 {TextCount(e, text)}, i1 {upper}, ptr {CaseTable(e, upper)}, ptr {made}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    length = Got(e, "load i64, ptr {made}")
+    return MadeText(e, result, Got(e, "select i1 {Got(e, "icmp eq ptr {result}, null")}, i64 -1, i64 {length}"), text)
+}
+
+// The name of the one global that holds the case table of a direction, which CaseGlobal writes for a program that uses it.
+string CaseTable(Emit e, bool upper) {
+    name = upper ? "stage1.case.upper" : "stage1.case.lower"
+    e.CountAt[name] = 1
+    return "@\"{name}\""
+}
+
+// X3: the global of CaseTable, or "" for a program without a change of case in the direction, as the standard library's `CaseMapped` reads
+// it: four counts of 32 bits, of the blocks of deltas, the mappings to several code points and the ranges of Cased and Case_Ignorable; the
+// index, a byte for each block of 32 code points; the deltas, 16 bits each; then the mappings to several code points and the ranges, 32
+// bits each. Only lowering reads the ranges, for the final sigma, so the table of uppercasing holds none.
+string CaseGlobal(Emit e, bool upper) {
+    name = upper ? "stage1.case.upper" : "stage1.case.lower"
+    if !e.CountAt.ContainsKey(name) {
+        return ""
+    }
+
+    index = CaseNumbers(upper ? UpperIndex() : LowerIndex())
+    deltas = CaseNumbers(upper ? UpperDeltas() : LowerDeltas())
+    mut rest = CaseNumbers(upper ? UpperMultis() : LowerMultis())
+    multis = rest.Count
+    mut cased = 0
+    mut ignorable = 0
+    if !upper {
+        ranges = CaseNumbers(CasedRanges())
+        others = CaseNumbers(IgnorableRanges())
+        cased = ranges.Count
+        ignorable = others.Count
+        rest.AddRange(ranges)
+        rest.AddRange(others)
+    }
+
+    counts = [deltas.Count / 32, multis / 4, cased / 2, ignorable / 2]
+    type = "<\{ [4 x i32], [{index.Count} x i8], [{deltas.Count} x i16], [{rest.Count} x i32] }>"
+    value = "<\{ [4 x i32] [{CaseConstants(counts, 32)}], [{index.Count} x i8] [{CaseConstants(index, 8)}], [{deltas.Count} x i16] [{CaseConstants(deltas, 16)}], [{rest.Count} x i32] [{CaseConstants(rest, 32)}] }>"
+    return "@\"{name}\" = private unnamed_addr constant {type} {value}, align 4\n"
+}
+
+// The numbers of a table of X3, three bytes each, the highest first.
+List<int> CaseNumbers(string text) {
+    bytes = Unpacked(text)
+    mut numbers = List<int>()
+    for k in 0..<bytes.Count / 3 {
+        numbers.Add(int(bytes[3 * k]) * 65536 + int(bytes[3 * k + 1]) * 256 + int(bytes[3 * k + 2]))
+    }
+
+    return numbers
+}
+
+// The numbers as the constants of an array of integers of the width, each as the signed value of its bits.
+string CaseConstants(List<int> numbers, int bits) {
+    mut parts = List<string>()
+    for n in numbers {
+        value = bits == 8 && n > 127 ? n - 256 : (bits == 16 && n > 32767 ? n - 65536 : n)
+        parts.Add("i{bits} {value}")
+    }
+
+    return string.Join(", ", parts)
+}

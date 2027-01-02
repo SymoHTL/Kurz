@@ -1,0 +1,16 @@
+// expect: error unreachable-arm at 12
+// rules: C4, C9
+
+// arms that take every case leave none for `else v`, as they leave none for a bare `else`
+data Yes(int Count)
+data No(string Why)
+
+void Show(Yes | No r) {
+    match r {
+        Yes y => print(y.Count)
+        No n => print(n.Why)
+        else v => print("other")
+    }
+}
+
+Show(Yes(1))

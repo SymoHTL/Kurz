@@ -1,0 +1,99 @@
+// Changes of an item of a list and of the value of an entry where they stand (item-changes.kz).
+
+string Lists() => "mut List<List<int>?> lists = [[1], null]\n"
+
+string Counter() => "data Counter(int Count) \{\n    pub mut void Bump(int n) \{\n        Count = Count + n\n    }\n}\n\n"
+
+test "a statement that starts with an item changes it after `?.` (N5, M5)" {
+    check(Verdict("{Lists()}lists[0]?.Add(2)\n") == "ok true")
+    check(Verdict("mut Map<string, List<int>> m = Map<string, List<int>>()\nm[\"a\"]?.Add(2)\nm[\"a\"]?.Clear()\n") == "ok true")
+    check(Verdict("mut List<List<List<int>?>?> deep = [[[1]], null]\ndeep[0]?.Add([2])\n") == "ok true")
+    // a field of the item (issue K1303)
+    check(Verdict("data Box(List<int> Items)\n\nmut List<Box?> bs = [Box([1]), null]\nbs[0]?.Items.Add(2)\nprint(bs)\n") == "ok true")
+    check(Verdict("class Shop(mut List<List<int>?> Lists)\n\ns = Shop([[1]])\ns.Lists[0]?.Add(2)\n") == "ok true")
+}
+
+test "a `mut` method of a `data` value changes an item after `?.` (N5, D16)" {
+    check(Verdict("{Counter()}mut List<Counter?> cs = [Counter(1), null]\ncs[0]?.Bump(2)\n") == "ok true")
+    check(Verdict("{Counter()}mut Map<string, Counter> cs = Map<string, Counter>()\ncs[\"a\"]?.Bump(2)\n") == "ok true")
+    check(Verdict("{Counter()}mut Counter? c = Counter(1)\nif c != null \{\n    c.Bump(4)\n}\n") == "ok true")
+}
+
+test "the list whose item a `mut` method changes is held for the call, in which the field that has it may take another one (N5, D16)" {
+    shop = "data Counter(int N) \{\n    pub mut void Bump(Shop from) \{\n        from.Items = List<Counter?>()\n        N = N + 1\n    }\n}\nclass Shop(mut List<Counter?> Items)\n"
+    bumped = "{shop}s = Shop([Counter(1)])\ns.Items[0]?.Bump(s)\n"
+    check(Verdict(bumped) == "ok true")
+    check(Spanned(bumped, "  call void @\"f.Counter.Bump.2\"(", "\n  br label").Contains("\n  call void @\"stage1.release.List<Counter|null>\"("))
+    // the instance itself, a parameter, as the argument
+    check(Verdict("{shop}void Go(Shop from) \{\n    from.Items[0]?.Bump(from)\n}\nGo(Shop([Counter(1)]))\n") == "ok true")
+}
+
+test "an item of a list that no `mut` place holds is not changed (M5)" {
+    check(Verdict("List<List<int>?> lists = [[1], null]\nlists[0]?.Add(2)\n") == "2 mut-required")
+    check(Verdict("{Counter()}Counter? c = Counter(1)\nc?.Bump(4)\n") == "8 mut-required")
+}
+
+test "an index or an argument that changes the list whose item the call changes is refused (M7)" {
+    grow = "int Grow(mut List<List<int>?> xs) \{\n    xs.Add(null)\n    return 1\n}\n\nint Size(List<List<int>?> xs) => xs.Count\n\n"
+    check(Verdict("{grow}{Lists()}lists[0]?.Add(Size(lists))\n") == "ok true")
+    check(Verdict("{grow}{Lists()}lists[Grow(mut lists)]?.Add(1)\n") == "9 changed-while-held")
+    check(Verdict("{grow}{Lists()}lists[0]?.Add(Grow(mut lists))\n") == "9 changed-while-held")
+}
+
+test "an argument that names the list whose item a `mut` method changes keeps what it read, but for a lambda, which reads the list when it runs (D16, M7)" {
+    given = "data Unit(string Name, List<string> Tags) \{\n    pub mut void Hit(Unit other, List<Unit> all) \{\n        Tags.Add(other.Name)\n        Name = \"b\{all.Count}\"\n    }\n}\n"
+    check(Verdict("{given}mut units = [Unit(\"a\", [])]\nunits[0].Hit(units[0], units)\nunits[0].Hit(all: units, other: units[0])\n") == "ok true")
+    check(Verdict("{given}mut units = Map<string, Unit>()\nunits[\"a\"]?.Hit(units[\"a\"] ?? Unit(\"n\", []), [])\n") == "ok true")
+    check(Verdict("{given}data Yard(List<Unit> Units) \{\n    pub mut void Go() \{\n        Units[0].Hit(Units[0], Units)\n    }\n}\nprint(1)\n") == "ok true")
+    shown = "data Unit(int N) \{\n    pub mut int Hit((int) => int f) \{\n        N = f(N)\n        return N\n    }\n}\n"
+    check(Verdict("{shown}mut units = [Unit(1)]\nunits[0].Hit(n => n + units.Count)\n") == "8 changed-while-held")
+    yard = "{shown}data Yard(List<Unit> Units) \{\n    pub mut void Go() \{\n"
+    check(Verdict("{yard}        Units[0].Hit(n => n + Units.Count)\n    }\n}\nprint(1)\n") == "9 changed-while-held")
+    // an expression that holds what `this` holds, and one that makes a value first
+    check(Verdict("{yard}        print(\"\{Units[0].Hit(n => n)} \{Units}\")\n        print(Units[0].Hit(n => n) + Units[0].N)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("{yard}        print(Units.Contains(Unit(Units[0].Hit(n => n))))\n    }\n}\nprint(1)\n") == "9 changed-while-held")
+    replaced = "data Unit(int N) \{\n    pub mut void Hit(mut List<Unit> all) \{\n        all.Add(Unit(N))\n    }\n}\n"
+    check(Verdict("{replaced}mut units = [Unit(1)]\nunits[0].Hit(mut units)\n") == "7 changed-while-held")
+}
+
+test "a call in the index or the key ends what the chain tests of a field's item, as one in the arguments does (N5, N9)" {
+    shop = "class Shop \{\n    pub mut List<List<int>?> Groups = [[1], null]\n    pub mut Map<string, List<int>> Named = Map<string, List<int>>()\n    pub int At() => 0\n    pub string Key() => \"a\"\n    pub void Go() \{\n        "
+    end = "\n    }\n}\n\ns = Shop()\ns.Go()\n"
+    check(Verdict("{shop}Groups[0]?.Add(5){end}") == "ok true")
+    check(Verdict("{shop}Groups[At()]?.Add(5){end}") == "7 nullable-unchecked")
+    check(Verdict("{shop}Groups[0]?.Add(At()){end}") == "7 nullable-unchecked")
+    check(Verdict("{shop}at = At()\n        Groups[at]?.Add(5){end}") == "ok true")
+    check(Verdict("{shop}Named[Key()]?.Add(5){end}") == "7 nullable-unchecked")
+    check(Verdict("{shop}key = Key()\n        Named[key]?.Add(5){end}") == "ok true")
+}
+
+test "a statement that starts with an item is a write of it or a call (E4)" {
+    check(Verdict("mut xs = [1, 2]\nxs[0] = 3\n") == "ok true")
+    check(Verdict("mut xs = [1, 2]\nxs[0]\n") == "2 syntax")
+    check(Verdict("mut xs = [1, 2]\nxs[0] + 1\n") == "2 syntax")
+}
+
+test "a `mut` method on an item stands in any expression, held to the reads around it (M7, N5, D16)" {
+    p = "data P(int X) \{\n    pub mut int By(int n) \{\n        X = X + n\n        return X\n    }\n}\nint Two(List<P?> a, int b) => a.Count + b\n"
+    held = "{p}mut List<P?> held = [P(1)]\n"
+    check(Verdict("{held}print(\"a \{held[0]?.By(3) ?? 0} b\")\nprint((held[0]?.By(3) ?? 0) + 1)\nprint(held)\n") == "ok true")
+    check(Verdict("{held}print(\"\{held} \{held[0]?.By(3) ?? 0} \{held}\")\n") == "ok true")
+    check(Verdict("{held}if (held[0]?.By(3) ?? 0) == 4 \{\n    print(held[0]?.By(3) == null)\n}\n") == "ok true")
+    check(Verdict("{held}print(Two(held, held[0]?.By(3) ?? 0))\n") == "9 changed-while-held")
+    check(Verdict("{p}class Q(mut List<P?> Held) \{\n    pub int Go() => (Held[0]?.By(3) ?? 0) + (Held[0]?.By(4) ?? 0)\n}\nprint(Q([P(1)]).Go())\n") == "ok true")
+}
+
+test "a lambda that reads the list whose item a `mut` method changes is held, and one that reads a field of an instance holds the instance (M7, F15)" {
+    p = "data P(int X) \{\n    pub mut int By((() => List<P?>) f, int n) \{\n        X = X + n\n        return f()[0]?.X ?? 0\n    }\n}\n"
+    check(Verdict("{p}mut List<P?> held = [P(1)]\nheld[0]?.By(() => held, 3)\n") == "8 changed-while-held")
+    check(Verdict("{p}data D(List<P?> Held)\nmut q = D([P(1)])\ngot = q.Held[0]?.By(() => q.Held, 3)\nprint(got)\n") == "9 changed-while-held")
+    check(Verdict("{p}data D(List<P?> Held) \{\n    pub mut int Go() => Held[0]?.By(() => Held, 3) ?? 0\n}\nmut q = D([P(1)])\nprint(q.Go())\n") == "8 changed-while-held")
+    check(Verdict("{p}class Q(mut List<P?> Held) \{\n    pub int Go() => Held[0]?.By(() => Held, 3) ?? 0\n}\nprint(Q([P(1)]).Go())\n") == "ok true")
+}
+
+test "a call behind the `?.` of an item holds the item, and of an entry the map and the key, so that an argument may change the index (M7, N5)" {
+    p = "data P(int X) \{\n    pub mut int Up(int n) \{\n        X = X + n\n        return X\n    }\n}\nint Next(mut int k) \{\n    k = k + 1\n    return k\n}\nint More(mut string k) \{\n    k = \"\{k}!\"\n    return 1\n}\n"
+    check(Verdict("{p}mut i = 1\nmut named = Map<int, P>()\ngot = named[i]?.Up(Next(mut i))\nprint(got)\n") == "ok true")
+    check(Verdict("{p}mut i = 0\nmut List<P?> all = [P(1), P(2)]\ngot = all[i]?.Up(Next(mut i))\nprint(got)\n") == "ok true")
+    check(Verdict("{p}mut i = \"a\"\nmut named = Map<string, P>()\ngot = named[i]?.Up(More(mut i))\nprint(got)\n") == "17 changed-while-held")
+}

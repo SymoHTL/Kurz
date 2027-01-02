@@ -1,0 +1,30 @@
+// expect: output
+// | 1
+// | 2
+// | 12
+// rules: K21
+
+closed interface Shape {
+    int Area()
+}
+
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+class Disc(int R)
+
+impl Shape for Disc {
+    pub int Area() => 12
+}
+
+int Size(Shape s) => match s {
+    Dot d => d.Area()
+    Disc c => c.R
+}
+
+int Area(Shape s) => s.Area()
+
+print(Size(Dot()))
+print(Size(Disc(2)))
+print(Area(Disc(2)))

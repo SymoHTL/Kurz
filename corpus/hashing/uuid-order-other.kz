@@ -1,0 +1,7 @@
+// expect: error type-mismatch at 7
+// rules: H12
+
+// `Uuid` is the one `data` type with an order
+data OrderId(ulong High, ulong Low)
+
+print(OrderId(1UL, 2UL) < OrderId(1UL, 3UL))

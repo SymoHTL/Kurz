@@ -1,0 +1,26 @@
+// expect: error not-pure at 26
+// allow: raw
+// rules: F19
+
+actor Kept {
+    mut int n = 0
+
+    pub int Next(int more) {
+        n = n + more
+        return n
+    }
+}
+
+class Tally(Kept In) {
+    pub vouch pure int Next(int more) => In.Next(more)
+}
+
+void Write(Tally to, pure (Tally) => int f) {
+    print(f(to))
+}
+
+tally = Tally(spawn Kept())
+other = Tally(spawn Kept())
+Write(tally, t => t.Next(3))
+// the promise covers what the lambda was handed, and a call on what stands outside counts as a change there
+Write(tally, t => other.Next(4))

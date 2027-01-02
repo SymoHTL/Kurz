@@ -1,0 +1,14 @@
+// expect: error keyword-place at 11
+// allow: keywords
+// rules: J17
+
+keyword table <name n> from <int start> {
+    int n = start
+}
+
+// a use that declares a name stands at the outermost level of a file's top-level code alone
+void Fill() {
+    table users from 1
+}
+
+Fill()

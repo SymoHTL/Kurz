@@ -1,0 +1,13 @@
+// expect: error not-pure at 10
+// rules: F19
+
+int Logged(int n) {
+    print("{n}")
+    return n
+}
+
+pure int Area(int a, int b) {
+    return Logged(a) * b
+}
+
+print(Area(2, 3))

@@ -1,0 +1,15 @@
+// expect: error duplicate-label at 12
+// allow: keywords
+// rules: C12
+
+keyword twice <block body> {
+    outer: for i in [1, 2] {
+        body
+    }
+}
+
+twice {
+    outer: for j in [1] {
+        print(j)
+    }
+}

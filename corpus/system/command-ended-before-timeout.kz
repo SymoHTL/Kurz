@@ -1,0 +1,25 @@
+// expect: output
+// | ended
+// | its output: true
+// rules: S20
+
+void | IoError | ExitError Run() {
+    child = Command.New("sort").Stdin(Stdio.Piped).Stdout(Stdio.Piped).Timeout(1h).Spawn()
+    match child.Stdin {
+        File input => {
+            input.Write("a".Bytes)
+            input.Close()
+        }
+        null => print("no input")
+    }
+
+    child.Wait()
+    print("ended")
+    out = child.WaitWithOutput()
+    print("its output: {out.Stdout.Count > 0}")
+}
+
+Run() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

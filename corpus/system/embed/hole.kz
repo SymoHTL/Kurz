@@ -1,0 +1,6 @@
+// expect: error not-embedded at 6
+// rules: S43
+
+// the build reads the file, so that it has to know the path
+name = "missing"
+print(File.EmbedText("{name}.kz"))

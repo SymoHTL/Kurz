@@ -1,0 +1,38 @@
+// expect: throws callee-crashed at 38
+// | Board { Held = Pair { First = note of calm, Second = clock 10 }, Size = 1 }
+// | between
+// rules: U1, U20, A4
+
+// the text of a value calls the `Text()` of an actor behind an interface: its crash is one of the statement that waits, the second
+// `print`, neither of the first `print` of such a value nor of the line in `Note` that called through the interface before it
+interface Shown {
+    string Text()
+}
+
+actor Clock(mut int Left) : Shown {
+    pub string Text() {
+        Left = Left - 1
+        return "clock {10 / Left}"
+    }
+}
+
+actor Calm : Shown {
+    pub string Text() => "calm"
+}
+
+class Note(Shown Held) {
+    pub string Text() => "note of {Held}"
+}
+
+data Pair(Note First, Shown Second)
+
+data Board(Pair Held, int Size)
+
+clock = spawn Clock(2) on crash stop
+calm = spawn Calm()
+board = Board(Pair(Note(calm), clock), 1)
+print(board)
+
+print("between")
+
+print(board)

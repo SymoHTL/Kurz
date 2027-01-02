@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: Q6
+
+List<(int) => int> steps = [x => x + 1, x => x * 2]
+// `group by` finds the rows of one key with `==`, which no function value takes
+print((from s in steps group by s select 1).Count)

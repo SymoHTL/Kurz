@@ -1,0 +1,299 @@
+// ---- the lints (E5 to E8) -----------------------------------------------------------------------------------------------------
+
+// E5: a mark `allow` of a file: its line, the last line of its statement or its block, the ids it names, and whether a block stands after it.
+data Mark(int Line, int End, List<string> Ids, bool Block)
+
+// A lint at its line. `Copy` is the reading of generic code it was met in, which its text and every copy of it give anew (EachOnce), and is
+// empty outside such code; `Word` is what stands for it in the source, by which it is one lint for all copies of a block (LintWords); `Unit`
+// and `Call` name the unit of code and the call of a `vouch-unneeded`, which stands where the call is on no loop (VouchesLeft), and are empty
+// for every other lint.
+data Lint(int Line, string Id, string Text, string Copy, string Word, string Unit, string Call)
+
+// Notes a lint of the program's own code; the library's gets none.
+void Linted(Emit e, int line, string id, string text, string word, string unit = "", string call = "") {
+    if InStd(e.Files, line) {
+        return
+    }
+
+    mut copy = ""
+    if e.Drafting != "" {
+        copy = "text"
+    } else {
+        for name, held in e.Bound {
+            copy = "{copy}{name} {held}\n"
+        }
+    }
+
+    e.Lints.Add(Lint(line, id, text, copy, word, unit, call))
+}
+
+// H5: a call of a function of `Md5`.
+void LintsMd5(Emit e, int line) => Linted(e, line, "md5-insecure", "two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)", "Md5")
+
+// J16: a use of a cache whose value holds a list or a map, which each hit copies.
+void LintsCache(Emit e, int line, string id, Type value) {
+    e.Seen = Map<string, int>()
+    if GathersIn(e, value) {
+        Linted(e, line, "cache-copies", "each hit of the cache `{id}` copies its value, {Article(value)}, which holds a list or a map, into the reader's heap (J16)", "cached {id}")
+    }
+}
+
+// Whether a value of the type is or holds a list or a map, through the fields of `data` values and classes, the types derived from them, the
+// cases of unions and `weak` references, each type read once (`Seen`).
+bool GathersIn(Emit e, Type type) {
+    mut found = false
+    match type {
+        ListOf => found = true
+        MapOf => found = true
+        WeakOf w => found = GathersIn(e, RecordType(w.Target))
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    found = found || GathersIn(e, f.Type)
+                }
+
+                for r in e.Records {
+                    found = found || (r.Kin.Base == d.Name && GathersIn(e, RecordType(r.Id)))
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    found = found || GathersIn(e, c)
+                }
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// U47, J14: a `move` in the body of a `retry` of a variable from outside it, which each run copies; `inside` where the block of an `attempt` or
+// a statement of a `parallel` block around the `retry` took the variable, which ends there, so that `copy` would keep it.
+void LintsMove(Emit e, int line, string id, bool inside) {
+    if inside {
+        Linted(e, line, "move-copies", "`move {id}` in the body of a `retry` copies the instance on every run, from the one the block around the `retry` took with `{id}`: to end that copy, take the value the body needs out of `{id}` before the block (J14, U47)", "move {id}")
+    } else {
+        Linted(e, line, "move-copies", "`move {id}` in the body of a `retry` reads as `copy {id}`, a copy of the instance for each run, since each run reads `{id}` from outside the body: write `copy {id}` (J14, U47)", "move {id}")
+    }
+}
+
+// V5: whether a variable that nothing reads is a warning, as it is in the default build, and not the error of the same id and text, as it is with `--release`
+// and in the library.
+bool WarnsUnread(Emit e, int line) => !e.Release && !OfLibrary(e, line)
+
+// A lint of the text of a keyword's template or of generic code is an `own` one, and one of a name slot that a use leaves out a `left` one.
+void LintsUnread(Emit e, int line, string id, string text) {
+    alone = (e.CountAt["in template"] ?? 0) == 1
+    own = alone || e.Drafting != ""
+    Linted(e, line, LintUnread(), text, "{(LeavesOut(e, line, id, alone) ? "left" : own ? "own" : "unread")} {id}")
+}
+
+string LintUnread() => "unused-variable"
+
+// U59: a call after `vouch`, the word at `line`, of the method `named`, a lint where the call is on no loop (VouchesLeft).
+void LintsVouch(Emit e, int line, string named, string call) {
+    parts = named.Split(".")
+    Linted(e, line, "vouch-unneeded", "`vouch` before the call of `{named}` covers no loop of calls that wait between actor types, read with every `vouch` left out: take the word out (U59, U56, U57)", "vouch {parts[parts.Count - 1]}", UnitHere(e), call)
+}
+
+// U59: the lints of `vouch` left, those at a call in code that runs (`met`) that is on no loop (`covering`). One at a call that is on one stays
+// with an empty `Text`, by which EachOnce gives no lint of another copy of its text.
+void VouchesLeft(Emit e, Map<string, int> met, Map<string, int> covering) {
+    mut left = List<Lint>()
+    for l in e.Lints {
+        if l.Id == "vouch-unneeded" && covering.ContainsKey(l.Call) {
+            left.Add(l with { Text = "" })
+        } else if l.Id != "vouch-unneeded" || met.ContainsKey(l.Unit) {
+            left.Add(l)
+        }
+    }
+
+    e.Lints = left
+}
+
+// How often each word of a lint (`Lint.Word`) stands on its line in the source, a hole of a string among it: `Md5`, `cached x`, `move x`, and
+// `vouch M` once for each name M that follows a `vouch` on its line. V5: on a line of an unread variable of `given`, `unread x` and `own x` for each word x; no
+// `own x` on the line of a use in a template, whose variable has its warning where the keyword of the use is declared.
+Map<string, int> | Fail LintWords(List<Token> tokens, List<Lint> given) {
+    mut count = Map<string, int>()
+    mut unread = Map<int, int>()
+    for l in given {
+        if l.Id == LintUnread() {
+            unread[l.Line] = 1
+            if l.Word.StartsWith("own ") {
+                count["{l.Line} {l.Word}"] = 0
+            } else if l.Word.StartsWith("left ") {
+                count["{l.Line} {l.Word}"] = 1 // no word of the use names the slot; its name is made for this use alone
+            }
+        }
+    }
+
+    mut before = ""
+    mut vouched = 0
+    mut follow = List<string>()
+    for t in tokens {
+        mut words = List<string>()
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+        } else if t.Kind == Tk.Template {
+            words = HoleWords(t)
+        }
+
+        for w in words {
+            if unread.Count > 0 && unread.ContainsKey(t.Line) {
+                for kind in ["own", "unread"] {
+                    key = "{t.Line} {kind} {w}"
+                    count[key] = (count[key] ?? 0) + 1
+                }
+            }
+
+            if w == "Md5" || before == "cached" || before == "move" {
+                key = "{t.Line} {(w == "Md5" ? w : "{before} {w}")}"
+                count[key] = (count[key] ?? 0) + 1
+            }
+
+            if w == "vouch" {
+                vouched = t.Line
+                follow = List<string>()
+            } else if t.Line == vouched && !follow.Contains(w) {
+                follow.Add(w)
+                key = "{t.Line} vouch {w}"
+                count[key] = (count[key] ?? 0) + 1
+            }
+
+            before = w
+        }
+    }
+
+    return count
+}
+
+// J7: the lints with each name an expansion made as the template wrote it (Written), in the word by which one stands in the source too. V5: a variable
+// of a template that nothing reads has its one warning at the declaration of the keyword, and none at a use, and one of a name slot at each use that leaves it out.
+List<Lint> LintsAsWritten(List<Keywords> read, List<Lint> given) {
+    mut all = List<Lint>()
+    for l in given {
+        word = Written(read, l.Word)
+        made = word != l.Word
+        if word.StartsWith("left ") {
+            all.Add(l with { Text = Written(read, l.Text) })
+        } else if !made || !word.StartsWith("unread ") {
+            all.Add(l with { Text = Written(read, l.Text), Word = made || !word.StartsWith("own ") ? word : "unread {After(word, 4)}" })
+        }
+    }
+
+    return all
+}
+
+// T19: a lint of generic code is one lint, whether its text or a copy gives it, and as many as one of them gives where it stands more than
+// once on its line. H5, J4, J14, J16, U59: so is a lint in a block that a keyword's template holds more than once, or in a loop over the fields
+// of a type, no more of them than the word that makes it stands on its line (`words`, LintWords), a `vouch` that a loop needs among them; one
+// whose word stands elsewhere, in the template of the keyword its line uses, is the lint of each use.
+List<Lint> EachOnce(List<Lint> lints, Map<string, int> words) {
+    mut met = Map<string, int>()
+    mut kept = Map<string, int>()
+    mut said = Map<string, int>()
+    mut needed = Map<string, int>()
+    mut once = List<Lint>()
+    for l in lints {
+        place = "{l.Line} {l.Word}"
+        if l.Text == "" && !needed.ContainsKey("{place} {l.Call}") {
+            needed["{place} {l.Call}"] = 1
+            said[place] = (said[place] ?? 0) + 1
+        }
+    }
+
+    for l in lints {
+        key = "{l.Line} {l.Id} {l.Text} {l.Call}"
+        count = (met["{key}\n{l.Copy}"] ?? 0) + 1
+        met["{key}\n{l.Copy}"] = count
+        if l.Text != "" && (l.Copy == "" || count > (kept[key] ?? 0)) {
+            kept[key] = (kept[key] ?? 0) + 1
+            place = "{l.Line} {l.Word}"
+            number = (said[place] ?? 0) + 1
+            said[place] = number
+            if number <= (words[place] ?? number) {
+                once.Add(l)
+            }
+        }
+    }
+
+    return once
+}
+
+// E5, E6: the lints of a program that no mark silences, in the order of their lines, on one line the unread variables after the others, then those of `vouch`, those of
+// `unused-value` behind them and then `allow-unneeded`, for each id of a mark that silenced none, as the C# checker's `Silenced` gives them.
+List<Lint> Silenced(List<Lint> given, List<Mark> marks, Map<string, int> words) {
+    mut lints = List<Lint>()
+    mut unread = List<Lint>()
+    mut vouches = List<Lint>()
+    mut unused = List<Lint>()
+    for l in EachOnce(given, words) {
+        if l.Id == "vouch-unneeded" {
+            vouches.Add(l)
+        } else if l.Id == "unused-value" {
+            unused.Add(l)
+        } else if l.Id == LintUnread() {
+            unread.Add(l)
+        } else {
+            lints.Add(l)
+        }
+    }
+
+    lints.AddRange(unread)
+    lints.AddRange(vouches)
+    lints.AddRange(unused)
+    mut used = Map<string, int>()
+    mut left = List<Lint>()
+    for l in given {
+        // E9: a call that this pass does not warn at and that a mark covers all the same (UnusedValues)
+        for m in marks {
+            if l.Id == "unused-value" && l.Text == "" && m.Line <= l.Line && l.Line <= m.End {
+                used["{m.Line} {l.Id}"] = 1
+            }
+        }
+    }
+
+    for l in lints {
+        mut covered = false
+        for m in marks {
+            if m.Line <= l.Line && l.Line <= m.End && m.Ids.Contains(l.Id) {
+                used["{m.Line} {l.Id}"] = 1
+                covered = true
+            }
+        }
+
+        if !covered {
+            left.Add(l)
+        }
+    }
+
+    for m in marks {
+        for id in m.Ids {
+            if !used.ContainsKey("{m.Line} {id}") {
+                used["{m.Line} {id}"] = 1
+                left.Add(Lint(m.Line, "allow-unneeded", "`allow {id}` silences nothing: no `{id}` is raised in its {(m.Block ? "block" : "statement")}; take the id out (E6)", "", "", "", ""))
+            }
+        }
+    }
+
+    left.SortBy(l => l.Line)
+    return left
+}
+
+// E8: writes the lints of a program on standard error, each as a warning, or as an error where `fatal`, the option `--warnings-as-errors`;
+// whether the program is built, which one with a lint is not where they are errors.
+bool Warned(List<Lint> lints, List<FilePart> parts, bool fatal) {
+    for l in lints {
+        eprint(LintLine(l, parts, fatal))
+    }
+
+    return !fatal || lints.Count == 0
+}
+
+string LintLine(Lint l, List<FilePart> parts, bool fatal) => "{parts[PartAt(parts, l.Line)].Path}:{OwnLine(parts, l.Line)}: {(fatal ? "" : "warning: ")}{l.Id}: {OutOfFolder(l.Text)}"

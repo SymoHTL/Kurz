@@ -1,0 +1,74 @@
+// expect: output
+// | there 7 there there
+// | one 1 b null
+// | many 9 w w
+// | 10 30 4
+// | first 3
+// | next 1
+// rules: N4, C9, T40
+
+// A `match` on the right of `??` is of the left side's type without `null` where the value of each arm fits that.
+string? Missing(bool there) => there ? "there" : null
+
+void Shown(int n, bool there) {
+    string text = Missing(there) ?? match n {
+        1 => "one"
+        else => "many"
+    }
+    long? count = there ? 7L : null
+    long wide = count ?? match n {
+        1 => n
+        else => 9
+    }
+    // a conditional and a `match` as arms, and a `match` as a side
+    string deep = Missing(there) ?? match n {
+        1 => n > 3 ? "a" : "b"
+        else => match n > 5 {
+            true => "z"
+            false => "w"
+        }
+    }
+    // an arm that may be `null` keeps the nullable type
+    string? open = Missing(there) ?? (n > 1 ? deep : match n {
+        1 => null
+        else => "c"
+    })
+    print("{text} {wide} {deep} {open ?? "null"}")
+}
+
+Shown(1, true)
+Shown(1, false)
+Shown(2, false)
+
+// an arm that throws gives no value, so the others decide
+data Unknown(int N)
+
+int Picked(int? given, int n) {
+    int got = given ?? match n {
+        0 => 10
+        1 => throw Unknown(n)
+        else => 30
+    }
+    return got
+}
+
+print("{Picked(null, 0)} {Picked(null, 2)} {Picked(4, 1)}")
+
+// a class and a list, whose `null` takes no room of its own
+class Named(string Text) {
+}
+
+Named? Find() => null
+List<int>? Counted() => null
+
+for first in [true, false] {
+    Named made = Find() ?? match first {
+        true => Named("first")
+        false => Named("next")
+    }
+    List<int> items = Counted() ?? match first {
+        true => [1, 2, 3]
+        false => [4]
+    }
+    print("{made.Text} {items.Count}")
+}

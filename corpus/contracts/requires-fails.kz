@@ -1,0 +1,10 @@
+// expect: throws contract-failed at 5
+// | 3
+// rules: I2
+
+int First(List<int> xs) requires xs.Count > 0 => xs[0]
+
+print(First([3]))
+mut none = List<int>()
+print(First(none))
+print("after")

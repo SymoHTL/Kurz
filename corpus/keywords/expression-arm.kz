@@ -1,0 +1,29 @@
+// expect: output
+// | 6
+// | in
+// | 3
+// | 0
+// allow: keywords
+// rules: J11, C9
+
+// a use is the value of an arm of a `match` used as a value, and what follows its block goes on from its value
+keyword twice <int n> {
+    n * 2
+}
+
+keyword timed <block body> {
+    body
+    1
+}
+
+int Of(int k) => match k {
+    1 => twice 3
+    2 => timed {
+        print("in")
+    } + 2
+    else => 0
+}
+
+print(Of(1))
+print(Of(2))
+print(Of(3))

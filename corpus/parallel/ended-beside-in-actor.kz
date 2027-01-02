@@ -1,0 +1,23 @@
+// expect: output
+// | 3
+// threads: 1
+// rules: Z8
+
+// a `parallel` block of an actor, on one thread: the second statement runs to its end while the actor waits on the first, which
+// waits on a block of its own, and the wait on the second takes its answer and reads nothing of the child that ran it
+actor Both {
+    pub int Sum() {
+        parallel {
+            parallel {
+                a = 1
+            }
+
+            b = 2
+        }
+
+        return a + b
+    }
+}
+
+both = spawn Both()
+print(both.Sum())

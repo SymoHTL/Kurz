@@ -1,0 +1,5 @@
+// expect: error no-bytes at 5
+// rules: H14
+
+next = (int n) => n + 1
+print(SameBuild.Write(next).Count)

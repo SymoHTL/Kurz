@@ -1,0 +1,23 @@
+// expect: output
+// | a box broke at 15
+// | 0
+// rules: U30
+
+// a generic actor has its own policy, which each instance runs
+actor Box<T: Crosses>(T held) on crash (c) {
+    print("a box broke at {c.Place.Line}")
+    restart
+} {
+    mut int asked = 0
+
+    pub void Broken() {
+        asked = asked + 1
+        throw "broken"
+    }
+
+    pub int Asked() => asked
+}
+
+box = spawn Box(1)
+send box.Broken()
+print(box.Asked())

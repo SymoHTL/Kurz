@@ -1,0 +1,100 @@
+// Tests of what the text of an error names: the name, the place or the way out a person needs to mend the program (issue K1333). The corpus holds
+// the ids and the lines, and no text (E2), so that nothing else would go red where a text stops naming one of these: a check asks for those words
+// alone, and no test compares a whole text with the C# compiler's, which may use other words.
+
+// A keyword with an expression slot and a block, and one with an optional part.
+string Repeat(string rest) => "keyword repeat <int times> <block body> \{\n    for i in 0..<times \{\n        body\n    }\n}\n{rest}"
+
+string Show(string body) => "keyword show <int a> [gap <int g>] \{\n    {body}\n}\nshow 1\n"
+
+string Cart(string rest) => "class Cart(mut int Items)\nint Grow(move Cart c) => c.Items\n{rest}"
+
+test "an error of a use names the keyword, and one of a template the slot's part or the keyword (J2, J3, J5, J7)" {
+    check(ErrorText(Repeat("repeat \{\n    print(1)\n}\n")).Contains("this use of `repeat` matches no pattern of it: an expression for `times` was expected"))
+    check(ErrorText(Show("print(a + g)")).Contains("`g` is a slot of the optional part `gap`, which a use may leave out: read it inside a group of that part, `[gap ...]`"))
+    check(ErrorText("keyword one <int a> \{\n    print(1)\n}\none 1\n").Contains("the slot `a` is named nowhere in the template of `one`"))
+    check(ErrorText("keyword one <int a> \{\n    print(a)\n}\nkeyword one <int b> \{\n    print(b)\n}\none 1\n").Contains("`one` is a keyword already"))
+    check(ErrorText("keyword match <int a> \{\n    print(a)\n}\n").Contains("`match` is a word of the language"))
+    check(ErrorText("keyword k <name c> <block body> \{\n    c = 1\n    body\n}\nvoid Run() \{\n    x = 5\n    print(x)\n    k x \{\n        print(1)\n    }\n}\nRun()\n").Contains("`x` is declared already where this use of `k` stands"))
+}
+
+test "a use after `move` says where the `move` stands, and a `move` that cannot end its value who holds it (U12)" {
+    check(StdVerdict(Cart("cart = Cart(2)\nn = attempt \{ Grow(move cart) } else \{\n    Crashed c => cart.Items\n}\nprint(n)\n"), CrashLibrary(), "").Contains("in the block of an `attempt`, which takes `cart` where the block starts"))
+    check(ErrorText(Cart("cart = Cart(2)\nfor i in 0..<2 \{\n    print(Grow(move cart))\n}\n")).Contains("round of the loop"))
+    shop = "actor Shop \{\n    pub void Add(Cart c) \{\n        print(c.Items)\n    }\n}\n"
+    check(ErrorText(Cart("{shop}cart = Cart(1)\ngive = (Shop s) => s.Add(move cart)\ngive(spawn Shop())\n")).Contains("`cart` is a variable of the code around the lambda, which the function's caller still holds"))
+    check(ErrorText(Cart("{shop}void Give(Shop s, Cart c) \{\n    s.Add(move c)\n}\nGive(spawn Shop(), Cart(1))\n")).Contains("`c` is a parameter not written `move`"))
+}
+
+test "a type that takes no `==` names the way to the part that takes none, and a ring of fields its fields (T18, M9, R2)" {
+    wrap = "data Wrap<T>(T Value)\n"
+    check(ErrorText("{wrap}a = Wrap<Map<int, int>>(Map<int, int>())\nprint(a == a)\n").Contains("its field `Value`: `==` between two `Map<int, int>` is `type-mismatch`"))
+    check(ErrorText("{wrap}m = Map<Wrap<Map<int, int>>, int>()\nprint(m.Count)\n").Contains("its field `Value`"))
+    check(ErrorText("class Tag(mut string Name) equal by Name\nm = Map<Tag, int>()\nprint(m.Count)\n").Contains("key the map by a copy of the field"))
+    check(ErrorText("class Node(mut Node? Next)\nprint(Node(null).Next == null)\n").Contains("`Node.Next` (mut)"))
+}
+
+test "a case that no return type lists, an enum called and a union of one case name the case and the way out (O3, O9, D18, D22)" {
+    check(StdVerdict("void Boom() \{\n    throw \"boom\"\n}\nattempt \{ Boom() }\n", CrashLibrary(), "").Contains("no caller to pass `Crashed` to"))
+    check(ErrorText("enum Plan \{ Free }\nprint(Plan(1))\n").Contains("the value of a number is `Plan.From(n)`"))
+    check(ErrorText("data Cat(int N)\nunion Pet(Cat)\nprint(1)\n").Contains("`Pet` lists one case, `Cat`"))
+    check(ErrorText("interface Shape \{\n    int Area(string unit)\n}\nclass Dot : Shape\nprint(1)\n").Contains("has no `pub` method `int Area(string)`"))
+}
+
+test "a field's default names the field declared after it, and a cache what its values reach (K7, J16)" {
+    check(ErrorText("data Order(int Price) \{\n    pub int Total = Price + Fee\n    pub int Fee = 1\n}\nprint(Order(3))\n").Contains("`Fee` is not declared above `Total`"))
+    check(ErrorText("cache handlers<int, () => int> for 5min\nprint(1)\n").Contains("are `() => int`, which crosses into no other heap"))
+}
+
+test "an argument that gives a type parameter nothing is named, and `[]` and the type slot of a use by their own words (T27, M11, J5)" {
+    check(ErrorText("int Count<T>(List<T> xs) => xs.Count\nn = 5\nprint(Count(n))\n").Contains("argument 1 is an `int` where a `List<T>` is required, and gives `T` nothing (T27)"))
+    check(ErrorText("string Say<T>(T | string x) => \"a\"\nprint(Say(\"b\"))\n").Contains("argument 1 is a `string` where a `T | string` is required, and gives `T` nothing"))
+    check(ErrorText("int Count<T>(List<T> xs) => xs.Count\nprint(Count([]))\n").Contains("`[]` has no item type, and no list type stands where it does"))
+    check(ErrorText("T Pick<T>(T a, T b) => a\nn = 5\ns = \"a\"\nprint(Pick(n, s))\n").Contains("the type arguments are neither written nor inferable from the arguments"))
+    count = "keyword count <type K> <List<K> keys> \{\n    List<K> all = keys\n    all.Count\n}\n"
+    check(ErrorText("{count}count []\n").Contains("no expression slot of this use of `count` gives its type slot `K` a type"))
+    check(ErrorText("{count}print(count [])\n").Contains("no expression slot of this use of `count` gives its type slot `K` a type"))
+    // a lambda whose slot has no function type gives the slot nothing, typed or not, alone and in a list (issue K1461)
+    keep = "keyword keep <type K> <K a> \{\n    List<K> all = [a]\n    print(all.Count)\n}\n"
+    both = "keyword both <type K> <K a> and <K b> \{\n    List<K> all = [a, b]\n    print(all.Count)\n}\n"
+    for given in ["{keep}keep (x => 1)\n", "{keep}keep ((int x) => 1)\n", "{count}count [(int x) => 1]\n", "{both}both ((int x) => 1) and ((int x) => \"a\")\n"] {
+        check(ErrorText(given).Contains("since a lambda gives none where the slot has no function type"))
+    }
+
+    check(ErrorText("{both}f = (int x) => 1\nboth f and f\nboth (x => 2) and f\nboth f and ((int x) => 2)\n") == "")
+    // a value of a type that does not fit is told as that, and no `[]` or `null` that the use does not write
+    for given in ["count 5\n", "print(count 5)\n"] {
+        check(ErrorText("{count}{given}").Contains("the value of the expression slot `keys` of this use of `count` is an `int` where a `List<K>` is required"))
+    }
+}
+
+test "an arm that no value reaches is told why, a constant past the end by the count that is too large, and a secret by an operator it takes (C4, D12, K21, T6, H8)" {
+    shape = "closed interface Shape \{\n    int Area()\n}\n"
+    for arms in ["    Shape s => 1\n    int n => n\n", "    int n => n\n    Shape s => 1\n"] {
+        told = ErrorText("{shape}int F(Shape | int x) => match x \{\n{arms}}\nprint(F(3))\n")
+        check(told.Contains("`Shape` has no values, so no arm of it is reached: leave this arm out (C4, D12)"))
+    }
+    check(ErrorText("enum None \{\n}\nint F(None x) => match x \{\n    None n => 1\n}\nprint(1)\n").Contains("a `match` with no arms covers it"))
+    exact = "`long(...)` keeps a count that fits a `long` exact"
+    check(ErrorText("print(duration.FromNanoseconds(9223372036854775807UL))\n").Contains(exact))
+    check(!ErrorText("print(duration.FromSeconds(9223372036854775900))\n").Contains(exact))
+    secret = "void Keep<T>(T x) \{\n}\ns = Secret<int>(3)\n"
+    check(ErrorText("{secret}Keep(s + 1)\n").Contains("`+%`"))
+    check(!ErrorText("{secret}Keep(s + 1.5)\n").Contains("`+%`"))
+}
+
+test "a value where none stands, a format and a reason name the way to write it (U6, T40, X13, Y18, Y27)" {
+    check(ErrorText("actor A(int N) \{\n    pub void Go() \{\n        print(N)\n    }\n}\na = spawn A(1)\nx = send a.Go()\n").Contains("`send` is a statement of its own (U6)"))
+    check(ErrorText("n = 5\nprint(\"\{n > 1 ? 1 : 2}\")\n").Contains("a conditional in an interpolation stands in parentheses"))
+    check(ErrorText("s = \"a\"\nprint(\"\{s:F2}\")\n").Contains("the hole without its format writes its text"))
+    check(ErrorText("x = 1.5\nprint(\"\{x:D3}\")\n").Contains("and a `double` is none: `F` or `G` writes it"))
+    check(ErrorText("test \"a\" skip \{\n    check(true)\n}\n").Contains("`skip \"why\"`"))
+    check(ErrorText("test \"a\" tags \{\n    check(true)\n}\n").Contains("`tags slow, net`"))
+}
+
+test "a type stands in a text as a program writes it, and two limits, a ring and a key by the names of their parts (F13, R2, M9, C8)" {
+    check(ErrorText("f = (int x) => x\nfor i in f..f \{\n    print(i)\n}\n").Contains("the ends of a range are integers, not `(int) => int` and `(int) => int`"))
+    check(ErrorText("interface A \{\n    int M(int x)\n}\ninterface B \{\n    int M(int x)\n}\nint F<T: A + B>(T v) => v.M(1)\nprint(1)\n").Contains("by the limits `A` and `B` of `T`"))
+    check(ErrorText("class Node<T>(mut Node<T>? Next, T Value)\nprint(Node<int>(null, 1).Value)\n").Contains("`Node.Next` (mut)"))
+    check(ErrorText("xs = [Map<string, int>()]\nys = from x in xs distinct select x\nprint(ys.Count)\n").Contains("between two `Map<string, int>` is `type-mismatch`"))
+}

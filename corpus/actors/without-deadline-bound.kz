@@ -1,0 +1,7 @@
+// expect: error syntax at 5
+// rules: U70
+
+// the block lifts every limit and takes none
+without deadline 2s {
+    print("runs to its end")
+}

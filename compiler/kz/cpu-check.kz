@@ -1,0 +1,508 @@
+// ---- the check of the CPU at the start of a program built for one ----------------------------------------------------------------
+
+// R18: an instruction set the check reads (section 2): the macro clang defines for a CPU that has it, clang's name for it, the bit that
+// says a CPU has it, of the register, 0 for EAX, 1 EBX, 2 ECX and 3 EDX, that `cpuid` writes for the leaf and the subleaf, the state the
+// system has to save for its instructions, "" for none, whether Intel's own bit of PREFETCHI says it too, and for AVX10 the version leaf
+// 0x24 has to give at least.
+data CpuSet(string Macro, string Name, long Leaf, int Subleaf, int Register, int Bit, string State, bool Other, int Version)
+
+CpuSet SetAt(string macro, string name, long leaf, int subleaf, int register, int bit, string state = "", bool other = false, int version = 0) =>
+    CpuSet(macro, name, leaf, subleaf, register, bit, state, other, version)
+
+CpuSet SetOf1(string macro, string name, int register, int bit, string state = "") => SetAt(macro, name, 1, 0, register, bit, state)
+
+CpuSet SetOf7(string macro, string name, int register, int bit, string state = "") => SetAt(macro, name, 7, 0, register, bit, state)
+
+CpuSet SetOf71(string macro, string name, int register, int bit, string state = "") => SetAt(macro, name, 7, 1, register, bit, state)
+
+CpuSet SetOfExt(string macro, string name, int bit, string state = "") => SetAt(macro, name, 0x80000001, 0, 2, bit, state)
+
+// Every set the check can read, in the order LLVM reads them for `native`, which the check's line keeps, as the C# compiler's table
+// `CpuSets.Table` lists them.
+List<CpuSet> CpuSets() => [
+    SetOf1("__SSE3__", "sse3", 2, 0),
+    SetOf1("__PCLMUL__", "pclmul", 2, 1),
+    SetOf1("__SSSE3__", "ssse3", 2, 9),
+    SetOf1("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16", "cx16", 2, 13),
+    SetOf1("__SSE4_1__", "sse4.1", 2, 19),
+    SetOf1("__SSE4_2__", "sse4.2", 2, 20),
+    SetOf1("__CRC32__", "crc32", 2, 20), // LLVM: crc32 is sse4.2's
+    SetOf1("__MOVBE__", "movbe", 2, 22),
+    SetOf1("__POPCNT__", "popcnt", 2, 23),
+    SetOf1("__AES__", "aes", 2, 25),
+    SetOf1("__RDRND__", "rdrnd", 2, 30),
+    SetOf1("__AVX__", "avx", 2, 28, "avx"),
+    SetOf1("__FMA__", "fma", 2, 12, "avx"),
+    SetOf1("__XSAVE__", "xsave", 2, 26, "avx"),
+    SetOf1("__F16C__", "f16c", 2, 29, "avx"),
+    SetOfExt("__LAHF_SAHF__", "sahf", 0),
+    SetOfExt("__LZCNT__", "lzcnt", 5),
+    SetOfExt("__SSE4A__", "sse4a", 6),
+    SetOfExt("__PRFCHW__", "prfchw", 8),
+    SetOfExt("__XOP__", "xop", 11, "avx"),
+    SetOfExt("__LWP__", "lwp", 15),
+    SetOfExt("__FMA4__", "fma4", 16, "avx"),
+    SetOfExt("__TBM__", "tbm", 21),
+    SetOfExt("__MWAITX__", "mwaitx", 29),
+    SetAt("__CLZERO__", "clzero", 0x80000008, 0, 1, 0),
+    SetAt("__RDPRU__", "rdpru", 0x80000008, 0, 1, 4),
+    SetAt("__WBNOINVD__", "wbnoinvd", 0x80000008, 0, 1, 9),
+    SetAt("__PREFETCHI__", "prefetchi", 0x80000021, 0, 0, 20, other: true), // AMD's bit, or Intel's
+    SetAt("__AVX512BMM__", "avx512bmm", 0x80000021, 0, 0, 23, "avx512"),
+    SetOf7("__FSGSBASE__", "fsgsbase", 1, 0),
+    SetOf7("__SGX__", "sgx", 1, 2),
+    SetOf7("__BMI__", "bmi", 1, 3),
+    SetOf7("__AVX2__", "avx2", 1, 5, "avx"),
+    SetOf7("__BMI2__", "bmi2", 1, 8),
+    SetOf7("__INVPCID__", "invpcid", 1, 10),
+    SetOf7("__RTM__", "rtm", 1, 11),
+    SetOf7("__AVX512F__", "avx512f", 1, 16, "avx512"),
+    SetOf7("__AVX512DQ__", "avx512dq", 1, 17, "avx512"),
+    SetOf7("__RDSEED__", "rdseed", 1, 18),
+    SetOf7("__ADX__", "adx", 1, 19),
+    SetOf7("__AVX512IFMA__", "avx512ifma", 1, 21, "avx512"),
+    SetOf7("__CLFLUSHOPT__", "clflushopt", 1, 23),
+    SetOf7("__CLWB__", "clwb", 1, 24),
+    SetOf7("__AVX512CD__", "avx512cd", 1, 28, "avx512"),
+    SetOf7("__SHA__", "sha", 1, 29),
+    SetOf7("__AVX512BW__", "avx512bw", 1, 30, "avx512"),
+    SetOf7("__AVX512VL__", "avx512vl", 1, 31, "avx512"),
+    SetOf7("__AVX512VBMI__", "avx512vbmi", 2, 1, "avx512"),
+    SetOf7("__PKU__", "pku", 2, 4),
+    SetOf7("__WAITPKG__", "waitpkg", 2, 5),
+    SetOf7("__AVX512VBMI2__", "avx512vbmi2", 2, 6, "avx512"),
+    SetOf7("__SHSTK__", "shstk", 2, 7),
+    SetOf7("__GFNI__", "gfni", 2, 8),
+    SetOf7("__VAES__", "vaes", 2, 9, "avx"),
+    SetOf7("__VPCLMULQDQ__", "vpclmulqdq", 2, 10, "avx"),
+    SetOf7("__AVX512VNNI__", "avx512vnni", 2, 11, "avx512"),
+    SetOf7("__AVX512BITALG__", "avx512bitalg", 2, 12, "avx512"),
+    SetOf7("__AVX512VPOPCNTDQ__", "avx512vpopcntdq", 2, 14, "avx512"),
+    SetOf7("__RDPID__", "rdpid", 2, 22),
+    SetOf7("__KL__", "kl", 2, 23),
+    SetOf7("__CLDEMOTE__", "cldemote", 2, 25),
+    SetOf7("__MOVDIRI__", "movdiri", 2, 27),
+    SetOf7("__MOVDIR64B__", "movdir64b", 2, 28),
+    SetOf7("__ENQCMD__", "enqcmd", 2, 29),
+    SetOf7("__UINTR__", "uintr", 3, 5),
+    SetOf7("__AVX512VP2INTERSECT__", "avx512vp2intersect", 3, 8, "avx512"),
+    SetOf7("__SERIALIZE__", "serialize", 3, 14),
+    SetOf7("__TSXLDTRK__", "tsxldtrk", 3, 16),
+    SetOf7("__PCONFIG__", "pconfig", 3, 18),
+    SetOf7("__AMX_BF16__", "amx-bf16", 3, 22, "amx"),
+    SetOf7("__AVX512FP16__", "avx512fp16", 3, 23, "avx512"),
+    SetOf7("__AMX_TILE__", "amx-tile", 3, 24, "amx"),
+    SetOf7("__AMX_INT8__", "amx-int8", 3, 25, "amx"),
+    SetOf71("__SHA512__", "sha512", 0, 0),
+    SetOf71("__SM3__", "sm3", 0, 1),
+    SetOf71("__SM4__", "sm4", 0, 2),
+    SetOf71("__RAOINT__", "raoint", 0, 3),
+    SetOf71("__AVXVNNI__", "avxvnni", 0, 4, "avx"),
+    SetOf71("__AVX512BF16__", "avx512bf16", 0, 5, "avx512"),
+    SetOf71("__AMX_FP16__", "amx-fp16", 0, 21, "amx"),
+    SetOf71("__CMPCCXADD__", "cmpccxadd", 0, 7),
+    SetOf71("__HRESET__", "hreset", 0, 22),
+    SetOf71("__AVXIFMA__", "avxifma", 0, 23, "avx"),
+    SetOf71("__MOVRS__", "movrs", 0, 31),
+    SetOf71("__AVXVNNIINT8__", "avxvnniint8", 3, 4, "avx"),
+    SetOf71("__AVXNECONVERT__", "avxneconvert", 3, 5, "avx"),
+    SetOf71("__AMX_COMPLEX__", "amx-complex", 3, 8, "amx"),
+    SetOf71("__AVXVNNIINT16__", "avxvnniint16", 3, 10, "avx"),
+    SetOf71("__USERMSR__", "usermsr", 3, 15),
+    SetAt("__EGPR__", "egpr", 7, 1, 3, 21, "apx"),
+    SetAt("__PUSH2POP2__", "push2pop2", 7, 1, 3, 21, "apx"),
+    SetAt("__PPX__", "ppx", 7, 1, 3, 21, "apx"),
+    SetAt("__NDD__", "ndd", 7, 1, 3, 21, "apx"),
+    SetAt("__CCMP__", "ccmp", 7, 1, 3, 21, "apx"),
+    SetAt("__NF__", "nf", 7, 1, 3, 21, "apx"),
+    SetAt("__CF__", "cf", 7, 1, 3, 21, "apx"),
+    SetAt("__ZU__", "zu", 7, 1, 3, 21, "apx"),
+    SetAt("__JMPABS__", "jmpabs", 7, 1, 3, 21, "apx"),
+    SetAt("__APX_F__", "apxf", 7, 1, 3, 21, "apx"), // clang's macro for all of APX's sets
+    SetAt("__XSAVEOPT__", "xsaveopt", 0xd, 1, 0, 0, "avx"),
+    SetAt("__XSAVEC__", "xsavec", 0xd, 1, 0, 1, "avx"),
+    SetAt("__XSAVES__", "xsaves", 0xd, 1, 0, 3, "avx"),
+    SetAt("__PTWRITE__", "ptwrite", 0x14, 0, 1, 4),
+    SetAt("__WIDEKL__", "widekl", 0x19, 0, 1, 2),
+    SetAt("__AMX_FP8__", "amx-fp8", 0x1e, 1, 0, 4, "amx"),
+    SetAt("__AMX_AVX512__", "amx-avx512", 0x1e, 1, 0, 7, "amx"),
+    SetAt("__AMX_MOVRS__", "amx-movrs", 0x1e, 1, 0, 8, "amx"),
+    SetAt("__AVX10_1__", "avx10.1", 7, 1, 3, 19, version: 1),
+    SetAt("__AVX10_1_512__", "avx10.1", 7, 1, 3, 19, version: 1), // clang defines it with __AVX10_1__
+    SetAt("__AVX10_2__", "avx10.2", 7, 1, 3, 19, version: 2),
+    SetAt("__AVX10_2_512__", "avx10.2", 7, 1, 3, 19, version: 2), // clang defines it with __AVX10_2__
+]
+
+// The sets of the build's CPU the check reads, in the table's order, each name once.
+List<CpuSet> CheckedSets(NamedCpu cpu) {
+    mut found = List<CpuSet>()
+    mut names = Map<string, int>()
+    for s in CpuSets() {
+        if Has(cpu.Sets, s.Macro) && !names.ContainsKey(s.Name) {
+            names[s.Name] = 1
+            found.Add(s)
+        }
+    }
+
+    return found
+}
+
+// The variables that turn a set off, the nearest first: its class's, those of the classes it derives from beyond the baseline, then the
+// one of every set.
+List<string> SettingsOf(CpuSet s) {
+    mut names = List<string>()
+    for k in IntrinsicClasses() {
+        if k.Name.StartsWith("X86.") && k.Feature != "" && MacroOf(k) == s.Macro {
+            for x in Included(k.Name) {
+                if !Guards("X86.Sse2", x.Name) {
+                    names.Add("KURZ_INTRINSICS_{After(x.Name, 4).ToUpper()}")
+                }
+            }
+        }
+    }
+
+    names.Add(EverySet())
+    return names
+}
+
+string EverySet() => "KURZ_INTRINSICS"
+
+string TurnedOff() => " turned off by "
+
+// What the check's function read: the answers of `cpuid`, the states, the variables of the environment, the top leaf of the CPU, its top
+// leaf past 0x80000000 and XCR0, each read once, and the slots of the line it writes, of the line's length and of whether the next name is
+// the first of its list.
+class CpuReads(mut Map<string, string> Leaves, mut Map<string, string> States, mut Map<string, string> Settings, mut string Top, mut string Extended, mut string Saved, mut string Buffer, mut string At, mut string First)
+
+// Clang's own attributes of a function compiled for x86-64's baseline, in the place of the module's CPU.
+string BaselineAttributes() => "\"target-cpu\"=\"x86-64\" \"target-features\"=\"+cmov,+cx8,+fxsr,+mmx,+sse,+sse2,+x87\""
+
+// R18: the check of a build for a CPU with sets beyond the baseline: where the machine lacks one of them, or the run setting turned one
+// off, it ends the process with `error: cpu-lacks-set (<the CPU>: <its sets>)` and the exit code 1, as the C# emitter's `CpuRead` writes
+// it. The `main` of the C# compiler's module calls it before the runtime starts; here `main` is the runtime's, in an object made once for
+// the baseline or in a text compiled for the CPU, so that the check is a constructor of the module, which the system's start calls before
+// `main` (assumed). It is compiled for the baseline, since it runs before anything says that the CPU has more.
+void CpuCheck(Emit e) {
+    cpu = CpuOf(e.Rt)
+    sets = CheckedSets(cpu)
+    if sets.Count == 0 {
+        return
+    }
+
+    e.Scope = -1
+    r = CpuReads(Map<string, string>(), Map<string, string>(), Map<string, string>(), "", "", "", "", "", "")
+    r.Top = RegisterOf(e, r, 0, 0, 0)
+    mut states = false
+    for s in sets {
+        states = states || s.State != ""
+    }
+
+    if states {
+        // the state the system saves, from XCR0, which `xgetbv` reads only where the CPU says the system turned it on (OSXSAVE)
+        slot = NewSlot(e, "i32")
+        Line(e, "  store i32 0, ptr {slot}")
+        turned = BitOf(e, r, 1, 0, 2, 27)
+        get = Label(e)
+        got = Label(e)
+        Line(e, "  br i1 {turned}, label %{get}, label %{got}")
+        Open(e, get)
+        both = Got(e, "call \{ i32, i32 } asm \"xgetbv\", \"=\{ax},=\{dx},\{cx}\"(i32 0)")
+        low = Got(e, "extractvalue \{ i32, i32 } {both}, 0")
+        Line(e, "  store i32 {low}, ptr {slot}")
+        Line(e, "  br label %{got}")
+        Open(e, got)
+        r.Saved = Got(e, "load i32, ptr {slot}")
+    }
+
+    mut lacks = List<string>()
+    mut missing = List<string>()
+    mut variables = List<string>()
+    for s in sets {
+        mut has = BitOf(e, r, s.Leaf, s.Subleaf, s.Register, s.Bit)
+        if s.Other {
+            has = Got(e, "or i1 {has}, {BitOf(e, r, 7, 1, 3, 14)}")
+        }
+
+        if s.State != "" {
+            has = Got(e, "and i1 {has}, {StateOf(e, r, s.State)}")
+        }
+
+        if s.Version > 0 {
+            version = Got(e, "and i32 {CheckedRegister(e, r, 36, 0, 1)}, 255")
+            has = Got(e, "and i1 {has}, {Got(e, "icmp uge i32 {version}, {s.Version}")}")
+        }
+
+        for v in SettingsOf(s) {
+            OffOf(e, r, v)
+            if !Has(variables, v) && v != EverySet() {
+                variables.Add(v)
+            }
+        }
+
+        lack = Got(e, "xor i1 {has}, true")
+        lacks.Add(lack)
+        mut gone = lack
+        for v in SettingsOf(s) {
+            gone = Got(e, "or i1 {gone}, {OffOf(e, r, v)}")
+        }
+
+        missing.Add(gone)
+    }
+
+    variables.Add(EverySet())
+    CpuLine(e, r, cpu.Name, sets, lacks, missing, variables)
+    Close(e, "define internal void @\"stage1.cpu.check\"() {BaselineAttributes()} uwtable{e.Rt.Probe} \{")
+    Global(e, "@llvm.global_ctors = appending global [1 x \{ i32, ptr, ptr }] [\{ i32, ptr, ptr } \{ i32 65535, ptr @\"stage1.cpu.check\", ptr null }]\n")
+    SettingRead(e)
+}
+
+// The end of the check (section 13): the line and the end of the process where a set is missing. The line names the sets the CPU lacks,
+// then one group for each variable that turned off sets the CPU has, each such set in the group of the nearest variable that is on, the
+// groups apart by `; `.
+void CpuLine(Emit e, CpuReads r, string name, List<CpuSet> sets, List<string> lacks, List<string> missing, List<string> variables) {
+    mut nearest = List<Map<string, string>>()
+    for i in 0..<sets.Count {
+        has = Got(e, "xor i1 {lacks[i]}, true")
+        mut earlier = "false"
+        mut near = Map<string, string>()
+        for v in SettingsOf(sets[i]) {
+            off = OffOf(e, r, v)
+            here = Got(e, "and i1 {off}, {has}")
+            near[v] = Got(e, "and i1 {here}, {Got(e, "xor i1 {earlier}, true")}")
+            earlier = Got(e, "or i1 {earlier}, {off}")
+        }
+
+        nearest.Add(near)
+    }
+
+    report = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {AnyOf(e, missing)}, label %{report}, label %{ok}")
+    Open(e, report)
+    prefix = "error: cpu-lacks-set ({name}: "
+    mut size = prefix.Bytes.Count + 2
+    for s in sets {
+        size = size + 2 + s.Name.Bytes.Count
+    }
+
+    for v in variables {
+        size = size + 2 + TurnedOff().Bytes.Count + v.Bytes.Count
+    }
+
+    r.Buffer = NewSlot(e, "[{size} x i8]")
+    r.At = NewSlot(e, "i64")
+    r.First = NewSlot(e, "i1")
+    Line(e, "  store i64 0, ptr {r.At}")
+    Line(e, "  store i1 true, ptr {r.First}")
+    LineGets(e, r, prefix)
+    for i in 0..<sets.Count {
+        LineNames(e, r, lacks[i], sets[i].Name)
+    }
+
+    // whether the line names a set, which a group follows with `; `
+    wrote = NewSlot(e, "i1")
+    none = Got(e, "load i1, ptr {r.First}")
+    Line(e, "  store i1 {Got(e, "xor i1 {none}, true")}, ptr {wrote}")
+    for v in variables {
+        mut names = List<string>()
+        mut held = List<string>()
+        for i in 0..<sets.Count {
+            of = nearest[i][v] ?? ""
+            if of != "" {
+                names.Add(sets[i].Name)
+                held.Add(of)
+            }
+        }
+
+        after = Whenever(e, AnyOf(e, held))
+        apart = Whenever(e, Got(e, "load i1, ptr {wrote}"))
+        LineGets(e, r, "; ")
+        WheneverEnds(e, apart)
+        Line(e, "  store i1 true, ptr {wrote}")
+        Line(e, "  store i1 true, ptr {r.First}")
+        for i in 0..<names.Count {
+            LineNames(e, r, held[i], names[i])
+        }
+
+        LineGets(e, r, "{TurnedOff()}{v}")
+        WheneverEnds(e, after)
+    }
+
+    LineGets(e, r, ")\n")
+    LineWritten(e, r)
+    Open(e, ok)
+    Line(e, "  ret void")
+}
+
+// A name in the list being written, where the condition holds: after the first of its list it follows `, `.
+void LineNames(Emit e, CpuReads r, string condition, string name) {
+    after = Whenever(e, condition)
+    first = Got(e, "load i1, ptr {r.First}")
+    apart = Whenever(e, Got(e, "xor i1 {first}, true"))
+    LineGets(e, r, ", ")
+    WheneverEnds(e, apart)
+    Line(e, "  store i1 false, ptr {r.First}")
+    LineGets(e, r, name)
+    WheneverEnds(e, after)
+}
+
+// The bytes of a text copied behind what the line holds.
+void LineGets(Emit e, CpuReads r, string text) {
+    Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+    length = text.Bytes.Count
+    from = ConstantAt(e, text)
+    place = Got(e, "load i64, ptr {r.At}")
+    into = Got(e, "getelementptr i8, ptr {r.Buffer}, i64 {place}")
+    Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {into}, ptr {from}, i64 {length}, i1 false)")
+    Line(e, "  store i64 {Got(e, "add i64 {place}, {length}")}, ptr {r.At}")
+}
+
+// The address of a constant string of the module.
+string ConstantAt(Emit e, string text) => After(Constant(e, text), 6).Split(",")[0]
+
+// The line written to standard error and the process ended with 1, through the system's own calls.
+void LineWritten(Emit e, CpuReads r) {
+    count = Got(e, "load i64, ptr {r.At}")
+    if e.Rt.Windows {
+        Use(e, "GetStdHandle", "declare ptr @GetStdHandle(i32)")
+        Use(e, "WriteFile", "declare i32 @WriteFile(ptr, ptr, i32, ptr, ptr)")
+        Use(e, "ExitProcess", "declare void @ExitProcess(i32)")
+        written = NewSlot(e, "i32")
+        handle = Got(e, "call ptr @GetStdHandle(i32 -12)")
+        few = Got(e, "trunc i64 {count} to i32")
+        Line(e, "  call i32 @WriteFile(ptr {handle}, ptr {r.Buffer}, i32 {few}, ptr {written}, ptr null)")
+        Line(e, "  call void @ExitProcess(i32 1)")
+    } else {
+        Use(e, "write", "declare i64 @write(i32, ptr, i64)")
+        Use(e, "_exit", "declare void @_exit(i32)")
+        Line(e, "  call i64 @write(i32 2, ptr {r.Buffer}, i64 {count})")
+        Line(e, "  call void @_exit(i32 1)")
+    }
+
+    Line(e, "  unreachable")
+}
+
+// Opens a block that runs where the condition holds, and gives the label of what follows it, which WheneverEnds opens.
+string Whenever(Emit e, string condition) {
+    yes = Label(e)
+    after = Label(e)
+    Line(e, "  br i1 {condition}, label %{yes}, label %{after}")
+    Open(e, yes)
+    return after
+}
+
+void WheneverEnds(Emit e, string after) {
+    Line(e, "  br label %{after}")
+    Open(e, after)
+}
+
+// Whether one of the conditions holds, of which there is one at least.
+string AnyOf(Emit e, List<string> conditions) {
+    mut any = conditions[0]
+    for i in 1..<conditions.Count {
+        any = Got(e, "or i1 {any}, {conditions[i]}")
+    }
+
+    return any
+}
+
+// An `i32` constant of the low 32 bits of a number, as IR writes it: signed.
+long LowWord(long value) => value >= 2147483648 ? value - 4294967296 : value
+
+// A register of what `cpuid` writes for a leaf, asked once for each leaf.
+string RegisterOf(Emit e, CpuReads r, long leaf, int subleaf, int register) {
+    key = "{leaf}.{subleaf}"
+    mut four = r.Leaves[key] ?? ""
+    if four == "" {
+        four = Got(e, "call \{ i32, i32, i32, i32 } asm \"cpuid\", \"=\{ax},=\{bx},=\{cx},=\{dx},\{ax},\{cx}\"(i32 {LowWord(leaf)}, i32 {subleaf})")
+        r.Leaves[key] = four
+    }
+
+    return Got(e, "extractvalue \{ i32, i32, i32, i32 } {four}, {register}")
+}
+
+// The register where the CPU has the leaf, and 0 where it has not, as LLVM takes it.
+string CheckedRegister(Emit e, CpuReads r, long leaf, int subleaf, int register) {
+    mut has = ""
+    if leaf >= 2147483648 {
+        if r.Extended == "" {
+            r.Extended = RegisterOf(e, r, 2147483648, 0, 0)
+        }
+
+        has = Got(e, "icmp uge i32 {r.Extended}, {LowWord(leaf)}")
+    } else {
+        has = Got(e, "icmp uge i32 {r.Top}, {leaf}")
+        if leaf == 7 && subleaf > 0 {
+            last = CheckedRegister(e, r, 7, 0, 0)
+            has = Got(e, "and i1 {has}, {Got(e, "icmp uge i32 {last}, {subleaf}")}")
+        }
+    }
+
+    value = RegisterOf(e, r, leaf, subleaf, register)
+    return Got(e, "select i1 {has}, i32 {value}, i32 0")
+}
+
+string BitOf(Emit e, CpuReads r, long leaf, int subleaf, int register, int bit) {
+    mut long mask = 1
+    for i in 0..<bit {
+        mask = mask * 2
+    }
+
+    word = CheckedRegister(e, r, leaf, subleaf, register)
+    return Got(e, "icmp ne i32 {Got(e, "and i32 {word}, {LowWord(mask)}")}, 0")
+}
+
+// Whether the system saves the registers of a state: the masks of XCR0 are LLVM's, for AVX with the CPU's own bit of it.
+string StateOf(Emit e, CpuReads r, string state) {
+    known = r.States[state] ?? ""
+    if known != "" {
+        return known
+    }
+
+    mut made = ""
+    if state == "avx" {
+        saved = SavedMask(e, r, 6)
+        made = Got(e, "and i1 {saved}, {BitOf(e, r, 1, 0, 2, 28)}")
+    } else if state == "avx512" {
+        avx = StateOf(e, r, "avx")
+        made = Got(e, "and i1 {avx}, {SavedMask(e, r, 224)}")
+    } else if state == "amx" {
+        made = SavedMask(e, r, 393216)
+    } else {
+        made = SavedMask(e, r, 524288) // APX's extended registers
+    }
+
+    r.States[state] = made
+    return made
+}
+
+string SavedMask(Emit e, CpuReads r, int mask) => Got(e, "icmp eq i32 {Got(e, "and i32 {r.Saved}, {mask}")}, {mask}")
+
+// Whether a variable of the run setting is `0`, each read once.
+string OffOf(Emit e, CpuReads r, string variable) {
+    known = r.Settings[variable] ?? ""
+    if known != "" {
+        return known
+    }
+
+    off = Got(e, "call i1 @\"stage1.cpu.setting\"(ptr {ConstantAt(e, "{variable}\0")})")
+    r.Settings[variable] = off
+    return off
+}
+
+// The function that reads such a variable, as the runtime's own does, compiled for the baseline.
+void SettingRead(Emit e) {
+    mut text = LinuxSettingIr()
+    if e.Rt.Windows {
+        declared = "declare i32 @GetEnvironmentVariableA(ptr, ptr, i32)"
+        Use(e, "GetEnvironmentVariableA", declared)
+        text = WindowsSettingIr().Replace("{declared}\n", "")
+    } else {
+        Use(e, "getenv", "declare ptr @getenv(ptr)")
+    }
+
+    mut code = e.Code
+    e.Code = ""
+    code = "{code}{text.Replace("@kz.cpu.setting(", "@\"stage1.cpu.setting\"(").Replace(" uwtable \{", " {BaselineAttributes()} uwtable{e.Rt.Probe} \{")}\n"
+    e.Code = code
+}

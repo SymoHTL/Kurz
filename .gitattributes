@@ -1,0 +1,4 @@
+# A corpus expectation is compared byte for byte, so a case that expects a carriage-return byte
+# marks its path `-text` here; knowledge/git-stores-a-lone-carriage-return-as-binary.md says what
+# git was seen to do with such a file, and with CRLF.
+* text=auto eol=lf

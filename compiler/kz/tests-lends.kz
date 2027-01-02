@@ -1,0 +1,56 @@
+// A field lent to the block of an `attempt` and the end of a call by `fail` (lends.kz; U71, U72): the code that both write. Which program is an
+// error is held program by program by the tests of the C# compiler (`LendTests`), whose table stage 1 reads too.
+
+// An actor with a list that it lends and the members.
+string DeskWith(string members) => "actor Desk \{\n    mut List<int>? kept = null\n    pub int Lend() => attempt lend kept \{ 1 } else \{ Crashed => 0 }\n{members}}\n"
+
+// What stage 1 says of the program, with the part of the standard library that a crash reads, and whether its module holds `part`.
+string DeskSays(string program, string part) => StdVerdict("{program}desk = spawn Desk()\ndesk.Lend()\n", CrashLibrary(), part)
+
+test "the block runs in the heap of the lent value, which the actor takes back at its end (U71)" {
+    plain = DeskWith("")
+    check(DeskSays(plain, " = call ptr @\"rt.common.LendNew.\"(ptr @\"stage1.attempt.name\", ptr ") == "ok")
+    check(DeskSays(plain, "  call void @\"rt.common.LendBack.\"(ptr %a0)") == "ok")
+    check(DeskSays(plain, "  call void @\"rt.common.LendKept.\"(ptr ") == "ok")
+    check(DeskSays(plain, "  %lent = call ptr @\"std.HeapCurrent.\"()\n") == "ok")
+    // the control: an `attempt` that is lent nothing runs in a heap made for it
+    own = "actor Desk \{\n    pub int Lend() => attempt \{ 1 } else \{ Crashed => 0 }\n}\n"
+    check(DeskSays(own, " = call ptr @\"rt.common.AttemptNew.\"(ptr @\"stage1.attempt.name\")") == "ok")
+    check(DeskSays(own, "rt.common.Lend").StartsWith("not in the module"))
+}
+
+test "a block that lends inside the block of an `attempt` is `lend-target` there, and a name of the field before it `lent-read` (U71)" {
+    nested = "    pub int Ask() => attempt \{ attempt lend kept \{ 1 } else \{ Crashed => 0 } } else \{ Crashed => 0 }\n"
+    check(DeskSays(DeskWith(nested), "").StartsWith("a.kz 4 lend-target"))
+    asked = "    pub int Ask() => attempt \{\n        if kept == null \{\n            return 1\n        }\n        attempt lend kept \{ 1 } else \{ Crashed => 0 }\n    } else \{ Crashed => 0 }\n"
+    check(DeskSays(DeskWith(asked), "").StartsWith("a.kz 5 lent-read"))
+}
+
+test "`null` given to a lent field frees the heap of its value (U71)" {
+    check(DeskSays(DeskWith("    pub void Close() \{\n        kept = null\n    }\n"), "  call void @\"rt.common.LendFreed.\"(ptr ") == "ok")
+    check(DeskSays(DeskWith("    pub void Close() \{\n        this.kept = null\n    }\n"), "  call void @\"rt.common.LendFreed.\"(ptr ") == "ok")
+    check(DeskSays(DeskWith(""), "rt.common.LendFreed").StartsWith("not in the module"))
+}
+
+test "`fail` ends the message without a result, and a call inside the actor raises it (U72)" {
+    fails = "    pub int Run(int n) => attempt \{ 10 / n } else \{ Crashed c => fail c }\n"
+    check(DeskSays(DeskWith(fails), "  call void @\"rt.common.CallFails.\"()\n") == "ok")
+    // the code of a message is made for a call that sends it
+    sent = "{DeskWith(fails)}first = spawn Desk()\nprint(first.Run(1))\n"
+    check(DeskSays(sent, " = call i1 @\"rt.common.FailTaken.\"()\n") == "ok")
+    check(DeskSays(sent, "  call void @\"rt.common.CallFailed.\"(ptr ") == "ok")
+    check(DeskSays(DeskWith(fails), "rt.common.FailRaised").StartsWith("not in the module"))
+    check(DeskSays(DeskWith("{fails}    pub int Twice(int n) => Run(n) + Run(n)\n"), "  call void @\"rt.common.FailRaised.\"(") == "ok")
+    // the control: a method with no `fail` asks for none
+    plain = DeskWith("    pub int Run(int n) => attempt \{ 10 / n } else \{ Crashed c => 0 }\n")
+    check(DeskSays("{plain}first = spawn Desk()\nprint(first.Run(1))\n", "rt.common.FailTaken").StartsWith("not in the module"))
+}
+
+test "a use of a lent field is found through parentheses, and no member or argument of its name is one (U71)" {
+    check(DeskSays(DeskWith("    pub bool Ask() => ((kept)) == null\n"), "") == "ok")
+    check(DeskSays(DeskWith("    pub bool Ask() => null != (this.kept)\n"), "") == "ok")
+    check(DeskSays(DeskWith("    pub int Ask() => ((kept))?.Count ?? 0\n"), "").StartsWith("a.kz 4 lent-read: `kept` is lent to the block of `attempt lend kept` at line 3,"))
+    check(DeskSays(DeskWith("    pub int Ask() => Of(kept)\n    int Of(List<int>? l) => l?.Count ?? 0\n"), "").StartsWith("a.kz 4 lent-read"))
+    check(DeskSays(DeskWith("    pub string Ask() => \"a \{kept != null} \{kept}\"\n"), "").StartsWith("a.kz 4 lent-read"))
+    check(DeskSays("data Shelf(List<int> kept)\n{DeskWith("    pub int Ask() => Shelf(kept: [1]).kept.Count\n")}", "") == "ok")
+}

@@ -1,0 +1,711 @@
+// ---- the samples of documentation (chapter 20, Y19) -----------------------------------------------------------------------------
+//
+// The fenced blocks of a program's `///` comments with no mark of a language or marked `kurz`. `stage1 test` builds and runs each as a program of its own, as the
+// C# compiler's `DocSamples` does: the files of the program without their tests and their values for the run, and the sample as files of the same name behind
+// them, its declarations in one and its statements in the one test of the other, each on the lines it has in the file.
+
+// A block: the file that holds it, the line of its opening fence there, what its test is called, its text, each line without its `///`, the id that its mark
+// `error <id>` names, "" where it has none, and what is wrong with its mark or its fence, in the words of its failure, "" where nothing is.
+data DocSample(string File, int Line, string Name, string Text, string Id, string Problem)
+
+// A line of documentation, its number in its file and what follows its `///`.
+data DocLine(int Line, string Text)
+
+// A block as its comment writes it: the line of its opening fence, the words after it, its text, and whether a line closes it.
+data DocBlock(int Line, string Mark, string Text, bool Closed)
+
+// ---- the blocks of a file ----
+
+// The samples of a program that compiles, in the order of its files and lines, as entries after its tests: each is named after what its comment documents,
+// `"Add (line 12)"`, and after its file too where `files` holds, `shop/math.kz: "Add (line 12)"`, has no tag and no skip, and has the bound of a test that writes none.
+List<TestEntry> SamplesOf(List<Source> sources, bool files) {
+    mut found = List<TestEntry>()
+    mut TopReader? reader = null
+    for i in 0..<sources.Count {
+        source = sources[i]
+        if source.Folder != "" {
+            continue
+        }
+
+        mut blocks = List<DocBlock>()
+        mut ends = List<int>() // the last line of the comment of each
+        for comment in DocComments(DocLines(source.Text)) {
+            for block in DocBlocks(comment) {
+                blocks.Add(block)
+                ends.Add(comment[comment.Count - 1].Line)
+            }
+        }
+
+        if blocks.Count == 0 {
+            continue
+        }
+
+        reads = reader ?? TopReaderOf(sources)
+        reader = reads
+        names = NamesBehind(reads, i, ends)
+        before = files ? "{source.Path}: " : ""
+        for k in 0..<blocks.Count {
+            match SampleIn(source.Path, blocks[k], names[k]) {
+                DocSample sample => found.Add(TestEntry(0, "{before}\"{sample.Name}\"", "{before}{sample.Name}", List<string>(), null, 0, WholeTest, List<SnapshotEntry>(), PlainBound(), source.Path, sample.Line, Sample: sample))
+                null => {}
+            }
+        }
+    }
+
+    return found
+}
+
+// The lines of documentation of a file: a comment that is the first text of its line and starts with three `/` and no fourth. A line inside a literal is none.
+List<DocLine> DocLines(Bytes text) {
+    mut lines = List<DocLine>()
+    whole = string.FromUtf8Lossy(text[MarkEnd(text)..<text.Count])
+    if !whole.Contains("///") {
+        return lines
+    }
+
+    tokens = Lex(text, 1, MarkEnd(text)) else {
+        Fail => return lines // of no program that compiles
+    }
+    mut start = MarkEnd(text)
+    mut line = 0
+    mut at = 0
+    mut end = 0 // where the tokens before the line end
+    for written in whole.Split("\n") {
+        line = line + 1
+        while at < tokens.Count && tokens[at].At < start {
+            end = Max(end, EndOf(tokens[at]))
+            at = at + 1
+        }
+
+        said = written.Trim()
+        if end <= start && said.StartsWith("///") && !said.StartsWith("////") {
+            lines.Add(DocLine(line, After(written, (written.IndexOf("///") ?? 0) + 3).Replace("\r", "")))
+        }
+
+        start = start + written.Bytes.Count + 1
+    }
+
+    return lines
+}
+
+// The comments: lines of documentation one after the other.
+List<List<DocLine>> DocComments(List<DocLine> lines) {
+    mut comments = List<List<DocLine>>()
+    mut from = 0
+    for i in 0..<lines.Count {
+        if i + 1 == lines.Count || lines[i + 1].Line != lines[i].Line + 1 {
+            comments.Add(lines[from..i])
+            from = i + 1
+        }
+    }
+
+    return comments
+}
+
+// The fenced blocks of a comment, as CommonMark reads them: a line of three or more backticks or tildes, the words after it, which hold no backtick after a
+// fence of backticks, and the lines to one of at least as many of the same character alone, or to the comment's end; each without the space after its `///`
+// and without the spaces and tabs that its fence has. A fence stands at any indentation, and its end at most three deeper.
+List<DocBlock> DocBlocks(List<DocLine> comment) {
+    mut blocks = List<DocBlock>()
+    mut i = 0
+    while i < comment.Count {
+        text = Commented(comment[i])
+        indent = SpacesOf(text)
+        fence = FenceLength(text, indent)
+        opened = comment[i].Line
+        i = i + 1
+        if fence < 3 {
+            continue
+        }
+
+        mark = After(text, indent + fence)
+        sign = text.Bytes[indent]
+        if sign == 96 && mark.Contains("`") {
+            continue
+        }
+
+        mut held = List<string>()
+        while i < comment.Count && !ClosesFence(Commented(comment[i]), sign, fence, indent + 3) {
+            line = Commented(comment[i])
+            held.Add(After(line, Min(indent, SpacesOf(line))))
+            i = i + 1
+        }
+
+        blocks.Add(DocBlock(opened, mark.Trim(), string.Join("\n", held), i < comment.Count))
+        i = i + 1
+    }
+
+    return blocks
+}
+
+int Min(int a, int b) => a < b ? a : b
+
+string Commented(DocLine line) => line.Text.StartsWith(" ") ? After(line.Text, 1) : line.Text
+
+// The spaces and tabs a line starts with.
+int SpacesOf(string text) {
+    bytes = text.Bytes
+    mut at = 0
+    while at < bytes.Count && (bytes[at] == 32 || bytes[at] == 9) {
+        at = at + 1
+    }
+
+    return at
+}
+
+// How many backticks, or tildes, stand at the place, one after the other.
+int FenceLength(string text, int from) {
+    bytes = text.Bytes
+    mut at = from
+    while at < bytes.Count && (bytes[at] == 96 || bytes[at] == 126) && bytes[at] == bytes[from] {
+        at = at + 1
+    }
+
+    return at - from
+}
+
+bool ClosesFence(string line, byte mark, int fence, int deepest) {
+    indent = SpacesOf(line)
+    count = FenceLength(line, indent)
+    return indent <= deepest && count >= fence && line.Bytes[indent] == mark && After(line, indent + count).Trim() == ""
+}
+
+// The sample of a block by the words of its mark, which spaces, tabs and commas part: null for another language. `kurz`, `error <id>` and both are a sample's, and
+// any other words after them a mark that fails its block, so that no block marked for this run is passed over; so does a fence that no line closes, since a
+// line that is no `///` cuts a block in two and the checks after it would not run.
+DocSample? SampleIn(string file, DocBlock block, string documented) {
+    mut words = List<string>()
+    for word in block.Mark.Replace("\t", " ").Replace(",", " ").Split(" ") {
+        if word != "" {
+            words.Add(word)
+        }
+    }
+
+    first = words.Count == 0 ? "" : words[0]
+    misspelt = IsMisspeltKurz(first)
+    rest = misspelt || first == "kurz" ? words[1..<words.Count] : words
+    if first != "" && first != "error" && rest.Count == words.Count {
+        return null
+    }
+
+    marked = rest.Count == 0 || (rest.Count == 2 && rest[0] == "error")
+    mut problem = ""
+    if misspelt {
+        problem = "the mark `{first}` is a misspelt `kurz`: write `kurz`, or no mark at all"
+    } else if !marked {
+        problem = "the mark `{block.Mark}` is not `kurz`, `error <id>` or `kurz error <id>`"
+    } else if !block.Closed {
+        problem = "no line of the comment closes the fence of this sample: each line of a sample starts with `///`, an empty one too"
+    }
+
+    at = "line {block.Line}"
+    return DocSample(file, block.Line, documented == "" ? at : "{documented} ({at})", block.Text, problem == "" && rest.Count == 2 ? rest[1] : "", problem)
+}
+
+// Whether a mark's first word is `kurz` misspelt, which fails its block where the name of another language leaves it out: the word in other letters' case, `kz`, or
+// one letter wrong: changed, missing, added, or two neighbours swapped.
+bool IsMisspeltKurz(string word) {
+    wants = "kurz".Chars
+    has = word.ToLower().Chars
+    count = word.Chars.Count
+    if word == "kurz" || Max(count, 4) - Min(count, 4) > 1 {
+        return word.ToLower() == "kz"
+    }
+
+    // what is left of both words between the letters they start and end with alike
+    mut start = 0
+    while start < Min(has.Count, 4) && has[start] == wants[start] {
+        start = start + 1
+    }
+
+    mut end = 0
+    while end < Min(has.Count, 4) - start && has[has.Count - 1 - end] == wants[3 - end] {
+        end = end + 1
+    }
+
+    left = has.Count - start - end
+    wanted = 4 - start - end
+    return (left <= 1 && wanted <= 1) || (left == 2 && wanted == 2 && has[start] == wants[start + 1] && has[start + 1] == wants[start])
+}
+
+// ---- what a comment documents ----
+
+// What stands behind each comment of a file that ends at one of the lines: the name of the first text there that is no comment, "" where it has none, and for
+// a file whose statements cannot be read, whose samples run all the same.
+List<string> NamesBehind(TopReader files, int i, List<int> ends) {
+    lines = string.FromUtf8Lossy(files.Sources[i].Text).Split("\n")
+    mut names = List<string>()
+    read = TopsRead(files, i) else {
+        Fail => {
+            for end in ends {
+                names.Add("")
+            }
+
+            return names
+        }
+    }
+    for end in ends {
+        mut at = end
+        while at < lines.Count && (lines[at].Trim() == "" || lines[at].Trim().StartsWith("//")) {
+            at = at + 1
+        }
+
+        names.Add(at < lines.Count ? Documented(read, files.Parts[i].First + at) : "")
+    }
+
+    return names
+}
+
+// The name of the function, the type or the member that starts at the line, a member's after its type's and a dot; "" where none does.
+string Documented(FileTops file, int line) {
+    c = file.At
+    for k in 0..<file.Tops.Count {
+        c.Pos = file.Tops[k].At
+        next = k + 1 < file.Tops.Count ? c.Tokens[file.Tops[k + 1].At].Line : line + 1
+        if line < Peek(c).Line || line >= next {
+            continue
+        }
+
+        name = file.Tops[k].Code ? "" : TopName(c, file.Tops[k])
+        if line == Peek(c).Line {
+            return name
+        }
+
+        member = name != "" && HasMembers(c) ? MemberAt(c, line) : ""
+        return member == "" ? InnerDocumented(c, line) : "{name}.{member}"
+    }
+
+    return ""
+}
+
+// F20: the name, as a trace has it, of the function that a block declares at the line, among those the parse of the file took out of it; "" where none starts, for one of
+// a test, which has no name a sample can take, and for one of a template, which stands on the line of the use (J4).
+string InnerDocumented(Cursor c, int line) {
+    found = c.Words.Taken?.Found ?? List<TakenFunction>()
+    for f in found {
+        if f.Tokens[0].Line == line && !f.Place.InTest && (f.Place.Template || !f.Place.Renamed) {
+            return "{OutOfFolder(f.Place.Owner)}.{OutOfFolder(f.Place.Name)}"
+        }
+    }
+
+    return ""
+}
+
+// The name that the statement at the cursor declares, for an `impl` block the name of the type it is for; "" for a keyword, a test and state.
+string TopName(Cursor c, TopAt top) {
+    if OpensCache(c) {
+        return PeekAt(c, 1).Text
+    }
+
+    named = PieceNamed(c, top)
+    if named.Kind != PieceKind.Named || c.Words.Starts.ContainsKey("{c.Pos}") {
+        return ""
+    }
+
+    return named.Names[PeekAt(c, Unmarked(c, 0)).Text == "impl" ? 1 : 0]
+}
+
+// The place after the words that stand before a declaration, `at` tokens on.
+int Unmarked(Cursor c, int at) {
+    mut k = at
+    while PeekAt(c, k).Kind == Tk.Text || Has(["pub", "prot", "internal", "closed", "extern", "naked", "static", "mut", "virtual", "override"], PeekAt(c, k).Text) {
+        k = k + 1
+    }
+
+    return k
+}
+
+bool HasMembers(Cursor c) => Has(["class", "interface", "actor", "data", "enum", "flags", "impl"], PeekAt(c, Unmarked(c, 0)).Text)
+
+// The name of the member of the type at the cursor that starts at the line, "" where none does.
+string MemberAt(Cursor c, int line) {
+    values = Has(["enum", "flags"], PeekAt(c, Unmarked(c, 0)).Text)
+    mut deep = 0
+    mut open = false
+    mut k = 0
+    while PeekAt(c, k).Kind != Tk.End && PeekAt(c, k).Line <= line {
+        t = PeekAt(c, k)
+        if open && deep == 1 && t.Line == line && !Ends(t) {
+            before = PeekAt(c, k - 1)
+            return Ends(before) || IsSign(before, "\{") || (values && IsSign(before, ",")) ? values ? t.Text : MemberName(c, k) : ""
+        }
+
+        deep = deep + Nests(t)
+        open = open || (deep == 1 && IsSign(t, "\{"))
+        if open && deep == 0 {
+            return ""
+        }
+
+        k = k + 1
+    }
+
+    return ""
+}
+
+// The name of the field, the method or the constructor `at` tokens on.
+string MemberName(Cursor c, int at) {
+    k = Unmarked(c, at)
+    if IsSign(PeekAt(c, k + 1), "(") {
+        return OutOfFolder(PeekAt(c, k).Text)
+    }
+
+    n = TypeLength(c, k)
+    named = PeekAt(c, k + n)
+    return n > 0 && named.Kind == Tk.Word ? OutOfFolder(named.Text) : ""
+}
+
+// ---- the program of a sample ----
+
+// What the builds of a run's samples share: the sources of the program without its tests and its values for the run, the names of those values, the grants, the
+// runtime, whether a lint fails a build, and the run's seed.
+data SampleWork(List<Source> Sources, List<string> Values, List<string> Allow, Runtime Rt, bool Fatal, ulong Seed)
+
+// The sources of a sample's program, the first line of the sample among the program's, what no sample holds, refused, the lines of its snapshots, and the error
+// of a text whose statements could not be parted, which stands in the program whole, null elsewhere.
+data SampleProgram(List<Source> Sources, int First, List<Refusal> Refused, List<int> Snapshots, Refusal? Unparted)
+
+SampleWork SampleWorkOf(List<Source> sources, List<RunEntry> values, List<string> allow, Runtime rt, bool fatal, ulong seed) {
+    reader = TopReaderOf(sources)
+    mut plain = List<Source>()
+    for i in 0..<sources.Count {
+        plain.Add(sources[i].Folder == "" ? Untested(reader, i) : sources[i])
+    }
+
+    mut names = List<string>()
+    for value in values {
+        names.Add(value.Id)
+    }
+
+    return SampleWork(plain, names, allow, rt with { Counts = false, Fuzz = null }, fatal, seed)
+}
+
+// That of a run, null where it picks no sample.
+SampleWork? SampleWorkFor(Module made, List<Source> sources, List<string> allow, Runtime rt, TestChoice choice, bool fatal, ulong seed) {
+    for test in made.Tests {
+        if test.Sample != null && Picks(choice, test) {
+            return SampleWorkOf(sources, made.Runs ?? List<RunEntry>(), allow, rt, fatal, seed)
+        }
+    }
+
+    return null
+}
+
+// The file without its tests and its values for the run, whose places stay empty.
+Source Untested(TopReader reader, int i) {
+    source = reader.Sources[i]
+    read = TopsRead(reader, i) else {
+        Fail => return source
+    }
+    c = read.At
+    mut gone = List<List<Token>>()
+    for k in 0..<read.Tops.Count {
+        c.Pos = read.Tops[k].At
+        if IsTestHead(c) || OpensRunValue(c) {
+            gone.Add(read.Written[k])
+        }
+    }
+
+    return gone.Count == 0 ? source : source with { Text = Emptied(source.Text, gone) }
+}
+
+bool IsTestHead(Cursor c) => IsWord(Peek(c), "test") && IsString(PeekAt(c, 1))
+
+// The text with a space for every byte of the statements but its line feeds.
+Bytes Emptied(Bytes text, List<List<Token>> statements) {
+    mut made = text
+    for tokens in statements {
+        mut to = 0
+        for t in tokens {
+            to = Ends(t) ? to : EndOf(t)
+        }
+
+        for at in Min(StartOf(tokens), to)..<to {
+            if made[at] != 10 {
+                made[at] = 32
+            }
+        }
+    }
+
+    return made
+}
+
+// Where the first token of a statement stands, past the ends of lines before it, which have no place of their own.
+int StartOf(List<Token> tokens) {
+    for t in tokens {
+        if !Ends(t) {
+            return t.At
+        }
+    }
+
+    return 0
+}
+
+SampleProgram SampledProgram(SampleWork work, DocSample sample) {
+    mut sources = List<Source>()
+    mut library = List<Source>()
+    mut home = Source(sample.File, Bytes(), "")
+    mut at = -1
+    for s in work.Sources {
+        if s.Folder != "" {
+            library.Add(s)
+            continue
+        }
+
+        if s.Path == sample.File {
+            home = s
+            at = sources.Count
+        }
+
+        sources.Add(s)
+    }
+
+    mut text = Bytes()
+    while text.Count < sample.Line {
+        text.Add(10)
+    }
+
+    text.AddRange(sample.Text.Bytes) // without the end of its last line: a statement that stops there stops at the end of the file
+    whole = home with { Text = text, Uses = at }
+    own = sources.Count
+    mut plain = sources
+    plain.Add(whole)
+    plain.AddRange(library)
+    parts = Parts(plain)
+    first = parts[own].First
+    read = TopsRead(TopReaderOf(plain), own) else {
+        Fail f => return SampleProgram(plain, first, List<Refusal>(), List<int>(), Refusal(OwnLine(parts, f.Line), f.Id, ReportLine(parts, f))) // the build of the text as it stands gives its errors
+    }
+    c = read.At
+    mut code = List<List<Token>>()
+    mut rest = read.Uses
+    mut gone = List<List<Token>>()
+    mut refused = List<Refusal>()
+    mut snapshots = List<int>()
+    for k in 0..<read.Tops.Count {
+        c.Pos = read.Tops[k].At
+        tokens = read.Written[k]
+        line = Peek(c).Line - first + 1
+        if read.Tops[k].Code && code.Count == 0 && StartsMock(c) {
+            refused.Add(SampleRefusal(sample, line, "syntax", "`mock X with Y` stands in a `test` block, and in no sample of documentation (Y9, Y19)"))
+            gone.Add(tokens)
+        } else if read.Tops[k].Code {
+            code.Add(tokens)
+            last = tokens[tokens.Count - 1].Line
+            for s in c.Words.Snapshots {
+                if s.Line >= Peek(c).Line && s.Line <= last {
+                    snapshots.Add(s.Line - first + 1)
+                }
+            }
+        } else if IsTestHead(c) {
+            refused.Add(SampleRefusal(sample, line, "syntax", "a sample of documentation is a test itself: write the statements of the `test` without it (Y19)"))
+            gone.Add(tokens)
+        } else if OpensRunValue(c) {
+            refused.Add(SampleRefusal(sample, line, "syntax", "a sample of documentation is a test itself: `per run` stands at the top level of a file (Y19)"))
+            gone.Add(tokens)
+        } else {
+            rest.Add(tokens)
+        }
+    }
+
+    bare = Emptied(text, gone)
+    if rest.Count > 0 {
+        sources.Add(whole with { Text = Emptied(bare, code) })
+        at = own
+    }
+
+    opens = code.Count == 0 ? text.Count : StartOf(code[0])
+    body = Emptied(bare, rest)
+    mut tested = body[0..<opens]
+    tested.AddRange("test \"{sample.Name}\" \{ ".Bytes)
+    tested.AddRange(body[opens..<body.Count])
+    tested.AddRange("\n}\n".Bytes)
+    sources.Add(whole with { Text = tested, Uses = at })
+    sources.AddRange(library)
+    return SampleProgram(sources, first, refused, snapshots, null)
+}
+
+Refusal SampleRefusal(DocSample sample, int line, string id, string text) => Refusal(line, id, "{sample.File}:{line}: {id}: {text}")
+
+// ---- the build and the run of a sample ----
+
+// A sample built: the result that its build decides, null where its program runs, and the program.
+data SampleBuilt(TestRan? Ended, string Path)
+
+// The result of a sample that no process runs, the same under every seed and in every order.
+SampleBuilt SampleStill(List<string> words) => SampleBuilt(TestRan(words.Count == 0, words, "", "", Still: true), "")
+
+SampleBuilt SampleUnmade(string why) => SampleStill(Headed("the sample cannot be built or run:", LinesOf(why)))
+
+// The sample built into a folder of its own. One marked `error <id>` passes where its build gives errors and each has that id.
+SampleBuilt SampleMade(SampleWork work, DocSample sample, string folder) {
+    if sample.Problem != "" {
+        return SampleStill([sample.Problem])
+    }
+
+    Directory.Create(folder) else {
+        IoError x => return SampleUnmade("{x}")
+    }
+    windows = work.Rt.Windows
+    program = SampledProgram(work, sample)
+    built = SourcesBuilt(program.Sources, work.Rt, work.Allow, work.Fatal, work.Seed, program.First)
+    mut refused = SampleRefusals(sample, program, built.Refused)
+    match program.Unparted {
+        Refusal unparted => {
+            if refused.Count == 0 {
+                refused.Add(unparted) // the build gives errors of its own as a rule, in the words of a program
+            }
+        }
+        null => {}
+    }
+
+    path = windows ? "{folder}/program.exe" : "{folder}/program"
+    mut given = "the sample compiles"
+    match built.Made {
+        Module made => {
+            if refused.Count == 0 && made.Tests.Count != 1 {
+                return SampleUnmade("its program has {made.Tests.Count} tests in place of one") // no test of the program stands in for the sample
+            }
+
+            if refused.Count == 0 && (sample.Id == "" || sample.Id == "asm-refused") {
+                programs = ProgramsWanted(made, [0], path, windows)
+                failed = ProgramsFailed(programs, work.Rt, folder, 1, null)
+                if failed != null {
+                    refused = AsmsAmong(programs, work.Rt, failed)
+                    if refused.Count == 0 && sample.Id == "" {
+                        return SampleUnmade(FailureText(failed.What, failed.Note, failed.Help))
+                    }
+
+                    given = "{failed.What}: {failed.Note}"
+                }
+            }
+        }
+        null => {}
+    }
+
+    if sample.Id == "" && refused.Count == 0 {
+        return SampleBuilt(null, path)
+    }
+
+    mut words = List<string>()
+    if sample.Id == "" {
+        for r in refused {
+            words.AddRange(LinesOf(r.Line))
+        }
+
+        words = Headed("the sample does not compile:", words)
+        words.AddRange(SampleHelp(work.Values, refused))
+        return SampleBuilt(TestRan(false, words, "", "", Still: true, Refused: true), "")
+    }
+
+    mut each = refused.Count > 0
+    for r in refused {
+        each = each && r.Id == sample.Id
+        words.AddRange(LinesOf("got: {r.Line}"))
+    }
+
+    if each {
+        return SampleStill(List<string>())
+    }
+
+    mut told = ["expected: error {sample.Id}"]
+    told.AddRange(refused.Count > 0 ? words : LinesOf("got: {given}"))
+    return SampleStill(told)
+}
+
+// What refuses the sample, in the order of its lines, each once: its two files read the same `use` lines.
+List<Refusal> SampleRefusals(DocSample sample, SampleProgram program, List<Refusal> built) {
+    mut all = built
+    all.AddRange(program.Refused)
+    for line in program.Snapshots {
+        mut told = false
+        for r in built {
+            told = told || (r.Own == line && r.Id == "snapshot-outside")
+        }
+
+        if !told {
+            all.Add(SampleRefusal(sample, line, "snapshot-outside", "`check snapshot(...)` stands in a `test` block, and in no sample of documentation (Y20, Y19)"))
+        }
+    }
+
+    all.SortBy(r => r.Own)
+    mut once = List<Refusal>()
+    for r in all {
+        if once.Count == 0 || once[once.Count - 1].Line != r.Line {
+            once.Add(r)
+        }
+    }
+
+    return once
+}
+
+// What to change in a sample whose errors come of the rules of samples: one that reads a value for the run, and text that is no Kurz.
+List<string> SampleHelp(List<string> values, List<Refusal> refused) {
+    mut help = List<string>()
+    for value in values {
+        for r in refused {
+            line = "help: `{value}` is a value for the run (`per run`), which the tests read and a sample does not"
+            if r.Id == "unknown-name" && r.Line.Contains("`{value}`") && !help.Contains(line) {
+                help.Add(line)
+            }
+        }
+    }
+
+    for r in refused {
+        line = "help: a block that is no Kurz carries the name of its language after the fence, as in ```text"
+        if r.Id == "syntax" && !help.Contains(line) {
+            help.Add(line)
+        }
+    }
+
+    return help
+}
+
+// The process of a built sample, which runs its one test, in the copy of the folder under `--mutate` (Y21).
+TestRan SampleRan(TestEntry test, DocSample sample, string path, ChildAsked asked, TestHands hands, CaseRoom? place = null) {
+    run = hands.Run(path, asked, test.Bound, place)
+    if run.Refused != "" {
+        return SampleUnmade(run.Refused).Ended ?? TestRan(false, List<string>(), "", "")
+    }
+
+    return TestResultOf(run, test with { Written = "\"{sample.Name}\"" }, asked.Seed, 0) with { Unread = StoppedByFile(run) }
+}
+
+// Each sample of a run is built once, by the first lane that comes to it: `Makers` knows whose `SampleMaker` that is, and `Own` is the one of the lane, so that
+// two samples are built beside one another and a lane that comes to one under way waits. A maker serves the whole lane, since an actor lives until the
+// one that spawned it ends, and reads code, on the stack the command has (CompilerRun).
+data SamplesAsked(SampleMakers Makers, SampleMaker Own)
+
+actor SampleMaker(SampleWork Work, string Place) stack 64mb {
+    mut Map<int, SampleBuilt> made = Map<int, SampleBuilt>()
+
+    pub SampleBuilt Of(int at, DocSample sample) within 87600h {
+        match made[at] {
+            SampleBuilt built => return built
+            null => {}
+        }
+
+        built = SampleMade(Work, sample, SampleFolder(Place, at))
+        made[at] = built
+        return built
+    }
+}
+
+actor SampleMakers {
+    mut Map<int, SampleMaker> makers = Map<int, SampleMaker>()
+
+    pub SampleMaker First(int at, SampleMaker own) within 87600h {
+        maker = makers[at] ?? own
+        makers[at] = maker
+        return maker
+    }
+}
+
+// The build of the sample by the lane that came to it first.
+SampleBuilt BuiltOnce(SamplesAsked? samples, int at, DocSample sample) {
+    match samples {
+        SamplesAsked asked => return asked.Makers.First(at, asked.Own).Of(at, sample)
+        null => return SampleUnmade("the run has no sample") // no run without them picks one
+    }
+}
+
+string SampleFolder(string place, int at) => "{place}/sample-{at}"

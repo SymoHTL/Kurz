@@ -1,0 +1,9 @@
+// expect: throws contract-failed at 6
+// | 2
+// build: release
+// rules: I2
+
+int Half(int n) requires n % 2 == 0 => n / 2
+
+print(Half(4))
+print(Half(3))

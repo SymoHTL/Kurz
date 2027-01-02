@@ -1,0 +1,11 @@
+// expect: error unknown-name at 11
+// allow: keywords
+// rules: J7
+
+keyword show <name c> {
+    print(c)
+    print(c + 1)
+}
+
+// `missing` names nothing where the use stands, so the slot `c` reads nothing: one error, at the use
+show missing

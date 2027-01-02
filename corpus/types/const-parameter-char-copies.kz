@@ -1,0 +1,22 @@
+// expect: output
+// | 1 true false false
+// | 2 false true false
+// | 3 false false true
+// | 4 false false false
+// | 5 false false false
+// rules: T35
+
+// each constant makes a copy of its own, for the characters a name in the build cannot hold as they are too, and so does its lambda
+void Show<const char C>(int n) {
+    quote = C == '"'
+    mark = C == '\''
+    zero = C == '\0'
+    f = () => "{n} {quote} {mark} {zero}"
+    print(f())
+}
+
+Show<'"'>(1)
+Show<'\''>(2)
+Show<'\0'>(3)
+Show<'\\'>(4)
+Show<'/'>(5)

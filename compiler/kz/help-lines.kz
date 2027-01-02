@@ -1,0 +1,643 @@
+// ---- the help line under an error -----------------------------------------------------------------------------------------
+
+// The text of an error with its help line, which stands behind the text's end (`Fail`), or the text alone where there is none.
+string WithHelp(string text, string help) => help == "" ? text : "{text}{HelpMark()}{help}"
+
+string HelpMark() => "\n  help: "
+
+// The text of an error without its help line.
+string WithoutHelp(string text) => text.Split(HelpMark())[0]
+
+// An error as it is written: its text, and on the line below what to do about it: what its place gave (WithHelp), or for `nullable-unchecked` how to
+// check (section 4), as the C# compiler's `Diagnostic.Help` gives it.
+string Helped(Fail f) =>
+    f.Id == "nullable-unchecked" && !f.Text.Contains(HelpMark()) ? WithHelp(f.Text, "check it with `!= null`, or give a value for null with `??`") : f.Text
+
+// N9: the help line of a change that a call in its line refused: that call can set the path to `null`, and it runs into a variable first (section 4), the call
+// (`e.EndedBy`, `e.WeakBy`) and the path as the source writes them, or "a call in this line" where what ended the check last is no call of a function or a
+// method (section 4, an assumption there) or stands in a form that SourcesOf does not write, as the C# checker's `EndedHelp` writes it. `name` is the member
+// that is read from the path, "." for one whose name the place does not know, and the empty string for a write of an item.
+string EndedHelp(Emit e, Expr path, string name) {
+    mut Expr? ran = null
+    ended = WayKind(e, path) == 4 ? e.WeakBy : e.EndedBy
+    if ended != null {
+        ran = ended
+    }
+
+    said = SourcesOf(e, path, name, ran)
+    return "{Ticked(said.Of, "a call in this line")} can set {Ticked(said.Path, "the path")} to `null`: run it into a variable before this line"
+}
+
+// A text in backticks, or what stands for one that is empty.
+string Ticked(string text, string other) => text == "" ? other : "`{text}`"
+
+// N9: the help line where the call's own argument after `mut` takes the path, or what holds it, which no call before this line can take its
+// place for, as the C# checker's `GivenHelp` writes it; else that of the call that ended the check (EndedHelp). `args` are the call's, the value
+// it is called on the first, and `name` the member that is read from the path.
+string TakenHelp(Emit e, List<Expr> args, Expr written, string name) {
+    path = PathOf(e, written)
+    for k in 1..<args.Count {
+        after = AfterMut(args[k])
+        if after != null {
+            given = PathOf(e, after)
+            said = SourcesOf(e, written, name, args[k])
+            text = said.Of.Split("mut ")
+            if given != "" && (path == given || path.StartsWith("{given}.")) && text.Count > 1 && said.Path != "" {
+                return "`mut {text[1]}` lets the method set `{said.Path}` to `null` while it works in it: call the method on a variable that holds the value"
+            }
+        }
+    }
+
+    return EndedHelp(e, written, name)
+}
+
+// N5, N9: the error of a change in a chain, `c`, which ChainChange reads as the change without a `?.`, with `args`, the plain value it is called on
+// the first, past an item by the names that hold its positions (ItemsKept). An error that this change has itself (StillKnown), and no argument of
+// it, names the path as the source writes it and always the call that ended the check, as the C# checker's `ChainReceiver` does: the first value on
+// the way that is not known any more, but the whole path for a member behind a `?.` whose way to its first `?.` is still known.
+// Where nobody checked the last value, `open`, no call ended a check, and the line says how to check it (Helped).
+Fail AsChained(Emit e, Fail f, Call c, List<Expr> args, string id, bool open) {
+    StillKnown(e, args[0], id, c.Line, args) else {
+        Fail own => {
+            // a list's or a map's place says so in words of its own (ListPlace), of the path without its marks, which no line writes
+            // and a place past an item without a help line (WayCall)
+            unchecked = f.Text == ChangedUnchecked(e, StepIn(e, args[0]), id, After(c.Callee, 1)) || f.Text == ChangedUnchecked(e, StepIn(e, args[0]), id)
+            same = own.Text == f.Text || WithoutHelp(own.Text) == f.Text || unchecked || f.Text.Contains(" can set the path to `null`")
+            if same && open {
+                return f with { Text = WithoutHelp(f.Text) }
+            }
+
+            item = ItemOnWay(args[0])
+            if same && item != null {
+                WayKnown(e, item, c.Line) else {
+                    Fail before => return before with { Text = WithHelp(WithoutHelp(before.Text), StepHelp(e, c.Args[0], args[0], id)) }
+                }
+            }
+
+            if same && c.Callee.StartsWith("?.") && !EndedBeforeMark(e, c.Args[0], args[0]) {
+                return Fail(c.Line, f.Id, WithHelp("`{id}` is read from {Article(StepIn(e, args[0]))} without a check (N2)", EndedHelp(e, c.Args[0], id)))
+            }
+
+            if same {
+                return f with { Text = WithHelp(WithoutHelp(f.Text), StepHelp(e, c.Args[0], args[0], id)) }
+            }
+        }
+    }
+
+    // a value on the way before an item, which StillKnown does not walk
+    WayKnown(e, args[0], c.Line) else {
+        Fail own => {
+            if own.Text == f.Text {
+                return f with { Text = WithHelp(f.Text, StepHelp(e, c.Args[0], args[0], id)) }
+            }
+        }
+    }
+
+    return f
+}
+
+// The last item on a way to a member, null where none stands on it.
+Expr? ItemOnWay(Expr way) => match way {
+    Member m => ItemOnWay(m.Target)
+    Call c => c.Callee == "[]" ? way : null
+    else => null
+}
+
+// Whether a value on the way to the first `?.` of a chain is not known any more, `kept` the chain as ChainChange reads it.
+bool EndedBeforeMark(Emit e, Expr chain, Expr kept) {
+    match chain {
+        Member m => {
+            from = StoodOn(kept)
+            return EndedBeforeMark(e, m.Target, from) || (!m.Id.StartsWith("?") && Questions(m.Target).Count == 0 && MayBeNull(e, from))
+        }
+        else => return false
+    }
+}
+
+Expr StoodOn(Expr x) => match x {
+    Member m => m.Target
+    Call c => c.Callee == "[]" ? c.Args[0] : x
+    else => x
+}
+
+// Whether every value on the way, the last among them, is known not to be `null`: only then a call that runs after it ended a check (N9).
+bool WayShown(Emit e, Expr way, int line) {
+    WayKnown(e, way, line) else {
+        else => return false
+    }
+
+    return !MayBeNull(e, way)
+}
+
+// The help line of the first value on the way to a member of a chain, `name`, that is not known not to be `null` in `kept` (AsChained).
+string StepHelp(Emit e, Expr chain, Expr kept, string name) {
+    match chain {
+        Member m => {
+            before = StepHelp(e, m.Target, StoodOn(kept), m.Id.StartsWith("?") ? After(m.Id, 1) : m.Id)
+            if before != "" {
+                return before
+            }
+        }
+        Call c => {
+            before = c.Callee == "[]" ? StepHelp(e, c.Args[0], StoodOn(kept), "") : ""
+            if before != "" {
+                return before
+            }
+        }
+        else => {
+        }
+    }
+
+    return MayBeNull(e, kept) ? EndedHelp(e, chain, name) : ""
+}
+
+// T39: the help line of a refusal that asked for the count of a duration, divided by a duration or converted to a number, naming the members
+// that give it (section 4), of the operands' types; `WholeNanoseconds` where none is a `longduration`, which has no such member; the empty
+// string where one is no duration.
+string DurationHelp(Type left, Type right) {
+    if !IsSpan(left) || !IsSpan(right) {
+        return ""
+    }
+
+    count = "read its count with a member: `.TotalMilliseconds` or another unit's, a `double`"
+    return left == DurationType() && right == DurationType() ? "{count}, or `.WholeNanoseconds`, the exact `long`" : count
+}
+
+// What a help line names of a change: the path, and a call or an argument in it, each as the source writes it, the empty string where it cannot.
+data WrittenAs(string Path, string Of)
+
+// N9: a path and what runs in the change of it, `of`, as their source writes them, as the C# checker's `SourceOf` writes each: a name, a member, an
+// item, a call without type arguments, a literal without an escape, a string with holes, an operator over such expressions and a `? :` of them; the
+// empty string for another form. The tree gives the form (TreeText) and the tokens of the file, or those of a keyword's template at its use, what the
+// tree does not keep: the parentheses, the notation of a number and the unit of a time. A line can write one form in several ways: the path is the
+// first that `name` follows with `of` in it or behind it, and `of` the last one there, up to the parenthesis that closes the change (ChangeEnd).
+WrittenAs SourcesOf(Emit e, Expr path, string name, Expr? of) {
+    way = TokensOf(OutOfFolder(TreeText(e, path)), LineOf(path))
+    mut names = OfFolders(TreeText(e, path))
+    mut ran = List<Token>()
+    mut line = 0
+    if of != null {
+        line = LineOf(of)
+        text = TreeText(e, of)
+        ran = TokensOf(OutOfFolder(text), line)
+        names.AddRange(OfFolders(text))
+    }
+
+    lists = TokensAt(e, LineOf(path))
+    names = InUsed(lists, names)
+    for all in lists {
+        tokens = WithoutPaths(all, names)
+        said = SourcesIn(tokens, LineOf(path), way, name, line, ran, names)
+        if said.Path != "" {
+            return said
+        }
+    }
+
+    // a path that cannot be written
+    mut last = ""
+    for all in lists {
+        tokens = WithoutPaths(all, names)
+        last = last == "" ? LastSource(tokens, line, ran, 0, tokens.Count, names) : last
+    }
+
+    return WrittenAs("", last)
+}
+
+// The tokens of a text, none where it is empty or no text of Kurz.
+List<Token> TokensOf(string text, int line) {
+    if text == "" {
+        return List<Token>()
+    }
+
+    return Lex(text.Bytes, line) else {
+        Fail f => List<Token>()
+    }
+}
+
+// The tokens a line's code was read from: its file's, and those of its keywords' templates, as their check and each use read them (KeepTokens).
+List<List<Token>> TokensAt(Emit e, int line) {
+    part = e.Files[PartAt(e.Files, line)]
+    mut lists = List<List<Token>>()
+    source = part.Text
+    if source != null {
+        lists.Add(Lex(source, part.First) else {
+            Fail f => List<Token>()
+        })
+    }
+
+    uses = part.Uses
+    if uses != null {
+        lists.AddRange(uses)
+    }
+
+    return lists
+}
+
+// As SourcesOf, among the tokens of one list, those of a string's holes with them (L6).
+WrittenAs SourcesIn(List<Token> tokens, int line, List<Token> way, string name, int ranLine, List<Token> ran, List<string> names) {
+    for i in 0..<tokens.Count {
+        written = WrittenAt(tokens, i, line, way)
+        end = PastParentheses(tokens, i, written)
+        if end > 0 && (name == "" || (end + 1 < tokens.Count && (IsSign(tokens[end], ".") || IsSign(tokens[end], "?.")) && Has([".", tokens[end + 1].Text], name))) {
+            of = LastSource(tokens, ranLine, ran, i, ChangeEnd(tokens, end), names)
+            if of != "" || ran.Count == 0 {
+                return WrittenAs(Spaced(tokens, i, written), of)
+            }
+        }
+
+        if tokens[i].Kind == Tk.Template && tokens[i].Line == line {
+            said = SourcesIn(WithoutPaths(HolesIn(tokens[i]), names), line, way, name, ranLine, ran, names)
+            if said.Path != "" {
+                return said
+            }
+        }
+    }
+
+    return WrittenAs("", "")
+}
+
+// The place behind the parentheses around what stands from `at` to `end`: the member of `(c.Items).Add(1)` follows the path there.
+int PastParentheses(List<Token> tokens, int at, int end) {
+    mut first = at
+    mut past = end
+    while past > 0 && first > 0 && past < tokens.Count && IsSign(tokens[first - 1], "(") && IsSign(tokens[past], ")") {
+        first = first - 1
+        past = past + 1
+    }
+
+    return past
+}
+
+// F9: the names of folders in a text of the tree, each behind the mark of its folder's word (FolderWord).
+List<string> OfFolders(string text) {
+    mut names = List<string>()
+    parts = text.Split("\u0001")
+    for i in 1..<parts.Count {
+        named = After(parts[i], NameStart(parts[i]))
+        mut end = 0
+        while end < named.Bytes.Count && (IsLetter(named.Bytes[end]) || IsDigit(named.Bytes[end]) || named.Bytes[end] >= 128) {
+            end = end + 1
+        }
+
+        names.Add(string.FromUtf8Lossy(named.Bytes[0..<end]))
+    }
+
+    return names
+}
+
+// F10: each of the names behind the word of each folder that the file's `use` lines name, `util.Same`; the file's tokens are the first list (TokensAt).
+List<string> InUsed(List<List<Token>> lists, List<string> names) {
+    mut paths = List<string>()
+    if lists.Count == 0 || names.Count == 0 {
+        return paths
+    }
+
+    file = lists[0]
+    for i in 0..<file.Count {
+        if IsWord(file[i], "use") && (i == 0 || file[i - 1].Kind == Tk.Newline) {
+            end = UseEnd(file, i)
+            if end > 0 {
+                paths.AddRange(from n in names select "{file[end].Text}.{n}")
+            }
+        }
+    }
+
+    return paths
+}
+
+// F9: the tokens without the folder before the names, the `util.` of `util.Same(1)`, as an error writes its names (OutOfFolder); `names` holds
+// each with its folder (InUsed). A member of that name keeps the value before it, `x.Items.Same(1)` and `util.Items.Same(1)`.
+List<Token> WithoutPaths(List<Token> tokens, List<string> names) {
+    if names.Count == 0 {
+        return tokens
+    }
+
+    mut kept = List<Token>()
+    for i in 0..<tokens.Count {
+        if !StandsInFolder(tokens, i, names) && !(i > 0 && StandsInFolder(tokens, i - 1, names)) {
+            kept.Add(tokens[i])
+        }
+    }
+
+    return kept
+}
+
+// Whether the word at the place is the folder of a name behind it, and no member itself.
+bool StandsInFolder(List<Token> tokens, int at, List<string> names) =>
+    at + 2 < tokens.Count && tokens[at].Kind == Tk.Word && IsSign(tokens[at + 1], ".") && Has(names, "{tokens[at].Text}.{tokens[at + 2].Text}") &&
+        !(at > 0 && (IsSign(tokens[at - 1], ".") || IsSign(tokens[at - 1], "?.")))
+
+List<Token> HolesIn(Token t) {
+    return HoleTokens(t) else {
+        Fail f => List<Token>()
+    }
+}
+
+// The place behind the change of the path that ends at `at`: behind the arguments of the call that the members after the path lead to, or the end of
+// the tokens for a write.
+int ChangeEnd(List<Token> tokens, int at) {
+    mut i = at
+    while i + 1 < tokens.Count && (IsSign(tokens[i], ".") || IsSign(tokens[i], "?.")) {
+        i = i + 2
+    }
+
+    if !IsSign(tokens[i], "(") {
+        return tokens.Count
+    }
+
+    mut open = 0
+    while i < tokens.Count {
+        open = IsSign(tokens[i], "(") ? open + 1 : IsSign(tokens[i], ")") ? open - 1 : open
+        if open == 0 {
+            return i
+        }
+
+        i = i + 1
+    }
+
+    return i
+}
+
+// The last text from `from` to `to` that writes the tokens `wanted` on a line that `line` ends, those of a string's holes with them, or the empty string.
+string LastSource(List<Token> tokens, int line, List<Token> wanted, int from, int to, List<string> names) {
+    mut last = ""
+    for i in from..<to {
+        end = WrittenAt(tokens, i, line, wanted)
+        if end > 0 {
+            last = Spaced(tokens, i, end)
+        }
+
+        if tokens[i].Kind == Tk.Template && tokens[i].Line == line {
+            holes = WithoutPaths(HolesIn(tokens[i]), names)
+            found = LastSource(holes, line, wanted, 0, holes.Count, names)
+            last = found == "" ? last : found
+        }
+    }
+
+    return last
+}
+
+// The place behind what writes the tokens `wanted` from the token at `i` on, on a line that `line` ends, or -1.
+int WrittenAt(List<Token> tokens, int i, int line, List<Token> wanted) {
+    if wanted.Count == 0 || tokens[i].Line > line || tokens[i].Kind == Tk.Newline || (i > 0 && !Begins(tokens[i], tokens[i - 1])) {
+        return -1
+    }
+
+    end = EndWritten(tokens, i, wanted)
+    return end > 0 && tokens[end - 1].Line >= line ? end : -1
+}
+
+// A bound of zero or less as its source writes it (SourcesOf), for the error that refuses it, and what it is where that cannot be told.
+string BoundText(Emit e, Expr x) {
+    text = TreeText(e, x)
+    wanted = TokensOf(OutOfFolder(text), LineOf(x))
+    lists = TokensAt(e, LineOf(x))
+    names = InUsed(lists, OfFolders(text))
+    for all in lists {
+        tokens = WithoutPaths(all, names)
+        said = LastSource(tokens, LineOf(x), wanted, 0, tokens.Count, names)
+        if said != "" {
+            return said
+        }
+    }
+
+    return "zero or less"
+}
+
+// An expression as the tree holds it, which keeps no parentheses and of a number the value alone, or the empty string (SourcesOf).
+string TreeText(Emit e, Expr x) {
+    mut text = ""
+    match x {
+        Name n => text = e.Wrote[n.Id] ?? n.Id
+        Num n => {
+            written = "{n.Past}{n.Digits}"
+            text = written == "" ? "{n.Value}{n.Suffix}" : "{written}{n.Suffix}"
+        }
+        Truth t => text = t.Value ? "true" : "false"
+        Str s => text = QuotedText(s.Value, "\"")
+        Letter l => text = QuotedText(PointText(l.Point), "'")
+        Interp s => text = HolesText(s)
+        Member m => {
+            of = TreeText(e, m.Target)
+            text = of == "" ? "" : m.Id.StartsWith("?") ? "{of}?.{After(m.Id, 1)}" : "{of}.{m.Id}"
+        }
+        Unary u => {
+            // D11, M7: an argument's name, and `mut` before it
+            sign = u.Op.StartsWith(":") ? "{ArgumentName(x)}: " : u.Op == "mut" ? "mut " : u.Op
+            of = TreeText(e, u.Operand)
+            text = of == "" ? "" : "{sign}{of}"
+        }
+        Infix b => {
+            left = TreeText(e, b.Left)
+            right = TreeText(e, b.Right)
+            text = left == "" || right == "" ? "" : "{left} {b.Op} {right}"
+        }
+        Either t => {
+            test = TreeText(e, t.Condition)
+            then = TreeText(e, t.Then)
+            other = TreeText(e, t.Else)
+            text = test == "" || then == "" || other == "" ? "" : "{test} ? {then} : {other}"
+        }
+        Call c => text = CallText(e, c)
+        else => text = ""
+    }
+
+    return text
+}
+
+// L6: a string with holes, each with its source and its format, or the empty string where the source writes a character of its text with an escape.
+string HolesText(Interp s) {
+    mut text = ""
+    for p in s.Parts {
+        part = string.FromUtf8Lossy(p.Text)
+        if p.Hole {
+            text = "{text}\{{part}{(p.Formatted ? ":{p.Format}" : "")}}"
+        } else {
+            if part.Contains("}") || QuotedText(part, "\"") == "" {
+                return ""
+            }
+
+            text = "{text}{part}"
+        }
+    }
+
+    return "\"{text}\""
+}
+
+string CallText(Emit e, Call c) {
+    mut args = List<string>()
+    for a in c.Args {
+        text = TreeText(e, a)
+        if text == "" {
+            return ""
+        }
+
+        args.Add(text)
+    }
+
+    // L14: a count with a unit of time, which the parser reads as a call with the count of its nanoseconds
+    if c.Callee == "duration" {
+        return "{args[0]}ns"
+    }
+
+    if c.Callee == "copy " || c.Callee == "move " {
+        return "{c.Callee}{args[0]}"
+    }
+
+    if c.Callee == "[]" || c.Callee == "?[]" || c.Callee.StartsWith("[]at ") {
+        return c.Callee == "?[]" ? "{args[0]}?[{args[1]}]" : "{args[0]}[{args[1]}]"
+    }
+
+    // F11: the function that a value is, in front of its arguments, `fs[0](1)`
+    if c.Callee == "()" {
+        return "{args[0]}({string.Join(", ", args[1..<args.Count])})"
+    }
+
+    if c.Callee.StartsWith(".") || c.Callee.StartsWith("?.") {
+        given = string.Join(", ", args[1..<args.Count])
+        return IsPlainWord(After(c.Callee, c.Callee.StartsWith("?") ? 2 : 1)) ? "{args[0]}{c.Callee}({given})" : ""
+    }
+
+    return IsPlainWord(c.Callee) ? "{c.Callee}({string.Join(", ", args)})" : ""
+}
+
+// Whether a callee is a name as the source writes it, and no form the parser gives a name of its own or a name with type arguments.
+bool IsPlainWord(string callee) {
+    for b in OutOfFolder(callee).Bytes {
+        if !IsLetter(b) && !IsDigit(b) && b < 128 {
+            return false
+        }
+    }
+
+    return callee != ""
+}
+
+string PointText(string point) => string.FromUtf8Lossy(Utf8Of(Digits(point)))
+
+// L7, L16: a string or a `char` in its quotes, or the empty string where the source writes it with an escape.
+string QuotedText(string text, string quote) {
+    bytes = text.Bytes
+    for i in 0..<bytes.Count {
+        if bytes[i] < 32 || bytes[i] == 92 || bytes[i] == 127 || (bytes[i] == 194 && bytes[i + 1] < 160) {
+            return ""
+        }
+    }
+
+    return text.Contains(quote) || (quote == "\"" && text.Contains("\{")) ? "" : "{quote}{text}{quote}"
+}
+
+// Whether an expression can begin at a token behind the token `before`: no member's name, and no parenthesis of a call.
+bool Begins(Token t, Token before) =>
+    !IsSign(before, ".") && !IsSign(before, "?.") && (!IsSign(t, "(") || (before.Kind == Tk.Word ? before.Reserved : !IsSign(before, ")") && !IsSign(before, "]")))
+
+// The place behind the tokens from `at` that write the tokens `wanted`, which holds no parentheses but those of its calls, or -1. Each
+// parenthesis that `wanted` has not, and the one that closes it, is passed over, but for a pair around the whole.
+int EndWritten(List<Token> tokens, int at, List<Token> wanted) {
+    mut asked = List<bool>()
+    mut k = 0
+    mut first = -1 // the place of the `)` that closes a `(` at `at`
+    for i in at..<tokens.Count {
+        t = tokens[i]
+        ends = wanted[k].Kind == Tk.End || wanted[k].Kind == Tk.Newline
+        if ends && asked.Count == 0 {
+            return first == i - 1 ? -1 : i
+        }
+
+        closes = IsSign(t, ")") && asked.Count > 0
+        extra = closes && !asked[asked.Count - 1]
+        if closes {
+            asked.RemoveAt(asked.Count - 1)
+            first = asked.Count == 0 && first < 0 && IsSign(tokens[at], "(") ? i : first
+        }
+
+        if t.Kind != Tk.Newline && !extra {
+            if !ends && IsSameToken(t, wanted[k]) {
+                k = k + 1
+                if IsSign(t, "(") {
+                    asked.Add(true)
+                }
+            } else if IsSign(t, "(") {
+                asked.Add(false)
+            } else {
+                return -1
+            }
+        }
+    }
+
+    return -1
+}
+
+// Whether two tokens write one thing: a count with a unit the same time (L14), any other token the same text, a number's its value's.
+bool IsSameToken(Token a, Token b) {
+    if a.Kind != b.Kind || a.Kind != Tk.Unit {
+        return a.Kind == b.Kind && a.Text == b.Text
+    }
+
+    return IsSameCount(UnitCount(a), UnitCount(b))
+}
+
+bool IsSameCount(Num a, Num b) => a.Value == b.Value && a.Digits == b.Digits
+
+Num UnitCount(Token t) {
+    mut count = Num(t.Line, 0, "", t.Text, "")
+    match UnitLiteral(t, false) {
+        Expr x => {
+            match x {
+                Call c => {
+                    match c.Args[0] {
+                        Num n => count = n
+                        else => count = count
+                    }
+                }
+                else => count = count
+            }
+        }
+        Fail f => count = count
+    }
+
+    return count
+}
+
+// The tokens from `at` to `end` as one line, spaced as the C# checker's `SourceOf` spaces them.
+string Spaced(List<Token> tokens, int at, int end) {
+    mut text = ""
+    mut before = Token(Tk.Sign, "(", 0)
+    for i in at..<end {
+        t = tokens[i]
+        if t.Kind != Tk.Newline {
+            // T40, N5: the `:` of a conditional, and the `?` of a `?[`, since a list, which would stand behind that of a conditional, is not written
+            text = "{text}{(IsSign(t, ":") && IsElse(tokens, i) ? " : " : IsSign(t, "?") && IsSign(tokens[i + 1], "[") ? "?" : PieceOf(t, before))}"
+            before = t
+        }
+    }
+
+    return text
+}
+
+// A token as a line holds it behind the token `before`: a space on both sides of an operator between two values, one behind a comma and behind the `:` of
+// a named argument, one behind `mut`, `copy` and `move`, and a number without its `_`.
+string PieceOf(Token t, Token before) {
+    if IsWord(before, "mut") || IsWord(before, "copy") || IsWord(before, "move") {
+        return " {PieceOf(t, Token(Tk.Sign, "(", 0))}"
+    }
+
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit {
+        return (t.Raw?.Text ?? t.Text).Replace("_", "")
+    }
+
+    if t.Kind == Tk.Text || t.Kind == Tk.Char {
+        return t.Kind == Tk.Text ? QuotedText(t.Text, "\"") : QuotedText(PointText(t.Text), "'")
+    }
+
+    // T22: the two halves of `>>`
+    if t.Kind == Tk.Glued || before.Kind == Tk.Glued {
+        return t.Kind == Tk.Glued ? " >" : "> "
+    }
+
+    if IsSign(t, ",") || IsSign(t, ":") {
+        return "{t.Text} "
+    }
+
+    valued = before.Kind != Tk.Sign || IsSign(before, ")") || IsSign(before, "]")
+    return t.Kind == Tk.Sign && valued && !Has(["(", ")", "[", "]", ".", "?."], t.Text) ? " {t.Text} " : t.Text
+}

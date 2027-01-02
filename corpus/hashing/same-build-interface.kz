@@ -1,0 +1,14 @@
+// expect: error no-bytes at 11
+// rules: H14
+
+interface Named {
+    string Name()
+}
+
+data Office(Named Owner)
+
+void Keep(Office office) {
+    print(SameBuild.Write(office).Count)
+}
+
+print(1)

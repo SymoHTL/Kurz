@@ -1,0 +1,515 @@
+// ---- a field lent to the block of an `attempt` (U71) and the end of a call by `fail` (U72) --------------------------------------------
+
+// U71, U72: what the text of an actor's body says of both: the fields it lends, each with the line of its first `attempt lend`; the reads of
+// one outside those blocks, each a `lent-read` at its line whose text is the field's name; and the lines its `fail` statements stand on.
+data Lending(Map<string, int> Lines, List<Fail> Reads, List<int> Fails)
+
+Lending NoLending() => Lending(Map<string, int>(), List<Fail>(), List<int>())
+
+// U71: whether `lend` and a name with a `{` after it stand `ahead` of the cursor, the one place where `lend` is a word.
+bool LendsAt(Cursor c, int ahead) => IsWord(PeekAt(c, ahead), "lend") && IsName(PeekAt(c, ahead + 1)) && IsSign(PeekAt(c, ahead + 2), "\{")
+
+bool LendAt(List<Token> tokens, int i) => i + 3 < tokens.Count && IsWord(tokens[i], "attempt") && IsWord(tokens[i + 1], "lend") && IsName(tokens[i + 2]) && IsSign(tokens[i + 3], "\{")
+
+// U72: whether `fail` stands at the token as a word, before a name that ends the statement.
+bool FailAt(Token word, Token named, Token after) => IsWord(word, "fail") && IsName(named) && (Ends(after) || IsSign(after, "}") || IsSign(after, ";"))
+
+// U71, U72: the body of an actor, its tokens from `from` up to `to`, read for both; of the fields lent those alone count that the body
+// declares with `mut`, and of these, once their types are known, those that can be lent (LendsField), since the error at the `attempt` says
+// what is wrong with any other (LendTarget).
+Lending | Fail Lent(List<Token> tokens, int from, int to, List<Field> fields) {
+    mut written = Map<string, int>()
+    mut fails = List<int>()
+    LendsWritten(tokens, from, to, mut written, mut fails)
+    mut lines = Map<string, int>()
+    for f in fields {
+        if f.Body && f.Mut && written.ContainsKey(f.Id) {
+            lines[f.Id] = written[f.Id] ?? 0
+        }
+    }
+
+    mut reads = List<Fail>()
+    if lines.Count > 0 {
+        LentReads(tokens, from, to, lines, List<string>(), mut reads)
+    }
+
+    return Lending(lines, reads, fails)
+}
+
+// U71, U72: the names after `attempt lend`, each with the line of its first, and the lines of the `fail` statements, those in the holes of a
+// string among them (L6).
+void | Fail LendsWritten(List<Token> tokens, int from, int to, mut Map<string, int> lines, mut List<int> fails) {
+    for i in from..<to {
+        t = tokens[i]
+        if t.Kind == Tk.Template && (t.Text.Contains("lend ") || t.Text.Contains("fail ")) {
+            inner = HoleTokens(t)
+            LendsWritten(inner, 0, inner.Count, mut lines, mut fails)
+        }
+
+        if LendAt(tokens, i) && !lines.ContainsKey(tokens[i + 2].Text) {
+            lines[tokens[i + 2].Text] = t.Line
+        }
+
+        if i + 2 < tokens.Count && FailAt(t, tokens[i + 1], tokens[i + 2]) {
+            fails.Add(t.Line)
+        }
+    }
+}
+
+// U71: the uses of the fields `lines` names outside the blocks they are lent to, but for a comparison with `null` and an assignment of `null`,
+// as the C# checker's `ReadLends` finds them, the declaration of a field that can be lent, `kept = null`, such an assignment too: `inside`
+// holds the names lent to the blocks around.
+void | Fail LentReads(List<Token> tokens, int from, int to, Map<string, int> lines, List<string> inside, mut List<Fail> reads) {
+    mut open = inside
+    mut ends = List<int>()
+    for i in from..<to {
+        t = tokens[i]
+        while ends.Count > 0 && ends[ends.Count - 1] <= i {
+            ends.RemoveAt(ends.Count - 1)
+            open.RemoveAt(open.Count - 1)
+        }
+
+        if LendAt(tokens, i) {
+            ends.Add(BlockEnd(tokens, i + 3))
+            open.Add(tokens[i + 2].Text)
+        }
+
+        if t.Kind == Tk.Template {
+            for name, line in lines {
+                if t.Text.Contains(name) {
+                    inner = HoleTokens(t)
+                    LentReads(inner, 0, inner.Count, lines, open, mut reads)
+                    break
+                }
+            }
+        }
+
+        if t.Kind == Tk.Word && IsName(t) && lines.ContainsKey(t.Text) && !open.Contains(t.Text) && LentUse(tokens, i) {
+            reads.Add(Fail(t.Line, "lent-read", t.Text))
+        }
+    }
+}
+
+// The place after the `}` that closes the `\{` at `at`, or the end of the tokens.
+int BlockEnd(List<Token> tokens, int at) {
+    mut depth = 0
+    for i in at..<tokens.Count {
+        if IsSign(tokens[i], "\{") {
+            depth = depth + 1
+        } else if IsSign(tokens[i], "}") {
+            depth = depth - 1
+            if depth == 0 {
+                return i + 1
+            }
+        }
+    }
+
+    return tokens.Count
+}
+
+// U71: whether the name at `at` is a use of the field it names, by itself or after `this.`, that is no comparison with `null` and no assignment
+// of `null`; the name of another value's member and of an argument is none.
+bool LentUse(List<Token> tokens, int at) {
+    mut before = at - 1
+    mut after = at + 1
+    if IsSign(TokenAt(tokens, before), ".") && IsWord(TokenAt(tokens, before - 1), "this") {
+        before = before - 2
+    } else if IsSign(TokenAt(tokens, before), ".") || IsSign(TokenAt(tokens, before), "?.") {
+        return false
+    }
+
+    if IsSign(TokenAt(tokens, after), ":") && (IsSign(TokenAt(tokens, before), "(") || IsSign(TokenAt(tokens, before), ",")) {
+        return false
+    }
+
+    while IsSign(TokenAt(tokens, before), "(") && IsSign(TokenAt(tokens, after), ")") && !CallsWith(TokenAt(tokens, before - 1)) {
+        before = before - 1
+        after = after + 1
+    }
+
+    next = TokenAt(tokens, after)
+    if IsEquality(next) && IsWord(TokenAt(tokens, after + 1), "null") {
+        return false
+    }
+
+    if IsEquality(TokenAt(tokens, before)) && IsWord(TokenAt(tokens, before - 1), "null") && !IsSign(next, ".") && !IsSign(next, "?.") && !IsSign(next, "[") && !IsSign(next, "?[") && !IsSign(next, "(") {
+        return false
+    }
+
+    ended = TokenAt(tokens, after + 2)
+    return !(IsSign(next, "=") && IsWord(TokenAt(tokens, after + 1), "null") && (Ends(ended) || IsSign(ended, "}") || IsSign(ended, ";")))
+}
+
+Token TokenAt(List<Token> tokens, int at) => tokens[at < 0 ? 0 : at < tokens.Count ? at : tokens.Count - 1]
+
+bool IsEquality(Token t) => IsSign(t, "==") || IsSign(t, "!=")
+
+// Whether a `(` after the token opens the arguments of a call.
+bool CallsWith(Token t) => IsName(t) || IsWord(t, "print") || IsSign(t, ")") || IsSign(t, "]") || IsSign(t, ">")
+
+// U71: `lent-read` at the first use of a lent field outside its blocks.
+void | Fail LentRead(Emit e, Record r) {
+    for read in r.Kin.Lent.Reads {
+        if LendsField(e, r.Id, read.Text) {
+            return LentRefused(e, r, read.Text, read.Line)
+        }
+    }
+}
+
+// U71: `lent-read` at `line` of the field `id`, which the actor lends.
+Fail LentRefused(Emit e, Record r, string id, int line) {
+    at = Lined(e.Files, r.Kin.Lent.Lines[id] ?? 0)
+    return Fail(line, "lent-read", "`{id}` is lent to the block of `attempt lend {id}` at {at}, and outside such a block an actor only compares it with `null`, before an `attempt` and not in its block, and sets it to `null` (U71)")
+}
+
+// U71: whether the actor lends the field, whose value then stands in a heap of its own: an `attempt lend` names it, and it can be lent.
+bool LendsField(Emit e, string owner, string id) {
+    if !e.RecordAt.ContainsKey(owner) {
+        return false
+    }
+
+    r = TheRecord(e, owner)
+    if !r.Kin.Lent.Lines.ContainsKey(id) {
+        return false
+    }
+
+    at = FieldIndex(r, id)
+    return at >= 0 && Unlendable(e, r, r.Fields[at]) == ""
+}
+
+// U71: the place among the actor's fields of the one `attempt lend` names, `lend-target` where it can lend none of that name, as the C#
+// checker's `LendTarget` says it.
+int | Fail LendTarget(Emit e, string name, int line) {
+    mut why = NoLendHere(e)
+    mut at = -1
+    if why == "" {
+        r = TheRecord(e, e.Class)
+        at = FieldIndex(r, name)
+        if at < 0 {
+            why = "`{e.Class}` has no field `{name}`"
+        } else {
+            why = Unlendable(e, r, r.Fields[at])
+        }
+    }
+
+    if why != "" {
+        return NotLent(name, line, why)
+    }
+
+    return at
+}
+
+Fail NotLent(string name, int line, string why) => Fail(line, "lend-target", "`attempt lend {name}`: {why} (U71)")
+
+// U71: why the code being read lends no field, whatever its name, "" in the own code of a method of an actor.
+string NoLendHere(Emit e) {
+    if e.Class == "" || !IsActor(e, e.Class) || InStatic(e) {
+        return "a field is lent by the code of the actor that holds it, and none runs here"
+    }
+
+    if (e.CountAt["in function"] ?? 0) == LambdaNode() || InAttempt(e) || InStatement(e) || InDecision(e) || e.Initializing >= 0 {
+        return "a method of `{e.Class}` lends its field in its own code, not in a lambda, in the block of an `attempt` or of `on crash`, in a statement of a `parallel` block or in a field's value"
+    }
+
+    return ""
+}
+
+// U71: the name after the `lend` of an `attempt`, "" with none.
+string LentBy(Call c) {
+    match c.Args[0] {
+        Lambda l => return l.Params.Count > 0 ? l.Params[0].Id : ""
+        else => return ""
+    }
+}
+
+// U71: why the field of the actor is not lent, "" where it is. The reads outside its blocks are judged before a class has its layout (IsClass).
+string Unlendable(Emit e, Record r, Field f) {
+    if !f.Mut || !f.Body {
+        return "the field `{f.Id}` is not a `mut` field of the body of `{r.Id}`, and a crash in the block sets it to `null`"
+    }
+
+    held = Present(e, f.Type)
+    if !IsNullable(e, f.Type) || !(IsList(held) || IsMap(held) || (ClassNamed(e, held) && !IsActor(e, TypeName(held)))) {
+        return "the field `{f.Id}` is {Article(f.Type)}, and a field that is lent is a class, a list or a map with `?`, which a crash in the block sets to `null`"
+    }
+
+    value = FindFunction(e, "{r.Id}.{f.Id}=")
+    if value < 0 || !IsNullName(GivenBy(e.Functions[value])) {
+        return "the field `{f.Id}` does not start as `null`: the value it lends is made in the block, in a heap of its own"
+    }
+
+    return ""
+}
+
+// K7: the value the function of a field gives, the one its declaration writes.
+Expr GivenBy(Function f) {
+    match f.Body.Items[0] {
+        Return r => return r.Value
+        else => return Truth(f.Line, false)
+    }
+}
+
+// U71: the place of the lent value in its heap, 80 bytes into the heap's first block, which stands 48 bytes into it (`std.LentListed`).
+string LentPlace(Emit e, string heap) => Got(e, "getelementptr i8, ptr {heap}, i64 128")
+
+// U71: the heap of the value that a lent field at `place` holds, null where it is `null`: the field holds, in place of the address of an
+// instance, a list or a map, that of the heap its value stands in, so that a test of `null` reads it as any other field's.
+string LentHeap(Emit e, Type type, string place) {
+    v = Value(type, Got(e, "load {Ir(type)}, ptr {place}"), false)
+    inner = NonNull(e, type)
+    held = Payload(e, v, inner).Ir
+    address = IsWide(e, type) ? Got(e, "extractvalue {Ir(inner)} {held}, 0") : held
+    return Got(e, "select i1 {IsNone(e, v)}, ptr null, ptr {address}")
+}
+
+// K12: whether the values of a nullable type are references to a class with derived classes, an address and a table; those of any other class,
+// a list and a map are one address.
+bool IsWide(Emit e, Type type) => Niche(e, type) == "zeroinitializer"
+
+// N3: whether a nullable value is `null`, as a bit.
+string IsNone(Emit e, Value v) => OfCase(e, v, NullType())
+
+void LentEmptied(Emit e, Type type, string place) {
+    Line(e, "  store {Ir(type)} {MakeUnion(e, type, NullType(), "")}, ptr {place}")
+}
+
+// U71: `field = null` of a lent field: the heap of its value freed whole, the files it holds closed.
+void LentNull(Emit e, Type type, string place) {
+    lent = LentHeap(e, type, place)
+    LentEmptied(e, type, place)
+    Line(e, "  call void {Fn(e, "rt.common.LendFreed.")}(ptr {lent})")
+}
+
+// U71: the child of an `attempt lend`, made by the runtime's `LendNew` with the heap of the field's value, as the C# emitter's `EmitLendNew`
+// makes it: the field holds `null` from here on, and the place of the value in a heap the runtime made holds `null`.
+string LentChild(Emit e, Type type, string place) {
+    lent = LentHeap(e, type, place)
+    LentEmptied(e, type, place)
+    child = Got(e, "call ptr {Fn(e, "rt.common.LendNew.")}(ptr @\"stage1.attempt.name\", ptr {lent}, i64 {StructSize(e, Ir(type))})")
+    made = Label(e)
+    kept = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {lent}, null")}, label %{made}, label %{kept}")
+    Open(e, made)
+    LentEmptied(e, type, LentPlace(e, Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {child}, i64 -64")}")))
+    Line(e, "  br label %{kept}")
+    Open(e, kept)
+    return child
+}
+
+// U71: the lent heap back in the field once the block ended with a value (the runtime's `LendKept`): where the block left `null` in it, the heap
+// is freed and the field is `null`; what a call of the same chain put into the field meanwhile is let go of.
+void LentBack(Emit e, Type type, string place, string heap) {
+    now = LentHeap(e, type, place)
+    held = Got(e, "xor i1 {IsNone(e, Value(type, Got(e, "load {Ir(type)}, ptr {LentPlace(e, heap)}"), false))}, true")
+    LentEmptied(e, type, place)
+    Line(e, "  call void {Fn(e, "rt.common.LendKept.")}(ptr {now}, ptr {heap}, i1 {held})")
+    kept = Label(e)
+    gone = Label(e)
+    Line(e, "  br i1 {held}, label %{kept}, label %{gone}")
+    Open(e, kept)
+    inner = NonNull(e, type)
+    value = IsWide(e, type) ? Got(e, "insertvalue {Ir(inner)} zeroinitializer, ptr {heap}, 0") : heap
+    Line(e, "  store {Ir(type)} {MakeUnion(e, type, inner, value)}, ptr {place}")
+    Line(e, "  br label %{gone}")
+    Open(e, gone)
+}
+
+// ---- `fail` (U72) --------------------------------------------------------------------------------------------------------------
+
+// U72: `fail c`, which ends the call that the `pub` method of an actor around it runs with the crash `c` holds, the actor going on: the method
+// lets go of its variables, then says that its call failed (the runtime's `CallFails`), which the message's function reads just after it returned
+// (FailEnds), or a call inside the actor (FailRaised); the value it returns is read by neither.
+void | Fail EmitFail(Emit e, Call c) {
+    if LeavesCached(e, false, "") {
+        return CachedJump("fail", c.Line)
+    }
+
+    crash = Evaluate(e, c.Args[0], NoType())
+    here = e.CountAt["in function"] ?? 0
+    mut why = ""
+    if !TypeName(crash.Type).StartsWith("Crashed<") {
+        why = "`{NameIn(c.Args[0])}` is {Article(crash.Type)}, and a call ends with the `Crashed` of an `attempt`"
+    } else if here == LambdaNode() || InAttempt(e) || InStatement(e) || InDecision(e) || !InMessage(e, c.Line) {
+        why = "it ends the call of a `pub` method of an actor, and stands in that method's own code, not in a lambda, in the block of an `attempt` or of `on crash` or in a statement of a `parallel` block"
+    }
+
+    if why != "" {
+        return Fail(c.Line, "fail-target", "`fail {NameIn(c.Args[0])}`: {why} (U72)")
+    }
+
+    Leaving(e, 0, 0)
+    Line(e, "  call void {Fn(e, "rt.common.CallFails.")}()")
+    Returned(e, e.Returns == VoidType() ? "" : "{Ir(e.Returns)} zeroinitializer")
+    Ended(e)
+}
+
+string NameIn(Expr x) {
+    match x {
+        Name n => return n.Id
+        else => return ""
+    }
+}
+
+// U72: whether the line stands in a `pub` method of the actor whose code is read.
+bool InMessage(Emit e, int line) {
+    if e.Class == "" || !IsActor(e, e.Class) {
+        return false
+    }
+
+    at = MethodAround(e, e.Class, line)
+    return at >= 0 && e.Functions[at].Pub && !IsConstructor(e.Functions[at])
+}
+
+// The function of the class whose text holds the line, the last that starts at the line or before it; -1 with none.
+int MethodAround(Emit e, string owner, int line) {
+    mut found = -1
+    for i in PlacesUnder(e, owner) {
+        f = e.Functions[i]
+        if f.Line <= line && f.Id.Contains(".") && OwnerOf(f) == owner && (found < 0 || f.Line > e.Functions[found].Line) {
+            found = i
+        }
+    }
+
+    return found
+}
+
+// U72: whether the method can end its call with `fail`, which stands in its own code alone. The copy of one with type parameters of its own, `Run<int>`, has
+// another name than the method and stands on its line.
+bool Fails(Emit e, Function f) {
+    if !f.Pub || !f.Id.Contains(".") || !IsActor(e, OwnerOf(f)) {
+        return false
+    }
+
+    for line in TheRecord(e, OwnerOf(f)).Kin.Lent.Fails {
+        at = MethodAround(e, OwnerOf(f), line)
+        if at >= 0 && e.Functions[at].Line == f.Line {
+            return true
+        }
+    }
+
+    return false
+}
+
+// U72: the end of a message whose method can end its call with `fail`, once the method returned: the call that failed has no result, and its
+// caller, where one waits, gets `callee-crashed` (the runtime's `CallFailed`). The label the rest of the message's function goes on at, "" for a
+// method with no `fail`.
+string FailEnds(Emit e, Function f, string reply) {
+    if !Fails(e, f) {
+        return ""
+    }
+
+    fell = Label(e)
+    gave = Label(e)
+    over = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.FailTaken.")}()")}, label %{fell}, label %{gave}")
+    Open(e, fell)
+    Line(e, "  call void {Fn(e, "rt.common.CallFailed.")}(ptr {reply})")
+    Line(e, "  br label %{over}")
+    Open(e, gave)
+    return over
+}
+
+// U72: a call inside the actor of a method that can end with `fail`, just after it returned.
+void FailRaised(Emit e, Function f, int line) {
+    if Fails(e, f) {
+        Line(e, "  call void {Fn(e, "rt.common.FailRaised.")}({Site(e, line)})")
+    }
+}
+
+// ---- a function value of a message in the block of an `attempt` (U47, U12) ---------------------------------------------------------
+
+// U47, U12: whether the block of an `attempt` at `line` takes the function value the variable holds, though its type does not show what its
+// lambda takes: a parameter of the `pub` method of an actor around it, whose messages carry a lambda their sender showed and none else, and
+// whose calls inside the actor show one too (HandsOn), so that the value crosses again by the block its lambda made (CrossFunction).
+bool PassesOn(Emit e, Var v, int line) {
+    here = e.CountAt["in function"] ?? 0
+    if !IsFunction(v.Type) || v.Kind != 1 || v.Mut || here == LambdaNode() || InAttempt(e) || InStatement(e) {
+        return false
+    }
+
+    if BroughtBySpawn(e, v.Id) {
+        return true
+    }
+
+    if !InMessage(e, line) {
+        return false
+    }
+
+    f = e.Functions[MethodAround(e, e.Class, line)]
+    for k in 1..<f.Params.Count {
+        if f.Params[k].Id == v.Id {
+            e.CountAt["passed on {UnitOf(f)} {k}"] = line
+            return true
+        }
+    }
+
+    return false
+}
+
+// U47, U12: whether the name is a parameter of the actor around, one that is not `mut`: its `spawn` brings the function value as a message brings an
+// argument, a lambda its code shows, and nothing else gives the field one (U1, U2, K1).
+bool BroughtBySpawn(Emit e, string id) {
+    if e.Class == "" {
+        return false
+    }
+
+    r = TheRecord(e, e.Class)
+    for f in r.Fields {
+        if f.Id == id {
+            return r.Kin.Actor && !f.Mut && !f.Body
+        }
+    }
+
+    return false
+}
+
+// U47: a call at `line`, inside its actor, of a `pub` method with a parameter of a function type, `placed` what each parameter is given: a lambda
+// the call shows is one that crosses, as a message's is (LambdaCrossing), and any other value is noted until every method is read (HandedOn).
+void | Fail HandsOn(Emit e, Function f, List<Expr> args, List<string> placed, int line) {
+    mut takes = false
+    for p in f.Params {
+        takes = takes || IsFunction(p.Type)
+    }
+
+    if !takes || !f.Pub || !RunsByMessage(e, f) {
+        return
+    }
+
+    found = Matched(line, args, f.Params, 1)
+    for i in 0..<found.Args.Count {
+        k = found.Places[i]
+        if !IsFunction(f.Params[k].Type) {
+            continue
+        }
+
+        at = LineOf(found.Args[i])
+        wrong = LambdaCrossing(e, f.Params[k].Type, found.Args[i], After(placed[k], 7), "", at)
+        if wrong.Line > 0 {
+            key = "hands on {UnitOf(f)} {k}"
+            before = e.CountAt[key] ?? at
+            e.CountAt["hands on"] = 1
+            e.CountAt[key] = at < before ? at : before
+        }
+    }
+}
+
+// U47: once every method is read, the first call that gives a method a function value which is no lambda it shows, where the method's `attempt`
+// takes it into its child, as the C# checker's `JudgePassedOn` finds it.
+void | Fail HandedOn(Emit e) {
+    if !e.CountAt.ContainsKey("hands on") {
+        return
+    }
+
+    mut first = 0
+    mut name = ""
+    for key, line in e.CountAt {
+        if key.StartsWith("hands on ") && e.CountAt.ContainsKey("passed on {After(key, 9)}") && (first == 0 || line < first) {
+            first = line
+            name = After(key, 9).Split("@")[0].Split(".")[1]
+        }
+    }
+
+    if first > 0 {
+        return Unsupported(first, "`{name}` called inside its actor with a function value other than a lambda written there that captures values alone: the `attempt` in `{name}` takes it into its child (U47, U12)")
+    }
+}

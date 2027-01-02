@@ -1,0 +1,31 @@
+// expect: output
+// | 25
+// | 11
+// | 12
+// rules: R18
+
+// a vector crosses between actors as a number does, alone and in a value that holds it: in an actor's state, in a message, in its result, and in and
+// out of a statement of a `parallel` block
+data Row(byte Id, Vector256<int> Lanes)
+
+actor Desk(Vector256<int> first) {
+    mut Vector64<int> kept = Vector64.Create(0)
+
+    pub int Take(Vector64<int> given, List<Row> more) {
+        kept = given
+        return first.GetElement(7) + kept.GetElement(1) + more[0].Lanes.GetElement(7)
+    }
+
+    pub Vector64<int> Kept() => kept
+}
+
+desk = spawn Desk(Vector256.Create(5))
+eleven = Vector64.Create(11)
+print(desk.Take(eleven, [Row(byte(1), Vector256.Create(9))]))
+print(desk.Kept().GetElement(1))
+parallel {
+    one = eleven.GetElement(0) - 10
+    other = Vector128.Create(11)
+}
+
+print(one + other.GetElement(3))

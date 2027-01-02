@@ -1,0 +1,13 @@
+// expect: error type-mismatch at 10
+// rules: K7
+
+// A field whose type is another one than its name's stays the field before a `(`: `Price` is an `int` here, which nothing calls.
+data Price(int Cents)
+
+class Order(int Price) {
+    pub int Cents() => Price
+
+    pub int Raised() => Price(3).Cents
+}
+
+print(Order(4).Cents())

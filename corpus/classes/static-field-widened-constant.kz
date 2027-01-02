@@ -1,0 +1,20 @@
+// expect: output
+// | 1
+// | 0.5
+// | true
+// | 1
+// rules: K18
+
+class Scale {
+    pub static int Whole = 1
+    pub static double Wide = Whole
+    pub static float Half = 0.5
+    pub static long Large = 9007199791611905
+    pub static float Near = Large
+    pub static decimal Money = Whole
+}
+
+print(Scale.Wide)
+print(Scale.Half)
+print(Scale.Near == 9007200328482816.0f)
+print(Scale.Money)

@@ -1,0 +1,277 @@
+// ---- what the calls that the compiler writes itself do outside (F19) -----------------------------------------------------------------
+
+// F19: the C# compiler sorts its built-in calls into four tables (`ThrowSets.Reaching`, `Changing`, `Trusted`, `Calculating`), each once. Here a call is known by the
+// name before the dot, the type of the value and the member's name, and one that no line names is a call this compiler does not follow (PureKind.Unread).
+
+// What a member of a type of the library does outside, by the name before the dot or the type of the value, "" for a type whose members do nothing there.
+string PureOfType(string type) {
+    if type == "File" || type == "Directory" {
+        return "reaches the disk"
+    }
+
+    if type == "TcpListener" || type == "TcpStream" || type == "TcpReader" || type == "TcpWriter" {
+        return "reaches the network"
+    }
+
+    return match type {
+        "Environment" => "reaches the process it runs in"
+        "Stdin" => "reads the standard input"
+        "Stdout" => "clears the screen"
+        "Log" => "writes to the log"
+        "Command" => "runs another program"
+        "ChildProcess" => "runs another program"
+        "SecureRandom" => "draws random bytes"
+        else => ""
+    }
+}
+
+// The members that change the value they are called on, of a list, a map, a hasher and a text builder.
+bool PureChanging(string id) => Has(["Add", "AddRange", "Insert", "RemoveAt", "Clear", "Reverse", "Sort", "SortUnstable", "SortBy", "AddLittleEndian", "AddBigEndian", "Remove", "Update", "Finish",
+    "Append", "AppendLine", "AppendJoin", "Replace", "EnsureCapacity"], id)
+
+// The members of a type that give a value made of their arguments, by the name before the dot: `long.Parse(s)`, `Hex.Encode(b)`. `T` is the type a copy binds.
+bool PureMakesOf(string type, string id) {
+    if IsNumberWord(type) {
+        return Has(["Parse", "FromBits", "FromLittleEndian", "FromBigEndian", "MultiplyHigh"], id) || MathOn(type, id).Count > 0
+    }
+
+    if IsVectorWord(type) || IsSetsWord(type) {
+        return true // R18: a lane operation and an instruction; one that reads or writes memory stands in a `raw` block, which reaches outside by itself
+    }
+
+    if type == "duration" || type == "timestamp" {
+        return id.StartsWith("From")
+    }
+
+    return match type {
+        "string" => id == "FromUtf8" || id == "FromUtf8Lossy" || id == "Join"
+        "Hex" => id == "Encode" || id == "Decode"
+        "Hmac" => id == "Sha256" || id == "NewSha256" || id == "VerifySha256"
+        "Sha256" => id == "Hash" || id == "New"
+        "Md5" => id == "Hash" || id == "New"
+        "Crc32" => id == "Hash" || id == "New"
+        "Regex" => id == "New"
+        "FixedTime" => id == "Equal"
+        "Hint" => id == "BlackBox"
+        "Secret" => id == "Select"
+        "Path" => Has(["GetDirectoryName", "GetFileName", "GetExtension", "Combine"], id)
+        "File" => id == "Embed" || id == "EmbedText" // S43: the build read them
+        "Directory" => id == "Embed"
+        "SameBuild" => id == "Write" || id == "Read"
+        else => id == "From" || id == "Make" // D18, D19: of an enum; T33: of the type a copy binds
+    }
+}
+
+// The members of a value that give one made of it and of their arguments, but for those that change it (PureChanging).
+bool PureGivesOf(Type type, string id, bool named) {
+    if IsList(type) {
+        return Has(["Where", "Select", "ForEach", "Sum", "Min", "Max", "Any", "All", "Aggregate", "OrderBy", "IndexOf", "Contains"], id)
+    }
+
+    if type == StringType() {
+        return IsCalledOfText(id) || id == "Text"
+    }
+
+    if IsVector(type) || IsPointer(type) {
+        return true // as above
+    }
+
+    if IsMap(type) {
+        return id == "ContainsKey"
+    }
+
+    // A5: `Text`, the text of a value that writes none itself
+    return id == "Text" || (type == BuilderType() && id == "ToString") || (IsSecret(type) && id == "Declassify") || (named && id == "Has") // D13: the last one of a flags type
+}
+
+// What a function of the runtime that `std/` calls by a folder's name does outside, "" where it is the library's own business, its memory and its locks.
+string PureOfTheRuntime(string id) {
+    if Has(["Left", "Entered", "Memory", "Resize", "Release", "JobFell", "FencedBuild", "CountedBuild", "ReleaseBuild", "HeldLimit", "Write",
+        "Separator", "RootBytes", "PrefixBytes", "SlashIsName"], id) { // S35: how the system writes a path, read from the path's bytes alone
+        return ""
+    }
+
+    return match id {
+        "Unguessable" => "draws random bytes"
+        "Random" => "draws random bytes"
+        "CloseFile" => "closes a file"
+        "FirstNote" => "counts the notes of the process"
+        else => "calls `{id}` of the runtime"
+    }
+}
+
+// The type that a name before `member` names, "" where a value stands there.
+string PureTypeBefore(Emit e, Expr x, string member) {
+    name = NamedBefore(e, NameOf(x), member, LineOf(x))
+    return name == "" || !NoVariable(e, name) ? "" : name.Split("<")[0]
+}
+
+// What a call that no code of the program or of `std/` answers gives, once what it does outside is noted.
+int PureBuiltIn(Emit e, Call c, PureFrame f) {
+    p = e.Graph.Pure
+    if (c.Callee.StartsWith(".") || c.Callee.StartsWith("?.")) && c.Args.Count > 0 {
+        return PureMember(e, c, f)
+    }
+
+    if IsPlaceWrite(c.Callee) {
+        PurePut(e, c.Args[0], f.Count > 0 ? f.Last : PureUnknown(), c.Line)
+        return PureNothing()
+    }
+
+    if c.Callee.StartsWith("[") || c.Callee.StartsWith("?[") {
+        return c.Callee == "[" ? PureAll(p, f) : PureOf(e, c).Value
+    }
+
+    if IsMoving(c.Callee) || c.Callee.StartsWith("copy ") {
+        return PureOf(e, c.Args[0]).Value
+    }
+
+    if c.Callee == "vouch " || c.Callee == "within " {
+        return f.Last // the call behind the word, which is a call of its own
+    }
+
+    if c.Callee == AskedQuery() {
+        return PureNothing() // Q10: rows that the store gives
+    }
+
+    if c.Callee.StartsWith("SizeOf<") || c.Callee.StartsWith("as ") || c.Callee.StartsWith(":") || IsNumberWord(c.Callee) || c.Callee == "duration" || c.Callee == "TextBuilder" {
+        return PureNothing()
+    }
+
+    if IsWith(c.Callee) || c.Callee == "Bytes" || c.Callee.StartsWith("List<") || c.Callee.StartsWith("Map<") || c.Callee == "Secret" || c.Callee.StartsWith("Secret<") {
+        return PureAll(p, f)
+    }
+
+    if c.Callee == "Fence" || IsRawForm(c.Callee) || e.CAt.ContainsKey(c.Callee) {
+        PureTrusts(e, c)
+        return PureAll(p, f)
+    }
+
+    Pure(p, PureKind.Unread, line: c.Line, says: "calls `{PureWritten(c)}`")
+    return PureUnknown()
+}
+
+// F19: a call on raw memory, which nobody can look into: it reaches outside in a program and is the library's own business in `std/`.
+void PureTrusts(Emit e, Call c) {
+    if !InStd(e.Files, c.Line) {
+        Pure(e.Graph.Pure, PureKind.Reach, line: c.Line, says: "calls `{PureWritten(c)}`, which nobody looks into")
+    }
+}
+
+// Z9: whether the call is one of a view of a list, whose functions run on other actors (their values are asked in its place, PureAsked).
+bool PureViews(Emit e, Call c) => c.Callee.StartsWith(".") && c.Args.Count > 0 && (OpensView(e, c) || OpensView(e, c.Args[0]))
+
+// A member of a type or of a value.
+int PureMember(Emit e, Call c, PureFrame f) {
+    p = e.Graph.Pure
+    id = After(c.Callee, c.Callee.StartsWith("?") ? 2 : 1).Split("<")[0]
+    before = PureTypeBefore(e, c.Args[0], After(c.Callee, c.Callee.StartsWith("?") ? 2 : 1))
+    if before != "" && (id == "FromRaw" || id == "Allocate" || id == "FromPtr") {
+        PureTrusts(e, c)
+        return PureAll(p, f)
+    }
+
+    if before != "" && CacheAt(e, before) >= 0 {
+        PureReaches(e, c, "changes a cache")
+        return PureNothing()
+    }
+
+    if PureOfType(before) != "" && !PureMakesOf(before, id) {
+        PureReaches(e, c, PureOfType(before))
+        return PureNothing()
+    }
+
+    if PureViews(e, c) {
+        PureReaches(e, c, "runs on other actors")
+        return PureNothing()
+    }
+
+    named = PureOf(e, c.Args[0])
+    held = named.Type == NoType() && before == "" && f.Count > 0 ? PureHeld(named.Value, f.First.Type) : named // a value no name stands for, a text in quotes
+    type = PureOwner(e, held.Type)
+    if PureOfType(TypeName(type)) != "" {
+        PureReaches(e, c, PureOfType(TypeName(type)))
+        return PureNothing()
+    }
+
+    if type == NoType() && before == "" {
+        Pure(p, PureKind.Unread, line: c.Line, says: "calls `{PureWritten(c)}`")
+        return PureUnknown()
+    }
+
+    if IsAtom(type) {
+        PureTrusts(e, c)
+        return PureNothing()
+    }
+
+    if PureSent(e, before == "" ? held.Type : RecordType(before)) {
+        return PureNothing() // a message, which is noted where it is sent (PureHushes)
+    }
+
+    from = before == "" ? held.Value : PureNothing()
+    keeps = id == "Add" || id == "Insert"
+    counted = IsList(type) || IsMap(type) || IsHasher(type) || type == BuilderType()
+    changes = counted && PureChanging(id)
+    if !changes && !(before == "" ? PureGivesOf(type, id, IsFlags(e, type)) : PureMakesOf(before, id)) {
+        Pure(p, PureKind.Unread, line: c.Line, says: "calls `{PureWritten(c)}`")
+        return PureUnknown()
+    }
+
+    if changes {
+        mut given = f.Value
+        if keeps {
+            given = PureAll(p, f)
+        }
+
+        PurePut(e, c.Args[0], given, c.Line)
+    }
+
+    if keeps {
+        return PureNothing()
+    }
+
+    // M9, X8: a built-in call that takes a function value calls it, with what it is called on
+    mut all = PureBoth(p, from, f.Value)
+    if f.Functions.Count > 0 && p.Unit >= 0 {
+        given = all
+        u = p.Units[p.Unit]
+        for g in f.Functions {
+            PureRuns(p, g.Value, given, IsPure(g.Type), c.Line, PureArgument(c))
+            gives = PureAs(p, PureKind.Given, g.Value)
+            Pure(p, PureKind.Join, to: PureHandedTo(u), a: given)
+            Pure(p, PureKind.Join, to: PureHandedTo(u), a: PureGives(u))
+            Pure(p, PureKind.Join, to: PureHandedTo(u), a: gives)
+            all = PureBoth(p, all, gives)
+        }
+    }
+
+    return all
+}
+
+// Whether a call on a value of this type is a message to an actor.
+bool PureSent(Emit e, Type type) {
+    held = IsNullable(e, type) ? NonNull(e, type) : type
+    return match held {
+        ActorOf => true
+        DataOf r => IsActor(e, r.Name)
+        else => false
+    }
+}
+
+// The function value among the arguments, as the program writes it: the only argument, since `SortBy` alone calls one (X8), and `Add` and `Insert`, which keep
+// it, do not come here.
+string PureArgument(Call c) {
+    for i in 1..<c.Args.Count {
+        path = PathWritten(c.Args[i])
+        if path != "" {
+            return path
+        }
+    }
+
+    return "a function value"
+}
+
+// A call that reaches outside wherever it stands, by its name in a file of the program and by what it does in one of `std/`.
+void PureReaches(Emit e, Call c, string does) {
+    Pure(e.Graph.Pure, PureKind.Reach, line: c.Line, says: InStd(e.Files, c.Line) ? does : "calls `{PureWritten(c)}`")
+}

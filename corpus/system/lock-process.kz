@@ -1,0 +1,40 @@
+// expect: output
+// | held
+// | the other process: would block: lock-process.txt
+// | the other process: locked
+// rules: S32
+
+// the lock of one process refuses another process's `TryLock` until the file closes: the program starts itself with a word more, and
+// that run tries the lock and prints what it got
+void | IoError Try() {
+    f = File.OpenOrCreate("lock-process.txt")
+    f.TryLock()
+    print("locked")
+}
+
+void | IoError | ExitError Run(string program) {
+    held = File.OpenOrCreate("lock-process.txt")
+    held.Lock()
+    print("held")
+    print("the other process: {Other(program)}")
+    held.Close()
+    print("the other process: {Other(program)}")
+    File.Delete("lock-process.txt")
+}
+
+string | IoError | ExitError Other(string program) {
+    run = Command.New(program).Arg("try").Output()
+    return string.FromUtf8Lossy(run.Stdout).Trim()
+}
+
+all = Environment.Args()
+if all.Count > 1 {
+    Try() else {
+        IoError e => print(e)
+    }
+} else {
+    Run(all[0]) else {
+        IoError e => print(e)
+        ExitError e => print(e)
+    }
+}

@@ -1,0 +1,157 @@
+// ---- the tests of the functions a block declares (F20, V9), whose programs of `InnerFunctionTests` stage 1 reads beside these ------------
+
+// A function `F` with these lines in its body, from line 2 on, and a call of it.
+string InF(string lines) => "int F(int a) \{\n{lines}\n    return a\n}\nprint(F(1))\n"
+
+test "a function of a block reads no variable around it and reads what the file declares (F20, V10)" {
+    file = "data Pair(int A, int B)\nint Twice(int n) => n * 2\n"
+    check(Verdict("{file}{InF("    int G(int b) => Twice(b) + Pair(b, 1).A\n    print(G(1))")}") == "ok true")
+    check(AllErrors(InF("    b = 1\n    int G() => a + b\n    int H() => c\n    c = 2\n    print(G() + H() + c)")) == "3 unknown-name, 3 unknown-name, 4 unknown-name")
+    // of a loop, a lambda, an arm and the function around the one around it
+    check(AllErrors(InF("    for i in 0..<a \{\n        int G() => i\n        print(G())\n    }")) == "3 unknown-name")
+    check(AllErrors(InF("    f = (int x) => \{\n        int G() => x\n        return G()\n    }\n    print(f(1))")) == "3 unknown-name")
+    check(AllErrors(InF("    int G(int b) \{\n        int H() => b\n        return H()\n    }\n    print(G(1))")) == "3 unknown-name")
+    check(AllErrors("int | string Made() => 1\n{InF("    v = Made() else \{\n        string s => \{\n            int G() => s.Bytes.Count\n            return G()\n        }\n    }\n    print(v)")}") == "5 unknown-name")
+    // in a hole of a text, and through a lambda of its own
+    check(AllErrors(InF("    string G() => \"it is \{a}\"\n    print(G())")) == "2 unknown-name")
+    check(AllErrors(InF("    int G() \{\n        f = () => a\n        return f()\n    }\n    print(G())")) == "3 unknown-name")
+    // the variable a function reads by mistake is read, so that no `unused-variable` stands beside the error
+    check(AllErrors(InF("    b = 1\n    int G() => b\n    print(G())")) == "3 unknown-name")
+    // the variables of the top-level code, which no function reads (F16)
+    check(AllErrors("if true \{\n    n = 1\n    int G() => n\n    print(G())\n}\n") == "3 unknown-name")
+}
+
+test "a function of a block hides no name around it, and none of its variables does (F20, V9)" {
+    check(AllErrors(InF("    int G(int a) => a\n    print(G(1))")) == "2 redeclared")
+    check(AllErrors(InF("    b = 1\n    int G() \{\n        b = 2\n        return b\n    }\n    print(G() + b)")) == "4 redeclared")
+    check(AllErrors(InF("    int G() \{\n        for a in 0..<2 \{\n            print(a)\n        }\n        return 1\n    }\n    print(G())")) == "3 redeclared")
+    // a function, a type, a parameter and a variable have its name already
+    check(AllErrors("int Twice(int n) => n * 2\ndata Pair(int A)\n{InF("    int Twice(int n, int m) => n + m\n    int Pair() => 1\n    print(Twice(1, 2) + Pair())")}") == "4 redeclared, 5 redeclared")
+    check(AllErrors(InF("    int b = 1\n    int b() => 1\n    print(b)")).StartsWith("2 redeclared"))
+    check(AllErrors(InF("    int a() => 1\n    print(1)")) == "2 redeclared, 4 syntax")
+    // a name that only another block has is free in it
+    check(Verdict(InF("    if a > 1 \{\n        b = 1\n        print(b)\n    } else \{\n        int G() \{\n            b = 2\n            return b\n        }\n        print(G())\n    }")) == "ok true")
+    check(TextsSaid(InF("    int G() => a\n    print(G())")).Contains("`a` is a variable of the code around `G`, which a function declared in a block does not read: give it a parameter, or write a lambda (F20, V10)"))
+    check(TextsSaid(InF("    int G(int a) => a\n    print(G(1))")).Contains("`a` is a variable of the code around `G`, whose name a function declared in a block cannot declare (V9, F20)"))
+}
+
+test "a block's functions are seen in the whole block and nowhere outside it (F20)" {
+    check(Verdict(InF("    print(Even(a))\n    int Even(int n) => n == 0 ? 1 : Odd(n - 1)\n    int Odd(int n) => n == 0 ? 0 : Even(n - 1)")) == "ok true")
+    check(AllErrors(InF("    if a > 1 \{\n        int G() => 1\n        print(G())\n    }\n    print(G())")) == "6 unknown-name")
+    // one name in two blocks, and two functions of one name by their parameters
+    check(Verdict(InF("    if a > 1 \{\n        string Say() => \"more\"\n        print(Say())\n    } else \{\n        int Say() => 1\n        print(Say() + 1)\n    }")) == "ok true")
+    check(Verdict(InF("    int Of(int n) => n\n    int Of(string s) => s.Bytes.Count\n    print(Of(1) + Of(\"a\"))")) == "ok true")
+    check(AllErrors(InF("    int Of(int n) => n\n    int Of(int m) => m\n    print(Of(1))")) == "3 duplicate-function")
+    check(AllErrors(InF("    int G(int n) => n\n    f = G\n    print(f(1))")).StartsWith("3 syntax"))
+}
+
+test "what starts as a function of a block is one, whatever its type and its body, and a call or a variable is none (F20)" {
+    // each body reads a name nobody declares, so that a function left out of the reading would leave its line out
+    forms = "    void A() \{\n        print(no1)\n    }\n    List<Map<string, int>> B() => no2\n    int | string C(\n        int n,\n        int m = 2) => no3\n    (int, int) => int D() => no4\n    pure int E(int n) =>\n        no5\n    T? G<T>(T of) \{\n        return no6\n    }\n    int*  H() => no7"
+    check(AllErrors(InF(forms)) == "3 unknown-name, 5 unknown-name, 8 unknown-name, 9 unknown-name, 11 unknown-name, 13 unknown-name, 15 unknown-name")
+    check(Verdict(InF("    mut List<int> xs = [1]\n    xs.Add(a)\n    print(xs.Count)\n    print((a))\n    int? held = null\n    print(held == null)")) == "ok true")
+    // in every kind of block
+    check(AllErrors("int F() \{\n    while true \{\n        int G() => no1\n        print(G())\n        break\n    }\n    return 1\n}\nprint(F())\n") == "3 unknown-name")
+    check(AllErrors("class C \{\n    mut int N = 0\n\n    pub C() \{\n        int G() => no1\n        N = G()\n    }\n\n    pub int M() \{\n        int G() => no2\n        return G() + N\n    }\n}\nprint(C().M())\n") == "5 unknown-name, 10 unknown-name")
+    check(AllErrors("test \"t\" \{\n    int G() => no1\n    check(G() == 1)\n}\n") == "2 unknown-name")
+    // two on one line
+    check(ErrorText(InF("    int G() \{ return 1 } int H() \{ return 2 }\n    print(G() + H())")).Contains("a statement ends where its line ends"))
+}
+
+test "a function of a block has no instance around it, and reads the `static` members of its class by their names (F20, K19)" {
+    counter = "class Counter(mut int Count) \{\n    static int Step() => 3\n    static int Base = 10\n\n    pub int Up() \{\n"
+    check(Verdict("{counter}        int By(int from) => from + Step() + Base\n        return By(Count)\n    }\n}\nprint(Counter(1).Up())\n") == "ok true")
+    check(AllErrors("{counter}        int A() => Count\n        int B() => this.Count\n        int C() => Up()\n        return A() + B() + C()\n    }\n}\nprint(Counter(1).Up())\n") == "6 static-mismatch, 7 static-mismatch, 8 static-mismatch")
+    check(TextsSaid("{counter}        int A() => Count\n        return A()\n    }\n}\nprint(Counter(1).Up())\n").Contains("a function declared in a block has no instance: `Count` is a field of an instance of `Counter` (F20, K19)"))
+    check(AllErrors("data Money(int Cents) \{\n    pub int Up() \{\n        int A() => Cents\n        return A()\n    }\n}\nprint(Money(1).Up())\n") == "3 static-mismatch")
+    check(AllErrors("actor Desk \{\n    mut int count = 0\n\n    pub int Up() \{\n        int A() => count\n        count = count + 1\n        return A()\n    }\n}\ndesk = spawn Desk()\nprint(desk.Up())\n") == "5 static-mismatch")
+}
+
+test "a type and a `use` stand outside every block, and a function there takes no word but `pure` (F20, F9)" {
+    wrong = ["pub int G() => 1", "static int G() => 1", "vouch pure int G() => 1", "extern \"C\" int G() => 1", "virtual int G() => 1", "data P(int A)", "class Q \{\n        int x = 1\n    }", "enum R \{ A, B }", "interface S \{\n        void M()\n    }", "actor U \{\n    }"]
+    for w in wrong {
+        check(Verdict(InF("    {w}")) == "2 syntax")
+    }
+
+    check(InFolders(["main.kz", InF("    use text"), "text/d.kz", "pub int One() => 1\n"]) == "main.kz 2 syntax")
+    check(ErrorText(InF("    data P(int A)")).Contains("`P` is a type, and a type stands at the top level of a file, outside every block (F20)"))
+    for word in ["enum", "flags", "class", "interface", "data"] {
+        check("{word}: {ErrorText(InF("    {word} \{\n    }"))}" == "{word}: a type stands at the top level of a file, outside every block (F20)")
+    }
+    check(ErrorText(InF("    static int G() => 1")).Contains("leave `static` out (F20)"))
+    check(ErrorText("static int G() => 1\nprint(G())\n").Contains("`static` has no meaning before a function of a file, which belongs to no type: leave it out (F9, K7)"))
+    check(ErrorText("pub override int G() => 1\nprint(G())\n").Contains("`override` has no meaning before a function of a file"))
+    check(ErrorText("closed int G() => 1\nprint(1)\n").Contains("a statement ends where its line ends; found `int`"))
+    // its promise of `pure` is checked as any function's
+    check(AllErrors(InF("    pure int G(int n) \{\n        print(n)\n        return n\n    }\n    print(G(1))")) == "3 not-pure")
+}
+
+test "a function of a block of generic code reads the type parameters around it (F20, T19)" {
+    generic = "T Of<T>(T x) \{\n"
+    check(Verdict("{generic}    T Pick(T a, T b, bool first) => first ? a : b\n    U Other<U>(U one, T two) => one\n    print(Other<int>(1, x))\n    return Pick(x, Other(x, x), true)\n}\nprint(Of(1))\nprint(Of(\"a\"))\n") == "ok true")
+    check(AllErrors("{generic}    T G<T>(T y) => y\n    return G(x)\n}\nprint(Of(1))\n") == "2 redeclared")
+    check(AllErrors("{generic}    T G(T y) => y\n    int one = 1\n    return G(one)\n}\nprint(Of(\"a\"))\n") == "4 type-mismatch")
+    check(Verdict("{generic}    T G(T y) => y\n    return G<T>(x)\n}\nprint(Of(1))\n") == "3 syntax")
+    check(Verdict("{generic}    T G(T y) => y\n    g = G\n    return x\n}\nprint(Of(1))\n") == "3 syntax") // F11
+    check(Verdict("int Size<const int N>() \{\n    int Twice() => N * 2\n    return Twice()\n}\nprint(Size<2>())\n") == "ok true")
+    check(Verdict("class Box<T>(T Held) \{\n    pub T Same() \{\n        T Id(T x) => x\n        return Id(Held)\n    }\n}\nprint(Box(1).Same())\n") == "ok true")
+}
+
+test "a template's functions have names of their own at each use, their parameters and type parameters among them (F20, J7)" {
+    gives = "keyword gives <int n> \{\n    int Of<U>(U m, int times = 2) \{\n        List<U> held = [m]\n        return held.Count * times\n    }\n    print(Of(m: n) + Of(times: 3, m: n))\n}\n"
+    check(VerdictWith("{gives}int F(int m) \{\n    int Of(int n) => n\n    gives m + Of(1)\n    return m\n}\nprint(F(1))\n", ["keywords"]) == "ok true")
+    check(VerdictWith("{gives}int Of(int n) => n\ngives Of(1)\n", ["keywords"]) == "2 redeclared")
+    check(VerdictWith("{gives}int G<U>(U a) \{\n    gives 1\n    return 1\n}\nprint(G(\"a\"))\n", ["keywords"]) == "ok true")
+    // the arguments of a method with the name of one of them are the method's (issue 39, the round of pull request K1421)
+    boxed = "data Box(int V) \{\n    pub int Of(int k) => V + k\n}\nkeyword both <int n> \{\n    int Of(int k) => k * 2\n    box = Box(10)\n    print(Of(k: n) + box.Of(k: n))\n}\n"
+    check(VerdictWith("{boxed}both 4\n", ["keywords"]) == "ok true")
+    // a slot stands around them: no value of it, and no block that could leave the code
+    check(VerdictWith("keyword reads <int n> \{\n    int Of(int k) => k + n\n    print(Of(1))\n}\nprint(1)\n", ["keywords"]) == "2 unknown-name")
+    check(VerdictWith("keyword twice <block b> \{\n    void Go() \{\n        b\n    }\n    Go()\n}\nprint(1)\n", ["keywords"]) == "1 keyword-jump")
+    check(VerdictWith("keyword takes <int n> \{\n    int Of(int n) => n\n    print(Of(1))\n}\nprint(1)\n", ["keywords"]) == "2 redeclared")
+    check(VerdictWith("int Of(int a) => a\nkeyword takes <int n> \{\n    int Of(int k) => k\n    print(Of(n))\n}\nprint(1)\n", ["keywords"]) == "3 redeclared")
+    check(VerdictWith("keyword pures <int n> \{\n    pure int Of(int k) \{\n        print(k)\n        return k\n    }\n    print(Of(n))\n}\nprint(1)\n", ["keywords"]) == "3 not-pure")
+    // the block given to a use declares its own, and one that stands at two places has one at each
+    check(VerdictWith("keyword doubled <block b> \{\n    b\n    b\n}\ndoubled \{\n    int Two(int n) => n * 2\n    print(Two(4))\n}\n", ["keywords"]) == "ok true")
+}
+
+test "a sample of documentation before a function of a block is named as a trace names the function (F20, Y19)" {
+    s = Fenced("check true")
+    check(NamedIn("int F(int n) \{\n{s}    int G(int k) => k\n    return G(n)\n}\n") == "F.G")
+    check(NamedIn("class C(int N) \{\n    pub int M() \{\n{s}        int G(int k) => k\n        return G(N)\n    }\n}\n") == "C.M.G")
+    check(NamedIn("if true \{\n{s}    int G(int k) => k\n    print(G(1))\n}\n") == "main.G")
+    check(NamedIn("keyword gives <int n> \{\n{s}    int Of(int m) => m\n    print(Of(n))\n}\n{s}gives 1\n") == "gives.Of, line 8")
+    // one of a test has no name a sample can take
+    check(NamedIn("test \"a\" \{\n{s}    int G(int k) => k\n    check(G(1) == 1)\n}\n") == "line 2")
+}
+
+test "the error of a contract names a function of a block as a trace does (F20, I2)" {
+    check(Writes("int F(int n) \{\n    int G(int k) requires k > 0 => k\n    return G(n)\n}\nprint(F(1))\n", "requires of F.G: k > 0 ("))
+    check(Writes("data Pair<A>(A Left) \{\n    pub int Of(int n) \{\n        int G<T>(T x, int k) requires k > 0 => k\n        return G(\"a\", n)\n    }\n}\nprint(Pair(1).Of(1))\n", "requires of Pair.Of.G: k > 0 ("))
+    check(ErrorText("int H(int n) \{\n    int I(int result) ensures result > 1 => result\n    return I(n)\n}\nprint(H(1))\n").Contains("the result of `I` in"))
+}
+
+test "a call of a variable around a function of a block is a read of it (F20, V10)" {
+    said = TextsSaid("void Fill<T>(T a, (T) => string by1) \{\n    string Show(T x) => by1(x)\n    print(Show(a))\n}\nFill(1, x => \"\{x}\")\n")
+    check(said.StartsWith("2: `by1` is a variable of the code around `Show`"))
+}
+
+test "a function of a block in a generic type reads its `static` members, and one in an `impl` block no member (F20, K19, K21)" {
+    pair = "data Pair<T>(T A, T B) \{\n    static T Same(T of) => of\n    pub T First() \{\n        T Of(T x) => "
+    check(Verdict("{pair}Same(x)\n        return Of(A)\n    }\n}\nprint(Pair(1, 2).First())\n") == "ok true")
+    check(TextsSaid("{pair}B\n        return Of(A)\n    }\n}\nprint(Pair(1, 2).First())\n").Contains("no value of `Pair`, and `B` is a field of one"))
+    check(Verdict("data Pair<T>(T A) \{\n    static T Same(T of) => of\n    pub T First() \{\n        int Same() => 1\n        return A\n    }\n}\nprint(Pair(1).First())\n") == "4 redeclared")
+    check(Verdict("class Box<T>(T Held) \{\n    pub T Same() \{\n        T Mine() => Held\n        return Mine()\n    }\n}\nprint(Box(1).Same())\n") == "3 static-mismatch")
+    check(Verdict("class Box<T>(T Held) \{\n    pub T Same() \{\n        int Held() => 1\n        return Held\n    }\n}\nprint(Box(1).Same())\n") == "3 redeclared")
+    check(Verdict("class Box<T>(T Held) \{\n    pub T Same() \{\n        int Same() => 1\n        return Held\n    }\n}\nprint(Box(1).Same())\n") == "3 redeclared")
+    shown = "closed interface Shown \{\n    int Show()\n}\nclass Counter(int N) \{\n    static int Up() => 3\n}\nimpl Shown for Counter \{\n    pub int Show() \{\n        int G() => "
+    check(TextsSaid("{shown}N\n        return G()\n    }\n}\nprint(1)\n").Contains("9: `N` in a method of an `impl` block"))
+    check(TextsSaid("{shown}Up()\n        return G()\n    }\n}\nprint(1)\n").Contains("9: `Up` in a method of an `impl` block"))
+}
+
+test "a function of a block in a union's method has no value of the union (F20, D24, K19)" {
+    size = "union Size(int, string) \{\n    pub int Of() \{\n"
+    check(Verdict("{size}        int G(int k) => k + 1\n        return match this \{\n            int n => G(n)\n            string s => G(1)\n        }\n    }\n}\nprint(1)\n") == "ok true")
+    check(AllErrors("{size}        int G() => Of()\n        int H() => match this \{\n            int n => n\n            string s => 1\n        }\n        return G() + H()\n    }\n}\nprint(1)\n") == "3 static-mismatch, 4 static-mismatch")
+    check(Verdict("{size}        int Of() => 2\n        return 1\n    }\n}\nprint(1)\n") == "3 redeclared")
+}

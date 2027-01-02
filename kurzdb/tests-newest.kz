@@ -1,0 +1,581 @@
+// A worker keeps the state of the block before, and runs the next one on it as long as it is the newest one.
+
+long Reads(Worker w, int key) => w.NumberAt(key) else {
+    else => throw "it does not read"
+}
+
+// a block of this worker that writes this number, and whether it waits for the disk
+void Writes(Worker w, int key, long number, bool force = false) {
+    w.Write(tx => {
+        tx.In("n").Put(KeyAt(key), KeyBytes(number))
+        return 0
+    }, force) else {
+        else => throw "it does not go in"
+    }
+}
+
+// How many states the keeper held for somebody up to now, this one among them.
+long HoldsOf(Keeper k) {
+    begun = k.Begin(Seat(99, 0L), null, 0L) else {
+        else => throw "the keeper gives no state"
+    }
+    k.Free(99) else {
+        Waits => throw "it is busy"
+    }
+    return begun.Job.On.View.Number
+}
+
+test "a worker reads again without a word to the keeper, and after a change what the other one wrote" within 60s {
+    of = SharingOf(2, 1h)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(b, 1, 1L)
+    check(Reads(a, 1) == 1L)
+
+    before = HoldsOf(of.Keeper)
+    for i in 0..<5 {
+        check(Reads(a, 1) == 1L && Reads(a, 2) == 0L)
+    }
+
+    check(HoldsOf(of.Keeper) == before + 1L)
+
+    // nobody tells it: the clock does not run here
+    for n in 2..20 {
+        Writes(b, 1, long(n))
+        check(Reads(a, 1) == long(n))
+        check(Reads(a, 1) == long(n))
+    }
+}
+
+test "two workers that write in turn each go on from what the other one wrote" within 60s {
+    of = SharingOf(2, 1h)
+    for n in 0..<20 {
+        for w in of.Workers {
+            given = w.Write(tx => NextOf(tx, KeyAt(1)), false) else {
+                else => throw "it does not go in"
+            }
+            // the second block of this one stands on the state that its first one made
+            again = w.Write(tx => NextOf(tx, KeyAt(1)), false) else {
+                else => throw "it does not go in"
+            }
+            check(NumberOf(again) == NumberOf(given) + 1L)
+        }
+
+        check(Reads(of.Workers[0], 1) == long(n + 1) * 4L)
+    }
+}
+
+// takes the number of changes once a force more has begun at this disk than `begun`
+actor CountsIn(Platter Disk) {
+    mut long at = -1L
+
+    pub void From(int begun) {
+        while Disk.Begun() == begun {
+            Environment.Sleep(1ms)
+        }
+
+        at = ChangesIn()
+    }
+
+    pub long At() => at
+}
+
+test "a store that the keeper opened again is read anew" within 60s {
+    of = SharingOf(2, 1h)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(b, 1, 1L, true)
+    check(Reads(a, 1) == 1L)
+
+    // The keeper asks the disk itself here, and ends in a force that takes longer than its caller waits. The number is taken in the middle of that force: the
+    // commit raised it before.
+    counts = spawn CountsIn(of.Disk)
+    send counts.From(of.Disk.Begun())
+    of.Disk.Slow(2s)
+    mut ended = "in time"
+    within 1s {
+        ended = attempt { PutOnDisk(b) } else {
+            Crashed => "crashed"
+        }
+    }
+    check(ended == "crashed")
+    of.Disk.Slow(0ms)
+
+    // Nobody calls the keeper. Its new life says by itself that what the workers keep is old, since that commit may be in the file.
+    before = counts.At()
+    while ChangesIn() == before {
+        Environment.Sleep(1ms)
+    }
+
+    n = Reads(a, 1)
+    check(n == 1L || n == 2L)
+    for m in 3..12 {
+        Writes(b, 1, long(m))
+        check(Reads(a, 1) == long(m))
+    }
+
+    // One that is opened again holds no state for anybody, so what a worker kept can be written over by the commit after it. The number says so first.
+    of.Keeper.Leave() else {
+        Waits => throw "it is busy"
+    }
+    left = ChangesIn()
+    of.Keeper.Open() else {
+        else => throw "it does not open"
+    }
+    check(ChangesIn() > left)
+    check(Reads(a, 1) == 12L)
+}
+
+test "a disk that refuses the force of a commit takes the state away that a worker kept" within 60s {
+    of = SharingOf(2, 1h)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(b, 1, 1L, true)
+    Writes(b, 1, 2L)
+    check(Reads(a, 1) == 2L)
+    of.Disk.Break(true)
+    said = b.Write(tx => NextOf(tx, KeyAt(1)), true) else {
+        Unsure => KeyBytes(-1L)
+        IoError => KeyBytes(-2L)
+        else => KeyBytes(-3L)
+    }
+    check(NumberOf(said) == -1L || NumberOf(said) == -2L)
+    of.Disk.Break(false)
+
+    // the store goes on from the last state that the disk has for sure, or from a newer one that is whole
+    n = Reads(a, 1)
+    check(n == Reads(b, 1) && n >= 1L && n <= 3L)
+    Writes(b, 1, 9L)
+    check(Reads(a, 1) == 9L)
+}
+
+test "a commit that the disk refused at any of its writes or forces is there for all workers or for none" within 60s {
+    mut there = 0
+    mut after = 0
+    while true {
+        of = SharingOf(2, 1h)
+        a = of.Workers[0]
+        b = of.Workers[1]
+        Writes(b, 1, 1L, true)
+        Writes(b, 1, 2L)
+        check(Reads(a, 1) == 2L)
+        of.Disk.Refuse(after, true)
+        b.Write(tx => NextOf(tx, KeyAt(1)), true) else {
+            else => KeyBytes(0L)
+        }
+        if !of.Disk.Refused() {
+            break
+        }
+
+        n = Reads(a, 1)
+        check(n == Reads(b, 1) && n >= 1L && n <= 3L)
+        there = there + (n == 3L ? 1 : 0)
+        after = after + 1
+    }
+
+    check(after > 1 && there > 0)
+}
+
+// writes one number, waits for the disk, and says whether that is done
+actor Writing(Worker By) {
+    mut bool done = false
+
+    pub void Put(long number) {
+        Writes(By, 1, number, true)
+        done = true
+    }
+
+    pub bool Done() => done
+}
+
+test "a read beside a commit that waits for the disk sees the state before it, at once" within 60s {
+    of = SharingOf(2, 1h)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(b, 1, 1L, true)
+    check(Reads(a, 1) == 1L)
+
+    begun = of.Disk.Begun()
+    of.Disk.Hold(true)
+    w = spawn Writing(b)
+    send w.Put(2L)
+    while of.Disk.Begun() == begun {
+        Environment.Sleep(1ms)
+    }
+
+    // the disk has not said a word
+    check(Reads(a, 1) == 1L && Reads(a, 1) == 1L)
+    check(of.Disk.Holds())
+
+    of.Disk.Hold(false)
+    while !w.Done() {
+        Environment.Sleep(1ms)
+    }
+
+    check(Reads(a, 1) == 2L)
+}
+
+test "who keeps a state hears of a force of the clock that the disk refused" within 60s {
+    of = SharingOf(2, 1h)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(b, 1, 1L, true)
+    Writes(b, 1, 2L)
+    check(Reads(a, 1) == 2L)
+
+    of.Disk.Break(true)
+    TickOnce(of.Keeper, 1h, null)
+    of.Disk.Break(false)
+    said = a.NumberAt(1) else {
+        IoError => -1L
+        else => -2L
+    }
+    check(said == -1L)
+    n = Reads(a, 1)
+    check(n == Reads(b, 1) && n >= 1L && n <= 2L)
+}
+
+test "rows that were cut away are gone for who keeps a state, and a round that moved pages gives a newer one" within 60s {
+    of = SharingOf(2, 1h)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    for i in 0..<9 {
+        Writes(b, i, long(i))
+    }
+    check(Reads(a, 5) == 5L)
+
+    of.Keeper.Cut("n", KeyAt(5), KeyAt(6)) else {
+        else => throw "it is not cut"
+    }
+    check(Reads(a, 5) == 0L && Reads(a, 6) == 6L)
+
+    before = HoldsOf(of.Keeper)
+    of.Keeper.Round(true) else {
+        else => throw "no round"
+    }
+    check(Reads(a, 6) == 6L && Reads(a, 6) == 6L)
+    check(HoldsOf(of.Keeper) == before + 2L)
+}
+
+// Who holds the state from before a call that makes the file shorter.
+enum StateWith { NoOne, OneThatKeeps, OneThatForgot }
+
+// How long the file is behind that call.
+long ShrunkWith(StateWith holds) {
+    of = SharingOf(2, 1h)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Bulk(b, 0, 240, false)
+    Bulk(b, 240, 160, false)
+    Bulk(b, 0, 240, true)
+    match holds {
+        StateWith.NoOne => {
+        }
+        StateWith.OneThatKeeps => {
+            Reads(a, 1)
+        }
+        StateWith.OneThatForgot => {
+            // The keeper holds one for the worker, which knows of none, as after an answer of it that was lost on its way.
+            of.Keeper.Begin(Seat(0, 0L), null, 0L, true) else {
+                else => throw "the keeper gives no state"
+            }
+        }
+    }
+
+    done = AllCompacted(of.Keeper) else {
+        else => throw "the file is not made shorter"
+    }
+    return done.To
+}
+
+test "a file gets as short where a worker keeps a state from before the call, also where its answer was lost" within 60s {
+    least = ShrunkWith(StateWith.NoOne)
+    check(least < 2200L * 512L)
+    check(ShrunkWith(StateWith.OneThatKeeps) == least)
+    check(ShrunkWith(StateWith.OneThatForgot) == least)
+}
+
+// How many of these rows the block reads whole.
+int WholeRows(Tx tx, int count) {
+    rows = tx.In("bulk") else {
+        else => return 0
+    }
+    mut whole = 0
+    for i in 0..<count {
+        row = rows.Get(KeyAt(i)) else {
+            else => Bytes()
+        }
+        whole = whole + (row == LongOf(Draws(uint(i)), 5000) ? 1 : 0)
+    }
+
+    return whole
+}
+
+test "a worker that is asked for its state in the middle of a block keeps the one that the block reads" within 60s {
+    of = SharingOf(1, 1h)
+    b = of.Workers[0]
+    Bulk(b, 0, 80, false)
+    runs = BlockRunner(of.Keeper, 7, () => {
+        pages = Pages(FarDisk(of.Disk), 512, 0L)
+        pages.OpenToRead(Plain)
+        return pages
+    }, () => Summing())
+    tx = runs.Begin(false) else {
+        else => throw "no block"
+    }
+    runs.LetGo()
+
+    // enough changes to write each page again that nobody holds
+    Bulk(b, 0, 80, true)
+    Bulk(b, 80, 80, false)
+    Writes(b, 1, 1L, true)
+    Bulk(b, 160, 80, false)
+    check(WholeRows(tx, 80) == 80)
+    runs.GiveUp()
+}
+
+// Keeps who was asked for a state (-1 - who) or got a part of the memory (who).
+actor Noted {
+    mut List<int> all = []
+
+    pub void Add(int who) {
+        all.Add(who)
+    }
+
+    pub List<int> All() => all
+}
+
+// what came up to now, once this much did
+List<int> ToldOf(Noted t, int count) {
+    for i in 0..<500 {
+        if t.All().Count >= count {
+            break
+        }
+
+        Environment.Sleep(2ms)
+    }
+
+    return t.All()
+}
+
+data Asking(Pages Pages, Keeping Of, Noted Told)
+
+Asking | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded AskingOf(duration rest) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512, 1L)
+    pages.Open()
+    pages.Keep(AllOfThem())
+    parts = spawn Parts()
+    told = spawn Noted()
+    parts.Of(4, (who, part) => {
+        send told.Add(part == null ? -1 - who : who)
+    })
+    return Asking(pages, KeepingOf(pages, Summing(), Budget(AllOfThem(), parts, rest)), told)
+}
+
+// The clock asks for a state that is not the newest one any more, again and again up to the answer, and lets the newest one stay.
+string | Waits | Unsure | Stopped | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded AskedBack() {
+    of = AskingOf(1h)
+    k = of.Of
+    kept = k.Begin(Seat(0, 0L), null, 0L, true)
+    k.Tick(1ms)
+    // one that changes rows, which is not kept
+    b = k.Begin(Seat(1, 0L), null, 0L)
+    k.Tick(1ms)
+    mut said = "{kept.Keeps} {b.Keeps} {ToldOf(of.Told, 1)}"
+    PutsAt(of.Pages, k, b)
+    k.Tick(1ms)
+    k.Tick(1ms)
+    said = "{said} {ToldOf(of.Told, 3)} {of.Pages.Holds(kept.Job.On.View)}"
+    k.Free(0)
+    k.Tick(1ms)
+    return "{said} {of.Pages.Holds(kept.Job.On.View)} {k.Seats}"
+}
+
+// ends the run that this began, with one row more
+void | Unsure | IoError | Damaged PutsAt(Pages pages, Keeping k, Begun begun) {
+    block = Block(pages, begun.Job.On.View, 1, [], Summing())
+    block.In("n").Put(KeyAt(1), KeyBytes(1L))
+    me = Seat(1, begun.Life)
+    k.Settle(me, k.Hand(me, Brought(block.Of, 0L, 1, [], block.Needs(), block.ToLogs), false))
+}
+
+test "the clock asks for an old state again and again, and leaves the newest one where it is" within 60s {
+    said = AskedBack() else {
+        else => "it failed"
+    }
+    check(said == "true false [0] [0, -1, -1] true false 0")
+}
+
+// A worker that keeps the newest state says nothing as it begins a block, so it is asked for it before its memory is taken.
+string | Waits | Stopped | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded RestOfOneThatKeeps() {
+    of = AskingOf(0ms)
+    k = of.Of
+    k.Begin(Seat(0, 0L), null, 0L, true)
+    Environment.Sleep(1ms)
+    k.Tick(1ms)
+    mut said = "{ToldOf(of.Told, 1)} {of.Pages.Kept == AllOfThem() / 2L}"
+    k.Free(0)
+    Environment.Sleep(1ms)
+    k.Tick(1ms)
+    return "{said} {ToldOf(of.Told, 2)} {of.Pages.Kept == AllOfThem()}"
+}
+
+test "who keeps a state and began no block for a while gives the state back first, and then the memory" within 60s {
+    said = RestOfOneThatKeeps() else {
+        else => "it failed"
+    }
+    check(said == "[-1] true [-1, 0] true")
+}
+
+// Who keeps a state that is not the newest one any more is asked for it, and has as long again before its memory is taken as one that keeps the newest.
+string | Waits | Unsure | Stopped | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded RestOfOneThatIsOld() {
+    of = AskingOf(2s)
+    k = of.Of
+    k.Begin(Seat(0, 0L), null, 0L, true)
+    PutsAt(of.Pages, k, k.Begin(Seat(1, 0L), null, 0L))
+    Environment.Sleep(2100ms)
+    // the memory of the other one is taken, and this one is asked
+    k.Tick(1ms)
+    k.Free(0)
+    k.Tick(1ms)
+    return "{of.Pages.Kept == AllOfThem() / 2L}"
+}
+
+test "who gives an old state back has as long again before its memory is taken" within 60s {
+    said = RestOfOneThatIsOld() else {
+        else => "it failed"
+    }
+    check(said == "true")
+}
+
+test "a store of its own memory keeps no state for a worker, since nobody could ask for it back" within 60s {
+    of = CrewOf(2)
+    a = of.Workers[0]
+    Writes(of.Workers[1], 1, 1L)
+    before = HoldsOf(of.Keeper)
+    check(Reads(a, 1) == 1L && Reads(a, 1) == 1L)
+    check(HoldsOf(of.Keeper) == before + 3L)
+}
+
+test "a change of one store costs a worker of another one a call to its keeper, and no more" within 60s {
+    of = SharingOf(1, 1h)
+    other = SharingOf(1, 1h)
+    a = of.Workers[0]
+    Writes(a, 1, 1L)
+    check(Reads(a, 1) == 1L)
+    before = HoldsOf(of.Keeper)
+    check(Reads(a, 1) == 1L)
+    check(HoldsOf(of.Keeper) == before + 1L)
+
+    Writes(other.Workers[0], 1, 7L)
+    check(Reads(a, 1) == 1L && Reads(a, 1) == 1L)
+    check(HoldsOf(of.Keeper) == before + 3L)
+}
+
+test "the calls of one thread go to one place" {
+    here = PlaceOfThread()
+    check(here >= 0L && PlaceOfThread() == here)
+
+    // and so the calls that stand alone go to one of the actors that take them
+    bare = BareOne()
+    mut all = List<Single>()
+    for who in 0..<4 {
+        all.Add(spawn Single(bare.Keeper, 10 + who, () => ReadOn(bare.Disk), () => OfLayouts(), Map<string, TableLayouts>()))
+    }
+
+    around = Around(all)
+    for i in 0..<8 {
+        check(around.Next() == all[int(here % 4L)])
+    }
+
+    // one that says that it is at work is passed over
+    for tried in 0..<8 {
+        check(around.Next(tried) == all[int((here + long(tried)) % 4L)])
+    }
+}
+
+// how many calls were asked once more
+class OnceMore(mut int Times)
+
+// Gives the actor that is at work for this very caller, on whichever thread the call runs, to a call that says nothing of a `Waits`, and to the others a free one.
+class FirstBusy(Single Busy, Single Free, OnceMore Count) : Around([Busy, Free]) {
+    pub override Single Next(int tried = 0) {
+        Count.Times = Count.Times + (tried == 0 ? 0 : 1)
+        return tried == 0 ? Busy : Free
+    }
+}
+
+Map<string, List<RowIndex>> OfOneTable() {
+    mut all = Map<string, List<RowIndex>>()
+    all["t"] = []
+    return all
+}
+
+// Makes each call outside of a block, by an actor of its own: `busy` waits for this one in the middle of a call, so that what comes back to it there is of its
+// own branch of the chain, gets in (U17) and hears `Waits`.
+actor FromWithin(Keeper Of, Single Busy, Single Free) {
+    pub string | StoreFailed Calls() {
+        again = OnceMore(0)
+        on = Outside(FirstBusy(Busy, Free, again), Of)
+        Bytes key = [7]
+        // a row of the layout 0 with one whole number
+        Bytes row = [0, 0, 128, 0, 0, 5]
+        on.Put("t", key, row, false) else {
+            StoreFailed f => return f
+            else => return "no row went in"
+        }
+        twice = on.Insert("t", key, row, false) else {
+            StoreFailed f => return f
+            else => return "an answer of another kind"
+        }
+        on.Add("t", key, AddingBytes(Adding(0, 0, 0, Form.Int, 1L, null, null)), false) else {
+            StoreFailed f => return f
+            Unsure => return "nobody knows"
+        }
+        more = on.Get("t", key) else {
+            StoreFailed f => return f
+            Missing => return "no row"
+        }
+        on.Renew("t", key, more, [1, 2]) else {
+            StoreFailed f => return f
+            Unsure => return "nobody knows"
+        }
+        rows = on.Range("t", [], [9], false, 5)
+        gone = on.Delete("t", key, false) else {
+            StoreFailed f => return f
+            else => return "an answer of another kind"
+        }
+        on.Append("log", [3], false) else {
+            StoreFailed f => return f
+            Unsure => return "nobody knows"
+        }
+        entries = on.Entries("log", 0UL, 5)
+        return "{twice} {more[more.Count - 1]} {rows.Count} {rows[0].Count} {gone} {entries.Count} {on.LastOf("log")} {AskedAgain(on, again)}"
+    }
+}
+
+// how many calls went on to the other actor, and whether a query that is asked once more does so too
+string AskedAgain(Outside on, OnceMore again) {
+    calls = again.Times
+    on.Asked(1)
+    return "{calls} {again.Times - calls}"
+}
+
+vouch pure string | StoreFailed CallsOf(FromWithin caller) {
+    // `vouch` (U58): each of its calls gets its answer from another `Single` than the one that waits here
+    return vouch caller.Calls() within 20s
+}
+
+test "a call whose caller runs in the actor that it asks first goes on to another one" within 60s {
+    bare = BareOne()
+    busy = spawn Single(bare.Keeper, 10, () => ReadOn(bare.Disk), () => OfOneTable(), Map<string, TableLayouts>())
+    free = spawn Single(bare.Keeper, 11, () => ReadOn(bare.Disk), () => OfOneTable(), Map<string, TableLayouts>())
+    caller = spawn FromWithin(bare.Keeper, busy, free)
+    // a call that asks the busy one again and again is over with the limit in `CallsOf`, and ends this one
+    said = busy.Ask<string>((inside, ways) => CallsOf(caller)) within 30s else {
+        StoreFailed f => f.Why
+        else => throw "no answer"
+    }
+    // each of the ten calls was refused once, by the busy one
+    check(said == "false 6 1 2 true 1 1 10 1")
+}

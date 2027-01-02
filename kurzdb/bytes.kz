@@ -1,0 +1,47 @@
+// Numbers in bytes, the lowest byte first. No number of the file is negative.
+void PutLong(mut Bytes into, long value) {
+    mut rest = value
+    for i in 0..<8 {
+        into.Add(byte(rest & 255L))
+        rest = rest >> 8
+    }
+}
+
+void PutUint(mut Bytes into, uint value) {
+    mut rest = value
+    for i in 0..<4 {
+        into.Add(byte(rest & 255U))
+        rest = rest >> 8
+    }
+}
+
+
+void PutShort(mut Bytes into, int value) {
+    into.Add(byte(value & 255))
+    into.Add(byte(value >> 8))
+}
+
+// The number of the 8 bytes from `at` on, or -1 where they hold none that `PutLong` writes.
+long LongAt(Bytes from, int at) {
+    if from[at + 7] > 127 {
+        return -1L
+    }
+
+    mut long value = 0L
+    for i in 0..<8 {
+        value = (value << 8) | long(from[at + 7 - i])
+    }
+
+    return value
+}
+
+uint UintAt(Bytes from, int at) {
+    mut uint value = 0U
+    for i in 0..<4 {
+        value = (value << 8) | uint(from[at + 3 - i])
+    }
+
+    return value
+}
+
+int ShortAt(Bytes from, int at) => int(from[at]) | (int(from[at + 1]) << 8)

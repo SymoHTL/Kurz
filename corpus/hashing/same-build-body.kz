@@ -1,0 +1,21 @@
+// expect: output
+// | computed for 4
+// | Price { Cents = 4, Double = 8 }, true
+// rules: H13
+
+int Twice(int cents) {
+    print("computed for {cents}")
+    return cents * 2
+}
+
+data Price(int Cents) {
+    pub int Double = Twice(Cents)
+}
+
+price = Price(4)
+bytes = SameBuild.Write(price)
+match SameBuild.Read<Price>(bytes) {
+    Price read => print("{read}, {read == price}")
+    OtherBuild => print("another build")
+    Invalid => print("damaged")
+}

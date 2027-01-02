@@ -1,0 +1,8 @@
+// expect: error redeclared at 6
+// rules: D25
+
+data KeyAttribute : Attribute
+
+data User([Key, Key] int Id, string Name)
+
+print(User(1, "Ann").Id)

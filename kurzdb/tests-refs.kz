@@ -1,0 +1,344 @@
+// Rows that name others. A `Ref` stands in three kinds of fields here: one that names a row always, one that may name none, and one that no two rows have alike.
+
+data Villager([Key] int Id, string Name, Ref<Villager>? Boss)
+data Town([Key] string Name)
+data House([Key] long Number, Ref<Villager> Owner, [Unique] Ref<Town>? In, int Rooms)
+data Village(Table<int, Villager> People, Table<string, Town> Towns, Table<long, House> Houses)
+
+// the same file for a program that knows of no houses, for one whose houses say nothing of a town, and for one whose people stand in another table
+data Hamlet(Table<int, Villager> People, Table<string, Town> Towns)
+data HouseOnly([Key] long Number, Ref<Villager> Owner, int Rooms)
+data Estate(Table<int, Villager> People, Table<string, Town> Towns, Table<long, HouseOnly> Houses)
+data VillageMoved(Table<int, Villager> Folk, Table<string, Town> Towns, Table<long, House> Houses)
+data TownsAlone(Table<string, Town> Towns)
+
+House Hut(long number, int owner, string? town = null) {
+    if town == null {
+        return House(number, Ref.To<Villager>(owner), null, 1)
+    }
+
+    return House(number, Ref.To<Villager>(owner), Ref.To<Town>(town), 1)
+}
+
+string Built(void | Taken | NoSuchRow | StoreFailed | Unsure put) {
+    match put {
+        void => return "in"
+        Taken t => return "{t.Field} is taken"
+        NoSuchRow n => return "{n.Field} names nobody"
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+    }
+}
+
+string Lodged(void | NoSuchRow | StoreFailed | Unsure put) {
+    match put {
+        void => return "in"
+        NoSuchRow n => return "{n.Field} names nobody"
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+    }
+}
+
+string Left(bool | StillUsed | StoreFailed | Unsure delete) {
+    match delete {
+        bool b => return b ? "gone" : "not there"
+        StillUsed s => return "{s.Field} of {s.Table}"
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+    }
+}
+
+// What a program does with the tables, part after part, and what the store said to each line of it.
+vouch pure List<string> VillagePart(Village v, int part) {
+    mut told = List<string>()
+    match part {
+        0 => {
+            told.Add(Built(v.Houses.Put(Hut(1L, 1))))
+            told.Add(Lodged(v.People.Put(Villager(1, "Ann", null))))
+            told.Add(Built(v.Houses.Put(Hut(1L, 1, "Graz"))))
+            told.Add(Lodged(v.People.Put(Villager(2, "Ben", Ref.To<Villager>(1)))))
+            told.Add(Lodged(v.People.Put(Villager(3, "Cy", Ref.To<Villager>(4)))))
+        }
+        1 => {
+            told.Add(Lodged(v.Towns.Put(Town("Graz"))))
+            told.Add(Built(v.Houses.Put(Hut(1L, 1, "Graz"))))
+            told.Add(Built(v.Houses.Put(Hut(2L, 2, "Graz"))))
+            told.Add(Built(v.Houses.Put(Hut(2L, 2))))
+            told.Add(Left(v.People.Delete(1)))
+            told.Add(Left(v.People.Delete(2)))
+            told.Add(Left(v.People.Delete(3)))
+            told.Add(Left(v.Towns.Delete("Graz")))
+        }
+        else => {
+            // a row that names another one, or none, lets go of the one it named, and so does one that is deleted
+            told.Add(Lodged(v.People.Put(Villager(2, "Ben", null))))
+            told.Add(Left(v.People.Delete(1)))
+            told.Add(Built(v.Houses.Put(Hut(1L, 2))))
+            told.Add(Left(v.Towns.Delete("Graz")))
+            told.Add(Left(v.People.Delete(1)))
+            told.Add(Left(v.Houses.Delete(1L)))
+            told.Add(Left(v.Houses.Delete(2L)))
+            told.Add(Left(v.People.Delete(2)))
+        }
+    }
+
+    return told
+}
+
+// the part in a block, or by calls of their own
+List<string> PartOf(Store<Village> store, bool block, int part) {
+    if !block {
+        return VillagePart(store.Tables(), part)
+    }
+
+    return store.Begin().Write(tx => VillagePart(tx, part)) else {
+        StoreFailed f => throw ToldBy(f)
+        Unsure => throw "unsure"
+        GivenUp => throw "given up"
+    }
+}
+
+test "a row goes in where the rows it names are there, and those stay as long as it names them" within 60s {
+    for block in [false, true] {
+        Gone("refs-a.db")
+        store = OpenedAs<Village>("refs-a.db")
+        check(PartOf(store, block, 0) == ["Owner names nobody", "in", "In names nobody", "in", "Boss names nobody"])
+        // nothing of what was refused went in
+        Fine(() => {
+            check(store.Tables().Houses.Range(0L, 9L).Count == 0)
+            check(store.Tables().People.Range(0, 9) == [Villager(1, "Ann", null), Villager(2, "Ben", Ref.To<Villager>(1))])
+        })
+        check(PartOf(store, block, 1) == ["in", "in", "In is taken", "in", "Boss of People", "Owner of Houses", "not there", "In of Houses"])
+        check(PartOf(store, block, 2) == ["in", "Owner of Houses", "in", "gone", "gone", "gone", "gone", "gone"])
+    }
+    Gone("refs-a.db")
+}
+
+test "a row may name itself, and goes as one that nobody names" within 60s {
+    Gone("refs-b.db")
+    store = OpenedAs<Village>("refs-b.db")
+    people = store.Tables().People
+    check(Lodged(people.Put(Villager(1, "Ann", Ref.To<Villager>(1)))) == "in")
+    check(Lodged(people.Put(Villager(2, "Ben", Ref.To<Villager>(2)))) == "in")
+    check(Lodged(people.Put(Villager(3, "Cy", Ref.To<Villager>(1)))) == "in")
+    check(Left(people.Delete(1)) == "Boss of People")
+    check(Left(people.Delete(2)) == "gone")
+    check(Left(people.Delete(3)) == "gone")
+    check(Left(people.Delete(1)) == "gone")
+    Gone("refs-b.db")
+}
+
+test "the row that another one names is read by it, and says so where both are gone or a key names nobody" within 60s {
+    Gone("refs-c.db")
+    store = OpenedAs<Village>("refs-c.db")
+    v = store.Tables()
+    ann = Villager(1, "Ann", null)
+    check(Lodged(v.People.Put(ann)) == "in")
+    check(Built(v.Houses.Put(House(1L, Ref.To(ann), null, 3))) == "in")
+    Fine(() => {
+        hut = v.Houses.Get(1L) ?? Hut(9L, 9)
+        check(v.People.Get(hut.Owner) == ann)
+        check(hut.Owner.Key == 1)
+        check(NobodyAt(v.People.Get(Ref.To<Villager>(2))))
+        check(v.Houses.Delete(1L))
+        check(Left(v.People.Delete(1)) == "gone")
+        check(NobodyAt(v.People.Get(hut.Owner)))
+    })
+    Gone("refs-c.db")
+}
+
+bool NobodyAt(Villager | StoreFailed got) => match got {
+    Villager => false
+    StoreFailed f => f.Fault == StoreFault.Gone && f.Why == "no row of People has the key that this Ref names: it went after the Ref was read or made, or was never there"
+}
+
+data Road([Key] int Id, Ref<Town> From, Ref<Town> To)
+data Roads(Table<string, Town> Towns, Table<int, Road> All)
+
+test "a text is named by all of it, and by each field on its own" within 60s {
+    Gone("refs-d.db")
+    store = OpenedAs<Roads>("refs-d.db")
+    r = store.Tables()
+    Fine(() => {
+        for name in ["", "Gra", "Graz", "Graz\0", "Grazer"] {
+            check(Lodged(r.Towns.Put(Town(name))) == "in")
+        }
+        check(Lodged(r.All.Put(Road(1, Ref.To<Town>("Graz"), Ref.To<Town>("")))) == "in")
+        check(Lodged(r.All.Put(Road(1, Ref.To<Town>("Graz"), Ref.To<Town>("Gr")))) == "To names nobody")
+        check(Lodged(r.All.Put(Road(1, Ref.To<Town>("Grazere"), Ref.To<Town>("Gr")))) == "From names nobody")
+        // the road goes from Graz to the town without a name, and the towns whose names begin so or are its beginning go
+        for name in ["Gra", "Graz\0", "Grazer"] {
+            check(Left(r.Towns.Delete(name)) == "gone")
+        }
+        check(Left(r.Towns.Delete("Graz")) == "From of All")
+        check(Left(r.Towns.Delete("")) == "To of All")
+        check(r.Towns.Range("", "h").Count == 2)
+    })
+    Gone("refs-d.db")
+}
+
+// a village with two people and three houses, the third of them in Graz
+Store<Village> Small(string path) {
+    Gone(path)
+    store = OpenedAs<Village>(path)
+    v = store.Tables()
+    check(Lodged(v.People.Put(Villager(1, "Ann", null))) == "in")
+    check(Lodged(v.People.Put(Villager(2, "Ben", null))) == "in")
+    check(Lodged(v.Towns.Put(Town("Graz"))) == "in")
+    check(Built(v.Houses.Put(Hut(1L, 1))) == "in")
+    check(Built(v.Houses.Put(Hut(2L, 2))) == "in")
+    check(Built(v.Houses.Put(Hut(3L, 2, "Graz"))) == "in")
+    return store
+}
+
+test "a program that has no table with the names deletes what they name, and the one that has it says so as it opens" within 60s {
+    held = Small("refs-e.db")
+    check(Left(held.Tables().People.Delete(1)) == "Owner of Houses")
+
+    hamlet = OpenedAs<Hamlet>(Copied("refs-e.db", "refs-f.db")).Tables()
+    check(Left(hamlet.People.Delete(1)) == "gone")
+    check(Opening<Village>(Copied("refs-f.db", "refs-g.db"), Plain) == "Houses.Owner: the row with the key 1 names a row of People that is not there")
+    // the row is there again, and named as before
+    check(Lodged(hamlet.People.Put(Villager(1, "Anna", null))) == "in")
+    again = OpenedAs<Village>(Copied("refs-f.db", "refs-h.db")).Tables()
+    check(Left(again.People.Delete(1)) == "Owner of Houses")
+    check(Left(again.Towns.Delete("Graz")) == "In of Houses")
+
+    // a type whose houses are in no town, while the rows still say so
+    estate = OpenedAs<Estate>(Copied("refs-e.db", "refs-i.db")).Tables()
+    check(Left(estate.People.Delete(2)) == "Owner of Houses")
+    check(Left(estate.Towns.Delete("Graz")) == "gone")
+    check(Opening<Village>(Copied("refs-i.db", "refs-j.db"), Plain) == "Houses.In: the row with the key 3 names a row of Towns that is not there")
+
+    // the people stand in another table, which has nobody, and the type of before finds everything as it was
+    check(Opening<VillageMoved>(Copied("refs-e.db", "refs-k.db"), Plain) == "Houses.Owner: the row with the key 1 names a row of Folk that is not there")
+    back = OpenedAs<Village>(Copied("refs-k.db", "refs-l.db")).Tables()
+    check(Left(back.People.Delete(2)) == "Owner of Houses")
+
+    // an index that names no table stays as it is where the type does not have its rows, since those do not change meanwhile
+    members = [AnyMember(1, "a", 1L, ""), AnyMember(2, "b", 1L, "")]
+    Gone("refs-p.db")
+    club = OpenedAs<Club>("refs-p.db").Tables()
+    for m in members {
+        check(PutIn(club.Members, m.Id, AsMember(m)) == "in")
+    }
+    check(Opening<TownsAlone>(Copied("refs-p.db", "refs-q.db"), Plain) == "open")
+    check(WrongIn(File.ReadAll(Copied("refs-q.db", "refs-r.db")) else { IoError e => throw "{e}" }, members, 0) == "")
+    for path in ["refs-e.db", "refs-f.db", "refs-g.db", "refs-h.db", "refs-i.db", "refs-j.db", "refs-k.db", "refs-l.db", "refs-p.db", "refs-q.db", "refs-r.db"] {
+        Gone(path)
+    }
+}
+
+// Builds a house for each of so many people, or has them all leave, by a call of its own and by a block in turn.
+actor Settling(Store<Village> Store) {
+    mut List<string> said = []
+
+    pub void Build(int count) {
+        for n in 0..<count {
+            said.Add(n % 2 == 0 ? Built(Store.Tables().Houses.Put(Hut(long(n), n))) : Blocked(Store.Begin().Write(tx => Built(tx.Houses.Put(Hut(long(n), n))))))
+        }
+    }
+
+    pub void Leave(int count) {
+        for n in 0..<count {
+            said.Add(n % 3 == 0 ? Left(Store.Tables().People.Delete(n)) : Blocked(Store.Begin().Write(tx => Left(tx.People.Delete(n)))))
+        }
+    }
+
+    pub List<string> Said() => said
+}
+
+// Two blocks begin on the same state: one puts a house that names a villager, and the other deletes that one. Each is told that it did so, and the block that
+// ends first goes in. The other one runs again: what it is told then.
+string BothAtOnce(bool putFirst) {
+    disk = spawn Platter()
+    bare = BareOn(disk)
+    village = AsType<Village>(bare)
+    check(Unfit(TendingOf(bare, village.One)) == null)
+    kept = RegisteredBy(bare.One, WantedBy<Village>()) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    ways = TableWays(kept.Tables)
+    check(Lodged(village.Store.Tables().People.Put(Villager(1, "Ann", null), wait: false)) == "in")
+    puts = BlockRunner(bare.Keeper, 5, () => ReadOn(disk), () => FieldAdder())
+    leaves = BlockRunner(bare.Keeper, 6, () => ReadOn(disk), () => FieldAdder())
+    put = puts.Begin() else {
+        else => throw "no block"
+    }
+    leave = leaves.Begin() else {
+        else => throw "no block"
+    }
+    check(HouseIn(put, ways) == "in" && AnnLeaves(leave, ways) == "gone")
+    check(GoesIn(putFirst ? puts : leaves))
+    // a run that lost is followed by another one
+    match (putFirst ? leaves : puts).End(false) {
+        Tx again => return putFirst ? AnnLeaves(again, ways) : HouseIn(again, ways)
+        Through => return "it went in"
+        else => return "an error"
+    }
+}
+
+bool GoesIn(BlockRunner run) {
+    run.End(false) else {
+        Through => return true
+        else => return false
+    }
+    return false
+}
+
+string HouseIn(Tx tx, TableWays ways) {
+    own = ways.For("Houses")
+    rows = tx.In("Houses") else {
+        else => return "no table"
+    }
+    PutRow(tx, rows, IndexesFor(IndexesOf<Village>(ways), "Houses"), KeyBytes(1L), RowBytes(Hut(1L, 1), own.Own, own.Ways[own.Own])) else {
+        NoSuchRow n => return "{n.Field} names nobody"
+        else => return "an error"
+    }
+    return "in"
+}
+
+string AnnLeaves(Tx tx, TableWays ways) {
+    rows = tx.In("People") else {
+        else => return "no table"
+    }
+    went = DeleteRow(tx, rows, IndexesOf<Village>(ways), "People", KeyBytes(1)) else {
+        StillUsed u => return "{u.Field} of {u.Table}"
+        else => return "an error"
+    }
+    return went ? "gone" : "nobody"
+}
+
+test "a block that names a row and one that deletes it lose against each other, whichever ends first" within 60s {
+    check(BothAtOnce(true) == "Owner of Houses")
+    check(BothAtOnce(false) == "Owner names nobody")
+}
+
+test "of one that names a row and one that deletes it at the same time one is refused" within 60s {
+    Gone("refs-m.db")
+    store = OpenedAs<Village>("refs-m.db")
+    v = store.Tables()
+    for n in 0..<60 {
+        check(Lodged(v.People.Put(Villager(n, "one of many", null), wait: false)) == "in")
+    }
+    builder = spawn Settling(store)
+    leaver = spawn Settling(store)
+    send builder.Build(60)
+    send leaver.Leave(60)
+    // a question waits behind all that its actor was sent, whose changes go to the disk one by one
+    while (builder.Said() within 60s).Count < 60 || (leaver.Said() within 60s).Count < 60 {
+        Environment.Sleep(5ms)
+    }
+
+    built = builder.Said()
+    left = leaver.Said()
+    mut houses = 0
+    for n in 0..<60 {
+        check(built[n] == "in" && left[n] == "Owner of Houses" || built[n] == "Owner names nobody" && left[n] == "gone")
+        houses = houses + (built[n] == "in" ? 1 : 0)
+    }
+    Fine(() => {
+        check(v.Houses.Range(0L, 60L).Count == houses && v.People.Range(0, 60).Count == houses)
+    })
+    Gone("refs-m.db")
+}

@@ -1,0 +1,718 @@
+// ---- a copy of a value that a running call changes (M3, D16, issue K891) ---------------------------------------------------------------
+
+// M3, D16: a copy that code makes, while a `mut` method or a `mut` parameter works on a place inside a value, of that value, through an
+// instance that holds it, keeps the value it was made from, as the copy of a struct does in C# (section 4). A value whose parts stand in
+// blocks is copied by one more count of its block, and the place stands inside a block, so that the call marks each block its place
+// stands in, by a bit of the block's count, from its start to the end of its statement (HoldAll), and a read that keeps such a value
+// takes a copy of a marked block in place of a count (KeptRead), as the C# emitter's `Emitter.Marks.cs` writes it. The first reading of
+// a program marks nothing and tests nothing: it finds the types of the blocks a call would mark and those of the values its reads keep,
+// and only a program in which the two meet (MarksMet) is read again, with its marks (Generate): the other's module stands as it is.
+
+// What a call adds to the count of a block its place stands in, above every count a program reaches.
+string BlockMark() => "1099511627776"
+
+// The blocks the places of a call stand in, which it holds to the end of its statement (HoldAll). Where the code it runs can reach an
+// instance (`Leads`, LeadsBack) and the reading marks, every block on the way to a place is among them, and the call marks them; else the
+// block each place stands in alone, and none on the way to the list or the map that holds the block (`Around`).
+class Grounds(bool Leads, mut List<Value> Blocks, mut bool Around = false) {
+    // the nullable places the places of the call lie in, which it writes down (LiesIn)
+    pub mut List<Value> Steps = []
+}
+
+// Whether the call marks its blocks.
+bool Marking(Emit e, Grounds within) => within.Leads && e.CountAt.ContainsKey("marks")
+
+// A block a place of a call stands in (`last`), or one on the way to it, which other code reaches: held where the call holds it, and its type
+// among those the calls mark where the code it runs leads to an instance.
+void StandsOn(Emit e, Grounds within, Value block, bool last) {
+    if within.Leads {
+        e.CountAt["stands in {TypeName(Family(e, block.Type))}"] = 1
+    }
+
+    if Marking(e, within) || (last && !within.Around) {
+        within.Blocks.Add(block)
+    }
+}
+
+// M7: the blocks a path stands in, where other code reaches it, from the place a caller gave a `mut` parameter (IsLent).
+void StandsOnPath(Emit e, Grounds within, string slot, Writable path) {
+    if IsLent(e, slot) {
+        for i in 0..<path.Blocks.Count {
+            StandsOn(e, within, path.Blocks[i], i == path.Blocks.Count - 1)
+        }
+
+        for step in path.Steps {
+            LiesIn(e, within, step.Type, step.Ir)
+        }
+    }
+}
+
+// R1, issues K888 and 1148: the blocks the places of a call stand in, held to the end of the statement, once the call has its last place:
+// what a `mut` parameter or a field of an instance holds may be given another value while the call runs, which lets go of the block. Issue
+// K891: with their mark, which every way out of the statement takes off before it lets go of the count (Released). Issue K1208: the call
+// counts itself on the block of a map as a loop over it does, so that no lookup in the code it runs moves an entry.
+void HoldAll(Emit e, Grounds within) {
+    for block in within.Blocks {
+        if Marking(e, within) {
+            AddsToCount(e, block.Ir, BlockMark())
+            Retained(e, block)
+            e.Held.Add(Value(block.Type, "mark {block.Ir}", false))
+        } else {
+            Retained(e, block)
+            Loose(e, block)
+        }
+
+        if IsMap(block.Type) {
+            Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr {block.Ir}, i32 1)")
+            e.Held.Add(Value(WalkType(), "walk {block.Ir}", false))
+        }
+    }
+
+    StepsHeld(e, within)
+}
+
+// Whether a held value stands for a block a call marked, let go of once its mark is taken off.
+bool IsMarked(Value v) => v.Ir.StartsWith("mark ")
+
+void AddsToCount(Emit e, string block, string change) {
+    Line(e, "  store i64 {Got(e, "add i64 {Got(e, "load i64, ptr {block}")}, {change}")}, ptr {block}")
+}
+
+// What a reading found that the program is read again with: "stands in" and the types of the blocks its calls mark, by the names of their
+// families, where a value one of its reads keeps can hold one of them, or a change that keeps the length is made in one (ChangesInPlace),
+// and none else; "stepped" and the nullable types whose places its calls write down, where an assignment can set a place of one of them to
+// `null` (CanSetNull), and none else.
+List<string> MarksMet(Emit e) {
+    mut marks = List<string>()
+    mut steps = List<string>()
+    mut met = false
+    mut nulled = false
+    for key, _ in e.CountAt {
+        if key.StartsWith("stands in ") {
+            name = After(key, 10)
+            marks.Add(key)
+            met = met || e.CountAt.ContainsKey("keeps {name}") || e.CountAt.ContainsKey("changes {name}")
+        } else if key.StartsWith("steps ") && key != "steps told" {
+            type = After(key, 6)
+            steps.Add("stepped {type}")
+            nulled = nulled || e.CountAt.ContainsKey("nulled {type}")
+        }
+    }
+
+    mut found = List<string>()
+    if met {
+        found.AddRange(marks)
+    }
+
+    if nulled {
+        found.AddRange(steps)
+    }
+
+    return found
+}
+
+// What the reading before found (MarksMet), told to this one.
+void MarksTold(Emit e, List<string> marked) {
+    for key in marked {
+        e.CountAt[key.StartsWith("stepped ") ? "steps told" : "marks"] = 1
+        e.CountAt[key] = 1
+    }
+}
+
+// Whether the code a call of the function runs can reach an instance whose field holds what a place of the call stands in: through an
+// instance, a function value or an actor in what it is given, or, in a program with an actor `per node` (U51) or a name that a use at the
+// top level declares (J17), through a name.
+bool LeadsBack(Emit e, Function f) {
+    if e.Names.Uses.Count > 0 || DeclaresNode(e) {
+        return true
+    }
+
+    mut walked = Map<string, int>()
+    for p in f.Params {
+        found = LeadsOut(e, p.Type, mut walked)
+        if found {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool LeadsOut(Emit e, Type type, mut Map<string, int> walked) {
+    if IsClass(e, type) || IsWeak(type) || IsFunction(type) || IsReference(type) {
+        return true
+    }
+
+    name = TypeName(type)
+    if walked.ContainsKey(name) {
+        return false
+    }
+
+    walked[name] = 1
+    for part in HeldTypes(e, type) {
+        found = LeadsOut(e, part, mut walked)
+        if found {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a value of the type, which a read or a copy keeps, can hold a block that some call of the program marks; the first reading writes
+// down the types of the blocks it can hold.
+bool HoldsMark(Emit e, Type type) {
+    asked = "holds mark {TypeName(type)}"
+    known = e.CountAt[asked]
+    if known != null {
+        return known == 1
+    }
+
+    mut within = Map<string, int>()
+    BlocksIn(e, type, mut within)
+    marks = e.CountAt.ContainsKey("marks")
+    mut found = false
+    for name, _ in within {
+        if marks {
+            found = found || e.CountAt.ContainsKey("stands in {name}")
+        } else {
+            e.CountAt["keeps {name}"] = 1
+        }
+    }
+
+    e.CountAt[asked] = found ? 1 : 0
+    return found
+}
+
+// The names of the lists, the maps, the unions and the `data` types a value of the type holds, but through no instance, itself among them, a
+// type that derives from another by the top of its relation (Family).
+void BlocksIn(Emit e, Type type, mut Map<string, int> found) {
+    if IsClass(e, type) || !HoldsOthers(type) {
+        return
+    }
+
+    top = Family(e, type)
+    if found.ContainsKey(TypeName(top)) {
+        return
+    }
+
+    found[TypeName(top)] = 1
+    for part in HeldTypes(e, top) {
+        BlocksIn(e, part, mut found)
+    }
+}
+
+// Whether a value of the type holds others: a list, a map, a `data` value or a union.
+bool HoldsOthers(Type type) => IsData(type) || IsUnion(type) || IsList(type) || IsMap(type)
+
+// The value an expression gives, kept from the changes of the calls that run: of a read through an instance, whose field a place of a call
+// that runs can stand in, and of a type that holds a block some call marks, a loose value of its own, with a copy of each marked block. A
+// variable of a function's own is reached by no other code while the function waits for a call, a `mut` parameter and `this` name a place that the
+// caller's caller may work in, and what a call gives was read by what it called. The loose values from `held` on are the ones the read made.
+Value KeptRead(Emit e, Expr x, Value read, int held) {
+    if e.Borrows {
+        return read
+    }
+
+    v = PartRead(e, x, read, held)
+    ReadsLetGo(e, x, v, held)
+    if !HoldsOthers(v.Type) || IsLiteral(v.Ir) || !HeldByInstance(e, x) || !HoldsMark(e, v.Type) {
+        return v
+    }
+
+    return LooseRead(e, KeptOf(e, Owned(e, v)))
+}
+
+// The value of an expression in which no code of the program runs (CanBorrow), whose reads of a field of an instance, of a place and of an item take
+// no count, as the C# emitter's `EmitBorrowed` gives it: nothing gives such a place another value before the last of them, as nothing changes what
+// Rust borrows. A value that holds a count gets one of its own, a loose value of the region; what the reads made for themselves goes at once.
+Value | Fail Borrowed(Emit e, Expr x, Type want) {
+    held = e.Held.Count
+    e.Borrows = true
+    v = Evaluate(e, x, want) else {
+        Fail f => {
+            e.Borrows = false
+            return f
+        }
+    }
+    e.Borrows = false
+    counted = Counted(e, v.Type) && !IsLiteral(v.Ir)
+    own = counted ? Owned(e, v) : v
+    mut i = e.Held.Count - 1
+    while i >= held {
+        Released(e, e.Held[i])
+        e.Held.RemoveAt(i)
+        i = i - 1
+    }
+
+    if !counted {
+        return own
+    }
+
+    marks = HoldsOthers(own.Type) && HeldByInstance(e, x) && HoldsMark(e, own.Type)
+    return LooseRead(e, marks ? KeptOf(e, own) : own)
+}
+
+// Whether the expression reads places by a path or an operator of numbers in which no code of the program runs (PlainRead), and gives a value
+// without a count, or a part that a read with counts on its way would give one of its own (CountsOnWay).
+bool CanBorrow(Emit e, Expr x) {
+    read = match x {
+        Member => true
+        Call c => c.Callee == "[]"
+        Infix => true
+        Unary => true
+        else => false
+    }
+
+    if !read {
+        return false
+    }
+
+    type = PlainRead(e, x)
+    return type != NoType() && !IsPointer(type) && (!Counted(e, type) || CountsOnWay(e, x))
+}
+
+// R1, M7, issue K1417: whether a statement that uses an item of the list leaves the item to it, with no count of its own: the list stands in a
+// variable of the function, or in the value of one by its fields and its items, where a change of it beside the use is `changed-while-held`. A
+// list that other code reaches, in an instance, a `static` field, a `mut` parameter or the `this` of a `mut` method, may let go of the item in a
+// call the statement makes, and so may what a `weak` item names.
+bool ItemStays(Emit e, Expr list) {
+    at = Find(e, RootName(list))
+    if at < 0 || IsNaming(e.Vars[at]) || HeldByInstance(e, list) {
+        return false
+    }
+
+    type = PlainOwner(e, list)
+    return IsList(type) && !IsWeak(ItemType(e, type))
+}
+
+// Whether a read of the path takes a count of a value on its way: an item (ItemStays), a field of an instance, and a place `this` of a `mut` method
+// names.
+bool CountsOnWay(Emit e, Expr x) {
+    mut at = x
+    mut found = false
+    mut open = true
+    while open {
+        open = false
+        match at {
+            Name n => found = Find(e, n.Id) < 0 ? TheRecord(e, e.Class).Class || ThroughPlace(e) : n.Id == "this" && ThroughPlace(e)
+            Member m => {
+                found = IsClass(e, StepOf(e, m.Target).Type)
+                if !found {
+                    at = m.Target
+                    open = true
+                }
+            }
+            Call c => {
+                found = c.Callee != "[]" || !ItemStays(e, c.Args[0])
+                if !found {
+                    at = c.Args[0]
+                    open = true
+                }
+            }
+            else => found = false
+        }
+    }
+
+    return found
+}
+
+// The type of an expression in which no code of the program runs and which the emitted code itself reads, as the C# emitter's `RunsNoCode` finds it:
+// names, fields, items, entries whose key is a number, a text or a name of an enum, counts, the operators of numbers, texts and flags, of which it
+// says only that the type is such a one, and a test for `null`; `NoType()` for every other: a call, a property, a `weak` field, `?.`, an address and a
+// conditional.
+// One walk finds the type and asks the question, since a chain of operators asks at each of its levels.
+Type PlainRead(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Num => type = IntType()
+        Truth => type = BoolType()
+        Letter => type = CharType()
+        Str => type = StringType()
+        Name n => type = PlainName(e, n)
+        Unary u => type = OfPlain(PlainRead(e, u.Operand))
+        Infix b => {
+            if (b.Op == "==" || b.Op == "!=") && (IsNull(b.Left) || IsNull(b.Right)) {
+                type = PlainRead(e, IsNull(b.Left) ? b.Right : b.Left) == NoType() ? NoType() : BoolType()
+            } else if b.Op != "??" && OfPlain(PlainRead(e, b.Right)) != NoType() {
+                left = OfPlain(PlainRead(e, b.Left))
+                type = left == NoType() || IsArithmetic(b.Op) || IsBits(b.Op) ? left : BoolType()
+            }
+        }
+        Member m => type = InChain(m) ? NoType() : PlainMember(e, m)
+        Call c => {
+            if c.Callee == "[]" {
+                type = PlainItem(e, c)
+            }
+        }
+        else => type = NoType()
+    }
+
+    return IsWeak(type) || IsPointer(type) ? NoType() : type
+}
+
+// The type where the operators of a value of it, and its equality as a key, are the emitted code's own: a number, a text, a time, a name of an enum
+// or flags; else `NoType()`.
+Type OfPlain(Type type) {
+    mut plain = NoType()
+    match type {
+        Prim p => {
+            if IsIntegerWord(p.Name) || IsRealWord(p.Name) || IsTime(p.Name) || p.Name == "decimal" || p.Name == "bool" || p.Name == "char" || p.Name == "string" {
+                plain = type
+            }
+        }
+        EnumOf => plain = type
+        else => plain = NoType()
+    }
+
+    return plain
+}
+
+// The declared type of a variable, or of a field that stands by its name alone.
+Type PlainName(Emit e, Name n) {
+    at = Find(e, n.Id)
+    if at >= 0 {
+        return IsActor(e, TypeName(e.Vars[at].Type)) ? NoType() : e.Vars[at].Type
+    }
+
+    if e.Class == "" || e.Initializing >= 0 || InStatic(e) || InReach(e, n.Id) < 0 {
+        return NoType()
+    }
+
+    return TheRecord(e, e.Class).Fields[InReach(e, n.Id)].Type
+}
+
+// The type of a field, of a count or of a text's bytes, and of a name of an enum.
+Type PlainMember(Emit e, Member m) {
+    match m.Target {
+        Name n => {
+            named = NamedBefore(e, n.Id, m.Id, m.Line)
+            if NoVariable(e, named) && e.EnumAt.ContainsKey(named) {
+                return EnumType(named)
+            }
+        }
+        else => {
+        }
+    }
+
+    owner = PlainOwner(e, m.Target)
+    if (IsList(owner) || IsMap(owner)) && m.Id == "Count" {
+        return IntType()
+    }
+
+    if (owner == StringType() || owner == BuilderType()) && m.Id == "Bytes" {
+        return BytesType()
+    }
+
+    return FieldType(e, owner, m.Id)
+}
+
+// The type of what a member or an index stands behind, without `null`: one that may be `null` there is an error the read itself gives.
+Type PlainOwner(Emit e, Expr x) {
+    type = PlainRead(e, x)
+    return IsNullable(e, type) ? NonNull(e, type) : type
+}
+
+// The type of an item of a list, or of the value of an entry whose key's equality is the emitted code's own.
+Type PlainItem(Emit e, Call c) {
+    owner = PlainOwner(e, c.Args[0])
+    if OfPlain(PlainRead(e, c.Args[1])) == NoType() {
+        return NoType()
+    }
+
+    if IsList(owner) {
+        return ItemType(e, owner)
+    }
+
+    return IsMap(owner) && OfPlain(KeyOfMap(e, owner)) != NoType() ? MapGives(e, owner) : NoType()
+}
+
+// The value of a part of what a field of an instance holds, a field, an item, an entry or a count, as a value of its own, with what the read held on
+// the way to it let go of, as the C# emitter's `EmitPart` gives it (issue K1211): a list held to the end of the statement, or of the loop whose
+// bound is its count, would have two holders for that time, so that the first write of an item in the loop would copy it (M3), and beside a call
+// that runs on an item a write would leave the list to that call (ChangesInPlace). What an address on the way may lead into stays with the statement
+// (HoldForAddress).
+Value PartRead(Emit e, Expr x, Value v, int held) {
+    if e.Held.Count == held || !ReadsPart(x) || IsPointer(v.Type) || !ReadBeside(e, v, held) {
+        return v
+    }
+
+    own = Owned(e, v)
+    mut i = e.Held.Count - 1
+    while i >= held {
+        if !IsAddressed(e.Held[i]) {
+            Released(e, e.Held[i])
+            e.Held.RemoveAt(i)
+        }
+
+        i = i - 1
+    }
+
+    return LooseRead(e, own)
+}
+
+// R15: leaves to the statement what an expression that gives an address read and made on its way, the loose values from `held` on: the address may
+// lead into a block one of them holds, as a list's `Pointer` does, and the value of a larger read may keep the address,
+// `Made(h.Buf.Pointer).Root.W`, which lets go of its own way as it ends (PartRead).
+void HoldForAddress(Emit e, int held) {
+    for i in held..<e.Held.Count {
+        v = e.Held[i]
+        if Counted(e, v.Type) && !IsMarked(v) && !IsStep(v) && !IsLate(v) && !IsAddressed(v) {
+            e.Held[i] = Value(v.Type, "kept {v.Ir}", false)
+        }
+    }
+}
+
+// Whether a loose value is one that `HoldForAddress` left to its statement, or a place that `Outlive` made for one.
+bool IsAddressed(Value v) => v.Ir.StartsWith("kept ") || IsOutlived(v)
+
+// R15: what a branch hands on to the statement around it (Outlive), and the lines that make their places.
+data Outlived(List<Value> Values, string Lines)
+
+bool IsOutlived(Value v) => v.Ir.StartsWith("past ")
+
+// R15: the end of the region of a branch whose value, of the type `given`, the code behind the branch reads, as the C# emitter's `InBranch` ends it
+// (issue K1281): a side of a conditional, an arm, the right side of `??`, what stands behind `?.` and the last expression of a keyword's use. What an
+// address that was read there may lead into goes on to the region around the branch. Gives the lines that make its places, for the function the
+// statement is written into; `apart` where the branch is written into a guarded function of its own (GuardedSide), whose places end with it.
+string LeaveBranch(Emit e, Type given, bool apart) {
+    past = Outlive(e, given, apart)
+    Leave(e)
+    e.Held.AddRange(past.Values)
+    return past.Lines
+}
+
+// R15: at the end of a branch whose value has the type `given`, takes what `HoldForAddress` left to the statement off the innermost region, for the
+// region around the branch, each in a place that says whether it holds a value: it holds none where another way was taken, and none once its
+// region let go of it (Released), so that a loop can take the statement again. A value that can hold no address leaves nothing to the
+// statement, so that such a branch lets go of all it read at its end, as any does.
+Outlived Outlive(Emit e, Type given, bool apart) {
+    mut values = List<Value>()
+    mut lines = ""
+    if !LeadsToAddress(e, given) {
+        return Outlived(values, lines)
+    }
+
+    mut i = e.Regions[e.Regions.Count - 1]
+    while i < e.Held.Count {
+        v = e.Held[i]
+        if !IsAddressed(v) {
+            i = i + 1
+            continue
+        }
+
+        e.Held.RemoveAt(i)
+        if IsOutlived(v) && !apart {
+            values.Add(v) // a branch inside this one gave it a place of this function
+            continue
+        }
+
+        e.Slots = e.Slots + 1
+        place = "%v{e.Slots}"
+        ir = OutlivedIr(v.Type)
+        lines = "{lines}  {place} = alloca {ir}\n  store {ir} zeroinitializer, ptr {place}\n"
+        if IsOutlived(v) {
+            Line(e, "  store {ir} {Got(e, "load {ir}, ptr {After(v.Ir, 5)}")}, ptr {place}")
+        } else {
+            Line(e, "  store i1 true, ptr {place}")
+            Line(e, "  store {Ir(v.Type)} {After(v.Ir, 5)}, ptr {Got(e, "getelementptr {ir}, ptr {place}, i32 0, i32 1")}")
+        }
+
+        values.Add(Value(v.Type, "past {place}", false))
+    }
+
+    return Outlived(values, lines)
+}
+
+// The IR type of such a place: whether it holds a value, and the value.
+string OutlivedIr(Type type) => "\{ i1, {Ir(type)} }"
+
+// Whether a value of the type can lead to an address: a pointer in the value, or whatever an instance or a function value keeps, whose fields and
+// captures are not asked, as the C# emitter's `Reaches` has it.
+bool LeadsToAddress(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    leads = HoldsClass(e, type)
+    e.Seen = Map<string, int>()
+    return leads || HoldsPointer(e, type)
+}
+
+// Whether the expression reads a member, an item or an entry.
+bool ReadsPart(Expr x) => match x {
+    Member => true
+    Call c => c.Callee == "[]" || c.Callee == "?[]" || c.Callee.StartsWith("[]at ")
+    else => false
+}
+
+// Whether one of the loose values from `held` on, but `v` itself, was read of a place that other code reaches (ReadLoose).
+bool ReadBeside(Emit e, Value v, int held) {
+    for i in held..<e.Held.Count {
+        if e.Held[i].Fixed && e.Held[i].Ir != v.Ir {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Lets go of what the expression read of places that other code reaches, the loose values from `held` on, where its value needs none of it, as the C#
+// emitter's `LetGoOfReads` does: what a call or an interpolation gives is a value of its own, and one of no counted type holds nothing. A loop
+// whose bound asks a list where an item stands, or a `match` on such a call, then holds the list no longer than the call (issue K1211), as a part
+// does (PartRead). What an address may lead into, a list whose `Pointer` was read, is held to the end of the statement (HoldForAddress).
+void ReadsLetGo(Emit e, Expr x, Value v, int held) {
+    if IsPointer(v.Type) {
+        HoldForAddress(e, held)
+        return
+    }
+
+    if e.Held.Count == held || (Counted(e, v.Type) && !MakesValue(x)) {
+        return
+    }
+
+    mut i = e.Held.Count - 1
+    while i >= held {
+        read = e.Held[i]
+        if read.Fixed && read.Ir != v.Ir {
+            Released(e, read)
+            e.Held.RemoveAt(i)
+        }
+
+        i = i - 1
+    }
+}
+
+// Whether the expression gives a value of its own, whatever it reads: a call, which no item nor entry is, and an interpolation.
+bool MakesValue(Expr x) => match x {
+    Call c => !ReadsItem(c)
+    Interp => true
+    else => false
+}
+
+// M3, X15, D7: whether a value of the type holds a block that a write copies where the block has another holder: a list's, a map's, a builder's or a
+// tree's, but through no instance.
+bool CopiesAtWrite(Emit e, Type type) {
+    if IsList(type) || IsMap(type) || type == BuilderType() {
+        return true
+    }
+
+    if IsClass(e, type) || !HoldsOthers(type) {
+        return false
+    }
+
+    if IsBlock(e, type) {
+        return true
+    }
+
+    for part in HeldTypes(e, type) {
+        if CopiesAtWrite(e, part) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether the expression reads a field of an instance or a place that `mut` passed, a `mut` parameter or what a `mut` method of a `data` value
+// runs on, by `this` or by the name of a field, or a part of the value such a place holds by its fields, its items and its entries; an owner
+// whose type is not known before it is read may be an instance.
+bool HeldByInstance(Emit e, Expr x) {
+    mut at = x
+    mut found = false
+    mut open = true
+    while open {
+        open = false
+        match at {
+            Name n => {
+                held = Find(e, n.Id)
+                found = held >= 0 ? e.Vars[held].Kind == 1 && e.Vars[held].Mut : InReach(e, n.Id) >= 0 && (TheRecord(e, e.Class).Class || ThroughPlace(e))
+            }
+            Member m => {
+                owner = StepOf(e, m.Target).Type
+                found = owner == NoType() || IsClass(e, owner)
+                if !found {
+                    at = m.Target
+                    open = true
+                }
+            }
+            Call c => {
+                if c.Callee == "[]" || c.Callee == "?[]" || c.Callee.StartsWith("[]at ") {
+                    at = c.Args[0]
+                    open = true
+                }
+            }
+            else => found = false
+        }
+    }
+
+    return found
+}
+
+// The value `v`, a count of whose blocks the caller gives: itself where no block in it is marked, and otherwise with a copy of each marked
+// one, whose count is let go of; the caller holds one count of what it gets.
+Value KeptOf(Emit e, Value v) => Value(v.Type, Got(e, "call {Ir(v.Type)} {OtherHelper(e, "kept", v.Type)}({Ir(v.Type)} {v.Ir})"), false)
+
+void KeptBody(Emit e, Type type) {
+    v = Value(type, "%a0", false)
+    if IsList(type) || IsMap(type) || IsBlock(e, type) {
+        KeptBlock(e, type)
+    } else if IsUnion(type) {
+        cases = CasesOf(e, type)
+        labels = ByCase(e, v, cases)
+        for i in 0..<cases.Count {
+            Open(e, labels[i])
+            if HoldsMark(e, cases[i]) {
+                Line(e, "  ret {Ir(type)} {MakeUnion(e, type, cases[i], KeptOf(e, Payload(e, v, cases[i])).Ir)}")
+            } else {
+                Line(e, "  ret {Ir(type)} %a0")
+            }
+        }
+    } else {
+        fields = FieldsOf(e, type)
+        mut made = "%a0"
+        for i in 0..<fields.Count {
+            if HoldsMark(e, fields[i].Type) {
+                field = KeptOf(e, Value(fields[i].Type, FieldOf(e, type, "%a0", i), false))
+                made = Got(e, "insertvalue {Ir(type)} {made}, {Ir(fields[i].Type)} {field.Ir}, {i}")
+            }
+        }
+
+        Line(e, "  ret {Ir(type)} {made}")
+    }
+
+    Close(e, "define internal {Ir(type)} @\"stage1.kept.{TypeName(type)}\"({Ir(type)} %a0) \{")
+}
+
+// The block `%a0` itself where no call marks it, a list or a map of no block among them, and else a copy of it.
+void KeptBlock(Emit e, Type type) {
+    plain = Label(e)
+    marked = Label(e)
+    if IsList(type) || IsMap(type) {
+        some = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{plain}, label %{some}")
+        Open(e, some)
+    }
+
+    Line(e, "  br i1 {Got(e, "icmp sge i64 {Got(e, "load i64, ptr %a0")}, {BlockMark()}")}, label %{marked}, label %{plain}")
+    Open(e, marked)
+    mut copy = ""
+    if IsList(type) {
+        copy = Got(e, "call ptr {OtherHelper(e, "list.copy", type)}(ptr %a0)") // which lets go of the count
+    } else if IsMap(type) {
+        slot = NewSlot(e, "ptr")
+        Line(e, "  store ptr %a0, ptr {slot}")
+        Line(e, "  call void {OtherHelper(e, "map.own", type)}(ptr {slot})")
+        copy = Got(e, "load ptr, ptr {slot}")
+    } else {
+        copy = Got(e, "call ptr {OtherHelper(e, "copy", type)}(ptr %a0)")
+        Released(e, Value(type, "%a0", false))
+    }
+
+    Line(e, "  ret ptr {copy}")
+    Open(e, plain)
+    Line(e, "  ret ptr %a0")
+}
+
+// The value `v`, at a place of a copied block, which holds the bytes of the block it was copied from and has its count of each block in `v`:
+// in place of each marked one, a copy.
+void KeptAt(Emit e, Value v, string place) {
+    Line(e, "  store {Ir(v.Type)} {KeptOf(e, v).Ir}, ptr {place}")
+}

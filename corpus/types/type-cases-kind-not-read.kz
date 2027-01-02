@@ -1,0 +1,12 @@
+// expect: error kind-not-read at 12
+// rules: T33
+
+string Names<T>() {
+    mut names = ""
+    for c in T.Cases {
+        names = "{names}{c.Name} "
+    }
+    return names
+}
+
+print(Names<int?>()) // a nullable type is of a kind of its own

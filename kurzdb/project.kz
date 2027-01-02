@@ -1,0 +1,5 @@
+// The package kurzdb: a store in one file. A deleted row stays in the file as long as no other page is written to its place: whoever has the file can read
+// it there, unless the store is encrypted.
+
+// for `vouch pure`: the tables of a store send messages, and a block may call them all the same; and for the numbers of `newest.kz`, which every worker reads
+allow raw

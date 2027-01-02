@@ -1,0 +1,29 @@
+// expect: output
+// | -3 -2 -2 -2
+// | 2 4 -0
+// | 2 3 2 2 3
+// | -2 -3 -2 -3 -2
+// | 2.67 1234.57 0.12 0.13
+// | -1.24 -1.23
+// | 0.2 2 1E+20
+// | -2 -1 -1 2
+// | 2.34 2.35 1.5 1.50
+// rules: T44
+
+// down, up, toward zero, and to the nearest
+print("{double.Floor(-2.5)} {double.Ceiling(-2.5)} {double.Truncate(-2.5)} {double.Round(-2.5)}")
+// halfway between two, to the even one
+print("{double.Round(2.5)} {double.Round(3.5)} {double.Round(-0.5)}")
+
+// the way is C#'s
+for x in [2.5, -2.5] {
+    print("{double.Round(x, MidpointRounding.ToEven)} {double.Round(x, MidpointRounding.AwayFromZero)} {double.Round(x, MidpointRounding.ToZero)} {double.Round(x, MidpointRounding.ToNegativeInfinity)} {double.Round(x, MidpointRounding.ToPositiveInfinity)}")
+}
+
+// to so many digits after the point, by the number itself: 2.675 is a little less than it is written
+print("{double.Round(2.675, 2)} {double.Round(1234.5678, 2)} {double.Round(0.125, 2)} {double.Round(0.125, 2, MidpointRounding.AwayFromZero)}")
+print("{double.Round(-1.234, 2, MidpointRounding.ToNegativeInfinity)} {double.Round(-1.234, 2, MidpointRounding.ToPositiveInfinity)}")
+print("{float.Round(0.15f, 1)} {float.Round(2.5f)} {double.Round(1e20, 15)}")
+
+print("{decimal.Floor(-1.5m)} {decimal.Ceiling(-1.5m)} {decimal.Truncate(-1.5m)} {decimal.Round(2.5m)}")
+print("{decimal.Round(2.345m, 2)} {decimal.Round(2.345m, 2, MidpointRounding.AwayFromZero)} {decimal.Round(1.45m, 1, MidpointRounding.AwayFromZero)} {decimal.Round(1.50m, 28)}")

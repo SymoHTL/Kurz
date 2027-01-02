@@ -1,0 +1,34 @@
+// expect: output
+// | 8 true
+// | Box { Held = [1, 2, 3] }
+// | UnknownVersion at 0
+// | UnknownVersion at 0
+// rules: H15
+
+data Box<T>([DataId(Number: 1)] T Held)
+
+// functions of the program that hand their own type on
+T? Again<T>(T value) {
+    match Binary.Read<T>(Binary.Write(value)) {
+        T again => return again
+        BinaryError => return null
+        Invalid => return null
+    }
+}
+
+void Show<T>(Bytes bytes) {
+    match Binary.Read<T>(bytes) {
+        T held => print(held)
+        BinaryError e => print("{e.Kind} at {e.At}")
+        Invalid => print("invalid")
+    }
+}
+
+box = Box([1, 2, 3])
+read = Again(box)
+print("{Binary.Write(Box(7L)).Count - 2} {read == box}")
+Show<Box<List<int>>>(Binary.Write(box))
+Show<int>(Bytes())
+mut bytes = Binary.Write(box)
+bytes[0] = 2
+Show<Box<List<int>>>(bytes)

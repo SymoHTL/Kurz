@@ -1,0 +1,250 @@
+// The limits of type parameters (T19, A10).
+
+string Shaped() => "interface Shape \{\n    int Area()\n}\nclass Square(int Side) : Shape \{\n    pub int Area() => Side * Side\n}\n"
+
+string Kennel() => "class Animal(string Name) \{\n    pub virtual string Sound() => \"quiet\"\n    pub string Kind => \"pet\"\n    string Secret() => \"s\"\n}\nclass Dog(string Name) : Animal \{\n    pub override string Sound() => \"woof\"\n}\n"
+
+string Texts() => "interface Texty \{\n    string Text()\n}\n"
+
+string TwoOf(string first, string second) => "interface A \{\n    int M({first})\n}\ninterface B \{\n    int M({second})\n}\n"
+
+test "a value of a type parameter has the methods of its limits, which each copy calls on the type it is made for (T19)" {
+    program = "{Shaped()}int AreaOf<T: Shape>(T item) => item.Area()\nprint(AreaOf(Square(3)))\nShape s = Square(2)\nprint(AreaOf(s))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"f.AreaOf<Square>.7\"("))
+    check(Writes(program, "@\"f.AreaOf<Shape>.7\"("))
+    check(Verdict("{Shaped()}int F<T: Shape>(T x) => x.Nope()\nprint(1)\n") == "7 unknown-name")
+    check(Verdict("{Shaped()}int F<T>(T x) => x.Area()\nprint(1)\n") == "7 unknown-name")
+    check(Verdict("{Shaped()}int F<T: Shape>(T x) => x.Area\nprint(1)\n") == "7 not supported")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Sound()\nprint(F(Dog(\"d\")))\n") == "ok true")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Secret()\nprint(1)\n") == "9 not-visible")
+}
+
+test "a field and a property of a class limit are not read through a value of the type parameter (T19)" {
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Name\nprint(1)\n") == "9 not supported")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Kind\nprint(1)\n") == "9 not supported")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Name()\nprint(1)\n") == "9 not supported")
+    check(Verdict("{Kennel()}void F<T: Animal>(T x) \{\n    x.Name = \"a\"\n}\nprint(1)\n") == "10 not supported")
+}
+
+test "a `static` member of a class limit, named through the type parameter, is not read, and another name is none of it (T19, V10)" {
+    unit = "class Unit(int V) \{\n    pub static int Twice(int n) => n * 2\n    pub static int Size = 3\n    pub int Own() => V\n}\n"
+    for member in ["Twice(3)", "Size"] {
+        check(Verdict("{unit}int Of<T: Unit>(T unit) => T.{member}\nprint(Of(Unit(1)))\n") == "6 not supported")
+        check(Verdict("{unit}int Of<T: Unit>(T unit) \{\n    print(T.Kind)\n    return T.{member}\n}\nprint(Of(Unit(1)))\n") == "8 not supported")
+    }
+
+    for member in ["Nope(3)", "Nope", "Own()"] {
+        check(Verdict("{unit}int Of<T: Unit>(T unit) => T.{member}\nprint(Of(Unit(1)))\n") == "6 unknown-name")
+    }
+}
+
+test "a method two limits declare with the same parameters is picked by neither, one with others by its arguments (F13, T19)" {
+    check(Verdict("{TwoOf("", "")}int F<T: A + B>(T x) => x.M()\nprint(1)\n") == "7 ambiguous-call")
+    check(Verdict("{TwoOf("", "")}int F<T: A + B>(T x) => 1\nprint(1)\n") == "ok true")
+    check(Verdict("{TwoOf("int n", "int n")}int F<T: A + B>(T x) => x.M(1)\nprint(1)\n") == "7 ambiguous-call")
+    // the errors of the arguments come first
+    check(Verdict("{TwoOf("int n", "int n")}int F<T: A + B>(T x) => x.M(\"a\")\nprint(1)\n") == "7 type-mismatch")
+    check(Verdict("{TwoOf("int n", "string n")}int F<T: A + B>(T x) => x.M(1)\nprint(1)\n") == "ok true")
+    check(Verdict("{TwoOf("int n", "string n")}int F<T: A + B>(T x) => x.M(true)\nprint(1)\n") == "7 argument-mismatch")
+    // three limits, two of which declare the method alike: the third's is picked, in each order
+    for limits in ["A + B + C", "A + C + B"] {
+        three = "{TwoOf("", "int n")}interface C \{\n    int M()\n}\nint F<T: {limits}>(T x) => x.M("
+        check(Verdict("{three}1)\nprint(1)\n") == "ok true")
+        check(Verdict("{three})\nprint(1)\n") == "10 ambiguous-call")
+    }
+
+    // a method of the class that nothing outside it sees gives way to the interface's
+    check(Verdict("interface A \{\n    int M()\n}\nclass K \{\n    int M() => 1\n    pub int N() => M()\n}\nint F<T: K + A>(T x) => x.M()\nprint(1)\n") == "ok true")
+}
+
+test "a value of a type parameter stands where a limit of it is required (T19)" {
+    check(Verdict("{Shaped()}Shape F<T: Shape>(T x) => x\nprint(F(Square(2)).Area())\n") == "ok true")
+    check(Verdict("{Kennel()}Animal F<T: Dog>(T x) => x\nprint(F(Dog(\"d\")).Sound())\n") == "ok true")
+    check(Verdict("class K \{\n}\nK F<T: K>(T x) => x\nprint(1)\n") == "ok true")
+    check(Verdict("{Kennel()}Dog F<T: Animal>(T x) => x\nprint(1)\n") == "9 type-mismatch")
+    check(Verdict("{Shaped()}Square F<T: Shape>(T x) => x\nprint(1)\n") == "7 type-mismatch")
+    check(Verdict("{Shaped()}int F<T: Shape>(T x, Shape y) => x == y ? 1 : 2\nprint(1)\n") == "7 type-mismatch")
+    check(Verdict("{Shaped()}string F<T: Shape>(T x) => \"\{x}\"\nprint(1)\n") == "7 no-text")
+    check(Verdict("{Shaped()}int F<T: Square>(weak T? x) => 1\nprint(1)\n") == "7 not supported")
+    // the text picks, whose value is one of the limit's type: a copy would weigh the class the call gives, which the second function takes
+    check(Writes("{Shaped()}int P(Shape s) => 1\nint P(Square s) => 2\nint F<T: Shape>(T x) => P(x)\nprint(F(Square(2)))\n", "@\"f.P.7\"("))
+}
+
+test "a type argument that does not meet a limit is `type-mismatch` at the call, after the count of the arguments and `cannot-infer` (T19, T27)" {
+    area = "{Shaped()}int F<T: Shape>(T a, T b) => 1\n"
+    check(Verdict("{area}print(F(1, 2))\n") == "8 type-mismatch")
+    check(Verdict("{area}print(F<int>(1, 2))\n") == "8 type-mismatch")
+    check(Verdict("{area}print(F<int>(1))\n") == "8 argument-mismatch")
+    check(Verdict("{area}print(F(1, \"a\"))\n") == "8 cannot-infer")
+    check(Verdict("{area}int G<U>(U x) => F(x, x)\nprint(1)\n") == "8 type-mismatch")
+    check(Verdict("{area}int G<U: Shape>(U x) => F(x, x)\nprint(1)\n") == "ok true")
+    check(Verdict("{area}int G<U: Square>(U x) => F(x, x)\nprint(1)\n") == "ok true")
+    check(Verdict("{Kennel()}void F<T: Dog>(T x) \{\n}\nF(Animal(\"a\"))\n") == "11 type-mismatch")
+    check(Verdict("{Kennel()}void F<T: Animal>(T x) \{\n}\nF(Dog(\"a\"))\n") == "ok true")
+}
+
+test "a use of a generic `data` type meets the limits of its type parameters (T19)" {
+    box = "{Shaped()}data Box<T: Shape>(T Item)\n"
+    check(Verdict("{box}print(Box(Square(2)).Item.Area())\n") == "ok true")
+    check(Verdict("{box}b = Box(5)\nprint(b.Item)\n") == "8 type-mismatch")
+    check(Verdict("{box}int F(Box<int> b) => 1\nprint(1)\n") == "8 type-mismatch")
+    check(Verdict("{box}int F<U>(Box<U> b) => 1\nprint(1)\n") == "8 type-mismatch")
+    check(Verdict("{box}int F<U: Shape>(Box<U> b) => b.Item.Area()\nprint(F(Box(Square(2))))\n") == "ok true")
+    check(Verdict("{box}data Outer<U>(Box<U> In)\nprint(1)\n") == "8 type-mismatch")
+}
+
+test "every type that has a text meets an interface whose one method is `string Text()` (A10, T19)" {
+    show = "{Texts()}string Show<T: Texty>(T x) => x.Text()\n"
+    check(Verdict("{show}print(Show(1))\nprint(Show(\"a\"))\nprint(Show(true))\n") == "ok true")
+    check(Verdict("{show}data P(int X)\nprint(Show(P(1)))\n") == "ok true")
+    check(Verdict("{show}class K \{\n}\nprint(Show(K()))\n") == "7 type-mismatch")
+    check(Verdict("{show}class K \{\n    pub string Text() => \"k\"\n}\nprint(Show(K()))\n") == "ok true")
+    // an actor's reference has the text `print` gives, and one written with the actor's type gets the message
+    shown = "actor A \{\n    pub string Text() => \"a\"\n}\n"
+    sent = "{Texts()}string Show<T: Texty>(T x, A a) => a.Text()\n{shown}b = spawn A()\nprint(Show(b, b))\n"
+    check(WritesWithin(sent, "define internal %kz.str @\"f.Show<A>", "rt.common.Enqueue."))
+    check(Verdict("{show}{shown}print(Show(spawn A()))\n") == "ok true")
+    check(WritesWithin("{show}{shown}print(Show(spawn A()))\n", "define internal %kz.str @\"f.Show<A>", "rt.common.ActorText."))
+    check(!WritesWithin(sent, "define internal %kz.str @\"f.Show<A>", "rt.common.ActorText."))
+    for body in ["(T? x) \{\n    if x == null \{\n        return \"none\"\n    }\n    return x.Text()\n}", "(T? x) => x?.Text() ?? \"none\""] {
+        nullable = "{Texts()}string Show<T: Texty>{body}\n{shown}print(Show(spawn A()))\n"
+        check(Verdict(nullable) == "ok true")
+        check(WritesWithin(nullable, "define internal %kz.str @\"f.Show<A>", "rt.common.ActorText."))
+        check(!WritesWithin(nullable, "define internal %kz.str @\"f.Show<A>", "rt.common.Enqueue."))
+    }
+
+    check(Verdict("{Texts()}string Show<T: Texty>(T x) \{\n    y = x\n    return y.Text()\n}\n{shown}print(Show(spawn A()))\n") == "6 not supported")
+    check(Verdict("{show}string G<U>(U x) => Show(x)\nprint(1)\n") == "5 type-mismatch")
+    check(Verdict("{show}string G<U: Texty>(U x) => \"\{x}\{Show(x)}\"\nprint(G(4))\n") == "ok true")
+    check(Verdict("{Texts()}Texty F<T: Texty>(T x) => x\nprint(1)\n") == "4 not supported")
+    check(Verdict("{Texts()}Texty? F<T: Texty>(T x) => x\nprint(1)\n") == "4 type-mismatch")
+    check(Verdict("{Texts()}int F<T>(T x) => 1\nprint(F(1))\nint n = 1\nprint(n.Text())\n") == "7 unknown-name")
+}
+
+test "a value that holds others meets a limit by its text where each part of it has one (A10, T19)" {
+    show = "{Texts()}string Show<T: Texty>(T x) => x.Text()\nclass K \{\n    pub string Text() => \"k\"\n}\nclass No \{\n}\n"
+    for row in ["[K()]|[No()]", "Of(K())|Of(No())", "Named(K())|Named(No())", "Held(K())|Bare(No())", "Tree(1, null)|Runs(x => x)"] {
+        parts = row.Split("|")
+        types = "{show}T? Of<T>(T x) => x\nMap<string, T> Named<T>(T x) => Map<string, T>()\ndata Held(K One)\ndata Bare(No One)\ndata Tree(int N, Tree? Next)\ndata Runs((int) => int F)\n"
+        check(Verdict("{types}print(Show({parts[0]}))\n") == "ok true")
+        check(Verdict("{types}print(Show({parts[1]}))\n") == "16 type-mismatch")
+    }
+}
+
+test "a limit names an interface or a class, and each once (T19)" {
+    check(Verdict("int F<T: int>(T x) => 1\nprint(1)\n") == "1 limit-not-interface")
+    check(Verdict("data P(int X)\nint F<T: P>(T x) => 1\nprint(1)\n") == "2 limit-not-interface")
+    check(Verdict("{Shaped()}int F<T: Shape?>(T x) => 1\nprint(1)\n") == "7 limit-not-interface")
+    check(Verdict("int F<T, U: T>(T x, U y) => 1\nprint(1)\n") == "1 limit-not-interface")
+    check(Verdict("{Shaped()}int F<T: Shape + Shape>(T x) => 1\nprint(1)\n") == "7 syntax")
+    check(Verdict("{Shaped()}int F<T: Shape & Shape>(T x) => 1\nprint(1)\n") == "7 syntax")
+    check(Verdict("{Shaped()}int F<T: Shape Shape>(T x) => 1\nprint(1)\n") == "7 syntax")
+    check(Verdict("{Shaped()}int F<\n    T: Shape,\n    U: Square + Shape\n>(T x, U y) => x.Area()\nprint(1)\n") == "ok true")
+    check(Verdict("{Shaped()}int F<T: Shape + Square>(T x) => 1\nprint(1)\n") == "7 not supported")
+    check(Verdict("class K \{\n}\n{Shaped()}int F<T: K + Square>(T x) => 1\nprint(1)\n") == "9 not supported")
+    check(Verdict("int F<T: Crosses>(T x) => 1\nprint(1)\n") == "ok true")
+}
+
+// A program that counts the different items of a list with a map keyed by the type parameter, its limits as given (M9, T19).
+string Counted(string limits) => "int Distinct<K{limits}>(List<K> items) \{\n    mut seen = Map<K, bool>()\n    for item in items \{\n        seen[item] = true\n    }\n    return seen.Count\n}\n"
+
+test "a type parameter keys a map only where its limits name `Key` (M9, T19)" {
+    keyed = Counted(": Key")
+    check(Verdict("{keyed}print(Distinct([\"a\", \"b\", \"a\"]))\nprint(Distinct([1, 2]))\n") == "ok true")
+    bare = "{Counted("")}print(Distinct([1]))\n"
+    check(Verdict(bare) == "2 type-mismatch")
+    check(ErrorText(bare).Contains("write `K: Key` where it is declared"))
+    check(Verdict("int Of<K: Key>(K item) => Map<List<K?>, int>().Count\nprint(Of(1))\n") == "ok true")
+    held = "int Of<K>(K item) => Map<List<K>, int>().Count\nprint(Of(1))\n"
+    check(Verdict(held) == "1 type-mismatch")
+    check(ErrorText(held).Contains("holds a `K`, whose limits do not name `Key`: write `K: Key` where it is declared"))
+    // a `data` type with a field of a `K` is a key where the limit stands, and one that takes a `K` and holds none is a key without it
+    check(Verdict("data Wrap<T: Key>(T V)\nint Of<K: Key>(K item) \{\n    mut rows = Map<Wrap<K>, int>()\n    rows[Wrap(item)] = 1\n    return rows.Count\n}\nprint(Of(\"a\"))\n") == "ok true")
+    check(Verdict("data Wrap<T>(T V)\nint Of<K>(K item) => Map<Wrap<K>, int>().Count\nprint(Of(\"a\"))\n") == "2 type-mismatch")
+    check(Verdict("data Tag<T>(int N)\nint Of<K>(K item) => Map<Tag<K>, int>().Count\nprint(Of(1))\n") == "ok true")
+    check(Verdict("bool Same<K: Key>(K a, K b) => a == b\nprint(Same(1, 1))\n") == "1 type-mismatch")
+    check(Verdict("data Table<K: Key, T>(Map<K, T> Rows)\nclass Cache<K: Key>(mut Map<K, int> Rows)\nprint(Table(Map<string, int>()).Rows.Count)\nprint(Cache(Map<int, int>()).Rows.Count)\n") == "ok true")
+    check(Verdict("data Table<K, T>(Map<K, T> Rows)\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("{Shaped()}int Of<K: Shape>(K item) => Map<K, int>().Count\nprint(1)\n") == "7 type-mismatch")
+    check(Verdict("{Shaped()}int Of<K: Shape + Key>(K item) => Map<K, int>().Count + item.Area()\nprint(1)\n") == "ok true")
+    check(Verdict("int Of<K: Key + Key>(K item) => 1\nprint(Of(1))\n") == "1 syntax")
+    // a program's own type of the name is what the limit names, and a type slot of a keyword takes none
+    own = "interface Key \{\n    int N()\n}\nint Of<K: Key>(K item) => Map<K, int>().Count\nprint(1)\n"
+    check(Verdict(own) == "4 type-mismatch")
+    check(ErrorText(own).Contains("`Key` names a type of the program here, so rename that one and write `K: Key` where `K` is declared"))
+    generic = "WHAT\nint Of<K>(K item) => Map<K, int>().Count\nprint(1)\n"
+    for named in ["data Key<T>(T X)", "class Key<T>(T X)", "int Key<T>(T x) => 1"] {
+        check(Verdict(generic.Replace("WHAT", named)) == "2 type-mismatch")
+    }
+
+    check(ErrorText(generic.Replace("WHAT", "data Key<T>(T X)")).Contains("`Key` names a type of the program here"))
+    check(ErrorText(generic.Replace("WHAT", "class Key<T>(T X)")).Contains("`Key` names a type of the program here"))
+    check(ErrorText(generic.Replace("WHAT", "int Key<T>(T x) => 1")).Contains("name `Key`: write `K: Key` where it is declared"))
+    check(Verdict("keyword index <type K> <K x> \{\n    mut m = Map<K, int>()\n    m[x] = 1\n    print(m.Count)\n}\nindex 1\n") == "2 not supported")
+}
+
+test "a type argument meets `Key` where a map takes it as its key (M9, T19)" {
+    keyed = Counted(": Key")
+    check(Verdict("{keyed}data P(int X, string? Y)\nenum Color \{ Red, Green }\nclass Node(int Id)\nprint(Distinct([P(1, null)]))\nprint(Distinct([Color.Red]))\nprint(Distinct([Node(1)]))\nrow = [1, 2]\nprint(Distinct([row]))\nprint(Distinct([1.5]))\n") == "ok true")
+    refused = "{keyed}print(Distinct([Map<string, int>()]))\n"
+    check(Verdict(refused) == "8 type-mismatch")
+    check(ErrorText(refused).StartsWith("`Map<string, int>` does not meet `Key`, the limit of `K` of `Distinct`: "))
+    check(Verdict("{keyed}data Row(Map<string, int> Cells)\nprint(Distinct([Row(Map<string, int>())]))\n") == "9 type-mismatch")
+    check(Verdict("{keyed}int Twice<T>(List<T> items) => Distinct(items) * 2\nprint(Twice([1]))\n") == "8 type-mismatch")
+    check(Verdict("{keyed}int Twice<T: Key>(List<T> items) => Distinct(items) * 2\nprint(Twice([1]))\n") == "ok true")
+    check(Verdict("{keyed}print(Distinct([1.5m]))\n") == "8 not supported")
+    // in a declaration, before every type has its fields
+    for named in ["Table<List<Map<int, int>>> T", "List<Table<Map<int, int>>> T", "(Table<Map<int, int>>) => int F", "Table<Map<int, int>>? T"] {
+        check(Verdict("data Table<K: Key>(List<K> Keys)\ndata Row({named})\nprint(1)\n") == "2 type-mismatch")
+    }
+
+    check(Verdict("data Table<K: Key>(List<K> Keys)\ndata Row(Table<Tail> T)\ndata Tail(int A)\nprint(1)\n") == "ok true")
+    // a function that reads its type is checked in its copies, and its map needs the limit all the same (T33)
+    check(Verdict("int Of<K: Key>(K item) \{\n    print(K.Kind == TypeKind.Int)\n    return Map<K, int>().Count\n}\nprint(Of(1))\n") == "ok true")
+    check(Verdict("int Of<K>(K item) \{\n    print(K.Kind == TypeKind.Int)\n    return Map<K, int>().Count\n}\nprint(Of(1))\n") == "3 type-mismatch")
+    check(Verdict("int Of<K>(K item) \{\n    print(K.Kind == TypeKind.Int)\n    rows = List<Map<K, int>>()\n    return rows.Count\n}\nprint(Of(1))\n") == "3 type-mismatch")
+    // the key as the text writes it, whatever it holds the `K` in; `Tag<K>` holds none
+    reader = "int Of<K: Key>(K item) \{\n    print(K.Kind == TypeKind.Int)\n    return Map<KEY, int>().Count\n}\nprint(Of(1))\ndata Box<T: Key>(T Item)\ndata Tag<T>(int N)\nclass Held<T: Key>(T Item)\n"
+    for key in ["List<K>", "K?", "K | string", "Box<K>", "Held<K>"] {
+        holds = reader.Replace("KEY", key)
+        check(Verdict(holds) == "ok true")
+        check(Verdict(holds.Replace("<K: Key>", "<K>")) == "3 type-mismatch")
+        check(Verdict(holds.Replace(": Key>", ">")) == "3 type-mismatch")
+    }
+
+    check(Verdict(reader.Replace("KEY", "Tag<K>").Replace(": Key>", ">")) == "ok true")
+    method = "class Shop(int N) \{\n    pub int Of<K: Key>(K item) \{\n        print(K.Kind == TypeKind.Int)\n        return Map<K, int>().Count\n    }\n}\nprint(Shop(1).Of(2))\n"
+    check(Verdict(method) == "ok true")
+    check(Verdict(method.Replace("<K: Key>", "<K>")) == "4 type-mismatch")
+    // a method may have the name `Map`, and what stands between its `<` and `>` is no key
+    check(Verdict("class Box<T>(T Item) \{\n    pub U Map<U>((T) => U run) => run(Item)\n}\nprint(Box(1).Map<string>(x => \"a\"))\n") == "ok true")
+    check(Verdict("class Shop(int N) \{\n    pub U Map<T, U>(T item, (T) => U run) \{\n        print(T.Kind == TypeKind.Int)\n        return run(item)\n    }\n}\nprint(Shop(1).Map<int, string>(4, x => \"a\"))\n") == "ok true")
+}
+
+test "a type argument meets `Crosses` where a value of it crosses with no word, in a declaration too (U1, U12, T19)" {
+    lent = "data Queue<T: Crosses>(T Value)\ndata Row(Node N)\nclass Node(mut int Id)\n"
+    unmet = "`Row` does not meet `Crosses`, the limit of `T` of `Queue`: it reaches an instance of `Node`, whose field `Id` is `mut`, and crosses into an actor only with `copy` or `move` (U12, T19)"
+    check(Said("{lent}int F(Queue<Row> q) => 1\nprint(1)\n") == unmet)
+    // before every type has its fields
+    for named in ["Queue<Row> Of", "List<Queue<Row>>? Of", "(Queue<Row>) => int Of"] {
+        check(Said("{lent}data Line({named})\nprint(1)\n") == unmet)
+    }
+
+    check(Verdict("data Line(Queue<Node> Of)\ndata Queue<T: Crosses>(T Value)\nclass Node(int Id)\nprint(Line(Queue(Node(1))).Of.Value.Id)\n") == "ok true")
+    check(Verdict("data Box<U: Crosses>(Queue<U> Of)\ndata Queue<T: Crosses>(T Value)\nprint(Box(Queue(1)).Of.Value)\n") == "ok true")
+    check(Said("data Queue<T: Crosses>(T Value)\ndata Line(Queue<(int) => int> Of)\nprint(1)\n") == "`(int) => int` does not meet `Crosses`, the limit of `T` of `Queue`: it reaches a function value, `(int) => int`, which crosses only as a lambda the sending function shows, the argument itself or bound to an immutable local variable, which no word makes cross into an actor (U12, T19)")
+    check(Said("data P(int* A)\ndata Queue<T: Crosses>(T Value)\ndata Line(Queue<P> Of)\nprint(1)\n") == "`P` does not meet `Crosses`, the limit of `T` of `Queue`: it reaches an `int*`, which crosses into no actor (U12, R19, T19)")
+}
+
+test "a type argument of a field, a parameter or a method of an interface meets a limit by its text, wherever the limit is declared (A10, T19)" {
+    boxed = "{Texts()}data Box<T: Texty>(T Value)\n"
+    for written in ["data Line(Box<int> Of)\nprint(Line(Box(1)).Of.Value)\n", "class Row(Box<int> first) \{\n    Box<int> last = Box(5)\n\n    pub int Last() => last.Value + first.Value\n}\nprint(Row(Box(2)).Last())\n", "interface Maker \{\n    Box<int> Make()\n}\nclass Sevens : Maker \{\n    pub Box<int> Make() => Box(7)\n}\nMaker maker = Sevens()\nprint(maker.Make().Value)\n", "data Line(Box<Dot> Of)\ndata Dot(int X)\nprint(Line(Box(Dot(1))).Of.Value)\n"] {
+        check(Verdict("{boxed}{written}") == "ok true")
+        check(Verdict("{written}{boxed}") == "ok true")
+    }
+
+    // an instance of a class has the text its class declares and no other
+    check(Verdict("{boxed}data Line(Box<Node> Of)\nclass Node(int Id)\nprint(1)\n") == "5 type-mismatch")
+    check(Verdict("{boxed}data Line(Box<Node> Of)\nclass Node(int Id) \{\n    pub string Text() => \"n\"\n}\nprint(Line(Box(Node(1))).Of.Value)\n") == "ok true")
+}

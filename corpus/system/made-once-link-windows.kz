@@ -1,0 +1,28 @@
+// expect: output
+// | AlreadyExists
+// | AlreadyExists
+// | false
+// system: windows
+// rules: S30, S8
+
+// a link that leads nowhere has its path, so a file or a directory made only where nothing has the path is not made there, nor at the
+// path the link names: a junction, which every account may make
+void | IoError | ExitError Once() {
+    linked = Command.New("cmd").Args(["/c", "mklink", "/J", "made-once-link", "made-once-nowhere"]).Output()
+    match File.CreateNew("made-once-link") {
+        File => print("made {linked.Status}")
+        IoError e => print(e.Kind)
+    }
+
+    Directory.CreateNew("made-once-link") else {
+        IoError e => print(e.Kind)
+    }
+
+    print(File.Exists("made-once-nowhere"))
+    Directory.Delete("made-once-link")
+}
+
+Once() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

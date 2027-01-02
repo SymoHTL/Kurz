@@ -1,0 +1,43 @@
+// expect: output
+// | CalleeCrashed
+// | ActorGone
+// rules: U20, U68
+
+// the end of the actor ends the waits of the calls set aside; the pause before the call that ends it leaves the other caller time to wait
+actor Gate {
+    mut bool open = false
+
+    pub void Pass() when open { }
+
+    pub int Broken() => [1][open ? 0 : 1]
+}
+
+actor Caller(Gate gate) {
+    pub string Break() {
+        Environment.Sleep(100ms)
+        attempt { gate.Broken() } else {
+            Crashed c => return "{c.Reason.Kind}"
+        }
+
+        return "whole"
+    }
+
+    pub string Try() {
+        attempt { gate.Pass() } else {
+            Crashed c => return "{c.Reason.Kind}"
+        }
+
+        return "passed"
+    }
+}
+
+gate = spawn Gate() on crash stop
+one = spawn Caller(gate)
+two = spawn Caller(gate)
+parallel {
+    said = one.Try()
+    broken = two.Break()
+}
+
+print(broken)
+print(said)

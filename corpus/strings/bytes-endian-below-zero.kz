@@ -1,0 +1,8 @@
+// expect: throws index-out-of-range at 8
+// | 5
+// rules: X17
+
+mut row = Bytes()
+row.AddBigEndian(5L)
+print(int.FromBigEndian(row, 4))
+print(int.FromBigEndian(row, -1))

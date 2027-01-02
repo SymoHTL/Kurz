@@ -1,0 +1,139 @@
+// ---- `every` (J15) ------------------------------------------------------------------------------------------------------------------------
+
+// J15: the interval check that the template of `every` calls, a function of the library no file names, under a name no token of a file has.
+string EveryCheck() => "std/EveryInterval"
+
+// J15: the words of the options that a use of `every` may write where its block was expected, which no compiler reads: such a word stands after
+// what may end the interval, and elsewhere it is a name of the program's.
+void | Fail EveryOptions(Cursor c, int line) {
+    mut i = c.Pos
+    while !Ends(c.Tokens[i]) && !IsSign(c.Tokens[i], "\{") {
+        if Has(["after", "overlap", "catchup", "on"], c.Tokens[i].Text) && c.Tokens[i].Kind == Tk.Word && i > c.Pos && (c.Tokens[i - 1].Kind != Tk.Sign || IsSign(c.Tokens[i - 1], ")") || IsSign(c.Tokens[i - 1], "]")) {
+            return Unsupported(line, "`{c.Tokens[i].Text}` in the head of a use of `every` (J15)")
+        }
+
+        i = i + 1
+    }
+}
+
+// J15, H15, Y28, W1: the part of the library's text a program reads its types from (StdText), and after it, on the lines they have in the library, the
+// actor the template of `every` spawns, where the program uses `every`, the numbered form, where it names a type of it, and the declarations from
+// `Bench` to the end, where it names `Bench`.
+Bytes | Fail LibraryText(Bytes text, List<Token> program) {
+    mut kept = StdText(text)
+    mut from = kept.Count
+    if NamesWord(program, "every") {
+        at = PlaceOf(text, "\nactor EveryJob(".Bytes, from)
+        if at >= 0 {
+            job = DeclarationAt(text, at + 1)
+            kept.AddRange(LinesTo(text, from, at))
+            kept.AddRange(job)
+            from = at + 1 + job.Count
+        }
+    }
+
+    if NamesForm(program) {
+        at = PlaceOf(text, FormOpens().Bytes, from)
+        if at >= 0 {
+            kept.AddRange(LinesTo(text, from, at))
+            from = FormEnds(text, at)
+            for i in at + 1..<from {
+                kept.Add(text[i])
+            }
+        }
+    }
+
+    if NamesWord(program, "Bench") {
+        at = PlaceOf(text, "\npub class Bench ".Bytes, from)
+        if at >= 0 {
+            kept.AddRange(LinesTo(text, from, at))
+            for i in at + 1..<text.Count {
+                kept.Add(text[i])
+            }
+        }
+    }
+
+    return kept
+}
+
+// H15: where the numbered form starts in the library's text, and where it ends, at the line end before the heading after it. Its code reads the types
+// of a program, so that it is no part of the runtime (WithoutForm) and is read with each program that names `Binary` or one of its errors.
+string FormOpens() => "\npub class Binary \{"
+
+int FormEnds(Bytes text, int from) {
+    at = PlaceOf(text, "\n// ---- ".Bytes, from)
+    return at < 0 ? text.Count : at
+}
+
+bool | Fail NamesForm(List<Token> program) {
+    mut named = Map<string, int>()
+    StdNames(program, 0, program.Count, mut named)
+    return named.ContainsKey("Binary") || named.ContainsKey("BinaryError") || named.ContainsKey("BinaryKind")
+}
+
+// The library's text as the runtime is written from it, with empty lines for those of the numbered form.
+Bytes WithoutForm(Bytes text) {
+    at = PlaceOf(text, FormOpens().Bytes, 0)
+    if at < 0 {
+        return text
+    }
+
+    ends = FormEnds(text, at)
+    mut kept = text[0..<at]
+    kept.AddRange(LinesTo(text, at, ends - 1))
+    for i in ends..<text.Count {
+        kept.Add(text[i])
+    }
+
+    return kept
+}
+
+// The line ends of the text between two places, the second one's among them.
+Bytes LinesTo(Bytes text, int from, int to) {
+    mut lines = Bytes()
+    for i in from..to {
+        if text[i] == 10 {
+            lines.Add(10)
+        }
+    }
+
+    return lines
+}
+
+// J15: `every-interval` at the use, as the program runs, for an interval of zero or less.
+Value | Fail IntervalChecked(Emit e, Call c) {
+    interval = Evaluate(e, c.Args[0], Prim("duration"))
+    At(e, c.Line)
+    under = Label(e)
+    ahead = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {interval.Ir}, 0")}, label %{ahead}, label %{under}")
+    Open(e, under)
+    Raise(e, "every-interval", c.Line)
+    Open(e, ahead)
+    return Value(VoidType(), "", false)
+}
+
+// J15: whether the actor is the one of the library that a use of `every` spawns, whose supervisor is the root wherever that code runs.
+bool IsRootJob(Emit e, string id) => id == "EveryJob" && InStd(e.Files, e.Functions[PrimaryOf(e, id)].Line)
+
+// J15: whether a use of `every` in the code of the number (Runs) starts a job, as the C# checker's `StartsJobs` reads it: in the top-level code,
+// in a template read where it is declared, whose use each use of its keyword decides, and in the block of an `attempt` that stands where one
+// does, but for the body of a `retry`.
+bool StartsJobs(Emit e, int node) {
+    if node == 0 || e.CountAt.ContainsKey("template {node}") {
+        return true
+    }
+
+    if e.CountAt.ContainsKey("retries {node}") {
+        return false
+    }
+
+    Settle(e)
+    for key, at in e.CountAt {
+        if key.StartsWith("attempts ") && key.EndsWith(" {node}") {
+            return StartsJobs(e, NodeOf(key.Split(" ")[1]))
+        }
+    }
+
+    return false
+}

@@ -1,0 +1,981 @@
+// ---- `mock X with Y`: its form, what a test reaches, and the members of the two types (Y9) ------------------------------------
+
+// The callee under which `mock X with Y` stands in the tree, its arguments the two types as the source writes them.
+string MockWord() => "mock "
+
+// Y9: a type of the program and the one that stands in for it, by their names.
+data Swap(string Of, string By)
+
+// A `mock` of a test, by its line among the program's.
+data MockLine(int Line, Swap Swap)
+
+// A use of a type that a `mock` swaps: the unit whose code holds it (UnitOf); the type; the member, by its name and, where it is a method or a
+// property, by its unit; both "" for a construction; whether it is a `static` field; and its line.
+data MockUse(string From, string Type, string Member, string Unit, bool Fixed, int Line)
+
+// What a test with a `mock` runs: its line and its name as written, its `mock`s, the units it reaches with its own real types and those of what
+// stands in, and the uses of the swapped types in them.
+data MockedTest(int Line, string Written, List<MockLine> Mocks, Map<string, int> Reached, List<MockUse> Uses)
+
+// A method of the type that stands in which fails with fewer cases than the one it stands in for, by its line and its name, and that one's result.
+data Narrower(int Line, string Id, Type Type)
+
+// Y9: the tests that write one set of swaps, which run in a program of their own, with the errors of their `mock`s that the real program shows.
+data MockSet(List<MockedTest> Tests, List<Narrower> Narrower, List<Fail> Wrongs)
+
+// Y9: whether `mock`, a type, `with` and a type stand at the cursor; else the word is a name (L18).
+bool StartsMock(Cursor c) {
+    if !IsWord(Peek(c), "mock") {
+        return false
+    }
+
+    of = MockedLength(c, 1)
+    return of > 0 && IsWord(PeekAt(c, 1 + of), "with") && MockedLength(c, 2 + of) > 0
+}
+
+// TypeLength, or the tokens of names with a dot between them, which stand for no type here and are the error of MockedType (T33).
+int MockedLength(Cursor c, int ahead) {
+    dotted = DottedLength(c, ahead)
+    return dotted > 1 ? dotted : TypeLength(c, ahead)
+}
+
+int DottedLength(Cursor c, int ahead) {
+    mut n = IsName(PeekAt(c, ahead)) ? 1 : 0
+    while n > 0 && IsSign(PeekAt(c, ahead + n), ".") && IsName(PeekAt(c, ahead + n + 1)) {
+        n = n + 2
+    }
+
+    return n
+}
+
+Type | Fail MockedType(Cursor c) {
+    if DottedLength(c, 0) <= 1 {
+        return ParseType(c)
+    }
+
+    line = Peek(c).Line
+    mut name = Take(c).Text
+    while IsSign(Peek(c), ".") {
+        Take(c)
+        name = "{name}.{Take(c).Text}"
+    }
+
+    return Unsupported(line, "a dotted name as a type, `{name}`, but `f.Type` of a loop over `T.Fields` or `T.Cases`, and `T.Item`, `T.Key`, `T.Value`, `T.Inner` and `T.FieldType<A>` of a type parameter (T33)")
+}
+
+Stmt | Fail ParseMock(Cursor c) {
+    line = Take(c).Line
+    of = MockedType(c)
+    Take(c)
+    fake = MockedType(c)
+    return Run(line, Call(line, MockWord(), [Str(line, TypeName(of)), Str(line, TypeName(fake))]))
+}
+
+string MockedName(Expr x) => match x {
+    Str s => s.Value
+    else => ""
+}
+
+// The `mock` a statement is, of the line 0 where it is none.
+MockLine MockOf(Stmt s) {
+    mut mock = MockLine(0, Swap("", ""))
+    match s {
+        Run r => {
+            if r.Target.Callee == MockWord() {
+                mock = MockLine(r.Line, Swap(MockedName(r.Target.Args[0]), MockedName(r.Target.Args[1])))
+            }
+        }
+        else => return mock
+    }
+
+    return mock
+}
+
+// The `mock`s that stand before the other statements of a block.
+List<MockLine> LeadingMocks(Block body) {
+    mut mocks = List<MockLine>()
+    for s in body.Items {
+        mock = MockOf(s)
+        if mock.Line == 0 {
+            break
+        }
+
+        mocks.Add(mock)
+    }
+
+    return mocks
+}
+
+// The types that a `mock` of the program's tests swaps, whose uses the emitter notes (UsesMocked).
+Map<string, int> MockedTypes(Program program) {
+    mut types = Map<string, int>()
+    for f in program.Tests {
+        for mock in LeadingMocks(f.Body) {
+            types[mock.Swap.Of] = 1
+        }
+    }
+
+    for f in program.Functions {
+        if IsTested(f) {
+            for mock in LeadingMocks(f.Body) {
+                types[mock.Swap.Of] = 1
+            }
+        }
+    }
+
+    return types
+}
+
+bool HasMocks(Emit e) => e.Graph.Mocked.Count > 0
+
+// ---- the form ---------------------------------------------------------------------------------------------------------------
+
+string KindOfMocked(Emit e, Type type) {
+    if IsReference(type) {
+        return "an actor"
+    }
+
+    if IsFace(e, TypeName(type)) {
+        return "an interface"
+    }
+
+    return IsClass(e, type) ? "a class" : "neither"
+}
+
+// Y9: `mock X with Y`, which runs nothing: where it stands and what its two types are, in the words of the C# checker's `CheckMock`. The first
+// statements of the test are read first, so that one read once they are stands elsewhere.
+void | Fail EmitMock(Emit e, Run r) {
+    of = MockedName(r.Target.Args[0])
+    fake = MockedName(r.Target.Args[1])
+    graph = e.Graph
+    if !e.InTest || graph.Mocking >= graph.Mocks.Count {
+        return Fail(r.Line, "syntax", "`mock X with Y` stands in a `test` block alone, before its other statements: move this line there (Y9)")
+    }
+
+    at = graph.Mocking
+    graph.Mocking = at + 1
+    first = Resolve(e, Named(of), r.Line)
+    second = Resolve(e, Named(fake), r.Line)
+    kinds = "{KindOfMocked(e, first)} {KindOfMocked(e, second)}"
+    if kinds != "a class a class" && kinds != "an actor an actor" {
+        return Fail(r.Line, "type-mismatch", "`mock` takes a class for a class and an actor for an actor, and `{of}` is {KindOfMocked(e, first)} and `{fake}` {KindOfMocked(e, second)} (Y9)")
+    }
+
+    if of == fake {
+        return Fail(r.Line, "syntax", "`mock {of} with {fake}` swaps `{of}` with itself (Y9)")
+    }
+
+    for i in 0..<at {
+        other = graph.Mocks[i]
+        if other.Swap.Of == of {
+            return Fail(r.Line, "syntax", "a second `mock` of `{of}` in one test, whose first stands at {Lined(e.Files, other.Line)}: one type stands in for it (Y9)")
+        }
+    }
+
+    for i in 0..<at {
+        other = graph.Mocks[i]
+        if other.Swap.By == of {
+            return Fail(r.Line, "syntax", "`{of}`, which this `mock` swaps, stands in for a type by the `mock` at {Lined(e.Files, other.Line)}: name the last type in both (Y9)")
+        }
+
+        if other.Swap.Of == fake {
+            return Fail(r.Line, "syntax", "`{fake}`, which stands in for a type here, is swapped by the `mock` at {Lined(e.Files, other.Line)}: name the last type in both (Y9)")
+        }
+    }
+
+    if TypeName(first) == of && NamesInstance(fake, of) {
+        return Unsupported(r.Line, "a `mock` of `{of}` with `{fake}`, whose type arguments name the type it stands in for (Y9, T19)")
+    }
+
+    if TypeName(first) != of || TypeName(second) != fake || InstancesTouch(e, graph.Mocks, Swap(of, fake)) {
+        return Unsupported(r.Line, "a `mock` of `{of}` with `{fake}`, an instance of a generic class, beside another `mock` of its test with the same type in it (Y9, T19)")
+    }
+
+    record = TheRecord(e, of)
+    if InStd(e.Files, record.Line) {
+        return Unsupported(r.Line, "a `mock` of `{of}`, a type of `std/` (Y9)")
+    }
+
+    if record.Kin.Base != "" || e.Derived.ContainsKey(of) {
+        return Unsupported(r.Line, "a `mock` of `{of}`, {(record.Kin.Base == "" ? "which a class derives from" : "a class with a base class")} (Y9)")
+    }
+
+    if of.Contains("<") {
+        return // no word of the source changes (StandsFor)
+    }
+
+    for id in [of, Stem(fake)] {
+        holder = NamedAsMember(e, id, id == of)
+        if holder != "" {
+            return Unsupported(r.Line, "a `mock` with `{id}`, a name that {holder} has too (Y9)")
+        }
+    }
+}
+
+// Y9, T19: whether the swaps of a test touch an instance of a generic class in a way the build of the swap does not tell apart: a type argument
+// of one is a type another swaps, or one type stands in for two.
+bool InstancesTouch(Emit e, List<MockLine> mocks, Swap swap) {
+    mut twice = 0
+    for mock in mocks {
+        other = mock.Swap
+        if (swap.Of != other.Of && NamesInstance(swap.Of, other.Of)) || (swap.By != other.Of && NamesInstance(swap.By, other.Of)) {
+            return true
+        }
+
+        twice = twice + (other.By == swap.By && (other.Of.Contains("<") || swap.Of.Contains("<")) ? 1 : 0)
+    }
+
+    return twice > 1
+}
+
+// Whether the text of a type names the type `of`, which can be an instance of a generic class: `Box<int>` is no part of `FakeBox<int>`.
+bool NamesInstance(string text, string of) {
+    if !of.Contains("<") {
+        return NamesType(text, of)
+    }
+
+    parts = text.Split(of)
+    for part in parts[0..<parts.Count - 1] {
+        before = part.Bytes
+        if before.Count == 0 || !InName(before[before.Count - 1]) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Y9, T19: the type that stands in for the instance `id` of a generic class in the program of a swap, "" where none does: a call gives its type
+// arguments as often as the source writes them, so that this swap is made where a type is named and not in the words of the source. The code of the
+// two types keeps the real one, their fields and signatures too (KeepsReal): that of the instance being formed, else of the declaration read
+// (`Holder`), else of the code emitted.
+string StandsFor(Emit e, string id) {
+    fake = e.Graph.Stands[id] ?? ""
+    if fake == "" {
+        return ""
+    }
+
+    holder = e.Forming.Count > 0 ? e.Forming[e.Forming.Count - 1] : e.Graph.Holder == "" ? e.Class : e.Graph.Holder
+    return KeepsReal(Swap(id, fake), holder) ? "" : fake
+}
+
+// T27: the instance of the generic class `stem` that the type stands in for, "" where it stands in for none: a call gives its type arguments.
+string RealOf(Emit e, string stem, string fake) {
+    for of, one in e.Graph.Stands {
+        if one == fake && Stem(of) == stem {
+            return of
+        }
+    }
+
+    return ""
+}
+
+// The swap is made in the words of the source (TokensSwapped), so that a member of the program with the name of one of the two
+// types would be swapped with it: what has it, "" for none. A value of an enum of the library is asked for the type that is swapped alone, the one word that
+// changes. No variable, parameter or function has it, which is `redeclared`, and no type parameter (V9).
+string NamedAsMember(Emit e, string id, bool swapped) {
+    for r in e.Records {
+        if !InStd(e.Files, r.Line) && FieldIndex(r, id) >= 0 {
+            return "a member of `{r.Id}`"
+        }
+    }
+
+    for f in e.Functions {
+        if f.Id.Contains(".") && !InStd(e.Files, f.Line) && Stem(MemberName(f)) == id {
+            return "a member of `{OwnerOf(f)}`"
+        }
+    }
+
+    for s in e.Statics {
+        if s.Id == id && !InStd(e.Files, s.Line) {
+            return "a member of `{s.Owner}`"
+        }
+    }
+
+    for x in e.Enums {
+        if !swapped && (x.Line == 0 || InStd(e.Files, x.Line)) {
+            continue
+        }
+
+        for v in x.Values {
+            if v.Id == id {
+                return "a value of `{x.Id}`"
+            }
+        }
+    }
+
+    for g in e.Generics {
+        if InStd(e.Files, g.Of.Line) {
+            continue
+        }
+
+        if FieldIndex(g.Whole, id) >= 0 {
+            return "a member of `{g.Of.Id}`"
+        }
+
+        for m in g.Members {
+            if Stem(MemberName(m)) == id {
+                return "a member of `{g.Of.Id}`"
+            }
+        }
+    }
+
+    return ""
+}
+
+// ---- the uses ---------------------------------------------------------------------------------------------------------------
+
+// Y9: the code read uses the type, where a `mock` swaps it: it makes one, both `member` and `unit` "", or names a member of it.
+void UsesMocked(Emit e, string type, string member, string unit, bool fixedOne = false) {
+    graph = e.Graph
+    if !graph.Mocked.ContainsKey(type) {
+        return
+    }
+
+    from = UnitHere(e)
+    if from != "" {
+        graph.Uses.Add(MockUse(from, type, member, unit, fixedOne, e.Here))
+    }
+}
+
+// Y9: as UsesMocked, by the function the code calls, a constructor or a member; a copy of a method with type parameters of its own (T19) is a use of
+// the method.
+void UsesMockedBy(Emit e, Function f) {
+    if e.Graph.Mocked.Count == 0 || !f.Id.Contains(".") {
+        return
+    }
+
+    if IsConstructor(f) || f.Id.EndsWith("=") {
+        UsesMocked(e, OwnerOf(f), "", "")
+        return
+    }
+
+    member = Unnumbered(Stem(MemberName(f)))
+    own = Stem(MemberName(f)) == MemberName(f) ? -1 : OwnNamed(e, "{OwnerOf(f)}.{member}", f.Line)
+    UsesMocked(e, OwnerOf(f), member, UnitOf(own < 0 ? f : e.Functions[own]))
+}
+
+// What each unit runs, and the uses in it, by their places.
+class MockGraph(mut Map<string, List<string>> Next, mut Map<string, List<int>> Uses)
+
+void Runs(MockGraph graph, string from, string to) {
+    if to != "" {
+        mut next = graph.Next[from] ?? List<string>()
+        next.Add(to)
+        graph.Next[from] = next
+    }
+}
+
+MockGraph MockGraphOf(Emit e) {
+    graph = MockGraph(Map<string, List<string>>(), Map<string, List<int>>())
+    for p in e.Graph.Passages {
+        Runs(graph, p.From, p.To) // a lambda counts where it is made
+    }
+
+    for h in e.Graph.Hails {
+        if h.Kind != 4 {
+            Runs(graph, h.From, h.To)
+        }
+    }
+
+    for i in 0..<e.Graph.Uses.Count {
+        from = e.Graph.Uses[i].From
+        mut uses = graph.Uses[from] ?? List<int>()
+        uses.Add(i)
+        graph.Uses[from] = uses
+    }
+
+    return graph
+}
+
+// The type that declares the code of a unit, "" for none; the code of a lambda, of the block of an `attempt` and of `on crash` is that of the
+// unit that makes it, `around`.
+string UnitOwner(string unit, string around) {
+    if unit.StartsWith("lambda ") || unit.StartsWith("crash ") {
+        return around
+    }
+
+    name = unit.Split("@")[0]
+    if unit.StartsWith("helper ") || unit.StartsWith("naming ") || IsTestedUnit(name) || !name.Contains(".") {
+        return ""
+    }
+
+    return name.Split(".")[0]
+}
+
+bool IsTestedUnit(string name) => name == "test" || name.StartsWith(TestedWord())
+
+// Whether the code of the type keeps the type the swap swaps: its own, and that of the one that stands in, which can hold the real one.
+bool KeepsReal(Swap swap, string holder) => holder == swap.Of || holder == swap.By
+
+// The place of the `mock` that swaps the type in the code of `holder`, -1 for none.
+int MockFor(List<MockLine> mocks, string type, string holder) {
+    for i in 0..<mocks.Count {
+        if mocks[i].Swap.Of == type && !KeepsReal(mocks[i].Swap, holder) {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// A unit to read, and the type whose code it is.
+data MockStep(string Unit, string Holder)
+
+// Y9: what the functions of a test run, as the C# compiler's `ThrowSets.ReachedBy`: every unit they reach but the members of a swapped type,
+// which the code of that type and of the one that stands in alone reaches, and from the first use of the swapped type all of the one that stands in.
+MockedTest ReachOfTest(Emit e, MockGraph graph, int line, string written, List<string> units, List<MockLine> mocks) {
+    mut pending = List<MockStep>()
+    for unit in units {
+        pending.Add(MockStep(unit, ""))
+    }
+
+    mut reached = Map<string, int>()
+    mut entered = Map<string, int>()
+    mut uses = List<MockUse>()
+    mut at = 0
+    while at < pending.Count {
+        step = pending[at]
+        at = at + 1
+        if reached.ContainsKey(step.Unit) {
+            continue
+        }
+
+        reached[step.Unit] = 1
+        found = graph.Uses[step.Unit] ?? List<int>()
+        for i in found {
+            used = e.Graph.Uses[i]
+            mock = MockFor(mocks, used.Type, step.Holder)
+            if mock < 0 {
+                continue
+            }
+
+            uses.Add(used)
+            if !entered.ContainsKey(used.Type) {
+                entered[used.Type] = 1
+                fake = mocks[mock].Swap.By
+                pending.Add(MockStep("{fake}.new own", fake))
+                for f in e.Functions {
+                    if f.Id.Contains(".") && OwnerOf(f) == fake {
+                        pending.Add(MockStep(UnitOf(f), fake))
+                    }
+                }
+            }
+        }
+
+        follows = graph.Next[step.Unit] ?? List<string>()
+        for to in follows {
+            for unit in Targets(e, to) {
+                if MockFor(mocks, UnitOwner(unit, ""), step.Holder) < 0 {
+                    pending.Add(MockStep(unit, UnitOwner(unit, step.Holder)))
+                }
+            }
+        }
+    }
+
+    return MockedTest(line, written, mocks, reached, uses)
+}
+
+// ---- the members ------------------------------------------------------------------------------------------------------------
+
+bool InName(byte b) => IsLetter(b) || IsDigit(b)
+
+// The text of a type with the name of each swapped type in it as that of the one that stands in.
+string NamesSwapped(string written, List<Swap> swaps) {
+    mut text = written
+    for swap in swaps {
+        text = swap.Of.Contains("<") ? InstanceSwapped(text, swap) : text
+    }
+
+    source = text.Bytes
+    mut made = Bytes()
+    mut at = 0
+    while at < source.Count {
+        mut end = at
+        while end < source.Count && InName(source[end]) {
+            end = end + 1
+        }
+
+        if end == at {
+            made.Add(source[at])
+            at = at + 1
+            continue
+        }
+
+        mut word = Cut(source, at, end)
+        for swap in swaps {
+            if swap.Of == word {
+                word = swap.By
+                break
+            }
+        }
+
+        made.AddRange(word.Bytes)
+        at = end
+    }
+
+    return string.FromUtf8Lossy(made)
+}
+
+// The text of a type with an instance of a generic class in it as the type that stands in for it.
+string InstanceSwapped(string text, Swap swap) {
+    parts = text.Split(swap.Of)
+    mut made = parts[0]
+    for i in 1..<parts.Count {
+        before = parts[i - 1].Bytes
+        whole = before.Count == 0 || !InName(before[before.Count - 1])
+        made = "{made}{(whole ? swap.By : swap.Of)}{parts[i]}"
+    }
+
+    return made
+}
+
+List<Swap> SwapsOf(List<MockLine> mocks) {
+    mut swaps = List<Swap>()
+    for mock in mocks {
+        swaps.Add(mock.Swap)
+    }
+
+    return swaps
+}
+
+// The swaps made in the code of the type.
+List<Swap> SwapsIn(List<MockLine> mocks, string holder) {
+    mut swaps = List<Swap>()
+    for mock in mocks {
+        if !KeepsReal(mock.Swap, holder) {
+            swaps.Add(mock.Swap)
+        }
+    }
+
+    return swaps
+}
+
+// The cases of a result as the texts of their types, with the swaps made: those of a union that has no name, else the type alone.
+List<string> ResultCases(Emit e, Type type, List<Swap> swaps) {
+    mut cases = List<string>()
+    match type {
+        UnionOf => {
+            shape = ShapeOf(e, type)
+            if shape.Name == "" {
+                for x in shape.Cases {
+                    cases.Add(NamesSwapped(TypeName(x), swaps))
+                }
+            }
+        }
+        else => cases = List<string>()
+    }
+
+    if cases.Count == 0 {
+        cases.Add(NamesSwapped(TypeName(type), swaps))
+    }
+
+    return cases
+}
+
+// The cases of the result of a method. One with type parameters of its own keeps no shape of a union (SignatureIn), so its type is read again.
+List<string> MethodCases(Emit e, Function f, List<Swap> swaps) {
+    if f.Own == 0 {
+        return ResultCases(e, f.Type, swaps)
+    }
+
+    read = SignatureIn(e, f)
+    match Resolve(read, Named(TypeName(f.Type)), f.Line) {
+        Fail => return [NamesSwapped(TypeName(f.Type), swaps)]
+        else type => return ResultCases(read, type, swaps)
+    }
+}
+
+// Whether a result has the success of the wanted one and some of its other cases, `null`, which is no failure (N1), in both or in neither.
+bool FailsWithFewer(List<string> has, List<string> wanted) {
+    if has[0] != wanted[0] || Has(has, "null") != Has(wanted, "null") {
+        return false
+    }
+
+    for x in has {
+        if !Has(wanted, x) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// A type by its name, as a source writes it.
+string AsWritten(string name) => Written(WordType(name))
+
+// A member as its type declares it, without the names of its parameters.
+string MemberWritten(Function f, List<Swap> swaps) {
+    head = "{(f.Pub ? "pub " : "")}{(IsStatic(f) ? "static " : "")}{AsWritten(NamesSwapped(TypeName(f.Type), swaps))} {MemberName(f)}"
+    if f.Property {
+        return head
+    }
+
+    return "{head}({ParametersWritten(f, swaps, true)})"
+}
+
+string ParametersWritten(Function f, List<Swap> swaps, bool marked) {
+    mut types = List<string>()
+    for p in f.Params {
+        if p.Id != "this" {
+            marks = marked ? "{(p.Mut ? "mut " : "")}{(p.Moves ? "move " : "")}" : ""
+            types.Add("{marks}{AsWritten(NamesSwapped(TypeName(p.Type), swaps))}")
+        }
+    }
+
+    return string.Join(", ", types)
+}
+
+// Y9: what the type that stands in has in place of the member a use names, `at` the words for the use, where it is not the same; "" where it is,
+// and where the build of the swap is to say. A method that fails with fewer cases goes into `narrower`.
+string MemberDiffers(Emit e, List<MockLine> mocks, Swap swap, MockUse used, string at, mut List<Narrower> narrower) {
+    fake = swap.By
+    swaps = SwapsOf(mocks)
+    others = SwapsIn(mocks, fake)
+    if used.Unit == "" {
+        wanted = NamesSwapped(TypeName(FieldTyped(e, swap.Of, used.Member, used.Fixed)), swaps)
+        has = NamesSwapped(TypeName(FieldTyped(e, fake, used.Member, used.Fixed)), others)
+        if has == "" {
+            return "`{fake}` has no `{used.Member}`, which {at} reads"
+        }
+
+        return has == wanted ? "" : "`{fake}` declares `{AsWritten(TypeName(FieldTyped(e, fake, used.Member, used.Fixed)))} {used.Member}`, and {at} reads `{AsWritten(wanted)} {used.Member}`"
+    }
+
+    f = e.Functions[UnitPlace(e, used.Unit)]
+    does = f.Property ? "reads" : "calls"
+    mut those = List<Function>()
+    for g in e.Functions {
+        if g.Id.Contains(".") && OwnerOf(g) == fake && MemberName(g) == used.Member {
+            those.Add(g)
+        }
+    }
+
+    if those.Count == 0 {
+        wanted = NamesSwapped(TypeName(f.Type), swaps)
+        field = TypeName(FieldTyped(e, fake, used.Member, false))
+        if f.Property && field != "" {
+            return NamesSwapped(field, others) == wanted ? "" : "`{fake}` declares `{AsWritten(field)} {used.Member}`, and {at} reads `{AsWritten(wanted)} {used.Member}`"
+        }
+
+        return "`{fake}` has no `{used.Member}{(f.Property ? "" : "({ParametersWritten(f, swaps, false)})")}`, which {at} {does}"
+    }
+
+    wanted = MethodCases(e, f, swaps)
+    for g in those {
+        if g.Own != f.Own {
+            continue
+        }
+
+        named = TypesNamed(e, g, f, others)
+        if IsStatic(g) != IsStatic(f) || g.Property != f.Property || (f.Pub && !g.Pub) || ParametersWritten(g, named, true) != ParametersWritten(f, swaps, true) {
+            continue
+        }
+
+        has = MethodCases(e, g, named)
+        if string.Join("|", has) == string.Join("|", wanted) {
+            return ""
+        }
+
+        if FailsWithFewer(has, wanted) {
+            if f.Own == 0 {
+                narrower.Add(Narrower(g.Line, g.Id, Named(NamesSwapped(TypeName(f.Type), swaps))))
+            }
+
+            return ""
+        }
+    }
+
+    return "`{fake}` declares `{MemberWritten(those[0], List<Swap>())}`, and {at} {does} `{MemberWritten(f, swaps)}`"
+}
+
+// T19: the swaps after those that give the type parameters of its own of the method `g` the names the ones of `f` have, as many.
+List<Swap> TypesNamed(Emit e, Function g, Function f, List<Swap> swaps) {
+    if g.Own == 0 {
+        return swaps
+    }
+
+    mut all = List<Swap>()
+    names = OwnTypes(e.Generics[TemplateOf(e, f)])
+    for of in OwnTypes(e.Generics[TemplateOf(e, g)]) {
+        all.Add(Swap(of, names[all.Count]))
+    }
+
+    all.AddRange(swaps)
+    return all
+}
+
+// The type of a field, or of a property of an instance where no field has the name; no type where neither has.
+Type FieldTyped(Emit e, string owner, string id, bool fixedOne) {
+    if fixedOne {
+        at = e.StaticAt["{owner}.{id}"] ?? -1
+        return at < 0 ? NoType() : e.Statics[at].Type
+    }
+
+    r = TheRecord(e, owner)
+    field = FieldIndex(r, id)
+    if field >= 0 {
+        return r.Fields[field].Type
+    }
+
+    method = FindFunction(e, "{owner}.{id}")
+    if method >= 0 && e.Functions[method].Property && !IsStatic(e.Functions[method]) {
+        return e.Functions[method].Type
+    }
+
+    return NoType()
+}
+
+// The errors of one `mock` that the real program shows: a type nothing the test runs uses, and each member that differs, once, at its first use.
+void MockCompared(Emit e, MockedTest test, MockLine mock, List<Token> tokens, mut List<Narrower> narrower, mut List<Fail> wrongs) {
+    mut uses = List<MockUse>()
+    for used in test.Uses {
+        if used.Type == mock.Swap.Of {
+            mut at = uses.Count
+            while at > 0 && uses[at - 1].Line > used.Line {
+                at = at - 1
+            }
+
+            uses.Insert(at, used)
+        }
+    }
+
+    if uses.Count == 0 {
+        wrongs.Add(Fail(mock.Line, "mock-unreached", "nothing that the test {test.Written} runs reaches `{mock.Swap.Of}`, so that this `mock` swaps nothing (Y9)"))
+    }
+
+    mut seen = Map<string, int>()
+    for used in uses {
+        key = "{used.Member} {used.Unit}"
+        if used.Member == "" || seen.ContainsKey(key) {
+            continue
+        }
+
+        shown = ShownUse(tokens, used.Line, used.Member)
+        if shown == "" {
+            continue // no code names it: the text of a value the code writes, which the build of the swap asks for
+        }
+
+        seen[key] = 1
+        words = MemberDiffers(e, test.Mocks, mock.Swap, used, "`{shown}` at {PlaceOf(e.Files, used.Line)}", mut narrower)
+        if words != "" {
+            wrongs.Add(Fail(mock.Line, "mock-mismatch", "{words} (Y9)"))
+        }
+    }
+}
+
+string PlaceOf(List<FilePart> parts, int line) => "{parts[PartAt(parts, line)].Path}:{OwnLine(parts, line)}"
+
+// The tokens of a line, those of the holes of its strings among them, and of the lines after it that a chain goes on in.
+List<Token> TokensNear(List<Token> tokens, int line, int until) {
+    mut near = List<Token>()
+    for t in tokens {
+        if t.Line >= line && t.Line <= until {
+            near.Add(t)
+        }
+    }
+
+    return HolesOpened(near)
+}
+
+// The tokens with those of the holes of each string behind it, and of the strings in those holes.
+List<Token> HolesOpened(List<Token> tokens) {
+    mut opened = List<Token>()
+    for t in tokens {
+        opened.Add(t)
+        if t.Kind == Tk.Template {
+            match LexString(t.Text.Bytes, 0, t.Line) {
+                Quoted q => {
+                    for p in q.Parts {
+                        if p.Hole {
+                            match Lex(p.Text, p.Line) {
+                                List<Token> inner => opened.AddRange(HolesOpened(inner))
+                                Fail => opened.AddRange(List<Token>())
+                            }
+                        }
+                    }
+                }
+                Fail => opened.AddRange(List<Token>())
+            }
+        }
+    }
+
+    return opened
+}
+
+// The last line of a chain that starts on the line: each line after it starts with a dot (L4).
+int ChainEnd(List<Token> tokens, int line) {
+    mut end = line
+    for t in tokens {
+        if t.Line > end && t.Kind != Tk.Newline {
+            if !IsSign(t, ".") && !IsSign(t, "?.") {
+                break
+            }
+
+            end = t.Line
+        }
+    }
+
+    return end
+}
+
+// J4: the words of the templates that the uses of keywords on the line fill in, whose code stands at the line of the use.
+List<Token> TemplatesOn(List<Token> tokens, int line) {
+    mut held = List<Token>()
+    for t in tokens {
+        if t.Line != line || t.Kind != Tk.Word {
+            continue
+        }
+
+        for at in 1..<tokens.Count {
+            if tokens[at].Text == t.Text && IsWord(tokens[at - 1], "keyword") {
+                end = DeclarationEnd(tokens, at)
+                held.AddRange(TokensNear(tokens[at..<end], tokens[at].Line, tokens[end - 1].Line))
+            }
+        }
+    }
+
+    return held
+}
+
+// The use of a member as an error shows it, `clock.Hour()` or `x.B(...)`, from the words of its chain, or from those of a keyword's template; ""
+// where none of them names it.
+string ShownUse(List<Token> tokens, int line, string member) {
+    for near in [TokensNear(tokens, line, ChainEnd(tokens, line)), TemplatesOn(tokens, line)] {
+        for i in 0..<near.Count {
+            if i > 0 && near[i].Kind == Tk.Word && near[i].Text == member && (IsSign(near[i - 1], ".") || IsSign(near[i - 1], "?.")) {
+                return "{ChainBefore(near, i - 1)}{near[i - 1].Text}{member}{CallShown(near, i + 1)}"
+            }
+        }
+    }
+
+    return ""
+}
+
+// The parentheses of a call at the place, their arguments left out, "" where no call stands there.
+string CallShown(List<Token> tokens, int at) {
+    if at >= tokens.Count || !IsSign(tokens[at], "(") {
+        return ""
+    }
+
+    return at + 1 < tokens.Count && IsSign(tokens[at + 1], ")") ? "()" : "(...)"
+}
+
+// The chain that ends before the dot at the place.
+string ChainBefore(List<Token> tokens, int dot) {
+    mut at = dot - 1
+    mut call = ""
+    while at >= 0 && IsSign(tokens[at], ")") {
+        open = OpenOf(tokens, at)
+        callee = CalleeEnd(tokens, open) // the type arguments of the call are left out, as its arguments are
+        if callee < 0 || IsKeyword(tokens[callee].Text) || IsStatementWord(tokens[callee].Text) {
+            return "{GroupShown(tokens, open, at)}{call}"
+        }
+
+        call = "{(open + 1 == at ? "()" : "(...)")}{call}"
+        at = callee
+    }
+
+    if at < 0 || tokens[at].Kind != Tk.Word {
+        return "...{call}"
+    }
+
+    name = "{tokens[at].Text}{call}"
+    if at > 0 && (IsSign(tokens[at - 1], ".") || IsSign(tokens[at - 1], "?.")) {
+        return "{ChainBefore(tokens, at - 1)}{tokens[at - 1].Text}{name}"
+    }
+
+    return at > 0 && IsWord(tokens[at - 1], "spawn") ? "spawn {name}" : name
+}
+
+// What stands between parentheses that no call opens: a chain as its text, "..." for anything else.
+string GroupShown(List<Token> tokens, int open, int close) {
+    mut deep = 0
+    mut i = open
+    while i + 1 < close {
+        i = PastTypes(tokens, i + 1)
+        t = tokens[i]
+        inside = deep > 0
+        deep = deep + (IsSign(t, "(") ? 1 : IsSign(t, ")") ? -1 : 0)
+        apart = t.Kind == Tk.Word && i > open + 1 && tokens[i - 1].Kind == Tk.Word && !IsWord(tokens[i - 1], "spawn")
+        if !inside && (apart || (t.Kind != Tk.Word && !IsSign(t, "(") && !IsSign(t, ".") && !IsSign(t, "?."))) {
+            return "..."
+        }
+    }
+
+    return ChainBefore(tokens, close)
+}
+
+// ---- the sets ---------------------------------------------------------------------------------------------------------------
+
+// A test by its line, with the units of its functions, one for each row and one for its block (Y17), and its `mock`s.
+data MockingTest(int Line, string Written, List<string> Units, List<MockLine> Mocks)
+
+List<MockingTest> TestsWithMocks(Emit e, Program program) {
+    mut tests = List<MockingTest>()
+    for i in 0..<program.Tests.Count {
+        f = program.Tests[i]
+        entry = program.Entries[i]
+        mut body = f
+        if IsTested(f) {
+            words = f.Id.Split(":")
+            body = e.Functions[FindFunction(e, "{words[0]}:{words[1]}")]
+        }
+
+        mocks = LeadingMocks(body.Body)
+        if mocks.Count == 0 {
+            continue
+        }
+
+        units = [UnitOf(f), UnitOf(body)]
+        last = tests.Count - 1
+        if last >= 0 && tests[last].Line == entry.Line {
+            mut all = tests[last].Units
+            all.AddRange(units)
+            tests[last] = tests[last] with { Units = all }
+        } else {
+            tests.Add(MockingTest(entry.Line, entry.Written, units, mocks))
+        }
+    }
+
+    return tests
+}
+
+// The swaps of a test in one order, whatever the one it writes them in.
+string SetKey(List<MockLine> mocks) {
+    mut words = List<string>()
+    for mock in mocks {
+        words.Add("{mock.Swap.Of}={mock.Swap.By}")
+    }
+
+    words.Sort()
+    return string.Join(";", words)
+}
+
+// Y9: the sets of swaps that the tests of a program without an error write, in the order of the first test of each.
+List<MockSet> MockSets(Emit e, Program program, List<Token> tokens) {
+    mut sets = List<MockSet>()
+    mut places = Map<string, int>()
+    graph = MockGraphOf(e)
+    for test in TestsWithMocks(e, program) {
+        read = ReachOfTest(e, graph, test.Line, test.Written, test.Units, test.Mocks)
+        key = SetKey(test.Mocks)
+        at = places[key] ?? sets.Count
+        if at == sets.Count {
+            places[key] = at
+            sets.Add(MockSet(List<MockedTest>(), List<Narrower>(), List<Fail>()))
+        }
+
+        mut tests = sets[at].Tests
+        tests.Add(read)
+        mut narrower = sets[at].Narrower
+        mut wrongs = sets[at].Wrongs
+        for mock in test.Mocks {
+            MockCompared(e, read, mock, tokens, mut narrower, mut wrongs)
+        }
+
+        sets[at] = MockSet(tests, narrower, wrongs)
+    }
+
+    return sets
+}

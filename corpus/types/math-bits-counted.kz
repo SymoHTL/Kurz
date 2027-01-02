@@ -1,0 +1,18 @@
+// expect: output
+// | 31 7 0 64
+// | 3 0 8 32
+// | 32 1 8 0
+// | 1 -2147483648 129
+// | 48879 4660
+// | 1 1 -128
+// rules: T43
+
+// the zeros above the highest 1 and below the lowest one, of as many bits as the type has
+print("{int.LeadingZeroCount(1)} {byte.LeadingZeroCount(1)} {int.LeadingZeroCount(-1)} {ulong.LeadingZeroCount(0)}")
+print("{int.TrailingZeroCount(8)} {long.TrailingZeroCount(-1)} {sbyte.TrailingZeroCount(0)} {uint.TrailingZeroCount(0)}")
+print("{int.PopCount(-1)} {long.PopCount(4096)} {byte.PopCount(255)} {short.PopCount(0)}")
+
+// the bits that leave at one end come in at the other; the count goes by the width, and one below 0 turns the other way
+print("{int.RotateLeft(int.MinValue, 1)} {int.RotateRight(1, 1)} {byte.RotateLeft(192, 1)}")
+print("{ushort.RotateLeft(0xEFBE, 8)} {ushort.RotateRight(0x3412, 24)}")
+print("{long.RotateLeft(1, 64)} {ulong.RotateLeft(2, -1)} {sbyte.RotateRight(1, 9)}")

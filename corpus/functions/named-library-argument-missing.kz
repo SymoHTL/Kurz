@@ -1,0 +1,6 @@
+// expect: error argument-mismatch at 6
+// rules: D11
+
+mut xs = [1, 2]
+// nothing fills `item`
+xs.Insert(index: 0)

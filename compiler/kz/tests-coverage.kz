@@ -1,0 +1,206 @@
+// The own tests of what `test --coverage` counts and reports (coverage.kz, coverage-run.kz, Y26), as the C# suite's `CoverageTests` holds its own: the mappings
+// and the counters of programs, and the report of made-up counts. That LLVM's tools read them is the suite's.
+
+// The numbers of a mapping (AddLeb), one after another.
+List<long> LebNumbers(Bytes mapping) {
+    mut numbers = List<long>()
+    mut value = 0L
+    mut unit = 1L
+    for b in mapping {
+        value = value + long(b & 127) * unit
+        unit = unit * 128
+        if b < 128 {
+            numbers.Add(value)
+            value = 0L
+            unit = 1L
+        }
+    }
+
+    return numbers
+}
+
+// The regions of a mapping as `counter line:column-line:column`, `gap` before one between two texts, and `none` for whole lines.
+string RegionsShown(Bytes mapping) {
+    n = LebNumbers(mapping)
+    mut shown = List<string>()
+    mut line = 0L
+    for i in 0..<int(n[3]) {
+        at = 4 + i * 5
+        line = line + n[at + 1]
+        gap = n[at + 4] >= 2147483648
+        ends = "{line}:{n[at + 2]}-{line + n[at + 3]}:{(gap ? n[at + 4] - 2147483648 : n[at + 4])}"
+        shown.Add("{(n[at] % 4 == 1 ? "{(gap ? "gap " : "")}{n[at] / 4}" : "none")} {ends}")
+    }
+
+    return string.Join(", ", shown)
+}
+
+// What a build of the program counts, a line for each function: its name in the report, its line, and its regions; or the program's error.
+// `library` stands in for the part of the standard library that the program names.
+List<string> CountedIn(string program, string file = "a.kz", string library = "") => CountedOf([Source(file, program.Bytes, ""), Source("std/std.kz", library.Bytes, Std())])
+
+List<string> CountedOf(List<Source> files) {
+    counting = NothingCounted("/w")
+    made = Linkable(files, false, Granted(), Unbuilt(), 5UL, null, null, counting) else {
+        Fail f => return ["{f.Line} {f.Id}: {f.Text}"]
+    }
+    c = counting.Made
+    mut shown = List<string>()
+    if c != null {
+        for f in c.Functions {
+            shown.Add("{f.Unique} {f.Line}: {RegionsShown(f.Mapping)}")
+        }
+    }
+
+    check(string.FromUtf8Lossy(made.Ir).Contains(CountMark()) == false)
+    return shown
+}
+
+test "a function counts itself, its statements and its blocks, and what stands between two of them (Y26)" {
+    shown = CountedIn("int Twice(int n) \{\n    if n > 3 \{\n        return n * 2\n    }\n\n    return n + n\n}\n\nint Never() => 4\n\ntest \"twice\" \{\n    check(Twice(2) == 4)\n}\n")
+    check(shown.Count == 2)
+    check(shown[0] == "Twice 1: 0 1:1-7:2, 1 1:18-7:2, gap 2 1:19-2:5, 2 2:5-4:6, 3 2:14-4:6, gap 4 2:15-3:9, 4 3:9-3:21, gap 5 4:6-6:5, none 5:0-5:0, 5 6:5-6:17")
+    check(shown[1] == "Never 9: 0 9:1-9:17")
+}
+
+test "the lines that hold no token inside a function are lines without a count (Y26)" {
+    shown = CountedIn("int A(int n) \{\n    // a word\n\n    return n\n}\n\ntest \"a\" \{\n    check(A(1) == 1)\n}\n")
+    check(shown == ["A 1: 0 1:1-5:2, 1 1:14-5:2, gap 2 1:15-4:5, none 2:0-3:0, 2 4:5-4:13"])
+}
+
+test "a function of a block is counted under its own name, and one of a test is code of the test (Y26, F20)" {
+    shown = CountedIn("int F(int n) \{\n    int G(int k) => k * 2\n    return G(n)\n}\n\ntest \"a\" \{\n    int H(int k) => k\n    check(F(H(1)) == 2)\n}\n")
+    check(shown.Count == 2)
+    check(shown[0] == "F 1: 0 1:1-4:2, 1 1:14-4:2, gap 2 2:26-3:5, 2 3:5-3:16")
+    check(shown[1] == "F.G 2: gap 0 1:15-2:5, 0 2:5-2:26")
+    deep = CountedIn("int F(int n) \{\n    int G(int k) \{\n        int H(int j) => j\n        return H(k)\n    }\n    f = (int x) => G(x)\n    return f(n)\n}\n\ntest \"a\" \{\n    check(F(1) == 1)\n}\n")
+    check(deep.Count == 3)
+    check(deep[1] == "F.G 2: gap 0 1:15-2:5, 0 2:5-5:6, 1 2:18-5:6, gap 2 3:26-4:9, 2 4:9-4:20")
+    check(deep[2] == "F.G.H 3: gap 0 2:19-3:9, 0 3:9-3:26")
+    // one in a template counts where the template is declared, whichever function or test uses it
+    word = CountedIn("keyword gives <int n> \{\n    int Of(int m) => m * 2\n    print(Of(n))\n}\n\nint One(int k) \{\n    gives k\n    return 1\n}\n\nint Two(int k) \{\n    gives k\n    return 2\n}\n\ntest \"a\" \{\n    gives 4\n    check(One(1) + Two(1) == 3)\n}\n")
+    names = from w in word select w.Split(":")[0]
+    check(string.Join(", ", names) == "gives 1, gives.Of 2, One 6, Two 11")
+}
+
+test "a file whose tests hold its only code counts nothing (Y26)" {
+    check(CountedIn("data Base(int N)\n\nper run Base base = Base(2)\n\nconst assert(1 + 1 == 2, \"two\")\n\ntest \"a\" \{\n    check(base.N == 2)\n}\n") == List<string>())
+    check(CountedIn("test \"a\" \{\n    check(1 == 1)\n}\n") == List<string>())
+}
+
+test "an arm that is a `match`, the lambda of an `aggregate` and the block behind an `allow` are no texts of their own (Y26)" {
+    called = "\n\ntest \"a\" \{\n    check(F(1) == \"a\")\n}\n"
+    shown = CountedIn("string? F(int n) => match n \{\n    0 => null\n    else => match n \{\n        1 => \"a\"\n        else => \"b\"\n    }\n}{called}")
+    check(shown == ["F 1: 0 1:1-7:2, gap 1 1:30-2:5, 1 2:5-2:14, 2 2:10-2:14, gap 3 2:14-3:5, 3 3:5-6:6, gap 4 3:22-4:9, 4 4:9-4:17, 5 4:14-4:17, gap 6 4:17-5:9, 6 5:9-5:20, 7 5:17-5:20"])
+    queried = CountedIn("string F(int n) => \"\{from x in [n] aggregate \"\", (t, m) => \"\{t}\{m}\"}\"{called}")
+    check(queried == ["F 1: 0 1:1-1:70"])
+    allowed = CountedIn("string F(int n) \{\n    allow md5-insecure \{\n        return \"\{Md5.Hash(\"a\".Bytes).Count}\"\n    }\n}{called}")
+    check(allowed == ["F 1: 0 1:1-5:2, 1 1:17-5:2, gap 2 1:18-2:5, 2 2:5-4:6, gap 3 2:25-3:9, 3 3:9-3:45"])
+}
+
+test "the condition of a count is no text, in a `const assert` and where the same count is read again (T33, T37, Y26)" {
+    counted = "T.Fields.Count(f =>\n        f.Is<int>())"
+    program = "data Size(int Wide)\n\nint Numbers<T>(T value) \{\n    const assert({counted} > 0, \"none\")\n    return {counted}\n}\n\ntest \"a\" \{\n    check(Numbers(Size(1)) == 1)\n}\n"
+    shown = CountedIn(program)
+    check(shown.Count == 1 && shown[0].StartsWith("Numbers 3: 0 3:1-8:2, ") && shown[0].Contains(" 6:5-7:21"))
+    check(!shown[0].Contains(" 5:9-") && !shown[0].Contains(" 7:9-"))
+}
+
+test "the block of an `attempt` counts from its brace, and a method of a generic type has the name without its parameters (Y26)" {
+    shown = CountedIn("int F(int n) \{\n    return attempt \{ n + 1 } else \{\n        else => 0\n    }\n}\n\ntest \"a\" \{\n    check(F(1) == 2)\n}\n", library: CrashLibrary())
+    check(shown == ["F 1: 0 1:1-5:2, 1 1:14-5:2, gap 2 1:15-2:5, 2 2:5-4:6, 3 2:20-2:29, 4 2:22-2:27, gap 5 2:36-3:9, 5 3:9-3:18, 6 3:17-3:18"])
+    check(CountedIn("data Pool<T>(List<T> Items) \{\n    pub int Size() => Items.Count\n}\n\ntest \"a\" \{\n    check(Pool<int>([1]).Size() == 1)\n}\n") == ["Pool.Size 2: 0 2:5-2:34"])
+}
+
+Coverage TwoFiles() {
+    files = [CountedFile("shop.kz", "", 1, [0], List<Token>()), CountedFile("größe.kz", "", 9, [0], List<Token>())]
+    functions = [CountedFunction("Sum", "Sum", 0, 1, 1, "1", Bytes()), CountedFunction("Never", "Never", 0, 9, 1, "2", Bytes()), CountedFunction("Sum", "Sum (größe.kz:2)", 1, 2, 1, "3", Bytes())]
+    return Coverage("/w", files, functions, List<int>(), List<int>())
+}
+
+string LcovOfTwo() => "SF:/w/größe.kz\nFN:2,Sum (größe.kz:2)\nFNDA:4,Sum (größe.kz:2)\nDA:2,4\nend_of_record\nSF:/w/shop.kz\nFN:1,Sum\nFNDA:3,Sum\nFN:9,Never\nFNDA:0,Never\nDA:1,3\nDA:2,0\nDA:5,0\nDA:6,1,x\nDA:9,0\nBRDA:9,0,0,-\nend_of_record\n"
+
+test "the table has the files in the order of the program, the runs of lines that did not run and the functions nothing called (Y26)" {
+    rows = CoveredRows(TwoFiles(), LcovOfTwo(), false)
+    check(CoverageTable(rows) == "\ncoverage     lines      functions\nshop.kz      2/5  40%   1/2\n  not run: 2-5, 9; never called: `Never` (line 9)\ngröße.kz     1/1 100%   1/1\ntotal        3/6  50%   2/3")
+}
+
+test "an event of a file holds what its rows in the table say, and the one of the total the counts alone (Y18, Y26)" {
+    rows = CoveredRows(TwoFiles(), LcovOfTwo(), false)
+    check(CoverageEvents(rows) == string.Join("\n", ["\{\"type\":\"coverage\",\"name\":\"shop.kz\",\"lines\":\{\"count\":5,\"covered\":2},\"functions\":\{\"count\":2,\"covered\":1},\"notRun\":[[2,5],[9,9]],\"neverCalled\":[\{\"name\":\"Never\",\"line\":9}]}",
+        "\{\"type\":\"coverage\",\"name\":\"größe.kz\",\"lines\":\{\"count\":1,\"covered\":1},\"functions\":\{\"count\":1,\"covered\":1},\"notRun\":[],\"neverCalled\":[]}",
+        "\{\"type\":\"coverage\",\"name\":\"total\",\"lines\":\{\"count\":6,\"covered\":3},\"functions\":\{\"count\":3,\"covered\":2}}"]))
+}
+
+test "a share of lines is rounded down, and nothing to count is all of it (Y26)" {
+    check(PercentOf(CoveredCount(1000, 999)) == "99%" && PercentOf(CoveredCount(3, 3)) == "100%" && PercentOf(CoveredCount(0, 0)) == "100%")
+    check(PercentOf(CoveredCount(300000000, 299999999)) == "99%")
+}
+
+test "a tool names its release, and clang the profile runtime it links, on both systems (Y26)" {
+    check(VersionIn("Ubuntu LLVM version 23.1.6\n  Optimized build.\n") == "23.1.6" && VersionIn("LLVM version 23.1.6git") == "23.1.6")
+    check(VersionIn("LLVM version 23") == "" && VersionIn("LLVM version 23.1.") == "" && VersionIn("no tool") == "")
+    linux = " \"/usr/bin/ld.lld\" \"-o\" \"program\" \"/tmp/a.o\" \"/usr/lib/clang/23/lib/linux/libclang_rt.profile-x86_64.a\"\n"
+    drive = "C:"
+    windows = " \"{drive}\\\\LLVM\\\\lld-link.exe\" \"{drive}\\\\LLVM\\\\lib\\\\clang_rt.profile-x86_64.lib\"\n"
+    check(ProfileRuntime(linux, false) == "/usr/lib/clang/23/lib/linux/libclang_rt.profile-x86_64.a")
+    check(ProfileRuntime(windows, true) == "{drive}\\LLVM\\lib\\clang_rt.profile-x86_64.lib")
+    check(ProfileRuntime("\"clang_rt.profile.lib\"", true) == "" && ProfileRuntime("\"-lm\"", false) == "")
+}
+
+test "`--coverage` goes with no option that runs the tests more than once, and its files with it alone (Y26)" {
+    check(Uncovered(true, true, true, "") == "" && Uncovered(false, false, false, "seeds") == "")
+    check(Uncovered(true, false, false, "seeds").StartsWith("error: coverage (not with --seeds)\n  note: --coverage reports one run"))
+    check(Uncovered(false, true, true, "").StartsWith("error: lcov (only with --coverage)") && Uncovered(false, false, true, "").StartsWith("error: html (only with --coverage)"))
+}
+
+string AskedOf(List<string> words) {
+    asked = TestAsking(words) else {
+        Fail f => return f.Text == "" ? "usage" : f.Text.Split("\n")[0]
+    }
+    files = asked.Coverage
+    return files == null ? "none" : "coverage {files.Lcov ?? "-"} {files.Html ?? "-"} {string.Join(" ", asked.Rest)}"
+}
+
+test "the words of `--coverage`, each once and with its value (Y26)" {
+    check(AskedOf(["a.kz"]) == "none" && AskedOf(["--coverage", "a.kz"]) == "coverage - - a.kz")
+    check(AskedOf(["--html", "pages", "--coverage", "--lcov", "all.info", "a.kz"]) == "coverage all.info pages a.kz")
+    check(AskedOf(["--coverage", "--coverage"]) == "usage" && AskedOf(["--coverage", "--lcov"]) == "usage" && AskedOf(["--coverage", "--lcov", "a", "--lcov", "b"]) == "usage")
+    check(AskedOf(["--lcov", "a"]) == "error: lcov (only with --coverage)" && AskedOf(["--coverage", "--changed"]) == "error: coverage (not with --changed)")
+    check(AskedOf(["--coverage", "--explore"]) == "error: coverage (not with --explore)" && AskedOf(["--coverage", "--fuzz", "1s"]) == "error: fuzz (not with --coverage)")
+}
+
+test "a path of the mapping is whole, without `.` and `..`, on both systems (Y26)" {
+    check(FullPath("/w/x", "a.kz", false) == "/w/x/a.kz" && FullPath("/w/x", "../b/./a.kz", false) == "/w/b/a.kz" && FullPath("/w", "/a//b.kz", false) == "/a/b.kz")
+    drive = "C:"
+    other = "D:"
+    check(FullPath("{drive}\\w", "b/a.kz", true) == "{drive}\\w\\b\\a.kz" && FullPath("{drive}\\w", "{other}\\a.kz", true) == "{other}\\a.kz" && FullPath("{drive}\\w", "..\\a.kz", true) == "{drive}\\a.kz")
+    check(FullPath("{drive}\\", "b\\a.kz", true) == "{drive}\\b\\a.kz" && FullPath("\\\\host\\part", "a.kz", true) == "\\\\host\\part\\a.kz")
+}
+
+test "a function of a folder has the name that its file declares, and the condition of a case is no text (F10, O12, Y26)" {
+    main = Source("main.kz", "use text\n\ntest \"a\" \{\n    check(text.Up(1) == 2)\n}\n".Bytes, "")
+    text = Source("text/up.kz", "pub int Up(int n) => n + 1\n\npub data Word(string Text) \{\n    pub string Loud() => Text\n}\n".Bytes, "", "text")
+    check(CountedOf([main, text]) == ["Up 1: 0 1:1-1:27", "Word.Loud 4: 0 4:5-4:30"])
+    program = "data UniqueAttribute : Attribute\ndata User([Unique] string Name)\ndata Taken(string Value)\n\nint | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) \{\n    return 1\n}\n\ntest \"a\" \{\n    check((Put(User(\"ann\")) else \{ Taken t => 2 }) == 1)\n}\n"
+    check(CountedIn(program, library: "pub data Attribute\n") == ["Put 5: 0 5:1-7:2, 1 5:84-7:2, gap 2 5:85-6:5, 2 6:5-6:13"])
+}
+
+test "a process whose file of counts is missing or empty counted nothing, and the mark of a place changes with what its files hold (Y26)" {
+    kept = EnvironmentText("TEMP")
+    folder = "{(kept == "" ? "/tmp" : kept)}/kurz-counts-{(timestamp.Now - timestamp.FromUnixSeconds(0)).WholeNanoseconds}"
+    Directory.Create(folder) else {
+        IoError => {}
+    }
+    mut marks = [CountsMark(folder, 0, 1)]
+    for held in ["", "a", "ab"] {
+        File.WriteAll("{folder}/0-1-7.profraw", held.Bytes) else {
+            IoError => {}
+        }
+        marks.Add(CountsMark(folder, 0, 1))
+    }
+
+    check(marks[0] == "" && marks[1] == "" && marks[2] != "" && marks[3] != marks[2])
+    check(CountsMark(folder, 0, 0) == "" && CountsMark(folder, 1, 1) == "" && CountsMark("", 0, 1) == "")
+    Removed(folder, false)
+}

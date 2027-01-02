@@ -1,0 +1,170 @@
+// The store on a real file, in the folder the tests run in.
+
+// One value on a page of its own, forced: the number of the commit, and the value that is read back.
+long | Stopped | IoError | Damaged Stored(Pages pages, long value) {
+    mut content = Bytes()
+    PutLong(mut content, value)
+    pages.Drop(pages.Current.Root)
+    pages.Commit(pages.Write(content), true)
+    return LongAt(pages.Read(pages.Current.Root), 0)
+}
+
+string | Stopped | IoError | Damaged OnFile(string path) {
+    first = FileAt(path, UsualPage())
+    pages = Pages(first, UsualPage())
+    pages.Open()
+    for n in 1..5 {
+        if Stored(pages, long(n) * 11L) != long(n) * 11L {
+            return "commit {n} is not what was written"
+        }
+    }
+
+    // somebody else opens it
+    second = FileAt(path, UsualPage()) else {
+        IoError e => {
+            if e.Kind != IoKind.WouldBlock {
+                return "a second opening: {e.Kind}"
+            }
+
+            first.Handle.Close()
+            third = FileAt(path, UsualPage())
+            again = Pages(third, UsualPage())
+            again.Open()
+            said = "commit {again.Current.Commit}: {LongAt(again.Read(again.Current.Root), 0)}, {File.Size(path) / long(UsualPage())} pages"
+            third.Handle.Close()
+            return said
+        }
+    }
+
+    return "two openings at once: {second.Path}"
+}
+
+string | IoError Strange(string path) {
+    File.WriteAll(path, "a letter".Bytes)
+    disk = FileAt(path, UsualPage())
+    Pages(disk, UsualPage()).Open() else {
+        IoError e => return e
+        Damaged d => {
+            disk.Handle.Close()
+            return "{d.Why}: {string.FromUtf8Lossy(File.ReadAll(path))}"
+        }
+    }
+
+    return "opened"
+}
+
+void Gone(string path) {
+    File.Delete(path) else {
+        IoError => return
+    }
+}
+
+test "a store in a file is held by one program, and has its last commit when it is opened again" within 20s {
+    Gone("kurzdb-tests-1.db")
+    said = OnFile("kurzdb-tests-1.db") else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+
+    Gone("kurzdb-tests-1.db")
+    check(said.StartsWith("commit 5: 55, "))
+}
+
+// How long a file is where most of its rows are gone, after the call that makes it shorter, and how many rows are there when it is opened again.
+List<long> | Stopped | IoError | Damaged ShortFile(string path) {
+    disk = FileAt(path, UsualPage())
+    model = Model()
+    pages = Sparse(disk, 400, model)
+    before = File.Size(path)
+    said = AllRounds(Compacting(pages, 20))
+    after = File.Size(path)
+    disk.Handle.Close()
+    second = FileAt(path, UsualPage())
+    again = Pages(second, UsualPage())
+    again.Open()
+    rows = SparseRows(again)
+    // a system may keep a file that somebody has open from going
+    second.Handle.Close()
+    return [before, after, said.To, rows == model.Rows ? long(model.Rows.Count) : -1L]
+}
+
+test "the file of a store on the disk is made shorter" within 20s {
+    Gone("kurzdb-tests-5.db")
+    said = ShortFile("kurzdb-tests-5.db") else {
+        else => throw "it met an error"
+    }
+    Gone("kurzdb-tests-5.db")
+    check(said[0] > 100L * 4096L && said[1] < 50L * 4096L)
+    check(said[2] == said[1] && said[3] == 40L)
+}
+
+test "a file that is no store is left as it is on the disk" {
+    said = Strange("kurzdb-tests-2.db") else {
+        IoError e => "{e}"
+    }
+
+    Gone("kurzdb-tests-2.db")
+    check(said == "no kurzdb file: a letter")
+}
+
+test "the folder of a file is forced, however its path names it" {
+    Directory.Create("kurzdb-tests") else {
+        IoError e => throw "{e}"
+    }
+
+    mut said = List<string>()
+    for path in ["kurzdb-tests/a.db", "a.db", "./kurzdb-tests/a.db", "kurzdb-tests\\a.db", "nowhere/a.db"] {
+        ForceFolder(path, folder => Directory.FlushToDisk(folder)) else {
+            IoError e => {
+                said.Add("{path}: {e.Kind}")
+                continue
+            }
+        }
+    }
+
+    Directory.Delete("kurzdb-tests") else {
+        IoError e => throw "{e}"
+    }
+
+    check(said == ["nowhere/a.db: NotFound"])
+}
+
+class Forced {
+    pub mut List<string> All = []
+}
+
+// What a system says that has the folders `there`, finds no other one that ends in `\`, and refuses each other one with `kind`: those that were forced, and the
+// error that came out.
+string AskedOf(string path, List<string> there, IoKind kind) {
+    forced = Forced()
+    mut said = "ok"
+    ForceFolder(path, folder => {
+        if there.Contains(folder) {
+            forced.All.Add(folder)
+            return
+        }
+
+        return IoError(folder.EndsWith("\\") ? IoKind.NotFound : kind, 0, folder)
+    }) else {
+        IoError e => said = "{e.Kind}"
+    }
+
+    return "{forced.All}, {said}"
+}
+
+test "an error of a folder that a file does not stand in ends no opening" {
+    refused = IoKind.PermissionDenied
+    // as Windows has it: the folder a program works in, and the one before the file's, can refuse
+    check(AskedOf("shop\\a.db", ["shop\\"], refused) == "[shop\\], ok")
+    check(AskedOf("shop/open\\a.db", ["shop/open\\"], refused) == "[shop/open\\], ok")
+    check(AskedOf("shop/a.db", ["shop/"], refused) == "[shop/], ok")
+    // as Linux has it: a `\` in a name is no end of a folder, or is the last letter of one
+    check(AskedOf("shop/a\\b.db", ["shop/"], refused) == "[shop/], ok")
+    check(AskedOf("shop/a\\b.db", ["shop/", "shop/a\\"], refused) == "[shop/a\\, shop/], ok")
+    // an error of the disk is none of these, whichever folder it is of
+    check(AskedOf("shop/a\\b.db", ["shop/a\\"], IoKind.Other) == "[shop/a\\], Other")
+    // the folder that the file stands in
+    check(AskedOf("a.db", [], refused) == "[], PermissionDenied")
+    check(AskedOf("a\\b.db", [], refused) == "[], PermissionDenied")
+}

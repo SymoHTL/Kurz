@@ -1,0 +1,30 @@
+// expect: output
+// | [[one: 7], [one: 7]]
+// | [7: [one, one]]
+// rules: T33
+
+// A value of each type, made of values of the types inside of it
+T Sample<T>() {
+    match T.Kind {
+        TypeKind.Int => return 7
+        TypeKind.String => return "one"
+        TypeKind.Nullable => {
+            T.Inner inner = Sample<T.Inner>()
+            return inner
+        }
+        TypeKind.List => {
+            mut items = List<T.Item>()
+            items.Add(Sample<T.Item>())
+            items.Add(Sample<T.Item>())
+            return items
+        }
+        TypeKind.Map => {
+            mut entries = Map<T.Key, T.Value>()
+            entries[Sample<T.Key>()] = Sample<T.Value>()
+            return entries
+        }
+    }
+}
+
+print(Sample<List<Map<string, int?>>>())
+print(Sample<Map<int, List<string>>>())

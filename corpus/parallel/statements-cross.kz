@@ -1,0 +1,60 @@
+// expect: output
+// | CalleeCrashed
+// threads: 1
+// rules: Z1, U17, U20, U62
+
+// two statements whose calls cross in two actors: each actor is busy in the branch of one statement, which it goes on with once both
+// are, and waits on the other, so that the wait that closes the loop raises `deadlock` and its caller gets `callee-crashed`
+actor Meeting {
+    mut int here = 0
+
+    pub void Come() {
+        here = here + 1
+    }
+
+    pub int Here() => here
+}
+
+actor Left(Meeting meeting) {
+    pub int Ask(Right other) {
+        meeting.Come()
+        while meeting.Here() < 2 {
+            Environment.Sleep(1ms)
+        }
+
+        return other.Value()
+    }
+
+    pub int Value() => 1
+}
+
+actor Right(Meeting meeting) {
+    pub int Ask(Left other) {
+        meeting.Come()
+        while meeting.Here() < 2 {
+            Environment.Sleep(1ms)
+        }
+
+        return other.Value()
+    }
+
+    pub int Value() => 2
+}
+
+actor Root {
+    pub int Both(Left left, Right right) {
+        parallel {
+            a = left.Ask(right)
+            b = right.Ask(left)
+        }
+        return a + b
+    }
+}
+
+root = spawn Root()
+meeting = spawn Meeting()
+one = spawn Left(meeting)
+two = spawn Right(meeting)
+attempt { print(root.Both(one, two)) } else {
+    Crashed c => print(c.Reason.Kind)
+}

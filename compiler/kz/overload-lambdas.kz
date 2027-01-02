@@ -1,0 +1,273 @@
+// ---- a lambda among the functions of a name (F13, F7) -------------------------------------------------------------------------
+
+// F13, F7: of the functions a call with a lambda fits by the count of the lambda's parameters, those under whose function type its body builds,
+// `() => 5` under no `() => void`, and of two that differ in nothing but the lambda's result the one whose result is a value (assumed), as
+// `ByBodies` of the C# checker has it. A body is read once for each function type its place has among the functions, once more for what it gives
+// (NearestOf), and only where they differ there; one with an error of its own under each is that error (E1).
+List<int> | Fail ByBodies(Emit e, Call c, List<Weighed> given, List<Function> among, List<int> fitting, int skip) {
+    mut left = fitting
+    for k in 0..<given.Count {
+        if given[k].Lambda >= 0 && left.Count > 1 && TypesAt(c, among, left, skip, k).Count > 1 {
+            left = BuildsFor(e, c, among, left, skip, k)
+        }
+    }
+
+    mut best = List<int>()
+    for i in left {
+        mut beaten = false
+        for j in left {
+            beaten = beaten || TakesTheValue(e, given, Landings(c, among[j], skip), Landings(c, among[i], skip))
+        }
+
+        if !beaten {
+            best.Add(i)
+        }
+    }
+
+    return best
+}
+
+// F13, D11: the types of the parameters that the arguments of a call land on in a function, and after them those that take their defaults.
+List<Type> Landings(Call c, Function f, int skip) {
+    mut types = List<Type>()
+    match Matched(c.Line, c.Args, f.Params, skip) {
+        Placing read => {
+            for p in read.Places {
+                types.Add(f.Params[p].Type)
+            }
+        }
+        Fail => {
+        }
+    }
+
+    return types
+}
+
+// F13: the types, each once, that the parameters for the argument at `k` have among the functions.
+List<Type> TypesAt(Call c, List<Function> among, List<int> left, int skip, int k) {
+    mut types = List<Type>()
+    for i in left {
+        type = Landings(c, among[i], skip)[k]
+        if !types.Contains(type) {
+            types.Add(type)
+        }
+    }
+
+    return types
+}
+
+// F13: whether the functions differ at a lambda of the call, so that a variable of a written function type in its place could pick one.
+bool DifferAtLambda(Call c, List<Weighed> given, List<Function> among, List<int> left, int skip) {
+    for k in 0..<given.Count {
+        if given[k].Lambda >= 0 && TypesAt(c, among, left, skip, k).Count > 1 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// F13: the function type a parameter's type is, a nullable one's without its `null`; `NoType()` for any other.
+Type FunctionIn(Emit e, Type type) {
+    bare = IsNullable(e, type) ? NonNull(e, type) : type
+    return IsFunction(bare) ? bare : NoType()
+}
+
+// F13, E1: the functions under whose type for the argument at `k` the lambda there builds. Where it builds under none, the error it has with no
+// function type around it is the call's, or the one it has under each of them.
+List<int> | Fail BuildsFor(Emit e, Call c, List<Function> among, List<int> left, int skip, int k) {
+    x = Unmarked(c.Args[k])
+    mut read = List<Type>()
+    mut errors = List<Fail>()
+    match x {
+        Lambda l => {
+            for type in TypesAt(c, among, left, skip, k) {
+                under = FunctionIn(e, type)
+                if under != NoType() && !read.Contains(under) {
+                    failed = ErrorUnder(e, l, under)
+                    if failed.Line > 0 && failed.Id == "" {
+                        return failed // what stage 1 does not read
+                    }
+
+                    read.Add(under)
+                    errors.Add(failed)
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    mut builds = List<int>()
+    for i in left {
+        under = FunctionIn(e, Landings(c, among[i], skip)[k])
+        mut fits = true
+        for j in 0..<read.Count {
+            fits = fits && (read[j] != under || errors[j].Line == 0)
+        }
+
+        if fits {
+            builds.Add(i)
+        }
+    }
+
+    if builds.Count > 0 {
+        return builds
+    }
+
+    if !IsOpenLambda(x) {
+        Evaluate(e, x, NoType())
+    }
+
+    for failed in errors {
+        if failed.Line != errors[0].Line || failed.Id != errors[0].Id || failed.Text != errors[0].Text {
+            return builds
+        }
+    }
+
+    return errors[0]
+}
+
+// F13: the error of a lambda read under a function type, at line 0 for none; the reading's state and text go nowhere (Saved, Restored), and neither do the
+// other errors of its block under that type (BlockOnward), since the call may pick another function.
+Fail ErrorUnder(Emit e, Lambda l, Type type) {
+    bodies = e.Bodies
+    met = bodies.Met
+    saved = Saved(e)
+    graph = Graphed(e.Graph)
+    e.Code = "" // (Drafted)
+    mut failed = Fail(0, "", "")
+    match LambdaUnder(e, l, type) {
+        Fail x => failed = x
+        else => {
+        }
+    }
+
+    Restored(e, saved)
+    Regraphed(e.Graph, graph)
+    bodies.Met = met
+    return failed
+}
+
+void | Fail LambdaUnder(Emit e, Lambda l, Type type) {
+    taken = TakenBy(e, l, type)
+    parts = PartTypes(e, type)
+    LambdaCode(e, l, type, taken, parts[parts.Count - 1], 2, LambdaNode(), List<string>())
+}
+
+// F13: whether the function with the first types takes a value of a lambda where the one with the second takes none, and the two differ in
+// nothing else an argument lands on; one that uses a default does not go before one that uses none.
+bool TakesTheValue(Emit e, List<Weighed> given, List<Type> value, List<Type> none) {
+    if value.Count > given.Count && none.Count == given.Count {
+        return false
+    }
+
+    mut takes = false
+    for k in 0..<given.Count {
+        if value[k] != none[k] {
+            gives = FunctionIn(e, value[k])
+            drops = FunctionIn(e, none[k])
+            if given[k].Lambda < 0 || gives == NoType() || drops == NoType() || !GivesWhereNone(e, PartTypes(e, gives), PartTypes(e, drops)) {
+                return false
+            }
+
+            takes = true
+        }
+    }
+
+    return takes
+}
+
+// F13: whether two function types, by their parts, take the same values, and the first gives a value where the second gives none.
+bool GivesWhereNone(Emit e, List<Type> gives, List<Type> drops) {
+    last = gives.Count - 1
+    for i in 0..<last {
+        if gives[i] != drops[i] {
+            return false
+        }
+    }
+
+    return !SuccessIsVoid(e, gives[last]) && SuccessIsVoid(e, drops[last])
+}
+
+// F13, F14: of several functions that fit exactly by the other arguments, those that none is nearer to what the bodies of the lambdas give
+// (Nearness); all of them where one is nearer for one lambda and another for another.
+List<int> | Fail NearestOf(Emit e, Call c, List<Weighed> given, List<Function> among, List<int> exact, int skip) {
+    mut nearest = exact
+    for k in 0..<given.Count {
+        if given[k].Lambda >= 0 && TypesAt(c, among, exact, skip, k).Count > 1 {
+            types = TypesAt(c, among, exact, skip, k)
+            mut near = List<int>()
+            mut top = 0
+            for type in types {
+                n = Nearness(e, c, k, FunctionIn(e, type))
+                near.Add(n)
+                top = n > top ? n : top
+            }
+
+            mut kept = List<int>()
+            for i in exact {
+                type = Landings(c, among[i], skip)[k]
+                mut wins = false
+                for j in 0..<types.Count {
+                    wins = wins || types[j] == type && near[j] == top
+                }
+
+                if wins && nearest.Contains(i) {
+                    kept.Add(i)
+                }
+            }
+
+            nearest = kept
+        }
+    }
+
+    return nearest.Count > 0 ? nearest : exact
+}
+
+// F13, F14: how near what the body of the lambda at `k` gives is to the result of a function type: 2 where each value is of the result's type
+// itself, or of its success case where the result has error cases, read without that type around it, 1 where each widens to it so, and 0 where one, a literal or a list of them, has the result's type only
+// because the result asks for it, so that `() => 5` picks `() => int` before `() => long` and that before `() => short` (assumed).
+int | Fail Nearness(Emit e, Call c, int k, Type type) {
+    if type == NoType() {
+        return 2
+    }
+
+    mut parts = PartTypes(e, type)
+    result = parts[parts.Count - 1]
+    if SuccessIsVoid(e, result) {
+        return 2
+    }
+
+    mut success = result
+    mut cases = One(VoidType())
+    if IsUnnamed(e, result) && !IsNullable(e, result) {
+        listed = CasesOf(e, result)
+        success = listed[0]
+        for i in 1..<listed.Count {
+            cases.Add(listed[i])
+        }
+    }
+
+    returns = UnionType(e, cases)
+    parts.RemoveAt(parts.Count - 1)
+    mut near = 2
+    match Unmarked(c.Args[k]) {
+        Lambda l => {
+            read = BodyReading(e, l, parts, returns)
+            for v in read.Gave {
+                made = MadeAgain(e, v.Type, l.Line)
+                if made != success && made != result {
+                    if !Assignable(e, made, result) {
+                        near = 0
+                    } else if near == 2 {
+                        near = 1
+                    }
+                }
+            }
+        }
+        else => near = 2
+    }
+
+    return near
+}

@@ -1,0 +1,26 @@
+// expect: output
+// | [1, 2]
+// | []
+// | [3, 1, 2]
+// | [3, 1]
+// | []
+// | rows
+// | [5, 6]
+// | [98, 99]
+// rules: M9
+
+xs = [3, 1, 2]
+print(xs[1..])
+print(xs[3..])
+print(xs[0..])
+print(xs[..<2])
+print(xs[..<0])
+
+List<int> Rows() {
+    print("rows")
+    return [4, 5, 6]
+}
+
+// the list is read one time
+print(Rows()[1..])
+print("abc".Bytes[1..])

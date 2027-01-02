@@ -1,0 +1,30 @@
+// expect: output
+// | true
+// | home
+// | 4
+// | gone
+// rules: K7
+
+class Folder(string Name)
+
+class Page(weak Folder? In) {
+    pub weak Folder? Up => In
+
+    pub int Size() {
+        up = Up
+        if up != null {
+            return up.Name.Bytes.Count
+        }
+
+        return 0
+    }
+}
+
+Page Loose() => Page(Folder("lost"))
+
+home = Folder("home")
+page = Page(home)
+print(page.Up != null)
+print(page.Up?.Name ?? "gone")
+print(page.Size())
+print(Loose().Up?.Name ?? "gone")

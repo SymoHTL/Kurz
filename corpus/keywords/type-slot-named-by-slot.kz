@@ -1,0 +1,14 @@
+// expect: output
+// | 1
+// | 1
+// allow: keywords
+// rules: J2
+
+// the type of `<K x>` names `K`, so the template need not write `K` itself
+keyword show <type K> <K x> {
+    xs = [x]
+    print(xs.Count)
+}
+
+show 1
+show "a"

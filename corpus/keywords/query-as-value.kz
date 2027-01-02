@@ -1,0 +1,12 @@
+// expect: output
+// | 6
+// | 10
+// allow: keywords
+// rules: Q1
+
+// the value a keyword gives may be a query's, and a query may be a value a keyword takes
+keyword total_of <List<int> list> { from x in list sum x }
+
+print(total_of [1, 2, 3])
+xs = [3, 1]
+print(total_of from x in xs select x * 2 + 1)

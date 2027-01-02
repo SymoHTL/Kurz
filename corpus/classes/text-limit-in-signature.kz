@@ -1,0 +1,30 @@
+// expect: output
+// | 3
+// | red dot
+// | 2
+// | 9
+// rules: A10, T19
+
+interface Texty {
+    string Text()
+}
+
+data Box<T: Texty>(T Value)
+
+// a type argument meets the limit by its text alone where a signature writes the type, as where a construction does
+Box<int> Made(int n) => Box(n)
+
+string Shown(Box<Dot> box) => box.Value.Text()
+
+int Size(List<Box<int>> boxes) => boxes.Count
+
+int Take(int n, (Box<int>) => int run) => run(Box(n))
+
+print(Made(3).Value)
+print(Shown(Box(Dot("red"))))
+print(Size([Box(1), Box(2)]))
+print(Take(4, box => box.Value + 5))
+
+class Dot(string color) {
+    pub string Text() => "{color} dot"
+}

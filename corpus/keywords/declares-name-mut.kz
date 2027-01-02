@@ -1,0 +1,17 @@
+// expect: error mut-required at 16
+// allow: keywords
+// rules: J17
+
+keyword table <name n> from <int start> {
+    int n = start
+}
+
+table users from 1
+
+void Bump(mut int x) {
+    x = x + 1
+}
+
+// a declared name holds a value nothing changes, so it is no `mut` argument
+Bump(mut users)
+print(users)

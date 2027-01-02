@@ -1,0 +1,29 @@
+// expect: output
+// | 1 2.718281828459045 8 1000
+// | 1.00000000005E-10 9.999999999500001E-11
+// | 1 3 3 NaN
+// | 1.4142135623730951 1024 0.001
+// | 3 5
+// | 0.49999999999999994 0.5000000000000001 0.9999999999999999
+// | 1.2246467991473532E-16
+// | 1.5707963267948966 3.141592653589793 0.7853981633974483 2.356194490192345
+// | 1.1752011936438014 1.5430806348152437 0.7615941559557649
+// | 0.881373587019543 1.3169578969248168 0.5493061443340549
+// | 0.84147096 7.389056
+// rules: T45
+
+print("{double.Exp(0)} {double.Exp(1)} {double.Exp2(3)} {double.Exp10(3)}")
+// near 0, where `Exp(x) - 1` and `Log(1 + x)` lose the digits of `x`
+print("{double.ExpM1(1e-10)} {double.LogP1(1e-10)}")
+print("{double.Log(double.E)} {double.Log2(8)} {double.Log10(1000)} {double.Log(-1)}")
+print("{double.Pow(2, 0.5)} {double.Pow(2, 10)} {double.Pow(10, -3)}")
+print("{double.Cbrt(27)} {double.Hypot(3, 4)}")
+
+// an angle is in radians
+print("{double.Sin(double.Pi / 6.0)} {double.Cos(double.Pi / 3.0)} {double.Tan(double.Pi / 4.0)}")
+// `Pi` is a little less than pi, and this is what is missing
+print(double.Sin(double.Pi))
+print("{double.Asin(1)} {double.Acos(-1)} {double.Atan(1)} {double.Atan2(1, -1)}")
+print("{double.Sinh(1)} {double.Cosh(1)} {double.Tanh(1)}")
+print("{double.Asinh(1)} {double.Acosh(2)} {double.Atanh(0.5)}")
+print("{float.Sin(1f)} {float.Exp(2f)}")

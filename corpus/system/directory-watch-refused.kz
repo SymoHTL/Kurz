@@ -1,0 +1,45 @@
+// expect: output
+// | not found: pages-w3
+// | not a directory: index-w3.md
+// | [index.md]
+// | not found: pages-w3
+// | not found: pages-w3
+// rules: S40
+
+void | IoError Watched(string path) {
+    watcher = Directory.Watch(path)
+    Directory.Create("{path}/index.md")
+    Directory.Delete("{path}/index.md")
+    Directory.Delete(path)
+
+    // the changes before the end of the folder come first, then each wait says that it is gone
+    print(watcher.WaitForChange().Names)
+    match watcher.WaitForChange() {
+        DirectoryChange more => print(more)
+        IoError e => print(e)
+    }
+
+    watcher.WaitForChange()
+}
+
+void Tried(string path) {
+    Watched(path) else {
+        IoError e => print(e)
+    }
+}
+
+Tried("pages-w3")
+File.WriteAll("index-w3.md", "one".Bytes) else {
+    IoError e => print(e)
+}
+
+Tried("index-w3.md")
+File.Delete("index-w3.md") else {
+    IoError e => print(e)
+}
+
+Directory.Create("pages-w3") else {
+    IoError e => print(e)
+}
+
+Tried("pages-w3")

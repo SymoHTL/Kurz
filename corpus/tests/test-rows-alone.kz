@@ -1,0 +1,17 @@
+// expect: output
+// | test "total" (Cart(2), 3) ... ok
+// | test "total" (Cart(0), 0) ... ok
+// | test "total" ... no inputs (`Cart` has no generator)
+// | 3 tests: 2 passed, 0 failed, 1 not run
+// command: test
+// rules: Y17
+
+// rows that give every value run where no input is made for a class; the line after them says so, counts as one test not run and leaves
+// the exit code at 0
+class Cart(int items) {
+    pub int Items() => items
+}
+
+test "total" (Cart cart, int most) rows (Cart(2), 3), (Cart(0), 0) {
+    check cart.Items() <= most
+}

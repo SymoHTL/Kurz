@@ -1,0 +1,6 @@
+// expect: error assign-immutable at 5
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Bytes[0] = byte(255)
+print(tb.ToString())

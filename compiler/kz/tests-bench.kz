@@ -1,0 +1,28 @@
+// ---- a benchmark (Y28) --------------------------------------------------------------------------------------------------------------------
+
+// The library of these tests: the one of a crash and, from `Bench` to its end, a benchmark that asks the module its five questions.
+string BenchLibrary() => "{CrashLibrary()}\npub class Bench \{\n    pub static void Run<T>(string name, () => T body) \{\n        BenchBegun(name)\n        body()\n    }\n\n    pub static void Run(string name, () => void body) \{\n        BenchBegun(name)\n        body()\n    }\n}\n\npub bool UnderTest() => false\n\nvoid BenchBegun(string name) \{\n    if UnderTest() || sys.FencedBuild() || sys.CountedBuild() \{\n        throw name\n    }\n\n    if !sys.ReleaseBuild() && sys.FirstNote() \{\n        eprint(name)\n    }\n}\n"
+
+// The first line of the verdict on a program with that library: the file, the line and the id, or `ok`.
+string Benched(string text) => StdVerdict(text, BenchLibrary(), "").Split(":")[0]
+
+test "Bench.Run takes a name and a lambda that takes nothing, whose value it gives to nobody (Y28)" {
+    check(Benched("Bench.Run(\"a\", () => 1 + 1)\n") == "ok")
+    check(Benched("Bench.Run(\"a\", () => \{\n    print(1)\n})\n") == "ok")
+    check(Benched("Bench.Run(\"a\", () => \"a\")\nBench.Run(\"b\", () => 1)\n") == "ok")
+    check(Benched("void Go(int n) \{\n    Bench.Run(\"n \{n}\", () => n + 1)\n}\nGo(2)\n") == "ok")
+    check(Benched("data Odd\nint | Odd Half(int n) => n > 2 ? n : Odd\nBench.Run(\"a\", () => Half(3) else \{\n    Odd => 0\n})\n") == "ok")
+    // O9: a lambda without a written type leaves no case
+    check(Benched("data Odd\nint | Odd Half(int n) => n > 2 ? n : Odd\nBench.Run(\"a\", () => Half(3))\n") == "a.kz 3 unlisted-case")
+    check(Benched("Bench.Run(\"a\")\n") == "a.kz 1 argument-mismatch" && Benched("Bench.Go(\"a\", () => 1)\n") == "a.kz 1 unknown-name")
+    check(Benched("x = Bench.Run(\"a\", () => 1)\nprint(1)\n") == "a.kz 1 syntax")
+}
+
+test "the names of a benchmark's part of the library are the program's where it names no Bench, and its own code calls none of them (Y28, W1)" {
+    check(Benched("bool UnderTest() => true\nprint(UnderTest())\n") == "ok")
+    check(Benched("bool UnderTest() => true\nprint(UnderTest())\nBench.Run(\"a\", () => 1)\n") == "ok")
+    check(Benched("print(UnderTest())\n") == "a.kz 1 unknown-name")
+    // the module answers what it is built as, and the call of a test's question goes to the library's own function
+    asked = "bool UnderTest() => true\nprint(UnderTest())\nBench.Run(\"a\", () => 1)\n"
+    check(StdVerdict(asked, BenchLibrary(), "@\"std.UnderTest.\"()") == "ok" && StdVerdict(asked, BenchLibrary(), "@\"rt.sys.FirstNote.\"()") == "ok")
+}

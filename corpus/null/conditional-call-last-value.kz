@@ -1,0 +1,19 @@
+// expect: error nullable-unchecked at 18
+// rules: N5, N9
+
+// after `?.` a call reads the last value of its path where a test showed it not `null`, and a call in its own arguments can set that value to `null`
+// first: the error the same call gets without `?.`
+class Bag(mut List<int>? Items)
+
+int Drop(Bag b) {
+    b.Items = null
+    return 1
+}
+
+bag = Bag([1])
+Bag? far = bag
+if far?.Items != null {
+    far?.Items.Add(2)
+    print(bag.Items)
+    far?.Items.Add(Drop(bag))
+}

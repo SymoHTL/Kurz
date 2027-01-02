@@ -1,0 +1,7 @@
+// expect: error label-not-loop at 4
+// rules: C12
+
+outer:
+for i in 1..3 {
+    print(i)
+}

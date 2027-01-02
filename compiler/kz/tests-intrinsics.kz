@@ -1,0 +1,392 @@
+// ---- the tests of the intrinsics and the vector types ------------------------------------------------------------------------
+
+// A program whose first line is a vector `v` of four `int` lanes.
+string Vectored(string rest) => "v = Vector128.Create(1, 2, 3, 4)\n{rest}"
+
+// The same with `rest` on the third line, in the block of a test of the class.
+string Under(string tested, string rest) => Vectored("if {tested}.IsSupported \{\n    {rest}\n}\n")
+
+// How many times the IR stage 1 writes for a program holds the text given, 0 where it does not read the program.
+int TimesWritten(string program, string part) {
+    mut times = 0
+    match Compile("t.kz", program.Bytes, false, Granted(), Unbuilt()) {
+        Bytes ir => times = string.FromUtf8Lossy(ir).Split(part).Count - 1
+        Fail => times = 0
+    }
+
+    return times
+}
+
+// The verdict on a call of `KeygenAssist`, which has one overload, with the constant given.
+string OfOne(string constant) => Verdict("b = Vector128.Create(byte(1))\nif X86.Aes.IsSupported \{\n    print(X86.Aes.KeygenAssist(b, {constant}).GetElement(0))\n}\n")
+
+test "an intrinsic stands under a test of its class or of one derived from it, or in raw code (R18)" {
+    check(Verdict(Vectored("print(X86.Sse41.Extract(v, 2))\n")) == "2 intrinsic-unguarded" && Verdict(Vectored("print(X86.Sse2.Add(v, v).GetElement(2))\n")) == "2 intrinsic-unguarded")
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")) == "ok true" && Verdict(Under("X86.Sse41", "print(X86.Ssse3.AlignRight(v, v, 4).GetElement(2))")) == "ok true")
+    check(Verdict(Under("X86.Aes", "print(X86.Sse41.Extract(v, 2))")) == "3 intrinsic-unguarded" && Verdict(Under("X86.Ssse3", "print(X86.Sse41.Extract(v, 2))")) == "3 intrinsic-unguarded")
+    check(Verdict(Vectored("raw \{\n    print(X86.Sse41.Extract(v, 2))\n}\n")) == "ok true")
+}
+
+test "a test guards what N3's flow would narrow: !, &&, ||, an early return and not the else block (R18, N3)" {
+    call = "print(X86.Sse41.Extract(v, 2))"
+    check(Verdict(Vectored("if !X86.Sse41.IsSupported \{\n    print(1)\n} else \{\n    {call}\n}\n")) == "ok true")
+    check(Verdict(Vectored("if X86.Sse41.IsSupported \{\n    print(1)\n} else \{\n    {call}\n}\n")) == "5 intrinsic-unguarded")
+    check(Verdict(Vectored("print(X86.Sse41.IsSupported && X86.Sse41.Extract(v, 2) == 3)\n")) == "ok true" && Verdict(Vectored("print(X86.Sse41.IsSupported || X86.Sse41.Extract(v, 2) == 3)\n")) == "2 intrinsic-unguarded")
+    check(Verdict(Vectored("print(!X86.Sse41.IsSupported || X86.Sse41.Extract(v, 2) == 3)\n")) == "ok true")
+    check(Verdict("int F(Vector128<int> v) \{\n    if !X86.Sse41.IsSupported \{\n        return 0\n    }\n    print(1)\n    return X86.Sse41.Extract(v, 2)\n}\nprint(F(Vector128.Create(1)))\n") == "ok true")
+    check(Verdict(Vectored("if X86.Sse2.IsSupported \{\n    print(X86.Sse2.Add(v, v).GetElement(2))\n}\n")) == "ok true" && Verdict(Vectored("if X86.Sse2.IsSupported \{\n    print(1)\n} else \{\n    print(X86.Sse2.Add(v, v).GetElement(2))\n}\n")) == "5 intrinsic-unguarded")
+    check(Verdict(Vectored("mut n = 0\nif X86.Sse41.IsSupported \{\n    while n < 2 \{\n        {call}\n        n = n + 1\n    }\n}\n{call}\n")) == "9 intrinsic-unguarded")
+}
+
+test "a class the target cannot have, in a function of the library that only a guarded call reaches, is code that never runs (R18)" {
+    helper = "int Added(int n) \{\n    raw \{\n        return Arm.AdvSimd.Add(Vector128.Create(n), Vector128.Create(n)).GetElement(0)\n    }\n}\n"
+    guarded = "if Arm.AdvSimd.IsSupported \{\n    print(Added(1))\n}\n"
+    library = "pub class Uri \{\n    pub int Port() \{\n        if Arm.AdvSimd.IsSupported \{\n            return Added(1)\n        }\n\n        return 2\n    }\n}\n{helper}"
+    check(StdVerdict("u = Uri()\nprint(u.Port())\n", library, "freeze <4 x i32> poison") == "ok")
+    // the same function in the program's own file has nothing that vouches for its callers
+    check(StdVerdict("{helper}{guarded}", library, "").StartsWith("a.kz 3 not supported: "))
+}
+
+test "a branch that the answer of its tests never takes calls nothing (R18)" {
+    called = "int One(int n) => n + 1\nint Two(int n) => n + 2\nif TESTS \{\n    print(One(1))\n} else \{\n    print(Two(1))\n}\n"
+    for tests in ["Arm.AdvSimd.IsSupported", "!X86.Sse2.IsSupported", "X86.Sse2.IsSupported && Arm.AdvSimd.IsSupported", "Arm.AdvSimd.IsSupported && X86.Sse41.IsSupported", "!X86.Sse2.IsSupported || Arm.AdvSimd.IsSupported"] {
+        never = called.Replace("TESTS", tests)
+        always = called.Replace("TESTS", "!({tests})")
+        check(!Writes(never, "call i32 @\"f.One.1\"") && Writes(never, "call i32 @\"f.Two.2\""))
+        check(Writes(always, "call i32 @\"f.One.1\"") && !Writes(always, "call i32 @\"f.Two.2\"") && !Writes(always, ";ever"))
+    }
+
+    asked = called.Replace("TESTS", "X86.Sse41.IsSupported")
+    check(Writes(asked, "f.One.1\"") && Writes(asked, "f.Two.2\"") && Verdict(called.Replace("TESTS", "Arm.AdvSimd.IsSupported").Replace("One(1)", "One(\"\")")) == "4 type-mismatch")
+}
+
+test "a test reads the bits of its class and of those it derives from in the CPU's word, and one of the baseline or of Arm none (R18)" {
+    check(Writes(Under("X86.Sse41", "print(v.GetElement(0))"), "load i64, ptr @kz.cpu") && Writes(Under("X86.Sse41", "print(v.GetElement(0))"), ", 524801") && Writes(Under("X86.Sha", "print(v.GetElement(0))"), ", 2305843009213693952"))
+    check(!Writes(Under("X86.Sse2", "print(v.GetElement(0))"), "@kz.cpu") && Writes(Under("X86.Sse2", "print(v.GetElement(0))"), "icmp eq i1 true, true") && Writes(Under("Arm.AdvSimd", "print(v.GetElement(0))"), "icmp eq i1 true, false"))
+    check(Verdict(Under("Arm.AdvSimd", "print(Arm.AdvSimd.Add(v, v).GetElement(2))")) == "ok true")
+    check(Verdict(Vectored("raw \{\n    print(Arm.AdvSimd.Add(v, v).GetElement(2))\n}\n")) == "3 not supported")
+    check(Verdict(Under("Arm.AdvSimd", "print(Arm.AdvSimd.Add(v, Vector128.Create(byte(1))).GetElement(2))")) == "3 argument-mismatch")
+}
+
+test "an intrinsic past the baseline is a function of its set's features, written once (R18)" {
+    program = Vectored("raw \{\n    print(X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 1))\n}\n")
+    check(Writes(program, "define internal i32 @\"stage1.intrinsic.X86.Sse41.Extract.1.2\"(<4 x i32> %a0) \"target-features\"=\"+sse4.1,+ssse3,+sse3,+sse2,+sse\" \{"))
+    check(WritesWithin(program, "@\"stage1.intrinsic.X86.Sse41.Extract.1.1\"(<4 x i32> %a0)", "extractelement <4 x i32> %a0, i32 1"))
+    check(TimesWritten(program, "define internal i32 @\"stage1.intrinsic.X86.Sse41.Extract.1.2\"") == 1)
+    check(!Writes(Under("X86.Sse2", "print(X86.Sse2.Add(v, v).GetElement(0))"), "stage1.intrinsic"))
+    check(Writes("w = Vector128.Create(uint(1))\nraw \{\n    print(X86.Sha.Sha1FourRounds(w, w, 7).GetElement(0))\n}\n", "@llvm.x86.sha1rnds4(<4 x i32> %a0, <4 x i32> %a1, i8 3)"))
+    check(Writes("b = Vector128.Create(byte(1))\nif X86.Aes.IsSupported \{\n    print(X86.Aes.KeygenAssist(b, 27).GetElement(0))\n}\n", "declare <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64>, i8)"))
+    // the constant names a lane of each vector by its bits 0 and 4, so it stays whole
+    product = "w = Vector128.Create(1L, 2L)\nif X86.Pclmulqdq.IsSupported \{\n    print(X86.Pclmulqdq.CarrylessMultiply(w, w, 17).GetElement(0))\n}\n"
+    check(Verdict(product) == "ok true" && Writes(product, "@llvm.x86.pclmulqdq(<2 x i64> %") && Writes(product, ", i8 17)") && Writes(product, "\"target-features\"=\"+pclmul,+sse2,+sse\""))
+    check(Verdict("b = Vector128.Create(1)\nif X86.Pclmulqdq.IsSupported \{\n    print(X86.Pclmulqdq.CarrylessMultiply(b, b, 0).GetElement(0))\n}\n") == "3 argument-mismatch")
+    check(Writes(Under("X86.Sse2", "print(X86.Sse2.Xor(v, v).GetElement(0))"), "xor <4 x i32> "))
+}
+
+test "a guarded block is a function of its class's features, whose intrinsics are instructions in it (R18)" {
+    program = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")
+    check(Writes(program, "define internal i32 @\"f.main.guarded.3.1\"(ptr %v1) uwtable") && Writes(program, "\"target-features\"=\"+sse4.1,+ssse3,+sse3,+sse2,+sse\"") && Writes(program, "call i32 @\"f.main.guarded.3.1\"(ptr %v1)"))
+    check(!Writes(program, "stage1.intrinsic") && !Writes(Under("X86.Sse2", "print(X86.Sse2.Add(v, v).GetElement(0))"), "guarded"))
+    nested = Vectored("if X86.Ssse3.IsSupported \{\n    if X86.Sse41.IsSupported \{\n        print(X86.Sse41.Extract(v, 2))\n    }\n\n    if X86.Sse2.IsSupported \{\n        print(X86.Ssse3.AlignRight(v, v, 4).GetElement(0))\n    }\n}\n")
+    check(Writes(nested, "@\"f.main.guarded.guarded.4.2\"(ptr %v1)") && !Writes(nested, "guarded.8") && !Writes(nested, "stage1.intrinsic"))
+}
+
+test "a lambda in guarded code is a function of that code's features, and code after the block has none (R18, F11)" {
+    made = "if X86.Sse41.IsSupported \{\n    f = (int n) => X86.Sse41.Extract(Vector128.Create(n, 2, 3, 4), 1)\n    print(f(1))\n}\n"
+    check(Verdict(made) == "ok true" && WritesWithin(made, "@\"f.main.lambda.2.2\"(", "extractelement <4 x i32>") && !Writes(made, "stage1.intrinsic"))
+    // the block and the lambda
+    check(Writes(made, "define internal i32 @\"f.main.lambda.2.2\"(ptr %env, i32 %p0) uwtable") && TimesWritten(made, "\"target-features\"=\"+sse4.1,+ssse3,+sse3,+sse2,+sse\"") == 2)
+    check(Verdict("{made}h = () => X86.Sse41.Extract(Vector128.Create(1, 2, 3, 4), 1)\nprint(h())\n") == "5 intrinsic-unguarded")
+    check(Verdict(Under("X86.Sse41", "f = () => X86.Sse41.Extract(v, 1)\n    print(f())")) == "ok true")
+}
+
+test "the right side of && and || and a side of c ? a : b that a test guards are functions of its class's features (R18, T40)" {
+    head = "define internal i32 @\"f.main.guarded.2.1\"("
+    for shown in ["X86.Sse41.IsSupported && X86.Sse41.Extract(v, 2) == 3", "!X86.Sse41.IsSupported || X86.Sse41.Extract(v, 2) == 3", "X86.Sse41.IsSupported ? X86.Sse41.Extract(v, 2) : 0", "!X86.Sse41.IsSupported ? 0 : X86.Sse41.Extract(v, 2)"] {
+        program = Vectored("print({shown})\n")
+        check(WritesWithin(program, head, "extractelement <4 x i32> %") && !Writes(program, "stage1.intrinsic") && !WritesWithin(program, "void @kz.main()", "extractelement"))
+    }
+
+    check(Verdict(Vectored("print(X86.Sse41.IsSupported ? 0 : X86.Sse41.Extract(v, 2))\n")) == "2 intrinsic-unguarded")
+    check(!Writes(Vectored("print(X86.Sse2.IsSupported ? X86.Sse2.Add(v, v).GetElement(0) : 0)\n"), "guarded"))
+    // the name of an arm in such a side is none of the outermost level of the top-level code, whose names a function cannot take (F16, S13)
+    for shown in ["X86.Sse41.IsSupported && (Small(X86.Sse41.Extract(v, 0)) else \{ string s => 0 }) > 0", "X86.Sse41.IsSupported ? (Small(X86.Sse41.Extract(v, 0)) else \{ string s => 0 }) : 5"] {
+        tested = Vectored("print({shown})\n")
+        named = "int | string Small(int n) => n\nint Len() \{\n    s = 2\n    return s\n}\n{tested}print(Len())\n"
+        check(Verdict(named) == "ok true" && Verdict("{named}s = 3\nprint(s)\n") == "3 redeclared")
+        generic = "int | string Small(int n) => n\nvoid Same<S>(S x) \{\n    print(\"same\")\n}\n{tested.Replace("string s", "string S")}Same(1)\n"
+        check(Verdict(generic) == "ok true" && Verdict("{generic}S = 3\nprint(S)\n") == "2 redeclared")
+    }
+
+    // a jump by a label out of such a side to a loop further out is none of its function's ways out, as out of a guarded block
+    outer = "int | string Small(int n) => n\nouter: for i in 0..<3 \{\n    for k in 0..<3 \{\n        if X86.Sse41.IsSupported && (Small(k) else \{ string => break outer }) < 3 \{\n            print(k)\n        }\n    }\n}\n"
+    check(ErrorText(outer).Contains("a jump by a label") && Verdict(outer.Replace("break outer", "break").Replace("outer: ", "")) == "ok true")
+    // a way out of such a side is one of the code around it
+    small = "int | string Small(int n) \{\n    if n < 3 \{\n        return n\n    }\n\n    return \"big\"\n}\nv = Vector128.Create(1, 2, 3, 4)\nfor n in 0..<9 \{\n    print(X86.Sse41.IsSupported && (Small(n) else \{ string => break }) < X86.Sse41.Extract(v, 1))\n}\n"
+    check(WritesWithin(small, "define internal i32 @\"f.main.guarded.10.1\"(", "  ret i32 2") && !WritesWithin(small, "define internal i32 @\"f.main.guarded.10.1\"(", "  ret i32 1"))
+}
+
+// A program of a function `Half`, which tests the class, a function `Of`, which calls it, and `rest` from line 9 on.
+string HalfAndOf(string rest) => "int Half(int n) \{\n    if X86.Sse41.IsSupported \{\n        return X86.Sse41.Extract(Vector128.Create(n), 0) / 2\n    }\n\n    return n / 2\n}\nint Of(int n) => Half(n) + 1\n{rest}"
+
+// How many times the IR of a program defines or calls a function compiled for `X86.Sse41`, those of a trace's names aside.
+int CopiesUsed(string program) => TimesWritten(program, ".for.X86.Sse41\"(")
+
+test "a function that guarded code calls is compiled once more for the code's classes, and what it calls too (R18)" {
+    program = HalfAndOf("print(Of(4))\nif X86.Sse41.IsSupported \{\n    print(Of(6) + Of(8))\n}\n")
+    for name in ["f.Half.1", "f.Of.8"] {
+        check(TimesWritten(program, "define internal i32 @\"{name}\"(") == 1 && TimesWritten(program, "define internal i32 @\"{name}.for.X86.Sse41\"(") == 1)
+    }
+
+    half = "define internal i32 @\"f.Half.1.for.X86.Sse41\"("
+    check(WritesWithin(program, "define internal i32 @\"f.Of.8.for.X86.Sse41\"(", "call i32 @\"f.Half.1.for.X86.Sse41\"(") && WritesWithin(program, "define internal i32 @\"f.Of.8\"(", "call i32 @\"f.Half.1\"("))
+    // its own test of the class is a constant, and the block it guards stands in place
+    check(WritesWithin(program, half, "extractelement") && !WritesWithin(program, half, "@kz.cpu") && !WritesWithin(program, half, "guarded") && WritesWithin(program, "define internal i32 @\"f.Half.1\"(", "guarded"))
+    // a trace has the function's own name, and a runtime with line tables asks for the program's
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!12 = !\{}\n".Bytes) {
+        Runtime tables => check(WritesOn(program, tables, "name: \"Half\", linkageName: \"f.Half.1.for.X86.Sse41\""))
+        Fail => check(false)
+    }
+
+    // one for each group of classes, and none for a class of the baseline
+    both = HalfAndOf("if X86.Sse41.IsSupported \{\n    print(Half(6))\n    if X86.Aes.IsSupported \{\n        print(Half(8))\n    }\n}\n")
+    check(TimesWritten(both, "define internal i32 @\"f.Half.1.for.X86.Aes+X86.Sse41\"(") == 1 && TimesWritten(both, half) == 1)
+    check(!Writes(HalfAndOf("print(Of(4))\nif X86.Sse2.IsSupported \{\n    print(Of(5))\n}\n"), ".for.X86"))
+    // the code of a `test` block leaves the module of a build, and so do the copies it alone calls
+    tested = HalfAndOf("test \"t\" \{\n    if X86.Sse41.IsSupported \{\n        check Of(4) == 3\n    }\n}\n")
+    check(Verdict(tested) == "ok true" && !Writes(tested, ".for.X86"))
+}
+
+test "a method, a copy of a generic function and a lambda in a copy are compiled for the classes, and a constructor and a table's function are not (R18)" {
+    under = "if X86.Sse41.IsSupported \{\n    "
+    check(CopiesUsed("class Acc(int N) \{\n    pub int Lane(int n) => N + n\n}\na = Acc(4)\n{under}print(a.Lane(1))\n    b = Acc(5)\n    print(b.N)\n}\n") == 2)
+    check(CopiesUsed("T Same<T>(T x) => x\n{under}print(Same(4) + Same(5))\n    print(Same(\"a\"))\n}\n") == 5)
+    check(TimesWritten(HalfAndOf("int Sum(int n) \{\n    f = (int x) => Half(x)\n    return f(n)\n}\n{under}print(Sum(1))\n}\n"), "call i32 @\"f.Half.1.for.X86.Sse41\"(") == 1)
+    check(CopiesUsed("interface Shape \{\n    int Area()\n}\nclass Sq(int N) : Shape \{\n    pub int Area() => N\n}\nint Size(Shape s) => s.Area()\n{under}print(Size(Sq(3)))\n}\n") == 2)
+    // the text a `data` type gives itself, and a field's value in its body with what that calls
+    check(CopiesUsed("data P(int X) \{\n    pub string Text() => \"p\{X}\"\n}\np = P(3)\n{under}print(p)\n    print(\"\{p}!\")\n}\nprint(p)\n") == 3)
+    check(CopiesUsed("int Lane(int n) => n * 2\ndata P(int X) \{\n    pub int Twice = Lane(X)\n}\n{under}print(P(3).Twice)\n}\nprint(P(4).Twice)\n") == 4)
+    // a function that is an `asm` alone and one that starts an actor have none
+    seven = "naked long Seven() \{\n    asm(\"mov eax, 7\", \"ret\")\n}\n{under}print(Seven())\n}\n"
+    started = "actor A \{\n    pub int Get() => 1\n}\n{under}a = spawn A()\n    print(a.Get())\n}\n"
+    check(Verdict(seven) == "ok true" && CopiesUsed(seven) == 0 && Verdict(started) == "ok true" && CopiesUsed(started) == 0)
+    // the function of a lambda and those of a `parallel` block's statements in a copy are compiled for the classes as it is
+    features = " \"target-features\"=\"+sse4.1,"
+    check(TimesWritten("int Sum(int n) \{\n    f = (int k) => X86.Sse41.IsSupported ? X86.Sse41.Extract(Vector128.Create(k), 1) : k\n    return f(n)\n}\n{under}print(Sum(4))\n}\n", features) == 4)
+    check(TimesWritten("int Both(int n) \{\n    parallel \{\n        a = n + 1\n        b = n + 2\n    }\n    return a + b\n}\n{under}print(Both(4))\n}\n", features) == 4)
+}
+
+test "a warning in a function that is compiled once more is said once (R18, E1)" {
+    check(LintsOf("int Sum(string s) => Md5.Hash(s.Bytes).Count\nif X86.Sse41.IsSupported \{\n    print(Sum(\"a\"))\n}\n") == "1 md5-insecure")
+}
+
+test "a guarded block hands a return, a break and a continue to the code around it (R18, C7, F3)" {
+    loop = Vectored("for i in 0..<4 \{\n    if X86.Sse41.IsSupported \{\n        if X86.Sse41.Extract(v, 0) == i \{\n            continue\n        }\n\n        break\n    }\n}\n")
+    check(Writes(loop, "  ret i32 2") && Writes(loop, "  ret i32 3") && Writes(loop, " i32 2, label %"))
+    valued = "int F(Vector128<int> given) \{\n    if !X86.Sse41.IsSupported \{\n        return 0\n    }\n\n    return X86.Sse41.Extract(given, 1)\n}\nprint(F(Vector128.Create(1)))\n"
+    check(Writes(valued, "@\"f.F.guarded.6.1\"(ptr %result, ptr %v") && Writes(valued, ", ptr %result") && !Writes(valued, "  ret i32 2"))
+    check(Verdict(Under("X86.Sse41", "unread = X86.Sse41.Extract(v, 1)")) == "3 unused-variable" && Verdict(Under("X86.Sse41", "print(v.GetElement(0))\n    break")) == "4 break-outside-loop")
+}
+
+test "the values a text of IR reads and does not give are those of the code around it (R18)" {
+    names = Captured("  %t3 = load i32, ptr %v1, !dbg !7\n  store i32 %t3, ptr %p0\n  %t4 = add i32 %t2, %t3\n  call void asm \"mov %t9\", \"\"()\n  br label %L5\n  store %\"t.1\" %t2, ptr %v2\n  ret %kz.str %t4\n")
+    check(string.Join(" ", names) == "%v1 %p0 %t2 %v2")
+    check(Captured("  %t1 = add i32 1, 2\n").Count == 0)
+}
+
+test "the constant of an intrinsic is one that fits a byte, and a lane one of its vector's (R18, L10)" {
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, 256))")) == "3 constant-overflow" && Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, -1))")) == "3 constant-overflow")
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, 4))")) == "3 lane-out-of-range" && Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v,\n        4))")) == "4 lane-out-of-range")
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v.AsByte(), 15))")) == "ok true" && Verdict(Vectored("n = 2\nif X86.Sse41.IsSupported \{\n    print(X86.Sse41.Extract(v, n))\n}\n")) == "4 not supported")
+}
+
+test "the constant of an intrinsic with one overload takes the conversion of an argument (R18, T1, T7, T23)" {
+    check(OfOne("27") == "ok true" && OfOne("byte(27)") == "ok true")
+    check(OfOne("27L") == "3 narrowing-conversion" && OfOne("27U") == "3 sign-mix")
+    check(OfOne("1.5") == "3 type-mismatch" && OfOne("true") == "3 type-mismatch" && OfOne("\"x\"") == "3 type-mismatch")
+}
+
+test "a vector is made of one value, or of one for each lane, and read by an index within its lanes (R18, F13)" {
+    check(Verdict("print(Vector128.Create(1, 2, 3).GetElement(0))\n") == "1 argument-mismatch" && Verdict("print(Vector256.Create(1, 2, 3, 4).GetElement(0))\n") == "1 ambiguous-call")
+    check(Writes("print(Vector256.Create(7).GetElement(3))\n", "shufflevector <4 x i32> %") && Writes("print(Vector256.Create(7).GetElement(3))\n", "icmp ult i32 3, 8") && Writes(Vectored("print(v.GetElement(4))\n"), "index-out-of-range"))
+    check(Writes(Vectored("print(v.AsByte().GetElement(3))\n"), "bitcast <4 x i32> %") && Writes(Vectored("print(v.AsDouble().GetElement(1))\n"), "extractelement <2 x double> %"))
+    check(Verdict(Vectored("print(v.GetElement(long(1)))\n")) == "2 narrowing-conversion" && Verdict(Vectored("print(v.GetElement())\n")) == "2 argument-mismatch" && Verdict(Vectored("print(v.Sum())\n")) == "2 not supported")
+}
+
+test "a vector of 64 bits is a half of one of 128, and one of 256 is two of 128 (R18)" {
+    check(Writes("print(Vector64.Create(1, 2).GetElement(1))\n", "extractelement <2 x i32> %") && Verdict("print(Vector64.Create(1, 2, 3).GetElement(0))\n") == "1 argument-mismatch" && Verdict("print(Vector64.Create(1L).GetElement(0))\n") == "ok true")
+    check(Writes(Vectored("print(v.GetLower().GetElement(1))\n"), "<2 x i32> <i32 0, i32 1>") && Writes(Vectored("print(v.GetUpper().GetElement(1))\n"), "<2 x i32> <i32 2, i32 3>"))
+    check(Writes(Vectored("print(Vector128.Create(v.GetUpper(), v.GetLower()).GetElement(1))\n"), "<4 x i32> <i32 0, i32 1, i32 2, i32 3>") && Writes(Vectored("print(v.GetUpper().ToVector128().GetElement(3))\n"), ", <2 x i32> zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>"))
+    check(Verdict("print(Vector128.Create(Vector64.Create(1), Vector64.Create(1L)).GetElement(0))\n") == "1 argument-mismatch")
+    for halved in ["Vector256.Create(1).GetLower()", "Vector64.Create(1).GetLower()", "Vector128.Create(1).ToVector128()"] {
+        check(Verdict("print({halved}.GetElement(0))\n") == "1 not supported")
+    }
+
+    check(Writes("w = Vector256.Create(1)\nprint(w.AsByte().GetElement(9))\n", "[2 x <16 x i8>]"))
+}
+
+test "a vector stands in a list, a map, a field, a union and a value that may be null, whose room is of vectors where one is larger than 8 bytes (R18, D9)" {
+    check(Writes("Vector128<int>? v = Vector128.Create(1)\nprint(v == null)\n", ", [1 x <2 x i64>] }") && Writes("Vector256<int>? v = Vector256.Create(1)\nprint(v == null)\n", ", [2 x <2 x i64>] }"))
+    check(Writes("data Row(byte Id, Vector128<int> Lanes)\nRow? v = Row(byte(1), Vector128.Create(1))\nprint(v == null)\n", ", [2 x <2 x i64>] }") && Writes("Vector64<int>? v = Vector64.Create(1)\nprint(v == null)\n", ", [1 x i64] }"))
+    check(!Writes("longduration? v = longduration(1s)\nprint(v == null)\n", ", [1 x <2 x i64>] }"))
+    check(Verdict("union Lane(Vector128<int>, int)\nint First(Lane l) => match l \{\n    Vector128<int> v => v.GetElement(0)\n    int n => n\n}\nprint(First(2))\n") == "ok true")
+}
+
+test "a value that holds a vector has no text, and `==` reads none (R18, A4, D3, M9)" {
+    pair = "data Pair(int Id, Vector64<int> Lanes)\np = Pair(1, Vector64.Create(1, 2))\n"
+    for used in ["print(p)", "print([p])", "print(p == p)", "print([p].Contains(p))", "print([p.Lanes].IndexOf(p.Lanes) == null)", "print(Map<Pair, int>().Count + p.Id)"] {
+        check(Verdict("{pair}{used}\n") == "3 not supported")
+    }
+
+    check(ErrorText("{pair}print([p.Lanes])\n") == "the text of a vector, which C# writes as its lanes and no rule gives (A4, R18)")
+    check(Verdict("{pair}mut xs = [p]\nxs.Sort()\n") == "4 type-mismatch")
+}
+
+test "the shifts of a whole vector take in zeros, whichever way they go (R18)" {
+    shifted = "b = Vector128.Create(byte(1))\nif X86.Sse2.IsSupported \{\n    print(X86.Sse2."
+    check(Writes("{shifted}ShiftLeftLogical128BitLane(b, 3).GetElement(0))\n}\n", "<16 x i32> <i32 13, i32 14, i32 15, i32 16, i32 17,"))
+    check(Writes("{shifted}ShiftRightLogical128BitLane(b, 3).GetElement(0))\n}\n", "<16 x i32> <i32 3, i32 4, i32 5, i32 6,"))
+    check(Verdict("{shifted}ShiftRightLogical128BitLane(b, 256).GetElement(0))\n}\n") == "3 constant-overflow" && Verdict("{shifted}ShiftRightLogical128BitLane(b, 16).GetElement(0))\n}\n") == "ok true")
+}
+test "each instruction of the baseline is what C#'s name says (R18)" {
+    b = "b = Vector128.Create(sbyte(1))\nif X86.Sse2.IsSupported \{\n    "
+    check(Writes("{b}print(X86.Sse2.MoveMask(b))\n}\n", "icmp slt <16 x i8> %") && Writes("{b}print(X86.Sse2.CompareEqual(b, b).GetElement(0))\n}\n", "sext <16 x i1> %") && Writes("{b}print(X86.Sse2.And(b, b).GetElement(0))\n}\n", "and <16 x i8> %"))
+    check(Writes(Under("X86.Sse2", "print(X86.Sse2.Shuffle(v, 27).GetElement(0))"), "<4 x i32> <i32 3, i32 2, i32 1, i32 0>"))
+    check(Writes("d = Vector128.Create(1.5, 2.5)\nif X86.Sse2.IsSupported \{\n    print(X86.Sse2.Add(d, d).GetElement(0))\n}\n", "fadd <2 x double> %"))
+    room = "mut long n = 1\nmut long* p = &n\nv = Vector128.Create(long(1))\nraw \{\n    "
+    check(Writes("{room}X86.Sse2.Store(p, v)\n}\n", "store <2 x i64> %") && Writes("{room}print(X86.Sse2.Add(v, X86.Sse2.LoadVector128(p)).GetElement(0))\n}\n", "load <2 x i64>, ptr %"))
+}
+
+test "the bytes of AlignRight and the lanes of Blend are chosen by the constant (R18)" {
+    for shift in ["4 i32&4,", "16 i32&16,", "20 i32&4,"] {
+        words = shift.Split(" ")
+        check(Writes(Under("X86.Ssse3", "print(X86.Ssse3.AlignRight(v, v, {words[0]}).GetElement(0))"), "<16 x i32> <{words[1].Replace("&", " ")}"))
+    }
+
+    check(Writes(Under("X86.Ssse3", "print(X86.Ssse3.AlignRight(v, v, 32).GetElement(0))"), "bitcast <16 x i8> zeroinitializer to <4 x i32>"))
+    check(Writes("s = Vector128.Create(short(1))\nif X86.Sse41.IsSupported \{\n    print(X86.Sse41.Blend(s, s, 129).GetElement(0))\n}\n", "<8 x i32> <i32 8, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 15>"))
+}
+
+// The runtime of the tests, built for a 64-bit Arm machine.
+Runtime ArmBuilt() => Unbuilt() with { Arm = true }
+
+// A program with a function each for sixteen bytes, four words and two long ones, and a statement in the block of a test of the class, on the
+// fifth line.
+string OnArm(string tested, string rest) => "Vector128<byte> B() => Vector128.Create(byte(1))\nVector128<uint> W() => Vector128.Create(uint(1))\nVector128<ulong> L() => Vector128.Create(1UL, 2UL)\nif {tested}.IsSupported \{\n    {rest}\n}\n"
+
+test "on a 64-bit Arm machine the baseline answers a test of its class, the CPU's word that of another, and no class of x86-64 is there (R18)" {
+    added = Under("Arm.AdvSimd", "print(Arm.AdvSimd.Add(v, v).GetElement(2))")
+    check(WritesOn(added, ArmBuilt(), "icmp eq i1 true, true") && WritesOn(added, ArmBuilt(), "add <4 x i32> %") && !WritesOn(added, ArmBuilt(), "@kz.cpu") && !WritesOn(added, ArmBuilt(), "guarded"))
+    for bits in ["Arm.Aes 24", "Arm.Crc32 128", "Arm.Dp 1048576", "Arm.Rdm 4096", "Arm.Sha1 32", "Arm.Sha256 64", "Arm.Sve 4194304", "Arm.Sve2 8594128896"] {
+        words = bits.Split(" ")
+        tested = Under(words[0], "print(v.GetElement(0))")
+        check("{bits}: {WritesOn(tested, ArmBuilt(), "load i64, ptr @kz.cpu") && WritesOn(tested, ArmBuilt(), ", {words[1]}\n")}" == "{bits}: true")
+    }
+
+    taken = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")
+    check(WritesOn(taken, ArmBuilt(), "icmp eq i1 true, false") && !WritesOn(taken, ArmBuilt(), "@kz.cpu") && !WritesOn(taken, ArmBuilt(), "guarded"))
+    check(VerdictOn(Vectored("raw \{\n    print(X86.Sse2.Add(v, v).GetElement(2))\n}\n"), ArmBuilt()) == "3 not supported")
+}
+
+test "the functions of Arm's classes are its instructions, in a function of their set past the baseline (R18)" {
+    aes = OnArm("Arm.Aes", "print(Arm.Aes.InverseMixColumns(Arm.Aes.MixColumns(Arm.Aes.Decrypt(Arm.Aes.Encrypt(B(), B()), B()))).GetElement(0))")
+    for name in ["aese(<16 x i8> %", "aesd(<16 x i8> %", "aesmc(<16 x i8> %", "aesimc(<16 x i8> %"] {
+        check(WritesOn(aes, ArmBuilt(), "call <16 x i8> @llvm.aarch64.crypto.{name}"))
+    }
+
+    check(WritesOn(aes, ArmBuilt(), "define internal i32 @\"f.main.guarded.5.1\"(") && WritesOn(aes, ArmBuilt(), "\"target-features\"=\"+aes\""))
+    product = OnArm("Arm.Aes", "print(Arm.Aes.PolynomialMultiplyWideningUpper(L(), L()).GetElement(0))")
+    check(WritesOn(product, ArmBuilt(), "extractelement <2 x i64> %") && WritesOn(product, ArmBuilt(), "call <16 x i8> @llvm.aarch64.neon.pmull64(i64 %"))
+    hashed = OnArm("Arm.Sha256", "print(Arm.Sha256.HashUpdate2(Arm.Sha256.HashUpdate1(W(), W(), W()), W(), Arm.Sha256.ScheduleUpdate1(Arm.Sha256.ScheduleUpdate0(W(), W()), W(), W())).GetElement(0))")
+    for name in ["sha256h(<4 x i32> %", "sha256h2(<4 x i32> %", "sha256su0(<4 x i32> %", "sha256su1(<4 x i32> %"] {
+        check(WritesOn(hashed, ArmBuilt(), "call <4 x i32> @llvm.aarch64.crypto.{name}"))
+    }
+
+    check(WritesOn(hashed, ArmBuilt(), "\"target-features\"=\"+sha2\""))
+    // LLVM's instruction of a byte takes it in 32 bits
+    summed = OnArm("Arm.Crc32", "print(Arm.Crc32.ComputeCrc32(Arm.Crc32.ComputeCrc32C(uint(1), B().GetElement(0)), L().GetElement(0)))")
+    check(WritesOn(summed, ArmBuilt(), "zext i8 %") && WritesOn(summed, ArmBuilt(), "call i32 @llvm.aarch64.crc32cb(i32 1, i32 %") && WritesOn(summed, ArmBuilt(), "call i32 @llvm.aarch64.crc32x(i32 %"))
+    check(WritesOn(summed, ArmBuilt(), "\"target-features\"=\"+crc\""))
+    // each number's own function, by its type
+    for pair in ["ushort(2) crc32h(i32", "uint(2) crc32w(i32", "2UL crc32x(i32"] {
+        words = pair.Split(" ")
+        check(WritesOn(OnArm("Arm.Crc32", "print(Arm.Crc32.ComputeCrc32(uint(1), {words[0]}))"), ArmBuilt(), "@llvm.aarch64.{words[1]}"))
+    }
+
+    // in `raw` no test is around it: a call of a function of the set
+    check(WritesOn("b = Vector128.Create(byte(1))\nraw \{\n    print(Arm.Aes.Encrypt(b, b).GetElement(0))\n}\n", ArmBuilt(), "@\"stage1.intrinsic.Arm.Aes.Encrypt."))
+    check(VerdictOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.Abs(W().AsInt32()).GetElement(0))"), ArmBuilt()) == "5 not supported")
+}
+
+test "the functions of Arm that take a vector of 64 bits, or give one (R18)" {
+    for pair in ["PolynomialMultiplyWideningLower(L().GetLower(), L().GetUpper())|neon.pmull64(i64"] {
+        parts = pair.Split("|")
+        check(WritesOn(OnArm("Arm.Aes", "print(Arm.Aes.{parts[0]}.GetElement(0))"), ArmBuilt(), "@llvm.aarch64.{parts[1]}"))
+    }
+
+    halves = "W().GetLower(), W().GetUpper()"
+    for pair in ["Add({halves})|add <2 x i32> %", "CompareEqual({halves})|icmp eq <2 x i32> %", "AddPairwise({halves})|@llvm.aarch64.neon.addp.v2i32(<2 x i32> %", "MaxPairwise({halves})|@llvm.aarch64.neon.umaxp.v2i32(<2 x i32> %", "ExtractVector64({halves}, 1)|<2 x i32> <i32 1, i32 2>", "ReverseElement8(W().GetLower())|<8 x i32> <i32 3, i32 2, i32 1, i32 0, i32 7,", "MultiplyWideningLower({halves})|mul <2 x i64> %", "MultiplyWideningUpper(W().AsInt32(), W().AsInt32())|sext <2 x i32> %", "ZeroExtendWideningLower(W().GetLower())|zext <2 x i32> %", "ZeroExtendWideningUpper(B())|zext <8 x i8> %", "ExtractNarrowingLower(L())|trunc <2 x i64> %", "ExtractNarrowingUpper(W().GetLower(), L())|<4 x i32> <i32 0, i32 1, i32 2, i32 3>"] {
+        parts = pair.Split("|")
+        check(WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.{parts[0]}.GetElement(0))"), ArmBuilt(), parts[1]))
+    }
+
+    // the lane of twice the width keeps its sign
+    for pair in ["byte ushort", "sbyte short", "short int", "ushort uint", "int long", "uint ulong"] {
+        words = pair.Split(" ")
+        check(Verdict(OnArm("Arm.AdvSimd", "{words[1]} product = Arm.AdvSimd.MultiplyWideningLower(Vector64.Create({words[0]}(3)), Vector64.Create({words[0]}(5))).GetElement(0)\n    {words[0]} part = Arm.AdvSimd.ExtractNarrowingLower(Vector128.Create(product)).GetElement(0)\n    print(part)")) == "ok true")
+    }
+
+    for pair in ["FixedRotate(W().GetLower())|sha1h(i32", "HashUpdateChoose(W(), W().GetLower(), W())|sha1c(<4 x i32> %", "HashUpdateMajority(W(), W().GetLower(), W())|sha1m(<4 x i32> %", "HashUpdateParity(W(), W().GetLower(), W())|sha1p(<4 x i32> %", "ScheduleUpdate0(W(), W(), W())|sha1su0(<4 x i32> %", "ScheduleUpdate1(W(), W())|sha1su1(<4 x i32> %"] {
+        parts = pair.Split("|")
+        check(WritesOn(OnArm("Arm.Sha1", "print(Arm.Sha1.{parts[0]}.GetElement(0))"), ArmBuilt(), "@llvm.aarch64.crypto.{parts[1]}"))
+    }
+
+    check(VerdictOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.ExtractVector64({halves}, 2).GetElement(0))"), ArmBuilt()) == "5 lane-out-of-range" && VerdictOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.Add(W().GetLower(), W()).GetElement(0))"), ArmBuilt()) == "5 argument-mismatch")
+}
+
+test "the lanes of ExtractVector128 are chosen by its constant, those of its second vector after the first's, and ReverseElement8 turns the bytes of each (R18)" {
+    check(WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.ExtractVector128(W(), W(), 3).GetElement(0))"), ArmBuilt(), "<4 x i32> <i32 3, i32 4, i32 5, i32 6>"))
+    check(VerdictOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.ExtractVector128(W(), W(), 4).GetElement(0))"), ArmBuilt()) == "5 lane-out-of-range" && Verdict(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.ExtractVector128(L(), L(), 2).GetElement(0))")) == "5 lane-out-of-range")
+    check(WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.ReverseElement8(W()).GetElement(0))"), ArmBuilt(), "<16 x i32> <i32 3, i32 2, i32 1, i32 0, i32 7, i32 6,"))
+    check(WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.ReverseElement8(L()).GetElement(0))"), ArmBuilt(), "<16 x i32> <i32 7, i32 6, i32 5, i32 4, i32 3, i32 2, i32 1, i32 0, i32 15,"))
+    check(WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.Xor(B(), B()).GetElement(0))"), ArmBuilt(), "xor <16 x i8> %") && WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.And(L(), L()).GetElement(0))"), ArmBuilt(), "and <2 x i64> %"))
+    check(Verdict(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.ReverseElement8(B()).GetElement(0))")) == "5 argument-mismatch")
+}
+
+test "the lanes of two vectors of Arm's are compared, joined, and taken two by two with a sum or the greater one (R18)" {
+    check(WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.CompareEqual(L(), L()).GetElement(0))"), ArmBuilt(), "icmp eq <2 x i64> %") && WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.Or(B(), B()).GetElement(0))"), ArmBuilt(), "or <16 x i8> %"))
+    for pair in ["AddPairwise(L(), L())|addp.v2i64(<2 x i64> %", "AddPairwise(B(), B())|addp.v16i8(<16 x i8> %", "MaxPairwise(W(), W())|umaxp.v4i32(<4 x i32> %", "MaxPairwise(W().AsInt32(), W().AsInt32())|smaxp.v4i32(<4 x i32> %"] {
+        parts = pair.Split("|")
+        check(WritesOn(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.{parts[0]}.GetElement(0))"), ArmBuilt(), "@llvm.aarch64.neon.{parts[1]}"))
+    }
+
+    // no instruction takes the greater of two lanes of 64 bits
+    check(Verdict(OnArm("Arm.AdvSimd", "print(Arm.AdvSimd.MaxPairwise(L(), L()).GetElement(0))")) == "5 argument-mismatch")
+}
+
+test "the names of the intrinsics are no values, and their functions are called (R18, F11, V10)" {
+    check(Verdict("print(Vector64.Create)\n") == "1 syntax" && Verdict("print(Vector64)\n") == "1 unknown-name" && VerdictSeeing("Vector64", "data Vector64(int X)\nprint(1)\n") == "1 redeclared")
+    check(Verdict("print(Vector128.Create)\n") == "1 syntax" && Verdict("print(X86.Sse41.Extract)\n") == "1 syntax")
+    check(Verdict("print(X86)\n") == "1 unknown-name" && Verdict("print(Vector256)\n") == "1 unknown-name" && Verdict("print(X86.Sse41)\n") == "1 unknown-name" && Verdict("print(X86.Sse41.Name)\n") == "1 unknown-name" && Verdict("print(Vector128.Zero)\n") == "1 unknown-name")
+    check(Verdict("print(X86.Sse9.IsSupported)\n") == "1 unknown-name" && Verdict("print(X86.Avx2.IsSupported)\n") == "1 not supported" && Verdict("print(X86.Sse41.IsSupported())\n") == "1 type-mismatch")
+    check(Verdict("print(X86.Sse14)\n") == "1 unknown-name")
+    check(Verdict("data Lanes(int X86, int Vector128)\nlanes = Lanes(1, 2)\nprint(lanes.X86 + lanes.Vector128)\n") == "ok true")
+}
+
+test "a vector type names one number type, and its values stand in variables, parameters and results (R18, T17, T19)" {
+    check(Verdict("Vector128<int> F(Vector128<int> v) \{\n    Vector128<int> w = v\n    return w\n}\nprint(F(Vector128.Create(1)).GetElement(0))\n") == "ok true")
+    check(Verdict("void F(Vector128 v) \{\n    print(1)\n}\nprint(2)\n") == "1 cannot-infer" && Verdict("void F(Vector128<int, int> v) \{\n    print(1)\n}\nprint(2)\n") == "1 syntax" && Verdict("void F(Vector128<bool> v) \{\n    print(1)\n}\nprint(2)\n") == "1 type-mismatch")
+    for held in ["List<Vector128<int>>", "Map<string, Vector128<int>>", "Vector128<int>?", "Vector128<int> | string"] {
+        check(Verdict("void F({held} v) \{\n    print(1)\n}\nprint(2)\n") == "ok true")
+    }
+
+    check(Verdict("void F(Vector128<int>* v) \{\n    print(1)\n}\nprint(2)\n") == "ok true")
+    check(Verdict("data Held(Vector128<int> V)\nprint(1)\n") == "ok true" && Verdict(Vectored("print([v].Count)\n")) == "ok true" && Verdict(Vectored("print(v)\n")) == "2 not supported" && Verdict(Vectored("print(v == v)\n")) == "2 not supported")
+}
+
+test "a line use names a folder by a path of names (F10)" {
+    check(Verdict("use ../util\nprint(1)\n") == "1 syntax" && Verdict("use shop.orders\nprint(1)\n") == "1 syntax" && Verdict("use shop/\nprint(1)\n") == "1 syntax")
+    check(Verdict("use shop orders\nprint(1)\n") == "1 syntax" && Verdict("use shop;\nprint(1)\n") == "1 semicolon")
+    check(Verdict("use = 1\nprint(1)\n") == "1 reserved-word" && Verdict("use shop/data\nprint(1)\n") == "1 reserved-word" && ErrorText("if 1 < 2 \{\n    use sys\n}\n") == "a `use` stands at the top level of a file, outside every block (F20, F10)")
+    check(Verdict("use shop/orders\nprint(1)\n") == "1 unknown-name" && Verdict("print(1)\nuse sys\n") == "2 unknown-name")
+}

@@ -1,0 +1,820 @@
+// Encrypted stores. The runs of the other tests, against a model, with cuts, with damage and after a force that failed, once more with a key, and what an
+// encrypted store alone has to hold.
+
+// What a run asks for in the place of a count of bytes that a page keeps: a store encrypted with `KeyOfTests()`.
+int Encrypted() => -1
+
+int RoomIn(int room) => room == Encrypted() ? 0 : room
+
+int ContentIn(int pageBytes, int room) => pageBytes - (room == Encrypted() ? CoverBytes() : room)
+
+Secret<Bytes> KeyOfTests(int last = 1) {
+    mut key = Filled("a key of the tests".Bytes, KeyBytes())
+    key[KeyBytes() - 1] = byte(last)
+    return Secret(key)
+}
+
+void | IoError | Damaged OpenBy(Pages pages, int room) {
+    if room == Encrypted() {
+        OpenKeyed(pages, KeyOfTests())
+    } else {
+        pages.Open()
+    }
+}
+
+void | IoError | Damaged OpenKeyed(Pages pages, Secret<Bytes> key) {
+    pages.OpenAs(key) else {
+        WrongKey => throw "the key does not open the store"
+        NotEncrypted => throw "the store stands in the clear"
+        KeyNeeded => throw "no key was given"
+    }
+}
+
+// a byte of the page that the store reads, by a draw
+int PlaceIn(int page, Draws draws, int room) {
+    keyed = room == Encrypted()
+    if page == 0 || (keyed && page == int(CopyPage())) {
+        return draws.Below(keyed ? KeysEnd() : FirstBytes())
+    }
+
+    // a head is short, and what stands behind it and beside it says nothing
+    return draws.Below(page <= Heads() ? BesideAt() + 64 : UsualPage())
+}
+
+test "an encrypted store says what its lists say" within 60s {
+    Held(TreeBySeed(1U, 1500, 17, 300, UsualPage(), Encrypted()), 2)
+    Held(TreeBySeed(2U, 1500, 17, 300, LeastEncrypted(), Encrypted()), 2)
+    ran = TablesFor(4U, 150, LeastEncrypted(), Encrypted())
+    check(ran.Wrong == "")
+    check(ran.Reopened >= 5)
+}
+
+test "an encrypted disk cut after any request opens at the last commit that was forced, or at one after it" within 60s {
+    cuts = CutBySeed(1U, 6, 0, Encrypted())
+    check(cuts.Wrong == "" && cuts.Disks >= 600)
+}
+
+test "an encrypted disk that was cut goes on, and is cut again" within 240s { // as the file made shorter in tests-compact.kz
+    cuts = CutBySeed(4U, 1, 1, Encrypted())
+    check(cuts.Wrong == "")
+    check(cuts.Disks >= 4000 && cuts.Again >= 8)
+}
+
+test "a changed byte of an encrypted store is found, or stands where nothing is" within 60s {
+    for seed in 1..4 {
+        check(FlipsBy(uint(seed), true, Encrypted()).StartsWith("ok"))
+        check(FlipsBy(uint(seed), false, Encrypted()).StartsWith("ok"))
+    }
+}
+
+test "a commit of an encrypted store after a force that failed and a new opening is on the disk once it returned" within 60s {
+    for seed in 1..5 {
+        mut at = 0
+        mut said = "ok"
+        while said == "ok" {
+            said = Forgotten(uint(seed), at, Encrypted()) else {
+                Stopped => "stopped"
+                IoError e => "{e}"
+                Damaged d => "{d.Why} at page {d.Page}"
+            }
+
+            at = at + 1
+        }
+
+        check(said == "end")
+        check(at >= 4)
+    }
+}
+
+test "values on pages of their own in an encrypted store are what was written" within 240s { // as the file made shorter in tests-compact.kz
+    ran = LongBy(6U, 120, Encrypted()) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw "{d.Why} at page {d.Page}"
+    }
+
+    check(ran.Wrong == "")
+    check(ran.Longs >= 100)
+}
+
+// What `OpenAs` says of the store on the disk: the commit it stands at, or why it does not open, and whether one that did not asked for a write, though it
+// were of the bytes that stand there.
+string SaidTo(TestDisk disk, Secret<Bytes> | Plain key) {
+    before = disk.Log.All.Count
+    pages = Pages(disk, UsualPage())
+    mut said = ""
+    pages.OpenAs(key) else {
+        IoError e => said = "{e}"
+        Damaged d => said = "page {d.Page}: {d.Why}"
+        WrongKey => said = "wrong key"
+        NotEncrypted => said = "not encrypted"
+        KeyNeeded => said = "key needed"
+    }
+
+    if said == "" {
+        return "commit {pages.Current.Commit}"
+    }
+
+    return disk.Log.All.Count == before ? said : "written on, {said}"
+}
+
+string SaidOf(Bytes file, Secret<Bytes> | Plain key) => SaidTo(TestDisk(file, Recorded()), key)
+
+// a store of six commits, encrypted or not
+Made Six(int room) => MadeBy(1U, true, room) else {
+    Stopped => throw "stopped"
+    IoError e => throw "{e}"
+    Damaged d => throw "{d.Why} at page {d.Page}"
+}
+
+// The bytes of an encrypted store whose last commit has a map that calls the page `free` free, written with the store's own key.
+Bytes MapWithout(Bytes file, long free) {
+    keys = Keys(file[0..<KeysEnd()])
+    c = Cipher(Secret(keys.Own(KeyOfTests(), keys.Of(KeyOfTests())) ?? Bytes()))
+    size = long(UsualPage())
+    mut last = State(-1L, NoPage(), NoPage(), 0L, NoPage(), 0L, 0L)
+    mut head = 0L
+    for page in 1..Heads() {
+        at = int(size) * page
+        s = HeadOf(c.Decrypt(long(page), file[at..<at + HeadBytes() + CoverBytes()]) ?? Bytes())
+        if s != null && s.Commit > last.Commit {
+            last = s
+            head = long(page)
+        }
+    }
+
+    at = int(last.Map.Page * size)
+    mut bits = c.Decrypt(last.Map.Page, file[at..<at + int(size)]) ?? Bytes()
+    bits[int(free / 8L)] = byte(int(bits[int(free / 8L)]) & (255 - (1 << int(free & 7L))))
+    text = c.Encrypt(last.Map.Page, bits)
+    map = PageRef(last.Map.Page, UintAt(text, bits.Count))
+    mut forged = file
+    Put(mut forged, last.Map.Page * size, text, 0, text.Count)
+    named = c.Encrypt(head, Head(State(last.Commit, last.Root, map, last.MapBits, last.Written, last.WrittenCount, last.Pages)))
+    Put(mut forged, head * size, named, 0, named.Count)
+    return forged
+}
+
+test "a map of an encrypted store that calls the copy of its first page free is refused" {
+    file = Six(Encrypted()).File
+    // the first page, a head, and the copy
+    for free in [0L, 1L, CopyPage()] {
+        said = SaidOf(MapWithout(file, free), KeyOfTests())
+        check(said == "page {free}: the last commit is damaged, and the disk had it: a page in use that the map calls free")
+    }
+}
+
+test "each way of opening a store without its key has an outcome of its own, and writes nothing" {
+    keyed = Six(Encrypted()).File
+    check(SaidOf(keyed, KeyOfTests()) == "commit 6")
+    check(SaidOf(keyed, KeyOfTests(2)) == "wrong key")
+    check(SaidOf(keyed, Plain) == "key needed")
+    check(Said(keyed) == "page 0: an encrypted store, and no key was given")
+    plain = Six(0).File
+    check(SaidOf(plain, Plain) == "commit 6")
+    check(SaidOf(plain, KeyOfTests()) == "not encrypted")
+
+    // a store cut inside the first page has no wrong key, and one with no whole head is damaged to who has the key
+    check(SaidOf(keyed[0..<700], KeyOfTests()) == "page 0: the keys are damaged, and their copy is too")
+    mut hurt = keyed
+    for page in 1..Heads() {
+        hurt[page * UsualPage()] = byte(int(hurt[page * UsualPage()]) ^ 1)
+    }
+
+    check(SaidOf(hurt, KeyOfTests()).StartsWith("page ") && SaidOf(hurt, KeyOfTests()).EndsWith("a damaged head"))
+    // a key of another length is a mistake of the program
+    said = attempt { SaidOf(keyed, Secret(Filled(Bytes(), KeyBytes() - 1))) } else {
+        Crashed => "crashed"
+    }
+
+    check(said == "crashed")
+}
+
+test "the first page of an encrypted store is bound to its key" {
+    file = Six(Encrypted()).File
+    mut other = file
+    // one who changes it and the checksum with it, here the bytes that no content uses, has to change the copy too
+    changed = First(UsualPage(), CoverBytes() + 1, WithAes())
+    Put(mut other, 0L, changed, 0, FirstBytes())
+    check(SaidOf(other, KeyOfTests()) == "commit 6")
+    Put(mut other, CopyPage() * long(UsualPage()), changed, 0, FirstBytes())
+    check(SaidOf(other, KeyOfTests()) == "wrong key")
+    // or says that the store stands in the clear, where no head is one
+    Put(mut other, 0L, First(UsualPage(), CoverBytes()), 0, FirstBytes())
+    check(SaidOf(other, Plain) == "page 1: no state is whole: a damaged head")
+    // a cipher this package does not have, pages so small that both places of the keys are in one sector, and none left for what encryption adds
+    check(Foreign(First(UsualPage(), CoverBytes(), 2U)) == "pages under the cipher 2, which this package does not have")
+    check(Foreign(First(1024, CoverBytes(), WithAes())) == "encrypted pages of 1024 bytes, and the least are 2048")
+    check(CopyPage() * long(LeastEncrypted()) >= 4096L && KeysEnd() <= 4096)
+    check(Foreign(First(UsualPage(), 39, WithAes())) == "pages of 4096 bytes with 39 that no content uses")
+    check(Foreign(First(LeastEncrypted(), CoverBytes(), WithAes())) == "")
+}
+
+test "a page of an encrypted store opens in its own place alone" within 60s {
+    made = Six(Encrypted())
+    size = UsualPage()
+    pages = made.File.Count / size
+    // each page with the bytes of each other one, heads and marks among them
+    for to in 0..<pages {
+        for from in 0..<pages {
+            mut file = made.File
+            Put(mut file, long(to * size), made.File[from * size..<(from + 1) * size], 0, size)
+            said = SaidOf(file, KeyOfTests())
+            // the head that was passed over may be the one that went
+            check(said == "commit 6" || said.StartsWith("page {to}: "))
+            if long(to) == made.Last.Root.Page && from != to {
+                check(said.EndsWith("not what was written"))
+            }
+        }
+    }
+}
+
+test "a text opens under its key, in its page and whole alone" {
+    one = Cipher(SecureRandom.Key(KeyBytes()))
+    text = one.Encrypt(7L, "a page".Bytes)
+    check(text.Count == 6 + CoverBytes())
+    check((one.Decrypt(7L, text) ?? Bytes()) == "a page".Bytes)
+    check(one.Decrypt(8L, text) == null)
+    check(Cipher(SecureRandom.Key(KeyBytes())).Decrypt(7L, text) == null)
+    check(one.Decrypt(7L, text[0..<text.Count - 1]) == null)
+    check(one.Decrypt(7L, text[0..<CoverBytes() - 1]) == null)
+    for i in 0..<text.Count {
+        mut other = text
+        other[i] = byte(int(other[i]) ^ 1)
+        check(one.Decrypt(7L, other) == null)
+    }
+}
+
+// The pages of an encrypted store that are damaged where each write behind its making stands once more, alone, in its own place, where another one followed it,
+// with the pages of the last commit that have a name in its state, and how many of these writes were of what stands beside a head, without that head: all that
+// were tried, and those that are damage. It crashes where such a file opens at something else.
+data Replayed(List<long> Found, State Last, int Beside, int BesideFound)
+
+Replayed ReplayedBy(int beside) {
+    log = Recorded()
+    disk = TestDisk(Bytes(), log)
+    pages = Pages(disk, UsualPage(), MostBeside: beside)
+    draws = Draws(2U)
+    OpenBy(pages, Encrypted()) else {
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    for n in 0..<12 {
+        Change(pages, draws, long(n), true) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+    }
+
+    last = pages.Current
+    values = Values(pages) else {
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    mut found = List<long>()
+    mut again = log.All[2..<log.All.Count]
+    // what stood beside a head too, without its head
+    for w in log.All[2..<log.All.Count] {
+        if w.At <= long(Heads() * UsualPage()) && w.Bytes.Count > BesideAt() {
+            again.Add(Asked(w.At + long(BesideAt()), w.Bytes[BesideAt()..<w.Bytes.Count]))
+        }
+    }
+
+    whole = log.All.Count - 2
+    mut alone = 0
+    mut aloneFound = 0
+    for i in 0..<again.Count {
+        w = again[i]
+        if w.Bytes.Count > 0 && disk.Held[int(w.At)..<int(w.At) + w.Bytes.Count] != w.Bytes {
+            mut file = disk.Held
+            Put(mut file, w.At, w.Bytes, 0, w.Bytes.Count)
+            after = Pages(TestDisk(file, Recorded()), UsualPage())
+            mut hurt = -1L
+            OpenBy(after, Encrypted()) else {
+                IoError e => throw "{e}"
+                Damaged d => hurt = d.Page
+            }
+
+            if hurt < 0L {
+                held = Values(after) else {
+                    IoError e => throw "{e}"
+                    Damaged d => {
+                        hurt = d.Page
+                        []
+                    }
+                }
+
+                // no page of the last commit, or the head or the mark that is of no use since
+                check(hurt >= 0L || (after.Current.Commit == last.Commit && held == values))
+            }
+
+            alone = alone + (i >= whole ? 1 : 0)
+            if hurt >= 0L {
+                check(hurt == w.At / long(UsualPage()))
+                found.Add(hurt)
+                aloneFound = aloneFound + (i >= whole ? 1 : 0)
+            }
+        }
+    }
+
+    check(found.Contains(1L) != found.Contains(2L))
+    // the making wrote all heads and marks, and all of them from one time are an older store, which nothing in the file tells
+    mut older = disk.Held
+    Put(mut older, log.All[0].At, log.All[0].Bytes, 0, log.All[0].Bytes.Count)
+    check(SaidOf(older, KeyOfTests()) == "commit 0")
+    return Replayed(found, last, alone, aloneFound)
+}
+
+test "a page, a head or a mark as it stood before a later write opens with the key, and is damage or of no use" within 60s {
+    r = ReplayedBy(0)
+    // rows, what points at them, the map, the list of the commit, and a head
+    check(r.Found.Count >= 20 && r.Found.Contains(r.Last.Root.Page) && r.Found.Contains(r.Last.Map.Page) && r.Found.Contains(r.Last.Written.Page))
+}
+
+test "what stood beside a head before a later write is damage or of no use, with that head and without it" within 60s {
+    r = ReplayedBy(2048)
+    check(r.Last.Turned > 0U && r.Last.Map.Page == 0L && r.Last.Written.Page == 0L)
+    check(r.Found.Count >= 15 && r.Found.Contains(r.Last.Root.Page))
+    check(r.Beside >= 8 && r.BesideFound >= 4)
+}
+
+// The texts of an encrypted store in one write: a mark, a head and what stands beside it, or pages. The first sector and zeros have none, and a slot has its
+// own beside a checksum.
+List<Bytes> TextsOf(Asked w) {
+    size = w.Bytes.Count
+    head = HeadBytes() + CoverBytes()
+    if size == head || size == MarkBytes() + CoverBytes() {
+        return [w.Bytes]
+    }
+
+    if w.At > 0L && w.At % long(UsualPage()) == 0L && w.At <= long(Heads() * UsualPage()) {
+        return size > BesideAt() + CoverBytes() ? [w.Bytes[0..<head], w.Bytes[BesideAt()..<size]] : []
+    }
+
+    mut texts = List<Bytes>()
+    for page in 0..<(size % UsualPage() == 0 ? size / UsualPage() : 0) {
+        texts.Add(w.Bytes[page * UsualPage()..<(page + 1) * UsualPage()])
+    }
+
+    return texts
+}
+
+// the numbers of the texts that a disk was asked to write, with the text each stood behind; what is wrong with them, or ""
+string Numbers(List<Asked> asked, int least) {
+    mut texts = Map<string, string>()
+    for w in asked {
+        for t in TextsOf(w) {
+            number = Hex.Encode(t[t.Count - NumberBytes()..<t.Count])
+            text = Hex.Encode(Sha256.Hash(t))
+            if (texts[number] ?? text) != text {
+                return "two texts have the number {number}"
+            }
+
+            texts[number] = text
+        }
+    }
+
+    return texts.Count >= least ? "" : "{texts.Count} numbers alone"
+}
+
+test "no two texts of an encrypted store have the same number, whatever opened it again" within 60s {
+    log = Recorded()
+    disk = TestDisk(Bytes(), log)
+    draws = Draws(3U)
+    for opening in 1..12 {
+        pages = Pages(disk, UsualPage())
+        OpenBy(pages, Encrypted()) else {
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+
+        for n in 0..<3 {
+            // the last one of an opening is not forced, so the one after it writes the pages anew
+            Change(pages, draws, long(opening * 10 + n), n < 2) else {
+                Stopped => throw "stopped"
+                IoError e => throw "{e}"
+                Damaged d => throw d.Why
+            }
+        }
+    }
+
+    check(Numbers(log.All, 150) == "")
+    // the control: a second store under the same drawn bytes would be seen
+    mut twice = log.All
+    pagesOf = from w in log.All where w.Bytes.Count == UsualPage()
+    last = pagesOf[pagesOf.Count - 1]
+    mut other = last.Bytes
+    other[0] = byte(int(other[0]) ^ 1)
+    twice.Add(Asked(last.At, other))
+    check(Numbers(twice, 150).StartsWith("two texts"))
+}
+
+// A store of one commit whose key is changed from the tests' first to their second and then to their third, a commit behind each change, on a disk that
+// says what it was asked. `Marks` holds the count of the requests before the changes and after each call that took or removed a key or committed.
+data KeyRun(List<Asked> All, List<int> Marks)
+
+void | Stopped | IoError | Damaged Take(Pages pages, int key) {
+    pages.AddKey(KeyOfTests(key)) else {
+        NotEncrypted => throw "the store stands in the clear"
+        KeysFull => throw "no slot is free"
+    }
+}
+
+// a key that is not there any more has gone too
+void | Stopped | IoError | Damaged Let(Pages pages, int key) {
+    pages.RemoveKey(KeyOfTests(key)) else {
+        NotEncrypted => throw "the store stands in the clear"
+        LastKey => throw "the store has no other key"
+        WrongKey => {}
+    }
+}
+
+KeyRun | Stopped | IoError | Damaged KeyChanged() {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage())
+    OpenBy(pages, Encrypted())
+    Change(pages, Draws(5U), 7L, true)
+    mut marks = [log.All.Count]
+    for key in 2..3 {
+        Take(pages, key)
+        marks.Add(log.All.Count)
+        Let(pages, key - 1)
+        marks.Add(log.All.Count)
+        // the store goes on
+        Change(pages, Draws(uint(key)), 7L + long(key), true)
+        marks.Add(log.All.Count)
+    }
+
+    return KeyRun(log.All, marks)
+}
+
+test "a power failure in a change of the key takes no key that was there and leaves none that was removed" within 60s {
+    run = KeyChanged() else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    // before the changes, then behind: the second key taken, the first removed, a commit, the third taken, the second removed, a commit
+    m = run.Marks
+    // where each key opens the store for certain, from the one count of requests to the other, and where it may
+    surely = [[m[0], m[1]], [m[1], m[4]], [m[4], m[6]]]
+    maybe = [[m[0], m[2] - 1], [m[0] + 1, m[5] - 1], [m[3] + 1, m[6]]]
+    mut undecided = 0
+    mut forced = m[0]
+    draws = Draws(4U)
+    for count in m[0]..run.All.Count {
+        for i in forced..<count {
+            forced = IsForce(run.All[i]) ? i + 1 : forced
+        }
+
+        base = Left(Bytes(), run.All, forced, 0, -1, false, Draws(0U))
+        for lost in forced - 1..count {
+            for file in Lefts(base, run.All, count, forced, lost, draws) {
+                for key in 1..3 {
+                    opens = SaidOf(file, KeyOfTests(key)).StartsWith("commit ")
+                    must = count >= surely[key - 1][0] && count <= surely[key - 1][1]
+                    may = count >= maybe[key - 1][0] && count <= maybe[key - 1][1]
+                    check(opens ? may : !must)
+                    undecided = undecided + (may && !must ? 1 : 0)
+                    if opens {
+                        // an opening by one key takes none of the others
+                        disk = TestDisk(file, Recorded())
+                        check(SaidTo(disk, KeyOfTests(key)).StartsWith("commit "))
+                        for other in 1..3 {
+                            check(SaidTo(disk, KeyOfTests(other)) == SaidOf(file, KeyOfTests(other)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    check(undecided >= 8)
+}
+
+test "an opening that the power cuts takes no key, whichever place of the keys it found whole" within 60s {
+    run = KeyChanged() else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    // at the end the third key opens the store, and before the changes the first one does
+    end = Left(Bytes(), run.All, run.All.Count, 0, -1, false, Draws(0U))
+    page = CopyPage() * long(UsualPage())
+    starts = [end, Wiped(end, [Asked(0L, [0])], 1, 0, 0), Wiped(end, [Asked(page, [0])], 1, 0, 0), Left(Bytes(), run.All, run.Marks[0] + 1, 0, -1, false, Draws(0U))]
+    draws = Draws(6U)
+    mut cuts = 0
+    for i in 0..starts.Count {
+        log = Recorded()
+        // The last two have the second key in the copy alone, and the last one has that copy in the system's memory alone: the force behind it failed, and
+        // took what stood there on the disk (S31).
+        shown = i < starts.Count ? starts[i] : starts[3]
+        check(SaidTo(TestDisk(shown, log), KeyOfTests(i < 3 ? 3 : 2)).StartsWith("commit "))
+        check(from w in log.All any w.Bytes.Count == KeysEnd())
+        mut forced = 0
+        mut base = i < starts.Count ? shown : Wiped(shown, [Asked(page, [0])], 1, 0, 0)
+        for count in 0..log.All.Count {
+            if count > 0 && IsForce(log.All[count - 1]) {
+                base = Left(base, log.All, count, forced, -1, false, Draws(0U))
+                forced = count
+            }
+
+            for lost in forced - 1..count {
+                for file in Lefts(base, log.All, count, forced, lost, draws) {
+                    check(SaidOf(file, KeyOfTests(i < 3 ? 3 : 1)).StartsWith("commit "))
+                    check(i < 3 || count < log.All.Count - 1 || SaidOf(file, KeyOfTests(2)).StartsWith("commit "))
+                    cuts = cuts + 1
+                }
+            }
+        }
+    }
+
+    check(cuts >= 90)
+}
+
+// A change of the key on a disk whose force `at` fails, tried again from a new opening by the key `opener`, or by the other one where that opens nothing,
+// and the power gone behind it: "ok" where the second key alone opens what the disk has then, "end" where no force failed.
+string | Stopped | IoError | Damaged KeyForgotten(int at, int opener) {
+    disk = ForgetfulDisk(at)
+    mut pages = Pages(disk, UsualPage())
+    OpenBy(pages, Encrypted())
+    Change(pages, Draws(5U), 7L, true)
+    mut done = false
+    while !done {
+        done = Replaced(pages) else {
+            IoError => {
+                // it goes on by an opening alone
+                mut stands = true
+                Change(pages, Draws(6U), 8L, true) else {
+                    Stopped => stands = false
+                }
+
+                if stands {
+                    return "a commit after the change that failed"
+                }
+
+                pages = Pages(disk, UsualPage())
+                pages.OpenAs(KeyOfTests(opener)) else {
+                    WrongKey => OpenKeyed(pages, KeyOfTests(3 - opener))
+                    NotEncrypted => throw "the store stands in the clear"
+                    KeyNeeded => throw "a key was given"
+                }
+
+                false
+            }
+        }
+    }
+
+    said = "{SaidOf(disk.OnDisk, KeyOfTests(1))}, {SaidOf(disk.OnDisk, KeyOfTests(2))}"
+    return said == "wrong key, commit 1" ? (disk.Refused ? "ok" : "end") : said
+}
+
+bool | Stopped | IoError | Damaged Replaced(Pages pages) {
+    Take(pages, 2)
+    Let(pages, 1)
+    return true
+}
+
+test "a change of the key whose force failed is done again by its two calls after a new opening" within 60s {
+    // three forces come before the change, of the making, of the opening and of the first commit, and four are the change's
+    mut runs = 0
+    for opener in [1, 2] {
+        for at in 3..10 {
+            said = KeyForgotten(at, opener) else {
+                Stopped => "stopped"
+                IoError e => "{e}"
+                Damaged d => d.Why
+            }
+
+            check(said == "ok" || said == "end")
+            runs = runs + (said == "ok" ? 1 : 0)
+        }
+    }
+
+    check(runs == 8)
+}
+
+// what the store says to a key more, and to one less
+string Added(Pages pages, int key) {
+    pages.AddKey(KeyOfTests(key)) else {
+        Stopped => return "stopped"
+        NotEncrypted => return "not encrypted"
+        KeysFull => return "full"
+        IoError e => return "{e}"
+        Damaged d => return d.Why
+    }
+
+    return ""
+}
+
+string Removed(Pages pages, int key) {
+    pages.RemoveKey(KeyOfTests(key)) else {
+        Stopped => return "stopped"
+        NotEncrypted => return "not encrypted"
+        WrongKey => return "wrong key"
+        LastKey => return "last key"
+        IoError e => return "{e}"
+        Damaged d => return d.Why
+    }
+
+    return ""
+}
+
+test "a store has as many keys as its first page holds, and one at least" within 60s {
+    most = MostKeys()
+    for size in [LeastEncrypted(), UsualPage()] {
+        disk = TestDisk(Bytes(), Recorded())
+        pages = Pages(disk, size)
+        check(Added(pages, 2) == "stopped" && Removed(pages, 1) == "stopped")
+        OpenBy(pages, Encrypted()) else {
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+
+        check(Removed(pages, 1) == "last key" && Removed(pages, 2) == "wrong key")
+        for key in 2..most {
+            check(Added(pages, key) == "")
+        }
+
+        check(Added(pages, most + 1) == "full")
+        // one that is there takes no second slot, and is gone once it is removed
+        check(Added(pages, 2) == "")
+        for key in 1..most {
+            check(SaidTo(disk, KeyOfTests(key)) == "commit 0")
+        }
+
+        check(Removed(pages, 2) == "" && SaidTo(disk, KeyOfTests(2)) == "wrong key")
+        check(Added(pages, 2) == "" && Removed(pages, 2) == "")
+        check(Added(pages, most + 1) == "" && SaidTo(disk, KeyOfTests(most + 1)) == "commit 0")
+        // the key of this opening may go as any other
+        for key in 1..most {
+            check(key == 2 || Removed(pages, key) == "")
+        }
+
+        check(Removed(pages, most + 1) == "last key" && SaidTo(disk, KeyOfTests(most + 1)) == "commit 0")
+    }
+}
+
+// the file with these bytes of it changed
+Bytes Changed(Bytes file, int from, int count) {
+    mut other = file
+    for i in from..<from + count {
+        other[i] = byte(int(other[i]) ^ 90)
+    }
+
+    return other
+}
+
+// the file with so many changes of its keys in the first page, whose checksum is right
+Bytes KeysChanged(Bytes file, long changes) {
+    mut other = file[0..<KeysAt()]
+    PutLong(mut other, changes)
+    other.AddRange(file[KeysAt() + 8..<KeysEnd() - 4])
+    PutUint(mut other, Crc32.Hash(other[KeysAt()..<KeysEnd() - 4]))
+    other.AddRange(file[KeysEnd()..<file.Count])
+    return other
+}
+
+test "the keys are read from the first page or from its copy, and an opening writes the damaged one anew" within 60s {
+    for size in [LeastEncrypted(), UsualPage(), 65536] {
+        disk = TestDisk(Bytes(), Recorded())
+        pages = Pages(disk, size)
+        OpenBy(pages, Encrypted()) else {
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        }
+
+        check(Added(pages, 2) == "")
+        whole = disk.Held
+        keys = whole[0..<KeysEnd()]
+        copy = int(CopyPage()) * size
+        // the page's size, a key, and all of it
+        for part in [[13, 1], [SlotAt(2) + 5, 1], [0, KeysEnd()]] {
+            for at in [0, copy] {
+                hurt = Changed(whole, at + part[0], part[1])
+                for key in 1..2 {
+                    after = TestDisk(hurt, Recorded())
+                    check(SaidTo(after, KeyOfTests(key)) == "commit 0")
+                    check(after.Held[0..<KeysEnd()] == keys && after.Held[copy..<copy + KeysEnd()] == keys)
+                }
+
+                check(SaidOf(hurt, KeyOfTests(3)) == "wrong key")
+            }
+        }
+
+        // a count that no change comes after is damage, and a smaller one is the newer of the two
+        for changes in [long.MaxValue, long.MaxValue - 1L] {
+            counted = KeysChanged(whole, changes)
+            after = TestDisk(counted, Recorded())
+            check(SaidTo(after, KeyOfTests(2)) == "commit 0")
+            check(after.Held[0..<KeysEnd()] == (changes == long.MaxValue ? keys : counted[0..<KeysEnd()]))
+        }
+
+        // and no change of the keys takes the largest, which the opening after it would take for damage
+        for last in [long.MaxValue - 2L, long.MaxValue - 1L] {
+            after = TestDisk(KeysChanged(whole, last), Recorded())
+            again = Pages(after, size)
+            OpenKeyed(again, KeyOfTests(2)) else {
+                IoError e => throw "{e}"
+                Damaged d => throw d.Why
+            }
+            taken = last == long.MaxValue - 2L
+            check(Added(again, 3) == (taken ? "" : "the keys have a number that no change comes after"))
+            check(SaidTo(after, KeyOfTests(3)) == (taken ? "commit 0" : "wrong key") && SaidTo(after, KeyOfTests(2)) == "commit 0")
+        }
+
+        // both of them, by a key and by the size
+        lost = Changed(Changed(whole, SlotAt(2) + 5, 1), copy + 13, 1)
+        check(SaidOf(lost, KeyOfTests()) == "page 0: the keys are damaged, and their copy is too")
+        check(SaidOf(Changed(Changed(whole, 13, 1), copy + SlotAt(2) + 5, 1), KeyOfTests()) == "page 0: the first page is damaged")
+    }
+}
+
+test "a store in the clear takes no key" {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open() else {
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    check(Added(pages, 1) == "not encrypted" && Removed(pages, 1) == "not encrypted")
+}
+
+test "an encrypted file whose making was cut becomes a store, by a key or in the clear, and one that is no store is left as it is" {
+    log = Recorded()
+    disk = TestDisk(Bytes(), log)
+    check(SaidTo(disk, KeyOfTests()) == "commit 0")
+    draws = Draws(9U)
+    mut looked = 0
+    // the first force ends the write of all but the first sector
+    mut made = 0
+    while log.All[made].Bytes.Count > 0 {
+        made = made + 1
+    }
+
+    for count in 0..made {
+        for n in 0..<20 {
+            file = Left(Bytes(), log.All, count, 0, n == 0 ? -1 : count, true, draws)
+            check(SaidOf(file, KeyOfTests(3)) == "commit 0")
+            check(SaidOf(file, Plain) == "commit 0")
+            looked = looked + ((from b in file any b != 0) ? 1 : 0)
+        }
+    }
+
+    check(looked >= 10)
+    // a byte of the keys, behind them, of a head and behind one, and of the copy's three parts
+    whole = Left(Bytes(), log.All, made, 0, -1, false, draws)
+    copy = int(CopyPage()) * UsualPage()
+    head = UsualPage() + HeadBytes() + CoverBytes()
+    for at in [KeysAt(), SlotAt(1) + 3, SlotAt(2), KeysEnd(), head, head - 1, copy + 3, copy + SlotAt(1) + 3, copy + KeysEnd()] {
+        check(SaidOf(Changed(whole, at, 1), Plain) == "page 0: no kurzdb file")
+    }
+
+    // the copy opens it with the key all the same
+    check(SaidOf(Changed(whole, KeysEnd(), 1), KeyOfTests()) == "commit 0")
+}
+
+// Whether `part` stands anywhere in `file`.
+bool Holds(Bytes file, Bytes part) => string.FromUtf8Lossy(file).Contains(string.FromUtf8Lossy(part))
+
+// A store with a table whose name is words, and rows whose keys and values are, and the file of it.
+Bytes | Stopped | IoError | Damaged Words(int room) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, UsualPage())
+    OpenBy(pages, room)
+    tables = Tables(pages, NoPage())
+    tree = tables.Of("the customers of a shop")
+    for i in 0..<200 {
+        tree.Put("a customer's name {i}".Bytes, "a customer's address {i}".Bytes)
+    }
+
+    tree.Put("a long value".Bytes, Filled("a customer's letter".Bytes, 9000))
+    pages.Commit(tables.Save(), true)
+    return disk.Held
+}
+
+test "no name of a table, no key and no value of a row stands in an encrypted file" {
+    mut files = List<Bytes>()
+    for room in [0, Encrypted()] {
+        files.Add(Words(room) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        })
+    }
+
+    for word in [
+        "the customers of a shop", "a customer's name 7", "a customer's address 7", "a customer's letter", "a long value", "state 01", "forced 1"
+    ] {
+        check(Holds(files[0], word.Bytes))
+        check(!Holds(files[1], word.Bytes))
+    }
+
+    // what it is and how large its pages are, everybody reads
+    check(Foreign(files[1]) == "" && PageOf(files[1]) == UsualPage())
+}

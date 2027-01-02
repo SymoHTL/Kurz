@@ -1,0 +1,97 @@
+// The words of the language as names, as operands and as members, and the names a variable cannot take.
+
+test "a core word is no name of a variable, a parameter, a function, a type or a value of an enum (L18, V9)" {
+    for word in ["if", "class", "static", "pub", "retry", "match"] {
+        check(Verdict("{word} = 1\nprint(1)\n") == "1 reserved-word")
+        check(Verdict("int {word} = 1\nprint(1)\n") == "1 reserved-word")
+        check(Verdict("print(1)\nvoid F(int {word}) \{\n}\nF(1)\n") == "2 reserved-word")
+        check(Verdict("print(1)\nint {word}() => 1\n") == "2 reserved-word")
+        check(Verdict("print(1)\ndata P(int {word})\n") == "2 reserved-word")
+        check(Verdict("print(1)\nenum Color \{ {word}, Red }\n") == "2 reserved-word")
+    }
+
+    check(Verdict("print(1)\nclass class \{\n}\n") == "2 reserved-word" && Verdict("extern \"C\" \{\n    int class(int n)\n}\n") == "2 reserved-word")
+    check(Verdict("for if in 0..3 \{\n    print(1)\n}\n") == "1 reserved-word")
+    // a modifier after `mut` is no name
+    check(Verdict("mut static = 1\nprint(1)\n") == "1 syntax")
+    check(Verdict("mut pub int N = 1\nprint(1)\n") == "1 syntax")
+    for word in ["static", "extern"] {
+        check(Verdict("mut {word} int N = 1\nprint(1)\n") == "1 not supported")
+    }
+}
+
+test "a core word where a value stands is syntax where it starts a form, reserved-word where a keyword of std/ has it, and else a name that is not found (L12, J9, V10)" {
+    for word in ["if", "class", "return", "for"] {
+        check(Verdict("x = {word}\nprint(x)\n") == "1 syntax")
+    }
+
+    for word in ["pub", "static", "virtual"] {
+        check(Verdict("x = {word}\nprint(x)\n") == "1 unknown-name")
+    }
+
+    check(Verdict("x = every\nprint(x)\n") == "1 reserved-word" && Verdict("x = [retry]\nprint(x)\n") == "1 reserved-word")
+}
+
+test "a word that a form alone reads is a name elsewhere, of a variable and of a type (L18, D22)" {
+    for word in ["within", "vouch", "union", "requires", "advance", "mock", "fields", "check"] {
+        check(Verdict("{word} = 1\nprint({word} + 1)\n") == "ok true")
+        check(Verdict("data {word}(int N)\nx = {word}(1)\nprint(x.N)\n") == "ok true")
+    }
+}
+
+test "a type whose name starts with a small letter is read as one, before a name, in angle brackets and as a parameter's type (L9, D1)" {
+    check(Verdict("data point(int X)\npoint p = point(1)\nList<point> all = [p]\nint Of(point q) => q.X\nprint(all.Count + Of(p))\n") == "ok true")
+    check(Verdict("class point(int X)\nprint(point(1).x)\n") == "2 unknown-name")
+    // a member of that name is none, after a `.` and after a `?.`
+    check(Verdict("data point(int X)\nclass Holder(point? point)\nHolder? k = Holder(point(1))\nprint(k?.point)\n") == "ok true")
+    // D22: a union with such a type in sight may have its cases on lines of their own
+    check(Verdict("class union(int N)\nunion Shape(\n    int,\n    string\n)\nShape s = 1\nprint(s)\nunion Make(\n    int n) => union(n)\nprint(Make(3).N)\n") == "ok true")
+}
+
+test "a type parameter and an enum may start with a small letter, and a type parameter's name is free outside its declaration, where no function has it (L9, T19, D18, D20, V9)" {
+    check(Verdict("item Of<item>(item x) => x\nprint(Of(2))\nitem = 3\nprint(item)\n") == "1 redeclared")
+    check(Verdict("int Of<item>(item x) => 1\nprint(Of(2))\n") == "ok true")
+    check(Verdict("int Of<item>(List<item> xs) \{\n    mut List<item> all = []\n    for x in xs \{\n        all.Add(x)\n    }\n\n    return all.Count\n}\nint F(int item) => item + 1\nprint(Of([1, 2]) + F(3))\n") == "ok true")
+    check(Verdict("data P<b>(b X) \{\n    pub b Get() => X\n}\nb = P(1)\nprint(b.Get() + b.X)\n") == "ok true")
+    check(Verdict("class P<b>(b X) \{\n    pub b Get() => X\n}\nint F() \{\n    b = P(1)\n    return b.Get()\n}\nprint(F())\n") == "ok true")
+    check(Verdict("data P<b>(b X) \{\n    pub int Get() => b.Made\n}\nprint(P(1).Get())\n") == "2 unknown-name")
+    check(Verdict("class Box<item, Other>(mut item One, Other Two) \{\n    pub item Get() => One\n}\nprint(Box<int, string>(1, \"a\").Get())\nitem = 2\nprint(item)\n") == "ok true")
+    check(Verdict("interface Named \{\n    string Name()\n}\nclass Dog : Named \{\n    pub string Name() => \"rex\"\n}\nstring Of<who: Named>(who x) => x.Name()\nprint(Of(Dog()))\n") == "ok true")
+    check(Verdict("item Of<\n    item\n>(item x) \{\n    item y = x\n    return y\n}\nitem Two<\n    item,\n    other\n>(item x, other z) \{\n    List<other> w = [z]\n    print(w.Count)\n    item y = x\n    return y\n}\nprint(Of(3))\nprint(Two(3, \"a\"))\n") == "ok true")
+    check(Verdict("item Twice<item>(item x, (item) => item f) =>\n    f(f(x))\nitem First<item>(List<item> xs) requires xs.Count > 0 \{\n    item one = xs[0]\n    return one\n}\nprint(Twice(2, (int x) => x + 1))\nprint(First([1]))\n") == "ok true")
+    check(Verdict("int Of<item, item>(item x) => 1\nprint(Of(2))\n") == "1 redeclared")
+    check(Verdict("enum held \{ A, B }\nheld h = held.A\nprint(match h \{\n    held.A => 1\n    held.B => 2\n})\n") == "ok true")
+    check(Verdict("flags held \{ A, B }\nheld h = held.A | held.B\nprint(h)\n") == "ok true")
+    check(Verdict("enum held \{ A, B }\nheld = 3\nprint(held)\n") == "2 redeclared")
+}
+
+test "a variable whose name starts with a capital is read, changed, captured and tested as any other (L9)" {
+    check(Verdict("mut Total = 2\nTotal = Total + 1\nprint(\"\{Total}\")\n") == "ok true")
+    check(Verdict("Total = 5\nF = () => Total + 1\nprint(F())\n") == "ok true")
+    check(Verdict("data P(int X)\nmut Pt = P(1)\nPt.X = 5\nprint(Pt.X)\n") == "ok true")
+    check(Verdict("mut Xs = [1, 2]\nXs.Add(3)\nXs[0] = 9\nprint(Xs[1] + Xs.Count)\n") == "ok true")
+    check(Verdict("Total = 2\nTotal = 3\nprint(Total)\n") == "2 assign-immutable" && Verdict("Total = 2\n") == "1 unused-variable")
+    check(Verdict("Total = 5\nprint(Total)\nint F() => Total\n") == "3 unknown-name")
+}
+
+test "a variable takes the name of no function, no type, no name every file sees and, at the outermost level, no type parameter of a function (V9, A17, F16, S13)" {
+    for name in ["total", "Total"] {
+        check(Verdict("int {name}() => 3\n{name} = 2\nprint({name})\n") == "2 redeclared")
+        check(Verdict("print(1)\nint {name}() => 3\nint F(int {name}) => 1\n") == "3 redeclared")
+        check(Verdict("print(1)\nint {name}() => 3\nfor {name} in [1] \{\n    print(1)\n}\n") == "3 redeclared")
+    }
+
+    check(Verdict("Total = 2\ndata Total(int X)\nprint(1)\n") == "1 redeclared")
+    for kind in ["class", "data"] {
+        check(ErrorText("{kind} Box<T>(T Item)\nBox = 1\nprint(Box)\n") == "`Box` is visible already (V9)")
+    }
+
+    check(ErrorText("T Same<T>(T x) => x\nSame = 1\nprint(Same)\n") == "`Same` is visible already (V9)")
+    check(Verdict("extern \"C\" \{\n    int abs(int n)\n}\nabs = 3\nprint(abs)\n") == "4 redeclared")
+    first = "print(First(1))\nT First<T>(T a) => a\n"
+    check(Verdict("{first}T = 3\nprint(T)\n") == "2 redeclared" && Verdict("{first}int T = 3\nprint(T)\n") == "2 redeclared")
+    check(Verdict("print(Thrice<2>())\nint Thrice<const int N>() => N * 3\nN = 3\nprint(N)\n") == "2 redeclared")
+    // inside a block, a loop and a function the name is free, and the parameters of a type reserve nothing
+    check(Verdict("{first}if true \{\n    T = 3\n    print(T)\n}\n") == "ok true" && Verdict("{first}for T in [1] \{\n    print(T)\n}\n") == "ok true")
+    check(Verdict("{first}void F() \{\n    T = 3\n    print(T)\n}\nF()\n") == "ok true" && Verdict("class Box<T>(T Item)\nT = 3\nprint(T + Box(1).Item)\n") == "ok true")
+}

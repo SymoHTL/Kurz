@@ -1,0 +1,16 @@
+// expect: error move-reachable at 16
+// allow: keywords
+// rules: J17
+
+keyword label <name n> <string text> {
+    n = text
+}
+
+label greeting "hi"
+
+void Take(move string s) {
+    print(s)
+}
+
+// a declared name is an immutable value of the top level, which `move` cannot end
+Take(move greeting)

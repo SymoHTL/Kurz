@@ -1,0 +1,21 @@
+// expect: output
+// | abc
+// | closed: Other
+// rules: S31
+
+// what a program wrote forced to the disk, and the same call through the handle a `Close` marked
+void | IoError Save() {
+    f = File.OpenOrCreate("flush-to-disk.txt")
+    f.Write("abc".Bytes)
+    f.FlushToDisk()
+    f.Close()
+    print(string.FromUtf8Lossy(File.ReadAll("flush-to-disk.txt")))
+    File.Delete("flush-to-disk.txt")
+    f.FlushToDisk() else {
+        IoError e => print("closed: {e.Kind}")
+    }
+}
+
+Save() else {
+    IoError e => print(e)
+}

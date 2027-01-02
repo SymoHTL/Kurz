@@ -1,0 +1,85 @@
+// expect: output
+// | 2
+// | [1, 5]
+// | [1]
+// | 2
+// | 2
+// | 2
+// | 2
+// | [1, 1]
+// rules: D16, M7
+
+// a `mut` method writes into the instance its call took its place in, to its end: an argument gives the variable `one` another instance, and
+// the method itself gives the place that the `mut` parameter `c` names another one; and an argument that reads the instance's field, as the
+// last call's does, keeps what it read while the method changes the field
+data P(List<int> Ns) {
+    pub mut int Up(int n) {
+        Ns.Add(n)
+        return Ns.Count
+    }
+
+    pub mut int UpIn(mut Cell c) {
+        c = Cell()
+        Ns.Add(7)
+        return Ns.Count
+    }
+
+    pub mut int Gone(Keeper k) {
+        k.C = Cell()
+        Ns.Add(7)
+        return Ns.Count
+    }
+
+    pub mut void All(P other) {
+        for n in other.Ns {
+            Ns.Add(n)
+        }
+    }
+}
+
+class Cell {
+    pub mut P A = P([1])
+}
+
+class Keeper {
+    pub mut Cell C = Cell()
+
+    pub int Go() => Run(mut C, this)
+
+    pub int Drop() => RunArgument(mut C, this)
+}
+
+data Pair(Cell Left, int N)
+
+int Reset(mut Cell c) {
+    c = Cell()
+    return 5
+}
+
+int ResetPair(mut Pair p) {
+    p = Pair(Cell(), 1)
+    return 5
+}
+
+int Dropped(Keeper k) {
+    k.C = Cell()
+    return 5
+}
+
+int Run(mut Cell c, Keeper k) => c.A.Gone(k)
+
+int RunArgument(mut Cell c, Keeper k) => c.A.Up(Dropped(k))
+
+mut one = Cell()
+kept = one
+print(one.A.Up(Reset(mut one)))
+print(kept.A.Ns)
+print(one.A.Ns)
+print(one.A.UpIn(mut one))
+print(Keeper().Go())
+print(Keeper().Drop())
+mut pair = Pair(Cell(), 1)
+print(pair.Left.A.Up(ResetPair(mut pair)))
+kept.A = P([1])
+kept.A.All(kept.A)
+print(kept.A.Ns)

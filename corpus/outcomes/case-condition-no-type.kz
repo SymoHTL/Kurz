@@ -1,0 +1,9 @@
+// expect: error case-condition at 7
+// rules: O12
+
+data NotFound
+
+// the case would stand for every call or for none, whatever a program writes
+int | NotFound when (1 < 2) Find(int id) => id
+
+print("not run")

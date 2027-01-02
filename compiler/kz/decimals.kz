@@ -1,0 +1,518 @@
+// ---- decimal (T2, T30) ------------------------------------------------------------------------------------------------------
+
+// A constant of `decimal`: its sign, which a zero can have, the 96 bits of its integer and its scale, the count of the digits after the
+// point, from 0 to 28.
+data Exact(bool Negative, List<long> Digits, int Scale)
+
+// T2: a constant of `decimal` as the IR writes it, the two words of `%kz.dec`: the low 64 bits of the integer, then its high 32 bits with
+// the scale in bits 48 to 55 and the sign in bit 63, as the C# emitter's `DecimalText` writes System.Decimal's bits.
+string ExactIr(Exact d) {
+    low = BitsIn(Wide(false, d.Digits), 64)
+    mut high = BigAdd(BigShiftRight(d.Digits, 64), BigShift(BigOf(long(d.Scale)), 48))
+    if d.Negative {
+        high = BigAdd(high, BigShift(BigOf(1), 63))
+    }
+
+    return "\{ i64 {WideText(Wide(false, low))}, i64 {WideText(Wide(false, high))} }"
+}
+
+// The constant whose IR is `ir` (ExactIr).
+Exact ExactOf(string ir) {
+    words = ir.Split(", i64 ")
+    low = BigDigits(After(words[0], 6))
+    high = BigDigits(words[1].Substring(0, words[1].Bytes.Count - 2))
+    above = BigShiftRight(high, 48)
+    mut long marks = 0
+    if above.Count > 0 {
+        marks = above[0]
+    }
+
+    return Exact(marks >= 32768, BigAdd(low, BigShift(BitsIn(Wide(false, high), 32), 64)), int(marks % 256))
+}
+
+// A8: the text of a constant of `decimal`, as many digits after the point as its scale says, which `decimal.Parse` reads back as the
+// same constant.
+string ExactText(Exact d) {
+    mut text = WideText(Wide(false, d.Digits))
+    if d.Scale > 0 {
+        while text.Bytes.Count <= d.Scale {
+            text = "0{text}"
+        }
+
+        point = text.Bytes.Count - d.Scale
+        text = "{text.Substring(0, point)}.{After(text, point)}"
+    }
+
+    if d.Negative {
+        return "-{text}"
+    }
+
+    return text
+}
+
+// The constant a text of a `decimal` writes (ExactText).
+Exact ExactFrom(string text) {
+    mut digits = text
+    if text.StartsWith("-") {
+        digits = After(text, 1)
+    }
+
+    halves = digits.Split(".")
+    mut scale = 0
+    if halves.Count > 1 {
+        scale = halves[1].Bytes.Count
+    }
+
+    return Exact(text.StartsWith("-"), BigDigits(string.Join("", halves)), scale)
+}
+
+// C4, C9: what tells a number of an arm from the others of its type, as the C# checker compares constants: a zero with a `-` is the zero
+// without one, and the zeros at the end of a `decimal` tell nothing.
+string LiteralKey(Value v) {
+    mut text = v.Ir
+    if IsDecimal(v.Type) {
+        d = ExactOf(v.Ir)
+        text = ExactText(d)
+        if d.Scale > 0 {
+            while text.EndsWith("0") {
+                text = text.Substring(0, text.Bytes.Count - 1)
+            }
+        }
+
+        if text.EndsWith(".") {
+            text = text.Substring(0, text.Bytes.Count - 1)
+        }
+
+        if text == "-0" {
+            text = "0"
+        }
+    } else if IsReal(v.Type) && text == "0x8000000000000000" {
+        text = "0x0000000000000000"
+    }
+
+    return "{TypeName(v.Type)} {text}"
+}
+
+// A constant of `decimal` as a value.
+Value ExactValue(Exact d) => Value(DecimalType(), ExactIr(d), true)
+
+// 10 to the `power`th.
+List<long> PowerOfTen(int power) {
+    mut List<long> big = BigOf(1)
+    for i in 0..<power {
+        big = BigMulAdd(big, 10, 0)
+    }
+
+    return big
+}
+
+// `num` over `den`, which is not 0, rounded half to even.
+List<long> BigRounded(List<long> num, List<long> den) {
+    quotient = BigQuotient(num, den)
+    rest = BigSub(num, BigProduct(quotient, den))
+    half = BigCompare(BigShift(rest, 1), den)
+    if half > 0 || (half == 0 && quotient.Count > 0 && quotient[0] % 2 == 1) {
+        return BigAdd(quotient, BigOf(1))
+    }
+
+    return quotient
+}
+
+// L11, L17: a real literal with the suffix `m`, or one a `decimal` reaches, as the C# checker's `decimal.TryParse` reads it: the digits it
+// writes, as many as fit 96 bits, the zeros at the end among them, rounded half to even (X7), its exponent moving the point
+// (PointMoved); past the range `constant-overflow`. A `-` before it turns its sign, a zero's too.
+Value | Fail DecimalLiteral(string written, int line) {
+    mut digits = written
+    if written.StartsWith("-") {
+        digits = After(written, 1)
+    }
+
+    match decimal.Parse(PointMoved(digits)) {
+        decimal d => {
+            read = ExactFrom("{d}")
+            return ExactValue(Exact(written.StartsWith("-"), read.Digits, read.Scale))
+        }
+        ParseError => return Fail(line, "constant-overflow", "the literal lies outside the range of `decimal` (T6, L11)")
+    }
+}
+
+// L11: a real literal where no real type is taken, read as its own type reads it, `constant-overflow` past the range.
+Value | Fail JudgedReal(Num n, int line) {
+    if n.Suffix == "m" {
+        return DecimalLiteral(n.Digits, line)
+    }
+
+    return Value(OwnRealType(n), RealIr(RealBits(n.Digits, n.Suffix == "f", line)), true)
+}
+
+// L11: the digits of a real literal with its exponent taken as a move of its point, `1.50e1` as `15.0` and `1e-3` as `0.001`; an exponent
+// of more than 9999 counts as 9999, as .NET's parser takes one.
+string PointMoved(string written) {
+    parts = written.Split("e")
+    if parts.Count == 1 {
+        return written
+    }
+
+    mut power = 0
+    for b in parts[1].Bytes {
+        if IsDigit(b) && power < 10000 {
+            power = power * 10 + int(b) - 48
+        }
+    }
+
+    if power > 9999 {
+        power = 9999
+    }
+
+    if parts[1].StartsWith("-") {
+        power = 0 - power
+    }
+
+    halves = parts[0].Split(".")
+    whole = string.Join("", halves)
+    point = halves[0].Bytes.Count + power
+    mut zeros = ""
+    if point <= 0 {
+        for i in point..<0 {
+            zeros = "{zeros}0"
+        }
+
+        return "0.{zeros}{whole}"
+    }
+
+    if point >= whole.Bytes.Count {
+        for i in whole.Bytes.Count..<point {
+            zeros = "{zeros}0"
+        }
+
+        return "{whole}{zeros}"
+    }
+
+    return "{whole.Substring(0, point)}.{After(whole, point)}"
+}
+
+// L10, L17: an integer literal a `decimal` reaches, `constant-overflow` past 96 bits.
+Value | Fail DecimalOfInteger(string digits, int line) {
+    w = WideOf(digits)
+    if BigBits(w.Magnitude) > 96 {
+        return Fail(line, "constant-overflow", "{digits} does not fit a `decimal` (T6)")
+    }
+
+    return ExactValue(Exact(w.Negative && w.Magnitude.Count > 0, w.Magnitude, 0))
+}
+
+// T2, T6: `decimal.MaxValue` and `decimal.MinValue`, 2 to the 96th less one and its negation.
+Value DecimalLimit(bool most) => ExactValue(Exact(!most, BigSub(BigShift(BigOf(1), 96), BigOf(1)), 0))
+
+// Whether a constant of a number is 0 (T25), an integer's or a `decimal`'s whatever its sign and its scale.
+bool IsZeroConstant(Value v) {
+    if IsDecimal(v.Type) {
+        return ExactOf(v.Ir).Digits.Count == 0
+    }
+
+    return v.Ir == "0"
+}
+
+// T6, T30: `+ - * / %` of two constants of `decimal`, the second not 0 for `/` and `%`, computed by this program's own `decimal`, whose
+// digits and scales are those the runtime gives the same operation when the program runs, `constant-overflow` where the result leaves the
+// range: where the exact one, rounded half to even at the scale 0, takes more than 96 bits. A remainder never does.
+Value | Fail DecimalFold(string op, Exact a, Exact b, int line) {
+    tensA = PowerOfTen(a.Scale)
+    tensB = PowerOfTen(b.Scale)
+    mut num = List<long>()
+    mut den = BigProduct(tensA, tensB)
+    if op == "+" || op == "-" {
+        sum = WideSum(Wide(a.Negative, BigProduct(a.Digits, tensB)), Wide(b.Negative != (op == "-"), BigProduct(b.Digits, tensA)))
+        num = sum.Magnitude
+    } else if op == "*" {
+        num = BigProduct(a.Digits, b.Digits)
+    } else if op == "/" {
+        num = BigProduct(a.Digits, tensB)
+        den = BigProduct(b.Digits, tensA)
+    }
+
+    if BigBits(BigRounded(num, den)) > 96 {
+        return Fail(line, "constant-overflow", "the result of `{op}` leaves the range of `decimal` (T6)")
+    }
+
+    // a constant's own text, which `decimal.Parse` always reads
+    m = decimal.Parse(ExactText(a)) else {
+        ParseError => 0m
+    }
+    n = decimal.Parse(ExactText(b)) else {
+        ParseError => 1m
+    }
+    result = match op {
+        "+" => m + n
+        "-" => m - n
+        "*" => (m * n)
+        "/" => m / n
+        else => m % n
+    }
+    return ExactValue(ExactFrom("{result}"))
+}
+
+// T18, T23, T30: `+ - * / %` and the comparisons of two numbers of which at least one is a `decimal`, the other widened where it is an
+// integer, as the C# checker's `Arithmetic` types them and its emitter's `DecimalArithmetic` writes them: a floating-point value beside
+// one, and any other type, is `type-mismatch`. Two constants of `decimal` are folded (DecimalFold), a constant zero as the divisor is
+// `constant-divide-by-zero`, and an integer constant beside one is computed when the program runs, as there. A result out of the range
+// raises `overflow` and a division by zero `divide-by-zero` in every build.
+Value | Fail DecimalOperation(Emit e, string op, Value left, Value right, bool leftKnown, bool rightKnown, int line) {
+    if !(IsInteger(left.Type) || IsDecimal(left.Type)) || !(IsInteger(right.Type) || IsDecimal(right.Type)) {
+        return Fail(line, "type-mismatch", "`{op}` takes no `{Written(left.Type)}` and `{Written(right.Type)}` (T18, T23)")
+    }
+
+    if !IsArithmetic(op) {
+        return Compare(e, op, ToDecimal(e, left), ToDecimal(e, right), DecimalType())
+    }
+
+    divides = op == "/" || op == "%"
+    if divides && rightKnown && right.Fixed && IsZeroConstant(right) {
+        return Fail(line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
+    }
+
+    if leftKnown && rightKnown && left.Fixed && right.Fixed && left.Type == right.Type {
+        return DecimalFold(op, ExactOf(left.Ir), ExactOf(right.Ir), line)
+    }
+
+    a = ToDecimal(e, left)
+    b = ToDecimal(e, right)
+    if divides {
+        // T25: the 96 bits of the divisor all zero, whatever its sign and its scale
+        digits = Got(e, "or i64 {DecimalLow(e, b.Ir)}, {Got(e, "and i64 {DecimalHigh(e, b.Ir)}, 4294967295")}")
+        fail = Label(e)
+        ok = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {digits}, 0")}, label %{fail}, label %{ok}")
+        Open(e, fail)
+        Raise(e, "divide-by-zero", line)
+        Open(e, ok)
+    }
+
+    return DecimalSum(e, op, a, b, line)
+}
+
+// T30: `+ - * / %` of two `decimal`s at run time, the divisor not 0, by the runtime's functions, `-` as the sum with the second's sign
+// turned: a result that leaves the range raises `overflow` in every build, and a remainder never does.
+Value DecimalSum(Emit e, string op, Value a, Value b, int line) {
+    mut second = b
+    if op == "-" {
+        second = NegatedDecimal(e, b)
+    }
+
+    name = match op {
+        "+" => "DecimalAdd"
+        "-" => "DecimalAdd"
+        "*" => "DecimalMultiply"
+        "/" => "DecimalDivide"
+        else => "DecimalRemainder"
+    }
+    low = NewSlot(e, "i64")
+    high = NewSlot(e, "i64")
+    given = "{DecimalWords(e, a.Ir)}, {DecimalWords(e, second.Ir)}, ptr {low}, ptr {high}"
+    if op == "%" {
+        Line(e, "  call void {Fn(e, "rt.common.{name}.")}({given})")
+    } else {
+        RaiseUnless(e, Got(e, "call i1 {Fn(e, "rt.common.{name}.")}({given})"), line)
+    }
+
+    return DecimalHeld(e, low, high)
+}
+
+// The low word of a `decimal`, the low 64 bits of its integer.
+string DecimalLow(Emit e, string ir) => Got(e, "extractvalue %kz.dec {ir}, 0")
+
+// The high word of a `decimal`, the high 32 bits of its integer, its scale and its sign.
+string DecimalHigh(Emit e, string ir) => Got(e, "extractvalue %kz.dec {ir}, 1")
+
+// The two words of a `decimal`, as a call of the runtime passes them.
+string DecimalWords(Emit e, string ir) {
+    low = DecimalLow(e, ir)
+    return "i64 {low}, i64 {DecimalHigh(e, ir)}"
+}
+
+// A `decimal` of its two words.
+Value DecimalOfWords(Emit e, string low, string high) {
+    half = Got(e, "insertvalue %kz.dec undef, i64 {low}, 0")
+    return Value(DecimalType(), Got(e, "insertvalue %kz.dec {half}, i64 {high}, 1"), false)
+}
+
+// The `decimal` whose two words a call of the runtime left in two slots.
+Value DecimalHeld(Emit e, string low, string high) {
+    first = Got(e, "load i64, ptr {low}")
+    return DecimalOfWords(e, first, Got(e, "load i64, ptr {high}"))
+}
+
+// T30: `-` of a `decimal`, its sign turned, a zero's too, which only this gives a sign; of a constant at the build.
+Value NegatedDecimal(Emit e, Value v) {
+    if v.Fixed {
+        d = ExactOf(v.Ir)
+        return ExactValue(Exact(!d.Negative, d.Digits, d.Scale))
+    }
+
+    low = DecimalLow(e, v.Ir)
+    return DecimalOfWords(e, low, Got(e, "xor i64 {DecimalHigh(e, v.Ir)}, -9223372036854775808"))
+}
+
+// T18, D3: the order of two `decimal`s by their values, an `i32` of -1, 0 or 1: 1.5 equals 1.50, and 0 equals -0.
+string DecimalOrder(Emit e, string left, string right) {
+    first = DecimalWords(e, left)
+    return Got(e, "call i32 {Fn(e, "rt.common.DecimalCompare.")}({first}, {DecimalWords(e, right)})")
+}
+
+// T23: a number as a `decimal`, an integer as its magnitude at the scale 0 with the sign of a negative one, a constant at the build.
+Value ToDecimal(Emit e, Value v) {
+    if IsDecimal(v.Type) {
+        return v
+    }
+
+    if v.Fixed {
+        w = ConstantOf(v)
+        return ExactValue(Exact(w.Negative, w.Magnitude, 0))
+    }
+
+    if !IsSigned(v.Type) {
+        unsigned = Widen(e, v, ULongType())
+        return DecimalOfWords(e, unsigned.Ir, "0")
+    }
+
+    wide = Widen(e, v, LongType())
+    negative = Got(e, "icmp slt i64 {wide.Ir}, 0")
+    // the smallest `long`'s bits are its magnitude
+    magnitude = Got(e, "select i1 {negative}, i64 {Got(e, "sub i64 0, {wide.Ir}")}, i64 {wide.Ir}")
+    return DecimalOfWords(e, magnitude, Got(e, "select i1 {negative}, i64 -9223372036854775808, i64 0"))
+}
+
+// T10, T23, T26: a conversion into or from `decimal`, as the C# checker's `ConvertNumber` and its emitter make it, a constant's at the
+// build: an integer as it is; a floating-point value by its exact binary value (DoubleAsExact, the runtime's `DecimalFromDouble`), which
+// NaN, an infinity and a value out of the range have none of, `constant-overflow` for a constant and `overflow` in every build; a
+// `decimal` into a floating-point type by the runtime's `DecimalToDouble`; and into an integer type its fraction dropped toward zero
+// (DecimalToInteger). A value that is no number is `type-mismatch`, and a constant of a floating-point type this compiler does not fold
+// is not read.
+Value | Fail DecimalConversion(Emit e, Call c, Expr x, Value v, Type target) {
+    if !IsNumberType(v.Type) && !IsDecimal(v.Type) {
+        return NotConverted(c.Line, v.Type, target)
+    }
+
+    known = KnownConstant(e, x)
+    if IsReal(v.Type) {
+        if known {
+            mut held = v.Ir
+            if !v.Fixed {
+                held = RealFolded(e, x, v.Type)
+            }
+
+            if held == "" {
+                return Unsupported(c.Line, "a conversion to a `decimal` of a real constant this compiler does not fold")
+            }
+
+            return DoubleAsExact(HexValue(held), c.Line)
+        }
+
+        wide = ToReal(e, v, DoubleType())
+        low = NewSlot(e, "i64")
+        high = NewSlot(e, "i64")
+        bits = Got(e, "bitcast double {wide.Ir} to i64")
+        RaiseUnless(e, Got(e, "call i1 {Fn(e, "rt.common.DecimalFromDouble.")}(i64 {bits}, ptr {low}, ptr {high})"), c.Line)
+        return DecimalHeld(e, low, high)
+    }
+
+    if IsDecimal(target) {
+        return ToDecimal(e, v)
+    }
+
+    if IsReal(target) {
+        wide = Got(e, "call double {Fn(e, "rt.common.DecimalToDouble.")}({DecimalWords(e, v.Ir)})")
+        if target == FloatType() {
+            return Value(target, Got(e, "fptrunc double {wide} to float"), false)
+        }
+
+        return Value(target, wide, false)
+    }
+
+    if known && v.Fixed {
+        d = ExactOf(v.Ir)
+        cut = Signed(d.Negative, BigQuotient(d.Digits, PowerOfTen(d.Scale)))
+        if !WideInRange(cut, target) {
+            return Fail(c.Line, "constant-overflow", "{WideText(cut)} does not fit {Article(target)} (T6)")
+        }
+
+        return Value(target, WideText(cut), true)
+    }
+
+    return DecimalToInteger(e, v, target, c.Line)
+}
+
+// T26: a constant `double`, or the `float` it holds, as a `decimal`: its exact binary value at the largest scale up to 28 whose digits fit
+// 96 bits, rounded half to even, its zeros at the end removed down to the scale 0, and a zero without a sign, as the C# checker's
+// `ToDecimal`; `constant-overflow` for NaN, an infinity and a magnitude of 2 to the 96th or more.
+Value | Fail DoubleAsExact(long bits, int line) {
+    field = int((bits >> 52) & 2047)
+    if field >= 1119 {
+        return Fail(line, "constant-overflow", "the value does not fit a `decimal` (T6)")
+    }
+
+    mut long mantissa = bits & 4503599627370495
+    mut power = -1074
+    if field > 0 {
+        mantissa = mantissa + 4503599627370496
+        power = field - 1075
+    }
+
+    mut num = BigOf(mantissa)
+    mut den = BigOf(1)
+    if power >= 0 {
+        num = BigShift(num, power)
+    } else {
+        den = BigShift(den, 0 - power)
+    }
+
+    mut scale = 28
+    mut digits = BigRounded(BigProduct(num, PowerOfTen(scale)), den)
+    while BigBits(digits) > 96 {
+        scale = scale - 1
+        digits = BigRounded(BigProduct(num, PowerOfTen(scale)), den)
+    }
+
+    if digits.Count == 0 {
+        return ExactValue(Exact(false, digits, 0))
+    }
+
+    mut text = WideText(Wide(false, digits))
+    while scale > 0 && text.EndsWith("0") {
+        text = text.Substring(0, text.Bytes.Count - 1)
+        scale = scale - 1
+    }
+
+    return ExactValue(Exact(bits < 0, BigDigits(text), scale))
+}
+
+// T26: a `decimal` as an integer at run time, its fraction dropped toward zero by the runtime's `DecimalTruncate`: a value out of the
+// type's range raises `overflow` in a test build and gives the type's nearest limit in a release build.
+Value DecimalToInteger(Emit e, Value v, Type target, int line) {
+    slot = NewSlot(e, "i64")
+    low = DecimalLow(e, v.Ir)
+    high = DecimalHigh(e, v.Ir)
+    narrow = Got(e, "call i1 {Fn(e, "rt.common.DecimalTruncate.")}(i64 {low}, i64 {high}, ptr {slot})")
+    magnitude = Got(e, "load i64, ptr {slot}")
+    negative = Got(e, "icmp slt i64 {high}, 0")
+    mut least = "0"
+    if IsSigned(target) {
+        least = After(Limit(target, false), 1)
+    }
+
+    limit = Got(e, "select i1 {negative}, i64 {least}, i64 {Limit(target, true)}")
+    within = Got(e, "and i1 {narrow}, {Got(e, "icmp ule i64 {magnitude}, {limit}")}")
+    mut value = Got(e, "select i1 {negative}, i64 {Got(e, "sub i64 0, {magnitude}")}, i64 {magnitude}")
+    t = Ir(target)
+    if Width(target) < 64 {
+        value = Got(e, "trunc i64 {value} to {t}")
+    }
+
+    if !e.Release {
+        RaiseUnless(e, within, line)
+        return Value(target, value, false)
+    }
+
+    bound = Got(e, "select i1 {negative}, {t} {Limit(target, false)}, {t} {Limit(target, true)}")
+    return Value(target, Got(e, "select i1 {within}, {t} {value}, {t} {bound}"), false)
+}

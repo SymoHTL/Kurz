@@ -1,0 +1,9 @@
+// expect: error syntax at 7
+// rules: D25
+
+data KeyAttribute : Attribute
+
+// `KeyAttribute` has no fields, so its value is the bare name
+data User([Key()] int Id)
+
+print(User(1).Id)

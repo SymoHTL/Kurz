@@ -1,0 +1,22 @@
+// expect: output
+// | [1 10, 1 12, 3 11]
+// | [2 21]
+// | [21]
+// | [20 0, 21 21, 22 0]
+// rules: Q3
+
+data Order(long Buyer, int Id)
+
+data Visit(int? Buyer, int Id)
+
+ids = [1, 2, 3]
+orders = [Order(1, 10), Order(3, 11), Order(1, 12)]
+visits = [Visit(null, 20), Visit(2, 21), Visit(null, 22)]
+
+// a value of the rows before the `join` widens to the type of the joined source's, an `int` to a `long`
+print(from i in ids join o in orders on o.Buyer == i select "{i} {o.Id}")
+
+// a side that is null pairs with nothing, with another null among it, and `join w?` keeps its row
+print(from i in ids join v in visits on v.Buyer == i select "{i} {v.Id}")
+print(from v in visits join w in visits on v.Buyer == w.Buyer select v.Id)
+print(from v in visits join w? in visits on v.Buyer == w.Buyer select "{v.Id} {w?.Id ?? 0}")

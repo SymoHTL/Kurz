@@ -1,0 +1,26 @@
+// expect: throws thrown at 8
+// rules: U29
+
+// a block's `escalate` hands the crash on to the block of the supervisor's own policy, with the stack that raised, whose trace the process ends with
+
+actor Child {
+    pub void Fail() {
+        throw "child fails"
+    }
+}
+
+actor Boss {
+    pub void Go() {
+        c = spawn Child() on crash (x) {
+            escalate
+        }
+        send c.Fail()
+    }
+}
+
+b = spawn Boss() on crash (x) {
+    escalate
+}
+send b.Go()
+Environment.Sleep(5s)
+print("after")

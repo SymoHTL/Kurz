@@ -1,0 +1,18 @@
+// expect: error move-reachable at 13
+// rules: U12
+
+// what a parameter written `mut` is assigned is held by the caller's variable, so that no `move` ends it
+
+class Cart(mut int Items)
+
+int Take(move Cart given) => given.Items
+
+int Refill(mut Cart cart) {
+    fresh = Cart(7)
+    cart = fresh
+    return Take(move fresh)
+}
+
+mut mine = Cart(5)
+print(Refill(mut mine))
+print(mine.Items)

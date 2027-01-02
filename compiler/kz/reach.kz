@@ -1,0 +1,480 @@
+// ---- what a test of a program reaches (chapter 20, Y23) -------------------------------------------------------------------------
+//
+// Of each test of a program a text (ReachText), so that no change between two programs that give a test the same one can change its result, as the C#
+// compiler's `Reach` makes it: this file alone decides that. A piece is one statement of the top level, held by its tokens, without its comments and its
+// lines. It uses every function and type whose name its tokens hold, whatever the name means there, and a name of an interface or a base uses every type
+// that names it as its own: so too many pieces are taken where a name is common, and a call through a function value, an interface, an override or a
+// message reaches each function it can run, since the value it goes through was made by code that names the function or its type. Read without a name are
+// what the program's start computes before every test, and what no name reaches (PieceKind.Held).
+
+// A statement of the top level as the parser met it (ParseProgram): its first token, and whether it went into the code that runs there.
+data TopAt(int At, bool Code)
+
+// What stands at the top level: code that runs there, which no test does and nothing it calls reads (Y2, F16); a function, a type or a keyword, which its
+// names reach; a test; and what every test uses: a value for the run, a cache, whose bounds the start computes, a use that declares a name (J17), a list
+// that uses fill and their entries (J12), state outside a function, the functions of a C library and an assert of a constant.
+enum PieceKind { Code, Named, Tested, Held }
+
+data PieceNames(PieceKind Kind, List<string> Names)
+
+// A piece: its file, the folder of the project in which its names mean what they do, the file of a `use` line (F10), its first and its last line there, the names
+// by which others use it and those its tokens hold, the digests of its text and of its lines, whether it can read a crash's place, and whether it can read
+// the program's own files as text.
+data ReachPiece(string File, string Home, int First, int Last, PieceNames Known, List<string> Names, Bytes Text, Bytes Lines, bool Places, bool Reads)
+
+// The pieces of a program in the order of its source, the pieces each one uses, those of every test, and the digest of its files whole. `Met` holds for each
+// piece the `Turn` that met it last.
+class PieceMap(List<ReachPiece> Pieces, List<List<int>> Uses, List<int> Held, Bytes Whole, mut List<int> Met, mut int Turn = 0)
+
+// The files of a program that compiles, to read what stands at the top level of each: `Said` holds the lines that say `pure` (WithoutPromises), `Words` a table for each of
+// them in their order, which holds nothing for a file that declares no keyword, and is an empty list before the first read, and `Holder` the one that holds the
+// keywords of them all (HandOn).
+class TopReader(List<Source> Sources, List<FilePart> Parts, Folders Inner, mut Map<string, int> Said, mut List<Keywords> Words, mut Keywords Holder)
+
+// What stands at the top level of a file: the cursor over its tokens as the parser reads them, the statements in their order, and the tokens the file writes of
+// each one and of each of its `use` lines.
+data FileTops(Cursor At, List<TopAt> Tops, List<List<Token>> Written, List<List<Token>> Uses)
+
+TopReader TopReaderOf(List<Source> sources) {
+    parts = Parts(sources)
+    inner = FoldersOf(sources, List<string>())
+    mut said = Map<string, int>()
+    if inner.Paths.Count > 1 {
+        ReadFolders(inner, sources, parts, List<string>(), mut said)
+    }
+
+    return TopReader(sources, parts, inner, said, List<Keywords>(), NoKeywords())
+}
+
+// The tokens of a file as the parser reads them, of which a piece holds what the file writes, `written`.
+List<Token> | Fail ReadTokens(TopReader files, int i, List<Token> written) {
+    if files.Inner.Paths.Count > 1 {
+        return InFolder(files.Inner, i)
+    }
+
+    mut said = files.Said
+    tokens = WithoutPromises(written, files.Parts[i].First, mut said)
+    files.Said = said
+    return tokens
+}
+
+// F10, J1: finds the keywords of the program's own files, which stand first, in those whose text has one.
+void | Fail FindWords(TopReader files) {
+    mut tokens = List<List<Token>>()
+    mut tables = List<Keywords>()
+    mut from = 0
+    for i in 0..<files.Sources.Count {
+        source = files.Sources[i]
+        if source.Folder != "" {
+            break
+        }
+
+        first = files.Parts[i].First
+        declares = source.Text.Count > 0 && PlaceOf(source.Text, "keyword ".Bytes, 0) >= 0
+        tokens.Add(declares ? ReadTokens(files, i, Lex(source.Text, first, MarkEnd(source.Text))) : [Token(Tk.End, "", first)])
+        words = NoKeywords()
+        words.Base = from
+        from = from + source.Text.Count + 1
+        tables.Add(words)
+    }
+
+    if tables.Count > 0 {
+        FindInFiles(tables, tokens, files.Sources, files.Parts)
+        files.Holder = tables[0]
+    }
+
+    files.Words = tables
+}
+
+FileTops | Fail TopsRead(TopReader files, int i, CountedTexts? counting = null) {
+    source = files.Sources[i]
+    first = files.Parts[i].First
+    written = Lex(source.Text, first, MarkEnd(source.Text))
+    tokens = ReadTokens(files, i, written)
+    if files.Words.Count == 0 {
+        FindWords(files)
+    }
+
+    words = NoKeywords()
+    words.Counting = counting
+    if i < files.Words.Count {
+        words.Files = files.Parts
+        words.Starts = files.Words[i].Starts
+        words.Base = files.Words[i].Base
+        HandOn(files.Holder, words)
+        files.Holder = words
+    }
+
+    TakeWords(words, tokens, files.Sources, first)
+    TakeNames(words, tokens)
+    c = FileReader(tokens, first, words)
+    mut numbered = 0
+    ParseProgram(c, mut numbered)
+    tops = words.Tops
+    mut uses = List<List<Token>>()
+    mut plain = List<Token>()
+    mut at = 0
+    mut deep = 0
+    while at < written.Count {
+        end = deep == 0 && IsWord(written[at], "use") && (at == 0 || Ends(written[at - 1])) ? UseEnd(written, at) : -1
+        if end > 0 {
+            uses.Add(written[at..end])
+            at = end + 1
+            continue
+        }
+
+        deep = deep + Nests(written[at])
+        plain.Add(written[at])
+        at = at + 1
+    }
+
+    mut each = List<List<Token>>()
+    at = 0
+    for k in 0..<tops.Count {
+        next = k + 1 < tops.Count ? tokens[tops[k + 1].At].At : source.Text.Count + 1
+        mut taken = List<Token>()
+        while at < plain.Count && plain[at].At < next {
+            taken.Add(plain[at])
+            at = at + 1
+        }
+
+        each.Add(taken)
+    }
+
+    return FileTops(c, tops, each, uses)
+}
+
+// The pieces of a program that compiles, `project` the text of its `project.kz`, or what an error keeps from being read.
+PieceMap | Fail ReachRead(List<Source> sources, Bytes project) {
+    files = TopReaderOf(sources)
+    mut pieces = List<ReachPiece>()
+    mut whole = Bytes()
+    for i in 0..<sources.Count {
+        source = sources[i]
+        if source.Folder != "" {
+            continue
+        }
+
+        whole.AddRange(Lengthed(source.Path.Bytes))
+        whole.AddRange(Lengthed(source.Text))
+        first = files.Parts[i].First
+        read = TopsRead(files, i)
+        c = read.At
+        mut own = List<ReachPiece>()
+        for used in read.Uses {
+            // a `use` line says what a name of its file means, so that each is a piece of every test (F10)
+            own.Add(PieceOf(source.Path, source.Path, used, first, PieceNames(PieceKind.Held, List<string>())))
+        }
+
+        for k in 0..<read.Tops.Count {
+            c.Pos = read.Tops[k].At
+            own.Add(PieceOf(source.Path, source.Inner, read.Written[k], first, PieceNamed(c, read.Tops[k])))
+        }
+
+        own.SortBy(p => p.First)
+        pieces.AddRange(own)
+    }
+
+    whole.AddRange(Lengthed(project))
+    mut declaring = Map<string, List<int>>()
+    mut held = List<int>()
+    mut met = List<int>()
+    for i in 0..<pieces.Count {
+        met.Add(0)
+        if pieces[i].Known.Kind == PieceKind.Held {
+            held.Add(i)
+        }
+
+        for name in pieces[i].Known.Names {
+            mut those = declaring[name] ?? List<int>()
+            those.Add(i)
+            declaring[name] = those
+        }
+    }
+
+    mut uses = List<List<int>>()
+    for piece in pieces {
+        mut used = List<int>()
+        for name in piece.Names {
+            used.AddRange(declaring[name] ?? List<int>())
+        }
+
+        uses.Add(used)
+    }
+
+    return PieceMap(pieces, uses, held, Sha256.Hash(whole), met)
+}
+
+// Bytes after their count, so that no two lists of texts are one run of bytes.
+Bytes Lengthed(Bytes text) {
+    mut made = "{text.Count}:".Bytes
+    made.AddRange(text)
+    return made
+}
+
+// The kind of the statement the cursor stands at, and the names by which other pieces use it. A declaration whose name is not found is one of every test.
+PieceNames PieceNamed(Cursor c, TopAt top) {
+    none = List<string>()
+    declared = c.Words.Starts["{c.Pos}"]
+    if declared != null {
+        return PieceNames(PieceKind.Named, [c.Words.All[declared].Word])
+    }
+
+    if StartsFilled(c) || (IsWord(Peek(c), "const") && IsWord(PeekAt(c, 1), "assert")) {
+        return PieceNames(PieceKind.Held, none)
+    }
+
+    if top.Code {
+        return PieceNames(PieceKind.Code, none)
+    }
+
+    if IsWord(Peek(c), "test") && IsString(PeekAt(c, 1)) {
+        return PieceNames(PieceKind.Tested, none)
+    }
+
+    if OpensCache(c) || StartsState(c) || StartsCBlock(c) || OpensRunValue(c) || StartsEntry(c) {
+        return PieceNames(PieceKind.Held, none)
+    }
+
+    mut at = 0
+    while PeekAt(c, at).Kind == Tk.Text || Has(["pub", "internal", "closed", "extern", "naked"], PeekAt(c, at).Text) {
+        at = at + 1
+    }
+
+    t = PeekAt(c, at)
+    if IsWord(t, "impl") {
+        // the interface and the type after `for`, each a name alone (BlockType)
+        return PieceNames(PieceKind.Named, [OutOfFolder(PeekAt(c, at + 1).Text), OutOfFolder(PeekAt(c, at + 3).Text)])
+    }
+
+    if t.Kind == Tk.Word && Has(["class", "interface", "actor", "data", "enum", "flags"], t.Text) || StartsUnion(c, at) {
+        return PieceNames(PieceKind.Named, BaseNames(c, at + 1))
+    }
+
+    n = TypeLength(c, at)
+    after = PeekAt(c, at + n + 1)
+    if n > 0 && PeekAt(c, at + n).Kind == Tk.Word && (IsSign(after, "(") || IsSign(after, "<")) {
+        return PieceNames(PieceKind.Named, [OutOfFolder(PeekAt(c, at + n).Text)])
+    }
+
+    return PieceNames(PieceKind.Held, none)
+}
+
+// The name of a type, `at` tokens on, and those of its base and its interfaces (K6, K10, K21, D7).
+List<string> BaseNames(Cursor c, int at) {
+    mut names = [OutOfFolder(PeekAt(c, at).Text)]
+    mut k = PastPair(c, PastPair(c, at + 1, "<", ">"), "(", ")")
+    if !IsSign(PeekAt(c, k), ":") {
+        return names
+    }
+
+    mut more = true
+    while more {
+        k = k + 1
+        k = k + NewlinesAt(c, k) // L4
+        names.Add(OutOfFolder(PeekAt(c, k).Text))
+        k = PastPair(c, k + TypeLength(c, k), "(", ")")
+        more = IsSign(PeekAt(c, k), ",")
+    }
+
+    return names
+}
+
+// The place after the sign that closes the pair opened `at` tokens on, and `at` where none opens there.
+int PastPair(Cursor c, int at, string opens, string closes) {
+    if !IsSign(PeekAt(c, at), opens) {
+        return at
+    }
+
+    mut k = at
+    mut deep = 0
+    while PeekAt(c, k).Kind != Tk.End {
+        if IsSign(PeekAt(c, k), opens) {
+            deep = deep + 1
+        } else if IsSign(PeekAt(c, k), closes) {
+            deep = deep - 1
+            if deep == 0 {
+                return k + 1
+            }
+        }
+
+        k = k + 1
+    }
+
+    return k
+}
+
+// The piece of the tokens of a file whose first line is `first` of the program. A space stands in its text where one or a comment stands in the source, since
+// the text of a failed `check` has one there (Y6), and a line break, which can end a statement (L2), once for all in a row.
+ReachPiece PieceOf(string file, string home, List<Token> tokens, int first, PieceNames known) {
+    mut text = Bytes()
+    mut lines = List<string>()
+    mut names = Map<string, int>()
+    mut end = 0
+    mut from = 0
+    mut to = 0
+    mut broken = false
+    mut reads = false
+    for t in tokens {
+        if Ends(t) {
+            broken = text.Count > 0
+            continue
+        }
+
+        if broken {
+            text.Add(10)
+        } else if text.Count > 0 && t.At > end {
+            text.Add(32)
+        }
+
+        broken = false
+        written = (t.Raw?.Text ?? t.Text).Replace("\r\n", "\n") // L1
+        text.AddRange(written.Bytes)
+        end = EndOf(t)
+        to = t.Line - first + 1
+        from = from == 0 ? to : from
+        lines.Add("{to}")
+        if t.Kind == Tk.Word {
+            names[t.Text] = 1
+        } else if t.Kind == Tk.Text || t.Kind == Tk.Template || t.Kind == Tk.Asm {
+            NamesWithin(written, mut names) // a hole holds code (L6)
+            reads = reads || written.ToLower().Contains(".kz")
+        }
+    }
+
+    mut all = List<string>()
+    for name, held in names {
+        all.Add(name)
+    }
+
+    // the names by which code gets a crash and with it the line and the file that raised it (U30, U46), so that a moved line can change what it computes, and
+    // those by which code reads a file or a folder or runs a program, each of which can read the program's own files by a path made as it runs
+    places = names.ContainsKey("attempt") || names.ContainsKey("crash") || names.ContainsKey("Crashed") || names.ContainsKey("Place")
+    reads = reads || names.ContainsKey("File") || names.ContainsKey("Directory") || names.ContainsKey("Command")
+    return ReachPiece(file, home, from, to, known, all, Sha256.Hash(text), Sha256.Hash("{file}:{string.Join(",", lines)}".Bytes), places, reads)
+}
+
+// Each run of letters, digits and `_` in a text, and one after a backslash without its first letter too, which can be the escape's.
+void NamesWithin(string text, mut Map<string, int> names) {
+    bytes = text.Bytes
+    mut at = 0
+    while at < bytes.Count {
+        start = at
+        while at < bytes.Count && (IsLetter(bytes[at]) || IsDigit(bytes[at]) || bytes[at] == 95) {
+            at = at + 1
+        }
+
+        if at > start {
+            names[text.Substring(start, at - start)] = 1
+            if start > 0 && bytes[start - 1] == 92 {
+                names[text.Substring(start + 1, at - start - 1)] = 1
+            }
+        }
+
+        at = at + 1
+    }
+}
+
+// The text of what the test reaches, a hash in hexadecimal: its own piece and its row, and every piece they use, through the pieces those use, in the order of
+// the source. The lines of all of them stand in it where one can read a crash's place, and the whole program where one can read a file of it. "" for a
+// test whose piece is not found, so that it runs.
+string ReachText(PieceMap reach, TestEntry test) {
+    match test.Sample {
+        DocSample sample => return ReachOfSample(reach, sample)
+        null => {}
+    }
+
+    mut own = -1
+    for i in 0..<reach.Pieces.Count {
+        p = reach.Pieces[i]
+        if p.Known.Kind == PieceKind.Tested && p.File == test.File && p.First <= test.Own && test.Own <= p.Last {
+            own = i
+        }
+    }
+
+    if own < 0 {
+        return ""
+    }
+
+    mut text = Lengthed(test.File.Bytes)
+    text.AddRange(Lengthed(test.Written.Bytes))
+    text.AddRange(Lengthed(RowText(test).Bytes))
+    return ReachedText(reach, reach.Pieces[own], reach.Uses[own], text, false)
+}
+
+// Y19: that of a sample of documentation, which its file, its text and its mark stand for, with what its text names; the whole program for one that expects an error.
+string ReachOfSample(PieceMap reach, DocSample sample) {
+    mut home = ""
+    mut text = Lengthed("sample".Bytes)
+    for p in reach.Pieces {
+        if p.File == sample.File && p.Home == p.File {
+            text.AddRange(p.Text) // a `use` line
+        } else if p.File == sample.File {
+            home = p.Home
+        }
+    }
+
+    tokens = Lex(sample.Text.Bytes, sample.Line + 1, 0) else {
+        Fail => List<Token>() // no Kurz: its text says all
+    }
+    own = PieceOf(sample.File, home, tokens, 1, PieceNames(PieceKind.Tested, List<string>()))
+    mut uses = List<int>()
+    for i in 0..<reach.Pieces.Count {
+        for name in reach.Pieces[i].Known.Names {
+            if own.Names.Contains(name) {
+                uses.Add(i)
+            }
+        }
+    }
+
+    for part in [home, sample.Text, sample.Id, sample.Problem] {
+        text.AddRange(Lengthed(part.Bytes))
+    }
+
+    return ReachedText(reach, own, uses, text, sample.Id != "")
+}
+
+// The hash of `head`, the piece `own` and every piece that `uses` lead to, with the files of the program whole where `all` holds.
+string ReachedText(PieceMap reach, ReachPiece own, List<int> uses, Bytes head, bool all) {
+    reach.Turn = reach.Turn + 1
+    mut open = reach.Held
+    open.AddRange(uses)
+    while open.Count > 0 {
+        i = open[open.Count - 1]
+        open.RemoveAt(open.Count - 1)
+        if reach.Met[i] != reach.Turn {
+            reach.Met[i] = reach.Turn
+            for next in reach.Uses[i] {
+                if reach.Met[next] != reach.Turn {
+                    open.Add(next)
+                }
+            }
+        }
+    }
+
+    mut text = head
+    text.AddRange(own.Text)
+    mut lines = own.Lines
+    mut places = own.Places
+    mut reads = own.Reads || all
+    for i in 0..<reach.Pieces.Count {
+        if reach.Met[i] == reach.Turn {
+            p = reach.Pieces[i]
+            text.AddRange(Lengthed(p.Home.Bytes))
+            text.AddRange(p.Text)
+            lines.AddRange(p.Lines)
+            places = places || p.Places
+            reads = reads || p.Reads
+        }
+    }
+
+    if places {
+        text.AddRange(Lengthed(lines))
+    }
+
+    if reads {
+        text.AddRange(reach.Whole)
+    }
+
+    return Hex.Encode(Sha256.Hash(text))
+}

@@ -1,0 +1,99 @@
+// ---- the library that the compiler holds (own-library.kz) ---------------------------------------------------------------------
+
+LibraryFor Asked(bool release = false, string allocator = "", string? target = null, string compiler = "/bin/kurz", string clang = "/bin/clang-23", string stamps = "1 2") => LibraryFor(release, allocator, target, compiler, clang, stamps)
+
+test "a library is kept for each build, allocator, machine, compiler and clang, and another size or time of either makes another (issue 31)" {
+    asked = [Asked(), Asked(release: true), Asked(allocator: "fenced"), Asked(allocator: "counted 100"), Asked(target: "linux-arm64"), Asked(compiler: "/opt/kurz"), Asked(clang: "/opt/clang-23"), Asked(stamps: "1 3")]
+    mut keys = List<string>()
+    for one in asked {
+        key = LibraryKey(one)
+        check(key.Bytes.Count == 32 && !keys.Contains(key) && LibraryKey(one) == key)
+        keys.Add(key)
+    }
+
+    // an older and a newer one of one compiler have the same owner, and no other two have
+    check(LibraryOwner(asked[0]) == LibraryOwner(asked[7]))
+    for i in 1..<7 {
+        check(LibraryOwner(asked[0]) != LibraryOwner(asked[i]))
+    }
+}
+
+bool | IoError LibraryHeld(string folder, string owner) {
+    Directory.Create("{folder}/runtime.o.names")
+    File.WriteAll("{folder}/runtime.ll", "x".Bytes)
+    File.WriteAll("{folder}/of", owner.Bytes)
+    return true
+}
+
+test "a new library takes the place of the older one of its compiler and build, and of no other (issue 31)" {
+    windows = HostIsWindows()
+    root = PlacesFolder("library")
+    owner = LibraryOwner(Asked())
+    kept = ["library-new", "library-other", "place-old", "elsewhere"]
+    for name in kept {
+        check(LibraryHeld("{root}/{name}", name == "library-other" ? LibraryOwner(Asked(release: true)) : owner) else { IoError => false })
+    }
+
+    check(LibraryHeld("{root}/library-old", owner) else { IoError => false })
+    OlderGone(root, "{root}/library-new", owner, windows)
+    check(NamesIn(root) == "elsewhere library-new library-other place-old")
+    FolderGone(root, windows)
+}
+
+test "the folder of a kept library is told by its name and the lines of its owner, and a folder of a person's own is none (issue 31)" {
+    root = PlacesFolder("library")
+    owner = LibraryOwner(Asked())
+    kept = "{root}/library-{LibraryKey(Asked())}"
+    for folder in [kept, "{root}/library-x", "{root}/library-{LibraryKey(Asked())}0", "{root}/library-{LibraryKey(Asked()).Substring(0, 31)}X", "{root}/elsewhere"] {
+        check(LibraryHeld(folder, owner) else { IoError => false })
+        check(LibraryFolderOf("{folder}/runtime.o") == (folder == kept ? kept : ""))
+    }
+
+    bare = "{root}/library-{LibraryKey(Asked(release: true))}"
+    check(FolderMade(bare) && LibraryFolderOf("{bare}/runtime.o") == "" && LibraryFolderOf("runtime.o") == "")
+    FolderGone(root, HostIsWindows())
+}
+
+bool FolderMade(string path) => match Directory.Create(path) {
+    IoError => false
+    else => true
+}
+
+string Taken(string made, string folder) => match LibraryNamed(made, folder) {
+    IoError => "refused"
+    else => "named"
+}
+
+bool | IoError TextLost(string folder) {
+    File.Delete("{folder}/runtime.ll")
+    return true
+}
+
+string | IoError WrittenStamp(string path, string text) {
+    File.WriteAll(path, text.Bytes)
+    return StampOf(path)
+}
+
+test "a library takes its name from a folder that lost the text, and from no folder that has it (issue 31)" {
+    windows = HostIsWindows()
+    root = PlacesFolder("library")
+    owner = LibraryOwner(Asked())
+    check(LibraryHeld("{root}/first", owner) else { IoError => false })
+    check(Taken("{root}/first", "{root}/kept") == "named" && NamesIn(root) == "kept")
+
+    // what is left of a library whose text a cleaner of the cache took goes beside the new one, into the place of the command
+    check(TextLost("{root}/kept") else { IoError => false })
+    check(LibraryHeld("{root}/second", owner) else { IoError => false })
+    check(Taken("{root}/second", "{root}/kept") == "named" && NamesIn(root) == "kept second-before" && IsThere("{root}/kept/runtime.ll"))
+
+    check(LibraryHeld("{root}/third", owner) else { IoError => false })
+    check(Taken("{root}/third", "{root}/kept") == "refused" && NamesIn(root) == "kept second-before third")
+    FolderGone(root, windows)
+}
+
+test "a file whose size and time cannot be read has no stamp, and one that can has its own (issue 31)" {
+    root = PlacesFolder("library")
+    check(FolderMade(root) && StampOf("{root}/none") == "")
+    check((WrittenStamp("{root}/some", "abc") else { IoError => "" }).StartsWith("3 "))
+    FolderGone(root, HostIsWindows())
+}

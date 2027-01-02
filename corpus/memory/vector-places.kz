@@ -1,0 +1,80 @@
+// expect: output
+// | 9900 7 1000
+// | 147
+// | 2 5 4
+// | 6 7
+// | lanes 8
+// | nothing
+// | 10
+// | 11
+// rules: R18
+
+// a vector is a value as a number is and stands wherever one does: an item of a list that grows, is shared and changed, the value of a map, a field
+// of a `data` value after a byte and of a class, a case of a union, a value that may be `null`, the argument of a generic function, and a variable
+// that a lambda reads
+data Row(byte Id, Vector256<int> Lanes)
+
+class Holder(Vector64<int> first) {
+    mut Vector64<int> lanes = first
+
+    pub void Set(int n) {
+        lanes = Vector64.Create(n)
+    }
+
+    pub int Last() => lanes.GetElement(1)
+}
+
+int | Vector128<int> Either(int n) => match n {
+    0 => 1
+    else => Vector128.Create(n)
+}
+
+Vector256<int>? Maybe(int n) => n > 0 ? Vector256.Create(n) : null
+
+T Same<T>(T x) => x
+
+mut xs = List<Vector256<int>>()
+for i in 0..<100 {
+    xs.Add(Vector256.Create(i))
+}
+
+mut sum = 0
+for x in xs {
+    sum = sum + x.GetElement(0) + x.GetElement(7)
+}
+
+shared = xs
+xs[7] = Vector256.Create(1000)
+print("{sum} {shared[7].GetElement(7)} {xs[7].GetElement(7)}")
+
+mut counts = Map<string, Vector128<int>>()
+for i in 0..<50 {
+    counts["key {i}"] = Vector128.Create(i * 3)
+}
+
+found = counts["key 49"]
+if found != null {
+    print(found.GetElement(3))
+}
+
+rows = [Row(byte(1), Vector256.Create(4)), Row(byte(2), Vector256.Create(5))]
+print("{rows[1].Id} {rows[1].Lanes.GetElement(7)} {rows[0].Lanes.GetElement(7)}")
+mut held = Holder(Vector64.Create(6))
+before = held.Last()
+held.Set(7)
+print("{before} {held.Last()}")
+match Either(8) {
+    int one => print("one {one}")
+    Vector128<int> v => print("lanes {v.GetElement(3)}")
+}
+
+maybe = Maybe(0)
+if maybe == null {
+    print("nothing")
+}
+
+ten = Vector256.Create(10)
+print(Same(ten).GetElement(7))
+eleven = Vector64.Create(11)
+() => int read = () => eleven.GetElement(1)
+print(read())

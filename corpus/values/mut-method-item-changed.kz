@@ -1,0 +1,15 @@
+// expect: error changed-while-held at 14
+// rules: M7
+
+// the `mut` method after `?.` works in the item where it stands, so a copied type, `P?`, is no copy there: the list is taken as `mut` by the same
+// call, which would leave the method an item of a list that is gone
+data P(int X) {
+    pub mut int Up(mut List<P?> items) {
+        items = []
+        X = 9
+        return X
+    }
+}
+mut List<P?> all = [P(1)]
+got = all[0]?.Up(mut all)
+print(got ?? 0)

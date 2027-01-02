@@ -1,0 +1,12 @@
+// expect: output
+// | Money { Cents = 5 }
+// | euros
+// rules: D16
+
+data Money(int Cents) {
+    // a `static` method named `Text` gives the type no text, since it takes no value
+    pub static string Text() => "euros"
+}
+
+print(Money(5))
+print(Money.Text())

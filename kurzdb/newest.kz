@@ -1,0 +1,34 @@
+// Whether a state is still the newest one, which a worker asks before it runs a block on the state that it kept from the block before. Actors share no memory
+// but these numbers. A message that says so could not do it: past the time limit of its chain it is dropped (U37), and the worker would read an old state.
+
+// How many changes of a store are in, in this program. It is one number for all its stores: a change of another one costs a worker one message to its keeper.
+static mut long changesIn = 0
+
+// Each keeper calls this once a commit is in, on the disk too where it waits for that, and where the disk refused one, before anybody hears of it: who heard
+// how a commit ended, or that nobody can say so, and then asks a worker, comes there behind this. Up to here a worker goes on with the state before, and one
+// that asks the keeper gets the same state, so no read waits for the disk.
+void ChangeIsIn() {
+    raw {
+        AtomicLong.FromPtr(&changesIn).FetchAdd(1L, MemoryOrder.AcqRel)
+    }
+}
+
+long ChangesIn() {
+    raw {
+        return AtomicLong.FromPtr(&changesIn).Load(MemoryOrder.Acquire)
+    }
+}
+
+static mut long placesGiven = 0
+thread static mut long placeHere = -1
+
+// a number from 0 on for each thread that asks
+long PlaceOfThread() {
+    raw {
+        if placeHere < 0L {
+            placeHere = AtomicLong.FromPtr(&placesGiven).FetchAdd(1L, MemoryOrder.Relaxed)
+        }
+
+        return placeHere
+    }
+}

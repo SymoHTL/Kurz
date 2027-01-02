@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The compiler as a library: source text, lexer, parser and the syntax tree. The test project
+       references it. -->
+  <PropertyGroup>
+    <RootNamespace>Kurz.Compiler</RootNamespace>
+    <AssemblyName>Kurz.Compiler</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kurz.Compiler.Tests" />
+  </ItemGroup>
+
+  <!-- The runtime's Kurz, carried in the compiler (design record, section 2): every file under
+       runtime/ at the top of the repository, by its path from there, runtime/common/runtime.kz; and the
+       standard library's, every file under std/, of which the
+       compiler reads the one file std/std.kz (design record, section 2, an assumption there). -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../runtime/**/*.kz" LogicalName="runtime/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../std/**/*.kz" LogicalName="std/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

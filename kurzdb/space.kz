@@ -1,0 +1,660 @@
+// Which pages of the file are in use, a bit for each, and where the pages of these bits stand, themselves pages of the file: `places`. A head names
+// one of them itself; the references of more stand on the pages `tops`, and where one of those does not hold them all, the references of the tops
+// on the page `root`. A commit writes the pages of bits that changed and what points at them, or none of them where its head can name the pages whose bit
+// is another than there (`Turned`). What the state being made took and let go of is undone by `Undo`, and stands from `Settle` on. The first `Fixed` pages
+// of the file have their places for good, and no map gives one of them out.
+class Space(int PageBytes, int Fixed) {
+    // the state being made uses the page
+    mut Bytes used = []
+    // A state before the one being made uses the page, and that one does not: it is free once nobody asks for such a state any more.
+    mut Bytes leaving = []
+    // The page was taken since the last force, so no state that an opening can fall back to uses it.
+    mut Bytes young = []
+    // Those pages: the ones that were taken since the force began that is under way, whose bit stands in `recent`, and the ones before that. A page that was
+    // free again meanwhile can be among both.
+    mut List<long> born = []
+    mut List<long> bornBefore = []
+    mut Bytes recent = []
+    // The pages whose bit stands in `leaving`. Those that were young when they were dropped do not wait for a force: the nodes above a leaf are written by each
+    // commit, and the disk would get every one of their copies.
+    Unneeded old = Unneeded()
+    Unneeded brief = Unneeded()
+    // The bit of the page is another than the map on the disk has it. Commits go round among the places that each lets go of for the one after it, so these stay
+    // few however many there are. `touched` has each of them, and others whose bit turned back.
+    mut Bytes other = []
+    mut List<long> touched = []
+    // those there were before the state being made wrote the map, or `null` where it did not
+    mut List<long>? turnedBefore = null
+    // whether the map has to be written, since it is to stand at another place or has fewer pages
+    mut bool moves = false
+    // the pages the state being made took
+    mut List<long> taken = []
+    // the commit of the last state that was forced since the map was read, -1 before one
+    mut long forced = -1L
+    mut Placement map = NoPlacement()
+    mut Placement stood = NoPlacement()
+    // whether a page of bits differs from the one on the disk
+    mut List<bool> changed = []
+    mut long count = 0L
+    mut long stoodCount = 0L
+    // no page before this one is free
+    mut long looked = 0L
+
+    // the pages the file has
+    pub long Count => count
+
+    // the page the map is read from, and how many pages of bits it has
+    pub PageRef Map => map.Bits == 1 ? map.Places[0] : map.Tops.Count == 1 ? map.Tops[0] : map.Root
+
+    pub long MapBits => long(map.Bits)
+
+    // how many pages no state being made can take, since a state before it uses them
+    pub int Waiting => old.Count + brief.Count
+
+    // how many pages the map takes
+    pub int Own => map.Bits + map.Tops.Count + (map.Root.Page == 0L ? 0 : 1)
+
+    // a file of `pages` pages, the new ones free
+    pub void Grow(long pages) {
+        while long(used.Count) * 8L < pages {
+            for i in 0..<PageBytes {
+                used.Add(0)
+                leaving.Add(0)
+                young.Add(0)
+                recent.Add(0)
+                other.Add(0)
+            }
+
+            changed.Add(true)
+        }
+
+        count = pages
+    }
+
+    // how many pages of bits the file's pages need
+    int Parts => int((count + long(BitsIn(PageBytes)) - 1L) / long(BitsIn(PageBytes)))
+
+    int Part(long page) => int(page / long(BitsIn(PageBytes)))
+
+    int ByteOf(long page) => int(page / 8L)
+
+    int BitOf(long page) => 1 << int(page & 7L)
+
+    pub bool Uses(long page) => page < count && (int(used[ByteOf(page)]) & BitOf(page)) != 0
+
+    bool IsSet(long page) => (int(used[ByteOf(page)]) & BitOf(page)) != 0
+
+    void Set(long page) {
+        if !IsSet(page) {
+            used[ByteOf(page)] = byte(int(used[ByteOf(page)]) ^ BitOf(page))
+            Turn(page)
+        }
+    }
+
+    void Unset(long page) {
+        if IsSet(page) {
+            used[ByteOf(page)] = byte(int(used[ByteOf(page)]) ^ BitOf(page))
+            Turn(page)
+        }
+    }
+
+    void Turn(long page) {
+        other[ByteOf(page)] = byte(int(other[ByteOf(page)]) ^ BitOf(page))
+        touched.Add(page)
+        changed[Part(page)] = true
+    }
+
+    // The pages whose bit is another than the map on the disk has it.
+    pub List<long> Turned() {
+        mut turned = List<long>()
+        for page in touched {
+            if (int(other[ByteOf(page)]) & BitOf(page)) != 0 {
+                other[ByteOf(page)] = byte(int(other[ByteOf(page)]) ^ BitOf(page))
+                turned.Add(page)
+            }
+        }
+
+        for page in turned {
+            other[ByteOf(page)] = byte(int(other[ByteOf(page)]) ^ BitOf(page))
+        }
+
+        touched = turned
+        return turned
+    }
+
+    // The map has these pages the other way round than its pages on the disk, as a head says.
+    pub void TurnAll(List<long> pages) {
+        for page in pages {
+            used[ByteOf(page)] = byte(int(used[ByteOf(page)]) ^ BitOf(page))
+            Turn(page)
+        }
+    }
+
+    // The map on the disk says of each page what this one does.
+    pub void TurnNone() {
+        for page in Turned() {
+            other[ByteOf(page)] = byte(int(other[ByteOf(page)]) ^ BitOf(page))
+        }
+
+        touched = []
+    }
+
+    // that the map on the disk is of no use to the state being made, whatever its head can say
+    pub bool Moves => moves
+
+    void Stay(long page) {
+        leaving[ByteOf(page)] = byte(int(leaving[ByteOf(page)]) & (255 - BitOf(page)))
+    }
+
+    bool IsYoung(long page) => (int(young[ByteOf(page)]) & BitOf(page)) != 0
+
+    void Born(long page) {
+        young[ByteOf(page)] = byte(int(young[ByteOf(page)]) | BitOf(page))
+        if (int(recent[ByteOf(page)]) & BitOf(page)) == 0 {
+            recent[ByteOf(page)] = byte(int(recent[ByteOf(page)]) | BitOf(page))
+            born.Add(page)
+        }
+    }
+
+    long Taken(long page) {
+        Set(page)
+        Born(page)
+        taken.Add(page)
+        looked = page + 1L
+        return page
+    }
+
+    // The page is in use and no commit writes it: those whose places are fixed, and those of the list of the state an opening found.
+    pub void Use(long page) => Set(page)
+
+    // A free page, in use from now on: the first there is, or a new one at the end of the file.
+    pub long Take() {
+        mut at = looked
+        while at < count {
+            full = int(used[ByteOf(at)]) | int(leaving[ByteOf(at)])
+            if full == 255 {
+                at = (at / 8L + 1L) * 8L
+            } else if (full & BitOf(at)) != 0 {
+                at = at + 1L
+            } else {
+                return Taken(at)
+            }
+        }
+
+        Grow(count + 1L)
+        return Taken(count - 1L)
+    }
+
+    // How many pages the state being made uses from this one on.
+    pub long UsedFrom(long first) {
+        mut n = 0L
+        mut page = first
+        while page < count {
+            if (page & 7L) == 0L && int(used[ByteOf(page)]) == 0 {
+                page = page + 8L
+                continue
+            }
+
+            n = n + (Uses(page) ? 1L : 0L)
+            page = page + 1L
+        }
+
+        return n
+    }
+
+    // The page behind the last one that any state uses.
+    pub long End() {
+        mut end = count
+        while end > 0L {
+            at = end - 1L
+            some = int(used[ByteOf(at)]) | int(leaving[ByteOf(at)])
+            if (some & BitOf(at)) != 0 {
+                return end
+            }
+
+            end = some == 0 ? at / 8L * 8L : at
+        }
+
+        return end
+    }
+
+    // The next commit writes each page of the map that stands on `goal` or behind it at another place. Gives whether there is one.
+    pub bool Away(long goal) {
+        mut any = false
+        for i in 0..<map.Bits {
+            t = i / RefsIn(PageBytes)
+            over = t < map.Tops.Count && map.Tops[t].Page >= goal
+            if map.Places[i].Page >= goal || over || map.Root.Page >= goal {
+                changed[i] = true
+                any = true
+            }
+        }
+
+        moves = moves || any
+        return any
+    }
+
+    // The file of the state being made ends behind the last page that any state uses, and what the map had for the rest goes. Asked before the state takes
+    // or drops a page.
+    pub void Shorten() requires taken.Count == 0 && old.Anew == 0 && brief.Anew == 0 {
+        count = End()
+        // no head names a page that the file does not have
+        moves = true
+        bits = Parts
+        looked = looked < count ? looked : count
+        if bits >= map.Bits {
+            return
+        }
+
+
+        was = map
+        tops = bits > 1 ? (bits - 1) / RefsIn(PageBytes) + 1 : 0
+        map = Placement(was.Places[0..<bits], bits, was.Tops[0..<tops], tops > 1 ? was.Root : NoPage())
+        for r in was.Places[bits..<was.Bits] {
+            Drop(r.Page)
+        }
+
+        for r in was.Tops[tops..<was.Tops.Count] {
+            Drop(r.Page)
+        }
+
+        if tops < 2 && was.Root.Page != 0L {
+            Drop(was.Root.Page)
+        }
+    }
+
+    // The state being made does not use the page.
+    pub void Drop(long page) {
+        Unset(page)
+        leaving[ByteOf(page)] = byte(int(leaving[ByteOf(page)]) | BitOf(page))
+        Left(page)
+    }
+
+    void Left(long page) {
+        (IsYoung(page) ? brief : old).Add(page)
+    }
+
+    // The state being made is the current one, that of this commit.
+    pub void Settle(long commit) {
+        taken.Clear()
+        old.Settle(commit)
+        brief.Settle(commit)
+        turnedBefore = null
+        stood = map
+        stoodCount = count
+    }
+
+    // The state being made is given up: what it dropped is in use again, and what it took is free.
+    pub void Undo() {
+        for of in [old, brief] {
+            for page in of.Undone() {
+                Stay(page)
+                Set(page)
+            }
+        }
+
+        for page in taken {
+            Unset(page)
+            looked = page < looked ? page : looked
+        }
+
+        taken.Clear()
+        for page in turnedBefore ?? [] {
+            Turn(page)
+        }
+
+        turnedBefore = null
+        map = stood
+        count = stoodCount
+        looked = looked < count ? looked : count
+    }
+
+    // whether a state is being made that took or dropped a page
+    pub bool IsMade => taken.Count > 0 || old.Anew > 0 || brief.Anew > 0
+
+    // The force of the current state is under way from here on, while commits go on.
+    pub void BeginForce() requires !IsMade {
+        PutBefore()
+    }
+
+    void PutBefore() {
+        for page in born {
+            recent[ByteOf(page)] = byte(int(recent[ByteOf(page)]) & (255 - BitOf(page)))
+        }
+
+        bornBefore.AddRange(born)
+        born = []
+    }
+
+    // The pages that were young before the force are not any more, but for those that were taken once more since.
+    void Age() {
+        for page in bornBefore {
+            if (int(recent[ByteOf(page)]) & BitOf(page)) == 0 {
+                young[ByteOf(page)] = byte(int(young[ByteOf(page)]) & (255 - BitOf(page)))
+            }
+        }
+
+        bornBefore = []
+    }
+
+    // The disk has the state of this commit, whose force began last. What commits after it dropped and it uses waits for the force after this one.
+    pub void EndForce(long commit) requires !IsMade {
+        forced = commit
+        Age()
+        old.AddAll(brief.TakeOut(commit, page => !IsYoung(page)))
+    }
+
+    // The disk has the state of this commit, the last one that stands.
+    pub void Forced(long commit) {
+        forced = commit
+        PutBefore()
+        Age()
+        for page in taken {
+            Born(page)
+        }
+
+        // an opening can fall back to that state now, which uses what the one being made dropped and did not take itself
+        for page in brief.Undone() {
+            Left(page)
+        }
+    }
+
+    // Nobody holds a state before the one of this commit, so what only those use is free, as far as no opening needs it. What a commit after it dropped is
+    // not, and neither is what the state being made did.
+    pub void Free(long held) {
+        for pages in [old.UpTo(held < forced ? held : forced), brief.UpTo(held)] {
+            for page in pages {
+                Stay(page)
+                looked = page < looked ? page : looked
+            }
+        }
+    }
+
+    PageRef Elsewhere(PageRef r) {
+        if r.Page != 0L {
+            Drop(r.Page)
+        }
+
+        return PageRef(Take(), 0U)
+    }
+
+    // Gives `write` the pages of the map that a commit has to write, each at a new place, those that others point at first, since what points at one
+    // holds what `write` gave for it. A page that moves lets go of one bit and takes another, which can change a further page of bits, so it goes
+    // round until none changes; each moves once. A state that is being made has one map, since `Undo` knows what it was before the last one alone.
+    pub void | IoError Save((long, Bytes) => PageRef | IoError write) requires turnedBefore == null {
+        refs = RefsIn(PageBytes)
+        mut places = map.Places
+        mut tops = map.Tops
+        mut root = map.Root
+        mut moved = List<bool>()
+        mut topMoved = List<bool>()
+        mut rootMoved = false
+        mut again = true
+        while again {
+            again = false
+            mut i = 0
+            while i < Parts {
+                t = i / refs
+                if i == moved.Count {
+                    moved.Add(false)
+                }
+
+                if i == places.Count {
+                    places.Add(NoPage())
+                }
+
+                if t == topMoved.Count {
+                    topMoved.Add(false)
+                }
+
+                if changed[i] && !moved[i] {
+                    again = true
+                    moved[i] = true
+                    places[i] = Elsewhere(places[i])
+                }
+
+                if Parts > 1 && moved[i] && !topMoved[t] {
+                    again = true
+                    topMoved[t] = true
+                    if t == tops.Count {
+                        tops.Add(NoPage())
+                    }
+
+                    tops[t] = Elsewhere(tops[t])
+                }
+
+                i = i + 1
+            }
+
+            if tops.Count > 1 && again && !rootMoved {
+                rootMoved = true
+                root = Elsewhere(root)
+            }
+        }
+
+        if tops.Count > refs {
+            return IoError(IoKind.FileTooLarge, 0, "")
+        }
+
+        bits = Parts
+        for i in 0..<bits {
+            if moved[i] {
+                places[i] = write(places[i].Page, used[i * PageBytes..<(i + 1) * PageBytes])
+            }
+        }
+
+        for t in 0..<tops.Count {
+            if topMoved[t] {
+                from = t * refs
+                tops[t] = write(tops[t].Page, Names(places[from..<(from + refs < bits ? from + refs : bits)]))
+            }
+        }
+
+        if rootMoved {
+            root = write(root.Page, Names(tops))
+        }
+
+        map = Placement(places, bits, tops, root)
+        for i in 0..<bits {
+            changed[i] = false
+        }
+
+        moves = false
+        // each page of bits with one of these was written
+        before = Turned()
+        for page in before {
+            other[ByteOf(page)] = byte(int(other[ByteOf(page)]) ^ BitOf(page))
+        }
+
+        touched = []
+        turnedBefore = before
+    }
+
+    Bytes Names(List<PageRef> refs) {
+        mut b = Bytes()
+        for r in refs {
+            PutRef(mut b, r)
+        }
+
+        return Filled(b, PageBytes)
+    }
+
+    // What an opening read: the map, and the bits of its pages in their order.
+    pub void Read(Placement read, Bytes bits) {
+        for i in 0..<bits.Count {
+            used[i] = bits[i]
+        }
+
+        for i in 0..<read.Bits {
+            changed[i] = false
+        }
+
+        map = read
+    }
+
+    // The first page that shows that the map which was read is not the file's, or -1: one whose place is fixed, which is always in use, or one of the
+    // map's own that is free in it, or one in use where the file has ended.
+    pub long Wrong() {
+        for page in 0..<Fixed {
+            if !Uses(long(page)) {
+                return long(page)
+            }
+        }
+
+        for refs in [map.Places, map.Tops, [map.Root]] {
+            for r in refs {
+                if r.Page != 0L && !Uses(r.Page) {
+                    return r.Page
+                }
+            }
+        }
+
+        mut page = count
+        while page < long(used.Count) * 8L {
+            if (int(used[ByteOf(page)]) & BitOf(page)) != 0 {
+                return page
+            }
+
+            page = page + 1L
+        }
+
+        return -1L
+    }
+}
+
+// How many pages a commit dropped: the states before it use them.
+data Dropped(long Commit, int Pages)
+
+// Pages that a state does not use and one before it does, the oldest first, with the commits that dropped them.
+class Unneeded {
+    mut List<long> pages = []
+    mut List<Dropped> dropped = []
+    // how many of `pages` are older than the state being made
+    mut int before = 0
+
+    pub int Count => pages.Count
+
+    // how many the state being made dropped
+    pub int Anew => pages.Count - before
+
+    pub void Add(long page) {
+        pages.Add(page)
+    }
+
+    pub void Settle(long commit) {
+        if Anew > 0 {
+            dropped.Add(Dropped(commit, Anew))
+        }
+
+        before = pages.Count
+    }
+
+    // Takes out and gives those of the state being made.
+    pub List<long> Undone() {
+        undone = pages[before..<pages.Count]
+        pages = pages[0..<before]
+        return undone
+    }
+
+    // Takes out and gives those that the commits up to this one dropped.
+    pub List<long> UpTo(long commit) {
+        mut batches = 0
+        mut count = 0
+        while batches < dropped.Count && dropped[batches].Commit <= commit {
+            count = count + dropped[batches].Pages
+            batches = batches + 1
+        }
+
+        if batches == 0 {
+            return []
+        }
+
+        first = pages[0..<count]
+        dropped = dropped[batches..<dropped.Count]
+        pages = pages[count..<pages.Count]
+        before = before - count
+        return first
+    }
+
+    // Takes out and gives those of these pages that commits after this one dropped, with their commits, the oldest first. Not while a state is being made.
+    pub List<DroppedIn> TakeOut(long commit, (long) => bool which) requires Anew == 0 {
+        mut out = List<DroppedIn>()
+        mut stay = List<long>()
+        mut left = List<Dropped>()
+        mut at = 0
+        for d in dropped {
+            of = pages[at..<at + d.Pages]
+            at = at + d.Pages
+            List<long> go = d.Commit > commit ? (from p in of where which(p)) : []
+            rest = go.Count == 0 ? of : (from p in of where !which(p))
+            if go.Count > 0 {
+                out.Add(DroppedIn(d.Commit, go))
+            }
+
+            if rest.Count > 0 {
+                stay.AddRange(rest)
+                left.Add(Dropped(d.Commit, rest.Count))
+            }
+        }
+
+        pages = stay
+        dropped = left
+        before = pages.Count
+        return out
+    }
+
+    // Adds these to those there are, by their commits.
+    pub void AddAll(List<DroppedIn> more) requires Anew == 0 {
+        if more.Count == 0 {
+            return
+        }
+
+        mut all = List<long>()
+        mut batches = List<Dropped>()
+        mut at = 0
+        mut i = 0
+        for d in dropped {
+            while i < more.Count && more[i].Commit <= d.Commit {
+                all.AddRange(more[i].Pages)
+                batches.Add(Dropped(more[i].Commit, more[i].Pages.Count))
+                i = i + 1
+            }
+
+            all.AddRange(pages[at..<at + d.Pages])
+            batches.Add(d)
+            at = at + d.Pages
+        }
+
+        while i < more.Count {
+            all.AddRange(more[i].Pages)
+            batches.Add(Dropped(more[i].Commit, more[i].Pages.Count))
+            i = i + 1
+        }
+
+        pages = all
+        dropped = batches
+        before = pages.Count
+    }
+}
+
+// pages that a commit dropped
+data DroppedIn(long Commit, List<long> Pages)
+
+// Where the pages of the map stand: those of the bits, how many of them the disk has, those that name them, and the one that names those.
+data Placement(List<PageRef> Places, int Bits, List<PageRef> Tops, PageRef Root)
+
+Placement NoPlacement() => Placement([], 0, [], NoPage())
+
+// The map of a file with no commit: the pages whose places are fixed are in use.
+Space NewSpace(int pageBytes, bool encrypted = false) {
+    s = Space(pageBytes, int(FixedPages(encrypted)))
+    s.Grow(FixedPages(encrypted))
+    for page in 0..<s.Fixed {
+        s.Use(long(page))
+    }
+
+    // a map with no page on the disk says this too, and no head has to
+    s.TurnNone()
+    s.Settle(0L)
+    return s
+}

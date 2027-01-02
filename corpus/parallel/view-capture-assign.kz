@@ -1,0 +1,10 @@
+// expect: error capture-assign at 8
+// rules: Z12
+
+mut n = 0
+
+// the action of `ForEach` is a lambda, so that it assigns no variable it captured
+[1, 2].Parallel().ForEach(x => {
+    n = x
+})
+print(n)

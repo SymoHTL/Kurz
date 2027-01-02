@@ -1,0 +1,43 @@
+// expect: output
+// | Card: by card
+// | Cash: in notes and coins
+// | string: no note
+// | Cash: Cash { Amount = 3 }
+// | string, bool, int
+// rules: T33, D25
+
+data NoteAttribute(string Text) : Attribute
+
+data Card(string Number)
+data Cash(int Amount)
+union Payment([Note("by card")] Card, [Note("in notes and coins")] Cash, string)
+
+void Describe<T>() {
+    const assert(T.Cases.Count(c => c.Has<NoteAttribute>()) > 0, "no case of {T} has a note")
+    for c in T.Cases {
+        print("{c.Name}: {c.Attribute<NoteAttribute>()?.Text ?? "no note"}")
+    }
+}
+
+string Held<T>(T value) {
+    for c in T.Cases {
+        match value {
+            c.Type held => return "{c.Name}: {held}"
+            else => {}
+        }
+    }
+    return "none"
+}
+
+string Names<T>() {
+    mut names = List<string>()
+    for c in T.Cases {
+        names.Add(c.Name)
+    }
+    return string.Join(", ", names)
+}
+
+Describe<Payment>()
+print(Held<Payment>(Cash(3)))
+// the order after the first is no part of the type, so they come by their names
+print(Names<string | int | bool>())

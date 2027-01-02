@@ -1,0 +1,8 @@
+// expect: error mutable-key at 7
+// rules: J16
+
+// the key is refused as a map's key is: a class whose `equal by` names a `mut` field changes its hash
+class Tag(mut string Name) equal by Name
+
+cache counts<Tag, int> for 5min
+print(cached counts[Tag("a")] { 1 })

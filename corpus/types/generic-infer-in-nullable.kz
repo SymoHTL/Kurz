@@ -1,0 +1,61 @@
+// expect: output
+// | 2
+// | 0
+// | 2
+// | a
+// | 7
+// | none
+// | 3
+// | 2
+// | made
+// | 2
+// | 0
+// rules: T27
+
+data Missing
+
+data Box<T>(T Item)
+
+class Shelf<T>(T first) {
+    pub T First() => first
+}
+
+int Count<V>(List<V>? r) => r == null ? 0 : r.Count
+
+List<int>? Of(bool some) => some ? [1, 2] : null
+
+V? Item<V>(Box<V>? b) => b == null ? null : b.Item
+
+V Either<V>(Shelf<V>? s, V other) => s == null ? other : s.First()
+
+string Sized<V>(List<V> | Missing r) => match r {
+    List<V> l => "{l.Count}"
+    Missing => "none"
+}
+
+int Lists<V>(List<List<V>?> r) => r.Count
+
+// the type inside of the nullable type gives `V`, from a value that may be `null`, one that is not and a list literal
+print(Count(Of(true)))
+print(Count(Of(false)))
+print(Count([1, 2]))
+print(Item(Box("a")) ?? "b")
+Shelf<int>? none = null
+print(Either(none, 7))
+
+// a case of a union gives it as well
+List<int> | Missing gone = Missing
+print(Sized(gone))
+print(Sized([1, 2, 3]))
+List<List<int>?> nested = [[1], null]
+print(Lists(nested))
+
+// a function that may be `null` takes what its lambda gives, and the literals of a list the type another argument fixes
+V? Made<V>((() => V)? make) => make == null ? null : make()
+
+int Both<V>(List<V>? r, V x) => r == null ? 0 : r.Count
+
+long wide = 5
+print(Made(() => "made") ?? "none")
+print(Both([1, 2], wide))
+print(Both(null, 3))

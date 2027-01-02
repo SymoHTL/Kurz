@@ -1,0 +1,15 @@
+// expect: output
+// | 1
+// | a
+// rules: U12
+
+// no field of `Animal` or `Dog` is `mut`, so that the value crosses with no word and `move` ends `one` alone
+class Animal(string Name)
+class Dog(string Called) : Animal(Called)
+
+int Size(move Animal a) => a.Name.Bytes.Count
+
+Animal one = Dog("a")
+two = one
+print(Size(move one))
+print(two.Name)

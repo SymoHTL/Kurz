@@ -1,0 +1,7 @@
+// expect: error syntax at 5
+// rules: Y27
+
+// each word after a test's name stands once, in any order
+test "adds" tags fast within 1s tags unit {
+    check 1 + 1 == 2
+}

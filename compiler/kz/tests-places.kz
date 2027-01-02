@@ -1,0 +1,269 @@
+// Changes past an item of a list and into a value a field of an instance holds (places.kz): the programs of the C# compiler's
+// `CheckerTests.A_path_goes_on_past_an_item_of_a_list_and_into_a_value_a_field_of_an_instance_holds`, and what stage 1 alone decides.
+
+string Moved() => "data P(int X, List<int> Ns) \{\n    pub mut void Up(int by1) \{\n        X = X + by1\n    }\n}\n\n"
+
+string Popping() => "\n\nint Pop(mut List<P> xs) \{\n    xs.Add(xs[0])\n    return 1\n}\n"
+
+test "a path goes on past an item of a list, and an instance starts it anew (M4, M5, M9, K2)" {
+    check(AllErrors("{Moved()}mut ps = [P(1, [1])]\nps[0].X = 7\nps[0].Up(2)\nps[0].Ns[0] = 3\nps[0].Ns.Add(4)\nmut rows = [[1], [2]]\nrows[0][0] = 3\nrows[1].Add(4)\n") == "ok")
+    check(AllErrors("{Moved()}class C(mut int A, mut P At, mut List<P> Ps) \{\n    pub void Go() \{\n        At.X = 1\n        At.Up(2)\n        Ps[0].X = 3\n        this.Ps[0].Up(4)\n    }\n}\n\nvoid Set(List<C> xs) \{\n    xs[0].A = 1\n    xs[0].At.X = 2\n    xs[0].At.Up(3)\n    xs[0].At.Ns.Add(4)\n    xs[0].Ps[0].Ns[0] = 5\n}\n\nc = C(1, P(1, [1]), [P(2, [2])])\nc.Go()\nSet([c])\nf = () => \{ c.At.X = 8 }\nf()\n") == "ok")
+    check(AllErrors("{Moved()}void Set(mut List<P> xs) \{\n    xs[0].X = 1\n}\n\nmut ps = [P(1, [1])]\nSet(mut ps)\nfor i in 0..<ps.Count \{\n    ps[i].Up(ps[i].X)\n}\n") == "ok")
+}
+
+test "what holds the list is `mut`, or the path starts at an instance (D4, F8, C6, M5)" {
+    check(AllErrors("{Moved()}ps = [P(1, [1])]\nps[0].X = 7\nps[0].Up(2)\nps[0].Ns.Add(3)\nps[0].Ns[0] = 4\n") == "8 assign-immutable, 9 mut-required, 10 mut-required, 11 assign-immutable")
+    check(ErrorText("{Moved()}ps = [P(1, [1])]\nps[0].X = 7\n") == "`ps` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    check(ErrorText("{Moved()}ps = [P(1, [1])]\nps[0].Up(2)\n") == "`Up` changes the value it is called on, and `ps` was declared without `mut` (M5)")
+    check(AllErrors("{Moved()}void Set(List<P> xs) \{\n    xs[0].X = 1\n}\n\nSet([P(1, [1])])\n") == "8 assign-immutable")
+    check(AllErrors("{Moved()}for p in [P(1, [1])] \{\n    p.X = 1\n    p.Up(2)\n}\n") == "8 assign-immutable, 9 mut-required")
+    check(AllErrors("{Moved()}mut ps = [P(1, [1])]\nf = () => \{ ps[0].X = 1 }\ng = () => \{ ps[0].Up(1) }\nf()\ng()\nprint(ps)\n") == "8 capture-assign, 9 capture-assign")
+    check(AllErrors("{Moved()}List<P> Make() => [P(1, [1])]\n\nMake()[0].Up(2)\n") == "9 mut-required")
+    // a method of a `data` type without `mut` changes no item of a list its value holds
+    held = "data Q(List<int> Ns, List<List<int>> Rows) \{\n    pub void Go() \{\n"
+    check(ErrorText("{held}        Rows[0][0] = 1\n    }\n}\nprint(1)\n") == "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+    check(ErrorText("{held}        Rows[0].Add(1)\n    }\n}\nprint(1)\n").EndsWith(", and a method without `mut` changes nothing of the value it was called on (M5, D16)"))
+}
+
+test "the field a path ends at, or goes on from, is `mut` (K1, D16)" {
+    check(AllErrors("class C(int A, List<int> Ns)\n\nxs = [C(1, [1])]\nxs[0].A = 2\nxs[0].Ns[0] = 3\nxs[0].Ns.Add(4)\n") == "4 assign-immutable, 5 mut-required, 6 mut-required")
+    check(AllErrors("data P(int X, List<int> Ns)\nclass C(P At)\n\nc = C(P(1, [1]))\nc.At.X = 2\nc.At.Ns.Add(3)\n") == "5 assign-immutable, 6 mut-required")
+    check(ErrorText("data P(int X)\nclass C(P At)\n\nc = C(P(1))\nc.At.X = 2\n") == "`At` is a field without `mut`: nothing in the value it holds is assigned (K1, M4)")
+    given = "data P(int X) \{\n    pub int N = 0\n    pub List<int> Ns = [1]\n}\n\nmut ps = [P(1)]\n"
+    check(AllErrors("{given}ps[0].N = 1\nps[0].Ns[0] = 1\nps[0].Ns.Add(1)\n") == "7 assign-immutable, 8 assign-immutable, 9 mut-required")
+    check(ErrorText("{given}ps[0].N = 1\n") == "`N` is a field of the body without `mut`, which its initializer alone gives (D16)")
+    check(ErrorText("{given}ps[0].Ns.Add(1)\n").EndsWith(", and `Ns` is a field of the body without `mut`, which its initializer alone gives (M5, D16)"))
+}
+
+test "a path past an entry, a member there is not and a value of another type are refused (N2, V10, T1, F9)" {
+    check(AllErrors("{Moved()}mut m = Map<string, P>()\nm[\"a\"] = P(1, [1])\nm[\"a\"].X = 1\nm[\"a\"].Ns[0] = 1\nmut os = List<P?>()\nos[0].X = 1\n") == "9 nullable-unchecked, 10 nullable-unchecked, 12 nullable-unchecked")
+    check(AllErrors("{Moved()}mut ps = [P(1, [1])]\nps[0].Y = 1\nps[0].Y.Z = 1\nps[0].X.Z = 1\n") == "8 unknown-name, 9 unknown-name, 10 unknown-name")
+    check(AllErrors("{Moved()}mut ps = [P(1, [1])]\nps[0].X = \"a\"\nps[\"a\"].X = 1\nps[0].Ns[\"a\"] = 1\n") == "8 type-mismatch, 9 type-mismatch, 10 type-mismatch")
+    check(AllErrors("mut m = Map<string, List<int>>()\nm[\"a\"][0] = 7\n") == "2 nullable-unchecked")
+    check(Verdict("data P(int X) \{\n    mut int hidden = 1\n}\nmut ps = [P(1)]\nps[0].hidden = 2\n") == "5 not-visible")
+}
+
+test "an argument that can replace the list the method's item stands in is refused, one of an assignment is read before the way (M7, M4)" {
+    check(AllErrors("data N(int X) \{\n    pub mut void Up(mut List<N> into) \{\n        into = []\n    }\n}\n\nmut ns = [N(1)]\nns[0].Up(mut ns)\n") == "8 changed-while-held")
+    check(AllErrors("{Moved()}mut ps = [P(1, [1])]\nps[0].Ns.Add(Pop(mut ps)){Popping()}") == "8 changed-while-held")
+    check(AllErrors("{Moved()}mut ps = [P(1, [1]), P(2, [2])]\nps[Pop(mut ps)].X = Pop(mut ps){Popping()}") == "ok")
+    check(Verdict("{Moved()}mut ps = [P(1, [1])]\nint Two(List<int> ns, int n) => ns.Count + n\nint Set(mut List<P> xs) \{\n    xs[0].X = 1\n    return 1\n}\nprint(Two(ps[0].Ns, Set(mut ps)))\n") == "13 changed-while-held")
+}
+
+test "a write through a value known not to be `null`, a field's, an item's or a `mut` argument's, reaches the place it has, through a `weak` reference too (N3, N9, M4, M5, M7, R3, issues K639 and K1311)" {
+    config = "data Config(List<int> Items, Map<string, int> M)\ndata Box(Config? Cfg)\nConfig? Find() => null\nvoid Grow(mut List<int> xs) \{\n    xs.Add(1)\n}\nint Drop(mut Config? x) \{\n    x = null\n    return 9\n}\nmut c = Find()\nmut b = Box(Find())\nprint(\"\{b} \{c}\")\n"
+    for way in ["c", "b.Cfg"] {
+        for write in ["Items = [2]", "Items[0] = 3", "M[\"a\"] = 4", "Items.Add(5)"] {
+            check(Verdict("{config}if {way} != null \{\n    {way}.{write}\n}\n") == "ok true")
+            check(Verdict("{config}{way}.{write}\n") == "14 nullable-unchecked")
+        }
+
+        check(Verdict("{config}if {way} != null \{\n    Grow(mut {way}.Items)\n}\n") == "ok true")
+        check(Verdict("{config}Grow(mut {way}.Items)\n") == "14 nullable-unchecked")
+    }
+
+    // the value runs before the write, so a call in it that can set the place to `null` ends what the test showed
+    for write in ["Items = [Drop(mut c)]", "Items[0] = Drop(mut c)", "Items[Drop(mut c)] = 1"] {
+        check(Verdict("{config}if c != null \{\n    c.{write}\n}\n") == "15 nullable-unchecked")
+    }
+
+    check(Verdict("{config}d = Find()\nif d != null \{\n    d.Items = [2]\n}\n") == "16 assign-immutable")
+
+    // the same of a path after `mut`, whose place is found once every argument ran, wherever the call stands; a value passed twice is M7's alone
+    two = "{config}int Emptied(mut Box x) \{\n    x.Cfg = null\n    return 9\n}\nvoid Two(mut List<int> xs, int plus) \{\n    xs.Add(plus)\n}\nvoid Rev(int plus, mut List<int> xs) \{\n    xs.Add(plus)\n}\nvoid Both(mut List<int> xs, mut Config? of) \{\n    of = null\n    xs.Add(1)\n}\nint F() => 4\n"
+    for call in ["c|Drop(mut c)", "b.Cfg|Emptied(mut b)", "b.Cfg|Drop(mut b.Cfg)"] {
+        way = call.Split("|")[0]
+        ends = call.Split("|")[1]
+        check(Verdict("{two}if {way} != null \{\n    Two(mut {way}.Items, {ends})\n}\n") == "30 nullable-unchecked")
+        check(Verdict("{two}if {way} != null \{\n    Rev({ends}, mut {way}.Items)\n}\n") == "30 nullable-unchecked")
+        check(Verdict("{two}if {way} != null \{\n    Both(mut {way}.Items, mut {way})\n}\n") == "30 mut-at-call")
+        check(Verdict("{two}if {way} != null \{\n    Two(mut {way}.Items, F())\n}\n") == "ok true")
+    }
+
+    // a `mut` parameter names a place of the caller's: a test shows it up to the first assignment or call
+    check(Verdict("{config}void Fill(mut Config? of) \{\n    if of != null \{\n        of.Items = [2]\n    }\n    if of != null \{\n        Grow(mut of.Items)\n    }\n}\n") == "ok true")
+    check(Verdict("{config}void Fill(mut Config? of) \{\n    of.Items = [2]\n}\n") == "15 nullable-unchecked")
+    check(Verdict("{config}void Fill(mut Config? of) \{\n    if of != null \{\n        of.Items = [2]\n        of.Items[0] = 3\n    }\n}\n") == "17 nullable-unchecked")
+    check(Verdict("{config}void Fill(mut Config? of) \{\n    if of != null \{\n        of.Items[0] = Find()?.Items.Count ?? 0\n    }\n}\n") == "16 nullable-unchecked")
+
+    // N3: a test of a place past an item shows nothing, as for a read there
+    rows = "{config}data Row(Config? Left)\nmut rows = [Row(Find())]\n"
+    check(Verdict("{rows}if rows[0].Left != null \{\n    rows[0].Left.Items = [2]\n}\n") == "17 nullable-unchecked")
+    check(Verdict("{rows}if rows[0].Left != null \{\n    rows[0].Left.Items[0] = 2\n}\n") == "17 nullable-unchecked")
+
+    // the field of an instance, through a variable without `mut`, a field and a `weak` reference
+    desk = "data Step(int N) \{\n    pub mut void Up(int by1) \{\n        N = N + by1\n    }\n}\nclass Desk \{\n    pub mut int Count = 0\n    pub mut Step At = Step(1)\n    pub mut Step? Maybe = Step(1)\n    pub mut List<int> Ns = [1]\n    pub int Fixed = 1\n    pub List<int> FixedNs = [1]\n    pub int Twice => Count * 2\n}\nclass Room(mut Desk? In)\nclass Pet(mut weak Desk? Keeper)\nint F() => 4\nDesk? Find(Desk of1) => of1\nof2 = Desk()\nroom = Room(of2)\npet = Pet(of2)\nheld = Find(of2)\nweak Desk? near = of2\nprint(\"\{room.In == null} \{pet.Keeper == null} \{held == null} \{near == null}\")\n"
+    for way in ["held", "room.In", "near", "pet.Keeper"] {
+        for write in ["Count = 5", "At.N = 5", "Ns[0] = 5", "Ns = [1, 2]", "Maybe = null", "At.Up(1)", "Ns.Add(1)"] {
+            check(Verdict("{desk}if {way} != null \{\n    {way}.{write}\n}\n") == "ok true")
+            check(Verdict("{desk}{way}.{write}\n") == "25 nullable-unchecked")
+        }
+
+        check(Verdict("{desk}if {way} != null \{\n    {way}.Fixed = 5\n}\n") == "26 assign-immutable")
+        check(Verdict("{desk}if {way} != null \{\n    {way}.Twice = 5\n}\n") == "26 assign-immutable")
+        check(Verdict("{desk}if {way} != null \{\n    {way}.FixedNs[0] = 5\n}\n") == "26 mut-required")
+        check(Verdict("{desk}if {way} != null \{\n    {way}.Nope = 5\n}\n") == "26 unknown-name")
+        check(Said("{desk}{way}?.Count = 5\n") == "an assignment through `?.` (N5)")
+        check(Verdict("{desk}{way}?.At.Up(1)\n{way}?.Maybe?.Up(1)\n{way}?.Ns.Add(1)\n") == "ok true")
+    }
+
+    // N9: a write, and a call in its value, a constructor among them, ends what the test showed of a path that either can change
+    check(Verdict("{desk}if held != null \{\n    held.Count = F()\n    held.At = Step(F())\n    held.Ns[0] = F()\n}\n") == "ok true")
+    for way in ["room.In", "near", "pet.Keeper"] {
+        check(Verdict("{desk}if {way} != null \{\n    {way}.Count = 1\n    {way}.Count = 2\n}\n") == "27 nullable-unchecked")
+        for write in ["Count = F()", "At.N = F()", "Ns[0] = F()", "Ns[F()] = 1", "At = Step(3)"] {
+            check(Verdict("{desk}if {way} != null \{\n    {way}.{write}\n}\n") == "26 nullable-unchecked")
+        }
+
+        check(Verdict("{desk}if {way} != null \{\n    strong = {way}\n    strong.Count = F()\n    strong.At = Step(F())\n}\n") == "ok true")
+    }
+
+    check(Verdict("{desk}pet.Keeper?.Maybe?.Up(F())\n") == "25 nullable-unchecked")
+}
+
+test "a way through a property or what a call gives is not read (K7, M4, M5, M9)" {
+    item = "class Item \{\n    pub mut int A = 1\n}\nclass Box \{\n    pub mut Item? In = Item()\n}\nb = Box()\n"
+    check(Verdict("{item}b.In.A = 2\n") == "8 nullable-unchecked")
+    given = "{Moved()}class Item \{\n    pub mut P Pt = P(1, [1])\n    pub P Prop => Pt\n}\ni = Item()\n"
+    check(Said("{given}i.Prop.X = 9\n") == "an assignment through the value a property gives (K7, M4)")
+    // through `?.` or `?[`, on an item, on an entry and on the list itself; what a call gives is no place (E4)
+    for target in ["xs[0]?.A", "m[\"a\"]?.A", "ys?[0].A", "ys?[0]?.A", "ys?[0]"] {
+        chain = "{item}xs = [Item()]\nm = Map<string, Item>()\nmut List<Item>? ys = [Item()]\n{target} = 3\n"
+        check(Said(chain) == "an assignment through `?.` or `?[` (N5)")
+    }
+
+    check(Verdict("{item}b.Go() = 3\n").EndsWith("syntax"))
+    into = "an assignment into an item of a value that is no variable and no field, or into a path that goes on after one (M4, M9)"
+    check(Said("{Moved()}List<P> Make() => [P(1, [1])]\nMake()[0].X = 7\n") == into)
+    check(Said("{Moved()}mut ps = [P(1, [1])]\nps[0..<1][0].X = 7\n") == into)
+}
+
+test "an item after `mut` at a call, and a path through one, is not read; what a call gives is no place (M7, M9)" {
+    item = "an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9)"
+    fill = "{Moved()}void Fill(mut P p) \{\n    p.X = 5\n}\n\nvoid Bump(mut int n) \{\n    n = n + 1\n}\n\nmut ps = [P(1, [1])]\nmut m = Map<string, int>()\nList<P> Make() => [P(1, [1])]\n"
+    for made in ["Fill(mut ps[0])", "Bump(mut ps[0].X)", "Bump(mut ps[0].Ns[0])", "Bump(mut m[\"a\"])", "Fill(mut Make()[0])"] {
+        check(Said("{fill}{made}\nprint(ps)\nprint(m)\n") == item)
+    }
+
+    check(Verdict("{fill}Fill(mut P(1, [1]))\nprint(ps)\nprint(m)\n") == "18 mut-at-call")
+}
+
+test "the room of a builder in an item or in a field of an instance is set there, and a text is added there (X15, M4, M5)" {
+    check(AllErrors("mut xs = [TextBuilder()]\nxs[0].Append(\"b\")\nprint(xs)\n") == "ok")
+    check(AllErrors("mut all = [TextBuilder()]\nall[0].Capacity = 8\nclass Notes(mut TextBuilder Lines)\nnotes = Notes(TextBuilder())\nnotes.Lines.Capacity = 8\n") == "ok")
+    check(AllErrors("all = [TextBuilder()]\nall[0].Capacity = 8\nclass Notes(TextBuilder Lines)\nnotes = Notes(TextBuilder())\nnotes.Lines.Capacity = 8\n") == "2 assign-immutable, 5 assign-immutable")
+    check(Verdict("mut all = [TextBuilder()]\nall[0].Bytes = 8\n") == "2 assign-immutable")
+}
+
+test "a change past an item or of a value in an instance ends what a test showed of a path the change can reach (N9)" {
+    boxes = "data B(int? N, int K) \{\n    pub mut void Drop() \{\n        N = null\n    }\n}\nclass C \{\n    pub mut B At = B(1, 2)\n    pub mut int? N = 1\n}\nc = C()\nif c.N != null \{\n"
+    check(Verdict("{boxes}    print(c.N + 1)\n}\n") == "ok true")
+    check(Verdict("{boxes}    c.At.Drop()\n    print(c.N + 1)\n}\n") == "13 nullable-unchecked")
+    // no part of a path through an item is known by a test before it
+    check(Verdict("data B(int? N, int K)\nmut bs = [B(1, 2)]\nif bs[0].N != null \{\n    bs[0].K = 3\n    print(bs[0].N + 1)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("data B(int? N)\nmut bs = [B(null)]\nbs[0].N = 4\nprint(bs[0].N + 1)\n") == "4 nullable-unchecked")
+}
+
+test "a call that changes a list past an item refuses a lambda it keeps that reads the variable (M7, F15)" {
+    kept = "data P(List<() => int> Fs) \{\n    pub mut void Keep(() => int f) \{\n        Fs.Add(f)\n    }\n}\nmut ps = [P(List<() => int>())]\n"
+    check(Verdict("{kept}ps[0].Fs.Add(() => ps.Count)\n") == "7 changed-while-held")
+    check(Verdict("{kept}ps[0].Keep(() => ps.Count)\n") == "7 changed-while-held")
+    check(Verdict("{kept}n = [1]\nps[0].Fs.Add(() => n.Count)\nps[0].Keep(() => n.Count)\n") == "ok true")
+}
+
+test "a `mut` method on a value in an item stands inside an expression, held to what the expression reads of the list (D21, M7)" {
+    named = "data P(int X, string S) \{\n    pub mut string Name(string t) \{\n        S = \"\{t}\{X}\"\n        X = X + 1\n        return S\n    }\n}\nmut ps = [P(1, \"a\"), P(2, \"b\")]\n"
+    check(Verdict("{named}x = ps[0].Name(\"q\")\nprint(x)\nprint(ps[0].Name(\"w\"))\n") == "ok true")
+    check(Verdict("{named}print(\"\{ps[0].S} \{ps[0].Name(\"w\")}\")\n") == "9 changed-while-held")
+    check(Verdict("{named}print(ps[0].Name(ps[1].S))\nprint(ps[0].Name(ps[0].S))\n") == "ok true")
+}
+
+test "a member that changes what an instance holds takes the instance before its arguments, counted only where one of them can replace it (M5, D16, issue K1304)" {
+    head = "class Cell(mut List<int> Ns, mut List<List<int>> Rows)\nint Said(int n) => n\nint Reset(mut Cell c) \{\n    c = Cell([1], [[1]])\n    return 0\n}\n"
+    rest = "\n}\nmut one = Cell([1], [[1], [2]])\nOf(mut one, Cell([1], [[1]]), 0)\nprint(one.Ns)\n"
+    of = "define internal void @\"f.Of."
+    for change in ["c.Ns.Add(i * 2 + 1)", "c.Rows[i].Add(i)", "d.Ns.Add(Said(i))", "d.Ns.RemoveAt(Said(i))", "d.Rows[Said(i)].Add(1)"] {
+        program = "{head}void Of(mut Cell c, Cell d, int i) \{\n    {change}{rest}"
+        check(Verdict(program) == "ok true")
+        check(!WritesWithin(program, of, "stage1.retain.Cell"))
+    }
+
+    for change in ["c.Ns.Add(Said(i))", "c.Rows[Said(i)].Add(1)", "c.Rows[0].Add(Said(i))", "c.Ns.Insert(0, Reset(mut c))"] {
+        program = "{head}void Of(mut Cell c, Cell d, int i) \{\n    {change}{rest}"
+        check(Verdict(program) == "ok true")
+        check(WritesWithin(program, of, "stage1.retain.Cell"))
+    }
+
+    // what was known not to be `null` before the call is asked for as the program names it once the arguments ran (N9)
+    maybe = "class Cell(mut List<int>? Ns)\nint Said(Cell of) => 0\nmut c = Cell([1])\n"
+    check(Verdict("{maybe}if c.Ns != null \{\n    c.Ns.Add(\"\{c.Ns.Count}\".Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{maybe}if c.Ns != null \{\n    c.Ns.Add(Said(c))\n}\n") == "5 nullable-unchecked")
+
+    // the same past an item, whose list the instance may hold no more
+    past = "class Bag(mut List<int> Ns, mut Map<string, int> M)\ndata Row(Bag Of)\nclass Desk(mut List<Row>? Rows)\nint Emptied(Desk of) \{\n    of.Rows = null\n    return 0\n}\nd = Desk([Row(Bag([1], Map<string, int>()))])\n"
+    for change in ["d.Rows[0].Of.Ns.Add(1)", "d.Rows[0].Of.Ns.Insert(0, 1)", "d.Rows[0].Of.M.Remove(\"a\")"] {
+        check(Verdict("{past}if d.Rows != null \{\n    {change}\n}\n") == "ok true")
+    }
+
+    for change in ["d.Rows[0].Of.Ns.Add(Emptied(d))", "d.Rows[0].Of.Ns.Insert(0, Emptied(d))", "d.Rows[Emptied(d)].Of.Ns.Add(1)", "d.Rows[0].Of.M.Remove(\"\{Emptied(d)}\")"] {
+        check(Verdict("{past}if d.Rows != null \{\n    {change}\n}\n") == "10 nullable-unchecked")
+    }
+}
+
+test "a `mut` call after `?.` changes a value past an item, or in a value an instance holds, held to what a call can change there (N5, N9, M5, M9, issue K1303)" {
+    head = "data Seat(int N) \{\n    pub mut void Up(int n) \{\n        N = N + n\n    }\n}\ndata Row(Seat? Left, List<int>? Ns)\nclass Desk(mut Row Both, mut List<Row> All, mut List<List<Seat?>> Lists)\nint Said(int n) => n\n"
+    made = "{head}mut rows = [Row(Seat(1), [1])]\ndesk = Desk(Row(Seat(1), [1]), [Row(Seat(1), [1])], [[Seat(1)]])\n"
+    for change in ["rows[0].Left?.Up(1)", "rows[0].Ns?.Add(1)", "rows[Said(0)].Left?.Up(Said(1))", "desk.Both.Left?.Up(1)", "desk.All[0].Ns?.Add(1)"] {
+        check(Verdict("{made}{change}\nprint(\"\{rows} \{desk.Both} \{desk.All}\")\n") == "ok true")
+    }
+
+    // what an instance holds, and what a `mut` parameter names, a call can change; a list of the function's own none can
+    for change in ["desk.Both.Left?.Up(Said(1))", "desk.All[0].Left?.Up(Said(1))", "desk.All[0].Ns?.Add(Said(1))", "desk.All[Said(0)].Left?.Up(1)", "desk.Lists[0][0]?.Up(Said(1))", "desk.Lists[Said(0)][0]?.Up(1)"] {
+        check(Verdict("{made}print(rows)\n{change}\n") == "12 nullable-unchecked")
+    }
+
+    // two `?.` on the way, and a member of the value after one
+    two = "{made}Desk? maybe = desk\nmut List<Desk?> desks = [desk]\nprint(\"\{rows} \{desks.Count}\")\n"
+    for change in ["maybe?.Both.Left?.Up(1)", "maybe?.Both.Ns?.Add(1)", "desks[0]?.Both.Left?.Up(1)", "rows[Said(0)].Ns?.Add(Said(1))"] {
+        check(Verdict("{two}{change}\nprint(maybe?.Both)\n") == "ok true")
+    }
+
+    for change in ["maybe?.Both.Left?.Up(Said(1))", "maybe?.Both.Ns?.Add(Said(1))", "desks[0]?.Both.Left?.Up(Said(1))"] {
+        check(Verdict("{two}{change}\nprint(maybe?.Both)\n") == "14 nullable-unchecked")
+    }
+
+    // an item that may be `null`, asked by the first `?.`, is read as the value it holds from there on, an instance in it too
+    maybeRow = "{made}mut List<Row?> spare = [rows[0], null]\nmut List<Desk?> desks = [desk, null]\nprint(\"\{rows} \{desk.Both}\")\n"
+    for change in ["spare[0]?.Left?.Up(1)", "spare[Said(1)]?.Ns?.Add(1)", "desks[1]?.Both.Ns?.Add(1)", "desks[0]?.All.Add(rows[0])"] {
+        check(Verdict("{maybeRow}{change}\nprint(\"\{spare} \{desks[0]?.Both}\")\n") == "ok true")
+    }
+
+    check(Verdict("{maybeRow}spare[0]?.Left?.Up(1)\nspare[0].Left?.Up(1)\nprint(desks[0]?.Both)\n") == "15 nullable-unchecked")
+
+    // a member of the value after the last `?.`, held to the same question
+    deep = "{made}data Deep(Seat Sure)\ndata Case(Deep? In)\nclass Hall(mut List<Case> Cases)\nmut cases = [Case(Deep(Seat(1)))]\nhall = Hall(cases)\nprint(\"\{rows} \{desk.Both}\")\n"
+    for change in ["cases[0].In?.Sure.Up(1)", "cases[0].In?.Sure.Up(Said(1))", "hall.Cases[0].In?.Sure.Up(1)"] {
+        check(Verdict("{deep}{change}\nprint(\"\{cases} \{hall.Cases}\")\n") == "ok true")
+    }
+
+    check(Verdict("{deep}hall.Cases[0].In?.Sure.Up(Said(1))\n") == "17 nullable-unchecked")
+
+    // a call in a lambda runs once the place is taken; one that takes the list itself meets what the expression holds of it (M7)
+    check(Verdict("{made}rows[0].Ns?.SortBy(x => x + Said(x))\ndesk.Both.Ns?.SortBy(x => x + Said(x))\nprint(\"\{rows} \{desk.Both}\")\n") == "ok true")
+    emptied = "{made}int Cleared(mut List<Row> given) \{\n    given = []\n    return 0\n}\n"
+    check(Verdict("{emptied}print(desk.Both)\nrows[0].Ns?.Add(Cleared(mut rows))\n") == "16 changed-while-held")
+
+    // `this` of a `mut` method is a `mut` parameter to it
+    tray = "{head}data Tray(List<Row> Rows) \{\n    pub mut void Go() \{\n        Rows[0].Left?.Up(1)\n    }\n}\n"
+    check(Verdict(tray) == "ok true")
+    check(Verdict(tray.Replace("Up(1)\n    }\n}\n", "Up(Said(1))\n    }\n}\n")) == "11 nullable-unchecked")
+
+    check(Verdict("{head}void Of(mut List<Row> rows) \{\n    rows[0].Left?.Up(1)\n}\n") == "ok true")
+    check(Verdict("{head}void Of(mut List<Row> rows) \{\n    rows[0].Left?.Up(Said(1))\n}\n") == "10 nullable-unchecked")
+
+    // the test of one item says nothing of another, nor of the same one behind it
+    check(Verdict("{made}rows[0].Left?.Up(desk.All[0].Left.N)\n") == "11 nullable-unchecked")
+    check(Verdict("{made}rows[0].Left?.Up(1)\nrows[0].Left.Up(1)\nprint(desk.Both)\n") == "12 nullable-unchecked")
+    check(Verdict("{head}rows = [Row(Seat(1), [1])]\nrows[0].Left?.Up(1)\n") == "10 mut-required")
+    check(Verdict("{head}class Shut(Row Both)\nshut = Shut(Row(Seat(1), [1]))\nshut.Both.Left?.Up(1)\n") == "11 mut-required")
+}

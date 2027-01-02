@@ -1,0 +1,83 @@
+// expect: output
+// | CalleeCrashed
+// | done
+// | after first
+// | then second
+// system: linux
+// rules: S22
+
+// The program runs itself behind a pipe whose writer sends the start of a line, waits for a file, and sends the rest of the line and
+// another one. There the crash of a child of `Napper` escalates (U25) while `Outer`'s `ReadLine` waits
+// with the lock of standard input's reader held and `fir` taken, and ends the actor (U20); the block of `on crash` makes the
+// file, so that no rest of the line comes before a crash within the 20 s the writer waits. The reads of the top-level code after it get the
+// lock, and both lines whole. The subject is S22 alone; S10, S14, S19, U20 and U25 it passes through
+string Line() {
+    match Stdin.ReadLine() {
+        string line => return line
+        null => return "end"
+        IoError e => return "{e.Kind}"
+        InvalidUtf8 e => return "invalid"
+    }
+}
+
+actor Child {
+    pub void Boom() {
+        Environment.Sleep(500ms)
+        throw "boom"
+    }
+}
+
+actor Napper {
+    pub string Outer() {
+        child = spawn Child() on crash escalate
+        send child.Boom()
+        return Line()
+    }
+}
+
+actor Caller(Napper N) {
+    pub void Go() {
+        print("not fallen {N.Outer()}")
+    }
+
+    pub string Done() => "done"
+}
+
+void Read() {
+    napper = spawn Napper()
+    c = spawn Caller(napper) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        File.WriteAll("stdin-fall.txt", "fell".Bytes) else {
+            IoError f => print(f)
+        }
+
+        restart
+    }
+
+    send c.Go()
+    print(c.Done())
+    print("after {Line()}")
+    print("then {Line()}")
+}
+
+void | IoError | ExitError | InvalidUtf8 Run() {
+    // `$PPID` is this process, the parent of the shell, and `/proc/<pid>/exe` its program; the wait for the file ends after 20 s without it
+    wait = "n=0; while [ ! -e stdin-fall.txt ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n + 1)); done"
+    written = "(printf fir; {wait}; printf 'st\\nsecond\\n') | exec /proc/$PPID/exe read"
+    output = Command.New("sh").Args(["-c", written]).Output()
+    File.Delete("stdin-fall.txt")
+    print(string.FromUtf8(output.Stdout).TrimEnd())
+}
+
+if args.Count > 0 {
+    Read()
+} else {
+    Run() else {
+        IoError e => print(e)
+        ExitError e => print(e)
+        InvalidUtf8 e => print(e)
+    }
+}

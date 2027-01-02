@@ -1,0 +1,5 @@
+// expect: error redeclared at 5
+// rules: Q7
+
+xs = [1, 2]
+print(from x in xs select { A = x, A = 2 })

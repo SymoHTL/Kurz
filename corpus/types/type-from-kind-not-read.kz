@@ -1,0 +1,14 @@
+// expect: error kind-not-read at 14
+// rules: T33
+
+enum Size { Small = 1, Big = 2 }
+
+T Of<T>(int n) => match T.Kind {
+    TypeKind.String => "{n}"
+    else => T.From(n) else {
+        Invalid => throw "no value {n}"
+    }
+}
+
+print(Of<Size>(1))
+print(Of<bool>(1))

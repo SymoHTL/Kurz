@@ -1,0 +1,11 @@
+// expect: output
+// | 6
+// | 9
+// rules: F7
+
+int Apply(int x, (int) => int change) => change(x)
+
+print(Apply(3, x => x * 2))
+print(Apply(3, x => {
+    return x * x
+}))

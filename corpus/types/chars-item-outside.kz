@@ -1,0 +1,7 @@
+// expect: throws index-out-of-range at 7
+// rules: T14, T16
+
+// five bytes and two characters
+s = "é€"
+at = 2
+print(s.Chars[at])

@@ -1,0 +1,15 @@
+// expect: throws contract-failed at 6
+// | 4
+// rules: I4
+
+class Shape {
+    pub virtual int Sides(int n) requires n > 0 ensures result > 0 => n
+}
+
+class Odd : Shape {
+    pub override int Sides(int n) => n - 4
+}
+
+Shape s = Odd()
+print(Shape().Sides(4))
+print(s.Sides(4))

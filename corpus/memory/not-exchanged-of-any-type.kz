@@ -1,0 +1,10 @@
+// expect: output
+// | a
+// | 3
+// rules: R19
+
+// `NotExchanged<T>` holds a value of any type
+text = NotExchanged<string>("a")
+print(text.Value)
+items = NotExchanged<List<int>>([1, 2, 3])
+print(items.Value.Count)

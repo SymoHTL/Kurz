@@ -1,0 +1,105 @@
+// `closed data`, an interface that extends a `closed` one, and `impl` blocks (K21).
+
+// lines 1 to 5, the block's head, then its members, and `}` on the line after them
+string BlockOf(string members) => "closed interface Shape \{\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc \{\n{members}}\n"
+
+// a file whose lines 1 to 6 are the two interfaces
+string Extended(string rest) => "closed interface Shape \{\n    int Area()\n}\ninterface Round : Shape \{\n    int Radius()\n}\n{rest}"
+
+test "a method of a block stands in its class's table for the interface and takes the instance (K21, K6)" {
+    block = BlockOf("    pub int Area() => 12\n")
+    program = "{block}int F(Shape s) => s.Area()\nprint(F(Disc(1)))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"stage1.face.Shape.Disc\" = internal constant [4 x ptr] [ptr @\"stage1.last.Disc\", ptr @\"stage1.equal.Disc\", ptr null, ptr @\"f.Disc.Area.6\"]"))
+    check(Writes(program, "define internal i32 @\"f.Disc.Area.6\"(%\"stage1.d.Disc\" %p0)"))
+}
+
+test "a block makes its class a direct descendant of its interface, for a `match` and for each value (K21, O8)" {
+    block = BlockOf("    pub int Area() => 12\n")
+    more = "{block}class Dot : Shape \{\n    pub int Area() => 1\n}\n"
+    check(Verdict("{more}int F(Shape s) => match s \{\n    Disc d => d.R\n    Dot d => 0\n}\nprint(F(Disc(1)))\n") == "ok true")
+    check(Verdict("{more}int F(Shape s) => match s \{\n    Dot d => 0\n}\nprint(F(Disc(1)))\n") == "11 match-not-exhaustive")
+    check(Verdict("{more}int F(Shape s) => match s \{\n    Disc d => d.R\n    Dot d => 0\n    else => 2\n}\nprint(F(Disc(1)))\n") == "14 unreachable-arm")
+    check(Verdict("{more}List<Shape> all = [Disc(1), Dot()]\nprint(all[0].Area())\n") == "ok true")
+}
+
+test "a block of a `closed` interface and a class holds each method of the interface, written `pub`, and nothing else (K21, K7)" {
+    tail = "print(Disc(1).R)\n"
+    check(Verdict("{BlockOf("    int Area() => 12\n")}{tail}") == "6 interface-method-private")
+    check(Verdict("{BlockOf("")}{tail}") == "5 not supported")
+    check(Verdict("{BlockOf("    pub long Area() => 12\n")}{tail}") == "5 not supported")
+    check(Verdict("{BlockOf("    pub int Area() => 12\n    pub int Extra() => 1\n")}{tail}") == "7 not supported")
+    check(Verdict("{BlockOf("    pub static int Area() => 12\n")}{tail}") == "6 not supported")
+    check(Verdict("{BlockOf("    int Count = 1\n")}{tail}") == "6 not supported")
+    // the words before the parameters are of the signature, as in a class that names the interface
+    check(Verdict("closed interface Taker \{\n    int Take(move List<int> xs)\n}\nclass Disc(int R)\nimpl Taker for Disc \{\n    pub int Take(List<int> xs) => xs.Count\n}\n{tail}") == "5 not supported")
+    check(Verdict("closed interface Taker \{\n    int Take(int n)\n}\nclass Disc(int R)\nimpl Taker for Disc \{\n    pub int Take(int n = 1) => n\n}\n{tail}") == "6 not supported")
+}
+
+test "a method of a block reads no instance and is called through its interface alone (K21)" {
+    tail = "print(Disc(1).R)\n"
+    check(Verdict("{BlockOf("    pub int Area() => R\n")}{tail}") == "6 not supported")
+    check(Verdict("{BlockOf("    pub int Area() => this.R\n")}{tail}") == "6 not supported")
+    block = BlockOf("    pub int Area() => 12\n")
+    check(Verdict("{block}print(Disc(1).Area())\n") == "8 not supported")
+    // the text of the class is what its own `Text()` gives, and a block's stands in the interface's table alone
+    check(Verdict("closed interface Said \{\n    string Text()\n}\nclass Disc(int R)\nimpl Said for Disc \{\n    pub string Text() => \"d\"\n}\n{tail}") == "ok true")
+}
+
+test "an argument by name in a method of a block reads no field, and a parameter named as a member is redeclared (K21, D11, V9)" {
+    head = "closed interface Shape \{\n    int Area(int n)\n}\nclass Disc(int R)\nint Twice(int R) => R * 2\nimpl Shape for Disc \{\n"
+    tail = "}\nint G(Shape s) => s.Area(4)\nprint(G(Disc(1)))\n"
+    check(Verdict("{head}    pub int Area(int n) => Twice(R: n)\n{tail}") == "ok true")
+    check(Verdict("{head}    pub int Area(int n) => n > 1 ? R : Twice(R: n)\n{tail}") == "7 not supported")
+    check(Verdict("{head}    pub int Area(int R) => R\n{tail}") == "7 redeclared")
+    check(Verdict("{head}    pub int Area(int Area) => Area\n{tail}") == "7 redeclared")
+}
+
+test "a block stands for a class of the file with no base, no derived class and no other block, and for no other type (K21)" {
+    face = "closed interface Shape \{\n    int Area()\n}\n"
+    body = " \{\n    pub int Area() => 12\n}\n"
+    check(Verdict("{face}class Disc(int R)\nimpl Shape for Disc{body}impl Shape for Disc{body}print(1)\n") == "8 not supported")
+    check(Verdict("{face}class Disc(int R) : Shape{body}impl Shape for Disc{body}print(1)\n") == "7 not supported")
+    check(Verdict("{face}class Base(int N)\nclass Disc(int R) : Base\nimpl Shape for Disc{body}print(1)\n") == "6 not supported")
+    check(Verdict("{face}class Disc(int R)\nclass Ring(int I) : Disc\nimpl Shape for Disc{body}print(1)\n") == "6 not supported")
+    check(Verdict("{face}data Disc(int R)\nimpl Shape for Disc{body}print(1)\n") == "5 not supported")
+    check(Verdict("{face}actor Disc \{ }\nimpl Shape for Disc{body}print(1)\n") == "5 not supported")
+    check(Verdict("{face}class Disc<T>(T R)\nimpl Shape for Disc<int>{body}print(1)\n") == "5 not supported")
+    check(Verdict("{face}impl Shape for Disc{body}print(1)\n") == "4 unknown-name")
+    check(Verdict("class Disc(int R)\nimpl Shape for Disc{body}print(1)\n") == "2 unknown-name")
+    check(Verdict("interface Shape \{\n    int Area()\n}\nclass Disc(int R)\nimpl Shape for Disc{body}print(1)\n") == "5 not supported")
+}
+
+test "an interface extends one `closed` interface, and its arm covers the classes that name both (K21, C4)" {
+    disc = Extended("class Disc(int R) : Shape, Round \{\n    pub int Area() => 12\n    pub int Radius() => R\n}\nclass Dot : Shape \{\n    pub int Area() => 1\n}\n")
+    check(Verdict("{disc}int F(Shape s) => match s \{\n    Round r => r.Radius()\n    Dot d => 0\n}\nprint(F(Disc(3)))\n") == "ok true")
+    check(Verdict("{disc}int F(Shape s) => match s \{\n    Dot d => 0\n}\nprint(F(Disc(3)))\n") == "14 match-not-exhaustive")
+    check(Verdict("{disc}int F(Shape s) => match s \{\n    Round r => r.Radius()\n    Disc d => 2\n    Dot d => 0\n}\nprint(F(Disc(3)))\n") == "16 unreachable-arm")
+    // the arms of its classes do not cover it, for it is open
+    check(Verdict("{disc}int F(Shape s) => match s \{\n    Disc d => 2\n    Dot d => 0\n}\nprint(F(Disc(3)))\n") == "14 match-not-exhaustive")
+}
+
+test "what K21 leaves open of an extending interface is `not supported` (K21)" {
+    disc = Extended("class Disc(int R) : Shape, Round \{\n    pub int Area() => 12\n    pub int Radius() => R\n}\n")
+    check(Verdict("{disc}int F(Round r) => r.Area()\nprint(F(Disc(3)))\n") == "11 not supported")
+    check(Verdict("{disc}int F(Shape s) => s.Area()\nRound r = Disc(3)\nprint(F(r))\n") == "13 not supported")
+    check(Verdict(Extended("class Disc(int R) : Round \{\n    pub int Radius() => R\n}\nprint(1)\n")) == "7 not supported")
+    check(Verdict(Extended("actor Wheel : Round \{\n    pub int Radius() => 1\n}\nprint(1)\n")) == "7 not supported")
+    check(Verdict("interface A \{ }\ninterface B : A \{ }\nprint(1)\n") == "2 not supported")
+    check(Verdict("closed interface A \{ }\nclosed interface B : A \{ }\nprint(1)\n") == "2 not supported")
+    check(Verdict("closed interface A \{ }\nclosed interface C \{ }\ninterface B : A, C \{ }\nprint(1)\n") == "3 not supported")
+    check(Verdict("class A(int N)\ninterface B : A \{ }\nprint(1)\n") == "2 not supported")
+    check(Verdict("closed interface A \{ }\ninterface B : A(1) \{ }\nprint(1)\n") == "2 syntax")
+}
+
+test "a `closed` data type is made by the types that name it alone, by its bare name too, and their arms cover it (K21, D8, O8)" {
+    marks = "closed data Mark(int From)\ndata Dot : Mark\ndata Line(int To) : Mark\n"
+    check(Verdict("{marks}print(Mark(1).From)\n") == "4 closed-made")
+    check(Verdict("closed data Mark\ndata Dot : Mark\nm = Mark\nprint(m)\n") == "3 closed-made")
+    check(Verdict("{marks}int F(Mark m) => match m \{\n    Dot d => d.From\n    Line l => l.To\n}\nprint(F(Dot(1)))\n") == "ok true")
+    check(Verdict("{marks}int F(Mark m) => match m \{\n    Dot d => d.From\n}\nprint(F(Dot(1)))\n") == "4 match-not-exhaustive")
+    check(Verdict("{marks}int F(Mark m) => match m \{\n    Dot d => d.From\n    Line l => l.To\n    Mark x => 1\n}\nprint(F(Dot(1)))\n") == "7 unreachable-arm")
+    // a type derived from one of them is that one's to cover
+    check(Verdict("{marks}data Far(int By) : Line\nint F(Mark m) => match m \{\n    Dot d => d.From\n    Line l => l.To\n}\nprint(F(Far(1, 2, 3)))\n") == "ok true")
+    check(Verdict("closed data Mark<T>(T From)\nprint(1)\n") == "1 not supported")
+}

@@ -1,0 +1,27 @@
+// expect: output
+// | 1 2
+// | [5]
+// | b!
+// rules: T27
+
+class Box<T>(T Item) {
+    pub U Turn<U>((T) => U f) => f(Item)
+}
+
+int Count<J>(List<J> xs) => xs.Count
+
+// the lambda's parameter has the type parameter of the code around the call, and its result gives the method's own
+string Told<T>(T item) {
+    box = Box(item)
+    once = [box.Turn(x => 5)]
+    twice = [box.Turn(x => "a"), box.Turn(x => "b")]
+    return "{Count(once)} {Count(twice)}"
+}
+
+List<int> Kept<T>(T item) => [Box(item).Turn(x => 5)]
+
+string Last<T>(T item, (T) => string say) => Box(item).Turn(x => Box(say(x)).Turn(s => "{s}!"))
+
+print(Told(true))
+print(Kept("k"))
+print(Last(1, n => "b"))

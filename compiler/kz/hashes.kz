@@ -1,0 +1,293 @@
+// ---- hashes (chapter 14) --------------------------------------------------------------------------------------------------
+
+// H1 to H4, H11: the names whose functions hash or give random bytes, which every file sees.
+bool IsHashName(string name) => IsHasherWord(name) || Has(["Hex", "FixedTime", "SecureRandom"], name)
+
+// H3: the names of the hashers' types.
+bool IsHasherWord(string name) => Has(["Sha256", "Md5", "Crc32", "Hmac"], name)
+
+// H3: a hasher is a value laid out as a list of bytes whose items are its state: the address of a block, never null, which a variable, a
+// field or an item holds with a count, and which a change copies first where another value holds it (M3).
+bool IsHasher(Type type) {
+    mut found = false
+    match type {
+        Prim p => found = IsHasherWord(p.Name)
+        else => found = false
+    }
+
+    return found
+}
+
+// X15, H3: whether a value of the type is the block of a list of bytes under another name.
+bool HoldsBytes(Type type) => type == BuilderType() || IsHasher(type)
+
+// H3, M5: the members that change the hasher they are called on.
+bool IsHasherChange(string id) => id == "Update" || id == "Finish"
+
+// H1 to H4, H11: the type a function of a hash's name or of `SecureRandom` gives, or `NoType()` where the name has none of it. `Hex.Decode` is
+// read by HexRead.
+Type HashResult(string named, string id) {
+    name = "{named}.{id}"
+    if name == "Sha256.Hash" || name == "Md5.Hash" || name == "Hmac.Sha256" || name == "SecureRandom.Bytes" {
+        return BytesType()
+    }
+
+    if name == "Crc32.Hash" {
+        return Prim("uint")
+    }
+
+    if name == "Sha256.New" || name == "Md5.New" || name == "Crc32.New" || name == "Hmac.NewSha256" {
+        return Prim(named)
+    }
+
+    if name == "Hex.Encode" {
+        return StringType()
+    }
+
+    if name == "Hmac.VerifySha256" || name == "FixedTime.Equal" {
+        return BoolType()
+    }
+
+    return NoType()
+}
+
+// The type of a call of a function of a hash's name or of a hasher's `Finish`, for a reader that asks before the call is made
+// (ArgumentType), or `NoType()`.
+Type HashedType(Emit e, Call c, Type receiver) {
+    if !c.Callee.StartsWith(".") || c.Args.Count == 0 {
+        return NoType()
+    }
+
+    named = NamedBefore(e, NameOf(c.Args[0]), After(c.Callee, 1), c.Line)
+    if named == "SecureRandom" && c.Callee == ".Key" && Find(e, named) < 0 {
+        return SecretType(e, BytesType())
+    }
+
+    if IsHashName(named) && NoVariable(e, named) {
+        return HashResult(named, After(c.Callee, 1))
+    }
+
+    if c.Callee != ".Finish" {
+        return NoType()
+    }
+
+    if !IsHasher(receiver) {
+        return NoType()
+    }
+
+    if TypeName(receiver) == "Crc32" {
+        return Prim("uint")
+    }
+
+    return BytesType()
+}
+
+// D11: the parameters of a function of a hash's name, each `Bytes`, by the names the C# checker's `CheckHashFunction` gives them.
+List<Param> HashParams(string named, string id, int line) {
+    mut ids = ["bytes"]
+    if id == "New" {
+        ids = List<string>()
+    } else if named == "FixedTime" {
+        ids = ["a", "b"]
+    } else if id == "NewSha256" {
+        ids = ["key"]
+    } else if id == "VerifySha256" {
+        ids = ["key", "message", "tag"]
+    } else if named == "Hmac" {
+        ids = ["key", "message"]
+    }
+
+    mut parameters = List<Param>()
+    for word in ids {
+        parameters.Add(Param(line, BytesType(), word, false))
+    }
+
+    return parameters
+}
+
+// H11: `SecureRandom.Bytes(count)`, a new list of the system's randomness; the program ends with `random-failed` where the system gave none, as
+// the C# emitter's `EmitSecureRandom` writes it.
+Value | Fail RandomBytes(Emit e, Call m) {
+    count = CommandGiven(e, m, [Param(m.Line, Prim("int"), "count", false)])[0].Ir
+    refused = Asked(e)
+    Line(e, "  store i1 false, ptr {refused}")
+    block = Got(e, "call ptr {Fn(e, "std.SecureBytes.")}(i32 {count}, ptr {refused})")
+    none = Label(e)
+    given = Label(e)
+    Threw(e, StringType(), e.Files[e.Files.Count - 1].First) // U30: a count below 0 is a text that `std/` throws
+    Line(e, "  br i1 {Got(e, "load i1, ptr {refused}")}, label %{none}, label %{given}")
+    Open(e, none)
+    Line(e, "  call void {Fn(e, "rt.common.RandomFailed.")}()")
+    Line(e, "  unreachable")
+    Open(e, given)
+    return Value(BytesType(), block, false)
+}
+
+// H1 to H4: a call of a function of `Sha256`, `Md5`, `Crc32`, `Hmac`, `Hex` or `FixedTime`, each a function of the standard library on the
+// blocks of the lists it takes, which the call borrows; a block the system refuses ends the program with `allocation-failed` (M9), as the
+// C# emitter's `EmitHashCall` writes them. One of `Md5` is `md5-insecure` (H5). H11: `SecureRandom.Bytes` takes a count and no list, and ends
+// the program with `random-failed` where the system gives no random bytes. H8: a key and both sides of `FixedTime.Equal` may be a secret's bytes.
+Value | Fail HashCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    if id.Contains("<") {
+        return Unsupported(m.Line, "a function of `{named}` with type arguments")
+    }
+
+    if named == "SecureRandom" {
+        if id == "Key" {
+            return SecretMade(e, RandomBytes(e, m)) // H8: the bytes of `Bytes` as a secret
+        }
+
+        if id != "Bytes" {
+            return Fail(m.Line, "unknown-name", "`SecureRandom` has no function `{id}` (H11, V10)")
+        }
+
+        return RandomBytes(e, m)
+    }
+
+    result = HashResult(named, id)
+    if result == NoType() {
+        return Fail(m.Line, "unknown-name", "`{named}` has no function `{id}` (H1 to H4, V10)")
+    }
+
+    if named == "Md5" {
+        LintsMd5(e, m.Line)
+    }
+
+    given = CommandGiven(e, m, HashParams(named, id, m.Line), true)
+    mut listed = ""
+    for v in given {
+        listed = "{listed}ptr {v.Ir}, "
+    }
+
+    if named == "FixedTime" {
+        return Value(result, Got(e, "call i1 {Fn(e, "std.FixedTimeEqual.")}(ptr {given[0].Ir}, ptr {given[1].Ir})"), false)
+    }
+
+    if named == "Crc32" && id == "Hash" {
+        return Value(result, Got(e, "call i32 {Fn(e, "std.Crc32Hash.")}({listed}ptr {CrcTable(e)})"), false)
+    }
+
+    asked = Asked(e)
+    if id == "VerifySha256" {
+        same = Got(e, "call i1 {Fn(e, "std.HmacVerifySha256.")}({listed}ptr {asked})")
+        Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+        return Value(result, same, false)
+    }
+
+    if named == "Hex" {
+        text = Got(e, "call ptr {Fn(e, "std.HexEncode.")}({listed}ptr {asked})")
+        Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+        count = Got(e, "shl i64 {Got(e, "zext i32 {ListCount(e, given[0].Ir)} to i64")}, 1")
+        marked = Got(e, "or i64 {count}, -9223372036854775808")
+        made = Got(e, "insertvalue %kz.str {Got(e, "insertvalue %kz.str undef, ptr {text}, 0")}, i64 {marked}, 1")
+        none = Got(e, "icmp eq ptr {text}, null")
+        return Value(result, Got(e, "select i1 {none}, %kz.str {Constant(e, "")}, %kz.str {made}"), false)
+    }
+
+    mut key = "std.{named}{id}."
+    if id == "NewSha256" {
+        key = "std.HmacNew."
+    }
+
+    block = Got(e, "call ptr {Fn(e, key)}({listed}ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {block}, null"), asked)
+    return Value(result, block, false)
+}
+
+// M4, M5: the type of the hasher at the place an expression names, a variable, a field of an instance or one a path of fields of `data`
+// values reaches, or `NoType()` (IsBuilderPlace).
+Type HasherAt(Emit e, Expr x) {
+    at = Find(e, Root(x))
+    if at >= 0 && IsHasher(e.Vars[at].Type) {
+        return e.Vars[at].Type
+    }
+
+    end = PathEnd(e, x)
+    if IsHasher(end) {
+        return end
+    }
+
+    if ListOwner(e, x) == "" {
+        return NoType()
+    }
+
+    held = ListTypeOf(e, x)
+    return IsHasher(held) ? held : NoType()
+}
+
+// H3: `h.Update(bytes)` and `h.Finish()` of a hasher of the type `hasher`, at the place the call's first argument names, or, where that is no
+// place, the value `read`: the bytes first, then the block its place holds, copied where another value holds it, as the C# emitter's
+// `EmitHasherMethod` makes them. `Finish` gives the digest, or the CRC, and the hasher starts over.
+Value | Fail HasherCall(Emit e, Call m, Value read, Type hasher) {
+    id = After(m.Callee, 1)
+    if !IsHasherChange(id) {
+        return Fail(m.Line, "unknown-name", "{Article(hasher)} has no member `{id}` (H3, V10)")
+    }
+
+    mut parameters = List<Param>()
+    if id == "Update" {
+        parameters.Add(Param(m.Line, BytesType(), "bytes", false))
+    }
+
+    given = CommandGiven(e, m, parameters)
+    slot = BuilderSlot(e, m, read)
+    asked = Asked(e)
+    block = Got(e, "call ptr {Fn(e, "std.HasherOwned.")}(ptr {Got(e, "load ptr, ptr {slot}")}, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {block}, null"), asked)
+    Line(e, "  store ptr {block}, ptr {slot}")
+    name = TypeName(hasher)
+    if id == "Update" {
+        mut table = ""
+        if name == "Crc32" {
+            table = ", ptr {CrcTable(e)}"
+        }
+
+        Line(e, "  call void {Fn(e, "std.{name}Update.")}(ptr {block}, ptr {given[0].Ir}{table})")
+        return Value(VoidType(), "", false)
+    }
+
+    if name == "Crc32" {
+        return Value(Prim("uint"), Got(e, "call i32 {Fn(e, "std.Crc32Finish.")}(ptr {block})"), false)
+    }
+
+    digest = Got(e, "call ptr {Fn(e, "std.{name}Finish.")}(ptr {block}, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {digest}, null"), asked)
+    return Value(BytesType(), digest, false)
+}
+
+// H1, H3: the global that holds the 16 rows of 256 remainders of CRC-32's reflected polynomial 0xEDB88320, as the C# emitter's `Crc32Table`
+// writes them, once in a module, by a name of stage 1's own (DigitTable): row 0 a byte's remainder, each other row the row before it moved
+// by one byte of zero.
+string CrcTable(Emit e) {
+    name = "@\"stage1.crc32.table\""
+    if e.CountAt.ContainsKey(name) {
+        return name
+    }
+
+    e.CountAt[name] = 1
+    mut table = List<long>()
+    for b in 0..<256 {
+        mut c = long(b)
+        mut bits = 0
+        while bits < 8 {
+            c = (c & 1) == 1 ? 3988292384 ^ (c >> 1) : c >> 1
+            bits = bits + 1
+        }
+
+        table.Add(c)
+    }
+
+    for i in 256..<4096 {
+        before = table[i - 256]
+        table.Add((before >> 8) ^ table[int(before & 255)])
+    }
+
+    mut values = List<string>()
+    for v in table {
+        values.Add("i32 {v}")
+    }
+
+    Global(e, "{name} = private unnamed_addr constant [4096 x i32] [{string.Join(", ", values)}]\n")
+    return name
+}

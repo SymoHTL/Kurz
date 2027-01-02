@@ -1,0 +1,403 @@
+// ---- the program a command line names -------------------------------------------------------------------------------------
+
+// F10: what a word of the command line names, as the C# compiler's `ProgramPath` reads it: one file, or a folder that holds `project.kz`,
+// whose own `.kz` files are one program. `Path` is the path as it was typed, "" for the current folder where the command line names none.
+data ProgramPath(string Path, bool Folder)
+
+// The file that makes a folder a program.
+string ProjectFile() => "project.kz"
+
+// Whether a file so named is the one that makes a folder a program: without regard to case on Windows, as the system finds it there.
+bool IsProjectName(string name, bool windows) => name == ProjectFile() || (windows && name.ToLower() == ProjectFile())
+
+bool IsPlainFile(string path) => IsThere(path) && !IsFolderPath(path)
+
+// Where the last part of a path starts: after its last `/`, on Windows after its last `\` too.
+int LastPart(string path, bool windows) {
+    text = path.Bytes
+    mut from = 0
+    for i in 0..<text.Count {
+        if text[i] == 47 || (windows && text[i] == 92) {
+            from = i + 1
+        }
+    }
+
+    return from
+}
+
+// A path without the separator it ends in, which the root alone keeps, on Windows a drive's too: a drive's letter and `:` alone name the
+// folder the system stands in on that drive.
+string Untrailed(string path, bool windows) {
+    count = path.Bytes.Count
+    if count > 1 && LastPart(path, windows) == count && !(windows && path.Bytes[count - 2] == 58) {
+        return path.Substring(0, path.Bytes.Count - 1)
+    }
+
+    return path
+}
+
+// What `named` names: a folder; `project.kz`, which stands for its folder and is no program of its own; or a file. "" names the current
+// folder, a program where it holds `project.kz`, with no search in the folders around it.
+ProgramPath ProgramNamed(string named, bool windows) {
+    if named == "" {
+        return ProgramPath("", IsPlainFile(ProjectFile()))
+    }
+
+    if IsFolderPath(named) {
+        return ProgramPath(named, true)
+    }
+
+    from = LastPart(named, windows)
+    if IsProjectName(After(named, from), windows) {
+        return ProgramPath(Untrailed(named.Substring(0, from), windows), true)
+    }
+
+    return ProgramPath(named, false)
+}
+
+// The program's name in what the command writes about it as a whole: the path as typed, and `.` for the current folder.
+string ProgramName(ProgramPath p) => p.Path == "" ? "." : p.Path
+
+// The path of a file of the folder: the folder's as it was typed, a `/` and the file's name, or the name alone in the current folder.
+string PathWithin(string folder, string name, bool windows) {
+    if folder == "" || LastPart(folder, windows) == folder.Bytes.Count {
+        return "{folder}{name}"
+    }
+
+    return "{folder}/{name}"
+}
+
+// The files a program is read from: `project.kz` first in a folder, then its `.kz` files, those of the folders inside it among them, in the order
+// of their paths from it by code point (section 4).
+List<string> | IoError FilesOfProgram(ProgramPath p, bool windows) {
+    if !p.Folder {
+        return [p.Path]
+    }
+
+    mut names = FilesWithin(p, "", windows)
+    names.Sort()
+    mut files = [PathWithin(p.Path, ProjectFile(), windows)]
+    for name in names {
+        files.Add(PathWithin(p.Path, name, windows))
+    }
+
+    return files
+}
+
+// F10: the sources of a folder of the program and of those inside it, by their paths from the program's: none of a folder that holds a `project.kz`,
+// another project, and none with a name that starts with a dot, an editor's copy or a tool's folder. A folder that is a link is passed over, since one can
+// lead back to where it stands.
+List<string> | IoError FilesWithin(ProgramPath p, string folder, bool windows) {
+    names = Directory.List(folder == "" ? ProgramName(p) : PathWithin(p.Path, folder, windows))
+    mut found = List<string>()
+    mut inside = List<string>()
+    for name in names {
+        path = folder == "" ? name : "{folder}/{name}"
+        isFolder = IsFolderPath(PathWithin(p.Path, path, windows))
+        if folder != "" && !isFolder && IsProjectName(name, windows) {
+            return List<string>()
+        }
+
+        if name.StartsWith(".") {
+            continue
+        }
+
+        if isFolder {
+            if File.Kind(PathWithin(p.Path, path, windows)) != FileKind.Link {
+                inside.Add(path)
+            }
+        } else if name.EndsWith(".kz") && !IsProjectName(name, windows) {
+            found.Add(path)
+        }
+    }
+
+    for path in inside {
+        found.AddRange(FilesWithin(p, path, windows))
+    }
+
+    return found
+}
+
+// F10: the folder inside the program's that one of its files stands in, `a/util` of `shop/a/util/trim.kz`, "" for a file of the program's own folder.
+string InnerFolder(ProgramPath p, string file, bool windows) {
+    path = After(file, PathWithin(p.Path, "", windows).Bytes.Count)
+    parts = path.Split("/")
+    return string.Join("/", parts[0..<parts.Count - 1])
+}
+
+// Whether `output` is a file one of the programs is read from, which no build writes over; a folder that cannot be listed is the reading's
+// failure (ReadProgram).
+bool HoldsPath(List<string> programs, string output, bool windows) {
+    mut held = false
+    for named in programs {
+        match FilesOfProgram(ProgramNamed(named, windows), windows) {
+            List<string> files => {
+                for file in files {
+                    held = held || IsSamePath(file, output, windows)
+                }
+            }
+            IoError => held = held || false
+        }
+    }
+
+    return held
+}
+
+// Whether two paths of files name one place, by their parts alone, no link among them read, as the C# compiler's `SamePath` compares them:
+// from the root where one of them alone starts there or one climbs out of the current folder. That folder is asked for between two files of one
+// name alone, since each question starts a program, and a build asks for every file.
+bool IsSamePath(string a, string b, bool windows) {
+    mut one = Parted(a, windows)
+    mut two = Parted(b, windows)
+    if (IsRooted(a, windows) != IsRooted(b, windows) || Climbs(one) || Climbs(two)) && IsSamePart(LastName(one), LastName(two), windows) {
+        one = Parted(WholePath(a, windows), windows)
+        two = Parted(WholePath(b, windows), windows)
+    }
+
+    return IsSamePart(string.Join("/", one), string.Join("/", two), windows)
+}
+
+// Whether two parts of paths are one, without regard to case on Windows.
+bool IsSamePart(string a, string b, bool windows) => a == b || (windows && a.ToLower() == b.ToLower())
+
+// Whether the parts of a path leave the folder it is read from.
+bool Climbs(List<string> parts) => parts.Count > 0 && parts[0] == ".."
+
+string LastName(List<string> parts) => parts.Count > 0 ? parts[parts.Count - 1] : ""
+
+// Whether a path starts at the root, on Windows at a drive's or a share's too.
+bool IsRooted(string path, bool windows) => path.StartsWith("/") || (windows && (path.StartsWith("\\") || path.Contains(":")))
+
+// The parts of a path, without the empty ones and `.`, and without a part and the `..` after it.
+List<string> Parted(string path, bool windows) {
+    mut all = path.Split("/")
+    if windows {
+        all = path.Replace("\\", "/").Split("/")
+    }
+
+    mut parts = List<string>()
+    for part in all {
+        if part == ".." && parts.Count > 0 && parts[parts.Count - 1] != ".." {
+            parts.RemoveAt(parts.Count - 1)
+        } else if part != "" && part != "." && !(part == ".." && parts.Count == 0 && IsRooted(path, windows)) {
+            parts.Add(part)
+        }
+    }
+
+    return parts
+}
+
+// The directory the command stands in, by the system's own command that writes it, "" where that one gives none: a program has no call that
+// reads it (issue K1027), and the variable `PWD` keeps the shell's where a command such as `env -C` started this one in another. Windows'
+// command writes to a pipe in the console's code page, which has no sign for many a name, and in UTF-16 under `/u`.
+string CurrentFolder(bool windows) {
+    mut asked = Command.New("pwd").Arg("-P")
+    if windows {
+        asked = Command.New("cmd").Args(["/u", "/d", "/c", "cd"])
+    }
+
+    mut folder = ""
+    match asked.Output() {
+        ProcessOutput done => folder = string.FromUtf8Lossy(windows ? OfWide(done.Stdout) : done.Stdout)
+        else => folder = ""
+    }
+
+    return folder.Trim()
+}
+
+// The UTF-8 of a text in UTF-16, two bytes a unit, the low one first. A surrogate that is not one of a pair gets the bytes of its number,
+// which are no UTF-8, so that a decoding shows it.
+Bytes OfWide(Bytes wide) {
+    mut made = Bytes()
+    mut at = 0
+    while at + 1 < wide.Count {
+        mut point = UnitAt(wide, at)
+        at = at + 2
+        if point >= 55296 && point < 56320 && at + 1 < wide.Count {
+            low = UnitAt(wide, at)
+            if low >= 56320 && low < 57344 {
+                point = 65536 + (point - 55296) * 1024 + (low - 56320)
+                at = at + 2
+            }
+        }
+
+        made.AddRange(Utf8Of(point))
+    }
+
+    return made
+}
+
+long UnitAt(Bytes wide, int at) => long(wide[at]) + long(wide[at + 1]) * 256
+
+// A path from the root, by the directory the command stands in where the path does not start there.
+string WholePath(string path, bool windows) {
+    if IsRooted(path, windows) {
+        return path
+    }
+
+    folder = CurrentFolder(windows)
+    if folder == "" {
+        return path
+    }
+
+    return PathWithin(folder, path, windows)
+}
+
+// The executable a build makes where the command line names none: beside the file, without what its name ends in, or in the folder and named
+// after it, without a `.kz` at its end, since `x.kz/x.kz` would be a file of the program at its next build. `ends` says whether the program is for
+// Windows, whose programs end in `.exe`, and `windows` whether the path is one of Windows.
+string ExecutableFor(ProgramPath p, bool windows, bool ends) {
+    mut made = ""
+    if p.Folder {
+        parts = Parted(WholePath(ProgramName(p), windows), windows)
+        mut name = ""
+        if parts.Count > 0 {
+            name = parts[parts.Count - 1]
+        }
+
+        if name.EndsWith(".kz") {
+            name = name.Substring(0, name.Bytes.Count - 3)
+        }
+
+        made = PathWithin(p.Path, name == "" ? "program" : name, windows)
+    } else {
+        text = p.Path.Bytes
+        mut end = text.Count
+        for i in LastPart(p.Path, windows)..<text.Count {
+            if text[i] == 46 {
+                end = i
+            }
+        }
+
+        made = p.Path.Substring(0, end)
+        if end == LastPart(p.Path, windows) {
+            made = "{made}program" // `.kz`, of whose name nothing is left
+        }
+    }
+
+    return ends ? "{made}.exe" : made
+}
+
+// The sources of the programs a command line names, one file, a folder or several files that are one program, and after them those of
+// the folders it uses, or their failure, written. `allow` has the grants of the program, and gets those that `project.kz` gives (ProjectRead). A line of
+// that file which the build does not read is `not supported`, so that nothing written there is passed over in silence.
+List<Source> | Fail ReadProgram(List<string> named, List<string> folders, bool windows, mut List<string> allow) {
+    if named.Count != 1 {
+        return Sources(named, folders)
+    }
+
+    program = ProgramNamed(named[0], windows)
+    if !program.Folder {
+        return Sources(named, folders)
+    }
+
+    if !IsPlainFile(PathWithin(program.Path, ProjectFile(), windows)) {
+        Failure("no {ProjectFile()} in the folder", "{ProgramName(program)} holds no {ProjectFile()}", "name a .kz file, or put a {ProjectFile()} in the folder, whose .kz files are then one program")
+        return Fail(0, "", "")
+    }
+
+    mut all = SourcesWithin(program, program.Path, windows, mut allow) else {
+        Fail f => {
+            eprint(f.Text)
+            return Fail(0, "", "")
+        }
+    }
+    all.AddRange(Sources(List<string>(), folders))
+    return all
+}
+
+// The sources of a program that is a folder, each named by its path in `shown`, or as the failure's text why there are none. `allow`
+// gets the grants that its `project.kz` gives, and each source the folders outside that it names (ProjectRead).
+List<Source> | Fail SourcesWithin(ProgramPath program, string shown, bool windows, mut List<string> allow) {
+    files = FilesOfProgram(program, windows) else {
+        IoError x => return Fail(0, "", FailureText("the folder cannot be read", "{x}", "name a folder that can be read"))
+    }
+    mut all = List<Source>()
+    for file in files {
+        text = File.ReadAll(file) else {
+            IoError x => return Fail(0, "", FailureText("the source cannot be read", "{x}", "name a Kurz source file that can be read"))
+        }
+        name = After(file, PathWithin(program.Path, "", windows).Bytes.Count)
+        all.Add(Source(PathWithin(shown, name, windows), text, "", InnerFolder(program, file, windows), file))
+    }
+
+    lines = ProjectRead(all[0].Text, HomeOf(program, windows), windows) else {
+        Fail f => return Fail(0, "", ReportLine(Parts([all[0]]), f))
+    }
+    GrantsAdded(mut allow, lines.Grants)
+
+    if files.Count == 1 {
+        return Fail(0, "", FailureText("no source in the folder", "{ProgramName(program)} holds no .kz file beside {ProjectFile()}", "put the program's files in the folder"))
+    }
+
+    for i in 1..<all.Count {
+        all[i] = all[i] with { Outside = lines.Outside }
+    }
+
+    return all[1..<all.Count]
+}
+
+// R7, R16, J10: the grants, one to a line of a `project.kz`, `allow raw`, each of which `--allow` gives too.
+bool IsGrant(string word) => word == "raw" || word == "native" || word == "keywords"
+
+// R7, R16, J10: the text of an error that a grant ends, which names the line that gives it, whatever form the program has.
+string NeedsGrant(string what, string grant, string rules) => "{what} needs the grant `allow {grant}`, a line of `{ProjectFile()}` in a folder built as one program ({rules})"
+
+// What the lines of a `project.kz` give its program: the grants (R7, R16, J10), one written twice being one, and the folders outside that have a name (S43).
+data ProjectLines(List<string> Grants, List<OutsideFolder> Outside)
+
+// Adds the grants of a `project.kz` to those of the command.
+void GrantsAdded(mut List<string> allow, List<string> grants) {
+    for grant in grants {
+        if !Has(allow, grant) {
+            allow.Add(grant)
+        }
+    }
+}
+
+// F10: the lines of the `project.kz` of the folder `home`, or the error of the first that the build does not read or that names no folder: what is no token is
+// as unread as what is one, and a line it reads holds `allow` and one grant, or `embed "../pages" as "pages"`, and a comment at most.
+ProjectLines | Fail ProjectRead(Bytes text, string home, bool windows) {
+    mut grants = List<string>()
+    mut outside = List<OutsideFolder>()
+    tokens = Lex(text, 1, MarkEnd(text)) else {
+        Fail f => return UnreadLine(f.Line)
+    }
+    mut at = 0
+    while at < tokens.Count {
+        mut end = at
+        while end < tokens.Count && !EndsLine(tokens[end]) {
+            end = end + 1
+        }
+
+        words = tokens[at..<end]
+        if words.Count == 2 && IsWord(words[0], "allow") && words[1].Kind == Tk.Word && IsGrant(words[1].Text) {
+            GrantsAdded(mut grants, [words[1].Text])
+        } else if words.Count == 4 && IsWord(words[0], "embed") && words[1].Kind == Tk.Text && IsWord(words[2], "as") && words[3].Kind == Tk.Text {
+            outside.Add(OutsideNamed(words[0].Line, home, words[1].Text, words[3].Text, outside, windows))
+        } else if words.Count > 0 {
+            return UnreadLine(words[0].Line)
+        }
+
+        at = end + 1
+    }
+
+    return ProjectLines(grants, outside)
+}
+
+Fail UnreadLine(int line) => Unsupported(line, "a line of `{ProjectFile()}`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed \"folder\" as \"name\"` alone (F10)")
+
+OutsideFolder | Fail OutsideNamed(int line, string home, string path, string name, List<OutsideFolder> before, bool windows) {
+    for folder in before {
+        if folder.Name == name {
+            return Fail(line, "not-embedded", "`{QuotedMark(path)}` is not taken in: a line above it gives the name `{QuotedMark(name)}` (S43)")
+        }
+    }
+
+    at = FolderOutside(home, path, name, windows) else {
+        Fail f => return Fail(line, "not-embedded", "`{QuotedMark(path)}` is not taken in: {f.Text} (S43)")
+    }
+    return OutsideFolder(name, at)
+}
+
+bool EndsLine(Token t) => t.Kind == Tk.Newline || t.Kind == Tk.End

@@ -1,0 +1,25 @@
+// expect: output
+// | { Name = Bob, Older = 41 }
+// | true
+// | 2
+// rules: Q7
+
+data User(string Name, int Age)
+
+Map<string, V> Keyed<V>(string key, V value) {
+    mut m = Map<string, V>()
+    m[key] = value
+    return m
+}
+
+users = [User("Ann", 31), User("Bob", 40)]
+rows = from u in users select { u.Name, Older = u.Age + 1 }
+
+// a row in braces is the type argument of a generic function, a value of a map and an item of a list
+mut byName = Keyed("Ann", rows[0])
+byName["Bob"] = rows[1]
+print(byName["Bob"])
+mut kept = [rows[0]]
+kept.Add(rows[1])
+print(kept[0] == byName["Ann"])
+print(kept.Count)

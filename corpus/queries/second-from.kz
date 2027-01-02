@@ -1,0 +1,12 @@
+// expect: output
+// | [Ann 7, Cid 9]
+// | [12, 13, 23]
+// rules: Q2
+
+data User(string Name, List<int> Orders)
+
+users = [User("Ann", [5, 7]), User("Bob", []), User("Cid", [9])]
+
+// a second `from` reads its source from its start for each row before it, and the source may name that row
+print(from u in users from o in u.Orders where o > 5 select "{u.Name} {o}")
+print(from i in 1..3 from j in 1..3 where i < j select i * 10 + j)

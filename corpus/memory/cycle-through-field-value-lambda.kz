@@ -1,0 +1,10 @@
+// expect: error reference-cycle at 6
+// rules: R9, F15
+
+// the lambda reads a `mut` field and so takes the instance, whose field is given the lambda once it is made: no field of the ring is
+// `mut`, and nothing would free it (issue K1085)
+class Counter(mut int Count) {
+    pub () => int Get = () => Count
+}
+
+print(Counter(1).Get())

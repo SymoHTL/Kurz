@@ -1,0 +1,9 @@
+// expect: error mutable-key at 9
+// rules: Q5
+
+class Tag(string Name) equal by Name, Weight {
+    pub mut int Weight = 0
+}
+
+// `distinct` holds each value by its hash, which a change of `Weight` would change
+print((from t in [Tag("a"), Tag("b")] distinct).Count)

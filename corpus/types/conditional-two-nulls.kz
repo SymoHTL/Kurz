@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 7
+// rules: T40, N6
+
+// two sides of `null` with no type around them: the `null` after the `?` has no nullable type to take
+n = 7
+x = n > 5 ?
+    null :
+    null
+print(x)

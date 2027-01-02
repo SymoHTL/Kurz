@@ -1,0 +1,473 @@
+// A disk that refuses one request, the write or the force `At`, counted from 0, and does every other one. Of a write of several pages each one counts, and
+// it ends at the page that is refused, as where a disk is full. Where `Does` is set it does the write it refuses, as a disk may.
+class RefusingDisk(TestDisk Under, int At, bool Forces, bool Does) : Disk {
+    mut int asked = 0
+    // where the write stood that it refused, or -1
+    mut long place = -1L
+
+    // whether the request came that it refuses
+    pub bool Refused => asked > At
+
+    // whether that was a head
+    pub bool RefusedHead => place > 0L && place <= long(Heads() * UsualPage()) && place % long(UsualPage()) == 0L
+
+    pub Bytes | IoError Read(long at, int count) => Under.Read(at, count)
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        if Forces {
+            Under.Write(at, bytes)
+            return
+        }
+
+        for w in Under.Each(at, bytes) {
+            asked = asked + 1
+            if asked - 1 == At {
+                place = w.At
+                if Does {
+                    Under.Write(w.At, w.Bytes)
+                }
+
+                return IoError(IoKind.Other, 28, "")
+            }
+
+            Under.Write(w.At, w.Bytes)
+        }
+    }
+
+    pub void | IoError Force() {
+        if Forces {
+            asked = asked + 1
+            if asked - 1 == At {
+                return IoError(IoKind.Other, 5, "")
+            }
+        }
+
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    // counted as a write
+    pub void | IoError Cut(long at) {
+        if !Forces {
+            asked = asked + 1
+            if asked - 1 == At {
+                if Does {
+                    Under.Cut(at)
+                }
+
+                return IoError(IoKind.Other, 28, "")
+            }
+        }
+
+        Under.Cut(at)
+    }
+}
+
+// What a run says whose disk refuses its write or force `at`: the commit it stood in is undone, those after it go on, and after a refused force
+// or a refused head, which the disk may have or not, none goes on, and a new opening finds the refused commit whole or the one before it. "end" where
+// the run asked for fewer. What the store holds is read whole after every commit, and is what that commit wrote.
+string | Stopped | IoError | Damaged Refused(uint seed, int at, bool forces, bool does) {
+    log = Recorded()
+    under = TestDisk(NewFile(UsualPage()), log)
+    disk = RefusingDisk(under, at, forces, does)
+    pages = Pages(disk, UsualPage())
+    draws = Draws(seed)
+    // draws the same beside it, for what each commit is to leave
+    beside = Draws(seed)
+    mut List<long> held = []
+    mut open = true
+    pages.Open() else {
+        IoError e => open = false
+    }
+
+    if !open {
+        Change(pages, draws, 5L, true) else {
+            Stopped => return Values(Again(under)).Count == 0 ? "ok" : "a store without a commit has rows"
+            IoError e => return "a commit after a refused opening: {e}"
+            Damaged d => return d.Why
+        }
+
+        return "a commit after a refused opening went on"
+    }
+
+    for n in 0..<8 {
+        forced = beside.Below(2) == 0
+        wanted = RowsAfter(held, beside, long(n) * 1000L + 1L)
+        mut failed = false
+        check(forced == (draws.Below(2) == 0))
+        Change(pages, draws, long(n) * 1000L + 1L, forced) else {
+            IoError e => failed = true
+            Stopped => return "commit {n} stopped, and nothing before it says why"
+            Damaged d => return "commit {n} after the refused one: {d.Why} at page {d.Page}"
+        }
+
+        if failed && (forces || disk.RefusedHead) {
+            // the disk may hold the state or not, so nothing goes on it
+            mut on = true
+            Change(pages, draws, 5L, true) else {
+                Stopped => on = false
+                IoError e => return "a commit after a refused force or head: {e}"
+                Damaged d => return d.Why
+            }
+
+            if on {
+                return "a commit after a refused force or head went on"
+            }
+
+            found = Values(Again(under))
+            return found == held || found == wanted ? "ok" : "the refused commit {n} left {found} for the opening after it, and not {held} or {wanted}"
+        }
+
+        now = Values(pages) else {
+            Damaged d => return "after commit {n}: {d.Why} at page {d.Page}"
+            IoError e => return "{e}"
+        }
+
+        if now != (failed ? held : wanted) {
+            return "commit {n}, {(failed ? "refused" : "done")}, left {now} and not {(failed ? held : wanted)}"
+        }
+
+        held = now
+    }
+
+    // a mark the disk refused fails no commit
+    return disk.Refused ? "ok" : "end"
+}
+
+// the store that another program finds on the disk
+Pages | IoError | Damaged Again(TestDisk disk) {
+    pages = Pages(TestDisk(disk.Held, Recorded()), UsualPage())
+    pages.Open()
+    return pages
+}
+
+// "ok" and how many requests were refused, each in a run of its own; a run that refused fewer than `least` showed nothing
+string RefusedBySeed(uint seed, bool forces, bool does, int least) {
+    mut runs = 0
+    while true {
+        said = Refused(seed, runs, forces, does) else {
+            Stopped => return "refused {runs}: stopped"
+            IoError e => return "refused {runs}: {e}"
+            Damaged d => return "refused {runs}: {d.Why} at page {d.Page}"
+        }
+
+        if said == "end" {
+            return runs < least ? "only {runs} refused" : "ok {runs}"
+        }
+
+        if said != "ok" {
+            return "refused {runs}: {said}"
+        }
+
+        runs = runs + 1
+    }
+}
+
+test "a commit whose write the disk refuses is undone, and those after it stand" within 60s {
+    for seed in 1..4 {
+        for does in [false, true] {
+            said = RefusedBySeed(uint(seed), false, does, 40)
+            check(said.StartsWith("ok "))
+        }
+    }
+}
+
+test "after a force the disk refused no commit goes on" within 60s {
+    for seed in 1..4 {
+        said = RefusedBySeed(uint(seed), true, false, 3)
+        check(said.StartsWith("ok "))
+    }
+}
+
+// A disk behind a system that keeps what was written in memory. After a force that failed, the one counted `At` from 0, the system takes it for written,
+// so that only what is written anew comes to the disk by another force.
+class ForgetfulDisk(int At) : Disk {
+    mut Bytes held = []
+    mut Bytes onDisk = []
+    mut List<Asked> waiting = []
+    mut int asked = 0
+
+    pub bool Refused => asked > At
+
+    // what the disk has where the power goes
+    pub Bytes OnDisk => onDisk
+
+    pub Bytes | IoError Read(long at, int count) => TestDisk(held, Recorded()).Read(at, count)
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Put(mut held, at, bytes, 0, bytes.Count)
+        waiting.Add(Asked(at, bytes))
+    }
+
+    pub void | IoError Force() {
+        asked = asked + 1
+        if asked - 1 != At {
+            for w in waiting {
+                if w.Cut {
+                    CutAt(mut onDisk, w.At)
+                }
+
+                Put(mut onDisk, w.At, w.Bytes, 0, w.Bytes.Count)
+            }
+        }
+
+        waiting.Clear()
+        if asked - 1 == At {
+            return IoError(IoKind.Other, 5, "")
+        }
+    }
+
+    pub long | IoError Size() => long(held.Count)
+
+    pub void | IoError Cut(long at) {
+        CutAt(mut held, at)
+        waiting.Add(Asked(at, Bytes(), true))
+    }
+}
+
+// A run whose force `at` failed, after which the store is opened again and goes on. Where the power goes after a commit that waited, that commit is there, and
+// the last one of the run is after a force.
+string | Stopped | IoError | Damaged Forgotten(uint seed, int at, int room = 0) {
+    disk = ForgetfulDisk(at)
+    mut pages = Pages(disk, UsualPage())
+    draws = Draws(seed)
+    OpenBy(pages, room) else {
+        IoError => OpenBy(pages, room)
+    }
+
+    for n in 0..<6 {
+        waits = draws.Below(2) == 0
+        mut done = true
+        Change(pages, draws, long(n) * 1000L + 1L, waits) else {
+            IoError => {
+                done = false
+                pages = Pages(disk, UsualPage())
+                OpenBy(pages, room)
+            }
+        }
+
+        if waits && done {
+            found = Values(OnTheDisk(disk, room))
+            if found != Values(pages) {
+                return "the disk has {found} after the commit {n}, and not {Values(pages)}"
+            }
+        }
+    }
+
+    pages.Force() else {
+        IoError => {
+            pages = Pages(disk, UsualPage())
+            OpenBy(pages, room)
+        }
+    }
+
+    after = OnTheDisk(disk, room)
+    if Values(after) != Values(pages) {
+        return "the disk has the commit {after.Current.Commit} and not {pages.Current.Commit}"
+    }
+
+    return disk.Refused ? "ok" : "end"
+}
+
+// the store that is there where the power goes
+Pages | IoError | Damaged OnTheDisk(ForgetfulDisk disk, int room) {
+    after = Pages(TestDisk(disk.OnDisk, Recorded()), UsualPage())
+    OpenBy(after, room)
+    return after
+}
+
+test "a commit after a force that failed and a new opening is on the disk once it returned" within 60s {
+    mut runs = 0
+    for seed in 1..20 {
+        mut at = 0
+        mut said = "ok"
+        while said == "ok" {
+            said = Forgotten(uint(seed), at) else {
+                Stopped => "stopped"
+                IoError e => "{e}"
+                Damaged d => "{d.Why} at page {d.Page}"
+            }
+
+            at = at + 1
+        }
+
+        check(said == "end")
+        runs = runs + at - 1
+    }
+
+    check(runs >= 80)
+}
+
+// A disk that refuses the note of each commit that was forced where `Notes`, and each head where `Heads`.
+class NotelessDisk(TestDisk Under) : Disk {
+    pub mut bool Notes = false
+    pub mut bool Heads = false
+
+    pub Bytes | IoError Read(long at, int count) => Under.Read(at, count)
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        // both stand in the pages behind the first, a head at the start of one and a note in the middle
+        if at >= long(UsualPage()) && at < FixedPages(false) * long(UsualPage()) && (at % long(UsualPage()) == 0L ? Heads : Notes) {
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        Under.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Under.Cut(at)
+    }
+}
+
+// A commit that waited, whose note the disk refused, so that the one of an older commit stands there, and one after it that stopped the store at its head. The
+// same store is opened again. The power fails before each request of that opening and takes the 4 KiB of one write or of all, and the commit that waited has
+// to be there each time. Gives how many disks were opened so. Where `damaged` the head of the commit that waited is gone, and the opening ends with that.
+int | Stopped | IoError | Damaged WithoutANote(bool damaged) {
+    log = Recorded()
+    under = TestDisk(NewFile(UsualPage()), log)
+    disk = NotelessDisk(under)
+    pages = Pages(disk, UsualPage())
+    draws = Draws(7U)
+    pages.Open()
+    Change(pages, draws, 1L, true)
+    Change(pages, draws, 1001L, false)
+    disk.Notes = true
+    Change(pages, draws, 2001L, true)
+    waited = Values(pages)
+    forced = log.All.Count
+    base = under.Held
+    disk.Heads = true
+    mut went = true
+    Change(pages, draws, 3001L, false) else {
+        IoError => went = false
+    }
+    check(!went)
+    disk.Heads = false
+    if damaged {
+        // the last two requests of that commit are its head and its force
+        under.Write(log.All[forced - 2].At, Filled(Bytes(), HeadBytes()))
+    }
+
+    pages.Open()
+    check(Values(pages) == waited)
+    // the last one is the force of the opening
+    mut opened = 0
+    for count in forced..<log.All.Count {
+        for lost in forced..count {
+            check(Values(Again(TestDisk(Wiped(base, log.All, count, forced, lost), Recorded()))) == waited)
+            opened = opened + 1
+        }
+    }
+
+    return opened
+}
+
+string SaidWithoutANote(bool damaged) {
+    opened = WithoutANote(damaged) else {
+        Stopped => return "stopped"
+        IoError e => return "{e}"
+        Damaged d => return "{d.Why} at page {d.Page}"
+    }
+    return opened >= 6 ? "ok" : "only {opened} disks"
+}
+
+test "a commit that waited is there though the disk refused its note and the power fails in the next opening" {
+    check(SaidWithoutANote(false) == "ok")
+}
+
+test "a commit that waited and whose head is gone is missed by the same store, though the disk refused its note" {
+    check(SaidWithoutANote(true) == "the last commit is damaged, and the disk had it: a damaged head at page 1")
+}
+
+// A disk that writes nothing where the page `Bad` is among it, and refuses a force where `NoForce`.
+class SpottedDisk(TestDisk Under, long Bad) : Disk {
+    pub mut bool NoForce = false
+
+    pub Bytes | IoError Read(long at, int count) => Under.Read(at, count)
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        if at < (Bad + 1L) * long(UsualPage()) && at + long(bytes.Count) > Bad * long(UsualPage()) {
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        Under.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        if NoForce {
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Under.Cut(at)
+    }
+}
+
+// Whether a store that is opened again writes the pages of its own state alone, where a page of a state that was never committed waited when the disk
+// refused a force.
+bool | Stopped | IoError | Damaged ForgetsWhatWaited() {
+    log = Recorded()
+    disk = SpottedDisk(TestDisk(Bytes(), log), -1L)
+    pages = Pages(disk, UsualPage())
+    pages.Open()
+    pages.Commit(pages.Write([1]), false)
+    pages.Write([2])
+    disk.NoForce = true
+    mut refused = false
+    pages.Force() else {
+        IoError => {
+            refused = true
+        }
+    }
+
+    disk.NoForce = false
+    pages.OpenAgain()
+    from = log.Calls.Count
+    root = pages.Write([3])
+    pages.Commit(root, false)
+    // the page with those of the map and of the list, and the head
+    return refused && log.Calls.Count == from + 2 && log.Calls[from].At == root.Page * long(UsualPage())
+}
+
+test "a page that waited when the disk refused a force is not written by the store that is opened again" {
+    check(ForgetsWhatWaited() else {
+        else => false
+    })
+}
+
+// Whether a row gets on a disk that refused a page of a value put before it, whose first 256 pages it wrote.
+bool | Stopped | IoError | Damaged GoesBehindARefusedValue() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(SpottedDisk(disk, 300L), UsualPage())
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    mut refused = false
+    tree.Put(KeyBytes(1L), LongOf(Draws(1U), 512 * UsualPage())) else {
+        IoError => {
+            refused = disk.Held.Count > 256 * UsualPage()
+        }
+    }
+
+    // the disk is not asked once more for what it refused
+    tree.Put(KeyBytes(2L), LongOf(Draws(2U), 100 * UsualPage()))
+    pages.Commit(tree.Save(), true)
+    return refused && Tree(pages, pages.Current.Root).From(Bytes(), 10) == [Row(KeyBytes(2L), LongOf(Draws(2U), 100 * UsualPage()))]
+}
+
+test "a row goes in behind a value that the disk refused a page of" {
+    check(GoesBehindARefusedValue() else {
+        else => false
+    })
+}

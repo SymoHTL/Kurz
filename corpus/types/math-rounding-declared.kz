@@ -1,0 +1,6 @@
+// expect: error redeclared at 5
+// rules: T44
+
+// `MidpointRounding` is a type that every file sees, as `string` is, and none declares it again
+enum MidpointRounding { Nearest, Down }
+print(1)

@@ -1,0 +1,14 @@
+// expect: error const-assert-failed at 14
+// rules: T37, F3
+
+// the last arm stops the build, so no path of `Size` ends without a value, and its one error stands at the call
+int Size<T>(T value) {
+    match T.Kind {
+        TypeKind.Int => return 4
+        TypeKind.Long => return 8
+        else => const assert(false, "{T} has no size")
+    }
+}
+
+print(Size(1) + Size(1L))
+print(Size("a"))

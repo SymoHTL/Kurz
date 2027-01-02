@@ -1,0 +1,126 @@
+// expect: output
+// | names: true
+// | few names: true
+// | names of 7 to 9 letters: true
+// | one beginning: true
+// | alike to a place of their own: true
+// | with zeros behind: true
+// | one name: true
+// | in order already: true
+// | falling: true
+// | items of 4 bytes: true
+// | items of 32 bytes: true
+// | items of 40 bytes: true
+// | a key made anew for each: [c 1, c 4, b 2, b 5, a 3]
+// rules: X8
+
+data Of32(string Name, int At, long Other)
+
+data Of40(string Name, long At, long Other, long Third)
+
+ulong Drawn(mut ulong state) {
+    state = state *% 6364136223846793005UL +% 1442695040888963407UL
+    return state >> 33
+}
+
+string Letters(mut ulong state, int count, int span) {
+    mut text = TextBuilder()
+    for i in 0..<count {
+        at = int(Drawn(mut state) % ulong(span))
+        text.Append("abcdefghijklmnopqrstuvwxyz".Substring(at, 1))
+    }
+
+    return "{text}"
+}
+
+string Repeated(string part, int count) {
+    mut text = TextBuilder()
+    for i in 0..<count {
+        text.Append(part)
+    }
+
+    return "{text}"
+}
+
+string Made(string kind, int i, int count, mut ulong state) => match kind {
+    "names" => Letters(mut state, 1 + int(Drawn(mut state) % 12UL), 26)
+    "few names" => "name number {Drawn(mut state) % 5UL}"
+    "names of 7 to 9 letters" => Letters(mut state, 7 + int(Drawn(mut state) % 3UL), 2)
+    "one beginning" => "https://www.{Letters(mut state, 4, 5)}"
+    "alike to a place of their own" => Repeated("a", int(Drawn(mut state) % 200UL))
+    "with zeros behind" => "{Letters(mut state, 1, 3)}{Repeated("\0", int(Drawn(mut state) % 9UL))}"
+    "one name" => "the one name of all"
+    "in order already" => "{1000 + i / 3}"
+    else => "{4000 + (count - i) / 3}"
+}
+
+// whether the positions stand in the order of their names, those of one name in the order of the list
+bool InOrder(List<int> places, List<string> names) {
+    for i in 1..<places.Count {
+        before = names[places[i - 1]]
+        here = names[places[i]]
+        if before > here || (before == here && places[i - 1] > places[i]) {
+            return false
+        }
+    }
+
+    return places.Count == names.Count
+}
+
+List<string> Names(string kind, int count) {
+    mut state = 17UL
+    mut out = List<string>()
+    for i in 0..<count {
+        out.Add(Made(kind, i, count, mut state))
+    }
+
+    return out
+}
+
+bool Held(string kind) {
+    for count in [2, 3, 20, 21, 33, 150, 1000] {
+        names = Names(kind, count)
+        mut places = List<int>()
+        for i in 0..<count {
+            places.Add(i)
+        }
+
+        places.SortBy(x => names[x])
+        if !InOrder(places, names) {
+            return false
+        }
+    }
+
+    return true
+}
+
+for kind in ["names", "few names", "names of 7 to 9 letters", "one beginning", "alike to a place of their own", "with zeros behind", "one name", "in order already", "falling"] {
+    print("{kind}: {Held(kind)}")
+}
+
+all = Names("names of 7 to 9 letters", 700)
+mut narrow = List<int>()
+mut middle = List<Of32>()
+mut wide = List<Of40>()
+for i in 0..<700 {
+    narrow.Add(i)
+    middle.Add(Of32(all[i], i, 1L))
+    wide.Add(Of40(all[i], long(i), 1L, 2L))
+}
+
+narrow.SortBy(x => all[x])
+middle.SortBy(x => x.Name)
+wide.SortBy(x => x.Name)
+mut second = List<int>()
+mut third = List<int>()
+for i in 0..<700 {
+    second.Add(middle[i].Name == all[middle[i].At] ? middle[i].At : -1)
+    third.Add(wide[i].Name == all[int(wide[i].At)] ? int(wide[i].At) : -1)
+}
+
+print("items of 4 bytes: {InOrder(narrow, all)}")
+print("items of 32 bytes: {InOrder(second, all)}")
+print("items of 40 bytes: {InOrder(third, all)}")
+mut lines = ["c 1", "b 2", "a 3", "c 4", "b 5"]
+lines.SortBy(x => "a long beginning, then {(x.StartsWith("a") ? 3 : x.StartsWith("b") ? 2 : 1)}")
+print("a key made anew for each: {lines}")

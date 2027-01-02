@@ -1,0 +1,355 @@
+// ---- the errors of a query over a table (Q11, Q13) ------------------------------------------------------------------------------------------
+
+// Q11: the index of `By(u => u.Age)`, by which the query goes.
+IndexOver | Fail IndexNamed(Emit e, TableQuery q, RowsOf r) {
+    of = SourceOf(r.Table.Place) ?? "the table"
+    given = r.Table.Named[0]
+    if r.Table.Named.Count > 1 {
+        return NoWay(given.Line, "a query goes by one index of `{of}`, and `By` stands behind it {r.Table.Named.Count} times (Q11)", "leave one `By`, with the index that finds the fewest rows")
+    }
+
+    x = given.Args.Count == 2 ? FieldGiven(given.Args[1]) : Null(given.Line)
+    match x {
+        Member m => {
+            if FieldType(r, m.Id) == "" {
+                return Fail(m.Line, "unknown-name", "a `{r.Table.Row}` has no field `{m.Id}` (V10)")
+            }
+
+            for i in r.Indexes {
+                if i.Field == m.Id {
+                    return i
+                }
+            }
+
+            return NoWay(given.Line, "`{m.Id}` of `{of}` has no index that `By` could name (Q11)", "mark the field, {MarkOf(r, m.Id)}")
+        }
+        else => return NoWay(given.Line, "`By` takes a lambda that gives a field of the row alone, which names its index (Q11)", "write `{of}.By({r.Of.Id} => {r.Of.Id}.Field)` with the field of the index")
+    }
+}
+
+// Q13: a query that goes by no index, with what to write in the help line.
+Fail NoWay(int line, string why, string help) => Fail(line, "no-index", WithHelp(why, help))
+
+string MarkOf(RowsOf r, string field) {
+    mut type = NoType()
+    for f in r.Fields {
+        type = f.Id == field ? f.Type : type
+    }
+
+    return "`[Index] {Written(type)} {field}`"
+}
+
+// O3: where the cases of a query's read are handled, which no word of the query names; `cases` are the read's, its success the first.
+string HandledBehind(List<Type> cases) => "handle it behind the query, `(from ...) else \{ {(cases.Count == 2 ? "{Written(cases[1])} f => " : "")}... }`"
+
+// The field that a lambda of one name gives, `u => u.Age`, and null for any other argument.
+Expr FieldGiven(Expr x) {
+    none = Null(LineOf(x))
+    match x {
+        Lambda l => {
+            if l.Params.Count != 1 || l.Braced || l.Body.Count != 1 {
+                return none
+            }
+
+            match l.Body[0] {
+                Return s => {
+                    match s.Value {
+                        Member m => return !m.Id.StartsWith("?") && FieldPath(m.Target) == l.Params[0].Id ? m : none
+                        else => return none
+                    }
+                }
+                else => return none
+            }
+        }
+        else => return none
+    }
+}
+
+// Q13: a query that can read every row says so with `Scan()`; the text names the condition that a mark or another way to write it would help.
+Fail NoIndex(Emit e, TableQuery q, RowsOf r, bool own, List<AskTest> tests, List<RowsOf> tables, bool sorts) {
+    of = NameOfTable(r)
+    source = SourceOf(r.Table.Place) ?? "the table"
+    scan = "write `{source}.Scan()`"
+    what = r.Of.Word == "join" ? "`join`" : "query"
+    mut at = r.Of.At
+    mut help = scan
+    free = from t in tests all t.Free
+    mut why = sorts && own ? "this query sorts every row of `{of}`" : free ? "this query has no condition, so it reads every row of `{of}`" : "no condition of this query asks for rows of `{of}`, so it reads every one"
+    asked = AskedOf(e, q, r, tests, tables)
+    if asked != null {
+        at = asked.Line
+        said = WhyNot(e, q, r, asked, what, source, scan)
+        why = said.Why
+        help = said.Help
+    }
+
+    start = own ? StartAt(e, q, r, tests, tables) : ""
+    if start != "" {
+        help = "{start}, or {scan}"
+    }
+
+    if asked != null && r.Picks.Count > 0 {
+        at = ChosenBy(r.Picks[0])[0].Line
+        left = LeftOut(q, r.Picks)
+        fields = from p in r.Picks select "`{p.Index.Field}`" distinct
+        why = "where {string.Join(" and ", left)} {(left.Count == 1 ? "holds" : "hold")}, this query reads every row of `{of}`"
+        help = "{scan}, which goes by {string.Join(" or ", fields)} all the same where {(left.Count == 1 ? "it does" : "one of them does")} not hold"
+    }
+
+    return NoWay(at, "{why} (Q13)", help)
+}
+
+// Q13: what has to hold so that no condition asks for rows: each of them asks unless its value is left out.
+List<string> LeftOut(TableQuery q, List<RowsWay> picks) {
+    mut left = List<string>()
+    for p in picks {
+        for a in ChosenBy(p) {
+            shown = ConditionShown(q, a.Unless[0])
+            if !Has(left, shown) {
+                left.Add(shown)
+            }
+        }
+    }
+
+    return left
+}
+
+// Q13: the first other table of the query that a condition finds by an index, at which the query can start, and its field, or the empty string.
+string StartAt(Emit e, TableQuery q, RowsOf r, List<AskTest> tests, List<RowsOf> tables) {
+    for t in tables {
+        if t.At == r.At {
+            continue
+        }
+
+        mut asks = List<Ask>()
+        for one in tests {
+            for a in one.Asks {
+                if a.Table == t.At && (!a.Valued || !NamesRow(q, a.Value)) {
+                    asks.Add(a)
+                }
+            }
+        }
+
+        way = WayOf(t, asks, null, null)
+        if way != null {
+            return "start at `{SourceOf(t.Table.Place) ?? ""}`, whose `{way.Index.Field}` the query asks for"
+        }
+    }
+
+    return ""
+}
+
+string NameOfTable(RowsOf r) => match r.Table.Place {
+    Member m => m.Id
+    else => SourceOf(r.Table.Place) ?? "the table"
+}
+
+// The first condition that names the rows of the table and is no `on` of another one.
+AskTest? AskedOf(Emit e, TableQuery q, RowsOf r, List<AskTest> tests, List<RowsOf> tables) {
+    if r.Optional {
+        return r.On
+    }
+
+    mut names = NamesHeld(r)
+    for v in LookedBy(e, q, names, r.Of.At) {
+        names.Add(v.Id)
+    }
+
+    names.Add(r.Of.Id)
+    for t in tests {
+        mut others = t.Free || !ShareName(NamesInAll([t.Condition]), names)
+        for o in tables {
+            on = o.On
+            others = others || (o.At != r.At && on != null && on.At == t.At)
+        }
+
+        if !others {
+            return t
+        }
+    }
+
+    return null
+}
+
+// Why no index answers a condition, and what to write for one that does.
+data Unanswered(string Why, string Help)
+
+Unanswered WhyNot(Emit e, TableQuery q, RowsOf r, AskTest asked, string what, string source, string scan) {
+    of = NameOfTable(r)
+    text = ConditionShown(q, asked.Condition)
+    for a in asked.Asks {
+        if a.Table == r.At {
+            if from x in r.Indexes any x.Field == a.Field {
+                return Unanswered("{text} asks for a value that is not known where `{r.Of.Id}` stands, so this {what} reads every row of `{of}`", "write the source of the value in front of `{r.Of.Id}`, or {scan}")
+            }
+
+            return Unanswered("no index of `{of}` answers {text}, so this {what} reads every row", "mark the field, {MarkOf(r, a.Field)}, or {scan}")
+        }
+    }
+
+    read = NamesInAll([asked.Condition])
+    for l in q.LookedUps {
+        looked = from v in LookedBy(e, q, NamesHeld(r), asked.Line) any v.Id == l.Of
+        if Has(read, l.Of) && looked && l.Field != "" {
+            whole = q.Plan.Shown[l.Of] ?? ""
+            named = q.Plan.Shown[l.Ref] ?? ""
+            return Unanswered("`{whole}` is a field of the row that `{named}` names and not of `{of}`, so this {what} reads every row of `{of}`", "start at the table of that row and `join` `{source}` on its `Ref`, or {scan}")
+        }
+    }
+
+    for n in r.Names {
+        marked = from x in r.Indexes any x.Field == n.Field
+        if marked && Has(read, n.Of) {
+            mend = IsEither(asked.Condition) ? "compare one field with `==` on each side of `||`" : "have the field alone on one side of `==`, `<`, `<=`, `>` or `>=`"
+            return Unanswered("`{n.Field}` has an index, but it does not answer {text}, so this {what} reads every row of `{of}`", "{mend}, or {scan}")
+        }
+    }
+
+    called = CalledOver(asked.Condition, r.Of.Id)
+    if called == "" {
+        return Unanswered("no index of `{of}` answers {text}, so this {what} reads every row", scan)
+    }
+
+    return Unanswered("the compiler does not look into `{called}`, so this {what} reads every row of `{of}`", "write the condition into the query, or {scan}")
+}
+
+bool IsEither(Expr x) => match x {
+    Infix b => b.Op == "||"
+    else => false
+}
+
+// The function that a condition gives the whole row, "" for any other condition.
+string CalledOver(Expr x, string row) {
+    match x {
+        Unary u => return u.Op == "!" ? CalledOver(u.Operand, row) : ""
+        Call c => {
+            whole = from a in c.Args any FieldPath(a) == row
+            return whole && IsFreeCall(c.Callee) ? c.Callee : ""
+        }
+        else => return ""
+    }
+}
+
+bool IsFreeCall(string callee) => IsCapitalWord(callee) && !callee.Contains("<")
+
+// A condition as the query has it, with the row's fields in the place of the names written for them.
+string ConditionShown(TableQuery q, Expr condition) {
+    text = TextOf(condition, q.Plan.Shown)
+    return text == "" ? "the condition" : "`{text}`"
+}
+
+// An expression as its source writes it, for a message: a name, a member, an item, a call, a literal and an operator over such ones; null for another form.
+string? SourceOf(Expr x) {
+    text = TextOf(x, Map<string, string>())
+    return text == "" ? null : text
+}
+
+string TextOf(Expr x, Map<string, string> shown) {
+    mut text = ""
+    match x {
+        Name n => text = shown[n.Id] ?? n.Id
+        Num n => text = n.Past != "" ? n.Past : n.Digits != "" ? "{n.Digits}{n.Suffix}" : "{n.Value}{n.Suffix}"
+        Str s => text = IsPlainText(s.Value) ? "\"{s.Value}\"" : ""
+        Truth t => text = t.Value ? "true" : "false"
+        Member m => {
+            target = PartText(m.Target, 13, shown)
+            text = target == "" ? "" : MemberPath(target, m.Id)
+        }
+        Unary u => {
+            operand = u.Op.StartsWith(":") ? TextOf(u.Operand, shown) : PartText(u.Operand, 12, shown)
+            text = operand == "" || u.Op.StartsWith(":") ? operand : "{u.Op}{operand}"
+        }
+        Infix b => {
+            // `a - b - c` is read from the left and `a ?? b ?? c` from the right
+            around = TightnessOf(b.Op)
+            left = PartText(b.Left, b.Op == "??" ? around + 1 : around, shown)
+            right = PartText(b.Right, b.Op == "??" ? around : around + 1, shown)
+            text = left == "" || right == "" ? "" : "{left} {b.Op} {right}"
+        }
+        Call c => text = CallText(c, shown)
+        else => text = ""
+    }
+
+    return text
+}
+
+// Whether a string's source is its text in quotes, with no escape (L7).
+bool IsPlainText(string text) {
+    for c in text.Chars {
+        if c < ' ' || c >= '\u007F' && c <= '\u009F' || c == '"' || c == '\\' || c == '\{' {
+            return false
+        }
+    }
+
+    return true
+}
+
+// A part of an expression, in parentheses where its operator binds looser than what is around it.
+string PartText(Expr x, int around, Map<string, string> shown) {
+    text = TextOf(x, shown)
+    return text == "" || TightnessOf(OperatorOf(x)) >= around ? text : "({text})"
+}
+
+string OperatorOf(Expr x) => match x {
+    Infix b => b.Op
+    Unary u => u.Op.StartsWith(":") ? OperatorOf(u.Operand) : "!"
+    Call c => c.Callee == "typed$" ? OperatorOf(c.Args[0]) : ""
+    else => ""
+}
+
+// How tightly an operator between two values binds, as in C# (T18), 12 for one before a value, `!` for each of them, and 13 for anything else.
+int TightnessOf(string op) => match op {
+    "??" => 1
+    "||" => 2
+    "&&" => 3
+    "|" => 4
+    "^" => 5
+    "&" => 6
+    "==" => 7
+    "!=" => 7
+    "<" => 8
+    "<=" => 8
+    ">" => 8
+    ">=" => 8
+    "<<" => 9
+    ">>" => 9
+    ">>>" => 9
+    "+" => 10
+    "-" => 10
+    "*" => 11
+    "/" => 11
+    "%" => 11
+    "!" => 12
+    else => 13
+}
+
+string CallText(Call c, Map<string, string> shown) {
+    if c.Callee == "typed$" {
+        return TextOf(c.Args[0], shown)
+    }
+
+    onTarget = c.Callee == "[]" || c.Callee.StartsWith(".") || c.Callee.StartsWith("?.")
+    mut args = List<string>()
+    for a in c.Args {
+        text = onTarget && args.Count == 0 ? PartText(a, 13, shown) : TextOf(a, shown)
+        if text == "" {
+            return ""
+        }
+
+        args.Add(text)
+    }
+
+    if c.Callee == "[]" {
+        return "{args[0]}[{args[1]}]"
+    }
+
+    if c.Callee == "[" {
+        return "[{string.Join(", ", args)}]"
+    }
+
+    if (c.Callee.StartsWith(".") || c.Callee.StartsWith("?.")) && !c.Callee.Contains("<") {
+        return "{args[0]}{c.Callee}({string.Join(", ", args[1..<args.Count])})"
+    }
+
+    return IsFreeCall(c.Callee) ? "{c.Callee}({string.Join(", ", args)})" : ""
+}

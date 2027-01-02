@@ -1,0 +1,10 @@
+// expect: output
+// | [2: 4.0, 1: 8.0]
+// rules: Q2
+
+data Order(int Id, decimal Total)
+
+orders = [Order(1, 10m), Order(2, 5m), Order(3, 1m)]
+
+// `let` names a value of the row, worked out once, which the clauses after it read
+print(from o in orders let net = o.Total * 0.8m where net >= 4m order by net select "{o.Id}: {net}")

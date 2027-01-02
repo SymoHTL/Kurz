@@ -1,0 +1,213 @@
+// A node on the way down to where a walk stands, and the entry of it that the walk took last.
+class Step(Node At) {
+    pub mut int Entry = -1
+}
+
+// The rows of a tree whose keys are not before `From` and stand before `To`, an empty `To` for no end, one at a time: in the order of their keys or, `Back`,
+// from the last to the first. It holds one node of each level, however many rows there are. Behind its way down it reads no page whose keys all stand
+// outside the range by what the page over it says. Where it meets an error it can be asked again. Where its tree was changed meanwhile, it goes on behind
+// the key it gave last, so a row that was put there comes too, one that was deleted does not, and none comes twice. As its tree, it is of no use once the
+// state it reads was given up or let go of.
+class Walk(Tree Of, Bytes From, Bytes To, bool Back = false) {
+    // the branches over the leaf it stands in
+    mut List<Step> way = []
+    mut Node leaf = Node(true)
+    mut int entry = 0
+    // the entries of the leaf that belong to the range, from `first` on and before `behind`
+    mut int first = 0
+    mut int behind = 0
+    // the key of the row it gave last, in a tree that can change
+    mut Bytes? last = null
+    mut LeafRow? gave = null
+    // it stands somewhere, in the tree as it was after so many changes
+    mut bool stands = false
+    mut long seen = 0L
+    mut bool ended = false
+
+    // the leaf with the row that it moved to, and the row's place there
+    pub Node Leaf => leaf
+    pub int Entry => entry
+
+    // the row that `Next` gave last, as it stands in its leaf
+    pub LeafRow? Gave => gave
+
+    // Moves on by one row and reads nothing of it, not its key either, so its tree must be one that nobody changes. `false` behind the last row, and from then
+    // on.
+    pub bool | IoError | Damaged Move() requires Of.Fixed => Go()
+
+    // `Missing` behind the last row, and from then on
+    pub Row | Missing | IoError | Damaged Next() {
+        if !Go() {
+            return Missing
+        }
+
+        e = leaf.RowAt(entry)
+        value = Of.Whole(e.Value) else {
+            IoError bad => {
+                entry = Back ? entry + 1 : entry - 1
+                return bad
+            }
+            Damaged bad => {
+                entry = Back ? entry + 1 : entry - 1
+                return bad
+            }
+        }
+        last = e.Key
+        gave = e
+        return Row(e.Key, value)
+    }
+
+    bool | IoError | Damaged Go() {
+        if !ended && (!stands || seen != Of.Changes) {
+            Seek()
+            seen = Of.Changes
+            stands = true
+        }
+
+        while !ended {
+            i = Back ? entry - 1 : entry + 1
+            if i >= first && i < behind {
+                entry = i
+                return true
+            }
+
+            ended = !Turn()
+        }
+
+        return false
+    }
+
+    // Goes to the leaf behind the one it stands in, and says whether there is one that can have rows of the range.
+    bool | IoError | Damaged Turn() {
+        while way.Count > 0 {
+            s = way[way.Count - 1]
+            i = Back ? s.Entry - 1 : s.Entry + 1
+            if i < 0 || i >= s.At.Count {
+                way.RemoveAt(way.Count - 1)
+                continue
+            }
+
+            if Outside(s.At, i) {
+                return false
+            }
+
+            node = Entered(s.At.ChildAt(i), i)
+            s.Entry = i
+            if node.Leaf {
+                Stand(node)
+                entry = Back ? behind : first - 1
+                return true
+            }
+
+            next = Step(node)
+            next.Entry = Back ? node.Count : -1
+            way.Add(next)
+        }
+
+        return false
+    }
+
+    // nothing under the child `i` of a branch belongs to the range, nor under any behind it: what hangs there stands before the next key
+    bool Outside(Node node, int i) {
+        if Back {
+            return i + 1 < node.Count && node.OrderOf(i + 1, From) <= 0
+        }
+
+        return To.Count > 0 && node.OrderOf(i, To) >= 0
+    }
+
+    // the node that hangs at the entry `i` of the last one on the way, or the top
+    Node | IoError | Damaged Entered(Child at, int i) {
+        if way.Count >= MostDepth() {
+            return Damaged(at.Ref.Page, "a tree without an end")
+        }
+
+        node = Of.At(at, way.Count == 0)
+        // the tree of a table without a row is no page, and one leaf where it is small
+        if at.Changed < 0 && !(way.Count == 0 && node.Leaf) && !IsIn(node, i) {
+            return Of.Outside(at)
+        }
+
+        return node
+    }
+
+    // What `Within` says, with the keys compared where they stand: the least that the node may hold is in the nearest branch over it in which the way does not
+    // go by the first child, and the one before which all stand in the nearest where it does not go by the last.
+    bool IsIn(Node node, int i) {
+        if node.Count == 0 {
+            return false
+        }
+
+        mut k = way.Count - 1
+        mut at = i
+        while k >= 0 && at == 0 {
+            k = k - 1
+            at = k < 0 ? 0 : way[k].Entry
+        }
+
+        // the first key of a branch is the one its parent names it by, the empty one at the left edge
+        first = k < 0 ? node.OrderOf(0, []) : node.OrderTo(0, way[k].At, at)
+        if node.Leaf ? first < 0 : first != 0 {
+            return false
+        }
+
+        k = way.Count - 1
+        at = i
+        while k >= 0 && at + 1 == way[k].At.Count {
+            k = k - 1
+            at = k < 0 ? 0 : way[k].Entry
+        }
+
+        return k < 0 || node.OrderTo(node.Count - 1, way[k].At, at + 1) < 0
+    }
+
+    void Stand(Node node) {
+        leaf = node
+        first = From.Count == 0 ? 0 : node.From(From)
+        behind = To.Count == 0 || node.Count > 0 && node.OrderOf(node.Count - 1, To) < 0 ? node.Count : node.From(To)
+    }
+
+    // the way to the entry in front of the first row to come
+    void | IoError | Damaged Seek() {
+        way.Clear()
+        // A range that ends in the leaf in which it begins, as the few rows under one key of an index do, needs no way to another one.
+        if last == null && !Back && To.Count > 0 && Of.Fixed {
+            alone = Of.LeafOf(From)
+            if alone != null && alone.OrderOf(alone.Count - 1, To) >= 0 {
+                Stand(alone)
+                entry = first - 1
+                return
+            }
+        }
+
+        mut node = Entered(Of.Top, 0)
+        while !node.Leaf {
+            s = Step(node)
+            s.Entry = Back ? Behind(node) : node.Under(last ?? From)
+            way.Add(s)
+            node = Entered(node.ChildAt(s.Entry), s.Entry)
+        }
+
+        Stand(node)
+        if Back {
+            entry = Behind(node) + 1
+            return
+        }
+
+        given = last
+        if given == null {
+            entry = first - 1
+            return
+        }
+
+        i = node.From(given)
+        entry = i < node.Count && node.OrderOf(i, given) == 0 ? i : i - 1
+    }
+
+    // the last entry of the node that stands before where a walk back begins, for a branch the first where none does
+    int Behind(Node node) {
+        until = last ?? To
+        i = (until.Count == 0 && last == null ? node.Count : node.From(until)) - 1
+        return i < 0 && !node.Leaf ? 0 : i
+    }
+}

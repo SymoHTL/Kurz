@@ -1,0 +1,19 @@
+// expect: output
+// | 2 true
+// rules: T33
+
+data Pair(int A, string B)
+
+P Added<P>(mut List<int> all, P part) {
+    all.Add(1)
+    return part
+}
+
+// `Make` asks the lambda once for each field, whose call changes a list of the code around it
+string Fields<K>(K key) {
+    mut all = List<int>()
+    same = K.Make(f => Added(mut all, f.Get(key))) == key
+    return "{all.Count} {same}"
+}
+
+print(Fields(Pair(1, "a")))

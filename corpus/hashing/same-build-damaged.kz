@@ -1,0 +1,46 @@
+// expect: output
+// | true
+// | true
+// | true
+// | 0
+// rules: H13
+
+data Line(string Text, bool Marked, int? Count)
+
+mut Map<string, List<Line>> lines = Map<string, List<Line>>()
+lines["first"] = [Line("one", true, 1), Line("two", false, null)]
+bytes = SameBuild.Write(lines)
+
+// 1 for a value, 2 for the bytes of another build and 3 for damaged ones
+int Outcome(Bytes given) {
+    match SameBuild.Read<Map<string, List<Line>>>(given) {
+        Map<string, List<Line>> read => return read.Count
+        OtherBuild => return 2
+        Invalid => return 3
+    }
+}
+
+// one bit changed, wherever it stands: a value, another build or damaged bytes, and never a crash
+mut counts = [0, 0, 0, 0]
+for i in 0..<bytes.Count {
+    for bit in 0..7 {
+        mut changed = bytes
+        changed[i] = byte(int(bytes[i]) ^ (1 << bit))
+        outcome = Outcome(changed)
+        counts[outcome] = counts[outcome] + 1
+    }
+}
+
+print(counts[1] > 0)
+print(counts[2] > 0)
+print(counts[3] > 0)
+
+// cut short at any length, they are no value
+mut whole = 0
+for i in 0..<bytes.Count {
+    if Outcome(bytes[0..<i]) != 3 {
+        whole = whole + 1
+    }
+}
+
+print(whole)

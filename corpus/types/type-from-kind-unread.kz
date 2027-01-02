@@ -1,0 +1,12 @@
+// expect: error unknown-name at 6
+// rules: T33
+
+enum Size { Small = 1, Big = 2 }
+
+T | Invalid Of<T>(int n) => T.From(n)
+
+p = Of<Size>(1) else {
+    Invalid => throw "no value"
+}
+
+print(p)

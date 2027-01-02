@@ -1,0 +1,134 @@
+Where the payloads under tools/fixtures/ and tools/review/fixtures/ come from. Each file is what
+the platform really sent: the GitHub answers re-indented and otherwise unchanged, the CLI answers
+as printed. A test may edit a loaded payload, and says so where it does. To replace one, capture
+it again; do not write it. Two things in them are made up, since no file here tells who decided, when or in which
+words (tools/kit.py, TOLD): the number of a comment, in its id, its node id and its addresses, is one of the
+form 1000000NNN, as long as the captured one; and a text that told it is taken out, at the files named.
+
+tools/fixtures/ (GitHub, repository SymoHTL/Kurz; captured 2026-10-01 unless a line says otherwise)
+
+  branch-rules.json     gh api repos/SymoHTL/Kurz/rules/branches/main
+                        the rules active on main, with the ruleset of tools/ruleset.json applied
+  rulesets.json         gh api repos/SymoHTL/Kurz/rulesets
+  ruleset-detail.json   gh api repos/SymoHTL/Kurz/rulesets/<id>
+                        read with the login of the repository's owner. The token of a workflow job gets this answer
+                        without bypass_actors (seen in the first gates run, pull request 8).
+  repository.json       gh api repos/SymoHTL/Kurz
+                        read with the login of the repository's owner. The token of a workflow job gets this answer
+                        without allow_auto_merge (same run).
+  pull-request.json     gh api repos/SymoHTL/Kurz/pulls/8
+                        while it was a Draft, after its first push, the words of its description
+                        taken out. It reports "draft": true together
+                        with "mergeable_state": "blocked", and "assignee" after "auto_merge". Both are
+                        the platform's: the same call on 2026-10-02 answered with the same key order
+                        and the same two values.
+  check-runs.json       gh api "repos/SymoHTL/Kurz/commits/<head>/check-runs?per_page=100"
+                        the head of pull-request.json, after its first gates run had failed
+  status.json           gh api "repos/SymoHTL/Kurz/commits/<head>/status?per_page=100"
+                        the head of pull request 22 on 2026-10-07, after its review in CI had posted
+                        the status `review`: the combined status, whose entries name no creator.
+                        Until then it was the head of pull-request.json before any status: an
+                        empty list, which no case could fail on.
+  statuses.json         gh api "repos/SymoHTL/Kurz/commits/<head>/statuses?per_page=100"
+                        the same head and moment: the list of statuses, each with its creator.
+                        Both are from another head than check-runs.json and pull-request.json; the
+                        merge tool's self-test mixes them on purpose, real check runs of one head
+                        and real statuses of another, and says so where it loads them.
+  statuses-not-converged.json
+                        gh api "repos/SymoHTL/Kurz/commits/<head>/statuses?per_page=100"
+                        (2026-11-01): the head 7c696f8 of pull request 181, after its one review
+                        round in CI had posted `review` as completed and NOT converged on one file
+  statuses-cap-error.json
+                        gh api "repos/SymoHTL/Kurz/commits/<head>/statuses?per_page=100"
+                        (2026-11-01): the head 3523ce1 of pull request 181, the merge of `main`
+                        after its round at the cap: the run that ended as `cap` posted `review` at
+                        `error`, and the paid round after it posted `success` above it
+  review-threads.json   gh api graphql with the query THREADS of tools/pr_gates.py, asked for the
+                        first two threads only (reviewThreads(first: 2)), for pull request 8 on
+                        2026-10-02, after the first review that posted threads; the query did not
+                        ask for createdAt and url then
+  cap-thread.json       the same query, with createdAt and url, asked for the first thread only
+                        (reviewThreads(first: 1)), for pull request 82 on 2026-10-29, after the walk at
+                        its review cap: the reviewer's post with two findings, and the reply that
+                        moved them to the collection ticket, resolved. The self-test of the cap walk
+                        edits it back to open, with the reviewer's post alone, and says so
+  cap-notes.json        gh api "repos/SymoHTL/Kurz/issues/82/comments?per_page=1&page=4" (2026-10-29):
+                        the reviewer's second note of low findings on that pull request, five lows on
+                        its head, collected in issue 19; its number made up
+  cap-lows.json         gh api "repos/SymoHTL/Kurz/issues/19/comments?since=2026-10-29T21:57:15Z&per_page=1"
+                        (2026-10-29): the comment on the lows issue that holds the five lows of that
+                        note, opened by the header kit.lows_header writes; its number made up
+  resolve-thread.json   gh api graphql with the mutation RESOLVE of tools/pr_gates.py, for a thread of
+                        pull request 23 that was already resolved (2026-10-08, after its merge): the
+                        answer for a thread already resolved. The tool read the same field as true in
+                        every write of that pull request's rounds; it prints no answer, so those were
+                        not kept. It is the
+                        one write to the forge made for a fixture: the mutation on a thread already
+                        resolved, which changed nothing
+  collaborators.json    gh api "repos/SymoHTL/Kurz/collaborators?per_page=100" (2026-10-09): who may
+                        write here, each with the permissions field the evidence generator reads
+  hazard-issues.json    gh api "repos/SymoHTL/Kurz/issues?state=open&labels=hazard&per_page=1"
+                        (2026-10-09): the first page at one issue per page, as the list endpoint sends
+                        it, uncut; the suite reads the record's shape, not the count. The self-test of
+                        tools/review/test_review.py reads it too, for the shape of a label: a capture with
+                        no labelled issue turns it red
+  leftovers-issues.json gh api "repos/SymoHTL/Kurz/issues?state=open&labels=review-leftovers&per_page=1"
+                        (2026-10-21): the collection ticket, issue 39, as the list endpoint sends it,
+                        uncut but for one word of its body and the three comment numbers in it, made up; the self-tests of tools/pr_gates.py and tools/merge_pr.py read it as the
+                        list `pr_gates.leftovers` asks for at the review cap, and edit beside it only a
+                        pull request the endpoint names too
+  issue-events.json     gh api "repos/SymoHTL/Kurz/issues/<that issue>/events?per_page=100" (2026-10-09):
+                        its events, the one `labeled` event with its actor and its label. The self-test
+                        of tools/quality_evidence.py relabels these three and pull-request.json with the
+                        logins and associations its cases need, and says so
+  pull-request-base-of-a-stack.json
+                        gh api repos/SymoHTL/Kurz/pulls/184 (2026-11-01, 22:38 UTC): an open Draft whose
+                        head branch, source-raw-literal, is the base of pull request 185; the words of
+                        its description taken out
+  pulls-on-a-branch.json
+                        gh api "repos/SymoHTL/Kurz/pulls?state=open&base=source-raw-literal&per_page=100"
+                        (the same moment): the one open pull request on that branch, 185, as the list
+                        endpoint sends it, the words of its description taken out
+  git-ref.json          gh api repos/SymoHTL/Kurz/git/ref/heads/source-raw-literal (the same moment): the
+                        branch at the head of pull-request-base-of-a-stack.json. The self-test of
+                        tools/merge_pr.py edits that pull request to merged, and says so
+  pull-request-merged.json
+                        gh api repos/SymoHTL/Kurz/pulls/188 (the same moment): a merged pull request,
+                        whose branch record-packages had been deleted; the words of its description
+                        taken out
+  gh-ref-not-found.txt  what gh printed on its error output for
+                        gh api repos/SymoHTL/Kurz/git/ref/heads/record-packages (the same moment), the
+                        branch of pull-request-merged.json, exit 1
+
+tools/review/fixtures/ (Claude CLI 2.1.356; the flags are in knowledge/claude-cli-headless-answer.md.
+The CLI's answers are kept as the CLI printed them, on one line.)
+
+  cli-findings.json     an answer of the pinned model, claude-opus-5-6, that carries one finding
+                        (2026-12-22, when the pinned model and the CLI's version changed)
+  cli-empty.json        an answer of the pinned model that carries none (2026-12-22)
+  cli-other-model.json  an answer to the same kind of call from another model, claude-fable-5-2
+                        (2026-12-22)
+  cli-api-error.json    the answer for a model id that does not exist (2026-12-22): HTTP 404,
+                        is_error true, subtype "success"
+  cli-bad-credential.json
+                        the answer to the reviewer's own call with a login variable that holds no
+                        credential and an empty configuration directory (2026-12-22): exit code 1,
+                        HTTP 401, is_error true, subtype "success"
+  sample-diff.txt       git diff in a scratch repository: one file modified in two hunks, one
+                        deleted, one renamed, one added
+  quoted-diff.txt       git diff, with the options the reviewer passes, between two commits of a
+                        scratch repository whose index entries were made with `git update-index
+                        --cacheinfo` (2026-10-02; such names cannot be files on every system): a
+                        path with a double quote, paths that hold " b/", a rename with and one
+                        without a quoted side, a deleted file with a quoted path
+  line-break-path-diff.txt
+                        the same, for one added file whose name holds a line break
+  long-line-diff.txt    git diff, with the options the reviewer passes, of `kurz-design.md` between
+                        0f524ba and its parent (2026-10-31): one long bullet whose last
+                        sentences changed; a few of its words were changed afterwards, the same in both lines
+  no-context-diff.txt   git diff with --unified=0 in a scratch repository (2026-10-31): two hunks
+                        that end in a change, one of them with two added lines
+  gh-rate-limit-refusal.txt
+                        what the gh CLI printed when the forge refused a comment for its secondary
+                        rate limit: one line from the log of the first review of pull request 8
+                        (2026-10-02), from "gh:" to the status

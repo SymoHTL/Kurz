@@ -1,0 +1,66 @@
+// expect: output
+// | ab
+// | abc
+// | abc
+// | abc
+// | [abc: 1]
+// | abcd
+// | xy
+// | x
+// | tb1
+// | tb2
+// | abcd!
+// | 5
+// | abcd!?
+// | abcd!?
+// | abcd!?+
+// rules: X16
+
+class Box(string Text)
+
+void Exclaim(mut string text) {
+    text = "{text}!"
+}
+
+mut s = "a"
+s = "{s}b"
+// every other value that holds the block keeps its text: the append makes a block of its own
+kept = s
+s = "{s}c"
+print(kept)
+print(s)
+box = Box(s)
+items = [s]
+mut keys = Map<string, int>()
+keys[s] = 1
+s = "{s}d"
+print(box.Text)
+print(items[0])
+print(keys)
+print(s)
+// a literal holds no block: the first append makes one of its own
+mut word = "x"
+word = "{word}y"
+print(word)
+print("x")
+// the string a builder's `ToString()` gave shares the builder's block, which each side keeps
+mut tb = TextBuilder()
+tb.Append("tb")
+mut made = tb.ToString()
+made = "{made}1"
+tb.Append("2")
+print(made)
+print(tb.ToString())
+// a `mut` parameter appends to the caller's variable
+Exclaim(mut s)
+print(s)
+// the bytes of a string share its block
+bytes = s.Bytes
+s = "{s}?"
+print(bytes.Count)
+print(s)
+// a lambda keeps the text it read
+f = () => s
+s = "{s}+"
+print(f())
+print(s)

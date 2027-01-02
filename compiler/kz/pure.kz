@@ -1,0 +1,176 @@
+// ---- the word `pure` (F19) -------------------------------------------------------------------------------------------------
+
+// F19: whether the word `pure` at the cursor stands before a declaration: a type or another word of one follows it on its line, `pure int Area(int a)`, and
+// a name that neither ends the line nor gets a value, nor a parenthesis, but for a constructor of the type `made`. A name everywhere else, `pure = 5`.
+bool OpensPure(Cursor c, string made) {
+    after = PeekAt(c, 1)
+    if !IsWord(Peek(c), "pure") || after.Kind != Tk.Word || after.Line != Peek(c).Line {
+        return false
+    }
+
+    if IsType(after.Text) || Has(["void", "weak", "class", "data", "interface", "enum", "flags", "actor"], after.Text) || IsMember(after.Text) {
+        return true
+    }
+
+    behind = PeekAt(c, 2)
+    if IsSign(behind, "(") {
+        return after.Text == made
+    }
+
+    // `pure Make<T>(T x)` declares a function `Make` whose result is of a type `pure`
+    return IsName(after) && !Ends(behind) && !IsSign(behind, "=") && !IsSign(behind, "=>") && !IsSign(behind, "}") && !TypeParametersAt(c, 2)
+}
+
+// Whether the word stands before a member or a function beside its result.
+bool IsMember(string word) => Has(["pub", "prot", "internal", "static", "mut", "virtual", "override"], word)
+
+// Whether the brackets so many tokens on are the type parameters of a function, `pure Make<T>(T x)`, which a parenthesis follows, and no type arguments of
+// its result, `pure Box<int> Make(int x)`.
+bool TypeParametersAt(Cursor c, int ahead) {
+    mut at = ahead
+    mut depth = 0
+    while IsSign(PeekAt(c, ahead), "<") && !Ends(PeekAt(c, at)) && !IsSign(PeekAt(c, at), "\{") {
+        t = PeekAt(c, at)
+        depth = depth + (IsSign(t, "<") ? 1 : IsSign(t, ">") ? -1 : IsSign(t, ">>") ? -2 : 0)
+        at = at + 1
+        if depth <= 0 {
+            return IsSign(PeekAt(c, at), "(")
+        }
+    }
+
+    return false
+}
+
+// F19: whether the parenthesis so many tokens on holds the parameters of a function type, `=>` behind its end.
+bool TakesArrow(Cursor c, int ahead) {
+    mut at = ahead
+    mut depth = 0
+    while PeekAt(c, at).Kind != Tk.End {
+        t = PeekAt(c, at)
+        depth = depth + (IsSign(t, "(") ? 1 : IsSign(t, ")") ? -1 : 0)
+        at = at + 1
+        if depth == 0 {
+            return IsSign(PeekAt(c, at), "=>")
+        }
+    }
+
+    return false
+}
+
+// Whether a declaration can start behind the token: at the start of a line or a block, or after another word of one.
+bool StartsAfter(Token t) => Ends(t) || IsSign(t, "\{") || IsSign(t, "}") || (t.Kind == Tk.Word && IsMember(t.Text))
+
+// Whether a type ends with the token, so that a word behind it is the name of what has the type, `int pure(int n)`.
+bool EndsType(Token t) => t.Kind == Tk.Word ? !IsMember(t.Text) : IsSign(t, ">") || IsSign(t, "?") || IsSign(t, "*") || IsSign(t, ")") || IsSign(t, "]")
+
+// F19: the tokens of a file without the word `pure` before a function, and `vouch` before such a one. The line of the function is kept in `uses` as `pure 7`, by
+// 1, and by 2 where it says `vouch pure`. Before the type of a function the word goes to the parenthesis behind it (Token.Pure). So the rest of the parser reads
+// a declaration as it does without the word, and a name `pure` is one everywhere else (L18).
+List<Token> | Fail WithoutPromises(List<Token> tokens, int first, mut Map<string, int> uses) {
+    mut any = false
+    for t in tokens {
+        any = any || IsWord(t, "pure")
+    }
+
+    if !any {
+        return tokens
+    }
+
+    c = Reader(tokens, first)
+    mut kept = List<Token>()
+    mut made = "" // the type whose body the word can stand in, whose constructor has no result
+    mut before = Token(Tk.Newline, "", first)
+    mut asks = false // in a condition or a limit behind the parameters or a call, where no type of a function stands and `pure(n)` is a call
+    mut depth = 0
+    mut said = false // whether the word stands before a function here, so that a program with a variable `pure` pays for no notes (Purity)
+    while Peek(c).Kind != Tk.End {
+        t = Take(c)
+        if IsSign(before, ")") && Has(["when", "requires", "ensures", "within"], t.Text) {
+            asks = true
+            depth = 0
+        }
+
+        depth = depth + (IsSign(t, "(") || IsSign(t, "[") ? 1 : IsSign(t, ")") || IsSign(t, "]") ? -1 : 0)
+        if depth < 0 || Ends(t) || (depth == 0 && (IsSign(t, "=>") || IsSign(t, "\{") || IsSign(t, ","))) {
+            asks = false
+        }
+
+        if t.Kind == Tk.Word && Has(["class", "data", "actor"], t.Text) && Peek(c).Kind == Tk.Word {
+            made = Peek(c).Text
+        }
+
+        if IsWord(t, "vouch") && IsWord(Peek(c), "pure") && Peek(c).Line == t.Line && StartsAfter(before) && OpensPure(c, made) {
+            Promises(c, mut uses, 2)
+            said = true
+            continue
+        }
+
+        if IsWord(t, "pure") && Peek(c).Line == t.Line {
+            c.Pos = c.Pos - 1
+            if StartsAfter(before) && OpensPure(c, made) {
+                Promises(c, mut uses, 1)
+                said = true
+                continue
+            }
+
+            Take(c)
+            if !asks && IsSign(Peek(c), "(") && !EndsType(before) && TakesArrow(c, 0) {
+                before = Peek(c)
+                kept.Add(Take(c) with { Pure = true })
+                said = true
+                continue
+            }
+        }
+
+        before = t
+        kept.Add(t)
+    }
+
+    kept.Add(Take(c))
+    if said {
+        uses["pure"] = 1
+    }
+
+    return kept
+}
+
+// F19, E4: takes the word at the cursor, which `kind` tells from one after `vouch`, and keeps the line of the function behind it; `syntax` before a
+// declaration of anything else, and twice before one.
+void | Fail Promises(Cursor c, mut Map<string, int> uses, int kind) {
+    line = Take(c).Line
+    if uses.ContainsKey("pure {line}") {
+        return Fail(line, "syntax", "`pure` is written twice")
+    }
+
+    uses["pure {line}"] = kind
+    mut n = 0
+    while PeekAt(c, n).Kind == Tk.Word && IsMember(PeekAt(c, n).Text) {
+        n = n + 1
+    }
+
+    type = TypeLength(c, n)
+    named = PeekAt(c, n + type)
+    behind = PeekAt(c, n + type + 1)
+    declares = type > 0 && named.Kind == Tk.Word && (Ends(behind) || IsSign(behind, "=") || IsSign(behind, "}"))
+    if declares || IsSign(named, "(") || (type == 0 && IsSign(PeekAt(c, n + 1), "=")) || Has(["class", "data", "interface", "enum", "flags", "actor"], PeekAt(c, n).Text) || StartsUnion(c, n) {
+        return Fail(line, "syntax", "`pure` stands before a function, `pure int Total(...)`, or before a function type, `pure (int) => int` (F19)")
+    }
+
+    if type > 0 && named.Kind == Tk.Word {
+        // F20: the name of a function keeps the word too, since that of a template stands on another line at each use
+        c.Tokens[c.Pos + n + type] = named with { Pure = true }
+    }
+}
+
+// F19, R7: `raw-not-allowed` at each function that says `vouch pure`, in a package without the grant.
+List<Fail> Ungranted(Map<string, int> uses) {
+    mut wrong = List<Fail>()
+    for said, kind in uses {
+        if kind == 2 && said.StartsWith("pure ") {
+            line = int.Parse(After(said, 5)) else { ParseError p => 0 }
+            wrong.Add(Fail(line, "raw-not-allowed", NeedsGrant("`vouch pure`, a promise that nobody checks,", "raw", "F19, R7")))
+        }
+    }
+
+    return wrong
+}

@@ -1,0 +1,59 @@
+// expect: output
+// | Deadlock
+// | CallTimeout
+// | served 1
+// rules: U67, U60, U49
+
+// the worker's call is held back. While the pool itself waits for the worker, no message can let that call in: the wait line closes. While the
+// pool is idle, any message may let it in, so that the line ends there, and a call that waits for the worker waits to its bound
+actor Pool {
+    mut int free = 0
+    mut int served = 0
+
+    pub void Take() when free > 0 {
+        free = free - 1
+        served = served + 1
+    }
+
+    pub string Ask(Worker other) {
+        return attempt { other.Say() within 1s } else {
+            Crashed c => "{c.Reason.Kind}"
+        }
+    }
+
+    pub void Give() {
+        free = free + 1
+    }
+
+    pub int Served() => served
+}
+
+// while it sleeps, something is left to run, so that the wait of the top-level code is no `deadlock`
+actor Sleeper {
+    pub void Nap() => Environment.Sleep(5s)
+}
+
+actor Worker(Pool pool) {
+    pub void Work() {
+        pool.Take()
+    }
+
+    pub string Say() => "here"
+}
+
+sleeper = spawn Sleeper()
+send sleeper.Nap()
+pool = spawn Pool()
+worker = spawn Worker(pool)
+send worker.Work()
+
+// time for the worker's call to reach the pool
+Environment.Sleep(100ms)
+print(pool.Ask(worker))
+said = attempt { worker.Say() within 50ms } else {
+    Crashed c => "{c.Reason.Kind}"
+}
+print(said)
+pool.Give()
+worker.Say()
+print("served {pool.Served()}")

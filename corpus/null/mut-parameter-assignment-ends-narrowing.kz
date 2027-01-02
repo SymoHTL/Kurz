@@ -1,0 +1,20 @@
+// expect: error nullable-unchecked at 15
+// rules: N9
+
+// the parameter `s` names the caller's place, which here is the field the test read, so its assignment sets that field to null
+class Account(mut string? Email) {
+    pub void Drop() {
+        Clear(mut Email, this)
+    }
+}
+
+void Clear(mut string? s, Account a) {
+    if a.Email != null {
+        print(a.Email.Bytes.Count)
+        s = null
+        print(a.Email.Bytes.Count)
+    }
+}
+
+acc = Account("a")
+acc.Drop()

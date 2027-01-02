@@ -1,0 +1,177 @@
+// ---- the characters of a text (T15, T16, T21, X15) --------------------------------------------------------------------------
+
+// `s.Chars` of a string and `tb.Chars` of a `TextBuilder`, as the C# emitter writes them (Emitter.Characters.cs): a loop over them
+// decodes one code point at a time from the text's bytes, their count and one at a position walk those bytes, and none of the three
+// makes a list; `s.Chars` anywhere else is a `List<char>`, four bytes for each code point (design record, section 4).
+
+// T21: `List<char>`, the type of `s.Chars`.
+Type CharsType() => ListOf("char")
+
+// Whether an expression is the `Chars` of a string or of a builder whose type is found before it is read (ArgumentType); of any other
+// text they are read as a list.
+bool NamesCharacters(Emit e, Expr x) {
+    mut from = NoType()
+    match x {
+        Member m => {
+            if m.Id == "Chars" {
+                from = ArgumentType(e, m.Target)
+            }
+        }
+        else => from = NoType()
+    }
+
+    return from == StringType() || from == BuilderType()
+}
+
+// The text `s` of `s.Chars`, read, and held to the end of the statement, since what stands after it, an index or a loop's block, may
+// change the builder it is.
+Value | Fail TextOfCharacters(Emit e, Expr x, int line) {
+    mut from = x
+    match x {
+        Member m => from = m.Target
+        else => from = x
+    }
+
+    text = Evaluate(e, from, NoType())
+    if text.Type != StringType() && text.Type != BuilderType() {
+        return Unsupported(line, "the characters of a text of another type than was found before it was read")
+    }
+
+    if !IsLiteral(text.Ir) && !IsHeld(e, text.Ir) {
+        Retained(e, text)
+        e.Held.Add(text)
+    }
+
+    return text
+}
+
+// T15: whether an expression is the `Bytes` of a string whose type is found before it is read (ArgumentType); of any other text they are
+// read as a list.
+bool NamesBytes(Emit e, Expr x) {
+    mut from = NoType()
+    match x {
+        Member m => {
+            if m.Id == "Bytes" {
+                from = ArgumentType(e, m.Target)
+            }
+        }
+        else => from = NoType()
+    }
+
+    return from == StringType()
+}
+
+// The string `s` of `s.Bytes`, read in place.
+Value | Fail TextOfBytes(Emit e, Expr x, int line) {
+    mut from = x
+    match x {
+        Member m => from = m.Target
+        else => from = x
+    }
+
+    text = Evaluate(e, from, NoType())
+    if text.Type != StringType() {
+        return Unsupported(line, "the bytes of a text of another type than was found before it was read")
+    }
+
+    return text
+}
+
+// T15: `s.Bytes.Count`, which the string holds, without the list of its bytes, as the C# emitter reads it: the mark of a string made while
+// the program runs is its count's highest bit, which the cut to 32 bits leaves out.
+Value | Fail BytesCounted(Emit e, Member m) {
+    text = TextOfBytes(e, m.Target, m.Line)
+    return Value(IntType(), Got(e, "trunc i64 {Got(e, "extractvalue %kz.str {text.Ir}, 1")} to i32"), false)
+}
+
+// T14, T15: `s.Bytes[i]`, the byte read in the string, without the list of its bytes, as the C# emitter's `StringByte` does; a position
+// outside them raises `index-out-of-range` at the line. An index that runs code can change the variable the string stands in, so the
+// statement holds the string there.
+Value | Fail ByteAt(Emit e, Call c) {
+    text = TextOfBytes(e, c.Args[0], c.Line)
+    if RunsCode(e, c.Args[1]) && !IsLiteral(text.Ir) && !IsHeld(e, text.Ir) {
+        Retained(e, text)
+        e.Held.Add(text)
+    }
+
+    position = Position(e, Index(e, c.Args[1], c.Line))
+    Outside(e, Got(e, "icmp uge i64 {position}, {TextCount(e, text)}"), "index-out-of-range", c.Line)
+    return Value(ByteType(), Got(e, "load i8, ptr {Got(e, "getelementptr i8, ptr {TextBytes(e, text)}, i64 {position}")}"), false)
+}
+
+// The address of the text's bytes and their count, of a string or of a builder, whose block is a list of bytes (X15).
+Sought TextSpan(Emit e, Value text) {
+    if text.Type == BuilderType() {
+        count = Got(e, "zext i32 {ListCount(e, text.Ir)} to i64")
+        return Sought(ItemsOf(e, text.Ir), count)
+    }
+
+    bytes = TextBytes(e, text)
+    return Sought(bytes, TextCount(e, text))
+}
+
+// T16: `s.Chars.Count`, the code points of the text, counted in its bytes.
+Value | Fail CharactersCounted(Emit e, Member m) {
+    span = TextSpan(e, TextOfCharacters(e, m.Target, m.Line))
+    count = Got(e, "call i64 {Fn(e, "std.CodePoints.")}(ptr {span.Bytes}, i64 {span.Count})")
+    return Value(IntType(), Got(e, "trunc i64 {count} to i32"), false)
+}
+
+// T15, T21: `s.Chars` as a value, a list of the code points of the text.
+Value CharacterList(Emit e, Value text) {
+    span = TextSpan(e, text)
+    asked = Asked(e)
+    list = Got(e, "call ptr {Fn(e, "std.CodePointList.")}(ptr {span.Bytes}, i64 {span.Count}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    return Loose(e, Value(CharsType(), list, false))
+}
+
+// T15, T16: `s.Chars[i]`, the code point at the position counted from 0, found by a walk from the start of the text; a position outside
+// them raises `index-out-of-range` at the line.
+Value | Fail CharacterAt(Emit e, Call c) {
+    text = TextOfCharacters(e, c.Args[0], c.Line)
+    position = Position(e, Index(e, c.Args[1], c.Line))
+    span = TextSpan(e, text)
+    start = Got(e, "call i64 {Fn(e, "std.CodePointStart.")}(ptr {span.Bytes}, i64 {span.Count}, i64 {position})")
+    Outside(e, Got(e, "icmp sge i64 {start}, {span.Count}"), "index-out-of-range", c.Line)
+    width = NewSlot(e, "i64")
+    return Value(CharType(), Got(e, "call i32 {Fn(e, "std.CodePointAt.")}(ptr {span.Bytes}, i64 {start}, ptr {width})"), false)
+}
+
+// C6, T16: `for c in s.Chars`, its block for each code point, in order, over the text as it stands at the loop's start: the statement holds
+// the string or the builder's block, which a write of the builder inside the block copies first (M3).
+void | Fail EmitForCharacters(Emit e, For f) {
+    text = TextOfCharacters(e, f.From, f.Line)
+    Caseless(e, f)
+    walked = LoopRegions(e, f)
+    FreshName(e, f.Id, f.Line)
+    span = TextSpan(e, text)
+    at = NewSlot(e, "i64")
+    width = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {at}")
+    check = Label(e)
+    body = Label(e)
+    again = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    start = Got(e, "load i64, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {start}, {span.Count}")}, label %{body}, label %{done}")
+    Open(e, body)
+    Into(e, f.Label, 0, done, again)
+    round = Rounds(e, f.Line)
+    Push(e)
+    Originates(e, f.Id, f.Line, ItemOrigin(e, OriginOf(e, f.From)))
+    slot = Declared(e, f.Id, CharType(), false, 2, f.Line)
+    LoopBound(e, f.Id, walked, f.Line)
+    Line(e, "  store i32 {Got(e, "call i32 {Fn(e, "std.CodePointAt.")}(ptr {span.Bytes}, i64 {start}, ptr {width})")}, ptr {slot}")
+    Line(e, "  store i64 {Got(e, "add i64 {start}, {Got(e, "load i64, ptr {width}")}")}, ptr {at}")
+    EmitBlock(e, f.Body, done, again)
+    Pop(e)
+    LoopEnded(e, round, round, round, 0, Flow(f.Body), f.Line)
+    Line(e, "  br label %{again}")
+    Open(e, again)
+    Turn(e, f.Line)
+    Line(e, "  br label %{check}")
+    Open(e, done)
+}

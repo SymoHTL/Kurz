@@ -1,0 +1,31 @@
+// The own tests of an interrupt of a long run (interrupts.kz, Y21, Y22), on boards that no lane works for; the C# suite's
+// `Stage_1_ends_a_long_run_on_an_interrupt_as_this_command_does` sends one to the command.
+
+test "a run that a signal ended hands out no test, and ends with 128 and the number of the signal whatever comes after it (Y22)" {
+    tests = [Tested("a", []), Tested("b", []), Tested("c", [])]
+    stops = spawn Stops(false)
+    board = spawn TestBoard(tests, [0, 1, 2], Chosen(null, [], []), 5UL, false, Swept(1, 5), Stops: stops)
+    check(!Stopped(null) && !Stopped(stops))
+    check(TurnShown(board.Take()) == "0 0" && TurnShown(board.Take()) == "1 0")
+    board.Put(0, 0, TestRan(true, [], "", ""))
+    stops.Came(2)
+    check(Stopped(stops) && SignalOf(stops) == 2)
+    check(TurnShown(board.Take()) == "none")
+    board.Put(1, 0, TestRan(false, ["the signal ended it"], "", "", 1))
+    board.Stop("a file that the process did not write whole")
+    check(board.End("t.kz", 1, false) == 130)
+}
+
+test "a change that a signal kept from an end is counted apart, and the run ends with the number of the signal (Y21)" {
+    changes = MutantsOf(OneText("int F() => 1\nint G() => 2\n")) else {
+        Fail => List<Mutant>()
+    }
+    board = spawn MutantBoard(changes, false)
+    board.Put(1, MutantEnd.Left, "")
+    board.Put(0, MutantEnd.Left, "")
+    check(changes.Count == 2 && board.Counts() == [0, 0, 0, 0, 0, 2])
+    stops = spawn Stops(false)
+    stops.Came(15)
+    plan = Planned("t.kz", false, Chosen(null, [], []), 100) with { Stops = stops }
+    check(MutantsCounted(plan, [Tested("a", [])], 1, 2, board.Counts(), 1) == 143)
+}

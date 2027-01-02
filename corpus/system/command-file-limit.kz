@@ -1,0 +1,12 @@
+// expect: output
+// | 153
+// system: linux
+// rules: S21
+
+// `head` writes past the limit that its shell set for the size of a file, and `SIGXFSZ`, 25, ends it, as it does under a shell alone:
+// the shell gives its code, 128 and 25. A child that kept the runtime's own setting, ignored, would write an error and end with 1
+match Command.New("sh").Args(["-c", "f=$(mktemp); ulimit -c 0; ulimit -f 1; head -c 100000 /dev/zero > $f; code=$?; rm $f; exit $code"]).Output() {
+    ProcessOutput o => print(o.Status)
+    IoError e => print(e)
+    ExitError e => print(e.Output.Status.Code)
+}

@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: X14
+
+mut fs = List<() => int>()
+fs.Add(() => 1)
+print(fs.Contains(() => 1))

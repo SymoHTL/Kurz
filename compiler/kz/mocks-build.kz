@@ -1,0 +1,648 @@
+// ---- the programs of the tests with a `mock`: the swap in the words of the source, and the code no test reaches (Y9) ------------
+
+// Y9: one build of a program for a set of swaps: the swaps; the lines of the tests that write them, whose bodies alone stand; the results that
+// stand in place of a narrower one, none in the first build (MockSet); how often the code of a function was let go of, by its line and its name; the
+// uses that make names and stay as the program with its real types has them; whether the top-level code is gone; and the types of the values for the run whose
+// code is gone, by their lines (Y15).
+class MockBuild(List<Swap> Swaps, Map<int, int> Tests, List<Narrower> Wider, mut Map<string, int> Cuts, mut List<Expansion> Kept, mut bool Bare, mut Map<int, Type> Runs)
+
+// The module of a set of swaps, with the libraries its C functions come from.
+data SwappedModule(Bytes Ir, List<string> Libraries, bool Whole)
+
+// ---- the words ----------------------------------------------------------------------------------------------------------------
+
+int Deeper(Token t) => IsSign(t, "\{") || IsSign(t, "(") || IsSign(t, "[") ? 1 : IsSign(t, "}") || IsSign(t, ")") || IsSign(t, "]") ? -1 : 0
+
+// Whether a declaration of the type starts at the token, or an `impl` block for it (K21).
+bool DeclaresHere(List<Token> tokens, int at, string id) {
+    if (IsWord(tokens[at], "class") || IsWord(tokens[at], "actor")) && at + 1 < tokens.Count {
+        return IsWord(tokens[at + 1], id)
+    }
+
+    if !IsWord(tokens[at], "impl") {
+        return false
+    }
+
+    for i in at..<tokens.Count {
+        if tokens[i].Kind == Tk.Newline || IsSign(tokens[i], "\{") {
+            return false
+        }
+
+        if IsWord(tokens[i], "for") {
+            return i + 1 < tokens.Count && IsWord(tokens[i + 1], id)
+        }
+    }
+
+    return false
+}
+
+// The place after the declaration that starts at the token: that of the end of its line, or after the `}` of its body.
+int DeclarationEnd(List<Token> tokens, int from) {
+    mut deep = 0
+    mut at = from
+    while at < tokens.Count {
+        step = Deeper(tokens[at])
+        deep = deep + step
+        if deep == 0 && step < 0 && IsSign(tokens[at], "}") {
+            return at + 1
+        }
+
+        if deep == 0 && tokens[at].Kind == Tk.Newline {
+            mut after = at
+            while after < tokens.Count && tokens[after].Kind == Tk.Newline {
+                after = after + 1
+            }
+
+            if after >= tokens.Count || !IsSign(tokens[after], "\{") {
+                return at
+            }
+        }
+
+        at = at + 1
+    }
+
+    return at
+}
+
+// Y9: the tokens of a file with the swaps made in every word but those of the declarations of the two types and of the `mock`s, so that the
+// parser reads the program that each `Y` in place of its `X` is. A word keeps its spelling (`Raw`), which the text of a `check` shows. An instance
+// of a generic class is swapped where its type is named (StandsFor).
+List<Token> TokensSwapped(List<Token> tokens, MockBuild build) {
+    mut made = tokens
+    for swap in build.Swaps {
+        if !swap.Of.Contains("<") {
+            made = OneSwapped(made, swap)
+        }
+    }
+
+    return made
+}
+
+List<Token> OneSwapped(List<Token> tokens, Swap swap) {
+    mut made = List<Token>()
+    mut deep = 0
+    mut at = 0
+    while at < tokens.Count {
+        if deep == 0 && (DeclaresHere(tokens, at, swap.Of) || DeclaresHere(tokens, at, Stem(swap.By))) {
+            end = DeclarationEnd(tokens, at)
+            while at < end {
+                made.Add(tokens[at])
+                at = at + 1
+            }
+
+            continue
+        }
+
+        t = tokens[at]
+        deep = deep + Deeper(t)
+        after = TokenSwapped(tokens, at, swap)
+        if after.Text == swap.By && t.Text != swap.By && swap.By.Contains("<") {
+            made.AddRange(InstanceTokens(after))
+        } else {
+            made.Add(after)
+        }
+
+        at = at + 1
+    }
+
+    return made
+}
+
+// The tokens of the name of an instance of a generic class that stands in for a word: the first keeps the spelling of the word, and the others have none.
+List<Token> InstanceTokens(Token word) {
+    mut made = List<Token>()
+    match Lex(word.Text.Bytes, word.Line) {
+        List<Token> lexed => {
+            for t in lexed {
+                if t.Kind != Tk.Newline && t.Kind != Tk.End {
+                    made.Add(t with { Gap = made.Count == 0 && word.Gap, Raw = made.Count == 0 ? word.Raw : Spelling(""), At = word.At })
+                }
+            }
+        }
+        Fail => made.Add(word)
+    }
+
+    return made
+}
+
+Token TokenSwapped(List<Token> tokens, int at, Swap swap) {
+    t = tokens[at]
+    if t.Kind == Tk.Template {
+        text = HolesSwapped(t.Text, t.Line, swap)
+        return text == t.Text ? t : t with { Text = text, Raw = Spelling(t.Raw?.Text ?? t.Text) }
+    }
+
+    if !IsWord(t, swap.Of) || (at > 0 && (IsSign(tokens[at - 1], ".") || IsSign(tokens[at - 1], "?."))) {
+        return t // after a dot stands a member
+    }
+
+    if at > 0 && at + 1 < tokens.Count && IsWord(tokens[at - 1], "mock") && IsWord(tokens[at + 1], "with") {
+        return t
+    }
+
+    return t with { Text = swap.By, Raw = Spelling(t.Raw?.Text ?? t.Text) }
+}
+
+// A string with the swap made in the code of its holes, those of the strings in them among it.
+string HolesSwapped(string text, int line, Swap swap) {
+    if !text.Contains(swap.Of) {
+        return text
+    }
+
+    source = text.Bytes
+    mut made = Bytes()
+    mut at = 0
+    while at < source.Count {
+        if source[at] == 92 && at + 1 < source.Count {
+            made.Add(source[at])
+            made.Add(source[at + 1])
+            at = at + 2
+            continue
+        }
+
+        if source[at] != 123 {
+            made.Add(source[at])
+            at = at + 1
+            continue
+        }
+
+        mut end = at
+        match HoleEnd(source, at, line) {
+            HoleAt hole => {
+                held = HolePart(source, at, hole, line).Text
+                made.Add(source[at])
+                made.AddRange(CodeSwapped(held, line, swap))
+                made.AddRange(source[at + 1 + held.Count..<hole.End + 1])
+                end = hole.End + 1
+            }
+            Fail => {
+                made.AddRange(source[at..<source.Count]) // the parser says what is wrong with it
+                end = source.Count
+            }
+        }
+
+        at = end
+    }
+
+    return string.FromUtf8Lossy(made)
+}
+
+Bytes CodeSwapped(Bytes code, int line, Swap swap) {
+    mut tokens = List<Token>()
+    match Lex(code, line) {
+        List<Token> lexed => tokens = lexed
+        Fail => return code
+    }
+
+    mut made = Bytes()
+    mut done = 0
+    for i in 0..<tokens.Count {
+        after = TokenSwapped(tokens, i, swap)
+        if after.Text != tokens[i].Text && tokens[i].At >= done {
+            made.AddRange(code[done..<tokens[i].At])
+            made.AddRange(after.Text.Bytes)
+            done = EndOf(tokens[i])
+        }
+    }
+
+    made.AddRange(code[done..<code.Count])
+    return made
+}
+
+// ---- the program ----------------------------------------------------------------------------------------------------------------
+
+// A body for any result, of code that no test reaches: a run that entered it all the same would crash there.
+Block Unentered(int line) => Block([Run(line, Call(line, "check", [Truth(line, false), Str(line, "false")])), While(line, Truth(line, true), Block(List<Stmt>()), "", 1)])
+
+string CutKey(Function f) => "{f.Line} {f.Id}"
+
+// A function as the build has it: whole, without its body, or, where that is not enough, gone.
+List<Function> FunctionsLeft(List<Function> functions, MockBuild build) {
+    mut left = List<Function>()
+    for f in functions {
+        cuts = build.Cuts[CutKey(f)] ?? 0
+        if cuts > 1 {
+            continue
+        }
+
+        mut one = cuts == 1 ? f with { Body = Unentered(f.Line) } : f
+        for wider in build.Wider {
+            if wider.Line == f.Line && wider.Id == f.Id {
+                one = one with { Type = wider.Type }
+            }
+        }
+
+        left.Add(one)
+    }
+
+    return left
+}
+
+// A test's own statements without its `mock`s, and none of a test that writes other swaps or none.
+Function TestStripped(Function f, bool own) {
+    if !own {
+        return f with { Body = Block(List<Stmt>()) }
+    }
+
+    mut items = List<Stmt>()
+    count = LeadingMocks(f.Body).Count
+    for i in count..<f.Body.Items.Count {
+        items.Add(f.Body.Items[i])
+    }
+
+    return f with { Body = Block(items) }
+}
+
+// Y9: the program read from the swapped words, whose tests keep their places and their snapshots.
+Program ProgramSwapped(Program program, MockBuild build) {
+    mut own = Map<string, int>()
+    mut tests = List<Function>()
+    for i in 0..<program.Tests.Count {
+        f = program.Tests[i]
+        if IsTested(f) {
+            tests.Add(f) // Y17: a row, or the inputs made, of a test whose block is a function
+            if build.Tests.ContainsKey(program.Entries[i].Line) {
+                own[BlockOfTest(f)] = 1
+            }
+        } else {
+            tests.Add(TestStripped(f, build.Tests.ContainsKey(program.Entries[i].Line)))
+        }
+    }
+
+    mut functions = List<Function>()
+    for f in FunctionsLeft(program.Functions, build) {
+        functions.Add(IsTested(f) ? TestStripped(f, own.ContainsKey(f.Id)) : f)
+    }
+
+    mut generics = List<Generic>()
+    for g in program.Generics {
+        of = FunctionsLeft([g.Of], build)
+        if of.Count > 0 {
+            generics.Add(g with { Of = of[0], Members = FunctionsLeft(g.Members, build) })
+        }
+    }
+
+    mut namings = List<Expansion>()
+    for x in program.Namings {
+        kept = KeptAt(build, x.Line)
+        namings.Add(kept < 0 ? x : build.Kept[kept])
+    }
+
+    mut runs = List<RunValue>()
+    for r in program.Runs {
+        runs.Add(r with { Given = build.Runs[r.Line] ?? NoType() })
+    }
+
+    mut stands = Map<string, string>()
+    for swap in build.Swaps {
+        if swap.Of.Contains("<") {
+            stands[swap.Of] = swap.By
+        }
+    }
+
+    return program with { Stands = stands, Functions = functions, Tests = tests, Generics = generics, Namings = namings, Runs = runs, Main = build.Bare ? Block(List<Stmt>()) : program.Main }
+}
+
+// The function that holds the block of a test with rows, by the name of one of them.
+string BlockOfTest(Function f) {
+    words = f.Id.Split(":")
+    return "{words[0]}:{words[1]}"
+}
+
+// ---- the parts -----------------------------------------------------------------------------------------------------------------
+
+// What stands at a line of the program: a function (0), a use that makes names (1), a statement of the top-level code (2), a value for the run (4) with the
+// type `Read` it has, a test (5), or another declaration (3).
+data MockPart(int Line, int Kind, Function? Of, Expansion? Names = null, Type? Read = null)
+
+List<MockPart> PartsOf(Program program, List<Type> reads) {
+    mut parts = List<MockPart>()
+    for f in program.Functions {
+        parts.Add(MockPart(f.Line, IsTested(f) ? 5 : 0, f))
+    }
+
+    for g in program.Generics {
+        parts.Add(MockPart(g.Of.Line, g.Data ? 3 : 0, g.Of))
+        for m in g.Members {
+            parts.Add(MockPart(m.Line, 0, m))
+        }
+    }
+
+    for x in program.Namings {
+        parts.Add(MockPart(x.Line, 1, null, x))
+    }
+
+    for s in program.Main.Items {
+        parts.Add(MockPart(StatementLine(s), 2, null))
+    }
+
+    for i in 0..<program.Runs.Count {
+        parts.Add(MockPart(program.Runs[i].Line, 4, null, null, reads[i]))
+    }
+
+    for r in program.Records {
+        parts.Add(MockPart(r.Line, 3, null))
+    }
+
+    for x in program.Enums {
+        parts.Add(MockPart(x.Line, 3, null))
+    }
+
+    for x in program.Unions {
+        parts.Add(MockPart(x.Line, 3, null))
+    }
+
+    for s in program.Statics {
+        parts.Add(MockPart(s.Line, 3, null))
+    }
+
+    for s in program.States {
+        parts.Add(MockPart(s.Line, 3, null))
+    }
+
+    for b in program.Impls {
+        parts.Add(MockPart(b.Line, 3, null))
+    }
+
+    for t in program.Entries {
+        parts.Add(MockPart(t.Line, 5, null))
+    }
+
+    return parts
+}
+
+// The parts that hold a line: those that start on the last line before it on which one starts.
+List<MockPart> PartsAt(List<MockPart> parts, int line) {
+    mut last = 0
+    for p in parts {
+        if p.Line <= line && p.Line > last {
+            last = p.Line
+        }
+    }
+
+    mut there = List<MockPart>()
+    for p in parts {
+        if p.Line == last {
+            there.Add(p)
+        }
+    }
+
+    return there
+}
+
+// Whether the test runs the part: the value of a field with its type's construction, a method of an `impl` block in any case, since no call names
+// it, a copy of a generic one for each, and what is no function, in any case. A test runs its own block and rows alone.
+bool ReachesPart(MockedTest test, MockPart part) {
+    if part.Kind == 1 {
+        return test.Reached.ContainsKey(NamingUnit(part.Line))
+    }
+
+    if part.Kind == 2 || part.Kind == 4 {
+        return false
+    }
+
+    if part.Kind == 5 {
+        return part.Line == test.Line
+    }
+
+    f = part.Of
+    if part.Kind == 3 || f == null || OfBlock(f) {
+        return true
+    }
+
+    unit = UnitOf(f)
+    if test.Reached.ContainsKey(unit) {
+        return true
+    }
+
+    making = unit.EndsWith(".new own")
+    for other, one in test.Reached {
+        if making ? other.EndsWith(".new own") && Stem(OwnerOf(f)) == Stem(other.Split(".")[0]) : other.EndsWith("@{f.Line}") {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool ReachedByAny(List<MockedTest> tests, MockPart part) {
+    for test in tests {
+        if ReachesPart(test, part) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The unit of the code of a use that makes names, by its line (NamesMade).
+string NamingUnit(int line) => "naming {line}"
+
+// Lets go of what no test reaches and an error stands in, and whether there is more to let go of: a function's body and then the function, the
+// top-level code whole, since a statement can read what one before it declares, and of a use that makes names the swap. `now` holds the functions
+// this reading let go of already, by another error in each.
+bool LetGo(MockBuild build, List<MockPart> there, List<MockedTest> tests, mut Map<string, int> now) {
+    mut gone = false
+    for p in there {
+        if ReachedByAny(tests, p) {
+            continue
+        }
+
+        f = p.Of
+        names = p.Names
+        read = p.Read
+        if read != null && !build.Runs.ContainsKey(p.Line) {
+            build.Runs[p.Line] = read
+            gone = true
+        } else if p.Kind == 0 && f != null && now.ContainsKey(CutKey(f)) {
+            gone = true
+        } else if p.Kind == 0 && f != null && (build.Cuts[CutKey(f)] ?? 0) < 2 {
+            build.Cuts[CutKey(f)] = (build.Cuts[CutKey(f)] ?? 0) + 1
+            now[CutKey(f)] = 1
+            gone = true
+        } else if p.Kind == 2 && !build.Bare {
+            build.Bare = true
+            gone = true
+        } else if names != null && KeptAt(build, p.Line) < 0 {
+            build.Kept.Add(names)
+            gone = true
+        }
+    }
+
+    return gone
+}
+
+// The place of the use on the line among those that stay as they are, -1 where it is none.
+int KeptAt(MockBuild build, int line) {
+    for i in 0..<build.Kept.Count {
+        if build.Kept[i].Line == line {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// ---- the builds ---------------------------------------------------------------------------------------------------------------
+
+// What every build of the sets needs, as Linkable has it, with the parts of the program as it is written.
+data MockSource(List<Source> Sources, bool Release, List<string> Allow, Runtime Rt, ulong? Seed, List<FilePart> Files, List<MockPart> Parts, CountedTexts? Counting = null)
+
+// One reading of a set's program that lets go of what no test reaches until no error stands there: the module, or the errors left.
+class MockReading(mut SwappedModule? Made, mut List<Fail> Left)
+
+MockReading ReadSet(MockSource from, MockSet set, bool widened) {
+    mut lines = Map<int, int>()
+    for test in set.Tests {
+        lines[test.Line] = 1
+    }
+
+    build = MockBuild(SwapsOf(set.Tests[0].Mocks), lines, widened ? set.Narrower : List<Narrower>(), Map<string, int>(), List<Expansion>(), false, Map<int, Type>())
+    reading = MockReading(null, List<Fail>())
+    mut again = true
+    while again {
+        again = false
+        reading.Left = List<Fail>()
+        met = Errors(List<Fail>())
+        match LinkedOnce(from.Sources, from.Release, from.Allow, from.Rt, from.Seed, null, met, build, from.Counting) {
+            Module made => reading.Made = SwappedModule(made.Whole ? ReachedAsms(made.Ir).Ir : made.Ir, made.Libraries, made.Whole)
+            Fail f => {
+                all = met.All.Count == 0 ? [f] : met.All
+                mut now = Map<string, int>()
+                for error in all {
+                    there = PartsAt(from.Parts, error.Line)
+                    if LetGo(build, there, set.Tests, mut now) {
+                        again = true
+                    } else {
+                        reading.Left.Add(error)
+                    }
+                }
+            }
+        }
+    }
+
+    return reading
+}
+
+// Whether the text holds the name of a type, and not as a part of another name.
+bool SaysName(string text, string name) {
+    source = text.Bytes
+    wanted = name.Bytes
+    for at in 0..<source.Count {
+        mut k = 0
+        while k < wanted.Count && at + k < source.Count && source[at + k] == wanted[k] {
+            k = k + 1
+        }
+
+        if k == wanted.Count && (at == 0 || !InName(source[at - 1])) && (at + k == source.Count || !InName(source[at + k])) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The `mock` whose line an error of the build names: the one its text says, else the one whose type is made at its place, else the first.
+MockLine MockSaid(MockedTest test, Fail error) {
+    for mock in test.Mocks {
+        if SaysName(error.Text, mock.Swap.By) {
+            return mock
+        }
+    }
+
+    for used in test.Uses {
+        if used.Member == "" && used.Line == error.Line {
+            for mock in test.Mocks {
+                if mock.Swap.Of == used.Type {
+                    return mock
+                }
+            }
+        }
+    }
+
+    return test.Mocks[0]
+}
+
+// Y9: what is left in the build of a set, for each test that reaches its place, one of a text for each, at its first place. A construct this compiler does
+// not read stays one, at the line of the `mock` that asks for it.
+void SaidOfSet(MockSource from, MockSet set, List<Fail> left, mut List<Fail> wrongs) {
+    mut seen = Map<string, int>()
+    for error in left {
+        there = PartsAt(from.Parts, error.Line)
+        mut told = false
+        for i in 0..set.Tests.Count {
+            if i == set.Tests.Count && told {
+                break
+            }
+
+            test = set.Tests[i % set.Tests.Count] // the first where none reaches it
+            mut reaches = i == set.Tests.Count
+            for p in there {
+                reaches = reaches || ReachesPart(test, p)
+            }
+
+            if reaches {
+                told = true
+                key = "{test.Line} {error.Id} {error.Text}"
+                if seen.ContainsKey(key) {
+                    continue
+                }
+
+                seen[key] = 1
+                mock = MockSaid(test, error)
+                where = "with `{mock.Swap.By}` for `{mock.Swap.Of}`, {PlaceOf(from.Files, error.Line)} does not build"
+                wrongs.Add(error.Id == "" ? Unsupported(mock.Line, "{where}: {error.Text} (Y9)") : Fail(mock.Line, "mock-mismatch", "{where}: {error.Id}: {error.Text} (Y9)"))
+            }
+        }
+    }
+}
+
+// Y9: the module with a program for each set of swaps, and each test's place among them, or every error of the sets.
+Module | Fail WithSwaps(Module made, MockSource from, Errors errors) {
+    sets = made.Sets ?? List<MockSet>()
+    mut wrongs = List<Fail>()
+    mut programs = List<SwappedModule>()
+    mut places = Map<int, int>()
+    for set in sets {
+        if set.Wrongs.Count > 0 {
+            wrongs.AddRange(set.Wrongs)
+            continue
+        }
+
+        mut reading = ReadSet(from, set, false)
+        if reading.Made == null && set.Narrower.Count > 0 {
+            wider = ReadSet(from, set, true)
+            if wider.Made != null {
+                reading = wider
+            }
+        }
+
+        if reading.Made == null {
+            SaidOfSet(from, set, reading.Left, mut wrongs)
+            continue
+        }
+
+        for test in set.Tests {
+            places[test.Line] = programs.Count + 1
+        }
+
+        programs.Add(reading.Made ?? SwappedModule(Bytes(), List<string>(), false))
+    }
+
+    if wrongs.Count > 0 {
+        errors.All = wrongs
+        return Ranked(errors, List<Fail>(), from.Files)
+    }
+
+    // a build that runs no test has read the sets for their errors alone
+    if from.Seed == null {
+        return made with { Sets = null, Parts = null }
+    }
+
+    mut tests = List<TestEntry>()
+    for test in made.Tests {
+        tests.Add(test with { Program = places[test.Line] ?? 0 })
+    }
+
+    return made with { Tests = tests, Swapped = programs, Sets = null, Parts = null }
+}

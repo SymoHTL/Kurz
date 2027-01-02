@@ -1,0 +1,42 @@
+// expect: output
+// | kept too long
+// | kept whole
+// | plain whole
+// | some
+// | too long
+// rules: O4
+
+data TooLong
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+void Show(string shown) => print("plain {shown}")
+
+void Show(string | TooLong shown) {
+    match shown {
+        string s => print("kept {s}")
+        TooLong => print("kept too long")
+    }
+}
+
+void Any<T>(T | TooLong shown) {
+    match shown {
+        TooLong => print("too long")
+        else => print("some")
+    }
+}
+
+// with two functions of the name the sides give the type by themselves, a `string`, and the function is picked by
+// the cases of all their calls together, as for one call with these cases: the one whose parameter names them
+void Tell(string text) {
+    Show(text == "" ? "none" : Cut(text))
+}
+
+Tell("longer")
+Tell("whole")
+Show(1 == 2 ? "none" : "whole") // no side is a call with cases
+
+// and so where the parameter's type hangs on the argument
+for text in ["whole", "longer"] {
+    Any(text == "" ? "none" : Cut(text))
+}

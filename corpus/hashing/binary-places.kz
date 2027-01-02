@@ -1,0 +1,73 @@
+// expect: output
+// | version: unknown version: $ at 0
+// | cut in the second: cut short: $.Size at 7
+// | cut in a varint: cut short: $ at 7
+// | missing second: missing field: $.Size at 6
+// | missing first, second stands: missing field: $.Count at 1
+// | first twice and second missing: missing field: $.Size at 6
+// | first twice: field twice: $.Count at 6
+// | second of width 4 stands first: wrong width: $.Size at 2
+// | field of another width: wrong width: $.Count at 2
+// | list of another width: wrong width: $ at 1
+// | text not UTF-8: text that is not UTF-8: $.Tags[1] at 7
+// | length too far: cut short: $.Tags[1] at 6
+// | key twice: key twice: $.Names[1] at 10
+// | value of an entry cut: cut short: $.Names[1] at 12
+// | no value of the enum: unknown value: $.Plan at 2
+// | item of a type that stands for its field: cut short: $.All[0] at 4
+// | number of no case: unknown case: $ at 1
+// | in a case: malformed: $.On at 3
+// | too short a length: cut short: $[0] at 4
+// | too long a length: bytes behind the value: $[0] at 8
+// | behind the value: bytes behind the value: $ at 5
+// rules: H15
+
+// where a read ends for each thing that can be wrong with the bytes
+enum Plan { Free = 1, Pro = 2 }
+
+data Row([DataId(Number: 1)] int Count, [DataId(Number: 2)] int Size)
+data Held([DataId(Number: 1)] Map<string, int> Names)
+data Listed([DataId(Number: 1)] List<string> Tags)
+data Sized([DataId(Number: 1)] long Count)
+data Planned([DataId(Number: 1)] Plan Plan)
+data Id([DataValue] int Value)
+data Ids([DataId(Number: 1)] List<Id> All)
+data Bool([DataId(Number: 1)] bool On)
+union Pay([DataId(Number: 1)] Row, [DataId(Number: 2)] Bool)
+
+string Shown<T>(string name, Bytes bytes) => match Binary.Read<T>(bytes) {
+    BinaryError e => "{name}: {e.Text()}"
+    Invalid => "{name}: invalid"
+    T read => "{name}: {read}"
+}
+
+Bytes Of(List<int> numbers) {
+    mut bytes = Bytes()
+    for n in numbers {
+        bytes.Add(byte(n))
+    }
+
+    return bytes
+}
+
+print(Shown<Row>("version", Of([2, 11, 1, 0, 0, 0])))
+print(Shown<Row>("cut in the second", Of([1, 11, 1, 0, 0, 0, 19, 1, 0])))
+print(Shown<Row>("cut in a varint", Of([1, 11, 1, 0, 0, 0, 147])))
+print(Shown<Row>("missing second", Of([1, 11, 1, 0, 0, 0])))
+print(Shown<Row>("missing first, second stands", Of([1, 19, 1, 0, 0, 0])))
+print(Shown<Row>("first twice and second missing", Of([1, 11, 1, 0, 0, 0, 11, 2, 0, 0, 0])))
+print(Shown<Row>("first twice", Of([1, 11, 1, 0, 0, 0, 11, 2, 0, 0, 0, 19, 3, 0, 0, 0])))
+print(Shown<Row>("second of width 4 stands first", Of([1, 20, 1, 0, 0, 0, 0, 0, 0, 0, 11, 1, 0, 0, 0])))
+print(Shown<Sized>("field of another width", Of([1, 11, 1, 0, 0, 0])))
+print(Shown<List<long>>("list of another width", Of([1, 3, 1, 0, 0, 0])))
+print(Shown<Listed>("text not UTF-8", Of([1, 14, 5, 6, 1, 97, 1, 255])))
+print(Shown<Listed>("length too far", Of([1, 14, 4, 6, 1, 97, 9])))
+print(Shown<Held>("key twice", Of([1, 14, 13, 51, 1, 97, 1, 0, 0, 0, 1, 97, 2, 0, 0, 0])))
+print(Shown<Held>("value of an entry cut", Of([1, 14, 10, 51, 1, 97, 1, 0, 0, 0, 1, 98, 2])))
+print(Shown<Planned>("no value of the enum", Of([1, 11, 7, 0, 0, 0])))
+print(Shown<Ids>("item of a type that stands for its field", Of([1, 14, 4, 3, 1, 0, 0])))
+print(Shown<Pay>("number of no case", Of([1, 3, 11, 1, 0, 0, 0])))
+print(Shown<Pay>("in a case", Of([1, 2, 9, 2])))
+print(Shown<List<int?>>("too short a length", Of([1, 6, 3, 1, 5, 0])))
+print(Shown<List<int?>>("too long a length", Of([1, 6, 6, 1, 5, 0, 0, 0, 0])))
+print(Shown<int>("behind the value", Of([1, 5, 0, 0, 0, 9])))

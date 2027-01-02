@@ -1,0 +1,7 @@
+// expect: error unknown-name at 7
+// rules: Z9
+
+xs = [1, 2]
+
+// a view has `ForEach` and no other member; what gives a value is a query, `from x in xs.Parallel() select x * 2`
+print(xs.Parallel().Select(x => x * 2))

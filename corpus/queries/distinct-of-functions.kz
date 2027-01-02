@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: Q5
+
+List<(int) => int> steps = [x => x + 1, x => x * 2]
+// `distinct` compares with `==`, which no function value takes
+print((from s in steps distinct).Count)

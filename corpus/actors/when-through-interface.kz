@@ -1,0 +1,44 @@
+// expect: output
+// | 8
+// | 4
+// rules: U67
+
+// a call through an interface waits for the condition of the actor's method behind it, and one whose method has none does not
+interface Source {
+    int Take()
+}
+
+int Taken(Source from) => from.Take() + 1
+
+actor Shelf : Source {
+    mut List<int> items = []
+
+    pub int Take() when items.Count > 0 {
+        first = items[0]
+        items.RemoveAt(0)
+        return first
+    }
+
+    pub void Put(int item) {
+        items.Add(item)
+    }
+}
+
+actor Endless : Source {
+    pub int Take() => 7
+}
+
+actor Taker(Shelf shelf, Endless endless) {
+    pub void Run() {
+        print(Taken(endless))
+        print(Taken(shelf))
+    }
+
+    pub void Done() { }
+}
+
+shelf = spawn Shelf()
+taker = spawn Taker(shelf, spawn Endless())
+send taker.Run()
+shelf.Put(3)
+taker.Done()

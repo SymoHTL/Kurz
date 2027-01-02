@@ -1,0 +1,201 @@
+// Stores whose pages keep bytes at their end from their content.
+
+test "a store whose pages keep bytes from their content says what its lists say" within 60s {
+    // values as long as a page of 192 or 216 bytes of content takes in its tree; longer ones stand on pages of their own, as those of `LongBy`
+    Held(TreeBySeed(1U, 1500, 5, MostBytes(192), 256, 64), 3)
+    Held(TreeBySeed(2U, 1500, 5, MostBytes(216), 256, 40), 3)
+    Held(TreeBySeed(3U, 1500, 17, 300, UsualPage(), 48), 2)
+    for ran in [TablesFor(4U, 150, 256, 40), TablesFor(5U, 150, UsualPage(), 48)] {
+        check(ran.Wrong == "")
+        check(ran.Reopened >= 5)
+        check(ran.Deepest >= 2)
+    }
+
+    for room in [40, 64] {
+        ran = LongBy(6U, 120, room) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw "{d.Why} at page {d.Page}"
+        }
+
+        check(ran.Wrong == "")
+        check(ran.Longs >= 100)
+    }
+}
+
+test "a disk cut after any request opens at a commit where the pages keep bytes from their content" within 60s {
+    cuts = CutBySeed(5U, 7, 0, 48)
+    check(cuts.Wrong == "")
+    check(cuts.Disks >= 600)
+}
+
+test "a map that one page of names does not hold is read again where the pages keep bytes from their content" within 60s {
+    // 16 references and 1,536 bits on each page, so one page of names holds 24,576 pages
+    said = Large(26000, 64) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw "{d.Why} at page {d.Page}"
+    }
+
+    check(said.StartsWith("ok "))
+}
+
+// A store with rows, long values among them, on pages of 256 bytes that keep `room` of them: what is wrong with its file, or "".
+string | Stopped | IoError | Damaged KeptBytes(int room) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 256, 0, room)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    model = Model()
+    draws = Draws(uint(room))
+    for step in 0..<40 {
+        for i in 0..<20 {
+            key = KeyOf(draws, 400, 9, MostBytes(pages.PageBytes))
+            value = LongOf(draws, LengthOf(draws, pages.PageBytes))
+            tree.Put(key, value)
+            model.Put(key, value)
+        }
+
+        // the last one is not forced, so an opening writes its pages anew
+        pages.Commit(tree.Save(), step % 3 == 0 && step < 39)
+    }
+
+    mut file = disk.Held
+    mut full = 0
+    for page in 0..<file.Count / 256 {
+        end = (page + 1) * 256
+        if (from b in file[end - room..<end] any b != 0) {
+            return "page {page} has content in the bytes it keeps"
+        }
+
+        full = full + (page > 2 && file[end - room - 1] != 0 ? 1 : 0)
+    }
+
+    if full < 100 {
+        return "{full} pages have content up to the bytes they keep"
+    }
+
+    // whatever stands there, no checksum covers it
+    for page in 0..<file.Count / 256 {
+        for i in 1..room {
+            file[(page + 1) * 256 - i] = 255
+        }
+    }
+
+    kept = TestDisk(file, Recorded())
+    for opening in 1..2 {
+        after = Pages(kept, UsualPage(), 0)
+        after.Open()
+        if after.PageBytes != 256 - room || Tree(after, after.Current.Root).From(Bytes(), 1000) != model.Rows {
+            return "opening {opening}: pages of {after.PageBytes} bytes, or other rows"
+        }
+    }
+
+    // and the byte in front of them is held to it
+    file = kept.Held
+    last = int(pages.Current.Root.Page + 1L) * 256 - room - 1
+    file[last] = byte(int(file[last]) ^ 1)
+    Pages(TestDisk(file, Recorded()), UsualPage(), 0).Open() else {
+        Damaged d => return d.Page == pages.Current.Root.Page ? "" : "page {d.Page} is damaged"
+        IoError e => return e
+    }
+
+    return "a changed byte at the end of the content was not seen"
+}
+
+test "no content reaches the bytes a page keeps, and whatever stands in them is no damage" within 60s {
+    for room in [1, 40, 64] {
+        said = KeptBytes(room) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw "{d.Why} at page {d.Page}"
+        }
+
+        check(said == "")
+    }
+}
+
+// the bytes of a page's content in the store on the disk, opened by one that asks for `room` bytes to keep
+int ContentOf(TestDisk disk, int room) {
+    pages = Pages(disk, 512, NewRoom: room)
+    pages.Open() else {
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    return pages.PageBytes
+}
+
+test "a file says how many bytes its pages keep, whatever an opening asks for" {
+    disk = TestDisk(Bytes(), Recorded())
+    check(ContentOf(disk, 40) == 472)
+    check(ContentOf(disk, 0) == 472)
+    check(ContentOf(TestDisk(NewFile(512), Recorded()), 40) == 512)
+
+    // and one that is made without a word about it keeps none
+    made = TestDisk(Bytes(), Recorded())
+    pages = Pages(made, 512)
+    pages.Open() else {
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    check(pages.PageBytes == 512)
+    check(RoomOf(made.Held) == 0)
+
+    // one whose making was cut before its first page was written says nothing of it
+    mut cut = NewFile(512, 40)
+    for i in 0..<512 {
+        cut[i] = 0
+    }
+
+    check(ContentOf(TestDisk(cut, Recorded()), 48) == 464)
+}
+
+test "a file whose pages keep more than a quarter of themselves is refused" {
+    check(Said(NewFile(256, 64)) == "commit 0")
+    check(Said(NewFile(256, 65)) == "page 0: pages of 256 bytes with 65 that no content uses")
+    check(Said(NewFile(UsualPage(), 1024)) == "commit 0")
+    check(Said(NewFile(UsualPage(), 1025)) == "page 0: pages of 4096 bytes with 1025 that no content uses")
+    mut file = NewFile(UsualPage(), 40)
+    file[16] = 41
+    check(Said(file) == "page 0: the first page is damaged")
+}
+
+test "a file of format 1, whose first page says nothing of such bytes, is told by its format" {
+    mut first = Bytes()
+    first.AddRange("kurzdb".Bytes)
+    first.Add(0)
+    first.Add(0)
+    PutUint(mut first, 1U)
+    PutUint(mut first, 4096U)
+    PutUint(mut first, Crc32.Hash(first))
+    mut file = NewFile(UsualPage())
+    for i in 0..<FirstBytes() {
+        file[i] = i < first.Count ? first[i] : 0
+    }
+
+    check(Said(file) == "page 0: a kurzdb file of the format 1, and this is 5")
+}
+
+// the count of bytes in the file that an opening makes that asks for pages of so many bytes, `room` of them kept
+int MadeBytes(int pageBytes, int room) {
+    disk = TestDisk(Bytes(), Recorded())
+    Pages(disk, pageBytes, NewRoom: room).Open() else {
+        IoError => return -1
+        Damaged => return -2
+    }
+
+    return disk.Held.Count
+}
+
+test "no file is made that no opening takes" {
+    check(MadeBytes(256, 64) == NewFile(256, 64).Count)
+    for asked in [[256, 65], [256, -1], [1000, 0], [128, 0]] {
+        said = attempt { MadeBytes(asked[0], asked[1]) } else {
+            Crashed => 0
+        }
+
+        check(said == 0)
+    }
+}

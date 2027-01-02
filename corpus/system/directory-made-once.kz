@@ -1,0 +1,38 @@
+// expect: output
+// | already exists: made-once
+// | AlreadyExists
+// | NotFound
+// | AlreadyExists
+// | [entry]
+// rules: S8
+
+// a directory made only where nothing has its path, so that of two programs that want it the one that made it knows; a file
+// in its way is an error too, and a directory that is missing above it is not made
+void | IoError Once() {
+    Directory.CreateNew("made-once")
+    Directory.CreateNew("made-once") else {
+        IoError e => print(e)
+    }
+
+    File.WriteAll("made-once/entry", "1".Bytes)
+    Directory.CreateNew("made-once/entry") else {
+        IoError e => print(e.Kind)
+    }
+
+    Directory.CreateNew("made-once/missing/inner") else {
+        IoError e => print(e.Kind)
+    }
+
+    // the root, of the drive on Windows, whose system calls it a directory that may not be written
+    Directory.CreateNew("/") else {
+        IoError e => print(e.Kind)
+    }
+
+    print(Directory.List("made-once"))
+    File.Delete("made-once/entry")
+    Directory.Delete("made-once")
+}
+
+Once() else {
+    IoError e => print(e)
+}

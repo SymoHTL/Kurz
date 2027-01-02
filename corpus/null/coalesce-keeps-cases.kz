@@ -1,0 +1,30 @@
+// expect: output
+// | 1 1 <n1>
+// | 2 2 <n2>
+// | 9 -4 <none>
+// | -4 -4 gone 4
+// rules: N4
+
+// the left side of a `??` is a call whose function has an error case beside `null`: the `??` takes the place of the `null` alone, and the case goes on to
+// whoever called
+data Gone(int Id)
+
+int? | Gone Get(int id) => id > 3 ? Gone(id) : id == 3 ? null : id
+string? | Gone Name(int id) => id > 3 ? Gone(id) : id == 3 ? null : "n{id}"
+
+int | Gone Same(int id) => Get(id) ?? 9
+int? | Gone Either(int id) => Get(id) ?? Get(id + 1)
+string | Gone Said(int id) => "<{Name(id) ?? "none"}>"
+
+for i in 1..4 {
+    same = Same(i) else {
+        Gone g => -g.Id
+    }
+    either = Either(i) else {
+        Gone g => -g.Id
+    }
+    said = Said(i) else {
+        Gone g => "gone {g.Id}"
+    }
+    print("{same} {either} {said}")
+}

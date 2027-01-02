@@ -1,0 +1,71 @@
+// Tests of throw-sets.kz: the types a `Reason` holds, where code throws through a function value, generic code or a method below another (U30, U46).
+
+// The verdict on an `attempt` of `call` in a function of an `int n`, after the declarations, with the arms over the `Reason`.
+string Reasoned(string declared, string call, List<string> arms) {
+    mut text = "{declared}string Tried(int n) => attempt \{ \"\{{call}}\" } else \{\n    Crashed c => match c.Reason \{\n"
+    for arm in arms {
+        text = "{text}        {arm}\n"
+    }
+
+    return StdVerdict("{text}    }\n}\nprint(Tried(1))\n", CrashLibrary(), "").Split(":")[0]
+}
+
+test "a lambda throws for the code that calls a value of its type (U30, F11)" {
+    applied = "int Applied((int) => int code, int n) => code(n)\nint Bad(int n) \{\n    throw \"no \{n}\"\n}\nint Work(int n) => Applied(x => x > 2 ? Bad(x) : x, n)\n"
+    check(Reasoned(applied, "Work(n)", ["string s => s", "RuntimeError r => r.Detail"]) == "ok")
+    check(Reasoned(applied, "Work(n)", ["RuntimeError r => r.Detail"]) == "a.kz 7 match-not-exhaustive")
+    check(Reasoned(applied, "Work(n)", ["string s => s", "bool b => \"\{b}\"", "RuntimeError r => r.Detail"]) == "a.kz 9 type-mismatch")
+    // a value held in a field runs the lambda as one given to the call does
+    held = "class Holder(() => int Code)\nint Run(Holder h) => h.Code()\nint Bad() \{\n    throw \"held\"\n}\n"
+    check(Reasoned(held, "Run(Holder(() => Bad()))", ["string s => s", "RuntimeError r => r.Detail"]) == "ok")
+    check(Reasoned(held, "Run(Holder(() => Bad()))", ["RuntimeError r => r.Detail"]) == "a.kz 7 match-not-exhaustive")
+    // a lambda of another type is run by no call of this one
+    other = "int Other((string) => int code) => code(\"a\")\nprint(Other(s => \{\n    if s == \"b\" \{\n        throw true\n    }\n\n    return 3\n}))\n"
+    check(Reasoned("{applied.Replace("Bad(x)", "3")}{other}", "Work(n)", ["RuntimeError r => r.Detail"]) == "ok")
+}
+
+test "generic code throws the types its type parameters stand for at each call (U30, T19)" {
+    thrown = "T Thrown<T>(T x) \{\n    throw x\n}\nprint(attempt \{ Thrown(\"a\") } else \{\n    Crashed c => \"gone\"\n})\n"
+    check(Reasoned(thrown, "Thrown(n)", ["int i => \"\{i}\"", "RuntimeError r => r.Detail"]) == "ok")
+    check(Reasoned(thrown, "Thrown(n)", ["int i => \"\{i}\"", "string s => s", "RuntimeError r => r.Detail"]) == "a.kz 10 type-mismatch")
+    check(Reasoned(thrown, "Thrown(n)", ["RuntimeError r => r.Detail"]) == "a.kz 8 match-not-exhaustive")
+    // a method of an instance, a type made of the parameter among what it throws
+    node = "class Node<T>(T Item) \{\n    pub T Get(int n) \{\n        if n > 2 \{\n            throw [Item]\n        }\n\n        return Item\n    }\n}\nprint(Node(\"a\").Get(1))\n"
+    check(Reasoned(node, "Node(n).Get(n)", ["List<int> xs => \"\{xs.Count}\"", "RuntimeError r => r.Detail"]) == "ok")
+    check(Reasoned(node, "Node(n).Get(n)", ["List<string> xs => \"\{xs.Count}\"", "RuntimeError r => r.Detail"]) == "a.kz 13 type-mismatch")
+    // a function that reads its type has a set for each of its copies
+    kind = "T Thrown<T>(T x) \{\n    throw x\n}\nstring Kind<T>(T x) => attempt \{\n    Thrown(x)\n    return \"\{T.Kind}\"\n} else \{\n    Crashed c => match c.Reason \{\n        T t => \"threw a \{T.Kind}\"\n        RuntimeError r => r.Detail\n    }\n}\nprint(\"\{Kind(1)} \{Kind(\"a\")}\")\n"
+    check(StdVerdict(kind, CrashLibrary(), "") == "ok")
+}
+
+test "a call of a method throws what each method below it throws (U30, K7)" {
+    base = "class Base() \{\n    pub virtual int Get() => 1\n}\nclass Loud() : Base() \{\n    pub override int Get() \{\n        throw 2.5\n    }\n}\nint Of(Base b) => b.Get()\n"
+    check(Reasoned(base, "Of(n > 2 ? Loud() : Base())", ["double d => \"\{d}\"", "RuntimeError r => r.Detail"]) == "ok")
+    check(Reasoned(base, "Of(n > 2 ? Loud() : Base())", ["RuntimeError r => r.Detail"]) == "a.kz 11 match-not-exhaustive")
+    // the text of a value in a hole of a string runs its `Text()`
+    shown = "class Shown(int N) \{\n    pub string Text() \{\n        if N > 2 \{\n            throw N\n        }\n\n        return \"shown \{N}\"\n    }\n}\n"
+    check(Reasoned(shown, "Shown(n)", ["int i => \"\{i}\"", "RuntimeError r => r.Detail"]) == "ok")
+    check(Reasoned(shown, "Shown(n)", ["RuntimeError r => r.Detail"]) == "a.kz 11 match-not-exhaustive")
+}
+
+test "generic code that changes a list throws what the program's code in it throws (U30, T19)" {
+    // the list of `T` is one of no type that the program makes: what its calls run is read off those for the types of the calls
+    kept = "List<T> Kept<T>(List<T> xs, (T) => bool keeps) \{\n    mut ys = List<T>()\n    for x in xs \{\n        if keeps(x) \{\n            ys.Add(x)\n        }\n    }\n\n    return ys\n}\nint Bad(int n) \{\n    throw \"no \{n}\"\n}\nvoid Loud() \{\n    throw 2.5\n}\nif args.Count > 9 \{\n    Loud()\n}\n"
+    check(Reasoned(kept, "Kept([n], x => Bad(x) > 1).Count", ["string s => s", "RuntimeError r => r.Detail"]) == "ok")
+    check(Reasoned(kept, "Kept([n], x => Bad(x) > 1).Count", ["RuntimeError r => r.Detail"]) == "a.kz 21 match-not-exhaustive")
+    check(Reasoned(kept, "Kept([n], x => Bad(x) > 1).Count", ["string s => s", "double d => \"\{d}\"", "RuntimeError r => r.Detail"]) == "a.kz 23 type-mismatch")
+}
+
+// U30, T19: what is said to a function of a type parameter that supervises an actor whose message throws `thrown`, its block a `match` of
+// the arms over the crash's `Reason`: the match stands at line 13, its first arm at line 14.
+string Pooled(string thrown, List<string> arms) => Attempting("actor Pool<T: Crosses>(T start) \{\n    mut T item = start\n    pub T Get(int n) \{\n        if n > 2 \{\n            throw {thrown}\n        }\n\n        return item\n    }\n}\nint Made<T: Crosses>(T x, int n) \{\n    pool = spawn Pool(x) on crash (c) \{\n        match c.Reason \{\n            {string.Join("\n            ", arms)}\n        }\n        restart\n    }\n    pool.Get(n)\n    return 4\n}\nprint(Made(\"a\", 1))\n")
+
+test "a block of `on crash` in generic code knows what the generic actor below it throws (U30, T19)" {
+    // the actor is one of no type that the program makes: its block is read with the actor's own text
+    check(Pooled("\"no\"", ["string s => print(s)", "RuntimeError e => print(e.Detail)"]) == "ok")
+    check(Pooled("\"no\"", ["RuntimeError e => print(e.Detail)"]) == "a.kz 13 match-not-exhaustive")
+    check(Pooled("\"no\"", ["string s => print(s)", "double d => print(d)", "RuntimeError e => print(e.Detail)"]) == "a.kz 15 type-mismatch")
+
+    // a value of the type parameter crosses to no supervisor of generic code, in neither compiler
+    check(Pooled("item", ["T t => print(1)", "RuntimeError e => print(e.Detail)"]) == "a.kz 12 not supported")
+}

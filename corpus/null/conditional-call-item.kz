@@ -1,0 +1,42 @@
+// expect: output
+// | [1, 2, 5]
+// | [[1, 7], null]
+// | [[1], null]
+// | [[[1], [2]], null]
+// | 3 null
+// rules: N5
+
+// a `mut` call after `?.` on an item changes the item where it stands, after its argument was read: in a map a field holds, in a list
+// the argument kept a copy of and in a list of lists; an item that is `null` is left as it is
+class Shop(mut Map<string, List<int>> Groups) {
+    pub mut List<List<int>?> Kept = List<List<int>?>()
+
+    pub int Keep(List<List<int>?> given) {
+        Kept = given
+        return 7
+    }
+}
+
+data Counter(int Count) {
+    pub mut void Bump(int n) {
+        Count = Count + n
+    }
+}
+
+s = Shop(Map<string, List<int>>())
+s.Groups["a"] = [1, 2]
+s.Groups["a"]?.Add(5)
+s.Groups["b"]?.Add(5)
+print("{s.Groups["a"]}")
+mut List<List<int>?> lists = [[1], null]
+lists[0]?.Add(s.Keep(lists))
+print(lists)
+print(s.Kept)
+mut List<List<List<int>?>?> deep = [[[1]], null]
+deep[0]?.Add([2])
+deep[1]?.Add([2])
+print(deep)
+mut List<Counter?> counters = [Counter(1), null]
+counters[0]?.Bump(2)
+counters[1]?.Bump(2)
+print("{counters[0]?.Count} {counters[1]?.Count}")

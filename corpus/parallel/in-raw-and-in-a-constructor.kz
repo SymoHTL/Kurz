@@ -1,0 +1,29 @@
+// expect: output
+// | 3
+// | 5
+// allow: raw
+// rules: Z1, R7, K14
+
+// a `parallel` block stands in a `raw` block and in the block of a constructor as in any other code
+int Plus(int n) => n + 1
+
+class Both {
+    pub int Sum
+
+    pub Both(int n) {
+        parallel {
+            a = Plus(n)
+            b = Plus(n + 1)
+        }
+        Sum = a + b
+    }
+}
+
+raw {
+    parallel {
+        x = Plus(0)
+        y = Plus(1)
+    }
+    print(x + y)
+}
+print(Both(1).Sum)

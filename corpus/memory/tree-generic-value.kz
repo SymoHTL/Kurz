@@ -1,0 +1,40 @@
+// expect: output
+// | Tree { Key = m, Left = Tree { Key = c, Left = null, Right = null }, Right = null }
+// | 2 1 false
+// | true
+// | [1, 3, 8]
+// | true false
+// rules: R6, M9
+
+// each instance of the type is a tree of its own
+data Tree<T>(T Key, Tree<T>? Left, Tree<T>? Right) {
+    pub int Size() => 1 + (Left?.Size() ?? 0) + (Right?.Size() ?? 0)
+}
+
+void Keys<T>(Tree<T>? t, mut List<T> into) {
+    if t == null {
+        return
+    }
+
+    Keys(t.Left, mut into)
+    into.Add(t.Key)
+    Keys(t.Right, mut into)
+}
+
+mut root = Tree<string>("m", null, null)
+before = root
+root.Left = Tree<string>("c", null, null)
+print(root)
+print("{root.Size()} {before.Size()} {root == before}")
+root.Left = null
+print(root == before)
+
+mut keys = List<int>()
+numbers = Tree<int>(3, Tree<int>(1, null, null), Tree<int>(8, null, null))
+Keys(numbers, mut keys)
+print(keys)
+
+// one that holds itself is a key by its fields, as any `data` value
+mut seen = Map<Tree<int>, bool>()
+seen[Tree<int>(3, Tree<int>(1, null, null), Tree<int>(8, null, null))] = true
+print("{seen[numbers] ?? false} {seen[Tree<int>(3, null, null)] ?? false}")

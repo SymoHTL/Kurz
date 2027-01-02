@@ -1,0 +1,8 @@
+// expect: error no-bytes at 8
+// rules: H14
+
+class Counter(mut int Value)
+
+data Page(string Title, Counter Visits)
+
+print(SameBuild.Write(Page("start", Counter(1))).Count)

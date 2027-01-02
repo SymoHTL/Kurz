@@ -1,0 +1,1087 @@
+// ---- a query's clauses (Q1 to Q9), the parser's part ----------------------------------------------------------------------------
+
+// Q1: a query, `from o in orders where o.Paid select o.Total`, is read here clause by clause, and the parser writes the loops the clauses stand
+// for (query-writer.kz), which the emitter reads as it reads any loop: one loop from the source to the result, and a second one where `order by`
+// or `group by` needs every row first. The names the parser adds hold a `$`, which no name of a program does.
+
+// Q1: a clause: its word, the name it declares and the one after it, each with its line, and the values it reads in their order. `Texts` holds
+// what stands beside each value, `d` or `a` for a key of `order by` and the name of a key of `group by`, with its line in `Lines`; `Named` the
+// names its text holds (NamesIn). `AtOnce` says that its source is a view of `Parallel` (Z12), and `Group` holds what the clauses after a
+// `group by` count. `From` and `To` are the places of the tokens its values were read from, and `Counts` the words in it that count within a group.
+data Clause(int Line, string Word, List<Expr> Values, List<string> Texts, List<int> Lines, List<string> Named, string Id = "", int At = 0, string Second = "", int SecondAt = 0, bool AtOnce = false, Grouping? Group = null, int From = 0, int To = 0, List<GroupCount>? Counts = null, TableRows? Rows = null)
+
+// Q10: what the plan of a query over a table puts into a clause of its own (query-plan.kz): of a `table$`, whose value gives the rows, the variable that
+// holds the cursor over them, that of a `join o?` which says whether a row was met and the one that holds the value asked for, "" for none, and what
+// can be read of the row under the cursor; and of a `reads$` and a `value$` the values alone.
+data TableRows(string Cursor, string State, string Asked, List<RowValued> Reads)
+
+// Q10: a value that the plan declares: its name, its type, none where the value gives it, and whether it is the row that an `update` makes.
+data RowValued(int Line, string Id, Type Type, bool New, Expr Value)
+
+// Q6: a `group by`: the one before it in its query, and what the clauses after it count within a group, in the order it was met.
+class Grouping(Grouping? Around, mut List<GroupCount> Values)
+
+// Q6: a word that counts within a group, the value after it, none for `count`, and the name its value takes; `Text` tells two of one text to be one.
+data GroupCount(int Line, string Word, List<Expr> Value, string Id, string Text)
+
+// Q1: a `for` over a query, whose body runs for each row inside the query's own loop: a `break` of the body names the query's loop, `Label`, and a
+// `continue` leaves a loop of one round around the body, `Next`; `Written` is the label the program gave the `for`. `Left` and `Continued` say
+// whether a jump of the body does so.
+class RowLoop(string Label, string Next, string Written, mut bool Left, mut bool Continued)
+
+// Q6, L6: the names of the words that count within a group, in the order they were read: a hole of a string is read again from its source,
+// where the group is not known, and takes them from here (KeptAround).
+class WordsMet(mut List<string> Ids, mut int At, bool Again)
+
+// What the queries around the code being read leave for it: whether it stands `In` a clause, where a `break` with no label would name a loop of the
+// query (C7), the group whose rows `count` and the other words read, the names of the row, and the loops over queries around it, the innermost
+// `Loop` where no other loop stands between.
+class QueryAround(bool In, mut Grouping? Group, mut List<string> Rows, RowLoop? Loop, List<RowLoop> Loops, WordsMet Met)
+
+// Q7: a field in the braces of a `select`, or a key of a `group by`.
+data RowField(string Id, int Line, Expr Value)
+
+// Q1: a name no program can write, for a variable of the loops a query stands for.
+string HiddenName(Cursor c, string what) {
+    c.Words.Hidden = c.Words.Hidden + 1
+    return "{what}${c.Words.Hidden}"
+}
+
+// Q8, Q9: whether the word ends a query.
+bool IsEnding(string word) => Has(["count", "sum", "min", "max", "average", "first", "last", "any", "all", "aggregate"], word)
+
+bool Ends(Clause k) => IsEnding(k.Word) || k.Word == "delete" || k.Word == "update"
+
+// Q1: whether a query starts at the cursor: `from`, one or two names, and `in`. The word is a name everywhere else (L12), and a file's own
+// keyword where the file declares one (J1).
+bool AtQuery(Cursor c) => IsWord(Peek(c), "from") && OpensQuery(c, 0)
+
+// Whether one starts `ahead` tokens on.
+bool OpensQuery(Cursor c, int ahead) {
+    first = PeekAt(c, ahead + 1)
+    if !IsWord(PeekAt(c, ahead), "from") || first.Kind != Tk.Word || first.Text == "in" || c.Words.At.ContainsKey("from") || c.Fills.ContainsKey("from") {
+        return false
+    }
+
+    return IsWord(PeekAt(c, ahead + 2), "in") || (IsSign(PeekAt(c, ahead + 2), ",") && PeekAt(c, ahead + 3).Kind == Tk.Word && IsWord(PeekAt(c, ahead + 4), "in"))
+}
+
+// J7: whether the name between the two tokens is one that a clause gives a row, in the template of a keyword.
+bool NamesRow(Token before, Token after) {
+    if IsWord(before, "from") {
+        return IsWord(after, "in") || IsSign(after, ",")
+    }
+
+    return (IsWord(before, "join") && (IsWord(after, "in") || IsSign(after, "?"))) || (IsWord(before, "let") && IsSign(after, "="))
+}
+
+// L12: whether the token is a name, `print` among them, which is a name every file sees.
+bool IsNameOrPrint(Token t) => IsName(t) || IsWord(t, "print")
+
+// Q1: whether a clause's value can start with the token: what starts an expression, but for a core word that none starts with, `else` among them.
+bool StartsClauseValue(Token t) {
+    if t.Kind == Tk.Word && !IsNameOrPrint(t) {
+        return IsType(t.Text) || Has(["true", "false", "null", "this", "match", "spawn", "Ptr", "SizeOf"], t.Text)
+    }
+
+    return IsWord(t, "print") || MayStart(t)
+}
+
+// Q1: the word of the clause that goes on with the query, or "" where the query ends. On the line of the text before it any clause's word goes on,
+// since no name follows an expression; on a line of its own a word goes on where what follows it can follow the word and cannot follow a name that
+// starts a statement, so that `count = 3`, `first.Save()` and `take(x)` are statements, and so is one that starts with a word the file declares as a
+// keyword.
+string NextClause(Cursor c, bool selected) {
+    mut i = c.Pos
+    while c.Tokens[i].Kind == Tk.Newline {
+        i = i + 1
+    }
+
+    ownLine = i > c.Pos
+    if !IsName(c.Tokens[i]) {
+        return ""
+    }
+
+    word = c.Tokens[i].Text
+    if ownLine && c.Words.At.ContainsKey(word) {
+        return "" // J1: a line that starts with a keyword of the file is a use of it
+    }
+
+    ahead = i - c.Pos
+    next = PeekAt(c, ahead + 1)
+    if (word == "order" || word == "group") && IsWord(next, "by") {
+        return word
+    }
+
+    if word == "from" {
+        // after a `select`, a line that starts with `from` is a query of its own
+        opens = IsWord(PeekAt(c, ahead + 2), "in") || (IsSign(PeekAt(c, ahead + 2), ",") && IsWord(PeekAt(c, ahead + 4), "in"))
+        return opens && !(selected && ownLine) ? word : ""
+    }
+
+    if !IsEnding(word) && !Has(["where", "let", "join", "take", "skip", "distinct", "select", "delete", "update"], word) {
+        return ""
+    }
+
+    return !ownLine || GoesOnBelow(word, next, PeekAt(c, ahead + 2)) ? word : ""
+}
+
+// Q1: whether the word of a clause on a line of its own goes on with the query, by the two tokens after it.
+bool GoesOnBelow(string word, Token next, Token after) {
+    ends = Ends(next) || IsCloser(next) || IsSign(next, ",")
+    goes = StartsClauseValue(next) && !IsSign(next, "(") && !IsSign(next, "[") && !IsSign(next, "-") && !IsSign(next, "*") && !IsSign(next, "&")
+    if word == "let" {
+        return IsNameOrPrint(next) && IsSign(after, "=")
+    }
+
+    if word == "join" {
+        return IsNameOrPrint(next) && (IsWord(after, "in") || IsSign(after, "?"))
+    }
+
+    if Has(["count", "first", "last", "distinct", "delete"], word) {
+        return ends || next.Kind == Tk.Word
+    }
+
+    if Has(["where", "select", "aggregate"], word) {
+        return IsSign(next, "(") || IsSign(next, "\{") || goes
+    }
+
+    return goes || (ends && Has(["any", "sum", "min", "max", "average"], word))
+}
+
+// Q1: the query at the cursor, which takes the longest expression it can, as C#'s does: parentheses around it end it.
+Expr | Fail ParseQuery(Cursor c) {
+    line = Peek(c).Line
+    return QueryKept(c, line, ParseClauses(c))
+}
+
+// Q10: the value of a query whose clauses are read, which are kept beside it.
+Expr | Fail QueryKept(Cursor c, int line, List<Clause> clauses) {
+    value = WholeQuery(c, line, clauses)
+    c.Words.Queries.Add(KeptQuery(value.Id, line, clauses, List<KeptLoop>()))
+    return value
+}
+
+// The clauses of the query at the cursor, read with nothing of the query around it but the loops its jumps can name, and in the first source the
+// group whose rows the words there count, `from p in list o` (Q6).
+List<Clause> | Fail ParseClauses(Cursor c) {
+    around = c.Query
+    mut loops = List<RowLoop>()
+    mut met = WordsMet(List<string>(), 0, false)
+    mut Grouping? group = null
+    if around != null {
+        loops = around.Loops
+        met = around.Met
+        group = around.Group
+    }
+
+    c.Query = QueryAround(true, group, List<string>(), null, loops, met)
+    clauses = ClausesRead(c)
+    c.Query = around
+    return clauses
+}
+
+List<Clause> | Fail ClausesRead(Cursor c) {
+    mut clauses = [ParseFrom(c)]
+    known = c.Query
+    if known != null {
+        RowsAre(known, known.Rows, null)
+    }
+
+    mut selected = false
+    mut word = NextClause(c, selected)
+    while word != "" {
+        SkipNewlines(c)
+        line = Peek(c).Line
+        if selected && (word == "delete" || word == "update") {
+            return Fail(line, "syntax", "`{word}` changes the rows the query reads, so that no `select` stands in it (Q9)")
+        }
+
+        if selected && !IsEnding(word) && !Has(["take", "skip", "distinct"], word) {
+            two = word == "order" || word == "group" ? " by" : ""
+            return Fail(line, "syntax", "`{word}{two}` stands before `select`, which only `take`, `skip`, `distinct` and a word that ends the query follow (Q7)")
+        }
+
+        k = ParseClause(c, word, selected)
+        clauses.Add(k)
+        selected = selected || word == "select"
+        if Ends(k) {
+            break
+        }
+
+        word = NextClause(c, selected)
+    }
+
+    QueryEnded(c, clauses[clauses.Count - 1], selected)
+    return clauses
+}
+
+// The clause at the cursor, whose word NextClause found.
+Clause | Fail ParseClause(Cursor c, string word, bool selected) {
+    if word == "from" {
+        return ParseFrom(c)
+    }
+
+    line = Take(c).Line
+    from = c.Pos
+    met = MetSoFar(c)
+    known = c.Query
+    group = known == null ? null : known.Group
+    counted = group == null ? 0 : group.Values.Count
+    mut k = Clause(line, word, List<Expr>(), List<string>(), List<int>(), List<string>(), From: from)
+    if word == "where" || word == "take" || word == "skip" {
+        k = k with { Values = [ParseClauseValue(c, word)] }
+    } else if word == "let" {
+        name = NameOfRow(c, "a name")
+        if !IsSign(Peek(c), "=") {
+            return Expected(c, Peek(c), "`=`")
+        }
+
+        Take(c)
+        SkipNewlines(c)
+        k = k with { Id = name.Text, At = name.Line, Values = [ParseClauseValue(c, word)] }
+        RowNamed(c, name)
+    } else if word == "join" {
+        k = ParseJoin(c, k)
+    } else if word == "order" {
+        Take(c)
+        k = ParseOrder(c, k)
+    } else if word == "group" {
+        Take(c)
+        k = ParseGroup(c, k)
+    } else if word == "select" {
+        k = k with { Values = [IsSign(Peek(c), "\{") ? ParseRow(c, line) : ParseClauseValue(c, word)] }
+    } else if word != "distinct" {
+        k = k with { Values = ParseEnding(c, line, word, selected) }
+    }
+
+    if group != null && group.Values.Count > counted {
+        k = k with { Counts = group.Values[counted..<group.Values.Count] }
+    }
+
+    return k with { Named = NamesRead(c, from, met), To = c.Pos }
+}
+
+// Z12: the names that the clauses of a query over a parallel view read, each as `NamesWritten` notes it, with its line and a mark where `copy` stands
+// before it, but for a row that goes on whole to the list, `first` or `last`, which no clause reads, and for what the first source and that of a `join`
+// name, which are read once. `distinct`, `aggregate` and a word that counts what `select` gave read the row.
+List<string> | Fail NamesAtOnce(Cursor c, List<Clause> clauses) {
+    mut names = List<string>()
+    mut rows = List<string>()
+    mut parallel = false
+    for k in clauses {
+        parallel = parallel || k.AtOnce
+        if k.Word == "from" || k.Word == "join" {
+            rows.Add(k.Id)
+            if k.Second != "" {
+                rows.Add(k.Second)
+            }
+        }
+    }
+
+    if !parallel {
+        return names
+    }
+
+    names.Add("0 ") // no name, so that a query whose clauses read none is told too
+    mut row = clauses[0].Id
+    mut rowLine = 0
+    for i in 1..<clauses.Count {
+        k = clauses[i]
+        if k.Word == "select" {
+            row = NameOf(k.Values[0])
+            rowLine = LineOf(k.Values[0])
+        } else if Has(["distinct", "aggregate"], k.Word) || (rowLine > 0 && IsEnding(k.Word) && !Has(["first", "last"], k.Word)) {
+            at = rowLine > 0 ? rowLine : k.Line
+            if rows.Contains(row) {
+                names.Add("{at} {row}")
+            }
+        }
+
+        read = Untouched()
+        first = k.Word == "join" ? 1 : 0
+        for j in first..<k.Values.Count {
+            if k.Word != "select" || !rows.Contains(NameOf(k.Values[j])) {
+                TouchedIn(k.Values[j], read)
+            }
+        }
+
+        counts = k.Counts ?? List<GroupCount>()
+        for g in counts {
+            for x in g.Value {
+                if !Has(["list", "first", "last"], g.Word) || !rows.Contains(NameOf(x)) {
+                    TouchedIn(x, read)
+                }
+            }
+        }
+
+        mut said = List<string>()
+        NamesWritten(c.Tokens, k.From, k.To, mut said)
+        for n in said {
+            if read.Names.ContainsKey(NameWritten(n)) {
+                names.Add(n)
+            }
+        }
+    }
+
+    return names
+}
+
+int MetSoFar(Cursor c) {
+    known = c.Query
+    return known == null ? 0 : known.Met.At
+}
+
+// The names the text of a clause from the token `from` on holds, and those of the words in it that count within a group.
+List<string> | Fail NamesRead(Cursor c, int from, int met) {
+    mut named = List<string>()
+    NamesIn(c.Tokens[from..<c.Pos], mut named)
+    known = c.Query
+    if known != null {
+        named.AddRange(known.Met.Ids[met..<known.Met.At])
+    }
+
+    return named
+}
+
+// The words among the tokens that can name a value, in the holes of a string too: no member's name, none before the `:` of an argument, and none
+// before a `=`, which names a field.
+void | Fail NamesIn(List<Token> tokens, mut List<string> named) {
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        if t.Kind == Tk.Template {
+            named.AddRange(HoleNames(t))
+        } else if IsNameOrPrint(t) && !ByPlace(tokens, i, false) && !(i + 1 < tokens.Count && IsSign(tokens[i + 1], "=")) {
+            named.Add(t.Text)
+        }
+    }
+}
+
+// L12: a name where the parser needs one, what it stands for in `what`.
+Token | Fail NameOfRow(Cursor c, string what) {
+    t = Take(c)
+    if !IsName(t) {
+        return DeclaresPrint(t) ? PrintDeclared(t) : NoName(c, t, what)
+    }
+
+    return t
+}
+
+// V9, Q2: a name the query gives a value of its row, which no other name of the row is.
+void | Fail RowNamed(Cursor c, Token name) {
+    known = c.Query
+    if known == null {
+        return
+    }
+
+    if known.Rows.Contains(name.Text) {
+        return Fail(name.Line, "redeclared", "`{name.Text}` is a name of the row already (Q2, V9)")
+    }
+
+    known.Rows.Add(name.Text)
+}
+
+// Q2, C6: `from name in source`, and `from name, age in ages`, an entry's key and its value; the source is a range too (C8).
+Clause | Fail ParseFrom(Cursor c) {
+    line = Take(c).Line
+    from = c.Pos
+    met = MetSoFar(c)
+    name = NameOfRow(c, "the name of a row")
+    RowNamed(c, name)
+    mut k = Clause(line, "from", List<Expr>(), List<string>(), List<int>(), List<string>(), name.Text, name.Line)
+    if IsSign(Peek(c), ",") {
+        Take(c)
+        second = NameOfRow(c, "the name of a row")
+        RowNamed(c, second)
+        k = k with { Second = second.Text, SecondAt = second.Line }
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    start = c.Pos
+    source = ParseSource(c)
+    return k with { Values = [source], Named = NamesRead(c, from, met), AtOnce = IsView(source), From = start, To = c.Pos }
+}
+
+// Q2, C8: the source of a query, a value or a range, in parentheses or not, which is the call `range..` or `range..<` of its ends.
+Expr | Fail ParseSource(Cursor c) {
+    around = RangeDepth(c)
+    for k in 0..<around {
+        Take(c)
+    }
+
+    headers = c.Headers
+    c.Headers = around > 0 ? 0 : headers
+    first = ParseExpr(c)
+    sign = Peek(c)
+    if !IsSign(sign, "..") && !IsSign(sign, "..<") {
+        c.Headers = headers
+        return first
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    end = ParseExpr(c)
+    c.Headers = headers
+    for k in 0..<around {
+        close = Take(c)
+        if !IsSign(close, ")") {
+            return Unclosed(c, close, ")")
+        }
+    }
+
+    return Call(sign.Line, "range{sign.Text}", [first, end])
+}
+
+// Q1: the expression of a clause, on the line of its word.
+Expr | Fail ParseClauseValue(Cursor c, string word) {
+    t = Peek(c)
+    if Ends(t) || IsSign(t, "}") || IsSign(t, ")") {
+        what = word == "where" ? "a condition" : word == "take" || word == "skip" ? "a number of rows" : "a value"
+        return Fail(ErrorLine(c), "syntax", "expected {what} after `{word}` (Q1)")
+    }
+
+    return ParseExpr(c)
+}
+
+// The line an error at the cursor names: the token's, or for a line's end that of the token before it.
+int ErrorLine(Cursor c) {
+    if !Ends(Peek(c)) {
+        return Peek(c).Line
+    }
+
+    return c.Pos > 0 ? c.Tokens[c.Pos - 1].Line : Peek(c).Line
+}
+
+// Q3: `join o in orders on o.Buyer == u.Id`, whose condition is an `==` with one side from each source; `o?` keeps a row that has none.
+Clause | Fail ParseJoin(Cursor c, Clause k) {
+    name = NameOfRow(c, "the name of a row")
+    RowNamed(c, name)
+    optional = IsSign(Peek(c), "?")
+    if optional {
+        Take(c)
+    }
+
+    if !IsWord(Peek(c), "in") {
+        return Expected(c, Peek(c), "`in`")
+    }
+
+    Take(c)
+    source = ParseSource(c)
+    if IsWord(PeekAt(c, NewlinesAt(c, 0)), "on") {
+        SkipNewlines(c)
+    }
+
+    if !IsWord(Peek(c), "on") {
+        return Fail(ErrorLine(c), "syntax", "`join` takes `on a == b`, one side from each source (Q3)")
+    }
+
+    Take(c)
+    from = c.Pos
+    condition = ParseExpr(c)
+    mut sides = List<Expr>()
+    match condition {
+        Infix b => {
+            if b.Op == "==" {
+                sides = [b.Left, b.Right]
+            }
+        }
+        else => sides = List<Expr>()
+    }
+
+    at = sides.Count == 0 ? -1 : LastEqual(c.Tokens, from, c.Pos)
+    mut left = List<string>()
+    mut right = List<string>()
+    if at >= 0 {
+        NamesIn(c.Tokens[from..<at], mut left)
+        NamesIn(c.Tokens[at + 1..<c.Pos], mut right)
+    }
+
+    if at < 0 || left.Contains(name.Text) == right.Contains(name.Text) {
+        return Fail(k.Line, "syntax", "`join` takes `on a == b`, one side from each source (Q3)")
+    }
+
+    outer = left.Contains(name.Text) ? sides[1] : sides[0]
+    inner = left.Contains(name.Text) ? sides[0] : sides[1]
+    return k with { Id = name.Text, At = name.Line, Second = optional ? "?" : "", Values = [source, outer, inner], AtOnce = IsView(source), From = from }
+}
+
+// The last `==` of the condition that stands in the fewest parentheses: `==` groups to the left (T18), so that it is the condition's own.
+int LastEqual(List<Token> tokens, int from, int to) {
+    mut depth = 0
+    mut least = to
+    mut found = -1
+    for i in from..<to {
+        t = tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsCloser(t) {
+            depth = depth - 1
+        } else if IsSign(t, "==") && depth <= least {
+            least = depth
+            found = i
+        }
+    }
+
+    return found
+}
+
+// Q4: the keys of an `order by`, each with `descending` after it or not; a line that ends in a comma goes on (L4).
+Clause | Fail ParseOrder(Cursor c, Clause k) {
+    mut keys = List<Expr>()
+    mut ways = List<string>()
+    mut lines = List<int>()
+    mut more = true
+    while more {
+        if keys.Count > 0 {
+            SkipNewlines(c)
+        }
+
+        key = ParseClauseValue(c, "order by")
+        down = IsWord(Peek(c), "descending")
+        if down {
+            Take(c)
+        }
+
+        keys.Add(key)
+        ways.Add(down ? "d" : "a")
+        lines.Add(LineOf(key))
+        more = IsSign(Peek(c), ",")
+        if more {
+            Take(c)
+        }
+    }
+
+    return k with { Values = keys, Texts = ways, Lines = lines }
+}
+
+// Q6: the keys of a `group by`, each with a name; a row is a group from here on, whose names the keys give.
+Clause | Fail ParseGroup(Cursor c, Clause k) {
+    mut keys = List<RowField>()
+    mut more = true
+    while more {
+        if keys.Count > 0 {
+            SkipNewlines(c)
+        }
+
+        keys.Add(ParseRowField(c, "group by"))
+        more = IsSign(Peek(c), ",")
+        if more {
+            Take(c)
+        }
+    }
+
+    NoTwo(keys, "keys")
+    mut values = List<Expr>()
+    mut ids = List<string>()
+    mut lines = List<int>()
+    for key in keys {
+        values.Add(key.Value)
+        ids.Add(key.Id)
+        lines.Add(key.Line)
+    }
+
+    known = c.Query
+    if known == null {
+        return k
+    }
+
+    group = Grouping(known.Group, List<GroupCount>())
+    RowsAre(known, ids, group)
+    return k with { Values = values, Texts = ids, Lines = lines, Group = group }
+}
+
+// Q6: from here on a row has these names alone, and the words count within this group, or as they did before a `group by` where it is null.
+void RowsAre(QueryAround around, List<string> ids, Grouping? group) {
+    around.Rows = ids
+    around.Group = group
+}
+
+// Q7: `Name = value`, or a value whose last name is the field's, `o.Id` and `city`, as C#'s `new { o.Id }` names it.
+RowField | Fail ParseRowField(Cursor c, string word) {
+    line = Peek(c).Line
+    if IsNameOrPrint(Peek(c)) && IsSign(PeekAt(c, 1), "=") {
+        name = NameOfRow(c, "a field")
+        Take(c)
+        SkipNewlines(c)
+        return RowField(name.Text, name.Line, ParseClauseValue(c, word))
+    }
+
+    value = ParseClauseValue(c, word)
+    mut id = ""
+    match value {
+        Member m => id = m.Id.StartsWith("?") ? After(m.Id, 1) : m.Id
+        Name n => id = Has(["null", "this"], n.Id) || IsType(n.Id) || n.Id.Contains("$") ? "" : n.Id
+        else => id = ""
+    }
+
+    if id == "" || IsSign(c.Tokens[c.Pos - 1], ")") {
+        return Fail(line, "syntax", "name this field, as in `Name = ...` (Q7)")
+    }
+
+    return RowField(id, line, value)
+}
+
+void | Fail NoTwo(List<RowField> fields, string what) {
+    mut seen = List<string>()
+    for f in fields {
+        if seen.Contains(f.Id) {
+            return Fail(f.Line, "redeclared", "two {what} are named `{f.Id}` (Q7, V9)")
+        }
+
+        seen.Add(f.Id)
+    }
+}
+
+// Q7: the fields in braces after `select`, a value of the type they make, C#'s `select new { ... }`; inside the braces a line's end ends nothing,
+// as between parentheses (L4).
+Expr | Fail ParseRow(Cursor c, int line) {
+    LinesJoined(c)
+    Take(c)
+    headers = c.Headers
+    c.Headers = 0
+    mut fields = List<RowField>()
+    mut more = true
+    while more {
+        fields.Add(ParseRowField(c, "select"))
+        more = IsSign(Peek(c), ",")
+        if more {
+            Take(c)
+        }
+    }
+
+    c.Headers = headers
+    SkipNewlines(c)
+    close = Take(c)
+    if !IsSign(close, "}") {
+        return Unclosed(c, close, "}")
+    }
+
+    NoTwo(fields, "fields")
+    return RowOf(c, line, fields)
+}
+
+// L4: moves the line ends that stand in the braces at the cursor, and in no braces inside them, before the brace that closes them.
+void LinesJoined(Cursor c) {
+    mut kept = List<Token>()
+    mut ends = List<Token>()
+    mut depth = 0
+    mut at = c.Pos + 1
+    while at < c.Tokens.Count && c.Tokens[at].Kind != Tk.End && (depth > 0 || !IsSign(c.Tokens[at], "}")) {
+        t = c.Tokens[at]
+        if IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, "}") {
+            depth = depth - 1
+        }
+
+        if t.Kind == Tk.Newline && depth == 0 {
+            ends.Add(t)
+        } else {
+            kept.Add(t)
+        }
+
+        at = at + 1
+    }
+
+    if ends.Count == 0 {
+        return
+    }
+
+    kept.AddRange(ends)
+    for i in 0..<kept.Count {
+        c.Tokens[c.Pos + 1 + i] = kept[i]
+    }
+
+    c.Nested = null // T40: the places of the brackets inside have moved (NestingOf)
+}
+
+// Q7: a value of the type of a row with these fields, which the program declares once for each list of names (RowTypes).
+Expr RowOf(Cursor c, int line, List<RowField> fields) {
+    mut id = "Row"
+    mut values = List<Expr>()
+    for f in fields {
+        id = "{id}${f.Id}"
+        values.Add(f.Value)
+    }
+
+    if !c.Words.Rows.Contains(id) {
+        c.Words.Rows.Add(id)
+    }
+
+    return Call(line, id, values)
+}
+
+bool IsRowType(string id) => id.StartsWith("Row$")
+
+bool HasTemplate(List<Generic> generics, string id) {
+    for g in generics {
+        if g.Of.Id == id {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Q7: the types of the rows the queries of a program give, one for each list of names, a `data` type whose fields have a type parameter each, named
+// as no type of a program is, with a digit first.
+List<Generic> RowTypes(Cursor c) {
+    mut made = List<Generic>()
+    for id in c.Words.Rows {
+        names = id.Split("$")
+        mut types = List<string>()
+        mut fields = List<Param>()
+        for i in 1..<names.Count {
+            types.Add("{i}T")
+            fields.Add(Param(1, Named("{i}T"), names[i], false))
+        }
+
+        whole = Named("{id}<{string.Join(", ", types)}>")
+        made.Add(Generic(Function(1, whole, id, fields, Block(List<Stmt>()), true, false), types, true, List<Param>(), false, List<string>(), List<ConstantParam>(), List<Function>(), NoClass()))
+    }
+
+    return made
+}
+
+// Q8, Q9: what follows a word that ends the query, its value and the function of `aggregate` last; after `select` the word reads the value it gave,
+// and takes none of its own, but for the start value and the function of `aggregate`.
+List<Expr> | Fail ParseEnding(Cursor c, int line, string word, bool selected) {
+    // `sum - 1` reads two ways, so that the operator, not a value, is what follows the word (QueryEnded)
+    t = Peek(c)
+    bare = !StartsClauseValue(t) || IsSign(t, "-") || IsSign(t, "*") || IsSign(t, "&")
+    if Has(["count", "first", "last", "delete"], word) {
+        return bare ? List<Expr>() : Fail(line, "syntax", "`{word}` takes no value: a `where` before it says which rows it reads (Q8)")
+    }
+
+    if word == "aggregate" {
+        value = ParseClauseValue(c, word)
+        if !IsSign(Peek(c), ",") {
+            return [WithoutText(c, value)]
+        }
+
+        Take(c)
+        SkipNewlines(c)
+        return [value, WithoutText(c, ParseClauseValue(c, word))]
+    }
+
+    if word == "all" && selected {
+        return Fail(line, "syntax", "`all` takes a condition on a row, so it stands in the place of `select`, not after it (Q8)")
+    }
+
+    if word == "all" || word == "update" {
+        return [ParseClauseValue(c, word)]
+    }
+
+    if bare {
+        return List<Expr>()
+    }
+
+    if selected {
+        return Fail(line, "syntax", "`{word}` after `select` reads what `select` gives, and takes no value of its own (Q8)")
+    }
+
+    return [ParseExpr(c)]
+}
+
+// Q1: a query whose clauses are read, which nothing goes on after but what ends an expression around it. After a `select` the word that ends it takes
+// no value but the start value and the function of `aggregate` (Q8), so that the text names none.
+void | Fail QueryEnded(Cursor c, Clause last, bool selected) {
+    if !Ends(last) {
+        return
+    }
+
+    t = Peek(c)
+    if t.Kind != Tk.Newline {
+        more = NextClause(c, false)
+        if more != "" {
+            return Fail(t.Line, "syntax", "`{last.Word}` ends the query, so that no `{more}` follows it (Q8)")
+        }
+    }
+
+    if last.Values.Count > 0 {
+        return
+    }
+
+    member = IsSign(t, ".") || IsSign(t, "?.")
+    if member || (GoesOnAfter(t) && !IsSign(t, ":") && !IsSign(t, "=>")) {
+        gap = member ? "" : " "
+        starts = !selected && MayStart(t) && !Has(["count", "first", "last", "delete"], last.Word)
+        too = starts ? ", and a value that starts with it does too, `{last.Word} ({t.Text}...)`" : ""
+        return Fail(t.Line, "syntax", "the query stands in parentheses before `{t.Text}`, `(from ... {last.Word}){gap}{t.Text}`{too} (Q1)")
+    }
+}
+
+// ---- the words within a group, and a query where none stands ------------------------------------------------------------------------
+
+// Whether an operand at the cursor is a word that counts within a group, or a query, which stands there in parentheses alone.
+bool ReadsRows(Cursor c) => (c.Query != null && AtGroupWord(c)) || AtQuery(c)
+
+// Q6: whether a word that counts within a group stands at the cursor, in a clause after `group by`: `count` alone, and the others before a value.
+bool AtGroupWord(Cursor c) {
+    known = c.Query
+    word = Peek(c)
+    if known == null || known.Group == null || !IsName(word) || !(IsEnding(word.Text) || word.Text == "list") {
+        return false
+    }
+
+    next = PeekAt(c, 1)
+    return word.Text == "count" || (StartsClauseValue(next) && !IsSign(next, "-") && !IsSign(next, "*") && !IsSign(next, "&") && !IsSign(next, "["))
+}
+
+// Q6: the word that ReadsRows found and the value after it, which is read as a clause before the group reads it, and one that stands twice is counted
+// once. A query there is the whole of no expression (Q1).
+Expr | Fail ParseGroupWord(Cursor c) {
+    known = c.Query
+    word = Peek(c)
+    if known == null || !AtGroupWord(c) {
+        return Fail(word.Line, "syntax", "a query inside a larger expression stands in parentheses, `(from ...)` (Q1)")
+    }
+
+    group = known.Group
+    if group == null {
+        return Unexpected(word)
+    }
+
+    if word.Text == "aggregate" {
+        return Fail(word.Line, "syntax", "`aggregate` reads the rows of a query, not those of a group: `list` gives the rows of the group (Q6)")
+    }
+
+    Take(c)
+    from = c.Pos
+    mut value = List<Expr>()
+    if word.Text != "count" {
+        RowsAre(known, known.Rows, group.Around)
+        value = [ParseExpr(c)]
+        RowsAre(known, known.Rows, group)
+    }
+
+    return Name(word.Line, CountedAs(c, known.Met, group, word, value, from))
+}
+
+// The name of what the word counts, the one it has where the group counts the same text already. In a hole that is read again it is the one the first
+// reading gave it.
+string CountedAs(Cursor c, WordsMet met, Grouping group, Token word, List<Expr> value, int from) {
+    mut id = HiddenName(c, word.Text)
+    if met.Again {
+        id = met.Ids[met.At]
+    } else {
+        mut text = word.Text
+        for t in c.Tokens[from..<c.Pos] {
+            if t.Kind != Tk.Newline {
+                text = "{text} {t.Text}"
+            }
+        }
+
+        mut found = false
+        for v in group.Values {
+            if v.Text == text {
+                id = v.Id
+                found = true
+            }
+        }
+
+        if !found {
+            group.Values.Add(GroupCount(word.Line, word.Text, value, id, text))
+        }
+
+        met.Ids.Add(id)
+    }
+
+    met.At = met.At + 1
+    return id
+}
+
+// ---- the jumps ----------------------------------------------------------------------------------------------------------------------
+
+// C7, Q1: takes the cursor out of the clause around it for the body of a loop, in which a jump with no label names that loop again; what it gives
+// back goes into the cursor after the body.
+QueryAround? OutOfClause(Cursor c) {
+    known = c.Query
+    if known != null {
+        c.Query = QueryAround(false, known.Group, known.Rows, null, known.Loops, known.Met)
+    }
+
+    return known
+}
+
+// C7, C12: the same for the body of a lambda, in which no loop around it has a name.
+QueryAround? OutOfLoops(Cursor c) {
+    known = c.Query
+    if known != null {
+        c.Query = QueryAround(false, known.Group, known.Rows, null, List<RowLoop>(), known.Met)
+    }
+
+    return known
+}
+
+// C7, C12, Q1: a `break` or a `continue` as the jump it is inside the loops of a query: in a clause one with no label names no loop that the program
+// wrote, and one that names a loop over a query leaves the query's own loop, or the loop of one round around the body.
+Stmt | Fail RowJump(Cursor c, string word, Stmt jump) {
+    known = c.Query
+    if known == null {
+        return jump
+    }
+
+    line = StatementLine(jump)
+    mut label = ""
+    match jump {
+        Break b => label = b.Label
+        Continue n => label = n.Label
+        else => label = ""
+    }
+    if known.In && label == "" {
+        return Fail(line, "syntax", "a `{word}` in a query names the loop around the query, `{word} outer` (Q1, C12)")
+    }
+
+    mut named = label == "" ? known.Loop : null
+    if label != "" {
+        for l in known.Loops {
+            if l.Written == label {
+                named = l
+            }
+        }
+    }
+
+    loop = named
+    return loop == null ? jump : JumpOf(loop, jump)
+}
+
+// The jump out of the query's loop, or out of the loop of one round, that a `break` or a `continue` of the body is.
+Stmt JumpOf(RowLoop loop, Stmt jump) {
+    match jump {
+        Break b => {
+            loop.Left = true
+            return b with { Label = loop.Label }
+        }
+        else => {
+            loop.Continued = true
+            return BreakOut(StatementLine(jump), loop.Next)
+        }
+    }
+}
+
+// ---- a loop over a query -------------------------------------------------------------------------------------------------------------
+
+// Q1: whether the query gives a list of its rows, which the body of a loop can run for one by one: no word ends it, and no source is a parallel view.
+bool GivesRows(List<Clause> clauses) {
+    for k in clauses {
+        if k.AtOnce {
+            return false
+        }
+    }
+
+    return !Ends(clauses[clauses.Count - 1])
+}
+
+// Q1: a `for` over the query at the cursor, behind its `in`, whose body runs for each row inside the query's own loop, so that no list of the rows is
+// made; one with two names, one over a query that gives no rows, and one with an `else` is a loop over the value of the query.
+Stmt | Fail ParseForQuery(Cursor c, int line, Token name, string second, string written) {
+    at = Peek(c).Line
+    c.Headers = c.Headers + 1
+    clauses = ParseClauses(c)
+    c.Headers = c.Headers - 1
+    mut RowLoop? rows = null
+    if second == "" && GivesRows(clauses) {
+        rows = RowLoop(HiddenName(c, "rows"), HiddenName(c, "next"), written, false, false)
+    }
+
+    around = c.Query
+    mut loops = List<RowLoop>()
+    mut met = WordsMet(List<string>(), 0, false)
+    mut Grouping? group = null
+    if around != null {
+        loops = around.Loops
+        met = around.Met
+        group = around.Group
+    }
+
+    if rows != null {
+        loops.Add(rows)
+    }
+
+    c.Query = QueryAround(false, group, List<string>(), rows, loops, met)
+    body = ParseBlockAfter(c, c.Last, "`for`")
+    c.Query = around
+    last = ElseAt(c)
+    arms = ElseArms(c, last)
+    if rows != null && last == 0 {
+        c.Words.Queries.Add(KeptQuery(rows.Label, at, clauses, [KeptLoop(rows, name, body)]))
+        return RowsLooped(c, at, clauses, rows, name, body)
+    }
+
+    run = rows == null ? body : EachRow(rows, line, body)
+    label = rows == null ? "" : rows.Label
+    return For(line, name.Text, second, QueryKept(c, at, clauses), Num(0, 0, "", "", ""), false, 0, run, label, arms, last)
+}
+
+// C12: the label that stands before the statement whose first token is at the place, "" for none.
+string LabelBefore(Cursor c, int at) => at > 1 && IsSign(c.Tokens[at - 1], ":") ? c.Tokens[at - 2].Text : ""
+
+// ---- a query in a hole of a string ---------------------------------------------------------------------------------------------------
+
+// L6: a hole of a string as the tree keeps it, once it was read (HoleOn): with what a second reading of its source has to know where a query stands in
+// it or around it, the count of the names the parser had added before it, how many groups are around it, the names of the words in it that count
+// within one, and the loop over a query around it; then the labels of the loops around it, which a jump in the hole can name (C12), and of those over a
+// query the labels of their own loops.
+Part HoleKept(Part p, Cursor c, int first, int met) {
+    known = c.Query
+    labels = string.Join(" ", c.Labels)
+    if known == null {
+        return c.Words.Hidden == first && labels == "" ? p : p with { Query = "{first}|0|||{labels}|" }
+    }
+
+    mut groups = 0
+    mut group = known.Group
+    while group != null {
+        groups = groups + 1
+        group = group.Around
+    }
+
+    loop = known.Loop
+    label = loop == null ? "" : loop.Label
+    next = loop == null ? "" : loop.Next
+    mut rows = List<string>()
+    for l in known.Loops {
+        rows.Add("{l.Label} {l.Next} {l.Written}")
+    }
+
+    return p with { Query = "{first}|{groups}|{string.Join(" ", known.Met.Ids[met..<known.Met.At])}|{label} {next}|{labels}|{string.Join(",", rows)}" }
+}
+
+// C12: the labels of the loops around a hole, as HoleKept wrote them down.
+List<string> LabelsAround(string kept) {
+    labels = kept.Split("|")[4]
+    return labels == "" ? List<string>() : labels.Split(" ")
+}
+
+// Q6: the names of what a hole counts within the groups around it, as HoleKept wrote them down.
+List<string> CountsRead(string kept) {
+    parts = kept.Split("|")
+    return parts.Count < 3 || parts[2] == "" ? List<string>() : parts[2].Split(" ")
+}
+
+// What HoleKept wrote down of the queries around a hole, for the second reading of it.
+QueryAround KeptAround(string kept) {
+    parts = kept.Split("|")
+    mut Grouping? group = null
+    for k in 0..<int(Digits(parts[1])) {
+        group = Grouping(group, List<GroupCount>())
+    }
+
+    names = parts[3].Split(" ")
+    mut RowLoop? loop = null
+    if names.Count == 2 && names[0] != "" {
+        loop = RowLoop(names[0], names[1], "", false, false)
+    }
+
+    mut loops = List<RowLoop>()
+    for row in parts[5].Split(",") {
+        its = row.Split(" ")
+        if its.Count == 3 {
+            loops.Add(RowLoop(its[0], its[1], its[2], false, false))
+        }
+    }
+
+    return QueryAround(false, group, List<string>(), loop, loops, WordsMet(CountsRead(kept), 0, true))
+}

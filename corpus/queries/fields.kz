@@ -1,0 +1,20 @@
+// expect: output
+// | [{ Name = Ann, After = 32 }, { Name = Bob, After = 41 }]
+// | Bob
+// | true
+// | { Name = Ann, After = 0 }
+// rules: Q7
+
+data User(string Name, int Age)
+
+users = [User("Ann", 31), User("Bob", 40)]
+
+// fields in braces make a row of a type without a name; a field takes the name of what it reads, or the one before its `=`
+rows = from u in users select { u.Name, After = u.Age + 1 }
+print(rows)
+print(rows[1].Name)
+
+// the same fields in another query are the same type, whose values are equal field by field
+others = from u in users where u.Age > 35 select { u.Name, After = 41 }
+print(others[0] == rows[1])
+print(rows[0] with { After = 0 })

@@ -1,0 +1,46 @@
+// expect: output
+// | Ben passed
+// | both ended
+// | Ada passed
+// rules: U68
+
+// while a message of the actor waits, the calls held back that its own chain brought are asked alone; one of another chain, though it came first,
+// is asked once that message ended
+actor Gate {
+    mut bool open = false
+
+    pub void Pass(string who) when open {
+        print("{who} passed")
+    }
+
+    pub void Open() {
+        open = true
+    }
+
+    pub void Both(Caller one, Caller two) {
+        me = this
+        parallel {
+            one.Pass(me)
+            two.Open(me)
+        }
+
+        print("both ended")
+    }
+
+    pub void Done() { }
+}
+
+actor Caller {
+    pub void Pass(Gate gate) => gate.Pass("Ben")
+
+    pub void Open(Gate gate) {
+        // time for the other statement's call to reach the gate
+        Environment.Sleep(20ms)
+        gate.Open()
+    }
+}
+
+door = spawn Gate()
+send door.Pass("Ada")
+door.Both(spawn Caller(), spawn Caller())
+door.Done()

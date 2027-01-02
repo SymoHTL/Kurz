@@ -1,0 +1,23 @@
+// expect: output
+// | one 1
+// | two 2
+// rules: U6
+
+// `send` goes to the actor that an expression in parentheses gives, a conditional's among them
+actor Shop(string name) {
+    mut int seen = 0
+
+    pub void Say(int n) {
+        seen = n
+    }
+
+    pub string Seen() => "{name} {seen}"
+}
+
+one = spawn Shop("one")
+two = spawn Shop("two")
+first = one.Seen() == "one 0"
+send (first ? one : two).Say(1)
+send (first ? two : one).Say(2)
+print(one.Seen())
+print(two.Seen())

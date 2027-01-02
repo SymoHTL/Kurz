@@ -1,0 +1,161 @@
+// ---- `stage1 build --report copies` (section 3, U12) ------------------------------------------------------------------------------------
+
+// Section 3: a place in the source where the program's own code makes a block, copies a value, hands one to another actor or takes one into a
+// lambda, as the C# emitter's `CopySite` holds it: its line, its kind and what stands there. `Of` is the mark of the function whose code holds it (SitesIn), "" for
+// code that is no function of the program.
+data CopySite(int Line, string Kind, string Text, string Of = "")
+
+// The kinds, in the order in which the sites of one line are written.
+List<string> SiteKinds() => ["copy", "crossing", "capture", "allocation"]
+
+// Notes a site where its code is written, once, so that code no call reaches has none, and a function with type parameters one for each set of
+// types it is called with; the library's code gets none, and neither does the reading of a function that nothing calls (Drafts) or of a branch that no processor
+// of the target takes (UntakenFrom). A build
+// without the report notes nothing, since a map that a loop's reading keeps beside its own is copied at the next site (Saved).
+void Noted(Emit e, int line, string kind, string text) {
+    if !e.Rt.Sites || e.Drafting != "" || (e.CountAt["untaken"] ?? 0) > 0 || InStd(e.Files, line) {
+        return
+    }
+
+    of = e.Sites["in"]?.Of ?? ""
+    e.Sites["{line} {kind} {text}\n{of}"] = CopySite(line, kind, text, of)
+}
+
+// The code of a function of the program starts: what is noted from here on stands in it (SitesEnd). Its lambdas are made in it, so that a program reaches theirs with it.
+void SitesIn(Emit e) {
+    if e.Rt.Sites {
+        e.Sites["in"] = CopySite(0, "", "", "f{e.Sites.Count}")
+    }
+}
+
+// The code of that function ends, which the module names `symbol`.
+void SitesEnd(Emit e, string symbol) {
+    if e.Rt.Sites {
+        of = e.Sites["in"]?.Of ?? ""
+        e.Sites[of] = CopySite(0, "", NameAt(symbol.Bytes, 0))
+        e.Sites["in"] = CopySite(0, "", "")
+    }
+}
+
+// U12: the arguments of a message or of a `spawn`, which cross into the actor's heap: one written `move` that reaches an instance is a copy where
+// something else still holds what it reaches, any other a crossing.
+void NotedCrossings(Emit e, Function f, List<Expr> args, string callee) {
+    for i in 0..<args.Count {
+        p = f.Params[ParameterOf(f, args, i)]
+        if !Counted(e, p.Type) {
+            continue
+        }
+
+        what = "the argument `{p.Id}` of `{(IsOwnCopy(f) ? Unnumbered(f.Id) : callee)}`, {Article(p.Type)}"
+        if IsMove(Nameless(args[i])) && Instanced(e, p.Type) {
+            Noted(e, LineOf(args[i]), "copy", "{what}: `move` copies what something else still holds")
+        } else {
+            Noted(e, LineOf(args[i]), "crossing", "{what}: written into the heap of `{OwnerOf(f)}`")
+        }
+    }
+}
+
+// M3: a change of a list, a map, a builder or a hasher, whose block a write copies first where another value holds it, which the program knows when it runs.
+void NotedWrite(Emit e, int line, Type type) {
+    held = Present(e, type)
+    if IsList(held) || IsMap(held) || HoldsBytes(held) {
+        Noted(e, line, "copy", "{Article(held)}: a write copies it first where something else still holds it")
+    }
+}
+
+// M3: the change of what a place holds that no code was written for (ListTypeOf), where a variable, a field or an item holds it. The list or the
+// map that a query fills, whose name the parser gave it (Q1), is held by the query alone, and is an allocation.
+void NotedPlace(Emit e, int line, Expr target) {
+    if e.Rt.Sites && Root(target).Contains("$") {
+        Noted(e, line, "allocation", "{Article(ListTypeOf(e, target))}: made by a query")
+        return
+    }
+
+    if e.Rt.Sites && (Find(e, Root(target)) >= 0 || ItemPlaceType(e, target) != NoType() || ListOwner(e, target) != "" || MapOwner(e, target) != "" || PathEnd(e, target) != NoType()) {
+        NotedWrite(e, line, ListTypeOf(e, target))
+    }
+}
+
+// U12: the argument after `copy` at a call that is no message, whose value reaches an instance.
+void NotedCopy(Emit e, int line, Type type) {
+    Noted(e, line, "copy", "{Article(type)}: `copy` makes a new one, and a new one of each instance it reaches")
+}
+
+// D10, K1: a call that makes an instance of a class or a `data` value that stands in a block.
+void NotedBlock(Emit e, int line, Type type) {
+    Noted(e, line, "allocation", IsClass(e, type) ? "{Article(type)}: a new instance" : "{Article(type)}: a `data` value in a block")
+}
+
+// Z5, U47: what a statement of a `parallel` block or the block of an `attempt` takes, which crosses into a heap of its own; one it takes with `move` that
+// reaches an instance is a copy where something else still holds it (U12), as the argument of a message is.
+void NotedTaken(Emit e, int line, Var v, List<string> moved, string into) {
+    if !Counted(e, v.Type) {
+        return
+    }
+
+    if moved.Contains(v.Id) && Instanced(e, v.Type) {
+        Noted(e, line, "copy", "`{v.Id}`, {Article(v.Type)}: `move` copies what something else still holds")
+    } else {
+        Noted(e, line, "crossing", "`{v.Id}`, {Article(v.Type)}: written into the heap of {into}")
+    }
+}
+
+// The sites noted, for the module `ir`, each once: this compiler writes the code of every function, and the linker leaves out one that nothing reaches, whose sites are
+// none of the program's.
+List<CopySite> SitesMet(Emit e, Bytes ir) {
+    mut sites = List<CopySite>()
+    if !e.Rt.Sites {
+        return sites
+    }
+
+    reached = FunctionsReached(ir)
+    mut seen = Map<string, int>()
+    for _, s in e.Sites {
+        holder = e.Sites[s.Of]?.Text ?? ""
+        key = "{s.Line} {s.Kind} {s.Text}"
+        if s.Line > 0 && !seen.ContainsKey(key) && (s.Of == "" || reached.ContainsKey(holder)) {
+            seen[key] = 1
+            sites.Add(s with { Of = "" })
+        }
+    }
+
+    return sites
+}
+
+// The names of the functions of a module that a program which runs it can reach.
+Map<string, int> FunctionsReached(Bytes ir) {
+    all = PiecesRead(ir)
+    mut reached = Map<string, int>()
+    for i in ReachedOrder(all, false) {
+        p = all.All[i]
+        if p.Kind == IrPieceKind.Function {
+            reached[NameAt(ir, NextMark(ir, p.Start, p.End))] = 1
+        }
+    }
+
+    return reached
+}
+
+// J7, F10: the sites with each name an expansion made as the template wrote it (Written), and each of a folder as its files write it (WithFolders), as an error's text.
+List<CopySite> SitesAsWritten(List<Keywords> read, Folders inner, List<CopySite> given) {
+    mut all = List<CopySite>()
+    for s in given {
+        all.Add(s with { Text = WithFolders(inner, Written(read, s.Text)) })
+    }
+
+    return all
+}
+
+// The lines of the report, in the order of the source, each named by its file and its line there, as an error is.
+List<string> SiteLines(List<FilePart> files, List<CopySite> sites) {
+    mut ordered = sites
+    ordered.SortBy((CopySite s) => s.Text)
+    ordered.SortBy((CopySite s) => SiteKinds().IndexOf(s.Kind) ?? 0)
+    ordered.SortBy((CopySite s) => s.Line)
+    mut lines = List<string>()
+    for s in ordered {
+        lines.Add("{PlaceOf(files, s.Line)}: {s.Kind}: {s.Text}")
+    }
+
+    return lines
+}

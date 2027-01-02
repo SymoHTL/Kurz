@@ -1,0 +1,6 @@
+// expect: error mut-required at 5
+// rules: X15
+
+tb = TextBuilder()
+tb.Append("a")
+print(tb.ToString())

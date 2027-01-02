@@ -1,0 +1,73 @@
+// expect: output
+// | 8 1
+// | 9 1
+// | 70 6
+// | 2 102
+// | null 6
+// rules: N5
+
+// a `mut` method after `?.` on an item or an entry changes it in the list or the map as its call took it: a copy an argument's call
+// stored stays as it was, and where the method's own body has the field that held the list or the map given another one, or a longer
+// one, the method goes on in the one its call took
+data Leaf(int N) {
+    pub mut void Add(int n) {
+        N = N + n
+    }
+
+    pub mut int Dropped(Shelf s) {
+        s.Drop()
+        N = N + 5
+        return N
+    }
+
+    pub mut void Grown(Shelf s) {
+        N = N + 1
+        s.More()
+        N = N + 5
+    }
+}
+
+class Shelf {
+    pub mut List<Leaf?> Items = [Leaf(1), null]
+    pub mut Map<string, Leaf> Named = Map<string, Leaf>()
+
+    pub int Take(List<Leaf?> given) {
+        Items = given
+        return 7
+    }
+
+    pub int TakeMap(Map<string, Leaf> given) {
+        Named = given
+        return 8
+    }
+
+    pub void Drop() {
+        Items = [Leaf(70), null]
+        Named = Map<string, Leaf>()
+    }
+
+    pub void More() {
+        for i in 0..<100 {
+            Items.Add(Leaf(i))
+        }
+    }
+}
+
+shelf = Shelf()
+mut List<Leaf?> xs = [Leaf(1), null]
+xs[0]?.Add(shelf.Take(xs))
+xs[1]?.Add(shelf.Take(xs))
+print("{xs[0]?.N} {shelf.Items[0]?.N}")
+mut m = Map<string, Leaf>()
+m["a"] = Leaf(1)
+m["a"]?.Add(shelf.TakeMap(m))
+print("{m["a"]?.N} {shelf.Named["a"]?.N}")
+shelf.Items = [Leaf(1), null]
+item = shelf.Items[0]?.Dropped(shelf)
+print("{shelf.Items[0]?.N} {item}")
+shelf.Items = [Leaf(1), null]
+shelf.Items[0]?.Grown(shelf)
+print("{shelf.Items[0]?.N} {shelf.Items.Count}")
+shelf.Named["a"] = Leaf(1)
+entry = shelf.Named["a"]?.Dropped(shelf)
+print("{shelf.Named["a"]?.N} {entry}")

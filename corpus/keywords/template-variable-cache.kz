@@ -1,0 +1,17 @@
+// expect: error redeclared at 8
+// allow: keywords
+// rules: J7
+
+// a cache of the file is visible in a template, whether a use of the keyword follows or not, while a variable of the file is not:
+// `count` is the template's own
+keyword keep <int n> {
+    held = n
+    count = held + 1
+    print(count)
+}
+
+cache held<int, int> for 5min
+
+count = 3
+print(count)
+held.Clear()

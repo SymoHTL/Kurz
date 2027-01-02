@@ -1,0 +1,9 @@
+// expect: output
+// | 11
+// rules: F19
+
+int Apply((int) => int f, int x) => f(x)
+
+int Ten(pure (int) => int f) => Apply(f, 10)
+
+print(Ten(x => x + 1))

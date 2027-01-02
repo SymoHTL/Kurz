@@ -1,0 +1,470 @@
+// The first program of a user: a type that lists tables, a store of it in a file, calls and blocks.
+
+data CoinsAttribute : Attribute
+data Person([Key] int Id, string Name, [Coins] int Coins)
+data Place2(string City, int Number)
+data Seat2([Key] Place2 At, int? Taken)
+data Hall(Table<int, Person> People, Table<Place2, Seat2> Seats)
+
+string ToldBy(StoreFailed f) => "{f.Fault}: {f.Why}"
+
+// a new store in a file of this name
+Store<Hall> HallIn(string path) {
+    Gone(path)
+    return KurzDb.Open<Hall>(path, Plain) else {
+        StoreFailed f => throw ToldBy(f)
+        else => throw "it does not open"
+    }
+}
+
+void Fine(() => void | StoreFailed | Unsure body) {
+    body() else {
+        StoreFailed f => throw ToldBy(f)
+        Unsure => throw "nobody knows"
+    }
+}
+
+test "rows go in and come out by their key" within 60s {
+    Fine(() => ByKey(HallIn("typed-a.db").Tables()))
+    Gone("typed-a.db")
+}
+
+void | StoreFailed | Unsure ByKey(Hall hall) {
+    check(hall.People.Get(1) == null)
+    hall.People.Put(Person(1, "Ann", 10))
+    hall.People.Put(Person(2, "Ben", 20))
+    check(hall.People.Get(1) == Person(1, "Ann", 10))
+    hall.People.Put(Person(1, "Ann", 11))
+    check(hall.People.Get(1)?.Coins == 11)
+    check(!hall.People.Insert(Person(1, "Eve", 0)))
+    check(hall.People.Insert(Person(3, "Cid", 30)))
+    check(hall.People.Range(1, 3) == [Person(1, "Ann", 11), Person(2, "Ben", 20)])
+    check(hall.People.Range(1, 4, true, 2) == [Person(3, "Cid", 30), Person(2, "Ben", 20)])
+    check(hall.People.Delete(2))
+    check(!hall.People.Delete(2))
+    check(hall.People.Get(2) == null)
+    hall.Seats.Put(Seat2(Place2("Graz", 4), null))
+    hall.Seats.Put(Seat2(Place2("Graz", 5), 1))
+    check(hall.Seats.Get(Place2("Graz", 5))?.Taken == 1)
+    check(hall.Seats.Get(Place2("Graz", 4)) == Seat2(Place2("Graz", 4), null))
+}
+
+// Takes coins from one to the other, all or nothing, and says how many the first one has then.
+int | GivenUp | StoreFailed | Unsure Paid(Store<Hall> store, int from, int to, int coins) => store.Begin().Write(tx => {
+    a = tx.People.Get(from)
+    b = tx.People.Get(to)
+    if a == null || b == null {
+        return GivenUp
+    }
+
+    tx.People.Put(b with { Coins = b.Coins + coins })
+    if a.Coins < coins {
+        return GivenUp
+    }
+
+    left = a with { Coins = a.Coins - coins }
+    tx.People.Put(left)
+    return left.Coins
+})
+
+test "a block saves all that it changed or nothing" within 60s {
+    Fine(() => InBlocks(HallIn("typed-b.db")))
+    Gone("typed-b.db")
+}
+
+void | StoreFailed | Unsure InBlocks(Store<Hall> store) {
+    hall = store.Tables()
+    hall.People.Put(Person(1, "Ann", 10))
+    hall.People.Put(Person(2, "Ben", 0))
+    left = Paid(store, 1, 2, 4) else {
+        GivenUp => -1
+    }
+    check(left == 6)
+    // the second row was written before this block gave up
+    given = Paid(store, 1, 2, 7) else {
+        GivenUp => -1
+    }
+    check(given == -1)
+    check(hall.People.Get(2)?.Coins == 4)
+    sum = store.Begin().Read(s => {
+        mut all = 0
+        for p in s.People.Range(0, 100) {
+            all = all + p.Coins
+        }
+
+        return all
+    })
+    check(sum == 10)
+    // a block sees what it did itself, and `Insert` and `Delete` say what they found
+    said = store.Begin().Write(s => {
+        first = s.People.Insert(Person(3, "Cid", 1))
+        again = s.People.Insert(Person(3, "Eve", 2))
+        name = s.People.Get(3)?.Name
+        gone = s.People.Delete(3)
+        return "{first} {again} {name ?? "nobody"} {gone} {s.People.Delete(3)}"
+    }) else {
+        GivenUp => "given up"
+    }
+    check(said == "true false Cid true false")
+    check(hall.People.Get(3) == null)
+}
+
+data Person2([Key] int Id, string Name, long Coins, string? Town)
+data Hall2(Table<int, Person2> People)
+data Person3([Key] int Id, string Name, bool Coins)
+data Hall3(Table<int, Person3> People)
+data Person4(int Id, [Key] string Name, int Coins)
+data Hall4(Table<string, Person4> People)
+
+// what an opening with this type says, beside a store
+string Opening<S>(string path, Secret<Bytes> | Plain key) {
+    KurzDb.Open<S>(path, key) else {
+        Misfit m => return "{m.Table}.{m.Field}: {m.Why}"
+        StoreFailed f => return "{f.Fault}"
+        WrongKey => return "another key"
+        NotEncrypted => return "not encrypted"
+        KeyNeeded => return "a key is needed"
+    }
+    return "open"
+}
+
+// Another file with what this one has, as a program finds it after a failure of the power: the first one is held up to the end of the tests.
+string Copied(string from, string to) {
+    all = File.ReadAll(from) else {
+        IoError e => throw "{e}"
+    }
+    File.WriteAll(to, all) else {
+        IoError e => throw "{e}"
+    }
+    return to
+}
+
+test "a type that changed reads the rows of the one before, or says which field does not fit" within 60s {
+    Fine(() => Changed(HallIn("typed-c.db")))
+    for path in ["typed-c.db", "typed-d.db", "typed-e.db", "typed-e2.db", "typed-f.db", "typed-g.db", "typed-h.db"] {
+        Gone(path)
+    }
+}
+
+void | StoreFailed | Unsure Changed(Store<Hall> store) {
+    hall = store.Tables()
+    hall.People.Put(Person(1, "Ann", 10))
+    second = KurzDb.Open<Hall2>(Copied("typed-c.db", "typed-d.db"), Plain) else {
+        StoreFailed f => return f
+        else => throw "the second type does not fit"
+    }
+    now = second.Tables()
+    check(now.People.Get(1) == Person2(1, "Ann", 10L, null))
+    now.People.Put(Person2(2, "Ben", 20L, "Graz"))
+    check(now.People.Range(0, 9) == [Person2(1, "Ann", 10L, null), Person2(2, "Ben", 20L, "Graz")])
+    // both layouts are there for the next opening, and the first type does not have every value of the second one
+    check(Opening<Hall2>(Copied("typed-d.db", "typed-e.db"), Plain) == "open")
+    check(Opening<Hall>(Copied("typed-d.db", "typed-f.db"), Plain) == "People.Coins: the rows hold long, and the type int")
+    check(Opening<Hall3>(Copied("typed-c.db", "typed-g.db"), Plain) == "People.Coins: the rows hold int, and the type bool")
+    check(Opening<Hall4>(Copied("typed-c.db", "typed-h.db"), Plain) == "People.Id: the key of its rows was this field, with another type or another name now, and a key does not change")
+    // an opening that failed holds the file no more, whether the type does not fit or what the store has of it is damaged
+    check(Opening<Hall>("typed-g.db", Plain) == "open")
+    check(Opening<Hall>(Hurt(Copied("typed-c.db", "typed-e2.db"), "Coins"), Plain) == "Damaged")
+    check(Opening<Hall>(Copied("typed-c.db", "typed-e2.db"), Plain) == "open")
+    // nobody opens a store that somebody has
+    check(Opening<Hall>("typed-c.db", Plain) == "Disk")
+}
+
+test "a store is encrypted by its key, or says what it was opened with" within 60s {
+    key = SecureRandom.Key(KeyBytes())
+    Gone("typed-i.db")
+    check(Opening<Hall>("typed-i.db", key) == "open")
+    check(Opening<Hall>(Copied("typed-i.db", "typed-j.db"), key) == "open")
+    check(Opening<Hall>(Copied("typed-i.db", "typed-k.db"), Plain) == "a key is needed")
+    check(Opening<Hall>(Copied("typed-i.db", "typed-l.db"), SecureRandom.Key(KeyBytes())) == "another key")
+    check(Opening<Hall>("typed-l.db", key) == "open")
+    Gone("typed-m.db")
+    check(Opening<Hall>("typed-m.db", Plain) == "open")
+    check(Opening<Hall>(Copied("typed-m.db", "typed-n.db"), key) == "not encrypted")
+    for path in ["typed-i.db", "typed-j.db", "typed-k.db", "typed-l.db", "typed-m.db", "typed-n.db"] {
+        Gone(path)
+    }
+}
+
+int CountOfCrashed(Store<Hall> store) {
+    return store.Begin().Write(tx => {
+        tx.People.Put(Person(1, "Ann", 99))
+        if tx.People.Get(1)?.Coins == 99 {
+            throw "a block that crashes"
+        }
+
+        return 0
+    }) else {
+        else => -2
+    }
+}
+
+test "a block that crashes, writes in a `Read` or was never given leaves the store as it was" within 60s {
+    Fine(() => AfterCrashes(HallIn("typed-o.db")))
+    Gone("typed-o.db")
+}
+
+// Whether this worker is given out again, where others are free all the time, so that nobody asks it if it has a block.
+bool ComesBack(FreeWorkers from, int worker) {
+    pause = Pause()
+    for i in 0..<600 {
+        who = from.Take() else {
+            NoneFree => return false
+        }
+        from.Free(who)
+        if who == worker {
+            return true
+        }
+
+        pause.Once()
+    }
+
+    return false
+}
+
+void | StoreFailed | Unsure AfterCrashes(Store<Hall> store) {
+    hall = store.Tables()
+    hall.People.Put(Person(1, "Ann", 10))
+    // the first of them has the first worker, which comes back by itself
+    first = attempt { CountOfCrashed(store) } else {
+        Crashed c => -1
+    }
+    check(first == -1)
+    check(ComesBack(store.FreeWorkers, 0))
+    // more of them than the store has workers: each one is there again
+    for i in 0..<MostBlocks() + 3 {
+        count = attempt { CountOfCrashed(store) } else {
+            Crashed c => -1
+        }
+        check(count == -1)
+    }
+
+    check(hall.People.Get(1)?.Coins == 10)
+    written = attempt { WrittenInRead(store) } else {
+        Crashed c => -1
+    }
+    check(written == -1)
+    check(hall.People.Get(5) == null)
+
+    // workers that were taken for a block that never came
+    for i in 0..<MostBlocks() {
+        store.Begin()
+    }
+
+    given = store.Begin().Read(s => s.People.Get(1)?.Coins ?? 0)
+    check(given == 10)
+}
+
+int WrittenInRead(Store<Hall> store) {
+    return store.Begin().Read(s => {
+        s.People.Put(Person(5, "Eve", 1)) else {
+            Unsure => return 1
+        }
+        return 0
+    }) else {
+        StoreFailed f => -2
+    }
+}
+
+test "what only reads waits for nobody, at a row that many want too" within 60s {
+    Fine(() => ReadsBeside(HallIn("typed-p.db")))
+    Gone("typed-p.db")
+}
+
+void | StoreFailed | Unsure ReadsBeside(Store<Hall> store) {
+    store.Tables().People.Put(Person(1, "Ann", 0))
+    beside = spawn Visitor(store)
+    // each of these loses its first run, by which the row becomes one that many want
+    for i in 0..<4 {
+        check(CoinsAfter(store, beside, 2 * i) == 2 * i + 2)
+    }
+
+    // this block has the row now, and a block that may change it would wait for its end, which waits for the answer
+    check(SeenBeside(store, beside) == 8)
+}
+
+// Somebody else at the store of a test, who comes in the middle of a block. A block is `pure`, so that the compiler refuses it the tables of outside, and these
+// tests want what it refuses: the two functions vouch for a call that is no `pure` one.
+actor Visitor(Store<Hall> Of) {
+    pub int CoinsOf(int id) {
+        one = Of.Tables().People.Get(id) else {
+            StoreFailed => return -1
+        }
+        return one?.Coins ?? 0
+    }
+
+    pub bool Put(Person one) {
+        Of.Tables().People.Put(one) else {
+            else => return false
+        }
+        return true
+    }
+}
+
+vouch pure int CoinsAt(Visitor other, int id) => other.CoinsOf(id)
+
+vouch pure bool PutBy(Visitor other, Person one) => other.Put(one)
+
+int | StoreFailed | Unsure CoinsAfter(Store<Hall> store, Visitor beside, int before) => store.Begin().Write(tx => {
+    mine = tx.People.Get(1)?.Coins ?? 0
+    if mine == before {
+        PutBy(beside, Person(1, "Ann", mine + 1))
+    }
+
+    tx.People.Put(Person(1, "Ann", mine + 1))
+    return mine + 1
+}) else {
+    GivenUp => -1
+}
+
+int | StoreFailed | Unsure SeenBeside(Store<Hall> store, Visitor beside) => store.Begin().Write(tx => {
+    mine = tx.People.Get(1)?.Coins ?? 0
+    outside = CoinsAt(beside, 1)
+    tx.People.Put(Person(1, "Ann", mine + 1))
+    return outside == mine ? mine : -1
+}) else {
+    GivenUp => -1
+}
+
+// A block that loses its first run to somebody else, by which its worker stands in the line of the row, and that crashes in the second.
+int CrashedInLine(StoreWorker<Hall> one, Visitor beside, int who) {
+    return one.Write(tx => {
+        mine = tx.People.Get(who)?.Coins ?? 0
+        if mine > 0 {
+            throw "a block that crashes in its second run"
+        }
+
+        PutBy(beside, Person(who, "Ann", 50))
+        tx.People.Put(Person(who, "Ann", mine + 1))
+        return mine
+    }) else {
+        else => -2
+    }
+}
+
+test "a crash of a block ends its call and nothing else: its worker takes the next block at once" within 60s {
+    Fine(() => AfterEachCrash(HallIn("typed-crash.db")))
+    Gone("typed-crash.db")
+}
+
+void | StoreFailed | Unsure AfterEachCrash(Store<Hall> store) {
+    one = store.Workers[0]
+    beside = spawn Visitor(store)
+    began = instant.Now
+    // a restart after each of these would take 12 seconds in all, longer than a call waits
+    for i in 0..<8 {
+        // a row of its own for each: at one that blocks lost at again and again the first run stands in the line too, and the visitor would wait for it
+        who = i + 1
+        store.Tables().People.Put(Person(who, "Ann", 0))
+        coins = attempt { CrashedInLine(one, beside, who) } else {
+            Crashed c => "{c.Reason}".Contains("CalleeCrashed") ? -1 : -3
+        }
+        check(coins == -1)
+        // nobody asks this worker again before another one changes the row that it stood in the line of
+        done = store.Workers[1].Write(tx => {
+            tx.People.Put(Person(who, "Ann", 7))
+            return 0
+        }) else {
+            GivenUp => -1
+        }
+        check(done == 0)
+    }
+
+    check(began.Elapsed < 10s)
+    read = one.Read(s => s.People.Get(1)?.Coins ?? 0)
+    check(read == 7)
+}
+
+// This file with a byte of each place changed where the text stands: the pages that have it are damaged.
+string Hurt(string path, string text) {
+    mut all = File.ReadAll(path) else {
+        IoError e => throw "{e}"
+    }
+    mut places = 0
+    for i in 0..(all.Count - text.Bytes.Count) {
+        if all[i] == text.Bytes[0] && all[i..<i + text.Bytes.Count] == text.Bytes {
+            all[i] = byte(all[i] ^ 1)
+            places = places + 1
+        }
+    }
+
+    check(places > 0)
+    File.WriteAll(path, all) else {
+        IoError e => throw "{e}"
+    }
+    return path
+}
+
+// what a block does that changes a seat and then reads a person whose page is damaged
+enum AfterDamage { TellsIt, GoesOn, GivesUp }
+
+string SaidOfDamage(Store<Hall> store, AfterDamage what) {
+    store.Begin().Write(tx => {
+        tx.Seats.Put(Seat2(Place2("Graz", 4), 2))
+        if what == AfterDamage.TellsIt {
+            tx.People.Get(1)
+            return 1
+        }
+
+        tx.People.Get(1) else {
+            StoreFailed f => null
+        }
+        if what == AfterDamage.GivesUp {
+            return GivenUp
+        }
+
+        return 2
+    }) else {
+        StoreFailed f => return "{f.Fault}"
+        GivenUp => return "given up"
+        Unsure => return "unsure"
+    }
+    return "saved"
+}
+
+test "a failure of the store comes out of the block that met it, whatever the block made of it" within 60s {
+    Fine(() => HurtInside())
+    Gone("typed-q.db")
+    Gone("typed-r.db")
+}
+
+void | StoreFailed | Unsure HurtInside() {
+    hall = HallIn("typed-q.db").Tables()
+    hall.People.Put(Person(1, "a name to find", 10))
+    hall.Seats.Put(Seat2(Place2("Graz", 4), 1))
+    store = KurzDb.Open<Hall>(Hurt(Copied("typed-q.db", "typed-r.db"), "a name to find"), Plain) else {
+        StoreFailed f => return f
+        else => throw "it does not open"
+    }
+    for what in [AfterDamage.TellsIt, AfterDamage.GoesOn, AfterDamage.GivesUp] {
+        check(SaidOfDamage(store, what) == "Damaged")
+        check(store.Tables().Seats.Get(Place2("Graz", 4))?.Taken == 1)
+    }
+
+    // an error that is not of this store is the block's own, which is given up by it
+    said = store.Begin().Write(tx => {
+        tx.Seats.Put(Seat2(Place2("Graz", 4), 3))
+        if tx.Seats.Get(Place2("Graz", 4))?.Taken == 3 {
+            return StoreFailed(StoreFault.Disk, "of another store")
+        }
+
+        return "none"
+    }) else {
+        StoreFailed f => f.Why
+        GivenUp => "given up"
+    }
+    check(said == "of another store")
+    check(store.Tables().Seats.Get(Place2("Graz", 4))?.Taken == 1)
+}
+
+test "the first error that a run of a block met is the one its worker hears of" {
+    met = FirstError()
+    check(!met.Failed)
+    met.Hurts(Damaged(3L, "a page"))
+    met.Stops()
+    check(met.Failed)
+    check(match met.First {
+        Damaged d => d.Why
+        else => ""
+    } == "a page")
+}

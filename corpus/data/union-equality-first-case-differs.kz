@@ -1,0 +1,8 @@
+// expect: error type-mismatch at 8
+// rules: D3
+
+// two unions whose first cases differ, `int` and `string`, take no `==`, though one holds every
+// case of the other (D3)
+int | string a = 1
+string | int | bool b = 1
+print(a == b)

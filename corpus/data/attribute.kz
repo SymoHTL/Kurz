@@ -1,0 +1,25 @@
+// expect: output
+// | Id = 7
+// | Isbn = 978
+// | no key
+// rules: D25
+
+data KeyAttribute : Attribute
+
+data User([Key] int Id, string Name)
+data Book(string Title, [Key] string Isbn)
+data Note(string Text)
+
+string KeyOf<T>(T row) {
+    for f in T.Fields {
+        if f.Has<KeyAttribute>() {
+            return "{f.Name} = {f.Get(row)}"
+        }
+    }
+
+    return "no key"
+}
+
+print(KeyOf(User(7, "Ann")))
+print(KeyOf(Book("Kurz", "978")))
+print(KeyOf(Note("milk")))

@@ -1,0 +1,15 @@
+// expect: error nullable-unchecked at 14
+// rules: N9
+
+class Account(mut string? Email)
+
+void Clear(Account a) {
+    a.Email = null
+}
+
+acc = Account("a@example.com")
+if acc.Email != null {
+    print(acc.Email.Bytes.Count)
+    Clear(acc)
+    print(acc.Email.Bytes.Count)
+}

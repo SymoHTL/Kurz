@@ -1,0 +1,31 @@
+// expect: output
+// | sent 1
+// | refused 2
+// | sent 1
+// | refused 3
+// | sent 1
+// | passed on 4
+// rules: O10
+
+data Refused(int Code)
+
+void | Refused Send(int code) {
+    if code > 1 {
+        return Refused(code)
+    }
+
+    print("sent {code}")
+}
+
+() => void Sender(int code) => () => Send(code) else { Refused r => print("refused {r.Code}") }
+
+void Say(int code) => Send(code) else { Refused r => print("refused {r.Code}") }
+
+void | Refused Pass(int code) => Send(code) else { Refused r => return Refused(r.Code + 1) }
+
+Sender(1)()
+Sender(2)()
+Say(1)
+Say(3)
+Pass(1) else { Refused r => print("passed on {r.Code}") }
+Pass(3) else { Refused r => print("passed on {r.Code}") }

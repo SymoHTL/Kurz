@@ -1,0 +1,7 @@
+// expect: error syntax at 6
+// rules: Q9
+
+mut xs = [1, 2]
+// a group is many rows of the list and none of them
+from x in xs group by x delete
+print(xs)

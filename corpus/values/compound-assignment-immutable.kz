@@ -1,0 +1,6 @@
+// expect: error assign-immutable at 5
+// rules: M12
+
+n = 1
+n += 1
+print(n)

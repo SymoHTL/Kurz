@@ -1,0 +1,911 @@
+// ---- inheritance (K6, K7, K10, K11, K13, K14, K16, K17) --------------------------------------------------------------------
+
+// K6: a class with a base holds the fields of the base first, then its own (InheritFields), so that an instance of it is laid out as one
+// of the base for the code that knows the base alone. A value whose type is a class another one derives from is a pair, the address of
+// the block and of the table of the class the instance was made of (Paired), as Rust lays out `Rc<dyn Trait>` and the C# emitter's
+// `Layout.Fat` does; a value of a class no other derives from is the address alone, since its type says what the instance is.
+
+Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>(), List<Upper>(), false, false, List<int>(), List<int>(), List<Expr>(), NoLending())
+
+// K6: whether the class has a base or a class derived from it, so that its methods take the pair as `this`.
+bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || (TheRecord(e, id).Class && TheRecord(e, id).Kin.Base != "")
+
+// K6: whether a value of the type is the pair of an instance's address and its class's table: one of a class another derives from,
+// or of an interface (Lineages).
+bool Fat(Emit e, Type type) => e.Derived.Count > 0 && IsData(type) && e.Derived.ContainsKey(TypeName(type))
+
+// K6: whether the class `from` derives from the class `to`, through one base or more, or implements the interface `to`.
+// T19: a type parameter derives so from its class limit, which no class of the file need derive from (Limited). D6: or whether the `data`
+// type `from` derives from the `data` type `to`.
+bool Inherits(Emit e, Type from, Type to) {
+    if IsKin(e, from) && IsKin(e, to) {
+        return from != to && StandsBelow(e, TypeName(from), TypeName(to))
+    }
+
+    if IsReference(from) {
+        // U1: an actor's reference is a value of each interface the actor names
+        return IsData(to) && IsFace(e, TypeName(to)) && Lists(TheRecord(e, TypeName(from)).Kin.Faces, TypeName(to))
+    }
+
+    if from == to || !IsData(from) || (!Fat(e, to) && !e.Opaque.ContainsKey(TypeName(from))) {
+        return false
+    }
+
+    if IsFace(e, TypeName(to)) {
+        // K21: a value of an interface that extends a `closed` one is none of that one here (Extending)
+        return !IsFace(e, TypeName(from)) && Implements(e, TypeName(from), TypeName(to)) && !ByTextAlone(e, from, to)
+    }
+
+    mut at = TypeName(from)
+    while at != "" && at != TypeName(to) {
+        at = TheRecord(e, at).Kin.Base
+    }
+
+    return at != ""
+}
+
+// The class a method or a constructor of the file was declared in.
+string OwnerOf(Function f) => DeclaredUnder(f.Id)
+
+// The name a function is declared under: the type of a method or a constructor, and the function's own for any other.
+string DeclaredUnder(string id) => id.Split(".")[0]
+
+// The places among the functions, in their order, of those declared under the name that `id` is or starts with: all that a type declares, or the
+// functions of one name. Every call and every declaration asks, which would read all functions for each of them (issue K1391). Functions are added at
+// the end alone and none changes its name, so that each is read once, at the first question after it was added.
+List<int> PlacesUnder(Emit e, string id) {
+    while e.Indexed < e.Functions.Count {
+        head = DeclaredUnder(e.Functions[e.Indexed].Id)
+        mut places = e.PlacesAt[head] ?? List<int>()
+        places.Add(e.Indexed)
+        e.PlacesAt[head] = places
+        e.Indexed = e.Indexed + 1
+    }
+
+    return e.PlacesAt[DeclaredUnder(id)] ?? List<int>()
+}
+
+// The functions at those places.
+List<Function> FunctionsUnder(Emit e, string id) {
+    mut found = List<Function>()
+    for i in PlacesUnder(e, id) {
+        found.Add(e.Functions[i])
+    }
+
+    return found
+}
+
+string MemberName(Function f) => After(f.Id, OwnerOf(f).Bytes.Count + 1)
+
+// F12, K7: a method by its name and the types of its parameters after `this`, which tell it from another of its name, `Area(int)`.
+// `FunctionAt` holds the place of each method of an instance by it too, beside the first one of each name (MethodPlaces).
+string MethodKey(Function f) {
+    mut types = List<string>()
+    for k in 1..<f.Params.Count {
+        types.Add(TypeName(f.Params[k].Type))
+    }
+
+    return "{MemberName(f)}({string.Join(",", types)})"
+}
+
+// The name of the method a key is of (MethodKey), and of a `virtual` or `override` one as the parser notes it, by its line, `Area@12`.
+string MethodWord(string key) => key.Split("(")[0].Split("@")[0]
+
+// Whether one of the keys is of a method of the name.
+bool HasNamed(List<string> keys, string name) {
+    for key in keys {
+        if MethodWord(key) == name {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The word for a method in the name of a helper, `via.Area.Dot`: its key, without the parentheses where it takes no parameters; and the key
+// of the one between the first and the last part of such a name (HelperKey).
+string HelperWord(string key) => key.EndsWith("()") ? MethodWord(key) : key
+
+string HelperKey(List<string> names) {
+    mut word = names[1]
+    for k in 2..<(names.Count - 1) {
+        word = "{word}.{names[k]}"
+    }
+
+    return word.Contains("(") ? word : "{word}()"
+}
+
+// K7, F12: gives each method of an instance its place by its key, once the types of its parameters are read, and the `virtual` and `override`
+// ones of each type, which the parser notes by their names and lines, their keys. A property is the one member of its name (V9).
+void MethodPlaces(Emit e) {
+    for i in 0..<e.Functions.Count {
+        f = e.Functions[i]
+        if !f.Id.Contains(".") || IsFolders(f) || IsConstructor(f) || f.Id.EndsWith("=") || f.Property || IsStatic(f) || OfBlock(f) || !e.RecordAt.ContainsKey(OwnerOf(f)) {
+            continue
+        }
+
+        key = MethodKey(f)
+        if !e.FunctionAt.ContainsKey("{OwnerOf(f)}.{key}") {
+            e.FunctionAt["{OwnerOf(f)}.{key}"] = i
+        }
+
+        at = e.RecordAt[OwnerOf(f)] ?? 0
+        r = e.Records[at]
+        noted = "{MemberName(f)}@{f.Line}"
+        if Has(r.Kin.Virtual, noted) || Has(r.Kin.Override, noted) {
+            e.Records[at] = r with { Kin = r.Kin with { Virtual = KeyedAs(r.Kin.Virtual, noted, key), Override = KeyedAs(r.Kin.Override, noted, key) } }
+        }
+    }
+}
+
+List<string> KeyedAs(List<string> notes, string noted, string key) {
+    mut keys = notes
+    for i in 0..<keys.Count {
+        if keys[i] == noted {
+            keys[i] = key
+        }
+    }
+
+    return keys
+}
+
+// F12, K7: notes each name of which a type with a base has more than one method, its own and those it inherits, the ones a call picks among
+// (NamedAlike). Two of which one is `mut` where the other is not are not read.
+void | Fail SeveralNamed(Emit e, string id, List<string> names) {
+    for key in names {
+        at = FindFunction(e, "{id}.{MethodWord(key)}")
+        above = FindFunction(e, "{id}.{key}")
+        if !key.Contains("(") || at < 0 || above < 0 || MethodKey(e.Functions[at]) == key {
+            continue
+        }
+
+        f = e.Functions[at]
+        if f.Params[0].Mut != e.Functions[above].Params[0].Mut {
+            return SecondUnread(f.Line)
+        }
+
+        if TakesPlace(e.Functions[above], f) {
+            e.FunctionAt["{id}.Text"] = above
+        }
+        e.Overloaded["{id}.{MemberName(f)}"] = 1
+    }
+}
+
+// K7, F12: the methods of the name of `f` that a type has, `static` ones where it is one and others where not: its own, then, of a type with a base
+// and of a type parameter, those a base or a limit gives whose parameters no nearer one has (MethodsAbove, MembersThrough).
+List<Function> NamedAlike(Emit e, string owner, Function f) {
+    id = "{owner}.{MemberName(f)}"
+    if !e.Overloaded.ContainsKey(id) || IsFolders(f) {
+        return [f]
+    }
+
+    mut found = List<Function>()
+    for g in FunctionsUnder(e, id) {
+        if g.Id == id && IsStatic(g) == IsStatic(f) {
+            found.Add(g)
+        }
+    }
+
+    for name, at in e.FunctionAt {
+        if name.StartsWith("{id}(") && e.Functions[at].Id != id {
+            found.Add(e.Functions[at])
+        }
+    }
+
+    return found
+}
+
+// The class at the top of the chain of the class `id`.
+string TopOf(Emit e, string id) {
+    mut at = id
+    while TheRecord(e, at).Kin.Base != "" {
+        at = TheRecord(e, at).Kin.Base
+    }
+
+    return at
+}
+
+// K6, K10: the base each class names, a class of the file, and its interfaces (Resolved); a cycle of bases, and in a class with a base or with classes derived from it a field in the body or a `static` member, which the C# checker says `not
+// supported` to too, are not read. R3: the block of every class of a chain holds a weak count where a `weak` reference can point at one
+// of them (CountsWeak), since the code of the base reads the fields of each.
+void | Fail Lineages(Emit e) {
+    ActorBases(e)
+    DataBases(e)
+    for r in e.Records {
+        if r.Kin.Face {
+            e.Derived[r.Id] = 2
+        }
+    }
+
+    for i in 0..<e.Records.Count {
+        if e.Records[i].Class && e.Records[i].Kin.Base != "" {
+            if e.Records[i].Kin.Face {
+                extended = FaceAbove(e, e.Records[i])
+                e.Records[i] = extended
+                continue
+            }
+
+            r = Resolved(e, e.Records[i])
+            e.Records[i] = r
+            if r.Kin.Base != "" {
+                e.Derived[r.Kin.Base] = 1
+            }
+        }
+    }
+
+    TemplateFaces(e)
+    ImplBlocks(e)
+    BasesNamed(e)
+    if e.Derived.Count == 0 {
+        return
+    }
+
+    for r in e.Records {
+        mut at = r.Kin.Base
+        mut steps = 0
+        while at != "" {
+            at = TheRecord(e, at).Kin.Base
+            steps = steps + 1
+            if steps > e.Records.Count {
+                return Unsupported(r.Kin.Line, "a base that closes a cycle of bases (K6)")
+            }
+        }
+    }
+
+    mut pointed = Map<string, int>()
+    for name, one in e.WeakAt {
+        if e.RecordAt.ContainsKey(name) {
+            pointed[TopOf(e, name)] = one
+        }
+    }
+
+    for r in e.Records {
+        if r.Class && Related(e, r.Id) {
+            ChainMembers(e, r)
+            if pointed.ContainsKey(TopOf(e, r.Id)) {
+                e.WeakAt[r.Id] = 1
+            }
+        }
+    }
+}
+
+// K6, K7, K18: a class of a chain has no field in its body and no `static` member here (Lineages).
+void | Fail ChainMembers(Emit e, Record r) {
+    what = "a field in the body or a `static` member of a class with a base or with classes derived from it (K6, K7, K18)"
+    for f in r.Fields {
+        if f.Body {
+            return Unsupported(f.Line, what)
+        }
+    }
+
+    for s in e.Statics {
+        if s.Owner == r.Id {
+            return Unsupported(s.Line, what)
+        }
+    }
+
+    for f in FunctionsUnder(e, r.Id) {
+        if f.Id.StartsWith("{r.Id}.") && IsStatic(f) {
+            return Unsupported(f.Line, what)
+        }
+    }
+}
+
+// K10, K14: the parameters of the primary constructor of a class: its fields; of one with a base in the short form those of the base's
+// and then its own, and in the explicit form, `: Base(...)`, those it lists; none where it writes no parentheses.
+List<Field> Taken(Emit e, Record r) {
+    mut taken = List<Field>()
+    if r.Kin.Base == "" {
+        for f in r.Fields {
+            if !f.Body {
+                taken.Add(f)
+            }
+        }
+
+        return taken
+    }
+
+    if !r.Kin.Listed {
+        return taken
+    }
+
+    b = TheRecord(e, r.Kin.Base)
+    if !r.Kin.Given {
+        taken = Taken(e, b)
+    }
+
+    for f in r.Kin.Own {
+        if r.Kin.Given || FieldIndex(b, f.Id) < 0 {
+            taken.Add(f)
+        }
+    }
+
+    return taken
+}
+
+// K6, K13, K15: the fields of each class with a base, the base's first, and its clause, the base's names first.
+void | Fail InheritFields(Emit e) {
+    if e.Derived.Count == 0 {
+        return
+    }
+
+    mut done = Map<string, int>()
+    for i in 0..<e.Records.Count {
+        FieldsAbove(e, e.Records[i].Id, mut done)
+    }
+}
+
+// K11, K16, K17: a field the class lists with the name of a field of the base is that field, passed on to it: `base-field-clash` where its
+// type differs, where the short form does not list it at the base's place, and where the base receives something else for it; the short
+// form after a base with no primary constructor is `no-primary-constructor` (K16), and a class with no constructor of its own under a base
+// with none that takes no arguments `argument-mismatch` (K14), before an error of a class under it. One passed to a base with a constructor
+// in its body is judged where the arguments pick the constructor (BaseCall). One with `mut` unlike the base's, arguments of a class without
+// parentheses of its own, and `equal by` under a base with fields and no clause (K13) are not read.
+void | Fail FieldsAbove(Emit e, string id, mut Map<string, int> done) {
+    r = TheRecord(e, id)
+    if !r.Class || r.Kin.Base == "" || done.ContainsKey(id) {
+        return
+    }
+
+    done[id] = 1
+    FieldsAbove(e, r.Kin.Base, mut done)
+    b = TheRecord(e, r.Kin.Base)
+    if !r.Kin.Listed && !r.Kin.Given && Makers(e, id) == 0 && !TakesNothing(e, b) {
+        return NothingFits(r.Kin.Line, id, b.Id)
+    }
+
+    brief = r.Kin.Listed && !r.Kin.Given
+    if brief && !HasPrimary(b) {
+        return Fail(r.Kin.Line, "no-primary-constructor", "`{b.Id}` has no primary constructor for the short form to follow: write its arguments after its name, `{b.Id}(...)` (K16)")
+    }
+
+    if r.Kin.Given && !r.Kin.Listed {
+        return Unsupported(r.Kin.Line, "arguments after the base of a class without a primary constructor (K10, K14)")
+    }
+
+    taken = Taken(e, b)
+    mut fields = b.Fields
+    for k in 0..<r.Fields.Count {
+        f = r.Fields[k]
+        at = FieldIndex(b, f.Id)
+        if at < 0 {
+            fields.Add(f)
+            continue
+        }
+
+        if f.Type != b.Fields[at].Type {
+            return Fail(f.Line, "base-field-clash", "`{f.Id}` is a field of the base `{b.Id}` already, {Article(b.Fields[at].Type)}, so the class would hold two fields of one name (K17)")
+        }
+
+        if brief && (k >= taken.Count || taken[k].Id != f.Id) {
+            return Fail(f.Line, "base-field-clash", "`{f.Id}` is a field of the base `{b.Id}`, whose constructor takes it at another place or not at all, and the short form keeps the base's places (K16, K17)")
+        }
+
+        if f.Mut != b.Fields[at].Mut {
+            return Unsupported(f.Line, "a field of the base listed again with `mut` where the base's has none, or without it (K11)")
+        }
+
+        if r.Kin.Given && Makers(e, b.Id) == 0 && !PassedOn(r, taken, f.Id) {
+            return HoldsAnother(f, b)
+        }
+    }
+
+    if b.Clause.Count == 0 && b.Fields.Count > 0 && r.Clause.Count > 0 {
+        return Unsupported(r.Line, "`equal by` on a class whose base has fields and no clause, where K13 does not say whether the base's fields count")
+    }
+
+    mut clause = b.Clause
+    for name in r.Clause {
+        if !Has(clause, name) {
+            clause.Add(name)
+        }
+    }
+
+    e.Records[e.RecordAt[id] ?? 0] = r with { Fields = fields, Clause = clause, Kin = r.Kin with { Own = r.Fields } }
+}
+
+// K11, K17: the error of a field listed again for which the base receives something else, or nothing.
+Fail HoldsAnother(Field f, Record b) => Fail(f.Line, "base-field-clash", "`{f.Id}` has the name and the type of the field of the base `{b.Id}`, and the base receives something else for it, so the field would hold another value than the parameter (K11, K17)")
+
+// K11, K17: whether the arguments of the base give the parameter `id` for the base's field of the name, by its name alone.
+bool PassedOn(Record r, List<Field> taken, string id) {
+    mut passed = false
+    for k in 0..<r.Kin.Args.Count {
+        named = ArgumentName(r.Kin.Args[k])
+        if named == id || (named == "" && k < taken.Count && taken[k].Id == id) {
+            match Nameless(r.Kin.Args[k]) {
+                Name n => passed = n.Id == id
+                else => passed = false
+            }
+        }
+    }
+
+    return passed
+}
+
+// K14: how many constructors the body of the class declares.
+int Makers(Emit e, string id) {
+    mut count = 0
+    for f in FunctionsUnder(e, id) {
+        if f.Id.StartsWith("{id}.new ") && !IsPrimary(f) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// K14: whether a construction with no arguments has a constructor of the class to pick, C#'s implied `base()`, one whose every parameter has a
+// default among them (D11).
+bool TakesNothing(Emit e, Record r) {
+    if (HasPrimary(r) || Makers(e, r.Id) == 0) && AllDefaulted(Primary(e, r).Params, 1) {
+        return true
+    }
+
+    for f in FunctionsUnder(e, r.Id) {
+        if f.Id.StartsWith("{r.Id}.new ") && !IsPrimary(f) && AllDefaulted(f.Params, 1) {
+            return true
+        }
+    }
+
+    return false
+}
+
+Fail NothingFits(int line, string id, string above) => Fail(line, "argument-mismatch", "this constructor of `{id}` runs the constructor of its base `{above}` that takes no arguments, as C#'s implied `base()`, and `{above}` has none: pass the arguments with `: base(...)` (K14)")
+
+// K7: the methods of each class with a base: its own judged against those of the base (Overriding), then those it inherits, each found by
+// the class's name and the method's as its own are, a private one of the base too, which a call finds `not-visible` (F9). A field named as
+// a property the class inherits is `hides-member`, and one named as another method of a base is not read. K14: then the constructor of
+// each class with a base that writes parentheses, or none and no constructor of its own (Maker).
+void | Fail InheritMethods(Emit e) {
+    mut done = Map<string, int>()
+    count = e.Records.Count
+    for i in 0..<count {
+        if e.Records[i].Class {
+            MethodsAbove(e, e.Records[i].Id, mut done)
+        }
+    }
+
+    for i in 0..<count {
+        r = e.Records[i]
+        if r.Kin.Actor && !r.Id.Contains("<") {
+            // an instance of a generic one has its own (Membered)
+            e.Functions.Add(ActorMaker(r))
+        }
+
+        if r.Class && r.Kin.Base != "" && (r.Kin.Listed || Makers(e, r.Id) == 0) {
+            e.Functions.Add(Maker(e, r))
+        }
+    }
+}
+
+void | Fail MethodsAbove(Emit e, string id, mut Map<string, int> done) {
+    if done.ContainsKey(id) {
+        return
+    }
+
+    done[id] = 1
+    r = TheRecord(e, id)
+    if r.Kin.Base != "" {
+        MethodsAbove(e, r.Kin.Base, mut done)
+    }
+
+    if r.Kin.Base == "" && r.Kin.Override.Count == 0 {
+        return
+    }
+
+    for f in FunctionsUnder(e, id) {
+        if f.Id.StartsWith("{id}.") && !IsConstructor(f) && !f.Id.EndsWith("=") && !IsStatic(f) {
+            Overriding(e, r, f)
+        }
+    }
+
+    if r.Kin.Base == "" {
+        return
+    }
+
+    for f in r.Kin.Own {
+        at = Seen(e, r.Kin.Base, f.Id)
+        if at >= 0 && e.Functions[at].Property {
+            return Fail(f.Line, "hides-member", "`{f.Id}` has the name of a property of `{OwnerOf(e.Functions[at])}`: a derived class gives no member of its own the name of a property it inherits (K7)")
+        }
+
+        if at >= 0 {
+            return Unsupported(f.Line, "a field named as a method of a base (K7, V9)")
+        }
+    }
+
+    mut names = List<string>()
+    for name, at in e.FunctionAt {
+        if name.StartsWith("{r.Kin.Base}.") && !name.Contains(".new ") {
+            names.Add(After(name, r.Kin.Base.Bytes.Count + 1))
+        }
+    }
+
+    for name in names {
+        if !e.FunctionAt.ContainsKey("{id}.{name}") && FieldIndex(r, name) < 0 {
+            e.FunctionAt["{id}.{name}"] = FindFunction(e, "{r.Kin.Base}.{name}")
+        }
+    }
+
+    SeveralNamed(e, id, names)
+}
+
+// K7, F9: the place of the nearest method of the name, or of the key (MethodKey), that a class derived from `from` sees, one with `pub` or `prot`, -1 where there is none.
+int Seen(Emit e, string from, string name) {
+    mut at = FindFunction(e, "{from}.{name}")
+    while at >= 0 && !e.Functions[at].Pub && !IsProt(e, e.Functions[at]) {
+        above = TheRecord(e, OwnerOf(e.Functions[at])).Kin.Base
+        at = -1
+        if above != "" {
+            at = FindFunction(e, "{above}.{name}")
+        }
+    }
+
+    return at
+}
+
+// K7: a method against the nearest one of its name and its parameters' types in a base that the class sees (Seen), as the C# checker's
+// `CheckOverride` judges it: without `override` it is `hides-member`; with it, one of a base that is neither `virtual` nor `override`, or
+// none, is `override-without-virtual`, and another result `override-return-type`; a member with the name of a property of a base, and a
+// property with the name of a method of one, `hides-member`. A method with the name of one of a base and other parameters stands beside it
+// (F12, SeveralNamed); one with the name of a field of a base is `redeclared` (V9), since the class holds the field.
+void | Fail Overriding(Emit e, Record r, Function f) {
+    name = MemberName(f)
+    overrides = Has(r.Kin.Override, MethodKey(f))
+    mut at = -1
+    mut named = -1
+    if r.Kin.Base != "" {
+        at = Seen(e, r.Kin.Base, MethodKey(f))
+        named = Seen(e, r.Kin.Base, name)
+        if FieldIndex(TheRecord(e, r.Kin.Base), name) >= 0 {
+            return Fail(f.Line, "redeclared", "`{name}` is a field of `{r.Id}` already (V9)")
+        }
+    }
+
+    if named >= 0 && (e.Functions[named].Property || f.Property) {
+        above = OwnerOf(e.Functions[named])
+        said = e.Functions[named].Property ? "has the name of a property of `{above}`: a derived class gives no member of its own the name of a property it inherits" : "is a property, and `{above}` has a method of this name: a derived class gives no property the name of a method it inherits"
+        return Fail(f.Line, "hides-member", "`{name}` {said} (K7)")
+    }
+
+    if at < 0 {
+        if overrides {
+            return Fail(f.Line, "override-without-virtual", "`{name}` overrides nothing: no base class of `{r.Id}` has a method of this name and these parameter types that it sees (K7)")
+        }
+
+        return
+    }
+
+    b = e.Functions[at]
+    if !overrides {
+        return Fail(f.Line, "hides-member", "`{name}` has the name and the parameter types of a method of `{OwnerOf(b)}`: an override is marked `override`, and the method it overrides `virtual` (K7)")
+    }
+
+    if SlotIn(e, b) < 0 {
+        return Fail(f.Line, "override-without-virtual", "`{name}` of `{OwnerOf(b)}` is marked neither `virtual` nor `override`, so nothing overrides it (K7)")
+    }
+
+    if f.Type != b.Type {
+        return Fail(f.Line, "override-return-type", "`{name}` returns `{Written(f.Type)}`, and the method of `{OwnerOf(b)}` it overrides `{Written(b.Type)}`: an override has the return type of the method it overrides (K7)")
+    }
+
+    for k in 1..<f.Params.Count {
+        if f.Params[k].Mut != b.Params[k].Mut || f.Params[k].Moves != b.Params[k].Moves {
+            return Fail(f.Line, "override-without-virtual", "`{name}` marks other parameters `mut` or `move` than the method of `{OwnerOf(b)}`, so it overrides nothing (K7, M7, U12)")
+        }
+    }
+}
+
+// K7, F12: whether two methods have the same types of parameters after `this`.
+bool SameMembers(Function a, Function b) {
+    if a.Params.Count != b.Params.Count {
+        return false
+    }
+
+    for k in 1..<a.Params.Count {
+        if a.Params[k].Type != b.Params[k].Type {
+            return false
+        }
+    }
+
+    return true
+}
+
+// K10, K14: the primary constructor of a class with a base, or the empty one of a class without either, a function of the file as a
+// constructor of its body is: it takes its parameters (Taken) as `this` and variables of their names, runs the construction of the base
+// into the instance's block (`: from`), with the arguments the class writes after the base's name or, in the short form, the base's own
+// parameters, then puts the others into the class's own fields (`: own`).
+Function Maker(Emit e, Record r) {
+    mut parameters = [Param(r.Line, RecordType(r.Id), "this", false)]
+    for f in Taken(e, r) {
+        parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
+    }
+
+    mut given = r.Kin.Args
+    if r.Kin.Listed && !r.Kin.Given {
+        for f in Taken(e, TheRecord(e, r.Kin.Base)) {
+            given.Add(Name(r.Kin.Line, f.Id))
+        }
+    }
+
+    mut items = List<Stmt>()
+    items.Add(Run(r.Kin.Line, Call(r.Kin.Line, ": from", given)))
+    items.Add(Run(r.Line, Call(r.Line, ": own", List<Expr>())))
+    return Function(r.Line, VoidType(), "{r.Id}.new own", parameters, Block(items), true, false)
+}
+
+// K14: whether a function is the constructor Maker made for a class with a base.
+bool IsPrimary(Function f) => f.Id.EndsWith(".new own")
+
+// The place among the functions of the constructor Maker made for the class; -1 for a class without one.
+int PrimaryOf(Emit e, string id) {
+    for i in PlacesUnder(e, id) {
+        if e.Functions[i].Id == "{id}.new own" {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// K14: `: base(...)`, C#'s implied `base()`, and the arguments a class writes after its base's name (Maker): a construction of the base
+// into the instance's own block by the constructor the arguments pick (Constructed), which no instance exists for where they are read, as
+// in Chain. The arguments after a base's name are read outside the class, so that a member's name there is `unknown-name`, as the C#
+// checker reads them; a constructor of the base without `pub` is `not-visible` (F9).
+Value | Fail BaseCall(Emit e, Call c) {
+    owner = e.Class
+    b = TheRecord(e, TheRecord(e, owner).Kin.Base)
+    self = This(e)
+    at = Find(e, "this")
+    line = c.Line
+    e.VarAt.Remove("this")
+    if c.Callee == ": from" {
+        e.Class = ""
+    }
+
+    f = Constructed(e, c, b, true)
+    if f.Id.EndsWith(".new 0") {
+        Filled(e, c, b, Placement(e, self.Type, self.Ir))
+    } else {
+        Called(e, c, f, c.Args, Viewed(e, self))
+        if !f.Pub {
+            return Fail(line, "not-visible", "the constructor of `{b.Id}` at {Lined(e.Files, f.Line)} is private to its class: a constructor is visible outside it with `pub` (F9, K14)")
+        }
+    }
+
+    r = TheRecord(e, owner)
+    if c.Callee == ": from" && r.Kin.Given && Makers(e, b.Id) > 0 {
+        // K11, K17: a constructor of the base's body receives no field, which its body or the constructor it calls assigns
+        taken = Taken(e, b)
+        primary = IsPrimary(f) || f.Id.EndsWith(".new 0")
+        for own in r.Kin.Own {
+            if FieldIndex(b, own.Id) >= 0 && (!primary || !PassedOn(r, taken, own.Id)) {
+                return HoldsAnother(own, b)
+            }
+        }
+    }
+
+    e.Class = owner
+    e.VarAt["this"] = at
+    return Value(VoidType(), "", false)
+}
+
+// K10: the class's own fields, each given the parameter of its name, held once more by the instance (Maker).
+Value OwnFields(Emit e) {
+    r = TheRecord(e, e.Class)
+    b = TheRecord(e, r.Kin.Base)
+    self = This(e)
+    place = Placement(e, self.Type, self.Ir)
+    for f in r.Kin.Own {
+        if FieldIndex(b, f.Id) < 0 {
+            v = e.Vars[Find(e, f.Id)]
+            v.Read = true
+            given = Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {v.Slot}"), false)
+            Retained(e, given)
+            Line(e, "  store {Ir(f.Type)} {given.Ir}, ptr {FieldAt(e, self.Type, place, FieldIndex(r, f.Id))}")
+        }
+    }
+
+    return Value(VoidType(), "", false)
+}
+
+// K6: the address of the block of an instance, the first half of a pair (Fat) and the value itself where it is no pair.
+string Placement(Emit e, Type type, string instance) {
+    if Fat(e, type) {
+        return Got(e, "extractvalue {Ir(type)} {instance}, 0")
+    }
+
+    return instance
+}
+
+// K6: the pair of the address of an instance's block and the table of the class it was made of.
+string Paired(Emit e, Type type, string place) => Joined(e, place, OtherHelper(e, "table", type))
+
+// K6: the value of an instance just made in the block: the pair where another class derives from its class, else the address.
+string Instance(Emit e, Type type, string place) {
+    if Fat(e, type) {
+        return Paired(e, type, place)
+    }
+
+    return place
+}
+
+// K6, K7: an instance as a method takes it as `this`: the pair in a chain, whose methods are called through a base, else the address.
+string Viewed(Emit e, Value v) {
+    if IsClass(e, v.Type) && !Fat(e, v.Type) && Related(e, TypeName(v.Type)) {
+        return Paired(e, v.Type, v.Ir)
+    }
+
+    return v.Ir
+}
+
+// K6, K7: the type in the IR of the `this` a method of the class takes (Viewed).
+string ThisIr(Emit e, Type type) {
+    if Related(e, TypeName(type)) {
+        return "%stage1.obj"
+    }
+
+    return "ptr"
+}
+
+// K6, K7: the keys (MethodKey) of the `virtual` methods of a class, its base's first, in their order, whose functions its table holds in it, and after
+// a class's own `: Name` for each interface it names that its base does not implement, whose table for the class stands there (Faced); of
+// an interface, the keys of its methods. First of all stands `: weak`, the function that lets go of a `weak` reference to an instance
+// (`unweak`), where one can point at a class of the chain (R3, CountsWeak). Each `virtual` one has `pub`, since the parser says `not supported` to `virtual` before a private
+// method, so that a method of the name in a derived class overrides it.
+List<string> Virtuals(Emit e, string id) {
+    r = TheRecord(e, id)
+    mut names = List<string>()
+    if r.Kin.Base != "" {
+        names = Virtuals(e, r.Kin.Base)
+    } else if !r.Kin.Face && CountsWeak(e, id) {
+        names.Add(": weak")
+    }
+
+    names.AddRange(r.Kin.Virtual)
+    if r.Kin.Face {
+        return names // K21: a class that names an interface names the one it extends too, and has a table for each
+    }
+
+    for u in r.Kin.Faces {
+        if !Implements(e, r.Kin.Base, u.Id) {
+            names.Add(": {u.Id}")
+        }
+    }
+
+    return names
+}
+
+// K7: the place of a method among the virtual ones of its class, -1 for one that is neither `virtual` nor `override`, and for one of a
+// class in no chain, which nothing overrides.
+int SlotIn(Emit e, Function f) {
+    if !Related(e, OwnerOf(f)) {
+        return -1
+    }
+
+    names = Virtuals(e, OwnerOf(f))
+    for i in 0..<names.Count {
+        if names[i] == MethodKey(f) {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// K7: the function a call of the method on `this` runs: a virtual one's is read from the table of the instance's class, which LLVM reads
+// at compile time where the class is known; another's is the method itself.
+string Dispatched(Emit e, Function f, string self) {
+    if IsKin(e, f.Params[0].Type) {
+        return Picked(e, f)
+    }
+
+    slot = SlotIn(e, f)
+    if slot < 0 {
+        return Symbol(e, f)
+    }
+
+    table = Got(e, "extractvalue %stage1.obj {self}, 1")
+    return Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 {slot + 3}")}")
+}
+
+// K6: the table of a class: the function that ends an instance (`last`), the one that compares two (`same`), null where the class compares
+// by identity (K4) or holds what `==` does not take, whose comparison is an error of the program, the one that hashes one as a map's key
+// (`hashes`, Hashing), then its virtual methods and its tables for its interfaces (Virtuals). The
+// address of a table stands for its class, so no other constant may share it.
+void TableBody(Emit e, Type type) {
+    id = TypeName(type)
+    mut parts = ["ptr {OtherHelper(e, "last", type)}", "ptr {Comparison(e, type)}", "ptr {Hashing(e, type)}"]
+    for name in Virtuals(e, id) {
+        if name == ": weak" {
+            parts.Add("ptr {OtherHelper(e, "unweak", type)}")
+        } else if name.StartsWith(": ") {
+            parts.Add("ptr {FaceTable(e, type, After(name, 2))}")
+        } else {
+            parts.Add("ptr {Symbol(e, e.Functions[FindFunction(e, "{id}.{name}")])}")
+        }
+    }
+
+    Global(e, "@\"stage1.table.{id}\" = internal constant [{parts.Count} x ptr] [{string.Join(", ", parts)}]\n")
+}
+
+// The function a table holds to compare two instances of the class by value, given their addresses; `null` where the class compares by
+// identity or holds what `==` does not take (TableBody).
+string Comparison(Emit e, Type type) {
+    if ByIdentity(e, TheRecord(e, TypeName(type))) || ComparesMap(e, type) || HoldsRaw(e, type) {
+        return "null"
+    }
+
+    if Fat(e, type) {
+        return OtherHelper(e, "same", type)
+    }
+
+    return OtherHelper(e, "equal", type)
+}
+
+// K13, M9: the function a table holds to hash an instance of the class as a map's key, given the map's block and its address; `null` in a
+// program with no map whose key can carry a table (KindOfKey), and for a class that is no key.
+string Hashing(Emit e, Type type) {
+    if !e.CountAt.ContainsKey("hashed") {
+        return "null"
+    }
+
+    if KindOfKey(e, type) > 0 {
+        return "null"
+    }
+
+    return OtherHelper(e, "hashes", type)
+}
+
+// R1, K6: the count of an instance a pair names, raised or lowered as BlockCount does it: the last one ends the instance as its class does,
+// by the function its table holds, since the fields of the class it was made of are not known here.
+void PairCount(Emit e, string kind, Type type) {
+    place = Placement(e, type, "%a0")
+    count = Got(e, "load i64, ptr {place}")
+    if kind == "retain" {
+        Line(e, "  store i64 {Got(e, "add i64 {count}, 1")}, ptr {place}")
+        Line(e, "  ret void")
+        return
+    }
+
+    // the lists a release works off (Drain) are written where a class's end is, which a program that makes no instance has no table for
+    OtherHelper(e, "drop", type)
+    left = Got(e, "sub i64 {count}, 1")
+    Line(e, "  store i64 {left}, ptr {place}")
+    last = Label(e)
+    held = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{last}, label %{held}")
+    Open(e, last)
+    table = Got(e, "extractvalue {Ir(type)} %a0, 1")
+    Line(e, "  call void {Got(e, "load ptr, ptr {table}")}(ptr {place})")
+    Line(e, "  ret void")
+    Open(e, held)
+    Line(e, "  ret void")
+}
+
+// K13: whether the instances of two pairs are equal: one instance is equal to itself, instances of different classes never, whose tables
+// differ, and two of one class as that class compares them, by the function its table holds, or never where it holds none (TableBody).
+void PairEqual(Emit e, Type type) {
+    left = Placement(e, type, "%a0")
+    right = Placement(e, type, "%a1")
+    same = Label(e)
+    apart = Label(e)
+    alike = Label(e)
+    differ = Label(e)
+    compared = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {left}, {right}")}, label %{same}, label %{apart}")
+    Open(e, same)
+    Line(e, "  ret i1 true")
+    Open(e, apart)
+    table = Got(e, "extractvalue {Ir(type)} %a0, 1")
+    other = Got(e, "extractvalue {Ir(type)} %a1, 1")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {table}, {other}")}, label %{alike}, label %{differ}")
+    Open(e, differ)
+    Line(e, "  ret i1 false")
+    Open(e, alike)
+    compares = Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 1")}")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {compares}, null")}, label %{differ}, label %{compared}")
+    Open(e, compared)
+    Line(e, "  ret i1 {Got(e, "call i1 {compares}(ptr {left}, ptr {right})")}")
+}

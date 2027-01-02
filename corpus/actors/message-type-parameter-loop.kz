@@ -1,0 +1,20 @@
+// expect: error call-loop at 7
+// rules: U56
+
+// a message that asks for the kind of its type waits as its code for the type does, here for an `int`
+actor Left(Right other) {
+    pub int Ask<T: Crosses>(T x) => match T.Kind {
+        TypeKind.Int => other.Back()
+        else => 0
+    }
+}
+
+actor Right {
+    pub int Back() => 1
+
+    pub int Round(Left one) => one.Ask(1)
+}
+
+r = spawn Right()
+l = spawn Left(r)
+print(r.Round(l))

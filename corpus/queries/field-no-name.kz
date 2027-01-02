@@ -1,0 +1,6 @@
+// expect: error syntax at 6
+// rules: Q7
+
+xs = [1, 2]
+// `x + 1` has no name to take, so the field says its own, `Sum = x + 1`
+print(from x in xs select { x + 1 })

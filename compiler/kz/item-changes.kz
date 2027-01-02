@@ -1,0 +1,371 @@
+// The change of an item of a list or of the value of an entry of a map after `?.`, `groups[key]?.Add(n)` (N5, M5), and of a `data` value at a
+// place that may hold `null` and is known not to (N3), by a `mut` method. An item's place is written `[]at`, with the member after it, the
+// list or the map and the index or the key, which ItemChange made once: ListPlace and MutCall take the place where the change takes it.
+
+// N5: the list or the map that holds the item whose place an expression is, and any other expression as it is.
+Expr ItemsHolder(Expr x) {
+    mut Expr holder = x
+    match x {
+        Call k => {
+            if k.Callee.StartsWith("[]at ") {
+                holder = k.Args[0]
+            }
+        }
+        else => holder = x
+    }
+
+    return holder
+}
+
+// The type of an item of a list or of a map's value, without its `null`; `NoType()` for another type.
+Type HeldPart(Emit e, Type outer) {
+    if IsList(outer) {
+        return Present(e, ItemType(e, outer))
+    }
+
+    return IsMap(outer) ? Present(e, ValueOfMap(e, outer)) : NoType()
+}
+
+// The type of what a change at an item's place changes, `NoType()` for an expression that is no such place.
+Type ItemPlaceType(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Call k => {
+            if k.Callee.StartsWith("[]at ") {
+                type = HeldPart(e, ListTypeOf(e, k.Args[0]))
+            }
+        }
+        else => type = NoType()
+    }
+
+    return type
+}
+
+// N5, M5: whether an expression names a list or a map at a place, a variable, a field of an instance or the end of a path of fields.
+bool HoldsItems(Emit e, Expr x) {
+    if InChain(x) || PropertyOf(e, x) >= 0 {
+        return false
+    }
+
+    end = PathEnd(e, x)
+    if ListOwner(e, x) != "" || MapOwner(e, x) != "" || IsList(end) || IsMap(end) {
+        return true
+    }
+
+    at = Find(e, Root(x))
+    return at >= 0 && (IsList(e.Vars[at].Type) || IsMap(e.Vars[at].Type))
+}
+
+// N5, M5: whether the member `id` after `?.` changes an item of a list or the value of an entry of a map at a place (HoldsItems), a list or
+// a map in it or a `data` value by a `mut` method.
+bool ChangesItem(Emit e, Expr target, string id) {
+    mut type = NoType()
+    match target {
+        Call k => {
+            if k.Callee == "[]" && HoldsItems(e, k.Args[0]) {
+                type = HeldPart(e, ListTypeOf(e, k.Args[0]))
+            }
+        }
+        else => type = NoType()
+    }
+
+    if type == NoType() {
+        return false
+    }
+
+    return (IsList(type) && ChangesList(id)) || (IsMap(type) && (id == "Remove" || id == "Clear")) || MutMethod(e, type, id)
+}
+
+// N9: what the flow knows while an item's place is kept: that no call which can change the list or the map ran since the chain began, one in
+// the item's index or key among them.
+string ItemMark(Emit e, Expr holder) => IsWay(e, holder) ? "{WayMark(e, FromThis(e, holder))}.[]" : "{PathOf(e, holder)}.[]"
+
+// N5: the index or the key of an item, made once, before the arguments: a literal as it is, any other value in a slot of its own, which
+// holds no count, since the region around the chain keeps the value.
+Expr | Fail KeptIndex(Emit e, Call k, Type outer) {
+    mut literal = false
+    match k.Args[1] {
+        Num => literal = true
+        Str => literal = true
+        else => literal = false
+    }
+
+    if literal {
+        return k.Args[1]
+    }
+
+    mut at = Value(NoType(), "", false)
+    if IsMap(outer) {
+        key = KeyOfMap(e, outer)
+        at = Coerce(e, Handed(e, Given(e, k.Args[1], key)), key, LineOf(k.Args[1]))
+    } else {
+        at = Index(e, k.Args[1], k.Line)
+    }
+
+    id = "?at{e.Slots}"
+    slot = Declared(e, id, at.Type, false, 2, k.Line)
+    e.Wrote[id] = TreeText(e, k.Args[1])
+    Line(e, "  store {Ir(at.Type)} {at.Ir}, ptr {slot}")
+    return Name(k.Line, id)
+}
+
+// N5, M5: `groups[key]?.Add(n)`: the item is tested in its place, in a region of its own, so that no count the test took is held where the
+// change runs; behind the test the change is made at the item's place, taken after the arguments (ItemPlace), as the C# emitter's
+// `EmitChainCall` makes it.
+Link | Fail ItemChange(Emit e, Call c, Call k, string id, bool keep, bool whole) {
+    outer = ListTypeOf(e, k.Args[0])
+    mut holder = k.Args[0]
+    mark = ItemMark(e, holder)
+    before = EndsOf(e)
+    mut kind = PathKind(e, holder)
+    if IsWay(e, holder) {
+        // M9, K2: the way to the list or the map is read once too (KeptWay), which other code can change where it reaches a part of it
+        WayKnown(e, holder, k.Line)
+        kind = WayKind(e, holder)
+        holder = KeptWay(e, FromThis(e, holder), true)
+    }
+
+    kept = e.Known.ContainsKey(mark)
+    if !kept && !EndedSince(e, kind, before) {
+        e.Known[mark] = kind
+    }
+
+    at = KeptIndex(e, k, outer)
+    stop = Label(e)
+    done = Label(e)
+    go = Label(e)
+    Enter(e)
+    held = Evaluate(e, Call(k.Line, "[]", [holder, at]), NoType())
+    Askable(e, held, c.Line)
+    none = OfCase(e, held, NullType())
+    Leave(e)
+    Line(e, "  br i1 {none}, label %{stop}, label %{go}")
+    Open(e, go)
+    mut args = c.Args
+    args[0] = Call(k.Line, "[]at {id}", [holder, at])
+    Enter(e)
+    e.Whole = whole
+    made = MemberCall(e, Call(c.Line, ".{id}", args))
+    link = ChainMade(e, c, made, keep, stop, done)
+    if !kept {
+        e.Known.Remove(mark)
+    }
+
+    return link
+}
+
+// N5, M3: the place of an item, or of the value of a key's entry, that the test before the call found there: in the block of the list or
+// the map at its own place (ListPlace, whose errors come first), copied where another value holds it, as the C# emitter's `ItemPlace` and
+// `EntryPlace` give it, and `nullable-unchecked` where a call that can change the list or the map ran since the chain began, in the index or the key or in an argument
+// (ItemMark, N9). `within` takes the block where other code reaches the list or the map while the call that asked for the place runs
+// (IsReached).
+string | Fail ItemPlace(Emit e, Call k, string id, int line, Grounds within) {
+    outer = ListTypeOf(e, k.Args[0])
+    known = e.Known.ContainsKey(ItemMark(e, k.Args[0]))
+    around = within.Around
+    within.Around = true
+    slot = ListPlaceIn(e, k.Args[0], id, line, within)
+    within.Around = around
+    if !known {
+        return ItemEnded(e, k, line)
+    }
+
+    at = Evaluate(e, k.Args[1], NoType())
+    if IsMap(outer) {
+        key = KeyOfMap(e, outer)
+        given = Coerce(e, at, key, LineOf(k.Args[1]))
+        entry = Got(e, "call ptr {OtherHelper(e, "map.entry", outer)}(ptr {slot}, {Ir(key)} {given.Ir})")
+        if IsReached(e, k.Args[0]) {
+            StandsOn(e, within, Value(outer, Got(e, "load ptr, ptr {slot}"), false), true)
+            LiesIn(e, within, ValueOfMap(e, outer), entry)
+        }
+
+        return InnerPlace(e, ValueOfMap(e, outer), entry)
+    }
+
+    item = ItemType(e, outer)
+    position = Position(e, at)
+    CopiedForItem(e, slot, item)
+    block = Got(e, "load ptr, ptr {slot}")
+    reached = IsReached(e, k.Args[0])
+    if reached {
+        StandsOn(e, within, Value(outer, block, false), true)
+    }
+
+    place = Got(e, "getelementptr {Ir(item)}, ptr {ItemsOf(e, block)}, i64 {position}")
+    if reached {
+        LiesIn(e, within, item, place)
+    }
+
+    return InnerPlace(e, item, place)
+}
+
+// Issue K1148: whether other code reaches the list or the map an expression names while a call runs that changes one of its items: one a
+// field of an instance holds, and one on a path from the place a caller gave a `mut` parameter (IsLent).
+bool IsReached(Emit e, Expr holder) {
+    if IsWay(e, holder) {
+        return WayReached(e, holder)
+    }
+
+    if ListOwner(e, holder) != "" || MapOwner(e, holder) != "" {
+        return true
+    }
+
+    root = Find(e, Rooted(e, holder).Split(".")[0])
+    return root >= 0 && IsLent(e, e.Vars[root].Slot)
+}
+
+Fail ItemEnded(Emit e, Call k, int line) => Fail(line, "nullable-unchecked", WithHelp("`{After(k.Callee, 5)}` is read from {Article(Nullable(e, ItemPlaceType(e, k)))} without a check (N2)", EndedHelp(e, k, After(k.Callee, 5))))
+
+// M5, D16: `counts[key]?.Bump(1)`, a `mut` method on an item's place, taken once the arguments ran, as MutCall takes a path's, so that a
+// copy of the list or the map an argument's call keeps stays as it was (M3, issue K891). An argument that names the list or the map is read with a
+// count of its own (NamedAmong), but for the instance whose field holds it, which its variable keeps (IsOwner).
+Value | Fail ItemMut(Emit e, Call c, bool whole, Call k, string name, List<Expr> args) {
+    f = MethodOf(e, c, ItemPlaceType(e, k), name, args)
+    root = IsWay(e, k.Args[0]) ? WayRoot(k.Args[0]) : PathWritten(k.Args[0]).Split(".")[0]
+    alone = (root == "this" || Find(e, root) < 0) && e.Class != ""
+
+    // M7: the change is held to the reads the expression around it holds, as that of a way without the `?.` is (WayMut)
+    way = FromThis(e, Call(k.Line, "[]", k.Args))
+    mut walked = InstanceOnWay(e, way)
+    if !walked && Find(e, WayRoot(way)) >= 0 && WayRefused(e, way, "mut-required", c.Line, "") == null {
+        walked = WayWalked(e, way, c.Line, name, whole && WayRoot(way) == "this")
+    }
+
+    if !whole && !walked {
+        return Unsupported(c.Line, "a call of a `mut` method on an item or an entry in a statement whose expression this compiler does not walk (M7)")
+    }
+
+    counts = NamedAmong(e, args, root, alone, walked)
+    made = CalledAt(e, c, f, args, "", Receiving(Route("", List<Type>(), List<int>()), NoType(), k, counts))
+    if !e.Known.ContainsKey(ItemMark(e, k.Args[0])) {
+        return ItemEnded(e, k, c.Line)
+    }
+
+    return made
+}
+
+// D16, M7: the places among the arguments of those that name the variable `root`, or, where `alone` says so, a field of `this`, whose value a `mut`
+// method changes: each keeps what it read with a count of its own, whatever the method writes, as the C# emitter counts it. One after `mut` is
+// judged where its place is taken (MutArgument), against what the call holds (HeldByChain); a lambda that names it is not read where the walk of the
+// statement (`walked`) did not judge it.
+List<int> | Fail NamedAmong(Emit e, List<Expr> args, string root, bool alone, bool walked = false) {
+    mut counts = List<int>()
+    for i in 0..<args.Count {
+        named = !IsOwner(e, args[i], root) && (Mentions(args[i], root) || (alone && MentionsField(e, args[i])))
+        lambda = IsLambda(Nameless(args[i]))
+        if named && lambda && !walked {
+            return Unsupported(LineOf(args[i]), "a lambda that names the list or the map, given to a `mut` method on an item or an entry")
+        }
+
+        if named && !lambda && AfterMut(args[i]) == null {
+            counts.Add(i)
+        }
+    }
+
+    return counts
+}
+
+// Whether an argument is the variable `root` alone and that is an instance of a class, as `keep` in `keep.Items[0]?.Add(keep)`.
+bool IsOwner(Emit e, Expr given, string root) {
+    at = Find(e, root)
+    match given {
+        Name n => return n.Id == root && at >= 0 && IsClass(e, e.Vars[at].Type)
+        else => return false
+    }
+}
+
+// M5, N3: the type of a place a `mut` method may change (PlaceType), where a value on the way or at the end that may be `null` is known not
+// to be, without its `null`, and an item's (ItemPlaceType).
+Type KnownPlace(Emit e, Expr x) {
+    mut type = ItemPlaceType(e, x)
+    match x {
+        Name => type = PlaceType(e, x)
+        Member m => type = FieldType(e, KnownPlace(e, m.Target), m.Id)
+        else => {
+            if type == NoType() {
+                type = WayType(e, x)
+            }
+        }
+    }
+
+    if HasNull(e, type) && ShownPresent(e, x) {
+        return Behind(e, type)
+    }
+
+    return type
+}
+
+// N9: every value on a path that may be `null` is still known not to be, once the arguments of a `mut` method on it ran; else
+// `nullable-unchecked`, as the C# checker's `NullableStepOnTheWay` and `RanOver` find it. `ran` are the arguments of the call, the value it is
+// called on the first, and none before they ran, where no call ended a check.
+void | Fail StillKnown(Emit e, Expr x, string name, int line, List<Expr> ran) {
+    match x {
+        Member m => StillKnown(e, m.Target, m.Id, line, ran)
+        Call c => {
+            if c.Callee == "[]" && IsWay(e, x) {
+                WayKnown(e, x, line) else { // an item on the way, whose list has to be known too
+                    Fail f => return f.Id == "nullable-unchecked" && ran.Count > 0 ? f with { Text = WithHelp(f.Text, StepHelp(e, x, x, name)) } : f
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    if MayBeNull(e, x) {
+        return Fail(line, "nullable-unchecked", WithHelp("`{name}` is read from {Article(StepIn(e, x))} without a check (N2)", ran.Count == 0 ? "" : TakenHelp(e, ran, x, name)))
+    }
+}
+
+// N2, N9: every value on the way to a place, before its last member, is known not to be `null` (StillKnown).
+void | Fail WayKnown(Emit e, Expr place, int line, List<Expr> ran) {
+    match place {
+        Member m => StillKnown(e, m.Target, m.Id, line, ran)
+        else => {
+        }
+    }
+}
+
+// N9: the same of a path after `mut`, whose place is found once every argument ran: `Two(mut c.Items, Drop(mut c))`.
+void | Fail PathStillKnown(Emit e, Expr lent, List<Expr> ran) {
+    match lent {
+        Member m => StillKnown(e, m.Target, m.Id, m.Line, ran)
+        else => {
+        }
+    }
+}
+
+// M9, N5: the slot of an entry in a block no other value holds, and that block: the block at the place `%a0` is copied first where another
+// value holds it (OwnBlock, `keeps` for a change of the entry where it stands), and the slot is the copy's at the offset the lookup found it at in the block.
+data OwnedSlot(string Block, string At)
+
+OwnedSlot OwnSlot(Emit e, Type type, string block, string slot, string asked, bool keeps) {
+    OwnBlock(e, type, asked, keeps)
+    current = Got(e, "load ptr, ptr %a0")
+    copied = Label(e)
+    take = Label(e)
+    at = NewSlot(e, "ptr")
+    Line(e, "  store ptr {slot}, ptr {at}")
+    // the block found in, where no other value held it
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {current}, {block}")}, label %{take}, label %{copied}")
+    Open(e, copied)
+    offset = Got(e, "sub i64 {Got(e, "ptrtoint ptr {slot} to i64")}, {Got(e, "ptrtoint ptr {block} to i64")}")
+    // the same slot of the copy, at its offset in the block
+    Line(e, "  store ptr {Got(e, "getelementptr i8, ptr {current}, i64 {offset}")}, ptr {at}")
+    Line(e, "  br label %{take}")
+    Open(e, take)
+    return OwnedSlot(current, Got(e, "load ptr, ptr {at}"))
+}
+
+// N5, M3: the place of the value of the key's entry, the key in `%a1`, in the map at the place `%a0`, which the test before the call found
+// there, as the C# emitter's `EntryPlace` gives it.
+void EntryBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    asked = Asked(e)
+    block = Got(e, "load ptr, ptr %a0")
+    hash = KeyHash(e, block, "%a1", k)
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr {block}, {Ir(k)} %a1, i64 {hash})")
+    own = OwnSlot(e, type, block, slot, asked, true)
+    Line(e, "  ret ptr {EntryAt(e, type, own.At, 1)}")
+}

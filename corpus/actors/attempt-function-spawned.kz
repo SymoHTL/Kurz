@@ -1,0 +1,51 @@
+// expect: output
+// | log of a: 1
+// | log of a: 2
+// | IndexOutOfRange
+// | log of a: 1
+// | first of a, b
+// | IndexOutOfRange
+// | first of a, b
+// rules: U47, U71, U12
+
+class Diary(string name) {
+    mut int lines = 0
+
+    pub string Next() {
+        lines = lines + 1
+        return "{name}: {lines}"
+    }
+}
+
+// what an actor lends its block is made in the block, again after each crash, by a function that the `spawn` brought: it crosses once more, with a
+// copy of what its lambda took, and the actor keeps it
+actor Writer(() => string Opens, (int) => string Reads) {
+    mut Diary? log = null
+
+    pub string Write(int crash) {
+        return attempt lend log {
+            here = log ?? Diary(Opens())
+            log = here
+            line = here.Next()
+            return [line][crash]
+        } else {
+            Crashed c => "{c.Reason.Kind}"
+        }
+    }
+
+    pub string Name(int n) => Read(n)
+
+    string Read(int n) => attempt { "first of {Reads(n)}" } else {
+        Crashed c => "{c.Reason.Kind}"
+    }
+}
+
+names = ["a", "b"]
+writer = spawn Writer(() => "log of {names[0]}", n => "{names[n]}, {names[n + 1]}")
+print(writer.Write(0))
+print(writer.Write(0))
+print(writer.Write(1))
+print(writer.Write(0))
+print(writer.Name(0))
+print(writer.Name(1))
+print(writer.Name(0))

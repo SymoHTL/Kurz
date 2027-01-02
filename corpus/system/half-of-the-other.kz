@@ -1,0 +1,13 @@
+// expect: error unknown-name at 8
+// rules: S9
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    halves = client.Split()
+    halves.Reader.Write("the half that reads writes nothing".Bytes)
+}
+
+Main() else {
+    IoError e => print(e)
+}

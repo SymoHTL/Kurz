@@ -1,0 +1,29 @@
+// expect: output
+// | log
+// | 3
+// | 2
+// | 1
+// rules: N9
+
+// neither `print` of a string, `Add` on a list a variable holds nor an assignment of a variable the function declares can set
+// the field to null, so what the test shows holds after each of them
+class Account(mut string? Email)
+
+void Show(Account a) {
+    mut n = 0
+    mut xs = [1]
+    if a.Email != null {
+        print("log")
+        n = a.Email.Bytes.Count
+        xs.Add(n)
+        print(a.Email.Bytes.Count)
+        n = 1
+        if a.Email.Bytes.Count == 3 && xs.Contains(3) && a.Email != "" {
+            print(xs.Count)
+        }
+    }
+
+    print(n)
+}
+
+Show(Account("abc"))

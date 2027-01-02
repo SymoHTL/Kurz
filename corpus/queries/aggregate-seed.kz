@@ -1,0 +1,19 @@
+// expect: output
+// | seed
+// | row 1
+// | row 2
+// | 3
+// rules: Q8
+
+int Seed() {
+    print("seed")
+    return 0
+}
+
+int Row(int x) {
+    print("row {x}")
+    return x
+}
+
+// the start value is made before the first row is read
+print(from x in [1, 2] select Row(x) aggregate Seed(), (a, b) => a + b)

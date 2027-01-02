@@ -1,0 +1,294 @@
+// ---- the line of an error that a copy of a function gives for its type (T33, T37, H8) ---------------------------------------------------
+
+// T33, F-R7: a type that a copy does not read, a `const assert` that fails in one and a secret one would read are told at the call that makes
+// the outermost copy: the first call of the program that leads to the copy with the error. The C# checker makes the copies once it read the code,
+// in the order it read it in (AskerOf), and those of a copy's own calls right after the copy; this compiler makes them in the order in which it
+// writes the code. So a program with such an error is read once more (KindsRead): each call that makes a copy of a function which reads its type
+// is noted (NotesAsker), the copies after one with an error are read on (CopyRead), and the lines come from the notes (CopyLines). A program
+// without such an error is read once, as before.
+
+// The mark of that second reading, the one of a reading of a generic function's text that makes copies (TextCopiesOf), and what a note of a
+// call starts with among those of T34 (Passes), whose names of type parameters start with no such word.
+string KindsMark() => "0 kinds"
+string TextMark() => "0 text copies"
+string AskMark() => "asks "
+
+// Whether an error is one of those told at the outermost copy's call, as every one is that stands on a line of the library (H15), which no program
+// shows.
+bool OfOutermost(Emit e, Fail f) => f.Id == "kind-not-read" || f.Id == "const-assert-failed" || f.Id == "secret-logged" || (f.Id != "" && InStd(e.Files, f.Line))
+
+// Whether a first reading that ended so is followed by a second one, which finds the line of the call: an error of OfOutermost, or the one of a type
+// that has no numbered form (LacksForm).
+bool ReadAgain(Emit e, Fail f) => OfOutermost(e, f) || (f.Id == "no-bytes" && f.Text.EndsWith("has no numbered form (H15)"))
+
+// T33: whether a type argument of a call in the text of a generic function names one of that function's own type parameters.
+bool NamesOwn(Emit e, Generic g, Map<string, string> bound) {
+    for to in g.Types {
+        for own in e.Generics[e.GenericAt[e.Drafting] ?? 0].Types {
+            if NamesType(bound[to] ?? "", own) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// T33: notes which code asks for the copy `made` of a function that reads its type: the copy the call stands in where that reads its type too, else
+// the line of the function it stands in. In the text of a generic function that reads no type a call that names none of its type parameters is one
+// the C# checker makes a copy for, whether any code calls the function or not (TextCopies); elsewhere the second reading alone needs the notes.
+void NotesAsker(Emit e, Generic g, Map<string, string> bound, string made, int line) {
+    if !g.Reads || (e.Drafting == "" && !e.CountAt.ContainsKey(KindsMark())) {
+        return
+    }
+
+    mut from = "{e.CountAt["in body"] ?? 0}"
+    if e.Drafting != "" {
+        text = e.Generics[e.GenericAt[e.Drafting] ?? 0]
+        if text.Reads || IsTemplate(text.Of) || NamesOwn(e, g, bound) {
+            return
+        }
+    } else if e.Bound.ContainsKey("0 copy") && ThisCopy(e).Reads {
+        from = ThisCopy(e).Of.Id
+    }
+
+    e.Passed.Add(Passes("{AskMark()}{from}", "{AskMark()}{made}", false, line))
+}
+
+// The body of a copy. In the second reading one with an error told at the outermost copy's call is noted under the copy's name, and what the
+// reading of its body left is taken back, so that the copies after it are read.
+void | Fail CopyRead(Emit e, Copy copy) {
+    if !e.CountAt.ContainsKey(KindsMark()) {
+        EmitFunction(e, copy.Of)
+        return
+    }
+
+    before = BeforeFunction(e)
+    mut met = Fail(0, "", "")
+    match EmitFunction(e, copy.Of) {
+        Fail x => met = x
+        else => return
+    }
+
+    within = met.Id != "" && InStd(e.Files, met.Line)
+    if !within && (!OfOutermost(e, met) || met.Line != copy.Line) {
+        return met
+    }
+
+    Grown(e, before)
+    Rewound(e, before)
+    e.Wrongs.Add(Fail(copy.Line, met.Id, within ? "{copy.Of.Id}\n`{copy.Of.Id}`: {met.Text}" : "{copy.Of.Id}\n{met.Text}"))
+}
+
+// T33: the copies that the texts of generic functions ask for and no code of the program makes, since none calls those functions.
+void | Fail TextCopies(Emit e) {
+    mut read = Map<string, int>()
+    asked = e.Passed
+    for p in asked {
+        if !p.To.StartsWith(AskMark()) || read.ContainsKey(p.From) || e.CopyAt.ContainsKey(After(p.To, AskMark().Bytes.Count)) {
+            continue
+        }
+
+        read[p.From] = 1
+        for g in e.Generics {
+            if p.From == "{AskMark()}{g.Of.Line}" {
+                TextCopiesOf(e, g)
+            }
+        }
+    }
+}
+
+// T33: the copies the text of one generic function asks for, and those their code asks for, read on a copy of the emitter's state of which the
+// module keeps nothing, as those of a keyword's template are (TemplateKind).
+void | Fail TextCopiesOf(Emit e, Generic g) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    draft = Saved(e)
+    Limited(draft, g)
+    HoldConstants(g, mut bound)
+    text = OnText(draft, g, bound)
+    draft.Drafting = g.Of.Id
+    draft.Bound = bound
+    draft.Copies = List<Copy>()
+    draft.CopyAt = Map<string, int>()
+    draft.CountAt[TextMark()] = 1
+    EmitFunction(draft, text) else {
+        Fail => return // of the text itself, which was read before (Draft)
+    }
+    draft.Drafting = ""
+    mut at = 0
+    while at < draft.Copies.Count {
+        copy = draft.Copies[at]
+        formless = LacksForm(draft, copy)
+        if formless.Id != "" {
+            if !e.CountAt.ContainsKey(KindsMark()) {
+                return formless
+            }
+
+            draft.Wrongs.Add(formless with { Text = "{copy.Of.Id}\n{formless.Text}" })
+            at = at + 1
+            continue
+        }
+
+        DraftOfReader(draft, draft.Generics[TemplateOf(draft, copy.Of)], copy)
+        draft.Bound = copy.Bound
+        draft.Bound["0 copy"] = copy.Of.Id
+        CopyRead(draft, copy)
+        at = at + 1
+    }
+
+    if e.CountAt.ContainsKey(KindsMark()) {
+        e.Passed = draft.Passed
+        e.Wrongs = draft.Wrongs
+    }
+}
+
+// The second reading of a program whose first one ended in a copy with `first`: every such error at its line, one that two copies tell alike once, or
+// `first` alone where this reading meets none.
+Fail KindsRead(ProgramRead r, Fail first, Errors errors) {
+    mut e = Started(r)
+    e.CountAt[KindsMark()] = 1
+    match Generated(e, r.Program, r.Seed) {
+        Bytes => errors.All = List<Fail>()
+        Fail => errors.All = OnceEach(CopyLines(e))
+    }
+
+    errors.Unread = e.Lints
+
+    if errors.All.Count == 0 {
+        errors.All = [first]
+    }
+
+    return errors.All[0]
+}
+
+// Where code that makes a copy stands in the order the C# checker reads the program in: the kind of the code, the first line of a function of its
+// name, whose others are read right after it, its own line, and the place of the note.
+data Asker(int Kind, int First, int Line, int Note)
+
+// The name of a function without what tells it from another of its name and without type arguments.
+string GroupOf(Function f) => f.Id.Contains(".") ? "{Stem(OwnerOf(f))}.{Stem(MemberName(f)).Split("#")[0]}" : Stem(f.Id).Split("#")[0]
+
+// The code of the names that uses of a keyword make (MakingNode) is read before every function; then come the functions, the methods of `data` types
+// and unions, the tests, the methods of the classes, their constructors, the blocks after the names of actors (CrashNode) and the top-level code.
+Asker AskerOf(Emit e, int line, int note) {
+    if line <= MakingNode(0) {
+        return Asker(0, -line, 0, note)
+    }
+
+    if line <= 0 {
+        return Asker(line < 0 ? 6 : 7, -line, 0, note)
+    }
+
+    mut all = e.Functions
+    for g in e.Generics {
+        all.Add(g.Of)
+    }
+
+    mut group = ""
+    mut kind = 3
+    for f in all {
+        if f.Line == line && group == "" {
+            group = GroupOf(f)
+            owner = OwnerOf(f)
+            classes = (e.Blocks[owner] ?? 0) >= 3 || IsActor(e, owner)
+            kind = !f.Id.Contains(".") ? 1 : !classes ? 2 : IsConstructor(f) ? 5 : 4
+        }
+    }
+
+    mut first = line
+    for f in all {
+        if group != "" && f.Line < first && GroupOf(f) == group {
+            first = f.Line
+        }
+    }
+
+    return Asker(kind, first, line, note)
+}
+
+// What stands for the line of a note whose call stands in a copy, whose name starts with no digit and no sign.
+int InCopy() => -2000000000
+
+bool AsksBefore(Asker a, Asker b) {
+    if a.Kind != b.Kind {
+        return a.Kind < b.Kind
+    }
+
+    if a.First != b.First {
+        return a.First < b.First
+    }
+
+    return a.Line != b.Line ? a.Line < b.Line : a.Note < b.Note
+}
+
+// The errors of the second reading, each at the line of the first call that leads to its copy, with the copy that call makes named first in its
+// text; one no note leads to stays at the line it had. A copy that the texts of two functions reach has its error once.
+List<Fail> CopyLines(Emit e) {
+    mut roots = List<Asker>()
+    for i in 0..<e.Passed.Count {
+        p = e.Passed[i]
+        if !p.To.StartsWith(AskMark()) {
+            continue
+        }
+
+        line = int.Parse(After(p.From, AskMark().Bytes.Count)) else { ParseError x => InCopy() }
+        if line == InCopy() {
+            continue
+        }
+        asker = AskerOf(e, line, i)
+        mut at = roots.Count
+        while at > 0 && AsksBefore(asker, roots[at - 1]) {
+            at = at - 1
+        }
+
+        roots.Insert(at, asker)
+    }
+
+    mut led = Map<string, int>() // of each copy, the note of the call that leads to it
+    for root in roots {
+        start = e.Passed[root.Note].To
+        if led.ContainsKey(start) {
+            continue
+        }
+
+        led[start] = root.Note
+        mut met = [start]
+        mut at = 0
+        while at < met.Count {
+            for p in e.Passed {
+                if p.From == met[at] && !led.ContainsKey(p.To) {
+                    led[p.To] = root.Note
+                    met.Add(p.To)
+                }
+            }
+
+            at = at + 1
+        }
+    }
+
+    mut all = List<Fail>()
+    mut told = Map<string, int>()
+    for f in e.Wrongs {
+        copy = f.Text.Split("\n")[0]
+        if told.ContainsKey(copy) {
+            continue
+        }
+
+        told[copy] = 1
+        text = After(f.Text, copy.Bytes.Count + 1)
+        note = led["{AskMark()}{copy}"] ?? -1
+        if note < 0 {
+            all.Add(Fail(f.Line, f.Id, text))
+            continue
+        }
+
+        first = e.Passed[note]
+        named = text.Split("`: ")[0]
+        all.Add(Fail(first.Line, f.Id, "`{WrittenCopy(After(first.To, AskMark().Bytes.Count))}{After(text, named.Bytes.Count)}"))
+    }
+
+    return all
+}

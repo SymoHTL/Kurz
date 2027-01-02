@@ -1,0 +1,39 @@
+// expect: output
+// | shapes: true 3
+// | tree: true
+// | boxed: true
+// | pair: true
+// | another type: true
+// rules: H14
+
+data Shape(string Name)
+data Marked<T>(T Mark) : Shape
+data Circle(double Radius) : Shape
+
+data Node<T>(T Value, Node<T>? Next)
+
+data Box<T>(T Item)
+union Tree(int, Box<Tree>, List<Tree>)
+
+// a value written and read, as text beside the value's own
+bool Same<T>(T value) => match SameBuild.Read<T>(SameBuild.Write(value)) {
+    T read => "{read}" == "{value}"
+    OtherBuild => false
+    Invalid => false
+}
+
+// each instance of a generic type that derives stands beside the other types of the relation
+List<Shape> shapes = [Marked("a", 1), Marked("b", ["one", "two"]), Circle("c", 1.5)]
+print("shapes: {Same(shapes)} {shapes.Count}")
+
+// one that holds itself, by its fields or by its type argument
+print("tree: {Same(Node("one", Node("two", null)))}")
+Tree tree = Box<Tree>([1, Box<Tree>(2)])
+print("boxed: {Same(tree)}")
+
+// one instance is no other
+print("pair: {Same([Marked("a", 1L)])}")
+match SameBuild.Read<Marked<int>>(SameBuild.Write(Marked("a", 1L))) {
+    Invalid => print("another type: true")
+    else => print("another type: false")
+}

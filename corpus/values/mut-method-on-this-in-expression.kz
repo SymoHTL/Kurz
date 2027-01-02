@@ -1,0 +1,55 @@
+// expect: output
+// | ab b! b!
+// | 6 4
+// | 3 Unit { Name = u, N = 3 } 8 [Unit { Name = v, N = 8 }, Unit { Name = w, N = 2 }]
+// | 8 10 [4, 4] 4
+// | Yard { S = b!, N = 10, Main = Unit { Name = u, N = 4 }, Units = [Unit { Name = v, N = 8 }, Unit { Name = w, N = 4 }], Xs = [4, 4] }
+// | Yard { S = a, N = 1, Main = Unit { Name = u, N = 1 }, Units = [Unit { Name = v, N = 5 }, Unit { Name = w, N = 2 }], Xs = [4] }
+// rules: M7
+
+// a `mut` method of a `data` type calls others on `this`, on a field of its own and on an item of a list of its own inside an expression, where the
+// expression holds nothing that the call changes: a text made before it, a number read before it, and a field read after it
+data Unit(string Name, int N) {
+    pub mut int Add(int n) {
+        N = N + n
+        return N
+    }
+}
+
+data NotFound
+
+int | NotFound Find(int k) => k == 1 ? k : NotFound
+
+data Yard(string S, int N, Unit Main, List<Unit> Units, List<int> Xs) {
+    pub mut string Put(string s) {
+        S = s
+        return S
+    }
+
+    pub mut int Up(int n) {
+        N = N + n
+        return N
+    }
+
+    pub mut void Go() {
+        print("{Put("{S}b")} {Put("b!")} {S}")
+        print("{Up(1) + Up(2)} {N}")
+        print("{Main.Add(2)} {Main} {Units[0].Add(Main.N)} {Units}")
+        x = 1 + (Find(2) else {
+            NotFound => {
+                Up(1)
+                Xs.Add(Main.Add(1))
+                Units[1].Add(Xs.Count)
+                N = N * 2
+                7
+            }
+        })
+        print("{x} {N} {Xs} {Units[1].N}")
+    }
+}
+
+mut yard = Yard("a", 1, Unit("u", 1), [Unit("v", 5), Unit("w", 2)], [4])
+before = yard
+yard.Go()
+print(yard)
+print(before)

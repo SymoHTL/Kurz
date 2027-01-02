@@ -1,0 +1,13 @@
+// expect: error redeclared at 7
+// rules: F16
+
+count = 3
+
+void Show() {
+    for count in 1..2 {
+        print(count)
+    }
+}
+
+Show()
+print(count)

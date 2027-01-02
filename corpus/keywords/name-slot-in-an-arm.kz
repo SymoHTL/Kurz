@@ -1,0 +1,85 @@
+// expect: output
+// | 5
+// | 2
+// | 4
+// | zero
+// | 5
+// | 7
+// | 8
+// | 8
+// | 1
+// | 1
+// | 9
+// allow: keywords
+// rules: J7
+
+// a template declares the name a use gives in an arm, in an `attempt`, in a lambda and beside a `parallel` block
+keyword hold <int n> as <name v> <block body> {
+    match n {
+        5 => {
+            v = n
+            body
+        }
+        else => print(2)
+    }
+}
+
+keyword each <name v> in <List<int> xs> <block body> {
+    for y in xs {
+        match y {
+            0 => print("zero")
+            else => {
+                v = y
+                body
+            }
+        }
+    }
+}
+
+keyword tried <int n> as <name v> <detached block body> {
+    attempt {
+        v = n
+        body
+    } else {
+        Crashed => print(0)
+    }
+}
+
+keyword twice <int n> as <name v> <detached block body> {
+    f = () => {
+        v = n
+        body
+    }
+    f()
+    f()
+}
+
+keyword beside <int n> as <name v> <block body> {
+    parallel {
+        print(1)
+        print(1)
+    }
+    if n > 1 {
+        v = n
+        body
+    }
+}
+
+hold 5 as w {
+    print(w)
+}
+hold 6 as w {
+    print(w)
+}
+each q in [4, 0, 5] {
+    print(q)
+}
+tried 7 as t {
+    print(t)
+}
+twice 8 as d {
+    print(d)
+}
+beside 9 as b {
+    print(b)
+}

@@ -1,0 +1,8 @@
+// expect: error kind-not-read at 8
+// rules: T33
+
+data KeyAttribute : Attribute
+
+data Tag<V>(V.FieldType<KeyAttribute> Key)
+
+data Page(Tag<int> Of)

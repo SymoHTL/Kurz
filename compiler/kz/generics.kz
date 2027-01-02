@@ -1,0 +1,2462 @@
+// ---- generic functions and `data` types (T19, T27, T34) -------------------------------------------------------------------------------------------
+
+// T19: a function with type parameters. Its body is emitted once for each list of type arguments a program gives it (Copy), as Rust and the
+// C# compiler make one copy of the code for each, with no copy of the syntax: every written type goes through Resolve by its name, which
+// reads a type parameter in the table of the copy (`Bound`).
+// A generic `data` type (`Data`) stands as the function that makes a value of it: its fields are the parameters, and its result is the type.
+// Its limits stand as parameters do, each by the name of its type parameter (Limits). One that `Reads` its type (T33) is checked in its copies
+// alone; `Words` are the words of its text, which name what it calls (MayRead). Those of its type parameters that hold a constant (T35)
+// stand in `Constants` too, and such a function is checked in its copies alone. A class (K1) stands as a `data` type does, with its methods
+// (`Members`) and the class on its text (`Whole`), whose `Class` is false for every other template (generic-classes.kz). A `data` type has the
+// methods of its body (D16) in `Members` too, each of which stands beside it as a function with its type parameters (generic-data.kz).
+data Generic(Function Of, List<string> Types, bool Data, List<Param> Limits, bool Reads, List<string> Words, List<ConstantParam> Constants, List<Function> Members, Record Whole)
+
+// A copy of a generic function: the function with the types of its parameters and its result, named `Pick<int>`, and the type each type
+// parameter stands for, by its name; the line of the call outside every copy that led to it, the place of the copy whose code calls it, -1
+// for none, how many copies stand between that call and it, and whether it reads its type (T33, T34).
+data Copy(Function Of, Map<string, string> Bound, int Line, int Parent, int Depth, bool Reads)
+
+// T34: a call in the body of a generic function that gives a type parameter of the function it calls, `To`, a type that names one of its own,
+// `From`, inside a larger one where it `Grows`; each is named by its function, `Pick T`.
+data Passes(string From, string To, bool Grows, int Line, string Given = "")
+
+// T19: the type parameters of a function, `<T, U: Shape + Named>`, their limits put into `limits` and those that hold a constant into
+// `constants` (T35); another sign after a limit, and one without a default after one with a default, is `syntax`, and a name written twice
+// `redeclared` at the later one (V9).
+List<string> | Fail ParseTypeParameters(Cursor c, mut List<Param> limits, mut List<ConstantParam> constants) {
+    Take(c)
+    mut names = List<string>()
+    mut defaulted = false
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        // T35: `const` before a type is the word of a parameter that holds a constant, and a name elsewhere, `<const>`
+        if IsWord(Peek(c), "const") && PeekAt(c, 1).Kind != Tk.Sign && PeekAt(c, 1).Kind != Tk.Glued {
+            p = ParseConstantParam(c)
+            if Has(names, p.Id) {
+                return Twice(p.Line, p.Id)
+            }
+
+            names.Add(p.Id)
+            constants.Add(p)
+            if defaulted && p.Default == "" {
+                return Fail(p.Line, "syntax", NoDefault(p.Id))
+            }
+
+            defaulted = p.Default != ""
+            SkipNewlines(c)
+            after = Take(c)
+            more = !IsSign(after, ">")
+            if more && !IsSign(after, ",") {
+                return Expected(c, after, "`,` or `>`")
+            }
+
+            continue
+        }
+
+        name = Take(c)
+        if !IsName(name) {
+            return NoName(c, name, "a type parameter")
+        }
+
+        MarksParameter(c, name)
+        if defaulted {
+            return Fail(name.Line, "syntax", NoDefault(name.Text))
+        }
+
+        if Has(names, name.Text) {
+            return Twice(name.Line, name.Text)
+        }
+
+        names.Add(name.Text)
+        SkipNewlines(c)
+        mut separator = Take(c)
+        limited = IsSign(separator, ":")
+        mut joined = limited
+        while joined {
+            SkipNewlines(c)
+            line = Peek(c).Line
+            limits.Add(Param(line, ParseType(c), name.Text, false))
+            SkipNewlines(c)
+            separator = Take(c)
+            joined = IsSign(separator, "+")
+        }
+
+        if IsSign(separator, ">") {
+            more = false
+        } else if !IsSign(separator, ",") && separator.Text.StartsWith(">") {
+            return Unsupported(separator.Line, "{Describe(separator)} after a type parameter or its limit (T19)")
+        } else if !IsSign(separator, ",") {
+            return Expected(c, separator, "`>`")
+        }
+    }
+
+    return names
+}
+
+// T19, L9: marks a type parameter that starts with a small letter as the name of a type in the rest of its declaration, as Typing marks a type of the file: up to
+// the end of the line that closes the declaration's last brace, or of its one line, and the lines that an operator at their end or a clause of a contract joins to it.
+void MarksParameter(Cursor c, Token name) {
+    if IsCapital(name) {
+        return
+    }
+
+    mut deep = 0
+    mut at = c.Pos
+    while at < c.Tokens.Count && deep >= 0 {
+        t = c.Tokens[at]
+        if IsSign(t, "\{") {
+            deep = deep + 1
+        } else if IsSign(t, "}") {
+            deep = deep - 1
+        } else if t.Kind == Tk.Newline && deep == 0 && !DeclarationGoesOn(c, at) {
+            return
+        } else if IsWord(t, name.Text) && !IsSign(c.Tokens[at - 1], ".") && !IsSign(c.Tokens[at - 1], "?.") {
+            c.Tokens[at] = t with { Typed = true }
+        }
+
+        at = at + 1
+    }
+}
+
+// Whether a declaration goes on over the line's end at a place outside of its braces: a sign that closes nothing stands before it, or a clause after it.
+bool DeclarationGoesOn(Cursor c, int at) {
+    before = c.Tokens[at - 1]
+    mut after = at
+    while c.Tokens[after].Kind == Tk.Newline {
+        after = after + 1
+    }
+
+    clause = IsWord(c.Tokens[after], "requires") || IsWord(c.Tokens[after], "ensures")
+    return clause || ((before.Kind == Tk.Sign || before.Kind == Tk.Glued) && !Has([")", "]", "}", ">", "?"], before.Text))
+}
+
+Fail Twice(int line, string name) => Fail(line, "redeclared", "the type parameter `{name}` is declared already (V9, T19)")
+
+// The mark, among the words of a generic function, of a type parameter read as a type; no word of a file holds a space.
+string AsType() => "0 as type"
+
+// T19, V10: a member named through a type parameter itself: a `static` one of its class limit, which no compiler of this build reads (issue K605),
+// or none, since an interface's `static` member is not read.
+Fail NoStatic(Emit e, string name, string id, int line) {
+    // a class with a base or with derived classes has no `static` member in this build (K18), so the limit alone is asked
+    limit = TheRecord(e, name).Kin.Base
+    method = FindFunction(e, "{limit}.{id}")
+    if limit != "" && (e.StaticAt.ContainsKey("{limit}.{id}") || (method >= 0 && IsStatic(e.Functions[method]))) {
+        return Unsupported(line, "the `static` member `{id}` of the limit `{limit}`, reached through `{name}` (T19)")
+    }
+
+    if IsTypeMember(id) || id == "Cases" {
+        // T33: the function's body reads its type in the copies, and no default value does
+        return Unsupported(line, "`{name}.{id}` in a default value (T33)")
+    }
+
+    return Fail(line, "unknown-name", id == "From" ? "`{name}.From` names no `static` member of a limit of `{name}`, and gives the value of an `enum` or a `flags` type by its number only in a function that reads its type, by `{name}.Kind`, or passes `{name}` to one that does (V10, T19, T33)" : "`{name}.{id}` names no `static` member of a limit of `{name}` (V10, T19)")
+}
+
+string NoDefault(string name) => "the type parameter `{name}` without a default follows one with a default (T35)"
+
+// T19: a generic function of the file; one whose tokens name a member of a type parameter reads its type (T33), as one with a constant
+// type parameter or a `const assert` does, which its copies alone know (T35, T37). `holder` is the type of a method, as in ParseFunction.
+Generic | Fail ParseGeneric(Cursor c, string holder = "") {
+    start = c.Pos
+    typeToken = Peek(c)
+    result = ParseResult(c)
+    name = Take(c)
+    if !IsName(name) {
+        return DeclaresPrint(name) ? PrintDeclared(name) : NoName(c, name, "a name after the type")
+    }
+
+    mut limits = List<Param>()
+    mut constants = List<ConstantParam>()
+    names = ParseTypeParameters(c, mut limits, mut constants)
+    if !IsSign(Peek(c), "(") {
+        return Expected(c, Peek(c), "`(`")
+    }
+
+    // the type parameters that stand for a type
+    mut types = List<string>()
+    for n in names {
+        mut constant = false
+        for p in constants {
+            constant = constant || p.Id == n
+        }
+
+        if !constant {
+            types.Add(n)
+        }
+    }
+
+    around = c.Constants
+    for p in constants {
+        c.Constants = "{c.Constants} {p.Id}"
+    }
+
+    f = FunctionOf(c, typeToken, result, name, holder)
+    c.Constants = around
+    read = Reading(c, start, c.Pos, names, types, constants.Count > 0)
+    return Generic(f, names, false, limits, read.Reads, read.Words, constants, List<Function>(), NoClass())
+}
+
+// What the text of generic code says of the types it is copied for: whether it reads one, and its words (Generic).
+data TextRead(bool Reads, List<string> Words)
+
+// T33, T37: the text of generic code from the token at `start` up to the one at `end`, whose type parameters are the `names`, those among them
+// that stand for a type the `types`; one with a constant type parameter reads its type (`constant`, T35).
+TextRead | Fail Reading(Cursor c, int start, int end, List<string> names, List<string> types, bool constant) {
+    mut reads = constant
+    mut asserted = 0 // the open groups at the token within a `const assert(`, and one more, else 0
+    mut asType = 0 // the line of a type parameter read as a type, before a member that reads no type or a call's `(`
+    mut words = List<string>()
+    for i in start..<end {
+        t = c.Tokens[i]
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+        }
+
+        if IsWord(t, "const") && IsWord(c.Tokens[i + 1], "assert") {
+            reads = true
+            asserted = 1
+        }
+
+        if IsWord(t, "Map") && IsSign(c.Tokens[i + 1], "<") && !(i > start && IsSign(c.Tokens[i - 1], ".")) {
+            words.AddRange(KeyWritten(c, i + 2, end, types))
+        }
+
+        if ReadsType(c.Tokens, i, types) || IsWord(t, "SameBuild") {
+            reads = true // H14: some types alone have bytes, so that a call of `SameBuild` is checked in the copies too
+        } else if t.Kind == Tk.Word && Has(names, t.Text) && (IsSign(c.Tokens[i + 1], ".") || IsSign(c.Tokens[i + 1], "(")) && !NamesFrom(c.Tokens, i, types) {
+            asType = t.Line
+        }
+
+        if t.Kind == Tk.Template {
+            held = HoleWords(t)
+            words.AddRange(held)
+            for k in 0..<held.Count {
+                // T37: the text of a `const assert` names the type
+                reads = reads || (asserted > 0 && Has(types, held[k]))
+            }
+
+            read = asserted > 0 ? 0 : HoleReads(t, types)
+            reads = reads || read == 2
+            asType = read == 1 ? t.Line : asType
+        }
+
+        if asserted > 0 && IsSign(t, "(") {
+            asserted = asserted + 1
+        } else if asserted > 0 && IsSign(t, ")") {
+            asserted = asserted > 2 ? asserted - 1 : 0
+        }
+    }
+
+    if asType > 0 && reads {
+        return Unsupported(asType, "a type parameter read as a type in generic code that reads its type (T33)")
+    }
+
+    if asType > 0 {
+        words.Add(AsType()) // read where the body is checked on its text (Draft)
+    }
+
+    words.AddRange(CalledNames(c.Tokens, start, end))
+    words.AddRange(TypesWritten(c.Tokens, start, end, types))
+    return TextRead(reads, words)
+}
+
+// M9, T19: a mark among the words of generic code for the key of a map written at the token, where it names a type parameter: the map's line and
+// the key's type as it is written, which a function that reads its type needs, since its body is checked in its copies alone (KeyOnText); no
+// word of a file holds a space. A method may have the name `Map`: one type argument, or an argument or a parameter after them, which a map's
+// constructor does not take, is no map.
+List<string> KeyWritten(Cursor c, int start, int end, List<string> types) {
+    tokens = c.Tokens
+    mut named = false
+    mut open = 0
+    mut key = true
+    for i in start..<end {
+        t = tokens[i]
+        if open == 0 && IsSign(t, ",") {
+            key = false
+        }
+
+        if IsSign(t, "<") || IsSign(t, "(") {
+            open = open + 1
+        } else if IsSign(t, ">") || IsSign(t, ")") {
+            open = open - 1
+        } else if IsSign(t, ">>") {
+            open = open - 2
+        } else if key && t.Kind == Tk.Word && Has(types, t.Text) {
+            named = true
+        }
+
+        if open < 0 {
+            method = key || (open == -1 && IsSign(tokens[i + 1], "(") && !IsSign(tokens[i + 2], ")"))
+            if method || !named {
+                return List<string>()
+            }
+
+            written = ParseType(Cursor(tokens, start, t.Line, false, List<string>(), 0, c.Words, 0, Map<string, int>(), List<Block>(), List<Generic>())) else {
+                Fail => {
+                    return List<string>() // the body's own reading says what is wrong with it
+                }
+            }
+            return ["0 key {tokens[start - 2].Line} {TypeName(written)}"]
+        }
+    }
+
+    return List<string>()
+}
+
+// T19: a generic `data` type of the file, `data Pair<A, B>(A First, B Second)`, and after it the templates of the methods of its body (D16,
+// MethodTemplates); one with no fields or with a base, and a field in its body, are not read.
+List<Generic> | Fail ParseGenericData(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    mut limits = List<Param>()
+    mut constants = List<ConstantParam>()
+    names = ParseTypeParameters(c, mut limits, mut constants)
+    if constants.Count > 0 {
+        return Unsupported(constants[0].Line, "a type parameter that holds a constant, of a `data` type (T35)")
+    }
+
+    mut fields = List<Field>()
+    if IsSign(Peek(c), "(") {
+        fields = PrimaryFields(c, name.Text)
+    } else if !EndsHead(Peek(c)) {
+        return Past(Peek(c))
+    }
+
+    mut parameters = List<Param>()
+    for f in fields {
+        parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
+    }
+
+    mut of = NoClass()
+    if IsSign(Peek(c), ":") {
+        above = BaseRead(c)
+        opens = c.Pos
+        if IsSign(Peek(c), "\{") {
+            Take(c)
+            SkipNewlines(c)
+            if !IsSign(Peek(c), "}") {
+                return Unsupported(Peek(c).Line, "the body of a generic `data` type with a base (D6, D16, T19)")
+            }
+
+            c.Pos = opens
+        }
+
+        of = of with { Line = word.Line, Id = name.Text, Kin = NoKin() with { Base = above.Text, Line = above.Line, Own = fields } }
+    }
+
+    start = c.Pos
+    mut methods = List<Function>()
+    if IsSign(Peek(c), "\{") {
+        // K7: no type derives from a generic one, and one with a base has no body, so `virtual` before a method changes nothing
+        mut virtuals = List<string>()
+        mut overrides = List<string>()
+        DataBody(c, name.Text, false, mut fields, mut methods, mut virtuals, mut overrides) else {
+            // the C# checker reads no field of the body, one without `=` among them
+            Fail f => return f.Id == "field-unassigned" ? Unsupported(f.Line, "a field in the body of a generic `data` type (D16, T19)") : f
+        }
+
+        if fields.Count > parameters.Count {
+            return Unsupported(fields[parameters.Count].Line, "a field in the body of a generic `data` type (D16, T19)")
+        }
+
+        for f in methods {
+            if IsStatic(f) && f.Own > 0 {
+                return Unsupported(f.Line, "a `static` method with type parameters of its own, of a generic `data` type (D16, K7, T19)")
+            }
+        }
+    }
+
+    if !Ends(Peek(c)) {
+        return EndsHead(Peek(c)) || IsWord(Peek(c), "equal") ? Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the fields of a generic `data` type") : Past(Peek(c))
+    }
+
+    whole = Named("{name.Text}<{string.Join(", ", names)}>")
+    mut made = [Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true, limits, false, List<string>(), constants, methods, of)]
+    made.AddRange(MethodTemplates(c, start, whole, methods, names, limits))
+    return made
+}
+
+// Whether the head of a type may go on or end with the token: its body, its base or the end of its line.
+bool EndsHead(Token t) => Ends(t) || IsSign(t, "\{") || IsSign(t, ":")
+
+// T19, T20, T35: how many tokens type arguments that start here stand on, `<int, string>` and `<64>` before a `(`, as the C# parser tells them from a
+// comparison; none where no such list starts.
+int ArgumentsLength(Cursor c, int ahead) {
+    n = ListedLength(c, ahead, true)
+    return n > 0 && IsSign(PeekAt(c, ahead + n), "(") ? n : 0
+}
+
+// V10, R15: how many tokens the type arguments of a type's name stand on in front of a member and its `(`, `T<int>.Nope()`, of types alone, as the C#
+// parser tells them from a comparison; none where no such list starts.
+int ArgumentsBeforeMember(Cursor c, int ahead) {
+    n = ListedLength(c, ahead, false)
+    return n > 0 && IsSign(PeekAt(c, ahead + n), ".") && PeekAt(c, ahead + n + 1).Kind == Tk.Word && IsSign(PeekAt(c, ahead + n + 2), "(") ? n : 0
+}
+
+// How many tokens a list between `<` and `>` stands on that can be type arguments, whatever follows it, with constants among them or without.
+int ListedLength(Cursor c, int ahead, bool constants) {
+    if !IsSign(PeekAt(c, ahead), "<") {
+        return 0
+    }
+
+    mut n = ahead + 1
+    mut more = true
+    while more {
+        mut inner = constants ? ConstantLength(c, n) : 0
+        if inner == 0 {
+            inner = TypeLength(c, n)
+        }
+
+        if inner == 0 && IsName(PeekAt(c, n)) {
+            // a name of no type, which the list holds all the same: `f(a < 64, c > (d))` is a call of `a<64, c>`; or `t.K`, the type argument of a use (UsesCounted)
+            inner = NamesUse(c, n) ? 3 : 1
+        }
+
+        if inner == 0 {
+            return 0
+        }
+
+        n = n + inner + 1
+        more = IsSign(PeekAt(c, n - 1), ",")
+    }
+
+    return IsSign(PeekAt(c, n - 1), ">") ? n - ahead : 0
+}
+
+// The name of a call with its type arguments, `Pick<int, string>`, whose arguments ArgumentsLength or ArgumentsBeforeMember found.
+string | Fail WithArguments(Cursor c, string name) {
+    mut names = List<string>()
+    mut separator = Take(c)
+    while !IsSign(separator, ">") {
+        if ConstantLength(c, 0) > 0 {
+            names.Add(ParseConstant(c))
+        } else {
+            names.Add(TypeName(ParseType(c)))
+        }
+
+        separator = Take(c)
+    }
+
+    return "{name}<{string.Join(", ", names)}>"
+}
+
+// The parts of a list of written types between the commas that stand outside the brackets of the types in it.
+List<string> TypeParts(string text) {
+    mut parts = List<string>()
+    mut depth = 0
+    mut start = 0
+    bytes = text.Bytes
+    for i in 0..<bytes.Count {
+        b = bytes[i]
+        if b == 60 || b == 40 {
+            depth = depth + 1
+        } else if b == 62 || b == 41 {
+            depth = depth - 1
+        } else if b == 44 && depth == 0 {
+            parts.Add(text.Substring(start, i - start))
+            start = i + 2
+        }
+    }
+
+    parts.Add(text.Substring(start, bytes.Count - start))
+    return parts
+}
+
+// Whether a byte stands in a word of a written type, the mark before the name of a folder's type among them (MarkedWord).
+bool InTypeWord(byte b) => (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122) || b >= 128 || b == 1
+
+// Whether a written type names the word, whole and not as a part of another word.
+bool NamesType(string written, string word) {
+    mut at = List<byte>()
+    for b in written.Bytes {
+        if InTypeWord(b) {
+            at.Add(b)
+        } else {
+            if string.FromUtf8Lossy(at) == word {
+                return true
+            }
+
+            at = List<byte>()
+        }
+    }
+
+    return string.FromUtf8Lossy(at) == word
+}
+
+// The words of a written type, each as often as it stands there.
+List<string> WordsOfType(string written) {
+    mut found = List<string>()
+    mut at = List<byte>()
+    for b in "{written} ".Bytes {
+        if InTypeWord(b) {
+            at.Add(b)
+        } else if at.Count > 0 {
+            found.Add(string.FromUtf8Lossy(at))
+            at = List<byte>()
+        }
+    }
+
+    return found
+}
+
+bool NamesAny(string written, List<string> words) {
+    for w in words {
+        if NamesType(written, w) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a type names a type parameter of generic code read on its text (Drafted).
+bool NamesOpaque(Emit e, string written) {
+    for name, stands in e.Opaque {
+        if NamesType(written, name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// T19: the generic functions of the file by their names, and a type for each type parameter, an instance of a class with no field and no
+// `Text()`, which stands for it where the body is checked on its text (Drafted): it has no member, no text (`no-text`) and no `==`
+// (HoldsAddress), as the C# checker's `TypeParameterType`. One beside a type of its name, and a type parameter named as a
+// type of the file, are not read.
+void | Fail Generics(Emit e) {
+    for i in 0..<e.Generics.Count {
+        g = e.Generics[i]
+        id = g.Of.Id
+        before = e.GenericAt[id] ?? -1
+        further = before >= 0 && !g.Data && (!IsTemplate(g.Of) || g.Of.Place != null) && !e.Generics[before].Data
+        if e.Sees.ContainsKey(id) || id == "print" || id == "eprint" {
+            return Fail(g.Of.Line, "redeclared", SeenAlready(id))
+        }
+
+        if before >= 0 && !further {
+            return Fail(SecondLine(g.Of.Line, e.Generics[before].Of.Line), "redeclared", "the name `{id}` is declared already (V9)")
+        }
+
+        for f in e.Functions {
+            if f.Own > 0 {
+                continue // a method with type parameters of its own, whose template this is (OwnNamed)
+            }
+
+            if f.Id == id && g.Data {
+                return Fail(SecondLine(f.Line, g.Of.Line), "redeclared", "the name `{id}` is declared already (V9)")
+            }
+
+            if f.Id == id {
+                e.Overloaded[id] = 1 // F12: a call weighs the generic function beside the others (Overload)
+            }
+        }
+
+        mut key = id
+        if further {
+            // F12: a further generic function of the name has a key of its own, `Pick#2`, and a call weighs all of them (Siblings, Overload)
+            key = "{id}#{Siblings(e, id).Count + 1}"
+            e.Generics[i] = g with { Of = g.Of with { Id = key } }
+            e.Overloaded[id] = 1
+        }
+
+        e.GenericAt[key] = i
+        for p in g.Of.Params {
+            if g.Types.Contains(p.Id) && !g.Data {
+                return Fail(p.Line, "redeclared", "`{p.Id}` is a type parameter of the function around it (V9)")
+            }
+        }
+
+        for name in g.Types {
+            constant = ConstantNamed(g, name).Id != ""
+            if e.Opaque.ContainsKey(name) && !constant {
+                continue
+            }
+
+            if InPrelude(name) {
+                return Fail(g.Of.Line, "redeclared", PreludeClash(name))
+            }
+
+            if e.Sees.ContainsKey(name) {
+                return Fail(g.Of.Line, "redeclared", NamedAsType(name))
+            }
+
+            if constant {
+                continue // T35: it stands for no type, and its name is a value's
+            }
+
+            for r in e.Records {
+                if r.Id == name && !e.Opaque.ContainsKey(name) {
+                    return Fail(g.Of.Line, "redeclared", NamedAsType(name))
+                }
+            }
+
+            for x in e.Enums {
+                if x.Id == name {
+                    return Fail(g.Of.Line, "redeclared", NamedAsType(name))
+                }
+            }
+
+            for a in e.Aliases {
+                if a.Id == name {
+                    return Fail(g.Of.Line, "redeclared", NamedAsType(name))
+                }
+            }
+
+            e.Opaque[name] = 1
+            e.Records.Add(Record(0, name, List<Field>(), true, List<string>(), NoKin()))
+        }
+    }
+
+    MethodWords(e)
+}
+
+string NamedAsType(string name) => "the type parameter `{name}` has the name of a type of the program (V9, T19)"
+
+// F12: a generic function named as a type or a C function of the file, found once those have their places.
+void | Fail GenericNames(Emit e) {
+    for g in e.Generics {
+        id = g.Of.Id
+        if e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) || e.UnionAt.ContainsKey(id) {
+            return Fail(SecondLine(g.Of.Line, TypeLine(e, id)), "redeclared", "the name `{id}` is declared already (V9)")
+        }
+
+        if e.CAt.ContainsKey(id) {
+            return Fail(SecondLine(g.Of.Line, e.C.Functions[e.CAt[id] ?? 0].Line), "redeclared", "the name `{id}` is declared already, and a C declaration has one name (V9, R16)")
+        }
+    }
+}
+
+// F12: the keys of the generic functions of a name, in the order the file declares them (Generics).
+List<string> Siblings(Emit e, string name) {
+    mut keys = List<string>()
+    mut key = name
+    while e.GenericAt.ContainsKey(key) {
+        keys.Add(key)
+        key = "{name}#{keys.Count + 1}"
+    }
+
+    return keys
+}
+
+// F12: the name the file writes for a function, without the number in the key of a further generic one (Generics), a method's behind the name of its
+// type, `Box<int>.Same#2<string>`.
+string Unnumbered(string id) {
+    parts = id.Split("#")
+    mut shown = parts[0]
+    for i in 1..<parts.Count {
+        bytes = parts[i].Bytes
+        mut at = 0
+        while at < bytes.Count && IsDigit(bytes[at]) {
+            at = at + 1
+        }
+
+        shown = at == 0 ? "{shown}#{parts[i]}" : "{shown}{After(parts[i], at)}"
+    }
+
+    return shown
+}
+
+// F12: a type's text with the place of a type parameter, `#0`, where its name stands.
+string ByPlaces(string written, List<string> names) {
+    at = written.Bytes
+    mut out = ""
+    mut from = 0
+    for i in 0..at.Count {
+        if i < at.Count && (IsLetter(at[i]) || IsDigit(at[i]) || at[i] >= 128) {
+            continue
+        }
+
+        mut word = written.Substring(from, i - from)
+        for k in 0..<names.Count {
+            if names[k] == word {
+                word = "#{k}"
+                break
+            }
+        }
+
+        out = "{out}{word}{(i < at.Count ? written.Substring(i, 1) : "")}"
+        from = i + 1
+    }
+
+    return out
+}
+
+// F12: whether two generic functions of a name take the same types, their type parameters told by their places alone. Two types that name one
+// of them are the same where they are written alike, as the C# checker reads them: a call that fits both is `ambiguous-call`.
+bool | Fail TakesAlike(Emit e, Generic a, Generic b) {
+    from = Unwritten(a.Of)
+    shift = Unwritten(b.Of) - from
+    if a.Of.Params.Count + shift != b.Of.Params.Count {
+        return false
+    }
+
+    for k in from..<a.Of.Params.Count {
+        p = a.Of.Params[k]
+        q = b.Of.Params[k + shift]
+        one = ByPlaces(TypeName(p.Type), a.Types)
+        other = ByPlaces(TypeName(q.Type), b.Types)
+        named = one.Contains("#") || other.Contains("#")
+        if one != other && (named || Resolve(e, p.Type, p.Line) != Resolve(e, q.Type, q.Line)) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// The name of a call without its type arguments.
+string Stem(string callee) => callee.Split("<")[0]
+
+// T19: the type arguments a call writes.
+List<string> WrittenTypes(string callee) {
+    from = Stem(callee).Bytes.Count + 1
+    return TypeParts(callee.Substring(from, callee.Bytes.Count - from - 1))
+}
+
+// The call with the key of the one generic function it means in the place of the name (Siblings).
+Call ByKey(Call c, string key) => c with { Callee = "{key}{After(c.Callee, Stem(c.Callee).Bytes.Count)}" }
+
+// T35: the type of the constant the type parameter at a place holds; "" where it stands for a type.
+string PlaceHolds(Generic g, int i) {
+    p = ConstantNamed(g, g.Types[i])
+    return p.Id == "" ? "" : TypeName(p.Type)
+}
+
+// T19, T35: what a call writes for the type parameter at a place: a type, or a constant, its default where the call leaves it out.
+string | Fail WrittenArgument(Emit e, Call c, Generic g, List<string> written, int i) {
+    p = ConstantNamed(g, g.Types[i])
+    if p.Id != "" {
+        return ConstantArgument(e, p, i < written.Count ? written[i] : p.Default, i < written.Count ? c.Line : p.Line)
+    }
+
+    if IsConstantText(written[i]) || IsConstantName(e, Name(c.Line, written[i])) || IsEnumValue(e, written[i]) {
+        held = ConstantType(e, written[i])
+        said = held == "" ? "is a constant, where `{g.Types[i]}` takes a type" : "holds a value of `{held}`, where a type stands"
+        return Fail(c.Line, "type-mismatch", "`{written[i]}` {said} (T35, T1)")
+    }
+
+    type = Resolve(e, WordType(written[i]), c.Line)
+    if type == VoidType() {
+        return VoidArgument(c.Line, "`{Unnumbered(g.Of.Id)}`")
+    }
+
+    return Argument(e, type, c.Line)
+}
+
+// T19, T35: the type arguments a call writes are read once, before one of the generic functions of the name is picked, so that an error in
+// one is the call's own and no misfit of a function. Neither compiler reads one where the functions hold a type and a constant at its place,
+// or constants of two types.
+void | Fail WrittenOnce(Emit e, Call c, List<string> keys) {
+    written = WrittenTypes(c.Callee)
+    for i in 0..<written.Count {
+        mut at = -1
+        for key in keys {
+            k = e.GenericAt[key] ?? 0
+            if i < e.Generics[k].Types.Count {
+                if at >= 0 && PlaceHolds(e.Generics[at], i) != PlaceHolds(e.Generics[k], i) {
+                    return Unsupported(c.Line, "generic functions of one name that hold a type and a constant, or constants of two types, at one place (T35, F12)")
+                }
+
+                at = k
+            }
+        }
+
+        if at >= 0 {
+            WrittenArgument(e, c, e.Generics[at], written, i)
+        }
+    }
+}
+
+// T19: whether a call names a generic function of the file, with its type arguments or without.
+bool IsGeneric(Emit e, string callee) => e.GenericAt.ContainsKey(Stem(callee))
+
+// T19, T27: the copy of the generic function a call names, whose type arguments it writes or its arguments give (Bindings).
+Function | Fail CopyFor(Emit e, Call c) {
+    g = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
+    mut bound = BoundAtCall(e, c, g)
+    HoldConstants(g, mut bound)
+    WithinLimits(e, g, bound, c.Line)
+    AskedAt(e, c.Line)
+    f = Signature(e, g, bound)
+    if e.Drafting != "" && !IsTemplate(e.Generics[e.GenericAt[e.Drafting] ?? 0].Of) {
+        PassesOn(e, g, bound, c.Line)
+        GivesOn(e, g, bound)
+        NotesAsker(e, g, bound, f.Id, c.Line)
+        if !e.CountAt.ContainsKey(TextMark()) || !g.Reads || NamesOwn(e, g, bound) {
+            return f
+        }
+    }
+
+    if !HasCopies(e, g, bound) {
+        return f
+    }
+
+    NotesAsker(e, g, bound, f.Id, c.Line)
+    if !e.CopyAt.ContainsKey(f.Id) {
+        led = LedFrom(e, c.Line)
+        ChainEnds(e, g, bound, led)
+        e.CopyAt[f.Id] = e.Copies.Count
+        e.Copies.Add(Copy(f, bound, led.Line, led.Parent, led.Depth, g.Reads))
+    }
+
+    return f
+}
+
+// T34: the body on its text makes no copy, and says which of its type parameters reach those of the template it calls.
+void PassesOn(Emit e, Generic g, Map<string, string> bound, int line) {
+    for to in g.Types {
+        for from in e.Generics[e.GenericAt[e.Drafting] ?? 0].Types {
+            if NamesType(bound[to] ?? "", from) {
+                e.Passed.Add(Passes("{e.Drafting} {from}", "{g.Of.Id} {to}", Larger(bound[to] ?? "", from), line, bound[to] ?? ""))
+            }
+        }
+    }
+}
+
+// Where a copy comes from (Copy): its line, the copy whose code names it, -1 for none, and how many stand before it.
+data Led(int Line, int Parent, int Depth)
+
+// The place of a copy that the code being written at `line` names.
+Led LedFrom(Emit e, int line) {
+    if !e.Bound.ContainsKey("0 copy") {
+        return Led(line, -1, 0)
+    }
+
+    // T33: the C# checker makes the copies of a function that reads no type at the calls of its text, so that a call in one is no copy's
+    from = ThisCopy(e).Reads ? ThisCopy(e).Line : line
+    return Led(from, e.CopyAt[ThisCopy(e).Of.Id] ?? -1, ThisCopy(e).Depth + 1)
+}
+
+// T34: a chain of copies that is not seen to end is not read.
+void | Fail ChainEnds(Emit e, Generic g, Map<string, string> bound, Led led) {
+    if led.Depth >= 64 {
+        return Unsupported(led.Line, "a chain of more than 64 copies of generic functions (T34)")
+    }
+
+    if GrownOften(e, g, bound, led.Parent) {
+        return Unsupported(led.Line, "a chain of copies of `{g.Of.Id}`, each for a type that holds the one before (T34)")
+    }
+}
+
+// Whether a call makes a copy for these type arguments: none where one is the name of a type slot itself, which is no type (J8), and in the text of
+// a keyword's template a copy of a function that reads its type alone (TemplateKind), any other being checked on its own text.
+bool HasCopies(Emit e, Generic g, Map<string, string> bound) {
+    for name in g.Types {
+        if e.Opaque.ContainsKey(bound[name] ?? "") {
+            return false
+        }
+    }
+
+    return e.Drafting == "" || MayRead(e, g.Of.Id)
+}
+
+// The function with the types its type parameters stand for.
+Function | Fail Signature(Emit e, Generic g, Map<string, string> bound) {
+    outer = e.Bound
+    e.Bound = bound
+    holder = e.Graph.Holder
+    if !g.Data {
+        e.Graph.Holder = g.Of.Id.Split(".")[0] // Y9: the code of a function is its own, whichever calls it (StandsFor)
+    }
+
+    made = Typed(e, g) else {
+        Fail x => {
+            id = CopyTitle(e, g)
+            e.Bound = outer
+            e.Graph.Holder = holder
+            return AtTheCall(e, g.Of, id, x)
+        }
+    }
+    e.Bound = outer
+    e.Graph.Holder = holder
+    return made
+}
+
+// The name of the copy of a generic function for the types its type parameters stand for.
+string CopyTitle(Emit e, Generic g) {
+    mut names = List<string>()
+    for name in g.Types {
+        names.Add(CopyWord(e, name))
+    }
+
+    return "{g.Of.Id}<{string.Join(", ", names)}>"
+}
+
+Function | Fail Typed(Emit e, Generic g) {
+    f = g.Of
+    mut parameters = List<Param>()
+    for p in f.Params {
+        type = Resolve(e, p.Type, p.Line)
+        parameters.Add(p with { Type = type })
+    }
+
+    id = CopyTitle(e, g)
+    result = Resolve(e, HeldCases(e, g, id), f.Line)
+    return Function(f.Line, result, id, parameters, f.Body, f.Pub, false, f.Bound, Declared: f.Declared, Place: PlaceOfCopy(e, f.Place))
+}
+
+// How many of the types whose fields are being read are of the generic type `stem`.
+int TimesForming(Emit e, string stem) {
+    mut times = 0
+    for id in e.Forming {
+        if Stem(id) == stem {
+            times = times + 1
+        }
+    }
+
+    return times
+}
+
+// How deep the types in the name of one nest.
+int NestOf(string name) {
+    mut deepest = 0
+    mut depth = 0
+    mut last = 0
+    for b in name.Bytes {
+        if b == 60 {
+            depth = depth + 1
+            deepest = deepest > depth ? deepest : depth
+        } else if b == 62 && last != 61 {
+            depth = depth - 1 // `>` alone, and not that of a function's `=>`
+        }
+
+        last = int(b)
+    }
+
+    return deepest
+}
+
+// An instance of a generic type as its written name gives it: the name with each type argument as the file says it, and the type that each type
+// parameter stands for.
+data GivenInstance(string Id, Map<string, string> Bound)
+
+// What an instance starts as: the type where it is made already, with `At` -1, or the place of its record, whose fields are not read.
+data BegunInstance(Type Made, int At)
+
+// T19: the type a written generic type names, `Pair<int, string>`, a `data` type of its own that is declared where the program names it
+// first, as `NotExchanged<T>` is (Missed). Its record is declared before its fields are read, since a field may name the type itself; one
+// whose fields name its declaration with ever larger type arguments is not read, nor by the C# compiler. The name of such a type may double
+// each time, `Grow<Pair<T, T>>` in `Grow<T>`, so its length ends the walk too. The types nest through here twice, by their type arguments and by
+// their fields, so the rest stands in functions of its own: with all of it in this frame a chain of such types takes half as much stack again.
+Type | Fail Instance(Emit e, string name, int line) {
+    given = InstanceNamed(e, name, line)
+    fake = StandsFor(e, given.Id)
+    if fake != "" {
+        return Resolve(e, WordType(fake), line)
+    }
+
+    begun = BeginInstance(e, given, line)
+    if begun.At < 0 {
+        return begun.Made
+    }
+
+    outer = e.Bound
+    e.Bound = given.Bound
+    e.Forming.Add(given.Id)
+    fields = InstanceFields(e, Stem(name)) else {
+        Fail x => {
+            e.Bound = outer
+            e.Forming.RemoveAt(e.Forming.Count - 1)
+            Unmade(e, given.Id, begun.At)
+            return AtTheType(e, x, line)
+        }
+    }
+    e.Bound = outer
+    e.Forming.RemoveAt(e.Forming.Count - 1)
+    return EndInstance(e, given.Id, begun.At, fields, line)
+}
+
+// The record at `at` of an instance whose fields are not read, taken out again: a method that names it is not declared and the program goes on (Methods),
+// and the types of the module have no line of it (TypeLines). Those that its fields declared behind it move up by one.
+void Unmade(Emit e, string id, int at) {
+    e.RecordAt.Remove(id)
+    e.Records.RemoveAt(at)
+    for i in at..<e.Records.Count {
+        behind = e.Records[i].Id
+        if e.RecordAt[behind] == i + 1 {
+            e.RecordAt[behind] = i
+        }
+    }
+}
+
+// The type arguments of a written generic type, each resolved (Instance).
+GivenInstance | Fail InstanceNamed(Emit e, string name, int line) {
+    stem = Stem(name)
+    g = e.Generics[e.GenericAt[stem] ?? 0]
+    if !g.Data {
+        return Unsupported(line, "a generic function as a type")
+    }
+
+    if stem == name {
+        return Fail(line, "cannot-infer", "`{stem}` takes {g.Types.Count} type arguments, and a type names them (T19, T27)")
+    }
+
+    written = TypeParts(name.Substring(stem.Bytes.Count + 1, name.Bytes.Count - stem.Bytes.Count - 2))
+    if written.Count != g.Types.Count {
+        return Fail(line, "syntax", "`{stem}` takes {g.Types.Count} type arguments (T19, E4)")
+    }
+
+    mut bound = Map<string, string>()
+    mut names = List<string>()
+    for i in 0..<written.Count {
+        type = Resolve(e, WordType(written[i]), line)
+        if type == VoidType() {
+            return VoidArgument(line, "`{stem}`")
+        }
+
+        mut taken = TypeName(type)
+        if stem != "Crashed" || !IsUnion(type) {
+            // U30: the `Reason` of a crash alone is a union as it stands
+            taken = Argument(e, type, line)
+        }
+
+        bound[g.Types[i]] = taken
+        names.Add(taken)
+    }
+
+    return GivenInstance("{stem}<{string.Join(", ", names)}>", bound)
+}
+
+// The record of an instance, declared where the file has none of it, with the limits its type arguments keep (Instance).
+BegunInstance | Fail BeginInstance(Emit e, GivenInstance given, int line) {
+    id = given.Id
+    bound = given.Bound
+    stem = Stem(id)
+    g = e.Generics[e.GenericAt[stem] ?? 0]
+    if e.RecordAt.ContainsKey(id) {
+        if !e.Fielded {
+            WithinLimits(e, g, bound, line) // each use that comes before the fields is one the text of the type is asked at (TextsAsked)
+        }
+
+        return BegunInstance(OfRecord(e, id), -1)
+    }
+
+    WithinLimits(e, g, bound, line)
+    if e.Forming.Count == 0 && NestOf(id) > 64 {
+        // T34: far past the depth at which the C# compiler says `not supported` to the method of an instance that names the next one
+        return Unsupported(g.Of.Line, "the generic type `{stem}`, whose methods name it with ever larger type arguments (D16, T19, T34)")
+    }
+
+    if IsClassTemplate(g) {
+        return BegunInstance(ClassInstance(e, g, id, bound, line), -1)
+    }
+
+    if TimesForming(e, stem) > g.Types.Count + 3 && NamesOpaque(e, id) {
+        // T34: on the text of generic code nothing is made of the type, so the chain of its fields may end; an instance of it is refused
+        e.RecordAt[id] = e.Records.Count
+        e.Records.Add(Record(0, id, List<Field>(), false, List<string>(), NoKin()))
+        return BegunInstance(OfRecord(e, id), -1)
+    }
+
+    if e.Forming.Count > 32 || (e.Forming.Count > 0 && id.Bytes.Count > 65536) {
+        within = e.Generics[e.GenericAt[Stem(e.Forming[e.Forming.Count - 1])] ?? 0] // the type whose fields ask for this one, which can be another that holds the type arguments
+        return Unsupported(within.Of.Line, "a generic `data` type whose fields name it with ever larger type arguments (T19, T34)")
+    }
+
+    at = e.Records.Count
+    above = g.Whole.Kin
+    e.RecordAt[id] = at
+    e.Records.Add(Record(0, id, List<Field>(), false, List<string>(), NoKin() with { Base = above.Base, Line = above.Line }))
+    if above.Base != "" {
+        e.Blocks[id] = 4 // D6 (DataBases)
+    }
+
+    return BegunInstance(RecordType(id), at)
+}
+
+// The record of an instance with its fields, and what is asked once no type around it is being read (Instance).
+Type | Fail EndInstance(Emit e, string id, int at, List<Field> fields, int line) {
+    stem = Stem(id)
+    e.Records[at] = e.Records[at] with { Fields = fields }
+    if e.Generics[e.GenericAt[stem] ?? 0].Whole.Kin.Base != "" {
+        InheritedLate(e, id)
+    }
+
+    if e.Fielded && e.Forming.Count == 0 && AsksFields(e, stem) {
+        mut seen = Map<string, int>()
+        CircleIn(e, RecordType(id), line, mut seen)
+    }
+
+    Formed(e, at)
+    return RecordType(id)
+}
+
+// T19: what is read of the instances declared from the record `at` on once the last of them has its fields, since one may hold another
+// whose fields were not read: a `data` type that holds a value of its own type, a block with a count or one through a list or a map
+// (HoldsItself), the keys of the maps in the fields (HeldKeys) and a ring of classes (Cycles). Before the types of the file have their
+// fields, Declarations reads the three for every type.
+void | Fail Formed(Emit e, int at) {
+    if !e.Fielded || e.Forming.Count > 0 {
+        return
+    }
+
+    for i in at..<e.Records.Count {
+        r = e.Records[i]
+        if !r.Class {
+            BlockKind(e, r.Id)
+            if IsBlock(e, RecordType(r.Id)) && !Fat(e, RecordType(r.Id)) && e.CountAt.ContainsKey("typed") {
+                // D10, D6: before a structure or a line of the program's code names it, as the line of a generic class (ClassInstance)
+                Global(e, "{Ir(RecordType(r.Id))} = type ptr\n")
+            }
+        }
+
+        for f in r.Fields {
+            HeldKeys(e, f.Type, f.Line)
+        }
+
+        if r.Class && Cycles(e, r.Id) {
+            return Fail(r.Line, "reference-cycle", RingText(e, r.Id, "R2"))
+        }
+    }
+}
+
+// The fields of an instance that its type declares itself, those behind the base's (InheritData).
+List<Field> | Fail InstanceFields(Emit e, string stem) {
+    g = e.Generics[e.GenericAt[stem] ?? 0]
+    mut fields = List<Field>()
+    mut seen = Map<string, int>()
+    own = g.Whole.Kin.Base == "" ? g.Of.Params.Count : g.Whole.Kin.Own.Count
+    for k in g.Of.Params.Count - own..<g.Of.Params.Count {
+        p = g.Of.Params[k]
+        if seen.ContainsKey(p.Id) {
+            return Fail(p.Line, "redeclared", "the field `{p.Id}` is declared already (V9)")
+        }
+
+        seen[p.Id] = 1
+        fields.Add(Field(p.Line, Resolve(e, p.Type, p.Line), p.Id, false, false, false, p.Defaulted, p.Default))
+    }
+
+    return fields
+}
+
+// T19: a type a type parameter stands for: a type of one value, a union without a name among them; `void`, a `weak` reference, a raw
+// pointer and a view of a word are not read.
+string | Fail Argument(Emit e, Type type, int line) {
+    if type == VoidType() || type == NullType() || type == NoType() || IsWeak(type) || IsPointer(type) || IsAtom(type) {
+        return Unsupported(line, "{Article(type)} as a type argument")
+    }
+
+    return TypeName(type)
+}
+
+// N6: `null` where nothing else gives the type parameter it stands for a type.
+Fail NullAlone(int line) => Fail(line, "type-mismatch", "`null` has no type of its own: a nullable type takes it, `string? name = null` (N6)")
+
+// N6, T27: `null`, the argument at `k`, for a type parameter that takes its type from the other arguments: it stands where one of them, for a
+// parameter of that very type, has a type that may be `null`, and is the error where none has. An item, a key and the result of a lambda give none.
+void | Fail NullTaken(Emit e, Call c, Generic g, List<int> places, List<Type> types, int k) {
+    written = TypeName(g.Of.Params[places[k]].Type)
+    for i in 0..<types.Count {
+        if Has(g.Types, written) && TypeName(g.Of.Params[places[i]].Type) == written && types[i] != NoType() && IsNullable(e, types[i]) {
+            return
+        }
+    }
+
+    return NullAlone(LineOf(Unmarked(c.Args[k])))
+}
+
+// T27, E1: Bindings, `direct` for a call that is made and no weighing of one of several functions: where the type of an argument is not found before it is read, an error of its own is the call's.
+Map<string, string> | Fail BoundAtCall(Emit e, Call c, Generic g) {
+    match Bindings(e, c, g, true) {
+        Map<string, string> bound => return bound
+        Fail f => {
+            if f.Id == "" {
+                ArgumentErrors(e, c.Args)
+            }
+
+            return f
+        }
+    }
+}
+
+// E1: the first error of its own among arguments whose type is not found before they are read, of a list literal's items as of the arguments. A
+// lambda, `null` and `[]` have none without the type they stand for.
+void | Fail ArgumentErrors(Emit e, List<Expr> args) {
+    for a in args {
+        x = Unmarked(a)
+        if IsLambda(x) || IsNull(x) {
+            continue
+        }
+
+        if IsListLiteral(x) {
+            ArgumentErrors(e, ItemsOf(x))
+        } else if ArgumentType(e, x) == NoType() {
+            Misread(e, x) else {
+                Fail own => {
+                    // C11: the breaks of a `loop` with no type in common may fit the type the other arguments give (Bindings takes such sides)
+                    if own.Id != "type-mismatch" || !PassesTypeOn(x) || HasSides(x) {
+                        return own
+                    }
+                }
+            }
+        }
+    }
+}
+
+// T27: whether each type parameter that a written type names has its type.
+bool AllGiven(Generic g, string written, Map<string, string> bound) {
+    for t in g.Types {
+        if NamesType(written, t) && !bound.ContainsKey(t) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// T27: the type each type parameter of the function stands for in the call: the one it writes, else the one the arguments in its positions
+// have, as the C# checker's `Infer` finds it: the arguments whose type is the parameter's own, with those inside a list, a map, a nullable
+// type or a union (Unify), then the list literals, then the literals, then what the lambdas give (LambdaResults); none, or two that differ, is
+// `cannot-infer`.
+Map<string, string> | Fail Bindings(Emit e, Call c, Generic g, bool direct = false) {
+    place = g.Of.Place
+    if place != null && place.Own < g.Types.Count {
+        return BoundInBlock(e, c, g, place, direct)
+    }
+
+    mut bound = Map<string, string>()
+    f = Inferring(g.Of)
+    if c.Callee.Contains("<") {
+        written = WrittenTypes(c.Callee)
+        if written.Count > g.Types.Count || (written.Count < g.Types.Count && ConstantNamed(g, g.Types[written.Count]).Default == "") {
+            return Fail(c.Line, "syntax", "`{f.Id}` takes {g.Types.Count} type arguments (T19, E4)")
+        }
+
+        for i in 0..<g.Types.Count {
+            bound[g.Types[i]] = WrittenArgument(e, c, g, written, i)
+        }
+    }
+
+    places = Matched(c.Line, c.Args, f.Params, 0).Places
+    if bound.Count > 0 {
+        return bound
+    }
+
+    if IsRowType(f.Id) {
+        return FieldTypes(e, c, g)
+    }
+    // the types of the arguments that have one of their own, `NoType()` for a literal and a list literal, read below
+    mut types = List<Type>()
+    mut nulled = List<int>()
+    for k in 0..<c.Args.Count {
+        x = Unmarked(c.Args[k])
+        written = TypeName(f.Params[places[k]].Type)
+        mut type = NoType()
+        // T27, N1: `null` given to `T?` gives `T` no type, which another argument gives, and so does a call with a `void` success to a
+        // union that names `void`, whose cases it keeps (O4)
+        mut alone = IsNull(x) && (written.EndsWith("?") || Has(Cases(written), "null"))
+        if NamesAny(written, g.Types) && IsNull(x) && !alone {
+            // N6, J5: it has no type of its own for the parameter, which is the error once the other arguments are read; a slot takes one from the
+            // use's other values
+            nulled.Add(k)
+            alone = true
+        }
+
+        if NamesAny(written, g.Types) && !OfLiterals(x) && !IsListLiteral(x) && !IsLambda(x) && !alone {
+            read = Lowered(e, x)
+            made = match read {
+                Call => true
+                else => false
+            }
+
+            // a call has its type below, asked once, since the answer asks the same of each call inside it (issue K1159)
+            type = made ? NoType() : OwnOrApart(e, x)
+            if type == ApartType() {
+                types.Add(NoType()) // T40: the other arguments give the type its values fit
+                continue
+            }
+
+            if IsWeak(type) {
+                type = NoType()
+            }
+
+            // T33: `f.Get(value)` in a copy is the value's field
+            match read {
+                Call inner => {
+                    type = CallGives(e, inner)
+                    if IsUnnamed(e, type) && !IsNullable(e, type) {
+                        // O4: the success alone, whether the parameter keeps the call's cases or not; a case the union does not name is
+                        // the misfit of the argument
+                        type = CasesOf(e, type)[0]
+                    }
+                }
+                else => type = type == NoType() ? SidesGive(e, x) : type
+            }
+
+            if type == VoidType() {
+                if !Has(Cases(written), "void") {
+                    return Fail(LineOf(c.Args[k]), "syntax", "a call with a `void` success used as a value (O10)")
+                }
+
+                alone = true
+                type = NoType()
+            }
+
+            if type == NoType() && !alone && SidesApart(e, x) {
+                types.Add(NoType()) // T40: as above, where a call with cases is among the values
+                continue
+            }
+
+            if type == NoType() && !alone {
+                if QueryIn(x, 0) != "" {
+                    type = ReadsAs(e, x)
+                } else {
+                    type = ReadApart(e, x)
+                }
+
+                if type == NoType() || type == VoidType() {
+                    // its own error, or the cases of a call in it, which the parameter may keep, is found by the caller (ArgumentErrors)
+                    return Unsupported(c.Line, "a call of a generic function, of an argument whose type stage 1 does not find before it reads it")
+                }
+            }
+        }
+
+        types.Add(type)
+    }
+
+    if !IsUse(g) {
+        for k in nulled {
+            NullTaken(e, c, g, places, types, k)
+        }
+    }
+
+    for k in 0..<types.Count {
+        written = TypeName(f.Params[places[k]].Type)
+        if types[k] != NoType() && !Has(g.Types, written) && !Unify(e, g.Types, mut bound, written, types[k]) {
+            return TypesDiffer(e, c, g)
+        }
+    }
+
+    for t in g.Types {
+        mut known = List<Type>()
+        for k in 0..<types.Count {
+            if types[k] != NoType() && TypeName(f.Params[places[k]].Type) == t {
+                known.Add(types[k])
+            }
+        }
+
+        if known.Count > 0 {
+            mut common = NoType()
+            if bound.ContainsKey(t) {
+                common = KeyType(e, bound[t] ?? "")
+            } else {
+                for one in known {
+                    if common == NoType() && AllAre(e, known, one) {
+                        common = one
+                    }
+                }
+            }
+
+            if common == NoType() || !AllAre(e, known, common) || (IsUse(g) && OtherClass(e, known, common)) {
+                return TypesDiffer(e, c, g)
+            }
+
+            bound[t] = Argument(e, common, c.Line)
+        }
+    }
+
+    // M11: the list literals that hold more than literals, and those a parameter of the type parameter alone takes, one type for a position
+    mut listed = Map<string, string>()
+    for k in 0..<c.Args.Count {
+        x = Unmarked(c.Args[k])
+        written = TypeName(f.Params[places[k]].Type)
+        // the items are held to a type the other arguments gave as any argument is
+        if IsListLiteral(x) && NamesAny(written, g.Types) && !AllGiven(g, written, bound) && !(IsUse(g) && NullAmong(x)) {
+            whole = Has(g.Types, written)
+            // the list a union of a type parameter and a written list has is one the literal may not be, `T | List<string>`: the union takes it whole
+            only = ListIn(written)
+            list = NamesAny(only, g.Types) ? only : ""
+            union = !whole && list == ""
+            mut t = written
+            if !whole && !union {
+                t = list.Substring(5, list.Bytes.Count - 6)
+            }
+
+            if !Has(g.Types, t) {
+                // the items' own type gives each type parameter their pattern names what stands in its place, the `T` of a `List<Tree<T>>`
+                // from a `Tree<int>`; items of another shape, and literals alone, give none, and are held to the parameter's type as any
+                // argument. A union takes the list itself, whose items' type literals alone give too (O4)
+                mut own = ItemsGive(e, x, union, c.Line)
+                if union && own != NoType() {
+                    own = ItemList(own)
+                }
+
+                mut given = Map<string, string>()
+                if own != NoType() && Unify(e, g.Types, mut given, t, own) {
+                    for of, one in given {
+                        if !bound.ContainsKey(of) {
+                            if listed.ContainsKey(of) && listed[of] != one {
+                                return TypesDiffer(e, c, g)
+                            }
+
+                            listed[of] = one
+                        }
+                    }
+                }
+
+                continue
+            }
+
+            item = ItemsGive(e, x, whole, c.Line)
+            if item != NoType() && !bound.ContainsKey(t) {
+                mut type = item
+                if whole {
+                    type = ItemList(item)
+                }
+
+                if listed.ContainsKey(t) && listed[t] != TypeName(type) {
+                    return TypesDiffer(e, c, g)
+                }
+
+                listed[t] = Argument(e, type, c.Line)
+            }
+        }
+    }
+
+    for t, type in listed {
+        bound[t] = type
+    }
+
+    // F7: the lambdas are read after the other arguments, but the types one writes for its parameters count before the literals
+    WrittenLambdas(e, c, g, places, mut bound)
+    for t in g.Types {
+        if !bound.ContainsKey(t) {
+            p = ConstantNamed(g, t)
+            if p.Default != "" {
+                // T35: no argument gives a constant, so it is its default
+                bound[t] = ConstantArgument(e, p, p.Default, p.Line)
+                continue
+            }
+
+            mut fixed = NoType()
+            mut inner = 0 // the line of a list of lambdas
+            for k in 0..<c.Args.Count {
+                x = Unmarked(c.Args[k])
+                written = TypeName(f.Params[places[k]].Type)
+                mut among = List<Expr>()
+                if IsListLiteral(x) && ListIn(written) == "List<{t}>" {
+                    // J5: a list with `null` in it gives a type slot its type after the other values (NullsGive)
+                    among = IsUse(g) && NullAmong(x) ? List<Expr>() : ItemsOf(x)
+                } else if OfLiterals(x) && LiteralStands(e, written, t, ArgumentType(e, x)) {
+                    among.Add(x)
+                }
+
+                for item in among {
+                    if IsNull(item) || IsLambda(item) || (IsListLiteral(item) && ItemsOf(item).Count == 0) {
+                        continue // M11, N6: `[]`, `null` and a lambda give nothing a type
+                    }
+
+                    if ListsLambdas(item) {
+                        inner = LineOf(item)
+                        continue // and neither does a list of lambdas
+                    }
+
+                    own = ArgumentType(e, item)
+                    if own == NoType() {
+                        return Unsupported(c.Line, "a literal whose type stage 1 does not find before it reads it, given to a generic function")
+                    }
+
+                    both = LiteralBoth(fixed, own)
+                    if both == NoType() {
+                        return TypesDiffer(e, c, g)
+                    }
+
+                    fixed = both
+                }
+            }
+
+            if fixed != NoType() {
+                if inner > 0 && !TakesEmpty(e, fixed) {
+                    return NoOneType(inner)
+                }
+
+                bound[t] = Argument(e, fixed, c.Line)
+            }
+        }
+    }
+
+    LambdaResults(e, c, g, places, mut bound, direct)
+    if IsUse(g) {
+        NullsGive(e, c, g, places, mut bound)
+    }
+
+    for t in OpenIn(g, bound) {
+        for k in 0..<c.Args.Count {
+            if NamesType(TypeName(f.Params[places[k]].Type), t) && (OwnOrApart(e, Unmarked(c.Args[k])) == ApartType() || SidesApart(e, Unmarked(c.Args[k]))) {
+                OwnError(e, Unmarked(c.Args[k])) // T40, E1: nothing gives its values a type
+            }
+            line = NullIn(Unmarked(c.Args[k]))
+            if !IsUse(g) && line > 0 && NamesType(TypeName(f.Params[places[k]].Type), t) {
+                return NullAlone(line)
+            }
+        }
+
+        return Ungiven(e, c, g, places, t)
+    }
+
+    if IsUse(g) && nulled.Count > 0 {
+        return Unsupported(c.Line, "`null` given to a slot of a type that another value of the use gives (J5)")
+    }
+
+    return bound
+}
+
+// N6: the line of `null`, or of the first one among the items of a list literal; 0 where there is none.
+int NullIn(Expr x) {
+    if IsNull(x) {
+        return LineOf(x)
+    }
+
+    if IsListLiteral(x) {
+        for i in ItemsOf(x) {
+            line = NullIn(i)
+            if line > 0 {
+                return line
+            }
+        }
+    }
+
+    return 0
+}
+
+// J5: whether `null` is an item of a list literal, as in `[null, 1]`.
+bool NullAmong(Expr x) {
+    for i in ItemsOf(x) {
+        if IsNull(i) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J5: a type slot of a use that no value gave a type takes it from the first list with `null` beside a value: the type of the items that
+// are no `null`, made nullable, so that `[null, 1]` gives `K` the type `int?` in a `List<K>` and `int` in a `List<K?>`.
+void | Fail NullsGive(Emit e, Call c, Generic g, List<int> places, mut Map<string, string> bound) {
+    for t in OpenIn(g, bound) {
+        for k in 0..<c.Args.Count {
+            x = Unmarked(c.Args[k])
+            written = TypeName(g.Of.Params[places[k]].Type)
+            if bound.ContainsKey(t) || !IsListLiteral(x) || !NullAmong(x) || !NamesType(written, t) {
+                continue
+            }
+
+            mut values = List<Expr>()
+            for i in ItemsOf(x) {
+                if !IsNull(i) {
+                    values.Add(i)
+                }
+            }
+
+            if values.Count == 0 {
+                continue
+            }
+            item = ItemsType(e, Call(LineOf(x), "[", values), true, c.Line)
+            if item == NoType() {
+                continue
+            }
+
+            mut given = Map<string, string>()
+            if Unify(e, g.Types, mut given, written, ItemList(IsNullable(e, item) ? item : Nullable(e, item))) && given.ContainsKey(t) {
+                bound[t] = given[t] ?? ""
+            }
+        }
+    }
+}
+
+// T27: two arguments that give one type parameter two types, which are `type-mismatch` for a type slot (J5).
+Fail TypesDiffer(Emit e, Call c, Generic g) => IsUse(g) ? TwoTypes(c.Line) : CannotInfer(e, c, g)
+
+// T27: a call that infers no type arguments, `reason` saying what one of them is given.
+Fail NotInferable(int line, string reason) => Fail(line, "cannot-infer", "the type arguments are neither written nor inferable from the arguments{reason} (T27)")
+
+// T27, E1: a call whose arguments do not give each type parameter one type. Where the declaration has an error of its own, a parameter whose
+// type names nothing among them, that error is the one: the type may be the one that names the type parameter, and the C# checker infers
+// nothing from it (issue K1079).
+Fail CannotInfer(Emit e, Call c, Generic g) {
+    DeclaredWell(e, g) else {
+        Fail x => return x
+    }
+    return NotInferable(c.Line, "")
+}
+
+// T19, V10: the types a generic function's parameters and result have, or a generic type's fields, read on its text as `Draft` reads them, which
+// comes after the calls. Of a method with type parameters of its own a call has the parameters after `this` alone, and other names for the type
+// parameters (OwnBound), so that the text is taken from the template.
+void | Fail DeclaredWell(Emit e, Generic called) {
+    g = IsMethod(called) && called.Of.Own > 0 ? e.Generics[TemplateOf(e, called.Of)] : called
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    draft = Drafted(e)
+    Limited(draft, g)
+    if g.Data || IsClassTemplate(g) {
+        draft.Bound = bound
+        Instance(draft, IsClassTemplate(g) ? g.Whole.Id : TypeName(g.Of.Type), g.Of.Line)
+        return
+    }
+
+    ConstantTypes(e, g)
+    HoldConstants(g, mut bound)
+    OnText(draft, g, bound)
+}
+
+bool IsNull(Expr x) => NameOf(x) == "null"
+
+// T27: a lambda gives a type parameter a type only after the other arguments (LambdaResults), as the C# checker's `Infer` has it.
+bool IsLambda(Expr x) => match x {
+    Lambda => true
+    else => false
+}
+
+// T27: an expression of literals of any type, as the C# checker's `IsLiteralOnly` reads one, whose type the other arguments fix first.
+bool OfLiterals(Expr x) {
+    mut only = false
+    match x {
+        Num => only = true
+        Str => only = true
+        Truth => only = true
+        Letter => only = true
+        Unary u => only = OfLiterals(u.Operand)
+        Infix b => only = b.Op != "??" && OfLiterals(b.Left) && OfLiterals(b.Right)
+        Call c => only = c.Callee == "duration"
+        else => only = false
+    }
+
+    return only
+}
+
+bool IsListLiteral(Expr x) {
+    mut found = false
+    match x {
+        Call c => found = c.Callee == "["
+        else => found = false
+    }
+
+    return found
+}
+
+// M11, N6: ItemsType of an argument, `NoType()` where `null` stands among its items and none is of a nullable type: it is held to the type the other
+// arguments give.
+Type | Fail ItemsGive(Emit e, Expr x, bool all, int line) {
+    match ItemsType(e, x, all, line) {
+        Type type => return type
+        Fail f => {
+            if f.Id == "type-mismatch" {
+                return NoType()
+            }
+
+            return f
+        }
+    }
+}
+
+// M11: the type the items of a list literal have that are no literals, `NoType()` where it holds none: the one they all have, or that of one of them
+// which the others derive from (D6, K6); with `all`, the one its literals have where it holds nothing else. An `[]` among the items gives none, and a
+// lambda and a list of lambdas alone take the type the others give (IsLambda, ListsLambdas). Items of no one type are `cannot-infer`, and `null`
+// beside none of a nullable type is `type-mismatch` (N6).
+Type | Fail ItemsType(Emit e, Expr x, bool all, int line) {
+    mut known = List<Type>()
+    mut listed = 0
+    mut nulled = 0
+    mut empty = false
+    mut lambdas = false
+    mut inner = 0 // the line of the first list of lambdas
+    for i in ItemsOf(x) {
+        if IsNull(i) {
+            nulled = nulled == 0 ? LineOf(i) : nulled
+        } else if IsLambda(i) || ListsLambdas(i) {
+            lambdas = true
+            inner = inner == 0 && !IsLambda(i) ? LineOf(i) : inner
+        } else if IsListLiteral(i) && ItemsOf(i).Count == 0 {
+            empty = true
+        } else if !OfLiterals(i) {
+            mut type = NoType()
+            if IsListLiteral(i) {
+                // a list literal among them gives the list of its own items' type
+                held = ItemsType(e, i, true, line)
+                type = held == NoType() ? NoType() : ItemList(held)
+                listed = listed + 1
+            } else {
+                type = WeighedPlace(e, i)
+            }
+
+            if type == NoType() {
+                type = QueryGives(e, i)
+            }
+
+            if type == NoType() && ((HasSides(Lowered(e, i)) && SideType(e, i) == ApartType()) || BreaksApart(e, i)) {
+                continue // T40: its values fit the type the others give
+            }
+
+            if type == NoType() {
+                type = ReadApart(e, i)
+            }
+
+            if type == NoType() || IsWeak(type) {
+                return Unread(line)
+            }
+
+            known.Add(type)
+        }
+    }
+
+    mut item = NoType()
+    for one in known {
+        if item == NoType() && AllAre(e, known, one) {
+            item = one
+        }
+    }
+
+    if item == NoType() && known.Count > 0 {
+        // a list literal beside a list of another type may be one of that type
+        return listed > 0 && listed < known.Count ? Unread(line) : NoOneType(LineOf(x))
+    }
+
+    if inner > 0 && item != NoType() && !TakesEmpty(e, item) {
+        return NoOneType(inner)
+    }
+
+    if nulled > 0 {
+        if item == NoType() || !IsNullable(e, item) {
+            return NullAlone(nulled)
+        }
+
+        return item
+    }
+
+    if item != NoType() || !all {
+        return item
+    }
+
+    for i in ItemsOf(x) {
+        if IsListLiteral(i) || IsLambda(i) {
+            continue
+        }
+
+        own = ArgumentType(e, i)
+        both = LiteralBoth(item, own)
+        if both == NoType() {
+            return own == NoType() ? Unread(line) : NoOneType(LineOf(x))
+        }
+
+        item = both
+    }
+
+    if empty && item != NoType() {
+        return Unread(line)
+    }
+
+    if inner > 0 && item != NoType() {
+        return NoOneType(inner) // literals give no list
+    }
+
+    return lambdas && item == NoType() ? NoOneType(LineOf(x)) : item
+}
+
+Fail Unread(int line) => Unsupported(line, "a call of a generic function, of a list literal whose items give stage 1 no one type before it reads them")
+
+Fail NoOneType(int line) => Fail(line, "cannot-infer", "the items have no one type, and no list type stands where the list does (M11, T27)")
+
+List<Expr> ItemsOf(Expr x) {
+    mut items = List<Expr>()
+    match x {
+        Call c => items = c.Args
+        else => items = List<Expr>()
+    }
+
+    return items
+}
+
+// T27: whether each of the types is the one, or a `data` type or a class derived from it (D6, K6).
+bool AllAre(Emit e, List<Type> types, Type one) {
+    for t in types {
+        if t != one && !HasBase(e, t, one) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// J5: whether a class other than the one type stands among the types: a type slot takes one class, and not the base of another.
+bool OtherClass(Emit e, List<Type> types, Type one) {
+    for t in types {
+        if t != one && IsClass(e, t) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// T27: whether the type derives from the other. An interface a class implements is no base of it, and neither is what the limit of a type
+// parameter names.
+bool HasBase(Emit e, Type t, Type one) => IsData(one) && !IsFace(e, TypeName(one)) && !e.Opaque.ContainsKey(TypeName(t)) && Inherits(e, t, one)
+
+// T27, O4: whether a literal stands in a position of the type parameter: its own, or in a union with it none of whose other cases is the
+// literal's type.
+bool LiteralStands(Emit e, string written, string t, Type own) {
+    if written == t || written == "{t}?" {
+        return true
+    }
+
+    parts = Cases(written)
+    if parts.Count < 2 || !Has(parts, t) {
+        return false
+    }
+
+    return !Has(parts, TypeName(own))
+}
+
+// L10, L17, T27: the type two literals of one type parameter have together, `b` alone where `a` is none.
+Type LiteralBoth(Type a, Type b) {
+    if a == NoType() || a == b {
+        return b
+    }
+
+    if IsInteger(a) && IsInteger(b) {
+        return CommonInteger(a, b)
+    }
+
+    exact = WordType("decimal")
+    if (a == exact && IsInteger(b)) || (b == exact && IsInteger(a)) {
+        return exact
+    }
+
+    if a != exact && b != exact && (IsInteger(a) || IsReal(a)) && (IsInteger(b) || IsReal(b)) {
+        return CommonReal(a, b)
+    }
+
+    return NoType()
+}
+
+// O4, T27: whether a type has the shape of a written one, whose parts Unify reads: a list, a map, a function (F11), or the same generic type.
+bool SameShape(Emit e, string written, Type type) => (written.StartsWith("List<") && IsList(type)) || (written.StartsWith("Map<") && IsMap(type)) || (written.StartsWith("f(") && IsFunction(type)) || ((IsGeneric(e, written) || IsBuiltGeneric(written)) && Stem(TypeName(type)) == Stem(written))
+
+// C6, H8: whether a written type is one of the generic `data` types every file sees, `Entry<K, V>` and `Secret<T>`.
+bool IsBuiltGeneric(string written) => written.StartsWith("Entry<") || written.StartsWith("Secret<")
+
+// T27: the list type that a list literal stands for in a written type: the type itself, or the one case of a union that is a list, the `List<T>` of
+// `List<T>?`; "" for none.
+string ListIn(string written) {
+    mut found = ""
+    for p in Cases(written) {
+        own = p.EndsWith("?") ? p.Substring(0, p.Bytes.Count - 1) : p
+        if own.StartsWith("List<") && own.EndsWith(">") {
+            if found != "" {
+                return ""
+            }
+
+            found = own
+        }
+    }
+
+    return found
+}
+
+// T27: binds the type parameters inside a written type to the parts of an argument's type; a part bound already has to be the same.
+bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string written, Type type) {
+    if e.Graph.Stands.Count > 0 && IsGeneric(e, written) && Stem(TypeName(type)) != Stem(written) {
+        real = RealOf(e, Stem(written), TypeName(type))
+        if real != "" {
+            return Unify(e, names, mut bound, written, DataOf(real))
+        }
+    }
+
+    if Has(names, written) {
+        if bound.ContainsKey(written) {
+            return bound[written] == TypeName(type)
+        }
+
+        bound[written] = TypeName(type)
+        return true
+    }
+
+    if !NamesAny(written, names) {
+        return true
+    }
+
+    parts = Cases(written)
+    if parts.Count > 1 && parts[0].EndsWith("?") {
+        // D9, O4: `T? | E` takes the success of a union beside other cases for its `T?`, and those cases for the others; a union that is nullable
+        // itself, and any other value, is the success, as the C# checker's `Unify` reads it
+        mut success = type
+        if IsUnnamed(e, type) && !IsNullable(e, type) {
+            theirs = CasesOf(e, type)
+            success = theirs[0]
+            mut others = List<Type>()
+            for i in 1..<theirs.Count {
+                others.Add(theirs[i])
+            }
+
+            if !Unify(e, names, mut bound, written.Substring(parts[0].Bytes.Count + 1, written.Bytes.Count - parts[0].Bytes.Count - 1), UnionType(e, others)) {
+                return false
+            }
+        }
+
+        return Unify(e, names, mut bound, parts[0], success)
+    }
+
+    if parts.Count > 1 || written.EndsWith("?") {
+        // O4: the type parameter takes the cases of the argument the union does not name
+        mut named = parts
+        if parts.Count == 1 {
+            named = [written.Substring(0, written.Bytes.Count - 1), "null"]
+        }
+
+        mut own = ""
+        for p in named {
+            if Has(names, p) {
+                if own != "" {
+                    return true
+                }
+
+                own = p
+            }
+        }
+
+        mut rest = List<Type>()
+        mut cases = One(type)
+        if IsUnnamed(e, type) {
+            cases = CasesOf(e, type)
+        }
+
+        if own == "" {
+            // a union that holds a type parameter inside of a case alone, `List<T>?`: each case of the argument is read through the case the union
+            // writes alike, which gives a type where the function calls itself with its own `List<T>?`, else through the first case of its shape
+            // that holds one, as the C# checker's `Unify` reads it (issue 45)
+            for x in cases {
+                mut shaped = Has(named, TypeName(x)) ? TypeName(x) : ""
+                for w in named {
+                    if shaped == "" && NamesAny(w, names) && SameShape(e, InnerWritten(w), x) {
+                        shaped = InnerWritten(w)
+                    }
+                }
+
+                if shaped != "" && !Unify(e, names, mut bound, shaped, x) {
+                    return false
+                }
+            }
+
+            return true
+        }
+
+        for x in cases {
+            // a case the union writes alike holds a type parameter where the function calls itself with its own `V | Missing`: it gives that type
+            same = Has(named, TypeName(x)) ? TypeName(x) : ""
+            if same == "" || NamesAny(same, names) {
+                // O4: a case whose shape another case of the union has, one that holds the type parameter, is read through that case
+                mut shaped = same == own ? "" : same
+                for w in named {
+                    if same == "" && shaped == "" && w != own && NamesType(w, own) && SameShape(e, w, x) {
+                        shaped = w
+                    }
+                }
+
+                if shaped == "" {
+                    rest.Add(x)
+                } else if !Unify(e, names, mut bound, shaped, x) {
+                    return false
+                }
+            }
+        }
+
+        if rest.Count == 0 {
+            return true
+        }
+
+        return Unify(e, names, mut bound, own, UnionType(e, rest))
+    }
+
+    if written.StartsWith("List<") && IsList(type) {
+        return Unify(e, names, mut bound, written.Substring(5, written.Bytes.Count - 6), ItemType(e, type))
+    }
+
+    if (IsGeneric(e, written) || IsBuiltGeneric(written)) && Stem(TypeName(type)) == Stem(written) {
+        from = Stem(written).Bytes.Count + 1
+        own = TypeName(type)
+        inside = TypeParts(written.Substring(from, written.Bytes.Count - from - 1))
+        given = TypeParts(own.Substring(from, own.Bytes.Count - from - 1))
+        for i in 0..<inside.Count {
+            if i >= given.Count || !Unify(e, names, mut bound, inside[i], KeyType(e, given[i])) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    if written.StartsWith("Map<") && IsMap(type) {
+        halves = MapParts(written)
+        if !Unify(e, names, mut bound, halves[0], KeyOfMap(e, type)) {
+            return false
+        }
+
+        return Unify(e, names, mut bound, halves[1], ValueOfMap(e, type))
+    }
+
+    if written.StartsWith("f(") && IsFunction(type) {
+        inside = FunctionParts(written)
+        given = FunctionParts(TypeName(type))
+        if inside.Count != given.Count {
+            return false
+        }
+
+        for i in 0..<inside.Count {
+            if !Unify(e, names, mut bound, PartType(inside[i]), KeyType(e, PartType(given[i]))) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    return true
+}
+
+// T19: the body of each generic function is checked once, on its text, whether a call reaches it or not, each type parameter a type nothing is
+// known of (Generics) but its limits (Limited).
+void | Fail Drafts(Emit e) {
+    for g in e.Generics {
+        if e.Recovers > 0 && !IsTemplate(g.Of) {
+            DraftReread(e, g)
+        } else if !IsTemplate(g.Of) {
+            Draft(e, g)
+        }
+    }
+
+    // T34: a type parameter that reaches itself through calls of which one makes it larger has copies without end
+    kind = TemplateKinds(e)
+    for p in e.Passed {
+        if kind.Id != "" && kind.Line < p.Line && p.Grows && Reaching(e, p.To, p.From) {
+            return kind
+        }
+
+        from = p.From.Split(" ")[0]
+        if p.Grows && Reaching(e, p.To, p.From) && MayRead(e, from) && !e.Generics[e.GenericAt[from] ?? 0].Reads {
+            return Unsupported(p.Line, "a call that gives a larger type in a generic function that may pass its type parameter to one that reads its type (T33, T34)")
+        }
+
+        if p.Grows && Reaching(e, p.To, p.From) && PassesClass(e, p) {
+            return Unsupported(p.Line, "a generic class whose members name it with ever larger type arguments (T19, T34)")
+        }
+
+        if p.Grows && Reaching(e, p.To, p.From) {
+            return Fail(p.Line, "growing-type-argument", Growth(e, p))
+        }
+    }
+
+    if kind.Line > 0 {
+        return kind
+    }
+}
+
+void | Fail Draft(Emit e, Generic g, bool passing = false) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    if IsClassTemplate(g) {
+        DraftOfClass(e, g, bound)
+        return
+    }
+
+    if g.Data {
+        mut fields = Saved(e)
+        Limited(fields, g)
+        fields.Bound = bound
+        Instance(fields, TypeName(g.Of.Type), g.Of.Line)
+        Methods(fields, g, TypeName(g.Of.Type))
+        AttemptsDrafted(e, fields)
+        return
+    }
+
+    // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
+    draft = Drafted(e)
+    Limited(draft, g)
+    ConstantTypes(e, g)
+    HoldConstants(g, mut bound)
+    f = OnText(draft, g, bound)
+    made = draft.Copies.Count // those of the methods of its own class, which the text makes, are none of the body's
+    if g.Reads {
+        FieldPasses(e, g)
+    }
+
+    draft.Drafting = g.Of.Id
+    draft.Bound = bound
+    if MayRead(e, g.Of.Id) && Has(g.Words, AsType()) {
+        return Unsupported(g.Of.Line, "a type parameter read as a type in generic code that may read its type (T33)")
+    }
+
+    if !passing && MayRead(e, g.Of.Id) && (g.Limits.Count > 0 || NamesALimit(e, g)) {
+        return // T19 with T33: the first copy a call makes checks the body on its text (DraftOfReader)
+    }
+
+    if g.Reads {
+        return // T33: its signature alone is checked on its text
+    }
+
+    draft.Recovers = e.Recovers
+    EmitFunction(draft, f) else {
+        Fail x => {
+            Drafted(e, draft, g)
+            return x.Id != "" && MayRead(e, g.Of.Id) ? OfReader(x) : x
+        }
+    }
+    Drafted(e, draft, g)
+    e.Passed = draft.Passed
+    e.Lints = draft.Lints
+    if draft.Copies.Count > made {
+        e.CountAt[CopiesIn(g)] = 1
+    }
+}
+
+// The mark of a keyword's template that makes copies of functions that read their type (HasCopies), which TemplateKinds checks.
+string CopiesIn(Generic g) => "0 copies in {g.Of.Id}"
+
+// T33, J8: the first `kind-not-read` that the templates of keywords with type slots give, else the first error of theirs that this compiler does
+// not read (TemplateKind), on line 0 where there is none.
+Fail TemplateKinds(Emit e) {
+    mut found = Fail(0, "", "")
+    for g in e.Generics {
+        if e.CountAt.ContainsKey(CopiesIn(g)) {
+            met = TemplateKind(e, g)
+            if met.Line > 0 && (found.Line == 0 || (found.Id == "" && met.Id != "")) {
+                found = met
+            }
+        }
+    }
+
+    return found
+}
+
+// T33, J8: a call in the template of a keyword with type slots makes a copy of a function that reads its type, for `List<K>` among the types,
+// which is checked where the template is, as the C# checker checks it, on a copy of the emitter's state, of which the module keeps nothing. An
+// error of such a copy but `kind-not-read` is not read, since a type slot stands for no type in it.
+Fail TemplateKind(Emit e, Generic g) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    draft = Drafted(e)
+    Limited(draft, g)
+    text = OnText(draft, g, bound) else {
+        Fail x => return x
+    }
+    draft.Drafting = g.Of.Id
+    draft.Bound = bound
+    draft.Copies = List<Copy>()
+    draft.CopyAt = Map<string, int>()
+    EmitFunction(draft, text) else {
+        Fail x => return Unsupported(x.Line, "`{x.Id}` in the template of a keyword that calls a function which reads its type (T33, J8)")
+    }
+    draft.Drafting = ""
+    mut at = 0
+    while at < draft.Copies.Count {
+        copy = draft.Copies[at]
+        formless = LacksForm(draft, copy)
+        if formless.Id != "" {
+            return formless
+        }
+
+        draft.Bound = copy.Bound
+        draft.Bound["0 copy"] = copy.Of.Id
+        EmitFunction(draft, copy.Of) else {
+            Fail x => {
+                if x.Id == "kind-not-read" {
+                    return x
+                }
+
+                return Unsupported(copy.Line, "a call in the template of a keyword of a function that reads its type, whose copy this compiler does not read (T33, J8)")
+            }
+        }
+        at = at + 1
+    }
+
+    return Fail(0, "", "")
+}
+
+// T19, U12: whether a generic function or type has a limit that declares members; `Crosses` declares none and hides none of the type of a
+// copy (`HasLimits` in the C# checker).
+bool HasLimits(Generic g) {
+    for l in g.Limits {
+        if !IsCrosses(l) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// T19: whether the text of a generic function, its own name in it, names a generic function or type that has a limit; one whose limits are
+// `Crosses` alone counts where a type parameter of the function has no limit, which that one is not met by (U12).
+bool NamesALimit(Emit e, Generic g) {
+    for word in g.Words {
+        if e.GenericAt.ContainsKey(word) {
+            named = e.Generics[e.GenericAt[word] ?? 0]
+            if HasLimits(named) || (named.Limits.Count > 0 && g.Limits.Count < g.Types.Count) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// T19 with T33: the body of a function that may read its type, with a limit of its own or a call of one that has a limit, is checked on its
+// text too, once a copy is made: a copy of its own holds the type it is made for, which meets a limit that the type parameter of the
+// text does not have, and has members that no limit declares. `T.Kind` is the kind of the copy's type there, so that the arms the copy takes
+// are the ones checked (KindArm), once for all copies of the same kinds. An error other than those two and `kind-not-read` is not read,
+// since the copy's type can take it away.
+void | Fail DraftOfReader(Emit e, Generic g, Copy copy) {
+    if IsClassTemplate(g) || !MayRead(e, g.Of.Id) {
+        return // its text was checked, the keys of its maps among the rest (Draft, DraftOfClass)
+    }
+
+    for word in g.Words {
+        if word.StartsWith("0 key ") {
+            line = int.Parse(word.Split(" ")[2]) else { ParseError p => g.Of.Line }
+            KeyOnText(e, g, copy, After(word, "0 key {line} ".Bytes.Count), line)
+        }
+    }
+
+    if !HasLimits(g) && !NamesALimit(e, g) {
+        return
+    }
+
+    mut bound = Map<string, string>()
+    mut key = "draft {g.Of.Id}"
+    for name in g.Types {
+        kind = KindName(e, KeyType(e, copy.Bound[name] ?? ""))
+        bound[name] = name
+        bound["{name}.Kind"] = kind
+        bound["{name} copy"] = copy.Bound[name] ?? "" // the type a member of a value of it is one of (AsInCopy)
+        key = "{key} {kind}"
+    }
+
+    if e.CountAt.ContainsKey(key) {
+        return
+    }
+
+    e.CountAt[key] = 1
+    bound["0 copy"] = copy.Of.Id
+    if g.Constants.Count > 0 {
+        return Unsupported(g.Of.Line, "a constant type parameter of a function that may read its type, with a limit (T19, T35)")
+    }
+
+    mut told = OnCopyText(e, g, bound)
+    if told.Id == "type-mismatch" {
+        // what an operator gives from a value of a type parameter has the type of the copy, which the first reading does not say
+        bound[SecondReading()] = ""
+        told = OnCopyText(e, g, bound)
+    }
+
+    if told.Id == "type-mismatch" && !ByLimit(g, told) {
+        return NotOnText(told)
+    }
+
+    if told.Line > 0 {
+        return told
+    }
+}
+
+Fail NotOnText(Fail x) => Fail(x.Line, "", "`{x.Id}` on the text of a function that may read its type, with a limit (T19, T33)")
+
+// The error that one reading of the function's text finds for DraftOfReader, `not supported` for one it cannot tell, of line 0 where there is none.
+Fail OnCopyText(Emit e, Generic g, Map<string, string> bound) {
+    draft = Drafted(e)
+    draft.Bound = Map<string, string>()
+    Limited(draft, g)
+    f = OnText(draft, g, bound) else {
+        Fail x => return x
+    }
+    draft.Drafting = g.Of.Id
+    draft.Bound = bound
+    mut told = Fail(0, "", "")
+    match EmitFunction(draft, f) {
+        Fail x => {
+            // one of a member of the copy's type (AsInCopy) is what the copy's own code says
+            copied = (x.Id == "unknown-name" || x.Id == "nullable-unchecked") && draft.CountAt["0 copied"] == x.Line
+            if x.Id == "" || x.Id == "kind-not-read" || x.Id == "type-mismatch" || ByLimit(g, x) {
+                told = x
+            } else if !copied {
+                told = NotOnText(x)
+            }
+        }
+        else => told = Fail(0, "", "")
+    }
+
+    return told
+}
+
+// M9, T19, T33: the key of a map in a function that reads its type, judged as its text writes it, each type parameter of the function itself and
+// not the type a copy has for it (Keyed), as the C# checker's `RefusesWrittenKey`. A part of a type, `T.Key`, is the one of the copy's type, and in an
+// arm that the copy does not take there may be none.
+void | Fail KeyOnText(Emit e, Generic g, Copy copy, string written, int line) {
+    draft = Drafted(e)
+    Limited(draft, g)
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+        bound["{name} copy"] = copy.Bound[name] ?? ""
+    }
+
+    bound["0 copy"] = copy.Of.Id
+    draft.Bound = bound
+    if PartWritten(written, g.Types) == "" {
+        return Keyed(draft, Resolve(draft, WordType(written), line), line)
+    }
+
+    draft.Drafting = g.Of.Id
+    key = Resolve(draft, WordType(written), line) else {
+        Fail x => return
+    }
+    Keyed(draft, key, line)
+}
+
+// T19: whether an error of a body checked on its text is one its copies have too: a limit that a type argument does not meet, or a member
+// that no limit of a type parameter with one declares.
+bool ByLimit(Generic g, Fail x) {
+    if x.Id == "type-mismatch" {
+        return x.Text.EndsWith(" requires (T19)") || x.Text.Contains(", the limit of `")
+    }
+
+    mut found = false
+    for l in g.Limits {
+        found = found || (x.Id == "unknown-name" && !IsCrosses(l) && (x.Text.StartsWith("{Article(Named(l.Id))} has no ") || x.Text.StartsWith("`{l.Id}` has no ")))
+        // T33: a loop over the fields and a value made of them stand in a copy alone
+        found = found && !x.Text.StartsWith("`{l.Id}` has no member `Fields`") && !x.Text.StartsWith("`{l.Id}` has no member `Make`")
+    }
+
+    return found
+}
+
+// T34: whether a type argument holds the type parameter `from` inside a form of a type, a list or a `data` type among them, so that a copy
+// made for it is larger; a union holds each case once, so `T?` is no larger than `T`, as the C# checker's `Grows` reads it.
+bool Larger(string type, string from) {
+    for part in Cases(type) {
+        if part != from && NamesType(part, from) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// T34: whether the type argument of one type parameter goes on to the other, through any number of calls.
+bool Reaching(Emit e, string from, string to) => WayBack(e, from, to) != null
+
+// T34: the text of a call that gives a larger type, as the C# checker's `GrowthText` writes it: a function that calls itself, or the functions of the cycle.
+string Growth(Emit e, Passes p) {
+    caller = Unnumbered(p.From.Split(" ")[0])
+    callee = Unnumbered(p.To.Split(" ")[0])
+    grows = "with `{Written(WordType(p.Given))}` for `{p.To.Split(" ")[1]}`, a type larger than its `{p.From.Split(" ")[1]}`"
+    mut names = [caller]
+    mut others = false
+    for at in WayBack(e, p.To, p.From) ?? List<string>() {
+        name = Unnumbered(at.Split(" ")[0])
+        others = others || name != caller
+        if names[names.Count - 1] != name {
+            names.Add(name)
+        }
+    }
+
+    if !others {
+        return "`{caller}` calls itself {grows}, so each copy makes a larger one without end (T34)"
+    }
+
+    return "`{caller}` calls `{callee}` {grows}, and the cycle {string.Join(" to ", from n in names select "`{n}`")} gives it back to `{p.From.Split(" ")[1]}`, so each copy makes a larger one without end (T34)"
+}
+
+// The type parameters on the shortest way from one to another through the calls of generic code, both among them, or null where none leads there.
+List<string>? WayBack(Emit e, string from, string to) {
+    mut met = [from]
+    mut came = [-1]
+    mut at = 0
+    while at < met.Count {
+        if met[at] == to {
+            mut way = List<string>()
+            while at >= 0 {
+                way.Insert(0, met[at])
+                at = came[at]
+            }
+
+            return way
+        }
+
+        for p in e.Passed {
+            if p.From == met[at] && !Has(met, p.To) {
+                met.Add(p.To)
+                came.Add(at)
+            }
+        }
+
+        at = at + 1
+    }
+
+    return null
+}
+
+// T19, T34: whether the code read is generic code with its type arguments, whose text was read without them (Drafts).
+bool Copying(Emit e) => e.Drafting == "" && e.Bound.Count > 0
+
+// T19: the copies the program's calls name, those a copy names itself after them. An error of a body stands on its text (Drafts), so one that a
+// copy alone gives is not read.
+void | Fail CopiesOf(Emit e) {
+    mut at = 0
+    mut sets = 0
+    while at < e.Copies.Count || sets < e.SetCopies.Count {
+        if at == e.Copies.Count {
+            // R18: a copy for further sets can call a function that no code before it calls, a copy of a generic one among them
+            EmitSetCopy(e, e.SetCopies[sets])
+            sets = sets + 1
+            continue
+        }
+
+        copy = e.Copies[at]
+        g = e.Generics[TemplateOf(e, copy.Of)]
+        if IsMethod(g) {
+            ChainEnds(e, g, copy.Bound, Led(copy.Line, copy.Parent, copy.Depth))
+        }
+
+        formless = LacksForm(e, copy)
+        if formless.Id != "" {
+            // H15: the library's code is not read for a type without a numbered form
+            if !e.CountAt.ContainsKey(KindsMark()) {
+                return formless
+            }
+
+            e.Wrongs.Add(formless with { Text = "{copy.Of.Id}\n{formless.Text}" })
+            at = at + 1
+            continue
+        }
+
+        DraftOfReader(e, g, copy)
+        e.Bound = copy.Bound
+        e.Bound["0 copy"] = copy.Of.Id
+        CopyRead(e, copy) else {
+            Fail x => {
+                if x.Id == "" || copy.Reads {
+                    return x
+                }
+
+                return Unsupported(x.Line, "`{x.Id}` in a copy of a generic function whose body has no error on its text (T19)")
+            }
+        }
+        e.Bound = Map<string, string>()
+        at = at + 1
+    }
+
+    TextCopies(e)
+    if e.CountAt.ContainsKey(KindsMark()) && e.Wrongs.Count > 0 {
+        return Fail(0, "", "") // (KindsRead)
+    }
+}

@@ -1,0 +1,312 @@
+// ---- the types a program writes with a generic `data` type, `Table.Uses.Count(t => ...)` (T33) ---------------------------------------------
+
+// T33: `Table.Uses.Count(t => ...)` in a copy is the number of types the program writes with `Table` a condition holds for: each list of type
+// arguments that a field of one of its `data` types gives it, once (UsesOf), with `t.V` as the type argument of its `V`. The fields of all types are
+// known before a body is read, so that no answer hangs on another. In the condition `t.V` is a name that `e.Bound` holds as it holds the type
+// parameter of a copy (OfUse), so that `t.V.Kind`, `t.V.Fields.Count(...)` and `f.Is<t.K>()` are read as those of a type parameter are.
+
+// The generic `data` type whose uses a call asks for, the empty string for any other call.
+string UsesNamed(Emit e, Call c) {
+    if !c.Callee.StartsWith(".") || c.Args.Count == 0 {
+        return ""
+    }
+
+    named = UsesOwner(c.Args[0])
+    return NamesGenericData(e, named) && Siblings(e, "{named}.Uses").Count == 0 ? named : ""
+}
+
+string UsesOwner(Expr x) => match x {
+    Member m => m.Id == "Uses" ? NameOf(m.Target) : ""
+    else => ""
+}
+
+// T33: whether type arguments start with a dotted name that is no type of its own, `t.K` of a use.
+bool NamesUse(Cursor c, int ahead) => IsName(PeekAt(c, ahead)) && !IsCapital(PeekAt(c, ahead)) && IsSign(PeekAt(c, ahead + 1), ".") && IsCapital(PeekAt(c, ahead + 2))
+
+// What `e.Bound` holds for the name `t` while a condition is read, and the name the type argument of `V` has there, `V.t`, which no file writes.
+string UseMark(string t) => "0 use {t}"
+
+string OfUseName(string t, string type) => "{type}.{t}"
+
+// T33: the number of uses the condition holds for.
+int | Fail UsesCounted(Emit e, Call c) {
+    CountsNone(e, c)
+    key = CountKey(e, c)
+    kept = KeptCount(e, c, key) ?? -1
+    if kept < 0 {
+        return KeepCount(e, c, key, CountUses(e, c))
+    }
+
+    if Find(e, CountsOver(c)) >= 0 {
+        return Fail(c.Line, "redeclared", "`{CountsOver(c)}` is visible already (V9)") // no name of the code around the call is in the key
+    }
+
+    return kept
+}
+
+int | Fail CountUses(Emit e, Call c) {
+    name = UsesNamed(e, c)
+    g = e.Generics[e.GenericAt[name] ?? 0]
+    mut t = ""
+    mut Expr body = Truth(c.Line, false)
+    if c.Callee == ".Count" && c.Args.Count == 2 {
+        match c.Args[1] {
+            Lambda l => {
+                if !l.Braced && l.Params.Count == 1 && !l.Params[0].Mut && l.Params[0].Type == NoType() {
+                    match l.Body[0] {
+                        Return s => {
+                            t = l.Params[0].Id
+                            body = s.Value
+                        }
+                        else => t = ""
+                    }
+                }
+            }
+            else => t = ""
+        }
+    }
+
+    if t == "" {
+        return Fail(c.Line, "syntax", "`{name}.Uses` stands in `{name}.Uses.Count(t => ...)` alone, with one lambda of one parameter with no type, whose body is a condition (T33)")
+    }
+
+    if !e.Bound.ContainsKey("0 copy") {
+        return Unsupported(c.Line, "`{name}.Uses` outside of a function with type parameters (T33)")
+    }
+
+    if InStd(e.Files, g.Of.Line) {
+        return Unsupported(c.Line, "the uses of `{name}`, a type of another package (T33)")
+    }
+
+    if Find(e, t) >= 0 || e.Bound.ContainsKey(UseMark(t)) {
+        return Fail(LineOf(body), "redeclared", "`{t}` is visible already (V9)")
+    }
+
+    alone = AloneIn(body, t, g.Types)
+    if alone.Line > 0 {
+        mut members = List<string>()
+        for type in g.Types {
+            members.Add("`{t}.{type}`")
+        }
+
+        return Fail(alone.Line, "syntax", "`{t}` is a type written with `{name}`, and stands only before the name of a type parameter of it, {string.Join(", ", members)} (T33)")
+    }
+
+    condition = OfUse(body, t, g.Types)
+    if Unknowable(condition) > 0 {
+        return Unsupported(LineOf(body), "a condition of `{name}.Uses.Count` that the build does not know while the program compiles (T33)")
+    }
+
+    uses = UsesOf(e, name)
+    if uses.Count == 0 {
+        // where no field has the type, the condition is read once, for a mistake in it
+        mut none = List<string>()
+        for type in g.Types {
+            none.Add(e.RecordAt.ContainsKey(AttributeBase()) ? AttributeBase() : "int")
+        }
+
+        HoldsFor(e, condition, name, t, g.Types, none)
+        return 0
+    }
+
+    mut count = 0
+    for used in uses {
+        if HoldsFor(e, condition, name, t, g.Types, ArgumentsIn(used)) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// T33: whether the condition holds for the use with these type arguments.
+bool | Fail HoldsFor(Emit e, Expr condition, string name, string t, List<string> types, List<string> given) {
+    pass = Saved(e)
+    pass.Bound[UseMark(t)] = "1"
+    for i in 0..<types.Count {
+        pass.Bound[OfUseName(t, types[i])] = given[i]
+    }
+
+    Condition(pass, condition)
+    known = KnownOf(pass, condition)
+    if known.Type != BoolType() {
+        return Unsupported(LineOf(condition), "a condition of `{name}.Uses.Count` that the build does not know while the program compiles (T33)")
+    }
+
+    return known.Ir == "true"
+}
+
+// The first name `t` of a condition that stands before no type parameter of the type, at line 0 where none does.
+Name AloneIn(Expr x, string t, List<string> types) {
+    mut found = Name(0, "")
+    match x {
+        Name n => found = n.Id == t ? n : found
+        Unary u => found = AloneIn(u.Operand, t, types)
+        Infix b => {
+            found = AloneIn(b.Left, t, types)
+            found = found.Line == 0 ? AloneIn(b.Right, t, types) : found
+        }
+        Member m => found = NameOf(m.Target) == t && Has(types, m.Id) ? found : AloneIn(m.Target, t, types)
+        Call c => {
+            for a in c.Args {
+                found = found.Line == 0 ? AloneIn(a, t, types) : found
+            }
+        }
+        Lambda l => {
+            for s in l.Body {
+                match s {
+                    Return r => found = found.Line == 0 ? AloneIn(r.Value, t, types) : found
+                    else => found = found
+                }
+            }
+        }
+        else => found = found
+    }
+
+    return found
+}
+
+// The condition with `t.V` as the name OfUseName gives it; of a type, `f.Is<t.V>()`, Resolve finds it by the name it has.
+Expr OfUse(Expr x, string t, List<string> types) {
+    mut Expr read = x
+    match x {
+        Unary u => read = Unary(u.Line, u.Op, OfUse(u.Operand, t, types))
+        Infix b => read = Infix(b.Line, b.Op, OfUse(b.Left, t, types), OfUse(b.Right, t, types), b.Compound)
+        Member m => {
+            if NameOf(m.Target) == t && Has(types, m.Id) {
+                read = Name(m.Line, OfUseName(t, m.Id))
+            } else {
+                read = Member(m.Line, OfUse(m.Target, t, types), m.Id)
+            }
+        }
+        Call c => {
+            mut args = List<Expr>()
+            for a in c.Args {
+                args.Add(OfUse(a, t, types))
+            }
+
+            read = Call(c.Line, c.Callee, args)
+        }
+        Lambda l => {
+            mut body = List<Stmt>()
+            for s in l.Body {
+                match s {
+                    Return r => body.Add(r with { Value = OfUse(r.Value, t, types) })
+                    else => body.Add(s)
+                }
+            }
+
+            read = l with { Body = body }
+        }
+        else => read = x
+    }
+
+    return read
+}
+
+// T33: the types that a field of a `data` type of the program writes with the generic one, each once, in the order of the declarations; one of a
+// generic `data` type counts with the type arguments that another field gives that type.
+List<string> UsesOf(Emit e, string name) {
+    key = "0 uses {name}"
+    if e.Asides.Fields.ContainsKey(key) {
+        return e.Asides.Fields[key] ?? List<string>()
+    }
+
+    mut found = List<string>()
+    mut seen = Map<string, int>()
+    for i in 0..<e.Records.Count {
+        r = e.Records[i]
+        if r.Class || r.Id.Contains("<") || InStd(e.Files, r.Line) {
+            continue
+        }
+
+        for f in r.Fields {
+            UsesIn(e, f.Type, name, mut seen, mut found)
+        }
+    }
+
+    e.Asides.Fields[key] = found
+    return found
+}
+
+void UsesIn(Emit e, Type type, string name, mut Map<string, int> seen, mut List<string> found) {
+    id = TypeName(type)
+    if IsData(type) && id.EndsWith(">") && NamesGenericData(e, Stem(id)) && id.Bytes.Count < 600 && !seen.ContainsKey(id) {
+        seen[id] = 1
+        if Stem(id) == name {
+            found.Add(id)
+        }
+
+        for f in TheRecord(e, id).Fields {
+            UsesIn(e, f.Type, name, mut seen, mut found)
+        }
+    }
+
+    for part in WrittenParts(e, type) {
+        UsesIn(e, part, name, mut seen, mut found)
+    }
+}
+
+// The types written inside of a type: the items of a list, the keys and values of a map, the cases of a union without a name, the types of a
+// function's parameters and of its result, what a pointer points to, and the type arguments of a generic type.
+List<Type> WrittenParts(Emit e, Type type) {
+    if IsList(type) {
+        return [ItemType(e, type)]
+    }
+
+    if IsMap(type) {
+        return [KeyOfMap(e, type), ValueOfMap(e, type)]
+    }
+
+    if IsUnnamed(e, type) {
+        return CasesOf(e, type)
+    }
+
+    if IsFunction(type) {
+        return PartTypes(e, type)
+    }
+
+    if IsPointer(type) {
+        return [Pointee(e, type)]
+    }
+
+    mut parts = List<Type>()
+    id = TypeName(type)
+    if !IsUnion(type) && id.EndsWith(">") && IsGeneric(e, id) {
+        for given in ArgumentsIn(id) {
+            parts.Add(KeyType(e, given))
+        }
+    }
+
+    return parts
+}
+
+// ---- a `match` on a condition over the fields or the uses of a type ---------------------------------------------------------------------------
+
+// T33: whether an expression holds a question to a pass's field, a read of its attribute, or a count of fields or of uses, whose answer the types of
+// a copy give.
+bool AsksTypes(Emit e, Expr x) => match x {
+    Unary u => AsksTypes(e, u.Operand)
+    Infix b => AsksTypes(e, b.Left) || AsksTypes(e, b.Right)
+    Member m => AsksTypes(e, m.Target)
+    Call c => IsFieldQuestion(e, c) || IsAttributeRead(e, c) || IsFieldsCount(e, c) || UsesNamed(e, c) != ""
+    else => false
+}
+
+// T33: the answer of such a condition as the subject of a `match`, which reads the one arm the answer takes, as one on a question alone does: 1 for
+// `true`, 0 for `false`, -1 for any other subject. One over `T.Kind` alone reads both arms.
+int | Fail AnswerKnown(Emit e, Expr subject) {
+    if !e.Bound.ContainsKey("0 copy") || !AsksTypes(e, subject) || Unknowable(subject) > 0 {
+        return -1
+    }
+
+    Evaluate(Saved(e), subject, NoType())
+    known = KnownOf(e, subject)
+    return known.Type != BoolType() ? -1 : (known.Ir == "true" ? 1 : 0)
+}
+
+// Whether an expression is a call, a question to a field or a count among them, which a match reads by itself.
+bool IsCall(Expr x) => match x {
+    Call => true
+    else => false
+}

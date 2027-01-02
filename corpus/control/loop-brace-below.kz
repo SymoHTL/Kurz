@@ -1,0 +1,12 @@
+// expect: error braces-required at 5
+// rules: C13
+
+mut n = 0
+loop
+{
+    n = n + 1
+    if n > 3 {
+        break
+    }
+}
+print(n)

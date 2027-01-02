@@ -1,0 +1,36 @@
+// expect: output
+// | ab
+// | cdef
+// | gh
+// system: linux
+// rules: S30
+
+// a file that has no position, a FIFO, opened to read and write: the bytes the buffer read ahead stay for the reads after a write, which
+// the system takes as it is
+void | IoError | ExitError Run() {
+    path = "open-or-create-fifo"
+    if File.Exists(path) {
+        File.Delete(path)
+    }
+
+    Command.New("mkfifo").Arg(path).Status()
+    f = File.OpenOrCreate(path)
+    f.Write("abcdef".Bytes)
+    mut first = Bytes()
+    f.Read(mut first, 2)
+    print(string.FromUtf8Lossy(first))
+    f.Write("gh".Bytes)
+    mut second = Bytes()
+    f.Read(mut second, 100)
+    print(string.FromUtf8Lossy(second))
+    mut third = Bytes()
+    f.Read(mut third, 100)
+    print(string.FromUtf8Lossy(third))
+    f.Close()
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

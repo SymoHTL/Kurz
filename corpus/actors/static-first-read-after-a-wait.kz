@@ -1,0 +1,44 @@
+// expect: output
+// | 20000000
+// | 20000000
+// rules: K20
+
+// one actor computes `Pair.Outer`, whose value waits for `Pair.Inner`; the other computes `Pair.Inner` and reads `Pair.Outer` right after
+// it, while the first one is still to wake: that is no loop, and the second one waits
+class Pair {
+    pub static int Inner = Halves(20000000)
+    pub static int Outer = Pair.Inner + Halves(20000000)
+
+    pub static int Halves(int rounds) {
+        mut n = 0
+        for i in 0..<rounds {
+            n = n + i % 2
+        }
+
+        return n
+    }
+}
+
+actor Reader {
+    mut int last = 0
+
+    pub void ReadInnerFirst() {
+        inner = Pair.Inner
+        last = Pair.Outer + inner - inner
+    }
+
+    pub void ReadOuter() {
+        // the other actor has begun `Pair.Inner` by then
+        n = Pair.Halves(2000000)
+        last = Pair.Outer + n - n
+    }
+
+    pub int Last() => last
+}
+
+a = spawn Reader()
+b = spawn Reader()
+send a.ReadInnerFirst()
+send b.ReadOuter()
+print(a.Last())
+print(b.Last())

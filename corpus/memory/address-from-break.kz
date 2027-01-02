@@ -1,0 +1,29 @@
+// expect: output
+// | 5
+// allow: raw
+// rules: R15
+
+// the list whose address a `break` gives lives to the end of the statement around the `loop`, though the call gives its holder another
+// list and uses the memory again
+class Holder(mut List<byte> Buf)
+
+List<byte> Four(int n) => [byte(n), 1, 1, 1]
+
+int First(byte* p, Holder to) {
+    to.Buf = Four(100)
+    made = [Four(101), Four(102)]
+    raw {
+        return int(*p) + made.Count - 2
+    }
+}
+
+a = Holder(Four(5))
+mut turns = 0
+raw {
+    print(First(loop {
+        turns = turns + 1
+        if turns == 3 {
+            break a.Buf.Pointer
+        }
+    }, a))
+}

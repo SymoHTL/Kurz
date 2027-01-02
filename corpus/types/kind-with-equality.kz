@@ -1,0 +1,42 @@
+// expect: output
+// | true 1
+// | false -1
+// | true 0
+// | 6 0
+// | true
+// rules: T33, Z12
+
+data Pair<T>(T A, int B)
+
+// a function that reads its type is judged in each copy, so `==` asks what the type it stands for compares
+string Seen<T>(List<T> xs, T x) {
+    found = "{xs.Contains(x)} {xs.IndexOf(x) ?? -1}"
+    return match T.Kind {
+        TypeKind.Bool => "a bool"
+        else => found
+    }
+}
+
+print(Seen([1, 2], 2))
+print(Seen(["a"], "b"))
+print(Seen([Pair(1, 2)], Pair(1, 2)))
+
+int Weigh<J>(J v) => match J.Kind {
+    TypeKind.Int => 3
+    else => 0
+}
+
+// and a body of a parallel view takes what crosses there
+int All<T>(T item, List<T> xs) => match T.Kind {
+    TypeKind.Int => from x in xs.Parallel() sum Weigh(item)
+    else => 0
+}
+
+print("{All(5, [5, 6])} {All("a", ["b"])}")
+
+bool Same<T: Key>(T a, T b) => match T.Kind {
+    TypeKind.String => a == b
+    else => false
+}
+
+print(Same("k", "k"))

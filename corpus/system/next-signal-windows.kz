@@ -1,0 +1,40 @@
+// expect: output
+// | CallTimeout
+// | Quit 3
+// allow: raw native
+// system: windows
+// rules: S37, U46
+
+// Ctrl+Break is `Quit` on Windows. The program leaves the console it shares with the one that started it and takes one of its own, so
+// that the event it makes reaches no other program, and keeps the streams it was started with
+extern "C" {
+    int FreeConsole()
+    int AllocConsole()
+    void* GetStdHandle(uint which)
+    int SetStdHandle(uint which, void* handle)
+    int GenerateConsoleCtrlEvent(uint event, uint group)
+}
+
+raw {
+    void* output = GetStdHandle(4294967285)
+    void* error = GetStdHandle(4294967284)
+    FreeConsole()
+    AllocConsole()
+    SetStdHandle(4294967285, output)
+    SetStdHandle(4294967284, error)
+}
+
+attempt {
+    within 1ms {
+        print(Environment.NextSignal())
+    }
+} else {
+    Crashed c => print(c.Reason.Kind)
+}
+
+raw {
+    GenerateConsoleCtrlEvent(1, 0)
+}
+
+signal = Environment.NextSignal()
+print("{signal} {signal.Number}")

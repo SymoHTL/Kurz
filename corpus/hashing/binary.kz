@@ -1,0 +1,26 @@
+// expect: output
+// | 010b0700000013020000001e21060f0e0354656113020000001b5e0100000f0e0343757013010000001bb00400002610020c63000000000000001604736f6f6e
+// | the same
+// | Order { Id = 7, Plan = Pro, Lines = [Line { Name = Tea, Count = 2, Cents = 350 }, Line { Name = Cup, Count = 1, Cents = 1200 }], Paid = Invoice { Due = 99, Note = soon } }
+// rules: H15
+
+enum Plan { Free = 1, Pro = 2 }
+
+data Card([DataId(Number: 1)] string Digits)
+
+data Invoice([DataId(Number: 1)] long Due, [DataId(Number: 2)] string? Note)
+
+union Payment([DataId(Number: 1)] Card, [DataId(Number: 2)] Invoice)
+
+data Line([DataId(Number: 1)] string Name, [DataId(Number: 2)] int Count, [DataId(Number: 3)] int Cents)
+
+data Order([DataId(Number: 1)] int Id, [DataId(Number: 2)] Plan Plan, [DataId(Number: 3)] List<Line> Lines, [DataId(Number: 4)] Payment Paid)
+
+order = Order(7, Plan.Pro, [Line("Tea", 2, 350), Line("Cup", 1, 1200)], Invoice(99, "soon"))
+bytes = Binary.Write(order)
+print(Hex.Encode(bytes))
+match Binary.Read<Order>(bytes) {
+    Order read => print("{(read == order ? "the same" : "another")}\n{read}")
+    BinaryError e => print(e.Text())
+    Invalid => print("invalid")
+}

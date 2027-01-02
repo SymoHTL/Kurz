@@ -1,0 +1,26 @@
+// expect: output
+// | hi hi 2
+// | hi!
+// | 2
+// allow: keywords
+// rules: J12, T15
+
+keyword letter <byte n> into letters {
+    n
+}
+
+List<byte> letters
+
+letter 104
+letter 105
+
+// the string shares the bytes of the executable, which nothing counts and nothing frees
+s = string.FromUtf8Lossy(letters)
+t = s
+print("{s} {t} {letters.Count}")
+match string.FromUtf8(letters) {
+    string u => print("{u}!")
+    InvalidUtf8 => print("no text")
+}
+
+print(s.Bytes.Count)

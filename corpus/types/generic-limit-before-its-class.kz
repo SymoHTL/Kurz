@@ -1,0 +1,34 @@
+// expect: output
+// | 9
+// | woof
+// rules: T19
+
+interface Shape {
+    int Area()
+}
+
+data Box<T: Shape>(T Item)
+class Holder<T: Animal>(T item) {
+    pub T Item() => item
+}
+
+// the order of the declarations decides nothing: `Square` and `Dog` name what the limits ask of them after these fields
+data Line(Box<Square> Of)
+class Kennel(Holder<Dog> holder) {
+    pub string Sound() => holder.Item().Sound()
+}
+
+class Square(int side) : Shape {
+    pub int Area() => side * side
+}
+
+class Dog : Animal {
+    pub override string Sound() => "woof"
+}
+
+class Animal {
+    pub virtual string Sound() => "quiet"
+}
+
+print(Line(Box(Square(3))).Of.Item.Area())
+print(Kennel(Holder(Dog())).Sound())

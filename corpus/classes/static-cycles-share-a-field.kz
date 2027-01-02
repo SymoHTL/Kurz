@@ -1,0 +1,14 @@
+// expect: error static-cycle at 6
+// rules: K20
+
+// two cycles that share a field are one error, at the field that comes first: `Left` and `Right` are read by `Width`, which both read
+class Frame {
+    pub static int Width = Both()
+    pub static int Left = Side()
+    pub static int Right = Side()
+
+    static int Both() => Left + Right
+    static int Side() => Width / 2
+}
+
+print(Frame.Width)

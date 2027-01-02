@@ -1,0 +1,7 @@
+// expect: error unknown-name at 7
+// rules: S35
+
+folder = "data"
+
+print(Path.Combine(folder, "shop.db"))
+print(Path.Join(folder, "shop.db"))

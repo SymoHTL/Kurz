@@ -1,0 +1,12 @@
+// expect: error type-mismatch at 11
+// rules: T19
+
+class Count(mut int n)
+
+actor Worker() {
+    pub R Run<R: Crosses>((int) => R block) => block(3)
+}
+
+w = spawn Worker()
+c = w.Run(n => Count(n))
+print(1)

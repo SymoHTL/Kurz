@@ -1,0 +1,13 @@
+// expect: error default-not-constant at 11
+// rules: D25
+
+data ColumnAttribute(string Name) : Attribute
+
+string Named() {
+    return "id"
+}
+
+// the build keeps what an attribute holds, and a call runs in the program
+data User([Column(Named())] int Id)
+
+print(User(1).Id)

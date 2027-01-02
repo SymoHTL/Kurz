@@ -1,0 +1,5 @@
+// expect: throws invalid-input at 5
+// rules: T44
+
+// a `double` has no more than 15 digits that a rounding can keep
+print(double.Round(1.5, 16))

@@ -1,0 +1,57 @@
+// expect: output
+// | too long
+// | too long
+// | too long
+// | too long
+// | too long
+// | whole
+// | whole
+// | whole
+// | whole
+// | whole
+// rules: O4
+
+data TooLong
+
+string | TooLong Cut(string text) => text.Bytes.Count > 5 ? TooLong : text
+
+void Show(string | TooLong shown) {
+    match shown {
+        string s => print(s)
+        TooLong => print("too long")
+    }
+}
+
+// an arm of a `match` used as a value keeps the cases of its call wherever the call alone would
+string | TooLong Titled(int n) => match n {
+    1 => Cut("longer")
+    else => "whole"
+}
+
+void Tell(int n) {
+    string | TooLong title = match n {
+        1 => Cut("longer")
+        else => "whole"
+    }
+    Show(title)
+    Show(Titled(n))
+    Show(match n {
+        1 => Cut("longer")
+        else => "whole"
+    })
+
+    List<string | TooLong> titles = ["first", match n {
+        1 => Cut("longer")
+        else => "whole"
+    }]
+    Show(titles[1])
+
+    // a side whose value is a `match`: the arm keeps them through both
+    Show(n < 3 ? match n {
+        1 => Cut("longer")
+        else => "whole"
+    } : "none")
+}
+
+Tell(1)
+Tell(2)

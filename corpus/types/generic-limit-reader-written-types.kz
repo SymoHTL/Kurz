@@ -1,0 +1,40 @@
+// expect: output
+// | Class
+// | 9
+// | 9
+// | 2
+// rules: T19
+
+interface Shape {
+    int Area()
+}
+
+data Tag<U: Shape>(int Count)
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<U: Shape>(U item) => item.Area()
+
+T | string Same<T>(T item) => item
+
+// the limit that `Tag` and `AreaOf` ask for stands at the type parameter of the function that reads its type
+int Measure<T: Shape>(T item) {
+    print(T.Kind)
+    mut tags = List<Tag<T>>()
+    match Same(item) {
+        T v => tags.Add(Tag<T>(AreaOf(v)))
+        string => print("no shape")
+    }
+    match Same(item) {
+        string => print("no shape")
+        else v => tags.Add(Tag<T>(AreaOf(v)))
+    }
+    for tag in tags {
+        print(tag.Count)
+    }
+    return tags.Count
+}
+
+print(Measure(Square(3)))

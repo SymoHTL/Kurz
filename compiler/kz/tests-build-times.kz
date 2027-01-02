@@ -1,0 +1,84 @@
+// The checks of the words of `stage1 build` that build-times.kz writes for, and of the line tables of a release build.
+
+// The IR of a program in a release build of the runtime given, or its first error.
+string ReleaseIr(string text, Runtime rt) {
+    match Linkable([Source("t.kz", text.Bytes, "")], true, Granted(), rt) {
+        Module m => return string.FromUtf8Lossy(m.Ir)
+        Fail f => return "error {f.Line} {f.Id} {f.Text}"
+    }
+}
+
+// The lines `--report` writes of a program, or its first error.
+string ReportOf(string text) {
+    match Linkable([Source("t.kz", text.Bytes, "")], false, Granted(), Unbuilt()) {
+        Module m => return string.Join("\n", m.Reported)
+        Fail f => return "error {f.Line} {f.Id} {f.Text}"
+    }
+}
+
+test "the times are a line a phase with one decimal, rounded, and their total is the sum of the lines (section 2)" {
+    mut spent = Map<string, duration>()
+    spent["read"] = 1ms
+    spent["lex"] = 49us
+    spent["parse"] = 50us
+    spent["check and emit"] = 12ms + 349us
+    spent["compile"] = 1s
+    spent["link"] = 49us // the durations add up to 1013.497 ms, which is 1013.5 rounded, and the lines to 1013.4
+    check(string.Join("\n", TimeLines(spent)) == "read 1.0 ms\nlex 0.0 ms\nparse 0.1 ms\ncheck and emit 12.3 ms\ncompile 1000.0 ms\nlink 0.0 ms\ntotal 1013.4 ms")
+}
+
+test "a phase that comes again counts on, and a build that is not timed counts nothing (section 2)" {
+    times = Timed()
+    PhaseFrom(times, "lex")
+    PhaseFrom(times, "parse")
+    first = times.Spent["lex"] ?? 0ns
+    PhaseFrom(times, "lex")
+    PhaseFrom(times, "link")
+    check((times.Spent["lex"] ?? 0ns) >= first)
+    check(times.Spent.ContainsKey("read") && times.Spent.ContainsKey("parse") && !times.Spent.ContainsKey("link"))
+    PhaseFrom(null, "lex")
+}
+
+test "the report of a cache names its line, its types as written and its bound, a constant or one the start computes (J16)" {
+    check(ReportOf("cache users<int, string> for 5min\nprint(1)\n") == "cache users (line 1): key int, value string, bound 10000 entries; a hit copies the value")
+    check(ReportOf("int Most() => 7\ncache a<int, int?> for 1min max 50 * 2\ncache b<string, List<(int | string)?>> for 1min max Most()\nprint(1)\n") == "cache a (line 2): key int, value int?, bound 100 entries; a hit copies the value\ncache b (line 3): key string, value List<(int | string)?>, bound computed at start; a hit copies the value")
+    check(ReportOf("print(1)\n") == "")
+}
+
+test "a nullable type is written with its sign, a union in parentheses before it, among type arguments too (N1)" {
+    check(Written(WordType("int|null")) == "int?")
+    check(Written(WordType("int|string|null")) == "(int | string)?")
+    check(Written(WordType("int|string")) == "int | string")
+    check(Written(WordType("Map<string, int|null>")) == "Map<string, int?>")
+    check(Written(WordType("List<int>|null")) == "List<int>?")
+}
+
+test "a release build has line tables where they are asked for alone, marked optimised (section 6)" {
+    text = "int Twice(int n) => n * 2\nprint(Twice(3))\n"
+    plain = ReleaseIr(text, Unbuilt())
+    check(plain.Contains("define ") && !plain.Contains("!dbg") && !plain.Contains("DICompileUnit"))
+    lined = ReleaseIr(text, Unbuilt() with { Lines = true })
+    check(lined.Contains("isOptimized: true") && lined.Contains("DISPFlagDefinition | DISPFlagOptimized") && lined.Contains("!dbg"))
+    check(lined.Contains("!\"Dwarf Version\"") && !lined.Contains("!\"CodeView\""))
+    check(ReleaseIr(text, Unbuilt() with { Lines = true, Windows = true }).Contains("!\"CodeView\""))
+}
+
+test "clang gets -g where the module has line tables and nowhere else (section 6)" {
+    check(string.Join(" ", OptionsOf(Unbuilt() with { Options = "-O0 -g -lm" })) == "-O0 -lm")
+    check(string.Join(" ", OptionsOf(Unbuilt() with { Options = "-O0 -g -lm", Lines = true })) == "-O0 -lm -g")
+    check(string.Join(" ", OptionsOf(Unbuilt() with { Options = "-O2 -lm", Lines = true })) == "-O2 -lm -g")
+}
+
+test "a program for Windows asks for the finest period of the timer where the build says so, and no other does (section 6)" {
+    text = "print(1)\n"
+    check(ReleaseIr(text, Unbuilt() with { Windows = true, FineTimers = true }).Contains("FineTimers"))
+    check(!ReleaseIr(text, Unbuilt() with { Windows = true }).Contains("FineTimers"))
+    check(!ReleaseIr(text, Unbuilt() with { FineTimers = true }).Contains("FineTimers"))
+}
+
+test "a program that a run of the tests starts takes a group of its own at its start, on each system, and no other does (Y16, issue 79)" {
+    text = "print(1)\n"
+    check(ReleaseIr(text, Unbuilt() with { Apart = true }).Contains("call void @\"rt.sys.OwnGroup.\"()"))
+    check(ReleaseIr(text, Unbuilt() with { Apart = true, Windows = true }).Contains("call void @\"rt.sys.OwnGroup.\"()"))
+    check(!ReleaseIr(text, Unbuilt()).Contains("OwnGroup"))
+}

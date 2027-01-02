@@ -1,0 +1,13 @@
+// expect: error unknown-name at 10
+// rules: K7
+
+// A field whose type is another one than its name's stays the field before a `.`: `Status` is an `int` here, which has no member `Open`.
+enum Status { Open, Closed }
+
+data Order(int Status) {
+    pub bool IsOpen() => Status == 1
+
+    pub Status Next() => Status.Open
+}
+
+print(Order(4).IsOpen())

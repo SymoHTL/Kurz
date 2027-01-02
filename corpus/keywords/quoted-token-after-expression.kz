@@ -1,0 +1,8 @@
+// expect: error syntax at 6
+// allow: keywords
+// rules: J2
+
+// `"["` right after the expression slot `a` would go on from its expression as an index, as `else` goes on from one
+keyword pair <int a> "[" <int b> "]" {
+    print(a + b)
+}

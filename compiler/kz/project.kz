@@ -1,0 +1,5 @@
+// The compiler written in Kurz. It holds the sources of the library and of the runtime, so that the one file it is builds a program.
+embed "../../std" as "std"
+embed "../../runtime" as "runtime"
+allow raw
+allow keywords

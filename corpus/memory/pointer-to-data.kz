@@ -1,0 +1,31 @@
+// expect: output
+// | 1 2 3
+// | 9 4
+// | 2
+// | 5
+// | 7 6
+// allow: raw
+// rules: R10
+
+// A `data` value that holds no counted reference is a pointee: its fields are read through the pointer, a write through it, whole or by
+// the bytes of a field, changes the variable or the item, and the distance of two pointers counts values
+data Cell(byte A, int B, short C)
+
+data Pair(long First, long Second)
+
+mut p = Pair(3, 4)
+Pair* q = &p
+mut cells = [Cell(1, 2, 3), Cell(4, 5, 6)]
+raw {
+    Cell* at = cells.Pointer
+    print("{(*at).A} {at[0].B} {at[0].C}")
+    long* words = Ptr<long>(q)
+    words[0] = 9
+    Cell* end = at + 2
+    print("{(*q).First} {(*q).Second}")
+    print(end - at)
+    print(at[1].B)
+    at[1] = Cell(4, 7, at[1].C)
+}
+
+print("{cells[1].B} {cells[1].C}")

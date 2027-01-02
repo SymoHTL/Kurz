@@ -1,0 +1,64 @@
+// ---- files and directories by their path (S7, S8, S15, S29, S38, S39) -----------------------------------------------------------------
+
+test "a call on a path is the runtime's function, the paths given back after it (S7, S8, S15)" {
+    check(Writes("File.Delete(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.DeleteFile.\"(ptr ") && Writes("File.Rename(\"a\", \"b\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.RenameFile.\"(ptr "))
+    check(Verdict("match File.Exists(\"a\") \{\n    bool b => print(b)\n    IoError x => print(x)\n}\n") == "ok true" && Verdict("match File.Modified(\"a\") \{\n    timestamp t => print(t)\n    IoError x => print(x)\n}\n") == "ok true")
+    check(Writes("Directory.Create(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.StatModeAt.\"()") && Writes("Directory.Delete(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.DeleteDirectory.\"(ptr "))
+    check(Verdict("match Directory.List(\"a\") \{\n    List<string> names => print(names)\n    IoError x => print(x)\n}\n") == "ok true")
+}
+
+test "Directory.CreateNew makes one directory by the runtime's CreateDirectory, whose case has to be read (S8, issue K1076)" {
+    check(Writes("Directory.CreateNew(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.CreateDirectory.\"(ptr ") && Verdict("Directory.CreateNew(path: \"a\") else \{ IoError x => print(x) }\n") == "ok true")
+    check(Verdict("Directory.CreateNew(\"a\")\n") == "1 unlisted-case" && Verdict("Directory.MakeNew(\"a\") else \{ IoError x => print(x) }\n") == "1 unknown-name")
+}
+
+test "File.Kind and the calls on a link take their paths and give an enum, a text or `null` (S38)" {
+    kind = "match File.Kind(\"a\") \{\n    FileKind k => print(k)\n    IoError x => print(x)\n}\n"
+    check(Verdict(kind) == "ok true" && Writes(kind, " = call i64 @\"rt.sys.EntryKind.\"(ptr ") && Writes(kind, " = call i64 @\"rt.sys.StatModeAt.\"()"))
+    check(Verdict("kind = File.Kind(\"a\") else \{ IoError => FileKind.Other }\nmatch kind \{\n    FileKind.File => print(1)\n    FileKind.Link => print(2)\n}\n") == "2 match-not-exhaustive")
+    target = "match File.LinkTarget(\"a\") \{\n    string t => print(t)\n    null => print(0)\n    IoError x => print(x)\n}\n"
+    check(Verdict(target) == "ok true" && Writes(target, " = call i64 @\"rt.sys.LinkTarget.\"(ptr "))
+    check(Verdict(target.Replace("    null => print(0)\n", "")) == "1 match-not-exhaustive")
+    check(Writes("File.CreateSymbolicLink(\"a\", \"b\") else \{ IoError x => print(x) }\n", ", i1 false)") && Writes("Directory.CreateSymbolicLink(\"a\", \"b\") else \{ IoError x => print(x) }\n", ", i1 true)"))
+    check(Verdict("File.CreateSymbolicLink(target: \"b\", path: \"a\") else \{ IoError x => print(x) }\n") == "ok true")
+    check(Verdict("File.CreateSymbolicLink(\"a\") else \{ IoError x => print(x) }\n") == "1 argument-mismatch" && Verdict("Directory.CreateSymbolicLink(\"a\", 1) else \{ IoError x => print(x) }\n") == "1 type-mismatch")
+    check(Verdict("print(File.Kind())\n") == "1 argument-mismatch" && Verdict("print(File.LinkTarget(1))\n") == "1 type-mismatch" && Verdict("File.Kind(\"a\")\n") == "1 unlisted-case")
+    check(Verdict("print(Directory.Kind(\"a\"))\n") == "1 unknown-name" && Verdict("print(Directory.LinkTarget(\"a\"))\n") == "1 unknown-name" && Verdict("print(FileKind.Pipe)\n") == "1 unknown-name")
+    check(VerdictSeeing("FileKind", "enum FileKind \{ Red }\nprint(1)\n") == "1 redeclared" && VerdictSeeing("FileKind", "data FileKind(int A)\nprint(1)\n") == "1 redeclared")
+}
+
+test "the permissions of a file are a flags type every file sees, whose bits are the system's (S39, D19)" {
+    read = "match File.GetUnixFileMode(\"a\") \{\n    UnixFileMode m => print(m)\n    IoError x => print(x)\n}\n"
+    check(Verdict(read) == "ok true" && Writes(read, " = call i64 @\"rt.sys.ModeOf.\"(ptr "))
+    set = "File.SetUnixFileMode(\"a\", UnixFileMode.UserRead | UnixFileMode.UserWrite) else \{ IoError x => print(x) }\n"
+    check(Verdict(set) == "ok true" && Writes(set, " = call i64 @\"rt.sys.SetMode.\"(ptr "))
+    check(Verdict("File.SetUnixFileMode(mode: UnixFileMode.None, path: \"a\") else \{ IoError x => print(x) }\n") == "ok true")
+    check(Verdict("File.SetUnixFileMode(\"a\", 420) else \{ IoError x => print(x) }\n") == "1 type-mismatch" && Verdict("File.SetUnixFileMode(\"a\") else \{ IoError x => print(x) }\n") == "1 argument-mismatch")
+    check(Verdict("Directory.SetUnixFileMode(\"a\", UnixFileMode.None) else \{ IoError x => print(x) }\n") == "1 unknown-name" && Verdict("print(UnixFileMode.All)\n") == "1 unknown-name")
+    check(Writes("print(UnixFileMode.OtherExecute.Number)\n", "(i64 1)") && Writes("print(UnixFileMode.SetUser.Number)\n", "(i64 2048)"))
+    check(VerdictSeeing("UnixFileMode", "flags UnixFileMode \{ Red }\nprint(1)\n") == "1 redeclared")
+}
+
+test "Directory.FlushToDisk forces a folder's names to the disk by the runtime's FlushDirectory (S31)" {
+    check(Writes("Directory.FlushToDisk(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.FlushDirectory.\"(ptr ") && Verdict("Directory.FlushToDisk(path: \"a\") else \{ IoError x => print(x) }\n") == "ok true")
+    check(Verdict("Directory.FlushToDisk() else \{ IoError x => print(x) }\n") == "1 argument-mismatch" && Verdict("Directory.FlushToDisk(1) else \{ IoError x => print(x) }\n") == "1 type-mismatch")
+    check(Verdict("Directory.FlushToDisk(\"a\")\n") == "1 unlisted-case")
+}
+
+test "a call on a path takes strings, as many as its function has, and another name is unknown (F13, T1, V10)" {
+    check(Verdict("File.Delete() else \{ IoError x => print(x) }\n") == "1 argument-mismatch" && Verdict("File.Rename(\"a\") else \{ IoError x => print(x) }\n") == "1 argument-mismatch" && Verdict("print(Directory.List(\"a\", \"b\"))\n") == "1 argument-mismatch")
+    check(Verdict("File.Rename(\"a\", 1) else \{ IoError x => print(x) }\n") == "1 type-mismatch" && Verdict("print(File.Exists(1))\n") == "1 type-mismatch" && Verdict("print(File.ReadAllLines(1))\n") == "1 type-mismatch")
+    // N2: a `string?` is not checked; a call that gives nothing is no value (E4, O10)
+    maybe = "string? s = args.Count > 9 ? \"a\" : null\n"
+    check(Verdict("{maybe}print(File.Exists(s))\n") == "2 nullable-unchecked" && Verdict("{maybe}print(File.ReadAll(s))\n") == "2 nullable-unchecked")
+    check(Verdict("void G() \{\n    print(1)\n}\nprint(File.Exists(G()))\n") == "4 syntax")
+    // S30, S31: each name is its own type's alone
+    check(Verdict("print(File.FlushToDisk(\"a\"))\n") == "1 unknown-name" && Verdict("print(Directory.OpenOrCreate(\"a\"))\n") == "1 unknown-name")
+    check(Verdict("print(File.Copy(\"a\"))\n") == "1 unknown-name" && Verdict("print(Directory.Exists(\"a\"))\n") == "1 unknown-name" && Verdict("print(File.ReadAllLines())\n") == "1 argument-mismatch")
+}
+
+test "File.ReadAllLines is the library's, a union of the lines, IoError and InvalidUtf8 (S29)" {
+    program = "match File.ReadAllLines(\"a\") \{\n    List<string> lines => print(lines)\n    IoError x => print(x)\n    InvalidUtf8 x => print(x.At)\n}\n"
+    check(Verdict(program) == "ok true" && Writes(program, " @\"std.FileReadAllLines.\"(%kz.str "))
+    check(Verdict("match File.ReadAllLines(\"a\") \{\n    List<string> lines => print(lines)\n    IoError x => print(x)\n}\n") == "1 match-not-exhaustive")
+}

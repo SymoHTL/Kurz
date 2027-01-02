@@ -1,0 +1,45 @@
+// expect: output
+// | -9223372036854775808
+// | 18446744073709551615
+// | 9223372036854775808
+// | 250
+// | -128
+// | -140
+// rules: T12, T28, T35, T37
+
+// a constant type argument is any value of its type, the least `long` and a `ulong` past the range of a `long` among them, and a wrapping operator on a
+// constant of fewer than 32 bits wraps in that type while the program compiles too
+long Least<const long N>() {
+    const assert(N < 0, "{N} is not below zero")
+    return N
+}
+
+ulong Most<const ulong N>() => N
+
+byte Two<const byte N>() {
+    const assert((N +% 10) == 4, "{N +% 10}")
+    const assert((N *% 2) == 244, "{N *% 2}")
+    const assert((N -% 251) == 255, "{N -% 251}")
+    const assert(((N +% 10) +% N) == 254, "{(N +% 10) +% N}")
+    const assert((N +% 10) * 100 == 400, "the product is an `int`")
+    return N
+}
+
+sbyte Low<const sbyte N>() {
+    const assert((N -% 1) == 127, "{N -% 1}")
+    return N
+}
+
+// a wrapping operator under `~` and `-` counts in the type of its own two sides, whatever the expression around it asks for
+int Under<const byte N, const int X>() {
+    const assert((X +% ~(N +% N)) == -140, "{X +% ~(N +% N)}")
+    const assert((X +% -(N +% N)) == -139, "{X +% -(N +% N)}")
+    return X +% ~(N +% N)
+}
+
+print(Least<-9223372036854775808>())
+print(Most<18446744073709551615>())
+print(Most<9223372036854775808>())
+print(Two<250>())
+print(Low<-128>())
+print(Under<200, 5>())

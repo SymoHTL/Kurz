@@ -1,0 +1,9 @@
+// expect: error mut-required at 9
+// rules: D8, M5
+
+data Door {
+    pub mut int Two() => 2
+}
+
+// the type's name is its one value, which no `mut` variable holds
+print(Door.Two())

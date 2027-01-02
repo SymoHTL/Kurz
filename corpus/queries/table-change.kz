@@ -1,0 +1,111 @@
+// expect: output
+// | Users by Age
+// | 0 rows of Users change
+// | still used
+// | Users by its key
+// | 0 rows of Users change
+// | 0
+// allow: raw
+// rules: Q11, Q15
+
+data KeyAttribute : Attribute
+data IndexAttribute : Attribute
+data UniqueAttribute : Attribute
+data StoreFailed
+data Unsure
+data Waits
+data Ways
+
+// what a query calls of the package of a store: these cursors have no rows
+class Cursor<K, V> {
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+class IndexCursor<K, V, P> {
+    pub bool Move() => false
+    pub K Key() {
+        throw "no row"
+    }
+    pub P Value() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+// a row that goes, or another one in its place, and what became of all that a query found
+data RowChange(int Key, bool Stays)
+data StillUsed
+data Taken
+data Said(int Rows) {
+    // no cursor here has a row, so this says what a package says of a row that is still named (Q15)
+    pub pure int | StillUsed Deleted<V>() => Rows > 0 ? Rows : StillUsed
+    pub pure int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Updated<V>() => Rows
+}
+data Served<R>(R Said, int? Once)
+
+class Inside {
+    pub pure RowChange Goes<K>(int key) => RowChange(key, false)
+    pub pure RowChange Comes<K, V>(string table, Ways ways, int key, V row) => RowChange(key, true)
+
+    pub vouch pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, Ways ways, K? from, bool after, K? to, bool itself, bool back) {
+        print("{table} by its key{(back ? ", backwards" : "")}")
+        return Cursor<K, V>()
+    }
+
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, Ways ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) {
+        print("{table} by {field}{(back ? ", backwards" : "")}")
+        return IndexCursor<K, V, P>()
+    }
+}
+
+actor Worker {
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, Ways) => R | StoreFailed body) => body(Inside(), Ways)
+
+    pub Served<Said> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, Ways) => List<RowChange> | StoreFailed finds, bool wait) {
+        them = finds(Inside(), Ways)
+        print("{them.Count} rows of {table} change")
+        return Served<Said>(Said(them.Count), null)
+    }
+}
+
+class Place {
+    pub Inside? Here() => null
+    pub Ways? Known() => null
+    pub Worker Asked(int tried) => spawn Worker()
+
+    // in a block, which this store has none of, and whether the disk has what an answer stands on
+    pub Said | StoreFailed Change(string table, List<RowChange> them) => Said(them.Count)
+    pub bool | Unsure Lasts(int? once) => true
+}
+
+data Table<K, V>([Queried] Place On, string Name)
+
+data User([Key] int Id, string Name, [Index] int Age)
+data Shop(Table<int, User> Users)
+
+shop = Shop(Table<int, User>(Place(), "Users"))
+
+// a row goes, or every row that the query finds does; this store says that another row names one of them
+match Left(shop, 90) {
+    int n => print(n)
+    StillUsed => print("still used")
+    else => print("failed")
+}
+
+int | StillUsed | StoreFailed | Unsure Left(Shop from, int age) => from u in from.Users where u.Age > age delete
+
+// no field has `[Unique]`, so that no `Taken` has to be handled
+print((from u in shop.Users where u.Id < 10 update u with { Name = "{u.Name}!", Age = u.Age + 1 }) else {
+    StoreFailed => -1
+    Unsure => -2
+})

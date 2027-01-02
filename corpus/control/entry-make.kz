@@ -1,0 +1,9 @@
+// expect: output
+// | Ann
+// | 31
+// rules: C6
+
+// `Entry(key, value)` makes an `Entry<K, V>`, its type read from the two values (C6)
+a = Entry("Ann", 31)
+print(a.Key)
+print(a.Value)

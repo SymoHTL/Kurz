@@ -1,0 +1,930 @@
+// ---- whether the code that has to be `pure` reaches outside (F19) --------------------------------------------------------------------
+
+// F19: what the notes of `pure-notes.kz` say, read until nothing grows, as the C# compiler's `ThrowSets.Pure.cs` reads its tree. Each unit has, in its own terms,
+// where each of its values comes from: from outside, from the instance that a parameter holds, from what that instance reaches, and from a function value
+// that a parameter holds. An instance the unit makes has none of them. So a change of what a parameter holds is no fault of the function that makes it, and is one of the
+// code that hands it an instance from outside.
+
+// Where a value comes from, as bits of `PureOuter` to `PureUnread` and three for each slot of the unit (PureOwn): the instances it holds, those
+// that these reach, and the function values in either.
+data PureFrom(ulong Own, ulong Below, ulong Calls)
+
+// Outside of the code that has to be pure; a lambda that the unit writes; a function value whose type says `pure`; and a value this compiler does not follow.
+ulong PureOuter() => 1UL
+ulong PureWrites() => 2UL
+ulong PurePromised() => 4UL
+ulong PureUnread() => 8UL
+
+// How many slots have bits of their own: the last one stands for every one from there on, which refuses too much rather than too little.
+int PureSlots() => 20
+
+// The instances that the value in the slot holds; the next bit is what these reach, and the one after it the function values.
+ulong PureOwn(int slot) => 16UL << 3 * (slot < PureSlots() ? slot : PureSlots() - 1)
+
+PureFrom PureNowhere() => PureFrom(0UL, 0UL, 0UL)
+
+PureFrom PureJoined(PureFrom a, PureFrom b) => PureFrom(a.Own | b.Own, a.Below | b.Below, a.Calls | b.Calls)
+
+ulong PureWhole(PureFrom v) => v.Own | v.Below
+
+// The value where nobody can say which of its instances is meant.
+PureFrom PureFlat(PureFrom v) => PureFrom(v.Own | v.Below, v.Own | v.Below, v.Calls)
+
+PureFrom PureOfSlot(int slot) => PureFrom(PureOwn(slot), PureOwn(slot) << 1, PureOwn(slot) << 2)
+
+// What a value of a type can hold: instances, function values, instances that these instances reach, whether it is a function itself, and whether one that says
+// `pure`; and what a field of it is read from (Down): `Inner` where a case of it is an instance, `Plain` where one is not.
+data PureShape(bool Instances, bool Functions, bool Reaches, bool Function, bool Pure, bool Inner, bool Plain)
+
+// What a unit does to what stands where `Where` says, at a line of it, in words that follow its name.
+data PureFact(int Unit, ulong Where, int Line, string Does, int Turn)
+
+// A line of code that has to be pure, with the shortest way from it to what it does outside, and how long that is.
+data PureLine(int Length, int Line, string Does)
+
+// The shortest way from a unit, where one of its places stands outside, to what it does there: its own fact, or the unit that it runs by a call, and the place in that one.
+data PureWay(int Length, int Fact, int Call, int Unit, int Place)
+
+// The reading of the notes: what each value holds, by its number, what each unit breaks where it stands outside, the notes and the calls by their
+// units, the units that each call runs, and the shapes of the types. `Gathers` where the facts are kept, which the last reading does.
+class PureSolver(Purity P, mut List<ulong> Own, mut List<ulong> Below, mut List<ulong> Calls, mut List<ulong> Breaks, mut List<List<int>> NotesOf, mut List<List<int>> CallsOf, mut List<List<int>> LeftsOf,
+    mut List<List<int>> Runs, mut List<bool> Lost, mut List<PureShape> Shapes, mut List<int> ShapeOf, mut bool Grew, mut bool Gathers, mut List<PureFact> Facts)
+
+// ---- the types ------------------------------------------------------------------------------------------------------------------------
+
+// Whether a value of the type can hold an instance of a class or an actor, 1, and a function value, 2, as a sum.
+int PureHolds(Emit e, Type type, mut Map<string, int> seen) {
+    if IsNullable(e, type) {
+        return PureHolds(e, NonNull(e, type), mut seen)
+    }
+
+    mut parts = List<Type>()
+    mut held = 0
+    match type {
+        ActorOf => return 1
+        FunOf => return 3
+        WeakOf w => return PureHolds(e, RecordType(w.Target), mut seen)
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        UnionOf u => {
+            if seen.ContainsKey(u.Key) {
+                return 0
+            }
+
+            seen[u.Key] = 1
+            parts = CasesOf(e, type)
+        }
+        DataOf d => {
+            if IsFace(e, d.Name) {
+                return 3
+            }
+
+            held = IsClass(e, type) ? 1 : 0
+            parts = PureFields(e, d.Name, mut seen)
+        }
+        else => return 0
+    }
+
+    for part in parts {
+        if part != VoidType() {
+            held = held | PureHolds(e, part, mut seen)
+        }
+    }
+
+    return held
+}
+
+// K7, T19, D16: the types of the fields of a value of the type: of the type's own, and of each one derived from it or from another instance of
+// the same generic class, with those of what these derive from, and the type's arguments.
+List<Type> PureFields(Emit e, string id, mut Map<string, int> seen) {
+    mut types = List<Type>()
+    counted = TheRecord(e, id).Class
+    for r in e.Records {
+        if r.Class != counted || e.Opaque.ContainsKey(r.Id) {
+            continue
+        }
+
+        mut chain = List<string>()
+        mut found = false
+        mut at = r.Id
+        while at != "" {
+            chain.Add(at)
+            found = found || at == id || (counted && Stem(at) == Stem(id))
+            at = e.RecordAt.ContainsKey(at) ? TheRecord(e, at).Kin.Base : ""
+        }
+
+        if !found {
+            continue
+        }
+
+        for one in chain {
+            if e.RecordAt.ContainsKey(one) && !seen.ContainsKey(one) {
+                seen[one] = 1
+                for f in TheRecord(e, one).Fields {
+                    types.Add(f.Type)
+                }
+            }
+        }
+    }
+
+    for argument in PureArguments(id) {
+        types.Add(KeyType(e, argument))
+    }
+
+    return types
+}
+
+// The names of a generic type's arguments in its own name, where a function type stands as `f(int:int)`, without its arrow (FunctionNamed).
+List<string> PureArguments(string id) {
+    mut names = List<string>()
+    from = id.IndexOf("<") ?? -1
+    if from < 0 {
+        return names
+    }
+
+    bytes = id.Bytes
+    mut depth = 0
+    mut start = from + 1
+    for i in from..<bytes.Count {
+        b = bytes[i]
+        if b == 60 || b == 40 || b == 91 {
+            depth = depth + 1
+        } else if b == 62 || b == 41 || b == 93 {
+            depth = depth - 1
+        }
+
+        if depth == 0 || (depth == 1 && b == 44) {
+            names.Add(id.Substring(start, i - start).Trim())
+            start = i + 1
+        }
+
+        if depth == 0 {
+            break
+        }
+    }
+
+    return names
+}
+
+PureShape PureShaped(Emit e, Type written) {
+    if written == NoType() {
+        return PureShape(true, true, true, false, false, false, true)
+    }
+
+    type = IsNullable(e, written) ? NonNull(e, written) : written
+    mut seen = Map<string, int>()
+    held = PureHolds(e, type, mut seen)
+    mut reaches = (held & 1) == 1
+    if IsClass(e, type) && !IsActor(e, TypeName(type)) && !IsFace(e, TypeName(type)) {
+        reaches = false
+        mut met = Map<string, int>()
+        for f in PureFields(e, TypeName(type), mut met) {
+            mut inner = Map<string, int>()
+            reaches = reaches || (f != VoidType() && (PureHolds(e, f, mut inner) & 1) == 1)
+        }
+    }
+
+    mut pure = IsPure(type)
+    mut inside = PureInstance(e, type)
+    mut plain = !inside
+    if IsUnion(type) {
+        plain = false
+        for c in CasesOf(e, type) {
+            pure = pure || IsPure(c)
+            plain = plain || !PureInstance(e, c)
+        }
+    }
+
+    return PureShape((held & 1) == 1, (held & 2) == 2, reaches, IsFunction(type), pure, inside, plain)
+}
+
+// ---- the values -----------------------------------------------------------------------------------------------------------------------
+
+PureFrom PureAt(PureSolver s, int value) => PureFrom(s.Own[value], s.Below[value], s.Calls[value])
+
+void PureAdds(PureSolver s, int value, PureFrom more) {
+    own = s.Own[value] | more.Own
+    below = s.Below[value] | more.Below
+    calls = s.Calls[value] | more.Calls
+    if own != s.Own[value] || below != s.Below[value] || calls != s.Calls[value] {
+        s.Own[value] = own
+        s.Below[value] = below
+        s.Calls[value] = calls
+        s.Grew = true
+    }
+}
+
+// What a value of the shape can hold of that: a number holds nothing, and what an instance reaches is what anybody wrote into one, too, where a field of it can hold that.
+PureFrom PureFits(PureSolver s, PureUnit u, PureShape shape, PureFrom v) {
+    stored = PureStored(u)
+    mut own = 0UL
+    mut below = 0UL
+    mut calls = 0UL
+    if shape.Instances && !shape.Function {
+        own = v.Own
+    }
+
+    if shape.Reaches {
+        below = v.Below | s.Own[stored] | s.Below[stored]
+    }
+
+    if shape.Functions {
+        calls = shape.Function ? v.Calls : v.Calls | s.Calls[stored]
+    }
+
+    if shape.Pure {
+        calls = calls | PurePromised()
+    }
+
+    return PureFrom(own, below, calls)
+}
+
+// What the slot of the unit that the call runs holds, in the terms of the unit that calls.
+PureFrom PureBound(PureSolver s, PureCall c, int slot) {
+    if c.Direct {
+        return PureJoined(PureOfSlot(slot), PureFlat(PureOfSlot(0)))
+    }
+
+    if slot < PureSlots() - 1 {
+        return PureAt(s, slot < c.Bound.Count ? c.Bound[slot] : c.Rest)
+    }
+
+    mut all = PureAt(s, c.Rest)
+    for i in slot..<c.Bound.Count {
+        all = PureJoined(all, PureAt(s, c.Bound[i]))
+    }
+
+    return all
+}
+
+// Places of the unit that the call runs, in the terms of the unit that calls: a function that is pure is one in every unit.
+ulong PureThrough(PureSolver s, PureCall c, ulong where) {
+    mut from = where & (PureOuter() | PurePromised() | PureUnread())
+    mut rest = where >> 4
+    mut slot = 0
+    while rest != 0UL {
+        if (rest & 7UL) != 0UL {
+            bound = PureBound(s, c, slot)
+            if (rest & 1UL) != 0UL {
+                from = from | bound.Own
+            }
+
+            if (rest & 2UL) != 0UL {
+                from = from | bound.Below
+            }
+
+            if (rest & 4UL) != 0UL {
+                from = from | bound.Calls
+            }
+        }
+
+        rest = rest >> 3
+        slot = slot + 1
+    }
+
+    return from
+}
+
+PureFrom PureCrossed(PureSolver s, PureCall c, PureFrom v) => PureFrom(PureThrough(s, c, v.Own), PureThrough(s, c, v.Below), PureThrough(s, c, v.Calls))
+
+// ---- one reading of a unit ------------------------------------------------------------------------------------------------------------
+
+// The unit reaches outside where one of these places stands there.
+void PureReport(PureSolver s, int unit, ulong places, int line, string does, int turn = 2000000000) {
+    where = places & ~(PureWrites() | PurePromised())
+    if where == 0UL {
+        return
+    }
+
+    if (s.Breaks[unit] | where) != s.Breaks[unit] {
+        s.Breaks[unit] = s.Breaks[unit] | where
+        s.Grew = true
+    }
+
+    if s.Gathers {
+        s.Facts.Add(PureFact(unit, where, line, does, turn))
+    }
+}
+
+void PureReads(PureSolver s, int unit, int at) {
+    n = s.P.Notes[at]
+    u = s.P.Units[unit]
+    shape = s.Shapes[s.ShapeOf[at]]
+    match n.Kind {
+        PureKind.Join => PureAdds(s, n.To, PureFits(s, u, shape, PureAt(s, n.A)))
+        PureKind.Down => {
+            v = PureAt(s, n.A)
+            under = PureFrom(v.Below, v.Below, v.Calls)
+            PureAdds(s, n.To, shape.Inner ? (shape.Plain ? PureJoined(v, under) : under) : v)
+        }
+        PureKind.Flat => PureAdds(s, n.To, PureFlat(PureAt(s, n.A)))
+        PureKind.Given => {
+            v = PureAt(s, n.A)
+            PureAdds(s, n.To, PureFrom(v.Below, v.Below, v.Calls))
+        }
+        PureKind.Made => {
+            v = PureAt(s, n.A)
+            PureAdds(s, n.To, PureFrom(0UL, PureWhole(v), v.Calls))
+        }
+        PureKind.Taken => {
+            v = PureJoined(PureAt(s, n.A), PureAt(s, PureGives(u)))
+            PureAdds(s, n.To, PureFrom(0UL, PureWhole(v), v.Calls | (n.B == 1 ? PurePromised() : PureWrites())))
+        }
+        PureKind.Slot => PureAdds(s, n.To, PureFits(s, u, shape, PureOfSlot(n.B)))
+        PureKind.Back => {
+            c = s.P.Calls[n.B]
+            for to in s.Runs[n.B] {
+                PureAdds(s, n.To, PureFits(s, u, shape, PureCrossed(s, c, PureAt(s, PureReturned(s.P.Units[to])))))
+            }
+
+            if s.Lost[n.B] {
+                PureAdds(s, n.To, PureFits(s, u, shape, PureFrom(PureUnread(), PureUnread(), PureUnread())))
+            }
+        }
+        PureKind.Left => {
+            c = s.P.Calls[n.B]
+            for to in s.Runs[n.B] {
+                for left in s.LeftsOf[to] {
+                    if s.P.Lefts[left].Slot == n.A {
+                        PureAdds(s, n.To, PureCrossed(s, c, PureAt(s, s.P.Lefts[left].Value)))
+                    }
+                }
+            }
+        }
+        PureKind.Keep => PureAdds(s, PureStored(u), PureFlat(PureAt(s, n.A)))
+        PureKind.Pass => {
+            if shape.Instances {
+                given = PureAt(s, n.A)
+                all = PureWhole(given) | s.Below[n.B]
+                PureAdds(s, PureStored(u), PureFrom(all, all, given.Calls))
+            }
+        }
+        PureKind.Change => PureReport(s, unit, s.Own[n.A], n.Line, n.Says, n.Turn)
+        PureKind.Reach => PureReport(s, unit, PureOuter(), n.Line, n.Says, n.Turn)
+        PureKind.ReachAll => PureReport(s, unit, PureWhole(PureAt(s, n.A)), n.Line, n.Says, n.Turn)
+        PureKind.ReachCalls => PureReport(s, unit, s.Calls[n.A], n.Line, n.Says, n.Turn)
+        PureKind.ReachPure => {
+            if (s.Calls[n.B] & PurePromised()) != 0UL {
+                PureReport(s, unit, PureWhole(PureAt(s, n.A)), n.Line, n.Says, n.Turn)
+            }
+        }
+        PureKind.Unread => PureReport(s, unit, PureUnread(), n.Line, n.Says, n.Turn)
+    }
+}
+
+// What a unit that the call runs breaks: what one that promises to be pure does to the outside by itself is reported there.
+ulong PureBreaks(PureSolver s, PureCall c, int to) {
+    breaks = s.P.Units[to].Promises ? s.Breaks[to] & ~(PureOuter() | PureUnread()) : s.Breaks[to]
+    return PureThrough(s, c, breaks) & ~(PureWrites() | PurePromised())
+}
+
+void PureRunsUnit(Emit e, PureSolver s, int unit, int at) {
+    c = s.P.Calls[at]
+    u = s.P.Units[unit]
+    if s.Lost[at] {
+        PureReport(s, unit, PureUnread(), c.Line, "calls {PureNamed(e, c.To)}")
+    }
+
+    for to in s.Runs[at] {
+        reached = s.P.Units[to]
+        breaks = PureBreaks(s, c, to)
+        if (s.Breaks[unit] | breaks) != s.Breaks[unit] {
+            s.Breaks[unit] = s.Breaks[unit] | breaks
+            s.Grew = true
+        }
+
+        PureAdds(s, PureStored(u), PureFlat(PureCrossed(s, c, PureAt(s, PureStored(reached)))))
+        PureAdds(s, PureHandedTo(u), PureCrossed(s, c, PureAt(s, PureHandedTo(reached))))
+        on = PureCrossed(s, c, PureAt(s, PureHandsOn(reached)))
+        PureAdds(s, PureHandsOn(u), on)
+        if (PureThrough(s, c, s.Breaks[to]) & PurePromised()) != 0UL {
+            // the unit calls a function value of this one through a type without the word, and that value's own type says `pure`
+            PureReport(s, unit, PureWhole(on), c.Line, "hands {PureNamed(e, reached.Name)} an instance that stands outside, beside a pure function, which can change it")
+        }
+    }
+}
+
+void PureOnce(Emit e, PureSolver s, int unit) {
+    u = s.P.Units[unit]
+    for at in s.NotesOf[unit] {
+        PureReads(s, unit, at)
+    }
+
+    if u.Vouched {
+        // nobody looks into what a function with `vouch pure` changes, so a method counts as one that changes what it is called on and all that this reaches
+        PureReport(s, unit, PureOwn(0) | PureOwn(0) << 1, u.Line, "says `vouch pure`, which counts as a change of what it is called on and of what that reaches, and some of it stands outside")
+    }
+
+    for at in s.CallsOf[unit] {
+        PureRunsUnit(e, s, unit, at)
+    }
+
+    // a lambda that leaves the unit is called by whoever has it, with anything
+    mut leaves = s.Calls[PureReturned(u)] | s.Calls[PureStored(u)]
+    for left in s.LeftsOf[unit] {
+        leaves = leaves | s.Calls[s.P.Lefts[left].Value]
+    }
+
+    if (leaves & PureWrites()) != 0UL {
+        PureAdds(s, PureHandedTo(u), PureAt(s, PureOutside()))
+    }
+}
+
+// ---- the whole ------------------------------------------------------------------------------------------------------------------------
+
+// The check of a program whose last reading this is: the first one of a program with an `attempt` reads none of its arms (AttemptArms).
+void | Fail PureEnds(Emit e, Errors errors) {
+    PureCheck(e) else {
+        Fail f => {
+            errors.All = e.Wrongs.Count == 0 ? [f] : OnceEach(e.Wrongs)
+            errors.Unread = e.Lints
+            return f
+        }
+    }
+}
+
+// T19: the functions with type parameters that say `pure` and of which no call made a copy: the C# compiler reads the text of each, and this one the
+// code of its copies alone.
+List<Fail> PureUnmade(Emit e, Purity p) {
+    mut read = Map<int, int>()
+    for u in p.Units {
+        read[u.Line] = 1
+    }
+
+    mut declared = List<Function>()
+    declared.AddRange(e.Functions)
+    for g in e.Generics {
+        declared.Add(g.Of)
+        declared.AddRange(g.Members)
+    }
+
+    mut unmade = List<Fail>()
+    for f in declared {
+        if PureWord(e, f) == 1 && !InStd(e.Files, f.Line) && !read.ContainsKey(f.Line) {
+            read[f.Line] = 1
+            unmade.Add(Unsupported(f.Line, "`pure` on {PureNamed(e, UnitOf(f))}, whose code no copy was read of (F19)"))
+        }
+    }
+
+    return unmade
+}
+
+// F19: an error `not-pure` for each line of code that has to be pure at which it reaches outside, by the shortest way there: a lambda of the program whose
+// type says `pure`, and a function that says it or overrides one that does, but for one with `vouch pure`. Where a value or a call on the way is one that this compiler
+// does not follow, the program is `not supported` at that line.
+void | Fail PureCheck(Emit e) {
+    p = e.Graph.Pure
+    if !p.On {
+        return
+    }
+
+    s = PureSorted(e, p)
+    order = PureReached(s)
+    unread = PureUnmade(e, p)
+
+    mut grows = true
+    while grows {
+        s.Grew = false
+        for unit in order {
+            PureOnce(e, s, unit)
+        }
+
+        grows = s.Grew
+    }
+
+    mut errs = unread.Count > 0
+    for i in 0..<p.Units.Count {
+        if p.Units[i].Must != "" && (s.Breaks[i] & (PureOuter() | PureUnread())) != 0UL {
+            errs = true
+        }
+    }
+
+    if errs {
+        return PureErrors(e, s, order, unread)
+    }
+}
+
+PureSolver PureSorted(Emit e, Purity p) {
+    mut own = List<ulong>()
+    mut below = List<ulong>()
+    mut calls = List<ulong>()
+    for i in 0..<p.Values {
+        what = i == PureUnknown() ? PureUnread() : i == PureOutside() ? PureOuter() : 0UL
+        own.Add(what)
+        below.Add(what)
+        calls.Add(what)
+    }
+
+    mut breaks = List<ulong>()
+    for u in p.Units {
+        breaks.Add(0UL)
+    }
+
+    mut notes = List<int>()
+    mut shapes = List<PureShape>()
+    mut shapeAt = Map<string, int>()
+    mut shapeOf = List<int>()
+    for i in 0..<p.Notes.Count {
+        n = p.Notes[i]
+        notes.Add(n.Unit)
+        name = TypeName(n.Type)
+        mut at = shapeAt[name] ?? -1
+        if at < 0 {
+            at = shapes.Count
+            shapeAt[name] = at
+            shapes.Add(PureShaped(e, n.Type))
+        }
+
+        shapeOf.Add(at)
+    }
+
+    mut callers = List<int>()
+    mut runs = List<List<int>>()
+    mut lost = List<bool>()
+    mut known = Map<string, int>() // the first call of each unit named
+    for i in 0..<p.Calls.Count {
+        c = p.Calls[i]
+        callers.Add(c.Unit)
+        same = known[c.To] ?? -1
+        if same >= 0 {
+            runs.Add(runs[same])
+            lost.Add(lost[same])
+            continue
+        }
+
+        known[c.To] = i
+        mut to = List<int>()
+        mut open = false
+        for name in Targets(e, c.To) {
+            at = p.UnitAt[name] ?? -1
+            if at >= 0 {
+                to.Add(at)
+            } else if PureHasCode(e, name) {
+                open = true
+            }
+        }
+
+        runs.Add(PureInOrder(p, to, p.UnitAt[c.To] ?? -1))
+        lost.Add(open)
+    }
+
+    mut lefts = List<int>()
+    for l in p.Lefts {
+        lefts.Add(l.Unit)
+    }
+
+    notesOf = PureGrouped(notes, p.Units.Count)
+    callsOf = PureGrouped(callers, p.Units.Count)
+    leftsOf = PureGrouped(lefts, p.Units.Count)
+    return PureSolver(p, own, below, calls, breaks, notesOf, callsOf, leftsOf, runs, lost, shapes, shapeOf, false, false, List<PureFact>())
+}
+
+// The units a call runs: the one it names, and those below that one as the C# compiler has them, the program's before the library's, each file from its start.
+List<int> PureInOrder(Purity p, List<int> to, int named) {
+    mut ordered = List<int>()
+    for unit in to {
+        u = p.Units[unit]
+        mut at = ordered.Count
+        first = at > 0 && ordered[0] == named ? 1 : 0
+        while at > first && PureStandsBehind(p.Units[ordered[at - 1]], u) {
+            at = at - 1
+        }
+
+        ordered.Insert(at, unit)
+    }
+
+    return ordered
+}
+
+bool PureStandsBehind(PureUnit a, PureUnit b) => a.Library == b.Library ? a.Line > b.Line : a.Library
+
+// The places of each unit's entries in a list of them, in order: `units` names the unit of each entry.
+List<List<int>> PureGrouped(List<int> units, int count) {
+    mut first = List<int>()
+    for i in 0..<count {
+        first.Add(-1)
+    }
+
+    mut after = List<int>()
+    for unit in units {
+        after.Add(-1)
+    }
+
+    mut i = units.Count
+    while i > 0 {
+        i = i - 1
+        after[i] = first[units[i]]
+        first[units[i]] = i
+    }
+
+    mut grouped = List<List<int>>()
+    for start in first {
+        mut own = List<int>()
+        mut at = start
+        while at >= 0 {
+            own.Add(at)
+            at = after[at]
+        }
+
+        grouped.Add(own)
+    }
+
+    return grouped
+}
+
+// Whether a unit that nobody read is one with code: neither a method that an interface or a base names alone, nor one with type parameters of its own, whose
+// copies hold its code (ParseOwnMethod), nor a helper of the module.
+bool PureHasCode(Emit e, string unit) {
+    if unit.StartsWith("helper ") || unit.EndsWith(".new own") {
+        return false
+    }
+
+    at = UnitPlace(e, unit)
+    if at < 0 {
+        return true
+    }
+
+    f = e.Functions[at]
+    return f.Own == 0 && (!f.Id.Contains(".") || !IsFace(e, OwnerOf(f)))
+}
+
+// The units that those which have to be pure reach, the last ones first, so that most are read before those that run them.
+List<int> PureReached(PureSolver s) {
+    mut met = List<bool>()
+    mut pending = List<int>()
+    for i in 0..<s.P.Units.Count {
+        root = s.P.Units[i].Must != ""
+        met.Add(root)
+        if root {
+            pending.Add(i)
+        }
+    }
+
+    while pending.Count > 0 {
+        unit = pending[pending.Count - 1]
+        pending.RemoveAt(pending.Count - 1)
+        for at in s.CallsOf[unit] {
+            for to in s.Runs[at] {
+                if !met[to] {
+                    met[to] = true
+                    pending.Add(to)
+                }
+            }
+        }
+    }
+
+    mut order = List<int>()
+    for k in 0..<met.Count {
+        if met[met.Count - 1 - k] {
+            order.Add(met.Count - 1 - k)
+        }
+    }
+
+    return order
+}
+
+// ---- the errors -----------------------------------------------------------------------------------------------------------------------
+
+// The shortest ways of every unit, by the unit and the place, 64 to a unit; and the facts they end in, in the solver's `Facts`.
+Map<int, PureWay> PureWays(Emit e, PureSolver s, List<int> order) {
+    mut ways = Map<int, PureWay>()
+    s.Gathers = true
+    for unit in order {
+        from = s.Facts.Count
+        PureOnce(e, s, unit)
+        mut lines = List<int>()
+        for i in from..<s.Facts.Count {
+            mut at = lines.Count
+            while at > 0 && PureStandsAfter(s.Facts[lines[at - 1]], s.Facts[i]) {
+                at = at - 1
+            }
+
+            lines.Insert(at, i)
+        }
+
+        for i in lines {
+            for place in 0..<64 {
+                if (s.Facts[i].Where >> place & 1UL) == 1UL && !ways.ContainsKey(unit * 64 + place) {
+                    ways[unit * 64 + place] = PureWay(0, i, -1, -1, 0)
+                }
+            }
+        }
+    }
+
+    s.Gathers = false
+    mut length = 0
+    mut more = true
+    while more {
+        more = false
+        for unit in order {
+            for at in s.CallsOf[unit] {
+                for to in s.Runs[at] {
+                    for behind in 0..<64 {
+                        way = ways[to * 64 + behind]
+                        if way == null || way.Length != length || PureKept(s, to, behind) {
+                            continue
+                        }
+
+                        through = PureThrough(s, s.P.Calls[at], 1UL << behind) & ~(PureWrites() | PurePromised())
+                        for place in 0..<64 {
+                            if (through >> place & 1UL) == 1UL && !ways.ContainsKey(unit * 64 + place) {
+                                ways[unit * 64 + place] = PureWay(length + 1, -1, at, to, behind)
+                                more = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        length = length + 1
+    }
+
+    return ways
+}
+
+// Of two on one line the one that begins first is named, and one a call brings behind those the code does itself.
+bool PureStandsAfter(PureFact a, PureFact b) => a.Line > b.Line || (a.Line == b.Line && a.Turn > b.Turn)
+
+// What a unit that promises to be pure reaches by itself is an error of its own, and none of the code that runs it.
+bool PureKept(PureSolver s, int unit, int place) => s.P.Units[unit].Promises && (place == 0 || place == 3)
+
+Fail PureErrors(Emit e, PureSolver s, List<int> order, List<Fail> unmade) {
+    ways = PureWays(e, s, order)
+    mut errors = List<Fail>()
+    mut unread = unmade
+    mut shortest = Map<string, int>() // a generic function is read in a copy for each type, and each of its lines has one error
+    for unit in order {
+        u = s.P.Units[unit]
+        if u.Must != "" {
+            for f in PureLines(e, s, ways, unit, 0) {
+                key = "{f.Line} {u.Must}"
+                if f.Length < (shortest[key] ?? 2147483647) {
+                    shortest[key] = f.Length
+                }
+            }
+        }
+    }
+
+    for unit in order {
+        u = s.P.Units[unit]
+        if u.Must != "" {
+            for f in PureLines(e, s, ways, unit, 0) {
+                key = "{f.Line} {u.Must}"
+                if f.Length == (shortest[key] ?? -1) {
+                    shortest[key] = -1
+                    errors.Add(Fail(f.Line, "not-pure", "{u.Must}, and {f.Does}"))
+                }
+            }
+
+            for f in PureLines(e, s, ways, unit, 3) {
+                one = Unsupported(f.Line, "whether {PureNamed(e, u.Name)} is pure, since {f.Does}, which this compiler does not follow (F19)")
+                if !(from w in unread any w == one) {
+                    unread.Add(one)
+                }
+            }
+        }
+    }
+
+    found = errors.Count == 0 ? unread : errors
+    for f in found {
+        e.Wrongs.Add(f)
+    }
+
+    return PureEarliest(found)
+}
+
+Fail PureEarliest(List<Fail> all) {
+    mut first = all[0]
+    for f in all {
+        if f.Line < first.Line {
+            first = f
+        }
+    }
+
+    return first
+}
+
+// Each line of the unit at which it reaches that place (0 the outside, 3 what is not followed), with the shortest way there.
+List<PureLine> PureLines(Emit e, PureSolver s, Map<int, PureWay> ways, int unit, int place) {
+    mut lines = Map<int, PureLine>()
+    mut turns = Map<int, int>()
+    for f in s.Facts {
+        if f.Unit == unit && (f.Where >> place & 1UL) == 1UL && f.Turn < (turns[f.Line] ?? 2147483647) {
+            turns[f.Line] = f.Turn
+            lines[f.Line] = PureLine(0, f.Line, "it {f.Does}")
+        }
+    }
+
+    for at in s.CallsOf[unit] {
+        c = s.P.Calls[at]
+        for to in s.Runs[at] {
+            for behind in 0..<64 {
+                way = ways[to * 64 + behind]
+                if way == null || PureKept(s, to, behind) || (PureThrough(s, c, 1UL << behind) >> place & 1UL) == 0UL {
+                    continue
+                }
+
+                known = lines[c.Line]
+                if known == null || way.Length + 1 < known.Length {
+                    lines[c.Line] = PureLine(way.Length + 1, c.Line, PureTold(e, s, ways, to, behind))
+                }
+            }
+        }
+    }
+
+    mut found = List<PureLine>()
+    for line, f in lines {
+        found.Add(f)
+    }
+
+    return found
+}
+
+// `Greets` calls `Second`, which calls `print`: the way by the names of the program's units, up to the first one of the library.
+string PureTold(Emit e, PureSolver s, Map<int, PureWay> ways, int from, int behind) {
+    mut unit = from
+    mut place = behind
+    mut told = PureNamed(e, s.P.Units[unit].Name)
+    mut library = s.P.Units[unit].Library
+    mut first = true
+    while true {
+        way = ways[unit * 64 + place]
+        if way == null {
+            break
+        }
+
+        if way.Fact >= 0 {
+            return "{told}{(first ? " " : ", which ")}{s.Facts[way.Fact].Does}"
+        }
+
+        unit = way.Unit
+        place = way.Place
+        if !library && !s.P.Calls[way.Call].Direct {
+            told = "{told}{(first ? " " : ", which ")}calls {PureNamed(e, s.P.Units[unit].Name)}"
+            first = false
+            library = s.P.Units[unit].Library
+        }
+    }
+
+    return told
+}
+
+// The name without the types a copy was made for, as the C# compiler names a function that it reads once: `Box<int>.Twice` is `Box.Twice`.
+string PurePlain(string name) {
+    text = name.Bytes
+    mut plain = ""
+    mut depth = 0
+    mut from = 0
+    for i in 0..<text.Count {
+        if text[i] == 60 {
+            if depth == 0 {
+                plain = "{plain}{string.FromUtf8Lossy(text[from..<i])}"
+            }
+
+            depth = depth + 1
+        } else if text[i] == 62 && depth > 0 && text[i - 1] != 61 {
+            depth = depth - 1
+            from = i + 1
+        }
+    }
+
+    return depth > 0 ? name : "{plain}{string.FromUtf8Lossy(text[from..<text.Count])}"
+}
+
+// T33, T35: whether the C# compiler too reads the function once for each type or constant given to it, and so names each copy by them.
+bool PureCopied(Emit e, string id) {
+    at = e.GenericAt[PurePlain(id)] ?? -1
+    return at >= 0 && (e.Generics[at].Constants.Count > 0 || MayRead(e, PurePlain(id)))
+}
+
+// What a unit is, as an error names it, as the C# compiler's `NameWithType` does: a method with its type's name.
+string PureNamed(Emit e, string unit) {
+    if unit == "top" {
+        return "the top-level code"
+    }
+
+    if unit.StartsWith("lambda ") {
+        return "a lambda"
+    }
+
+    if unit.StartsWith("when ") {
+        return "the condition of {PureNamed(e, After(unit, 5))}"
+    }
+
+    if unit.StartsWith("helper ") {
+        return "what the compiler writes for a type"
+    }
+
+    id = UnitNamed(unit)
+    name = PureCopied(e, id) ? id : PurePlain(id)
+    if name.EndsWith(".new own") {
+        return "the construction of `{name.Split(".")[0]}`"
+    }
+
+    if name.Contains(".new ") {
+        return "a constructor of `{name.Split(".")[0]}`"
+    }
+
+    return "`{AsCalled(name)}`"
+}

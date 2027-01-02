@@ -1,0 +1,49 @@
+// expect: output
+// | u1+ 2 | u1 1 | u1 1
+// | u1++ 3 | u2 1 | u1+ 2
+// | u3+ 2 | u3 1 | u1++ 3
+// | u3++ 3 | u4 1 | u1++ 3
+// | u1+++ 4 | u1++ 3 | u1++ 3
+// | u1++ 3, u1+++ 4
+// | u5+ 2 | u5 1 | u1+++ 4
+// | u5++ 3 | u6 1 | u1+++ 4
+// | u5++u5++u6 1
+// rules: D16, M7
+
+// a `mut` method on an item or an entry whose arguments read an item, the same one among them, or the whole list: each argument keeps what
+// it read, whatever the method writes
+data Unit(string Name, List<string> Tags) {
+    pub mut void Hit(Unit? other, List<Unit?> all) {
+        Name = "{Name}+"
+        Tags.Add("hit {Tags.Count}")
+        print("{Name} {Tags.Count} | {Of(other)} | {Of(all[0])}")
+    }
+
+    pub mut void Take(List<Unit> all) {
+        Tags = all[1].Tags
+        Name = "{Name}{all[0].Name}{all[1].Name}"
+    }
+}
+
+string Of(Unit? unit) => "{unit?.Name ?? "none"} {unit?.Tags.Count ?? 0}"
+
+Unit? Made(int n) => n > 0 ? Unit("u{n}", ["made {n}"]) : null
+
+mut units = [Made(1), Made(2)]
+mut named = Map<string, Unit?>()
+named["a"] = Made(3)
+named["b"] = Made(4)
+units[0]?.Hit(units[0], units)
+units[0]?.Hit(units[1], units)
+named["a"]?.Hit(named["a"], units)
+named["a"]?.Hit(named["b"], units)
+before = units
+units[0]?.Hit(units[0], units)
+print("{Of(before[0])}, {Of(units[0])}")
+
+// an item that is never `null`, without `?.`
+mut plain = [Unit("u5", ["made 5"]), Unit("u6", ["made 6"])]
+plain[0].Hit(plain[0], units)
+plain[0].Hit(plain[1], units)
+plain[0].Take(plain)
+print("{Of(plain[0])}")

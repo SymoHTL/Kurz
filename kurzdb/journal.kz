@@ -1,0 +1,49 @@
+// A journal: what a program only ever adds to, and reads in the order in which it went in. It is a log of the store (`log.kz`) whose entries are values of one
+// `data` type, held in the layouts that the store knows of them, as rows are.
+
+// marks the one field that a journal has and no other type of the package or of a program
+data OfJournalAttribute : Attribute
+
+// One value of a journal and its number. The first one of a journal has 1, and each one after it the next number.
+pub data Numbered<T>(ulong Number, T Value)
+
+pub data Journal<T>([OfJournal] Place On, string Name, RowWays Rows) {
+    // Puts the value behind the last one. In a block it goes in with the block, which does not see it and does not learn its number, and `wait` says nothing.
+    // Blocks that add to one journal do not run again for each other.
+    pub vouch pure void | StoreFailed | Unsure Add(T value, bool wait = true) {
+        On.Append(Name, RowBytes(value, Rows.Own, Rows.Ways[Rows.Own]), wait)
+    }
+
+    // The values from this number on, at most so many, as they stood at one moment. A block that reads up to the end and changes something runs again where
+    // another one added meanwhile.
+    pub vouch pure List<Numbered<T>> | StoreFailed From(ulong number, int most = int.MaxValue) {
+        mut found = List<Numbered<T>>()
+        for e in On.Entries(Name, number, most) {
+            value = RowFrom<T>(e.Content, Rows.Ways) else {
+                NoRow n => return StoreFailed(StoreFault.Damaged, "the value {e.Number} of {Name}: {n.Why}")
+            }
+            found.Add(Numbered<T>(e.Number, value))
+        }
+
+        return found
+    }
+
+    // The number of the value that went in last, or 0. It stays when that value is cut away.
+    pub vouch pure ulong | StoreFailed Last() => On.LastOf(Name)
+
+    // Cuts away the values before this number, in rounds, so others can see some of them gone and the rest not, and a failure leaves it at that. It is
+    // no part of a block, which is why nothing here vouches for it as `pure`. The file gets no shorter (`Store.Compact`).
+    pub void | StoreFailed CutBefore(ulong number, bool wait = true) {
+        On.Cut(Name, number, wait)
+    }
+}
+
+// what stands in the file in the place of a key's name and type where the table is a journal
+Bytes NoKeyBytes() => [0, 0]
+
+TableWanted WantedOf<T>(Journal<T> j) {
+    const assert(T.Kind == TypeKind.Data, "{T} is no value of a journal: a data type is")
+    T? value = null
+    HoldNoRef(value, value, 0)
+    return TableWanted(j.Name, NoKeyBytes(), LayoutBytes<T>())
+}

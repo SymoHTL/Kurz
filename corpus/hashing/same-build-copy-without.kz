@@ -1,0 +1,8 @@
+// expect: error no-bytes at 8
+// rules: H14
+
+int Size<T>(T value) => SameBuild.Write(value).Count
+
+print(Size("a text") > 0)
+next = (int n) => n + 1
+print(Size(next))

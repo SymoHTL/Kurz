@@ -1,0 +1,9 @@
+// expect: output
+// | 1
+// rules: T40, L17
+
+// an integer literal beside a `uint` side takes `uint`, as a literal operand does, so the conditional is a `uint`
+uint u = 7
+x = u > 1 ? 1 : u
+uint y = x
+print(y)

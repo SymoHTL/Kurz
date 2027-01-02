@@ -1,0 +1,19 @@
+// expect: error changed-while-held at 14
+// rules: M7
+
+data Yard(string S, int N) {
+    pub mut string Put(string s) {
+        S = s
+        return S
+    }
+
+    pub mut void Go() {
+        // a text with `S` in it is made before the call that takes it, and what stands behind a call is read after it
+        print("{Put("{S}b")}{S}")
+        print("{Put("b")}{Put("c")}")
+        print("{S}{Put("d")}") // `S` is read before the call, and still in use while it runs
+    }
+}
+
+mut yard = Yard("a", 1)
+yard.Go()

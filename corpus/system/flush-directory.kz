@@ -1,0 +1,29 @@
+// expect: output
+// | [kept.txt]
+// | NotFound
+// | NotADirectory
+// rules: S31
+
+// the entries of a folder forced to the disk after a file in it was made and renamed; a folder that is not there, and a file, each give
+// the case `IoError`
+void | IoError Save() {
+    Directory.Create("flush-directory")
+    File.WriteAll("flush-directory/new.txt", "abc".Bytes)
+    File.Rename("flush-directory/new.txt", "flush-directory/kept.txt")
+    Directory.FlushToDisk("flush-directory")
+    print(Directory.List("flush-directory"))
+    Directory.FlushToDisk("flush-directory/none") else {
+        IoError e => print(e.Kind)
+    }
+
+    Directory.FlushToDisk("flush-directory/kept.txt") else {
+        IoError e => print(e.Kind)
+    }
+
+    File.Delete("flush-directory/kept.txt")
+    Directory.Delete("flush-directory")
+}
+
+Save() else {
+    IoError e => print(e)
+}

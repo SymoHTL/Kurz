@@ -1,0 +1,88 @@
+// ---- tests of the program a command line names and of the command's words ---------------------------------------------------
+
+string PartsShown(string path, bool windows) => string.Join("|", Parted(path, windows))
+
+test "the parts of a path leave out the empty ones, `.` and what a `..` takes back, and a path from the root goes no further up (F10)" {
+    check(PartsShown("a//b/./c/../d", false) == "a|b|d" && PartsShown("../a/../../b", false) == "..|..|b" && PartsShown("/../a/", false) == "a")
+    // `\` and a drive are Windows' alone
+    drive = "c:"
+    check(PartsShown("a\\b/c", false) == "a\\b|c" && PartsShown("a\\b/c", true) == "a|b|c" && PartsShown("{drive}\\..\\..\\a", true) == "a")
+}
+
+test "two paths name one file by their parts, without regard to case on Windows alone (F10)" {
+    check(IsSamePath("shop/a.kz", "./shop/x/../a.kz", false) && !IsSamePath("shop/a.kz", "shop/b.kz", false))
+    check(!IsSamePath("shop/a.kz", "shop/A.kz", false) && IsSamePath("shop\\a.kz", "shop/A.kz", true))
+    // one from the root and one from the current folder are held to each other from the root
+    check(IsSamePath(WholePath("a.kz", false), "a.kz", false) && !IsSamePath("/a.kz", "a.kz", false))
+    // and so is one that climbs out of the current folder
+    windows = HostIsWindows()
+    here = LastName(Parted(CurrentFolder(windows), windows))
+    check(here != "" && IsSamePath("a.kz", "../{here}/a.kz", windows) && IsSamePath("../{here}/s/../a.kz", "./a.kz", windows))
+    check(!IsSamePath("a.kz", "../a.kz", windows) && IsSamePath("../a.kz", "../x/../a.kz", windows) && !IsSamePath("a.kz", "../{here}/b.kz", windows))
+}
+
+test "a text of Windows is read from UTF-16, a pair of surrogates as one code point and one alone as no UTF-8 (F10)" {
+    check(WideShown([97, 0, 233, 0, 172, 32, 61, 216, 0, 222]) == "aé€😀" && WideShown(List<int>()) == "")
+    check(WideShown([61, 216, 65, 0]).EndsWith("\uFFFDA") && WideShown([61, 216]).EndsWith("\uFFFD"))
+}
+
+string WideShown(List<int> bytes) {
+    mut wide = Bytes()
+    for b in bytes {
+        wide.Add(byte(b))
+    }
+
+    return string.FromUtf8Lossy(OfWide(wide))
+}
+
+test "a path within a folder is the folder's as it was typed, a separator and the name (F10)" {
+    check(PathWithin("", "a.kz", false) == "a.kz" && PathWithin("shop", "a.kz", false) == "shop/a.kz" && PathWithin("shop/", "a.kz", false) == "shop/a.kz")
+    check(PathWithin("shop\\", "a.kz", true) == "shop\\a.kz" && PathWithin("shop\\", "a.kz", false) == "shop\\/a.kz")
+    check(Untrailed("shop/", false) == "shop" && Untrailed("/", false) == "/" && Untrailed("shop\\", false) == "shop\\" && Untrailed("shop\\", true) == "shop")
+    // a drive's root keeps its separator
+    drive = "c:"
+    check(Untrailed("{drive}\\", true) == "{drive}\\" && Untrailed("{drive}/", true) == "{drive}/" && Untrailed("{drive}/", false) == drive)
+}
+
+test "project.kz makes a folder a program, in another case on Windows alone (F10)" {
+    check(IsProjectName("project.kz", false) && !IsProjectName("Project.kz", false) && IsProjectName("Project.KZ", true) && !IsProjectName("a.kz", true))
+}
+
+test "an executable stands beside its file without the name's end, and in its folder under the folder's name (F10)" {
+    check(ExecutableFor(ProgramPath("s/a.kz", false), false, false) == "s/a" && ExecutableFor(ProgramPath("s/a.b.kz", false), false, false) == "s/a.b")
+    check(ExecutableFor(ProgramPath(".kz", false), false, false) == "program" && ExecutableFor(ProgramPath("s/.kz", false), true, true) == "s/program.exe")
+    // a dot of a folder on the way is none of the file's name
+    check(ExecutableFor(ProgramPath("s.d/a", false), false, false) == "s.d/a" && ExecutableFor(ProgramPath("s/a.kz", false), true, true) == "s/a.exe")
+    check(ExecutableFor(ProgramPath("shop", true), false, false) == "shop/shop" && ExecutableFor(ProgramPath("shop/", true), false, false) == "shop/shop")
+    check(ExecutableFor(ProgramPath("x.kz", true), false, false) == "x.kz/x" && ExecutableFor(ProgramPath("/", true), false, false) == "/program")
+    // a program for Windows built on Linux, whose paths take `\` as a sign of a name (issue K1256)
+    check(ExecutableFor(ProgramPath("s/a.b\\c.kz", false), false, true) == "s/a.b\\c.exe" && ExecutableFor(ProgramPath("shop", true), false, true) == "shop/shop.exe")
+}
+
+test "project.kz gives the grants `raw`, `native` and `keywords`, one to a line, and any other line that holds more than a comment is unread (F10, R7, R16, J10)" {
+    check(ProjectGives("") == "" && ProjectGives("// names\n\n") == "")
+    check(ProjectGives("allow raw") == "raw" && ProjectGives("allow native") == "native" && ProjectGives("allow keywords") == "keywords")
+    check(ProjectGives("// names\n\nallow keywords // for the pages\nallow raw\nallow keywords\n\nallow native\n") == "keywords raw native")
+    check(ProjectGives("// names\n\nname = 1\nx\n") == "3" && ProjectGives("\n§\n") == "2" && ProjectGives("allow raw\nallow files\n") == "2")
+    // one line and no more of it
+    check(ProjectGives("allow\nraw\n") == "1" && ProjectGives("allow raw raw\n") == "1" && ProjectGives("allow raw native\n") == "1" && ProjectGives("allow raw, native\n") == "1")
+    check(ProjectGives("allow\n") == "1" && ProjectGives("raw\n") == "1" && ProjectGives("allow native \"json\"\n") == "1" && ProjectGives("allow \"native\"\n") == "1")
+    // S43: the line that names a folder outside
+    check(ProjectGives("\nembed \"a\"\n") == "2" && ProjectGives("embed \"a\" as b\n") == "1" && ProjectGives("embed a as \"b\"\n") == "1" && ProjectGives("embed \"a\" as \"b\" \"c\"\n") == "1")
+    check(ProjectGives("embed \"\{1}\" as \"b\"\n") == "1" && ProjectGives("embed \"a\" for \"b\"\n") == "1" && ProjectGives("embed\n\"a\" as \"b\"\n") == "1")
+    // beside the grants of the command
+    mut allow = ["native"]
+    GrantsAdded(mut allow, ["native", "raw"])
+    check(allow == ["native", "raw"])
+}
+
+// The grants that the text gives, or the line that is not read.
+string ProjectGives(string text) => match ProjectRead(text.Bytes, ".", false) {
+    ProjectLines lines => string.Join(" ", lines.Grants)
+    Fail f => f.Text.StartsWith("a line of `project.kz`: the build reads") ? "{f.Line}" : f.Text
+}
+
+test "the release of clang is the number after its name in its answer (section 2)" {
+    check(ReleaseIn("Ubuntu clang version 23.1.8 (++1)\nTarget: x\n") == "23.1.8" && ReleaseIn("clang version 24") == "24")
+    check(ReleaseIn("clang") == "" && ReleaseIn("") == "")
+}

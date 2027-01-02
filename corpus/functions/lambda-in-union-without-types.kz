@@ -1,0 +1,14 @@
+// expect: error type-mismatch at 14
+// rules: F7
+
+union Step((int) => int, string)
+
+void Run(Step step) {
+    match step {
+        string s => print(s)
+        else => print(0)
+    }
+}
+
+// a lambda whose parameters have no written type has no type of its own, and the union gives it none
+Run(n => n + 1)

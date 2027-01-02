@@ -1,0 +1,1339 @@
+// ---- the checker and the emitter ------------------------------------------------------------------------------------------
+
+// A variable: a local (0), a parameter (1), a loop's variable (2), the program's `args` (3, S13), a value an arm holds with no
+// name (4, Hold), state outside a function (5, R13), what a lambda holds (6) or a parameter written `move` that owns its count (7, U12),
+// at the depth of its scope, in the slot of its function.
+class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string Slot, mut bool Read, mut bool Live, mut int Flow = 0)
+
+// A value of the subset: its type and its IR, a constant where Fixed holds, and among the loose values of a region (`Emit.Held`), a list, a map, a
+// builder or a value that holds one, read of a place that other code reaches (ReadLoose).
+data Value(Type Type, string Ir, bool Fixed)
+
+// A union (D9, D22): its key, the name of a named union or the empty string, the line of its declaration and its cases. A named
+// union's key is its name; an unnamed union's, its first case and the others in the order of their names, joined by `|`, so that
+// two unions of one first case and one set of others are one type, as the C# compiler's `Types.Same` reads them (D9).
+data Shape(string Key, string Name, int Line, List<Type> Cases)
+
+// The names of the checker are found through maps, as Rust's compiler finds them through hash maps (for the variables and the functions; the
+// other maps *(assumed: read for every table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by
+// their names, each to its place in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its
+// scope, since a name in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of
+// the outermost level of the top-level code. `Blocks` holds the `data` types that hold a value of their own type (HoldsItself), `Others` the
+// functions of the module written after the program's beside the counts' (OtherHelper), `Seen` the types a walk of the types read already, and
+// `Whole` whether the call a statement runs is the statement whole (WholeCall). `Kept` is the depth of the innermost arm of a postfix `else`
+// inside an expression, 0 where none is open: a variable of a lower depth is one the expression around that arm may have read (Recover).
+// `Overloaded` holds the names more than one function of the file has (F12), whose first function alone `FunctionAt` names. `Sizes` holds the
+// size of each `data` type and union that Measure sized, by its name. `Known` holds the variables the flow of the code knows not null where the
+// emitter reads, by their slots (N3), `Gone` whether the C# checker reads that point as one no path reaches (1), as one a path reaches (0), or
+// this compiler does not decide it (2), `Ended` how many calls and assignments ended what was known of the paths a call can change
+// (Unchangeable, N9), `Loops` the loops around the code read, the innermost last, and `Gift` the value of the `loop` read last (C11), `TestIr`,
+// `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false (Shows), and `Head`,
+// `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped). `Bare` is what a bare `throw`
+// throws where the emitter reads (BareCase). `Initializing` is, in the initializer of a field of a `data` type's or a class's body (DataBody,
+// ClassBody), the place of that field among its type's fields, the fields before it the names the initializer reads; -1 elsewhere. `Statics`
+// holds the `static` fields of the file's classes (K18), `StaticAt` the place of each in it by its class and its name, `Constant` the value of
+// each once read, at the same place, and `Reading` the places of those whose initial values are being read, each reading the one after it (K20,
+// StaticValue). `Building` is whether the block read is that of a constructor that calls no other (K14, Construction), `Leaves` what held at
+// each `return` of it, and `Chains` holds for each constructor whose `: this(...)` was read the one of the body it calls, both by their names
+// among the functions (Chain). `WeakAt` holds the names of the classes a `weak` reference of the file can point at (Pointed) and of those in a
+// chain with one (Lineages), `Derived` those of the classes another one derives from (K6), and `Making` is whether the constructor of such a
+// class is read (Whole). `Fielded` is whether every type of the file has its fields. `CallNames` holds the name of each function of the runtime
+// called, by its key (Fn), which a copy of the state reads anew. `Allow` holds the grants of the file's package (R7), and `Raw` how many `raw`
+// blocks stand around the code read.
+class Emit(
+    List<FilePart> Files,
+    bool Release,
+    Runtime Rt,
+    // Section 3: the sites that `--report copies` writes, each by its text (Noted)
+    mut Map<string, CopySite> Sites,
+    mut List<Function> Functions,
+    mut List<Record> Records,
+    mut List<Enumeration> Enums,
+    List<Alias> Aliases,
+    mut List<Shape> Unions,
+    mut Map<string, int> UnionAt,
+    mut Map<string, int> Tags,
+    // the highest number the program's own types were given so far, -1 before the first (TagOf)
+    mut int LastTag,
+    mut string Exit,
+    mut string Again,
+    mut List<string> Globals,
+    mut string Code,
+    mut string Allocas,
+    mut string Body,
+    mut List<string> Used,
+    mut List<string> Declarations,
+    mut Map<string, int> UsedAt,
+    mut Map<string, string> CallNames,
+    mut List<Var> Vars,
+    mut Map<string, int> VarAt,
+    mut Map<string, int> FunctionAt,
+    // the places of the functions by the name each is declared under, for as many of them as `Indexed` says (PlacesUnder)
+    mut Map<string, List<int>> PlacesAt,
+    mut int Indexed,
+    mut Map<string, int> RecordAt,
+    mut Map<string, int> EnumAt,
+    mut Map<string, int> Sees,
+    mut Map<string, int> Outside,
+    mut Map<string, int> TopNames,
+    mut Map<string, string> Literals,
+    mut Map<string, string> TextsNow,
+    mut Map<string, int> RunsNow,
+    mut int Depth,
+    mut int Temps,
+    mut int Labels,
+    mut int Slots,
+    mut int Strings,
+    mut bool InFunction,
+    mut Type Returns,
+    mut string FileText,
+    mut string TrueText,
+    mut string FalseText,
+    mut List<string> Metadata,
+    mut int Meta,
+    mut int Scope,
+    mut int Here,
+    mut int Located,
+    mut int FileMeta,
+    mut Map<string, int> FileNodes,
+    mut int ScopeFile,
+    mut int TypeMeta,
+    mut List<Value> Held,
+    mut List<int> Regions,
+    mut List<Loop> Loops,
+    mut Gift Gift,
+    mut int Kept,
+    mut List<Type> Counts,
+    mut Map<string, int> CountAt,
+    mut Map<string, int> Blocks,
+    mut List<string> Others,
+    mut bool Fielded,
+    mut Map<string, int> Seen,
+    mut List<string> Takes,
+    mut int Unit,
+    mut bool InTest,
+    mut string Class,
+    mut bool Whole,
+    mut Map<string, int> Overloaded,
+    mut Map<string, Size> Sizes,
+    mut Map<string, int> Known,
+    mut int Gone,
+    mut int Ended,
+    mut int Weakened,
+    mut int Ran,
+    mut bool Quiet,
+    mut string TestIr,
+    mut Map<string, int> WhenTrue,
+    mut Map<string, int> WhenFalse,
+    mut Map<string, int> Head,
+    mut int HeadAt,
+    mut Map<string, int> LoopNext,
+    mut BareCase Bare,
+    mut int Initializing,
+    mut List<Static> Statics,
+    mut Map<string, int> StaticAt,
+    mut List<Constancy> Constant,
+    mut List<int> Reading,
+    mut bool Building,
+    mut List<Jump> Leaves,
+    mut Map<string, string> Chains,
+    mut Map<string, int> WeakAt,
+    List<string> Allow,
+    mut int Raw,
+    mut List<State> States,
+    mut List<Var> StateVars,
+    mut CBlocks C,
+    mut Map<string, int> CAt,
+    mut List<List<Value>> CDefaults,
+    mut List<string> Libraries,
+    mut int AsmLine,
+    mut List<string> AsmUsed,
+    mut List<string> Sets,
+    mut int Outlined,
+    mut int GuardedCount,
+    mut string Traced,
+    mut Expr Stated,
+    Map<string, int> Uses,
+    mut Map<string, int> Derived,
+    mut bool Making,
+    mut List<Generic> Generics,
+    mut Map<string, int> GenericAt,
+    mut Map<string, int> Opaque,
+    mut Map<string, string> Bound,
+    mut List<Copy> Copies,
+    mut Map<string, int> CopyAt,
+    mut string Drafting,
+    mut List<Passes> Passed,
+    mut List<string> Forming,
+    mut List<string> Moved,
+    Naming Names,
+    CallGraph Graph,
+    LambdaBodies Bodies,
+    TypeAnswers Answers,
+    mut List<Duty> Owed,
+    mut bool Sided,
+    mut List<Value> Sides,
+    List<ImplBlock> Impls,
+    // M7: the expressions around the block of an arm being written, for a change in it of what they hold (ArmChange, AroundArm)
+    mut List<Expr> Within,
+    // Y1, Y12: the tests of the program, which their traces and `stage1 test` name
+    mut List<TestEntry> Entries,
+    // E5: the lints met so far (Linted)
+    mut List<Lint> Lints,
+    // J16: the line of each cache that `--report` writes (CacheLine)
+    mut List<string> Reported,
+    // F7, T27: the types of what the body of the lambda being read gives, in the order of its `return`s, `literal` beside one of literals alone (Gave)
+    mut List<Value> Gives,
+    // R18: the functions that code compiled for further sets calls, each once for those sets, in the order of their first calls (CopyFor)
+    mut List<SetCopy> SetCopies,
+    mut int Recovers,
+    mut List<Fail> Wrongs,
+    mut Map<string, int> Doubt,
+    // Q1: what the clauses of the query being read take from the code around them
+    mut Querying Query,
+    // D25, O12: the attributes before fields, and the conditions of cases
+    Asides Asides,
+    // D16: what the instance that a call took before its arguments was read from, by the name of the variable that keeps it (InstanceTaken)
+    mut Map<string, Expr> Instances,
+    // N9: how the source writes the index or the key that a change of an item reads by a name of its own, by that name (KeptIndex)
+    mut Map<string, string> Wrote,
+    // N9: the call that ended what was known last, which a help line names, null where something else did (EndedHelp), and the one that
+    // ended what was known of the paths through a `weak` reference, which more calls end (EndWeak)
+    mut Call? EndedBy = null,
+    mut Call? WeakBy = null,
+    // N9: whether an argument read since the call began ended what was known (Handed)
+    mut bool Handed = false,
+    // M3: whether the expression read next is on the way to a part of its value (WayRead), which its Evaluate takes
+    mut bool OnWay = false,
+    // M3: whether the expression being read runs no code of the program, so that what it reads of a place takes no count (Borrowed)
+    mut bool Borrows = false,
+    // R1: whether the item read next stays with its list (ItemStays), which its EmitListForm takes: CalledValue and Kept alone ask for it, since
+    // another caller of EmitCall lets go of what the call gives
+    mut bool Stays = false,
+    // J7: in a template read for a set of its parts that no use writes, the names of its name slots and of the variables made of them, each with the
+    // depth of its declaration (UnreadNames), null anywhere else
+    mut Map<string, int>? Unread = null,
+    // Y26: the numbered texts of a build that counts what of the program runs, null for any other
+    CountedTexts? Counting = null,
+    // F20: where the function read stood, of one that a block declares, null for any other
+    mut BlockPlace? Amid = null)
+
+// O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
+// emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
+// in an arm of `else`, the case it took (1), `Value`, the call's result, as it is where `Cases` is empty, else as the one case or the
+// union of the cases `Cases` names; in the arm of a `void` case nothing (2), and in an arm `else` that takes a `void` case nothing (3).
+// `Named` is the arm's name, which the `throw` uses (U12), or the empty string.
+data BareCase(int Kind, Value Value, List<Type> Cases, string Named = "")
+
+// The IR of a program of one file.
+Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) => CompileAll([Source(file, source, "")], release, allow, rt)
+
+// F10: the IR of a program of the files given.
+Bytes | Fail CompileAll(List<Source> sources, bool release, List<string> allow, Runtime rt) {
+    module = Linkable(sources, release, allow, rt)
+    return module.Ir
+}
+
+// The module of a program, the libraries its C functions come from (R16), which the link names, and the line of the first `asm` it holds, 0 for none, which a
+// build for 64-bit Arm refuses (R11, Targeted), the first number of metadata it leaves free (RuntimeJoined), and whether one of its files holds top-level code
+// (HasStart), its tests, its lints, the lines of `--report`, the types of the blocks its calls mark where another reading has to mark them (MarksMet), and the
+// instances it names of generic `data` types with a base (KinMet). Y9: `Sets` what the `mock`s of its tests ask for and `Parts` what stands at its lines, null
+// where none does and once `Swapped` holds a program for each set. `Whole` says that it holds an `asm` or a `naked` function, whose labels and names reach
+// across the module, so that clang gets it in one part (section 2).
+data Module(Bytes Ir, List<string> Libraries, int AsmLine, List<TestEntry> Tests, List<Lint> Lints, List<string> Reported, List<string> Marks, List<string> Kin, List<CopySite> Sites, int Free = 0, bool Starts = true, List<MockSet>? Sets = null, List<MockPart>? Parts = null, List<SwappedModule>? Swapped = null, List<RunEntry>? Runs = null, bool Whole = false, List<FilePart>? Files = null)
+
+// F10: the module of a program of the files given, or its first error, at its line among the program's (Parts), beside which `errors` has every
+// one, by their lines (E1), or none where the first is the whole answer: each file is read to
+// its own end, so that no construct starts in one file and ends in another, and what they declare is one program's. Where
+// `seed` is given, the module is the one of `stage1 test`, which runs the program's tests under that seed in place of its statements (Y2, Y11).
+// `times` counts the phases of a build that is timed (`--timings`), and `counting` takes the texts of one that counts what of the program runs (Y26).
+Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, Runtime rt, ulong? seed = null, Times? times = null, Errors? errors = null, CountedTexts? counting = null) {
+    met = errors ?? Errors(List<Fail>())
+    made = LinkedOnce(sources, release, allow, rt, seed, times, met, null, counting)
+    if made.Sets == null {
+        return made
+    }
+
+    return WithSwaps(made, MockSource(sources, release, allow, rt, seed, Parts(sources), made.Parts ?? List<MockPart>(), counting), met)
+}
+
+// One reading of the program: as it is written, or with the swaps of a set of `mock`s made (Y9).
+Module | Fail LinkedOnce(List<Source> sources, bool release, List<string> allow, Runtime rt, ulong? seed, Times? times, Errors met, MockBuild? swap, CountedTexts? counting) {
+    mut read = List<Keywords>()
+    for s in sources {
+        read.Add(NoKeywords())
+    }
+
+    made = Linked(sources, release, allow, rt, read, seed, times, met, swap, counting) else {
+        Fail f => {
+            if met.All.Count > 0 || !met.Reading || swap != null {
+                return InWords(read, met, f)
+            }
+
+            // E1: the first mistake of the text, beside which stands every other (issue K1442)
+            met.Reading = false
+            mut again = List<Keywords>()
+            for s in sources {
+                again.Add(NoKeywords())
+            }
+
+            found = WrongInText(sources, allow, rt, again, f)
+            if found.Count == 0 {
+                return InWords(read, met, f)
+            }
+
+            return InWords(again, met, Ranked(met, found, Parts(sources)))
+        }
+    }
+    return made
+}
+
+// The tokens of a file of the program as the parser reads them, without its `use` lines and the promises of its types; what they say goes into `uses`.
+List<Token> | Fail TokensOf(List<Source> sources, List<FilePart> parts, int i, Folders inner, List<string> folders, Times? times, mut Map<string, int> uses, Mistakes? told = null) {
+    PhaseFrom(times, "lex")
+    folded = inner.Paths.Count > 1 && inner.Files[i].Count > 0 // F10: by ReadFolders
+    lexed = folded ? InFolder(inner, i) : Lex(sources[i].Text, parts[i].First, MarkEnd(sources[i].Text), told)
+    PhaseFrom(times, "parse")
+    return folded ? lexed : WithoutPromises(WithoutUses(lexed, folders, i, mut uses, inner), parts[i].First, mut uses)
+}
+
+// F10, J1: the tokens of each of the program's own files, which stand before those of the folders it uses, once the keywords of them all are found (FindInFiles).
+List<List<Token>> | Fail OwnTokens(List<Source> sources, List<FilePart> parts, Folders inner, List<string> folders, List<string> allow, List<Keywords> keywords, Times? times, MockBuild? swap, CountedTexts? counting, mut Map<string, int> uses, Mistakes? told = null) {
+    mut texts = List<List<Token>>()
+    mut counted = 1
+    for i in 0..<sources.Count {
+        if sources[i].Folder != "" {
+            break
+        }
+
+        written = TokensOf(sources, parts, i, inner, folders, times, mut uses, told)
+        texts.Add(swap == null ? written : TokensSwapped(written, swap))
+        words = keywords[i]
+        words.Library = Has(allow, Library())
+        words.Counting = counting
+        words.Base = counted
+        counted = counted + sources[i].Text.Count + 1
+    }
+
+    if texts.Count > 0 {
+        FindInFiles(keywords, texts, sources, parts)
+        if inner.Paths.Count > 1 && keywords[0].At.Count > 0 {
+            folded = FoldedNames(inner)
+            for i in 0..<texts.Count {
+                words = keywords[i]
+                words.Folded = folded
+            }
+        }
+    }
+
+    return texts
+}
+
+// F5, J12: the line of the first statement of a file's top-level code, 0 where it has none; a list that the uses of keywords fill is no code.
+int CodeLine(Program program) {
+    for s in program.Main.Items {
+        mut filled = false
+        match s {
+            Declare d => filled = IsEntries(d.Value)
+            else => filled = false
+        }
+
+        if !filled {
+            return StatementLine(s)
+        }
+    }
+
+    return 0
+}
+
+// The files with the tokens of the templates that were read for the lines of each (KeepTokens).
+List<FilePart> StoodIn(Keywords words, List<FilePart> parts) {
+    stood = words.Stood
+    if stood == null {
+        return parts
+    }
+
+    mut held = List<List<List<Token>>>()
+    for part in parts {
+        held.Add(List<List<Token>>())
+    }
+
+    for tokens in stood {
+        held[PartAt(parts, tokens[0].Line)].Add(tokens)
+    }
+
+    mut made = List<FilePart>()
+    for i in 0..<parts.Count {
+        made.Add(parts[i] with { Uses = held[i].Count > 0 ? held[i] : null })
+    }
+
+    return made
+}
+
+// The module as Linkable gives it, with the keywords of each file put in `keywords`.
+Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Runtime rt, List<Keywords> keywords, ulong? seed, Times? times, Errors errors, MockBuild? swap = null, CountedTexts? counting = null) {
+    mut parts = Parts(sources)
+    mut folders = List<string>()
+    for s in sources {
+        if s.Folder != "" && s.Folder != Std() {
+            folders.Add(s.Folder)
+        }
+    }
+
+    mut uses = Map<string, int>()
+    mut numbered = 0
+    mut pointed = Map<string, int>()
+    mut starts = List<int>()
+    mut seen = List<Token>()
+    mut programs = List<Program>()
+    none = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>(), List<int>(), List<int>()), List<Generic>(), List<Expansion>(), List<ImplBlock>(), List<TestEntry>(), List<RunValue>(), List<FieldTag>(), List<CaseWhen>(), List<SpreadName>(), List<KeptQuery>())
+    // every file is text before any is parsed, as the C# compiler reads them, and each that is none is told
+    mut unread = List<Fail>()
+    for i in 0..<sources.Count {
+        if sources[i].Folder == Std() {
+            continue // W1: read where the program takes a type of it
+        }
+
+        source = sources[i].Text
+        first = parts[i].First
+        match string.FromUtf8(source) {
+            string => {}
+            InvalidUtf8 x => unread.Add(Fail(first + LineOfByte(source, x.At) - 1, "invalid-source", "the file is not valid UTF-8"))
+        }
+    }
+
+    if unread.Count > 0 {
+        return Ranked(errors, unread, parts)
+    }
+
+    inner = FoldersOf(sources, rt.Names)
+    if inner.Paths.Count > 1 {
+        ReadFolders(inner, sources, parts, folders, mut uses)
+        if swap == null {
+            KeepHomes(inner, mut uses) // Y9: where a `mock` puts types for others, the code that names the others names them in every folder
+        }
+    }
+
+    embeds = NoEmbeds(parts)
+    for words in keywords {
+        words.Embeds = embeds
+    }
+
+    mut misplaced = List<Fail>()
+    if counting != null {
+        counting.Open = swap == null && counting.Made == null // Y9: the texts of a program with swaps are those of the program as it is written
+    }
+
+    errors.Reading = true
+    mut files = OwnTokens(sources, parts, inner, folders, allow, keywords, times, swap, counting, mut uses)
+    KeepMeant(inner, mut uses)
+    embeds.Texts.AddRange(files)
+    last = files.Count - 1
+    for i in 0..<sources.Count {
+        source = sources[i].Text
+        first = parts[i].First
+        if sources[i].Folder == Std() {
+            // W1: the last source, of which the program takes what it reaches; its lines are read as no lines of the program (V5, F3, F16)
+            if !TakesStd(seen, JoinedProgram(programs, none)) {
+                continue
+            }
+
+            PhaseFrom(times, "lex")
+            texts = Lex(LibraryText(source, seen), first)
+            PhaseFrom(times, "parse")
+            taken = StdReached(texts, seen, first)
+            mut own = 0
+            if NamesWord(taken, "sys") {
+                uses["{i} sys"] = 1 // Y28: the questions of `Bench` (SystemAsked)
+            }
+
+            library = ParseProgram(FileReader(taken, first, keywords[i]), mut own)
+            FolderTypes(library, mut uses)
+            for name, one in Pointed(taken) {
+                pointed[name] = one
+            }
+
+            programs.Add(library)
+            continue
+        }
+
+        if sources[i].Folder != "" {
+            // F10: a file of a folder the program uses, read whole and seen as its functions alone (FolderFunctions)
+            tokens = TokensOf(sources, parts, i, inner, folders, times, mut uses)
+            mut others = 0
+            TakeWords(keywords[i], tokens, sources, first)
+            embeds.Texts.Add(tokens)
+            held = keywords[i]
+            held.Library = sources[i].Folder == "std"
+            read = ParseProgram(FileReader(tokens, first, keywords[i]), mut others)
+            mut functions = List<Function>()
+            for g in read.Generics {
+                if !g.Data && !IsMethod(g) {
+                    // a generic function has no type a call reads here (FolderCall); a generic `data` type is one of the folder's (FolderTypes)
+                    functions.Add(Function(g.Of.Line, NoType(), "{sources[i].Folder}/{g.Of.Id}", List<Param>(), Block(List<Stmt>()), g.Of.Pub, false))
+                }
+            }
+
+            functions.AddRange(FolderFunctions(read, sources[i].Folder))
+            FolderTypes(read, mut uses)
+            programs.Add(none with { Functions = functions })
+            continue
+        }
+
+        tokens = files[i]
+        files[i] = List<Token>() // `seen` holds them
+        if i > 0 {
+            HandOn(keywords[i - 1], keywords[i])
+        }
+
+        program = ParseProgram(FileReader(tokens, first, keywords[i]), mut numbered)
+        seen.AddRange(tokens)
+        KeepReads(keywords[i], program, mut uses)
+        if Has(allow, Library()) {
+            FolderTypes(program, mut uses)
+        }
+
+        for name, one in Pointed(tokens) {
+            pointed[name] = one
+        }
+
+        begins = CodeLine(program)
+        if begins > 0 && sources[i].Inner != "" {
+            misplaced.Add(Fail(begins, "second-top-level", "the program starts in the project's own folder, and `{sources[i].Inner}` is one inside it: move this statement there, or into a function (F5, F10)"))
+        } else if begins > 0 {
+            starts.Add(begins)
+        }
+
+        programs.Add(program)
+        if i == last {
+            EndKeywords(keywords[i], mut programs)
+            KeepSlots(keywords[i], parts, mut uses)
+            parts = StoodIn(keywords[i], parts)
+        }
+    }
+
+    if embeds.Files.Count + embeds.Folders.Count + embeds.Own.Count > 0 {
+        parts[0] = parts[0] with { Taken = TakenFiles(embeds.Files, embeds.Folders, embeds.Own) }
+    }
+
+    errors.Reading = false
+    joined = JoinedProgram(programs, none)
+    whole = swap == null ? joined : ProgramSwapped(joined, swap)
+
+    // J10, F5: each `keyword` without the grant `keywords` and each further file with top-level code is an error of its own beside every other the
+    // C# checker finds
+    mut beside = List<Fail>()
+    if inner.Paths.Count == 1 {
+        ReadUses(inner, parts) // a program without folders inside it, each of whose `use` lines names one it does not have
+    }
+
+    if inner.Found.Count > 0 {
+        return Ranked(errors, inner.Found, parts) // F10: a name no folder gives is one error, before any that would rest on it
+    }
+
+    beside.AddRange(misplaced)
+    beside.AddRange(embeds.Refused)
+    for f in whole.Functions {
+        if f.Id.StartsWith("keyword ") && !Has(allow, "keywords") {
+            beside.Add(Fail(f.Line, "keyword-grant", NeedsGrant("a `keyword`", "keywords", "J10")))
+        }
+    }
+
+    if !Has(allow, "raw") {
+        beside.AddRange(Ungranted(uses))
+    }
+
+    for i in 0..<starts.Count {
+        if i > 0 {
+            beside.Add(FurtherStart(starts, i, parts))
+        }
+    }
+
+    if counting != null {
+        counting.Open = false
+    }
+
+    // H13: the name of the build, which the bytes a program writes for itself carry
+    identified = NamesSameBuild(seen) ? rt with { Identity = BuildName(sources, rt, release) } : rt
+    PhaseFrom(times, "check and emit")
+    asked = rt.Fuzz == null ? identified : identified with { Fuzz = LiteralsOf(seen) }
+    return MadeOf(ProgramRead(parts, release, allow, asked, whole, pointed, uses, seed, List<string>(), List<string>(), seen, counting), sources, keywords, inner, starts.Count > 0, beside, errors)
+}
+
+// The module of the program read, with its lints and the counters of a build that counts, or the errors that `beside` holds beside its own: a function
+// of its own, so that Linked does not hold its frame while the parser reads nested code (issue K958).
+Module | Fail MadeOf(ProgramRead read, List<Source> sources, List<Keywords> keywords, Folders inner, bool starts, List<Fail> beside, Errors errors) {
+    parts = read.Files
+    counting = read.Counting
+    mut made = Generate(read, errors) else {
+        Fail f => {
+            if errors.All.Count == 0 {
+                errors.All = [f]
+            }
+
+            errors.All = AllWithFolders(inner, errors.All)
+            errors.Unread = UnreadSaid(read, sources, keywords, inner, errors.Unread ?? List<Lint>())
+            return Ranked(errors, beside, parts)
+        }
+    }
+    if beside.Count > 0 {
+        errors.Unread = UnreadSaid(read, sources, keywords, inner, made.Lints)
+        return Ranked(errors, beside, parts)
+    }
+
+    if counting != null {
+        if counting.Made == null {
+            counting.Made = CoverageOf(counting, sources)
+        }
+
+        made = WithCounters(made, counting, read.Rt.Windows)
+    }
+
+    // W1: the library's own source gets no lint, as the C# compiler's checker of `std/` gives it none
+    if Has(read.Allow, Library()) {
+        return made with { Starts = starts, Lints = List<Lint>() }
+    }
+
+    return made with { Starts = starts, Lints = LintsSaid(read, sources, keywords, inner, made.Lints), Sites = SitesAsWritten(keywords, inner, made.Sites) }
+}
+
+// The lints of a reading as the build says them: with the names of the source, and without those a mark of its file silences (E5, E6).
+List<Lint> | Fail LintsSaid(ProgramRead read, List<Source> sources, List<Keywords> keywords, Folders inner, List<Lint> given) {
+    mut marks = List<Mark>()
+    for i in 0..<sources.Count {
+        if sources[i].Folder != Std() {
+            marks.AddRange(keywords[i].Marks)
+        }
+    }
+
+    written = LintsAsWritten(keywords, given)
+    worded = from l in written any l.Id != "unused-value"
+    words = worded ? LintWords(read.Tokens, written) : Map<string, int>()
+    mut lints = List<Lint>()
+    for l in Silenced(written, marks, words) {
+        lints.Add(l with { Text = WithFolders(inner, l.Text) })
+    }
+
+    return lints
+}
+
+// V5, E1: the warnings beside the errors of a program, those of its unread variables alone; whether a mark silences nothing is not judged there (E6).
+List<Lint> | Fail UnreadSaid(ProgramRead read, List<Source> sources, List<Keywords> keywords, Folders inner, List<Lint> given) {
+    unread = from l in given where l.Id == LintUnread()
+    return unread.Count == 0 ? unread : from l in LintsSaid(read, sources, keywords, inner, unread) where l.Id == LintUnread()
+}
+
+// F10: the program of the files' programs, `none` where there is no file.
+Program JoinedProgram(List<Program> programs, Program none) {
+    mut functions = List<Function>()
+    mut records = List<Record>()
+    mut enums = List<Enumeration>()
+    mut unions = List<Alias>()
+    mut items = List<Stmt>()
+    mut tests = List<Function>()
+    mut statics = List<Static>()
+    mut states = List<State>()
+    mut blocks = List<int>()
+    mut declared = List<CFunction>()
+    mut own = List<int>()
+    mut bare = List<int>()
+    mut both = List<int>()
+    mut generics = List<Generic>()
+    mut namings = List<Expansion>()
+    mut impls = List<ImplBlock>()
+    mut entries = List<TestEntry>()
+    mut runs = List<RunValue>()
+    mut tags = List<FieldTag>()
+    mut whens = List<CaseWhen>()
+    mut spread = List<SpreadName>()
+    mut queries = List<KeptQuery>()
+    mut joined = none
+    for p in programs {
+        functions.AddRange(p.Functions)
+        records.AddRange(p.Records)
+        enums.AddRange(p.Enums)
+        unions.AddRange(p.Unions)
+        items.AddRange(p.Main.Items)
+        tests.AddRange(p.Tests)
+        statics.AddRange(p.Statics)
+        states.AddRange(p.States)
+        blocks.AddRange(p.C.Lines)
+        declared.AddRange(p.C.Functions)
+        own.AddRange(p.C.Own)
+        bare.AddRange(p.C.Naked)
+        both.AddRange(p.C.Both)
+        for g in p.Generics {
+            // Q7: the rows of two files that have the same names are of one type
+            if !IsRowType(g.Of.Id) || !HasTemplate(generics, g.Of.Id) {
+                generics.Add(g)
+            }
+        }
+
+        namings.AddRange(p.Namings)
+        impls.AddRange(p.Impls)
+        entries.AddRange(p.Entries)
+        runs.AddRange(p.Runs)
+        tags.AddRange(p.Tags)
+        whens.AddRange(p.Whens)
+        spread.AddRange(p.Spread)
+        queries.AddRange(p.Queries)
+        joined = joined with { Args = joined.Args || p.Args, Moves = joined.Moves || p.Moves, Attempts = joined.Attempts || p.Attempts, Splits = joined.Splits || p.Splits, Logs = joined.Logs || p.Logs, Spawns = joined.Spawns || p.Spawns }
+    }
+
+    return Program(functions, records, enums, unions, Block(items), tests, joined.Args, statics, states, CBlocks(blocks, declared, own, bare, both), generics, namings, impls, entries, runs, tags, whens, spread, queries, joined.Moves, joined.Attempts, joined.Splits, joined.Logs, joined.Spawns)
+}
+
+// F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds some is
+// `second-top-level` (section 8), here the file at the place `at` of those that hold some, which `starts` has the first line of each of. A program
+// with a file that is not read to its end, a `syntax` error among them, is not checked, and neither compiler gives this error beside it.
+Fail FurtherStart(List<int> starts, int at, List<FilePart> parts) => Fail(starts[at], "second-top-level", "the program starts at {Lined(parts, starts[0])}, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
+
+// Section 3, R3: the classes a `weak` reference of the file can point at, by their names: the word after each `weak` of the file and of the
+// holes of its strings, read before the first block is laid out, since a type in a body is resolved after it (CountsWeak); a name of no
+// class among them is an error of its own (ResolveWeak).
+Map<string, int> | Fail Pointed(List<Token> tokens) {
+    mut words = List<string>()
+    for t in tokens {
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+        } else if t.Kind == Tk.Template {
+            words.AddRange(HoleWords(t))
+        }
+    }
+
+    mut names = Map<string, int>()
+    mut before = ""
+    for word in words {
+        if before == "weak" {
+            names[word] = 1
+        }
+
+        before = word
+    }
+
+    return names
+}
+
+// Section 3, R3: whether the block of an instance of the class holds a weak count, only where a `weak` reference can point at the class,
+// as the C# emitter's `Layout.CountsWeak` reads it.
+bool CountsWeak(Emit e, string id) => e.WeakAt.ContainsKey(id)
+
+// F3: whether a function's written result has a value, so that the C# checker finds its end reached where a `return` may not
+// stand before it: a result other than `void` and a union whose first case is not `void` (O10).
+bool Valued(Type written) {
+    mut valued = true
+    match written {
+        Prim p => valued = p.Name != "void"
+        Named n => valued = !n.Name.StartsWith("void|")
+        else => valued = true
+    }
+
+    return valued
+}
+
+// The first number of the module's own nodes of metadata: after the runtime's where its text is joined, 0 where its object is linked.
+int FirstNode(Runtime rt) {
+    if rt.Object != "" {
+        return 0
+    }
+
+    return rt.Free
+}
+
+// The emitter at the start of a reading of the program.
+Emit Started(ProgramRead r) {
+    rt = r.Rt
+    program = r.Program
+    uses = r.Uses
+    e = Emit(r.Files, r.Release, rt, Map<string, CopySite>(), program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), -1, "", "", List<string>(), "", "", "", List<string>(), List<string>(), Map<string, int>(), Map<string, string>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, List<int>>(), 0, Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), Map<string, string>(), Map<string, int>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", List<string>(), FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), List<Loop>(), Gift(NoType(), "", false, List<Value>()), 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), r.Pointed, r.Allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>(), List<string>(), NoNames(program.Namings), NoGraph(), NoBodies(), NoAnswers(), List<Duty>(), false, List<Value>(), program.Impls, List<Expr>(), program.Entries, List<Lint>(), List<string>(), List<Value>(), List<SetCopy>(), 0, List<Fail>(), Map<string, int>(), NoQuerying(), Asides(program.Tags, program.Whens, program.Spread, Map<string, List<string>>(), Map<string, int>(), Map<string, string>(), Map<string, Fail>(), 0, List<TextAsk>(), Map<string, List<CountKept>>(), program.Queries, KeptBy(program.Queries), Map<string, int>(), List<Type>(), false, NoType(), Map<string, int>(), List<KnownStore>(), List<TableQuery>()), Map<string, Expr>(), Map<string, string>(), Counting: r.Counting)
+    MarksTold(e, r.Marked)
+    for name in r.Kin {
+        e.CountAt["kind {name}"] = 1 // (NotMet)
+    }
+    e.Graph.Mocked = MockedTypes(program) // Y9: whose uses are noted (UsesMocked)
+    e.Graph.Stands = program.Stands ?? Map<string, string>()
+    if program.Moves {
+        e.CountAt["moves"] = 1 // U12: what a `move` ends is kept (HasMoves)
+    }
+
+    if program.Attempts {
+        e.CountAt["actors"] = 1 // U46: a block runs in an actor of its own (Runs, Threw)
+    }
+
+    if uses.ContainsKey("pure") {
+        // F19: what the code does is noted from here on (Purity), and the lines that say the word are kept
+        graph = e.Graph
+        graph.Pure.On = true
+        for name, word in uses {
+            if name.StartsWith("pure ") {
+                e.CountAt[name] = word
+            }
+        }
+    }
+
+    for name in rt.Names {
+        if !uses.ContainsKey("type {name}") {
+            e.Sees[name] = 1
+        }
+    }
+
+    // where the runtime's text is joined, a function it declares is not declared again; where its object is linked, the module is
+    // the program's alone and declares what it calls
+    linked = rt.Object != ""
+    if !linked {
+        for name in rt.Declared {
+            e.Outside[name] = 1
+        }
+    }
+
+    return e
+}
+
+// The types of the records from the one at `from`, those the declarations name and, after the program's code, those it named first.
+void TypeLines(Emit e, int from) {
+    // D10: the value of a block's type is the address of its block, its `type ptr` line written before the first structure, since
+    // clang refuses a structure that names such a type before that line, one of a type declared before it among them
+    for i in from..<e.Records.Count {
+        r = e.Records[i]
+        if e.Opaque.ContainsKey(r.Id) {
+            continue // T19: a type parameter, which no value of the module has (Drafts)
+        }
+
+        if Fat(e, RecordType(r.Id)) {
+            // K6: a class another one derives from, whose value is a pair
+            Global(e, "{Ir(RecordType(r.Id))} = type %stage1.obj\n")
+        } else if IsBlock(e, RecordType(r.Id)) && from == 0 {
+            // a class or a generic `data` type named first by the program's code has its line there (ClassInstance, Formed)
+            Global(e, "{Ir(RecordType(r.Id))} = type ptr\n")
+        }
+    }
+
+    e.CountAt["typed"] = 1
+
+    for i in from..<e.Records.Count {
+        r = e.Records[i]
+        if e.Opaque.ContainsKey(r.Id) {
+            continue
+        }
+
+        mut fields = List<string>()
+        for f in r.Fields {
+            fields.Add(Ir(f.Type))
+        }
+
+        if IsBlock(e, RecordType(r.Id)) {
+            // D10: the block holds the count of its holders and its type's number before its fields, which a class may have none of
+            mut parts = ["i64", "i32"]
+            if r.Class {
+                // R3: an instance's block holds the count of its `weak` references in place of the number, one for all the strong ones,
+                // which keeps the block itself, and nothing there where no `weak` reference can point at its class (CountsWeak), as the
+                // C# emitter's `Layout` lays it out
+                parts.RemoveAt(1)
+                if CountsWeak(e, r.Id) {
+                    parts.Add("i64")
+                }
+            }
+
+            parts.AddRange(fields)
+            Global(e, "{BlockIr(r.Id)} = type \{ {string.Join(", ", parts)} }\n")
+            if IsKin(e, RecordType(r.Id)) && fields.Count == 0 {
+                UnitBody(e, r.Id)
+            }
+        } else {
+            Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
+        }
+    }
+}
+
+// The module of a program read without an error, with what the `mock`s of its tests ask for (Y9).
+Module Finished(ProgramRead r, Emit e, Bytes ir) {
+    made = Module(ir, e.Libraries, e.AsmLine, e.Entries, e.Lints, e.Reported, MarksMet(e), KinMet(e, r.Tokens), SitesMet(e, ir), e.Meta) with { Runs = RunEntries(e, r.Program), Whole = e.AsmLine > 0 || e.C.Naked.Count > 0 }
+    return HasMocks(e) ? made with { Sets = MockSets(e, r.Program, r.Tokens), Parts = PartsOf(r.Program, RunTypes(e)) } : made
+}
+
+// The module of the program, read once more, with the marks of its calls and the reads that test them, where a call marks what a read keeps
+// (issue K891, MarksMet). Section 5, D6: a program that names instances of a generic `data` type with a base is read again with those the reading
+// before found (KinMet), any of which a value of the base can be, up to three times, until one finds no more. First with those alone that
+// code makes which surely runs, whose errors the C# compiler names too, then with every one: what only the others bring is not read, but an error
+// that a reading without them had at its place too is the program's.
+Module | Fail Generate(ProgramRead r, Errors errors) {
+    made = ReadWith(r, errors)
+    if made.Kin.Count > 0 {
+        return ReadForKin(r, made, errors)
+    }
+
+    errors.All = List<Fail>()
+    if made.Marks.Count == 0 {
+        return made
+    }
+
+    return ReadMarked(r, made.Marks, errors)
+}
+
+Module | Fail ReadMarked(ProgramRead r, List<string> marks, Errors errors) => ReadWith(r with { Marked = marks }, errors)
+
+// The further readings of a program whose first one found instances of a generic `data` type with a base (Generate). Apart from it, since what
+// they keep would stand on the stack under every reading, that of a program with none among them (issue K958).
+Module | Fail ReadForKin(ProgramRead r, Module first, Errors errors) {
+    mut read = r
+    mut made = first
+    mut met = 0
+    for reading in 1..4 {
+        mut before = errors.All
+        errors.All = List<Fail>()
+        if made.Kin.Count == met {
+            if made.Marks.Count == 0 {
+                return made
+            }
+
+            return ReadMarked(read, made.Marks, errors)
+        }
+
+        if reading > 3 {
+            break
+        }
+
+        met = made.Kin.Count
+        mut sure = List<string>()
+        mut all = List<string>()
+        for name in made.Kin {
+            if name.StartsWith("?") {
+                all.Add(After(name, 1))
+            } else {
+                all.Add(name)
+                sure.Add(name)
+            }
+        }
+
+        if sure.Count > 0 {
+            read = r with { Kin = sure }
+            made = ReadWith(read, errors)
+            before = errors.All
+            errors.All = List<Fail>()
+        }
+
+        if sure.Count < all.Count {
+            read = r with { Kin = all }
+            // an error it told, for an instance it was not given, is asked again in the reading after it
+            brought = Errors(List<Fail>())
+            made = ReadWith(read, brought) else {
+                Fail f => {
+                    if before.Count == 1 && before[0].Line == f.Line && before[0].Id == f.Id {
+                        return f
+                    }
+
+                    return Unsupported(f.Line, "what an instance of a generic `data` type with a base, which no code makes that surely runs, brings to a value of the base (D6, T19)")
+                }
+            }
+            errors.All = brought.All
+        }
+    }
+
+    return Unsupported(1, "a generic `data` type with a base whose instances grow by what the blocks of the program read (D6, U30)")
+}
+
+// The module of the program, with the marks of its calls on the types `Marked` names. U30: one with a block of `on crash` or an `attempt` is read again with the `Reason`s the reading before found (Reasons), up to
+// three times past the first that reads its blocks, until they are the ones it was read with, as the C# checker reads it. An error the first
+// reading finds is one outside every block. One in a block can come from a `Reason` that has not settled, so that the reading is made again
+// without that block for the `Reason`s alone, and the errors are the program's where they are the ones it was read with. A program with an
+// `attempt` is read first with the runtime's error alone as each `Reason` (ReadReason), which every one holds: that reading is enough where its
+// blocks throw nothing else, and where one does, a reading without an error has found the `Reason`s to go on with (issue K1422). A program with an error is
+// read again for every one it holds (EveryError), which `errors` then has. Section 5, D6: an error of a reading that a `Reason` can bring, of a
+// program that names an instance of a generic `data` type with a base which the reading was not given, is none, since what the instance throws is
+// missing there: the module has no text then, and the instances to read the program again with (Generate), and `errors` the one it had.
+Module | Fail ReadWith(ProgramRead r, Errors errors) {
+    mut read = List<string>()
+    if r.Program.Attempts {
+        mut e = Started(r)
+        Prefilled(e, read, List<int>())
+        e.CountAt["read RuntimeError"] = 1
+        errors.Readings = errors.Readings + 1
+        ir = Generated(e, r.Program, r.Seed) else {
+            Fail => Bytes()
+        }
+        if ir.Count > 0 {
+            read = Reasons(e) else {
+                Fail => List<string>()
+            }
+        }
+
+        if IsRuntimesAlone(read) {
+            PureEnds(e, errors)
+            return Finished(r, e, ir)
+        }
+    }
+
+    if read.Count == 0 {
+        first = Started(r)
+        errors.Readings = errors.Readings + 1
+        made = Generated(first, r.Program, r.Seed) else {
+            Fail f => return Erring(r, first, f, errors)
+        }
+
+        if BlocksMet(first) == 0 && !first.CountAt.ContainsKey("attempt count") {
+            PureEnds(first, errors)
+            return Finished(r, first, made)
+        }
+
+        read = Reasons(first)
+    }
+
+    for reading in 1..4 {
+        mut e = Started(r)
+        mut ir = Bytes()
+        mut wrong = Fail(0, "", "")
+        mut skipped = List<int>()
+        mut open = true
+        while open {
+            Prefilled(e, read, skipped)
+            errors.Readings = errors.Readings + 1
+            match Generated(e, r.Program, r.Seed) {
+                Bytes b => {
+                    ir = b
+                    open = false
+                }
+                Fail f => {
+                    // U46: one outside every block can come from what an `attempt` before it passes on, whose `Reason` has not settled
+                    at = e.CountAt["erring"] ?? e.CountAt["attempt last"] ?? 0
+                    same = skipped.Count == 1 && f.Line == wrong.Line && f.Id == wrong.Id
+                    if (at == 0 || same || skipped.Contains(at)) && NamesMore(e, r) {
+                        errors.All = [same ? wrong : f]
+                        return Module(Bytes(), e.Libraries, 0, e.Entries, e.Lints, e.Reported, List<string>(), KinMet(e, r.Tokens), List<CopySite>(), 0)
+                    }
+
+                    if at == 0 && skipped.Count == 0 {
+                        return f
+                    }
+
+                    if same {
+                        return wrong
+                    }
+
+                    if at == 0 || skipped.Contains(at) {
+                        return Unsupported(f.Line, "an error in a program with one in a block of `on crash` or an `attempt` too (U30, U46)")
+                    }
+
+                    if skipped.Count == 0 {
+                        wrong = f
+                    }
+
+                    skipped.Add(at)
+                    e = Started(r)
+                }
+            }
+        }
+
+        found = Reasons(e)
+        if string.Join("\n", found) == string.Join("\n", read) {
+            if skipped.Count > 0 && NamesMore(e, r) {
+                errors.All = [wrong]
+                return Module(Bytes(), e.Libraries, 0, e.Entries, e.Lints, e.Reported, List<string>(), KinMet(e, r.Tokens), List<CopySite>(), 0)
+            }
+
+            if skipped.Count > 0 {
+                EveryError(r, wrong, 0, read, true, errors)
+                return wrong
+            }
+
+            PureEnds(e, errors)
+            return Finished(r, e, ir)
+        }
+
+        read = found
+    }
+
+    return Unsupported(1, "a block of `on crash` or an `attempt` whose `Reason` grows by what the blocks of the program read (U30, U46)")
+}
+
+// Whether the reading names an instance of a generic `data` type with a base that it was not given (KinMet).
+bool NamesMore(Emit e, ProgramRead r) {
+    for name in KinMet(e, r.Tokens) {
+        if !r.Kin.Contains(name.StartsWith("?") ? After(name, 1) : name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The file's declarations, its top-level code and its functions, as IR text. E1: a reading that goes on past errors (`e.Recovers`) ends after the
+// code with a failure of no line, its errors in `e.Wrongs`; one that fails while the mark "code read" is 1 fails in the code, and in what the checks
+// before or after it find where it is not.
+Bytes | Fail Generated(Emit e, Program program, ulong? seed) {
+    linked = e.Rt.Object != ""
+    recovers = e.Recovers > 0
+    e.Recovers = 0
+    Declarations(e)
+    names = e.Names
+    names.Now = 0
+    if e.Rt.Lines {
+        e.FileMeta = Metadata(e, FileText(e, 0))
+        e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
+        if linked || e.Rt.Unit < 0 {
+            // a compile unit of the module's own, and the flags of the runtime's module, or where that has no line tables its own
+            // (`--lines`), which name the version and the form of the tables, so that those of both modules reach the executable and a
+            // trace names the program's frames
+            e.Unit = Metadata(e, "distinct !DICompileUnit(language: DW_LANG_C, file: !{e.FileMeta}, producer: \"stage1\", isOptimized: {e.Release}, runtimeVersion: 0, emissionKind: LineTablesOnly)")
+            mut nodes = List<string>()
+            forms = e.Rt.Unit < 0 ? UnitFlags(e.Rt.Windows) : e.Rt.Flags
+            for flag in forms {
+                nodes.Add("!{Metadata(e, flag)}")
+            }
+
+            MetaLine(e, "!llvm.dbg.cu = !\{!{e.Unit}}\n!llvm.module.flags = !\{{string.Join(", ", nodes)}}\n")
+        }
+    }
+
+    TypeLines(e, 0)
+    shown = e.Records.Count
+    e.FileText = Constant(e, e.Files[0].Path)
+    e.TrueText = Constant(e, "true")
+    e.FalseText = Constant(e, "false")
+    if seed != null {
+        e.CountAt["runs tests"] = 1 // Y10: a read of the clock takes the offset (ClockNow)
+    }
+
+    CachesTyped(e, program.Main)
+    RunsNamed(e, program, recovers)
+    EmitTemplates(e, program.Main)
+    main = Subprogram(e, "main", "kz.main", 1)
+    StatesInSight(e)
+    Enters(e, "top")
+    Push(e)
+    StartCounts(e)
+    if e.Rt.FineTimers && e.Rt.Windows {
+        // section 6: the finest period of the system's timer, asked before the program's first statement, by a program for Windows alone
+        Line(e, "  call void {Fn(e, "rt.sys.FineTimers.")}()")
+    }
+
+    if e.Rt.Apart {
+        Line(e, "  call void {Fn(e, "rt.sys.OwnGroup.")}()")
+    }
+
+    if program.Args {
+        Arguments(e)
+    }
+
+    // U51: whether a message starts a `per node` actor is known once every function is read (NodeSettings)
+    late = !program.Spawns && DeclaresNode(e)
+    if late {
+        Line(e, "  call void @\"stage1.settings\"()")
+    } else {
+        Settings(e, program, program.Spawns)
+    }
+
+    NamesMade(e, program.Main)
+    CachesOpened(e)
+    e.CountAt["code read"] = 1
+    RunsRead(e, program, seed != null, seed ?? 0, recovers)
+    if seed != null {
+        TestsRun(e, seed ?? 0)
+    }
+
+    if recovers {
+        MainReread(e, program.Main)
+    } else {
+        MainRead(e, program.Main)
+    }
+
+    Line(e, "  ret void")
+    mut linkage = "internal "
+    if linked {
+        linkage = ""
+    }
+
+    // `kz.main`, which the runtime's `main` calls: in the object's module where that is linked, so not internal there
+    Close(e, "define {linkage}void @kz.main() uwtable{e.Rt.Probe}{main} \{")
+    NamesOfBlocks(e, recovers)
+    for f in e.Functions {
+        if IsTemplate(f) {
+            continue
+        }
+
+        if IsFolders(f) {
+            continue // F10: declared where a call names it (FolderSymbol)
+        }
+
+        if IsTested(f) {
+            continue // Y17: among the tests, where its rows and its inputs call it (TestHeld)
+        }
+
+        if OfInstance(f) || f.Own > 0 {
+            continue // T19: a copy's body (CopiesOf)
+        }
+
+        if recovers {
+            Reread(e, f)
+        } else {
+            FunctionRead(e, f)
+        }
+    }
+
+    if recovers {
+        RestReread(e, program.Tests)
+        for unread in RunsUnread(e, program) {
+            Noted(e, unread)
+        }
+
+        return Fail(0, "", "")
+    }
+
+    Drafts(e)
+    if e.CountAt.ContainsKey("reading") {
+        TypeBlocks(e)
+    }
+
+    KeepAsmUsed(e)
+
+    for second in SecondTests(e) {
+        return second
+    }
+
+    // Y7: every test is checked as a function is, and the build of `stage1 test` alone emits it, so that in any other its text leaves the module
+    mut entries = List<TestEntry>()
+    for i in 0..<program.Tests.Count {
+        test = TestHeld(e, program.Tests[i])
+        mut code = ""
+        if seed == null {
+            // the local alone holds the module's block while the test is emitted, so that `Close` appends to the empty string and copies
+            // none of the module's text for each test (X16, issue K866)
+            code = e.Code
+            e.Code = ""
+            e.CountAt["in test"] = 1 // (LeavesWithTest)
+        }
+
+        // R11: nor does an `asm` in a test, where the build runs none, count as one of the module, which a build for 64-bit Arm refuses
+        built = e.AsmLine
+        e.InTest = true
+        e.CountAt["test at"] = i // (EmitSnapshot)
+        bound = CheckBound(e, test.Bound)
+        for wrong in Ungenerated(e, e.Entries[i], test) {
+            return wrong
+        }
+
+        entries.Add(e.Entries[i] with { Bound = bound, File = e.Files[PartAt(e.Files, test.Line)].Path, Own = OwnLine(e.Files, test.Line) })
+        EmitFunction(e, test)
+        e.InTest = false
+        e.CountAt["in test"] = 0
+        if seed == null {
+            e.AsmLine = built
+            e.Code = code
+        }
+    }
+
+    for unread in RunsUnread(e, program) {
+        return unread
+    }
+
+    e.Entries = entries
+    e.CountAt["code read"] = 2
+    CopiesOf(e)
+    UnmadeReads(e)
+
+    TypeLines(e, shown) // the types the program's code named first (Missed, Instance)
+    FunctionRings(e)
+    e.CountAt["in function"] = -1
+    LaidByFirstReads(e)
+    CountHelpers(e)
+    if late {
+        NodeSettings(e, program)
+    }
+
+    WaitLoops(e)
+    StaticPaths(e)
+    UnusedValues(e)
+    RetryAsks(e)
+    UnusedIndexes(e)
+    if e.CountAt.ContainsKey(UnreadMethod()) {
+        return Unmethoded(e)
+    }
+
+    CpuCheck(e)
+    if e.CountAt.ContainsKey("unread late") {
+        return Unsupported(e.CountAt["unread late"] ?? 1, "an actor's reference that becomes a value of an interface at a place that reads it with no type to go to (U1)")
+    }
+
+    // N1: a union laid out as an address (Niche) is a name of `ptr`, or of the pair of an interface or of a class
+    // another one derives from (Fat), whose line stands before every structure, as a block's does (D10)
+    mut addresses = ""
+    if e.Derived.Count > 0 {
+        // K6: the address of an instance's block and of its class's table (Paired), an array, since LLVM takes a second name for a type
+        // that is no structure alone
+        addresses = "%stage1.obj = type [2 x ptr]\n"
+    }
+
+    for s in e.Unions {
+        if IsMaybeFunction(s.Key) {
+            continue // a function's own pair (Ir)
+        }
+
+        line = "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n"
+        if Niche(e, UnionOf(s.Key)) != "" {
+            addresses = "{addresses}{line}"
+        } else {
+            Global(e, line)
+        }
+    }
+
+    PartedStates(e)
+    StaticGlobals(e)
+    RunGlobals(e)
+    mut out = "{addresses}{string.Join("", e.Globals)}{RegexGlobal(e)}{CaseGlobal(e, false)}{CaseGlobal(e, true)}"
+    if linked {
+        // the runtime's types the module names: a string's, which its code writes, and those its declarations name; before the constants,
+        // since clang refuses one of a type that is defined after it, a list keywords fill with lambdas (J12)
+        mut texts = List<string>()
+        texts.Add("%kz.str")
+        for i in 0..<e.Used.Count {
+            texts.Add(e.Declarations[i])
+        }
+
+        if out.Contains("%kz.fn") || e.Code.Contains("%kz.fn") {
+            texts.Add("%kz.fn")
+        }
+
+        if out.Contains("%kz.actor") || e.Code.Contains("%kz.actor") {
+            texts.Add("%kz.actor")
+        }
+
+        if out.Contains("%kz.dec") || e.Code.Contains("%kz.dec") {
+            texts.Add("%kz.dec")
+        }
+
+        out = "{TypesNamed(e.Rt, texts)}{out}"
+    }
+
+    for i in 0..<e.Used.Count {
+        if !e.Outside.ContainsKey(e.Used[i]) {
+            out = "{out}{e.Declarations[i]}\n"
+        }
+    }
+
+    out = "{out}{e.Code}{string.Join("", e.Metadata)}"
+    return out.Bytes
+}
+
+// S13: `args`, the program's arguments without its name, a `List<string>` without `mut`, made before the first statement of a
+// top-level code that names it, as the C# emitter's `EmitArguments` makes it: an argument that is no UTF-8 ends the process with
+// `invalid-argument` and no place, by the runtime's `InvalidArgument`. The variable is of the kind 3, which no read leaves unused
+// (V5) and the end of the code lets go of.
+void Arguments(Emit e) {
+    type = ListOf("string")
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca ptr\n")
+    e.VarAt["args"] = e.Vars.Count
+    e.Vars.Add(Var("args", type, false, 3, 0, e.Depth, slot, true, true))
+    Line(e, "  store ptr null, ptr {slot}")
+    refused = Temp(e)
+    bad = Temp(e)
+    stop = Label(e)
+    ok = Label(e)
+    Line(e, "  {refused} = call i32 {Fn(e, "rt.sys.Arguments.")}(i32 1, ptr {slot})")
+    Line(e, "  {bad} = icmp ne i32 {refused}, 0")
+    Line(e, "  br i1 {bad}, label %{stop}, label %{ok}")
+    Open(e, stop)
+    Line(e, "  call void {Fn(e, "rt.common.InvalidArgument.")}()")
+    Line(e, "  unreachable")
+    Open(e, ok)
+}

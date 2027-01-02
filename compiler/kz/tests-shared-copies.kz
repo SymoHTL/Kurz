@@ -1,0 +1,43 @@
+// ---- tests of the copies of one call (U12) ---------------------------------------------------------------------------------------
+
+test "the copies of one call are made in one session and read after its last (U12)" {
+    box = "class Box(mut int N)\nint Both(Box a, Box b) => a.N + b.N\none = Box(1)\n"
+    open = "call void @\"rt.common.CopyOpen.\"(ptr "
+    abort = "call void @\"rt.common.CopyAbort.\"(ptr "
+    twice = "{box}print(Both(copy one, copy one))\n"
+    check(Verdict(twice) == "ok true" && Writes(twice, open) && !Writes(twice, abort))
+    // one copy has a session of its own, and a call that opens none lets go of none
+    once = "{box}print(Both(copy one, one))\n"
+    check(Verdict(once) == "ok true" && Writes(once, "@\"rt.common.CopyUse.\"(ptr ") && !Writes(once, open))
+    // a word before a value that reaches no instance makes no copy, and the session ends after the last argument
+    text = "class Box(mut int N)\nint Both(Box a, string s) => a.N + s.Bytes.Count\none = Box(1)\nw = \"x\{one.N}\"\nprint(Both(copy one, copy w))\n"
+    check(Verdict(text) == "ok true" && Writes(text, open) && Writes(text, abort))
+}
+
+test "a way out between the copies of a call ends their session before it lets go of them (U12)" {
+    program = "class Box(mut int N)\ndata Missing\nBox | Missing Find(bool any) \{\n    if any \{\n        return Box(3)\n    }\n\n    return Missing\n}\nint Both(Box a, Box b) => a.N + b.N\nint | Missing Try(Box b, bool any) => Both(copy b, copy Find(any))\nmatch Try(Box(1), true) \{\n    int n => print(n)\n    Missing => print(\"missing\")\n}\n"
+    check(Verdict(program) == "ok true")
+    // the session is open and nothing let go of up to the end of it, and the copy goes between that and the way out
+    open = "call void @\"rt.common.CopyOpen.\"(ptr "
+    abort = "call void @\"rt.common.CopyAbort.\"(ptr "
+    release = "call void @\"stage1.release.Box\"("
+    held = Spanned(program, open, abort)
+    check(held.Contains("@\"f.Find.3\"") && !held.Contains(release))
+    check(Spanned(program, abort, "\n  ret ").Contains(release))
+}
+
+test "a constructor, a function value and a parameter written `move` or `weak` take the copies of one session (U12)" {
+    box = "class Box(mut int N)\none = Box(1)\n"
+    open = "call void @\"rt.common.CopyOpen.\"(ptr "
+    for call in ["class Two(Box A, Box B)\n{box}print(Two(copy one, copy one).A.N)\n", "data Two(Box A, Box B)\n{box}print(Two(copy one, copy one).A.N)\n", "{box}f = (Box x, Box y) => x.N + y.N\nprint(f(copy one, copy one))\n", "int Take(move Box a, Box b) => a.N + b.N\n{box}print(Take(copy one, copy one))\n", "bool Same(weak Box? a, Box b) => a == b\n{box}print(Same(copy one, copy one))\n"] {
+        check(Verdict(call) == "ok true" && Writes(call, open))
+    }
+
+    check(Verdict("{box}f = (Box x, Box y) => x.N + y.N\nprint(f(copy one, copy 5))\n") == "4 type-mismatch")
+}
+
+test "`copy` for a `weak` parameter copies the instance, which the call holds (U12, R3)" {
+    program = "class Box(mut int N)\nbool Gone(weak Box? w) => w == null\none = Box(1)\nprint(Gone(copy one))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "ptr @\"stage1.cross.into.Box\"") && !Writes(program, "ptr @\"stage1.cross.into.weak Box?\""))
+}

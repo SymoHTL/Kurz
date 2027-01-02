@@ -1,0 +1,42 @@
+// expect: output
+// | one
+// | six
+// | [one, TWO, six]
+// | 10
+// | 23456789
+// | ab23456789
+// rules: S30
+
+// a write in a loop over the lines lands behind the line the loop gave, and the loop goes on behind the bytes written; and one after a
+// `Fill` with no `Consume`, which takes no byte, lands at the file's start
+void | IoError | InvalidUtf8 Run() {
+    path = "open-or-create-loop.txt"
+    File.WriteAll(path, "one\ntwo\nsix\n".Bytes)
+    f = File.OpenOrCreate(path)
+    for line in f.Lines() {
+        print(line)
+        if line == "one" {
+            f.Write("TWO\n".Bytes)
+        }
+    }
+
+    f.Close()
+    print(File.ReadAllLines(path))
+
+    File.WriteAll(path, "0123456789".Bytes)
+    g = File.OpenOrCreate(path)
+    mut looked = Bytes()
+    print(g.Fill(mut looked))
+    g.Write("ab".Bytes)
+    mut rest = Bytes()
+    g.Read(mut rest, 100)
+    print(string.FromUtf8(rest))
+    g.Close()
+    print(string.FromUtf8(File.ReadAll(path)))
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+    InvalidUtf8 => print("no UTF-8")
+}

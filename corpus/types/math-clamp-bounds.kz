@@ -1,0 +1,5 @@
+// expect: throws invalid-input at 4
+// rules: T43
+
+double Held(double low, double high) => double.Clamp(1, low, high)
+print(Held(2, 1))

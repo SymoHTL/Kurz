@@ -1,0 +1,22 @@
+// expect: error mock-unreached at 20
+// rules: Y9
+
+// a swap of a type the test's code does not use would change nothing, so the test would hold less than its reader believes
+class Clock() {
+    pub int Hour() => 23
+}
+
+class Morning() {
+    pub int Hour() => 8
+}
+
+int Price(int count) => count * 5
+
+bool Open() => Clock().Hour() < 20
+
+print(Open())
+
+test "prices" {
+    mock Clock with Morning
+    check Price(2) == 10
+}

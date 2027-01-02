@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 8
+// rules: T40
+
+// a written type reaches each side, which fits it: `2.5` does not fit an `int`, and the error stands at that side
+n = 7
+int x = n > 5 ?
+    1 :
+    2.5
+print(x)

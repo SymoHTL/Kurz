@@ -1,0 +1,65 @@
+// expect: output
+// | a1
+// | b2
+// | [a1, b2]
+// | [c]
+// | [d, e]
+// | [[c], [d, e]]
+// | c
+// | d
+// | e
+// | [[c], [d, e]]
+// | f1
+// | [f1]
+// | g1
+// | [g1]
+// rules: U12
+
+class Box(List<string> Names)
+
+void Take(move string s) {
+    print(s)
+}
+
+void TakeAll(move List<string> s) {
+    print(s)
+}
+
+// a loop that takes its list takes nothing from another value that holds it, since a list is a value
+words = ["a{1}", "b{2}"]
+same = words
+for word in words {
+    Take(move word)
+}
+print(same)
+
+// lists as the items, and a list that the variable of a loop around the loop names
+rows = [["c"], ["d", "e"]]
+kept = rows
+for row in rows {
+    TakeAll(move row)
+}
+print(kept)
+for row in kept {
+    for word in row {
+        Take(move word)
+    }
+}
+print(kept)
+
+// a list that a field of an instance with a second name holds
+box = Box(["f{1}"])
+other = box
+for word in box.Names {
+    Take(move word)
+}
+print(other.Names)
+
+// a variable that names another list by the time its first item is moved
+mut last = ["g{1}"]
+before = last
+for word in last {
+    last = []
+    Take(move word)
+}
+print(before)

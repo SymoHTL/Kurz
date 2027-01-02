@@ -1,0 +1,25 @@
+// expect: output
+// | P { X = 3, Y = 5 }
+// | 5
+// rules: D5, L4
+
+data P(int X, int Y)
+data Q(List<() => int> Steps)
+
+p = P(1, 2) with {
+    X = 1
+        + 2,
+    Y =
+        5
+}
+print(p)
+q = Q([]) with {
+    Steps = [
+        (() => 4),
+        () => {
+            a = 2
+            return a + 3
+        },
+    ]
+}
+print(q.Steps[1]())

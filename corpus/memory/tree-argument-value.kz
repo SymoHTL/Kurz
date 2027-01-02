@@ -1,0 +1,23 @@
+// expect: output
+// | Both { A = Both { A = 1, B = 2 }, B = 3 }
+// | Both { A = Both { A = 1, B = 2 }, B = 4 }
+// | 6
+// | Both { A = 1, B = 2 }
+// rules: R6
+
+// `Both<Tree>` holds a `Tree`, which can be a `Both<Tree>`; `Both<int>` holds two numbers alone
+data Both<T>(T A, T B)
+union Tree(int, Both<Tree>)
+
+int Sum(Tree t) => match t {
+    int n => n
+    Both<Tree> b => Sum(b.A) + Sum(b.B)
+}
+
+mut root = Both<Tree>(Both<Tree>(1, 2), 3)
+before = root
+root.B = 4
+print(before)
+print(root)
+print(Sum(before))
+print(Both<int>(1, 2))

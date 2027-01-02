@@ -1,0 +1,6 @@
+// expect: error unknown-format at 6
+// rules: X13
+
+n = 5
+// `C` writes a currency, which takes a culture, and Kurz has none
+print("{n:C}")

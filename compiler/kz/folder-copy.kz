@@ -1,0 +1,310 @@
+// ---- the copies of the folder that a changed program runs in (Y21) --------------------------------------------------------------------------
+//
+// `stage1 test --mutate` runs each program in a copy of the command's folder, one for each job, as the C# compiler's `FolderCopy` makes them, so that a relative
+// path of the program reaches a copy; a path from the root, or one that climbs out of the folder, reaches what it names. A first copy, which nothing runs in, is
+// read from the folder, and the copy of a job is put back to it before each program. Left out are `.git`, a folder or a worktree's file, a folder whose
+// `CACHEDIR.TAG` marks it as a cache, and the folder of the places itself; a link that stays in the folder is one in the copy, and one that leads out of it is
+// left out and named, since a write through it would reach the person's file. What is no file, a pipe among it, is an empty file there, so that no read of it
+// waits.
+
+// What an entry of the folder is in a copy, by its path from the folder's: where a link leads from its own folder, and whether that is a folder, which Windows
+// keeps apart; the permissions, none on Windows and of a link; and the bytes of a file.
+data CopiedEntry(string Path, FileKind Kind, string Target = "", bool ToFolder = false, UnixFileMode Mode = UnixFileMode.None, long Size = 0)
+
+// The path of the first copy, what it holds, a folder before what stands in it, the links that lead out of the folder, and the permissions of the folder.
+data FolderCopies(string First, List<CopiedEntry> Entries, List<string> Out, UnixFileMode Mode, bool Windows, Stops? Stops = null)
+
+// The parts of the folder's path and of the path of the places, both from the root.
+data CopyFrom(List<string> Root, List<string> Places, bool Windows, Stops? Stops = null)
+
+// The first copy of `folder`, made in `place`, without `places`, the folder that every place stands in. A signal that ends the run ends each copy where it is.
+FolderCopies | IoError FirstCopy(string folder, string place, string places, bool windows, Stops? stops) {
+    from = CopyFrom(Parted(folder, windows), Parted(WholePath(places, windows), windows), windows, stops)
+    first = "{place}/copy"
+    mut entries = List<CopiedEntry>()
+    mut out = List<string>()
+    Directory.Create(first)
+    FolderRead(from, folder, first, "", mut entries, mut out)
+    out.Sort()
+    return FolderCopies(first, entries, out, ModeOf(folder, windows), windows, stops)
+}
+
+// The permissions of what the path leads to; none on Windows, which has no such ones.
+UnixFileMode | IoError ModeOf(string path, bool windows) {
+    if windows {
+        return UnixFileMode.None
+    }
+
+    return File.GetUnixFileMode(path)
+}
+
+// Gives a folder to its owner alone, whatever a program made of its permissions.
+void | IoError Opened(string folder, bool windows) {
+    if !windows {
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)
+    }
+}
+
+void | IoError FolderRead(CopyFrom from, string folder, string first, string at, mut List<CopiedEntry> entries, mut List<string> out) {
+    mut names = Directory.List(at == "" ? folder : PathWithin(folder, at, from.Windows))
+    names.Sort()
+    for name in names {
+        path = at == "" ? name : "{at}/{name}"
+        source = PathWithin(folder, path, from.Windows)
+        if IsSamePart(name, ".git", from.Windows) {
+            continue // a worktree's is a file that names its repository, which a git started in the copy would act on
+        }
+
+        if Stopped(from.Stops) {
+            return
+        }
+
+        kind = File.Kind(source)
+        mode = ModeOf(source, from.Windows || kind == FileKind.Link)
+        if kind == FileKind.Link {
+            match LinkKept(from, at, File.LinkTarget(source) ?? "") {
+                string kept => entries.Add(CopiedEntry(path, kind, kept, from.Windows && IsFolderPath(source)))
+                null => out.Add(path)
+            }
+        } else if kind == FileKind.Directory {
+            if !IsPlaces(from, path) && !IsCache(source) {
+                Directory.Create("{first}/{path}")
+                entries.Add(CopiedEntry(path, kind, Mode: mode))
+                FolderRead(from, folder, first, path, mut entries, mut out)
+            }
+        } else {
+            size = FileCopied(kind == FileKind.File ? source : "", "{first}/{path}")
+            entries.Add(CopiedEntry(path, FileKind.File, Mode: mode, Size: size))
+        }
+    }
+}
+
+bool IsPlaces(CopyFrom from, string path) {
+    mut parts = from.Root
+    parts.AddRange(Parted(path, from.Windows))
+    return IsSamePart(string.Join("/", parts), string.Join("/", from.Places), from.Windows)
+}
+
+// Whether the folder says that it is a cache, as cargo marks `target`.
+bool | IoError IsCache(string folder) {
+    file = File.Open("{folder}/CACHEDIR.TAG") else {
+        IoError => return false
+    }
+    mut start = Bytes()
+    tag = "Signature: 8a477f597d28d172789f06886806bc55"
+    while start.Count < tag.Bytes.Count {
+        if file.Read(mut start, tag.Bytes.Count - start.Count) == 0 {
+            break
+        }
+    }
+
+    file.Close()
+    return start == tag.Bytes
+}
+
+// Where a link in the folder `at` leads, from that folder, where it stays in the folder that is copied; null for one that leads out of it.
+string? LinkKept(CopyFrom from, string at, string target) {
+    mut holder = from.Root
+    holder.AddRange(Parted(at, from.Windows))
+    whole = Parted(IsRooted(target, from.Windows) ? target : "/{string.Join("/", holder)}/{target}", from.Windows)
+    if whole.Count < from.Root.Count || !IsSamePart(string.Join("/", whole[0..<from.Root.Count]), string.Join("/", from.Root), from.Windows) {
+        return null
+    }
+
+    mut same = 0
+    while same < holder.Count && same < whole.Count && IsSamePart(holder[same], whole[same], from.Windows) {
+        same = same + 1
+    }
+
+    mut parts = List<string>()
+    while parts.Count < holder.Count - same {
+        parts.Add("..")
+    }
+
+    parts.AddRange(whole[same..<whole.Count])
+    return parts.Count == 0 ? "." : string.Join("/", parts)
+}
+
+// The bytes of the file `from` written to the new file `to`, part by part, and how many they are; "" makes an empty one.
+long | IoError FileCopied(string from, string to) {
+    made = File.Create(to)
+    if from == "" {
+        made.Close()
+        return 0
+    }
+
+    file = File.Open(from)
+    mut count = 0L
+    mut part = Bytes()
+    mut more = true
+    while more {
+        part.Clear()
+        more = file.Read(mut part, 1048576) > 0
+        made.Write(part)
+        count = count + part.Count
+    }
+
+    file.Close()
+    made.Close()
+    return count
+}
+
+// Whether two files hold the same bytes.
+bool | IoError HoldSame(string a, string b) {
+    one = File.Open(a)
+    two = File.Open(b)
+    mut first = Bytes()
+    mut second = Bytes()
+    mut same = true
+    mut more = true
+    while more && same {
+        first.Clear()
+        second.Clear()
+        more = one.Read(mut first, 1048576) > 0
+        while second.Count < first.Count && two.Read(mut second, first.Count - second.Count) > 0 { }
+        same = first == second
+    }
+
+    one.Close()
+    two.Close()
+    return same
+}
+
+// Removes what has the path, a folder with all it holds; one that a program closed is opened first.
+void | IoError TakenAway(string path, bool windows) {
+    if File.Kind(path) != FileKind.Directory {
+        Deleted(path, false, windows)
+        return
+    }
+
+    Opened(path, windows)
+    for name in Directory.List(path) {
+        TakenAway("{path}/{name}", windows)
+    }
+
+    Deleted(path, true, windows)
+}
+
+// How long before a program starts its files were last written at the latest for their times to show a write of the program, since a system counts them in steps.
+duration TimeStep() => 50ms
+
+// The copy of one job, and what it knows of it: when each file was written into it, and when the last program was let into it.
+class JobCopy(FolderCopies Of, int Job) {
+    mut Map<string, timestamp> written = Map<string, timestamp>()
+    mut timestamp opened = timestamp.Now
+
+    pub string Path() => "{Of.First}-{Job}"
+
+    // Makes the copy hold what the first one holds: what is not there goes, and what is missing or changed is copied. Where that fails, on a folder the program
+    // left as nobody can enter it, the whole copy is made again.
+    pub void | IoError Fresh() {
+        match Restored() {
+            void => {}
+            IoError => {
+                FolderGone(Path(), Of.Windows)
+                written = Map<string, timestamp>()
+                Restored()
+            }
+        }
+
+        opened = timestamp.Now
+    }
+
+    void | IoError Restored() {
+        mut known = Map<string, int>()
+        for i in 0..<Of.Entries.Count {
+            known[Of.Entries[i].Path] = i
+        }
+
+        Directory.Create(Path())
+        mut stands = Map<string, bool>()
+        Cleaned("", known, mut stands)
+        for entry in Of.Entries {
+            if stands.ContainsKey(entry.Path) {
+                continue
+            }
+
+            if Stopped(Of.Stops) {
+                return
+            }
+
+            to = "{Path()}/{entry.Path}"
+            if entry.Kind == FileKind.Directory {
+                Directory.Create(to)
+            } else if entry.Kind == FileKind.Link && entry.ToFolder {
+                Directory.CreateSymbolicLink(to, entry.Target)
+            } else if entry.Kind == FileKind.Link {
+                File.CreateSymbolicLink(to, entry.Target)
+            } else {
+                FileCopied(entry.Size == 0 ? "" : "{Of.First}/{entry.Path}", to)
+                written[entry.Path] = File.Modified(to)
+                Moded(to, entry.Mode)
+            }
+        }
+
+        for i in 1..Of.Entries.Count {
+            entry = Of.Entries[Of.Entries.Count - i]
+            if entry.Kind == FileKind.Directory {
+                Moded("{Path()}/{entry.Path}", entry.Mode) // its own permissions come last, since they can close it
+            }
+        }
+
+        Moded(Path(), Of.Mode)
+    }
+
+    void | IoError Moded(string path, UnixFileMode mode) {
+        if !Of.Windows {
+            File.SetUnixFileMode(path, mode)
+        }
+    }
+
+    // Takes out of a folder of the copy what does not stand in the first copy as it is, and notes what does.
+    void | IoError Cleaned(string at, Map<string, int> known, mut Map<string, bool> stands) {
+        folder = at == "" ? Path() : "{Path()}/{at}"
+        Opened(folder, Of.Windows)
+        for name in Directory.List(folder) {
+            path = at == "" ? name : "{at}/{name}"
+            place = known[path] ?? -1
+            if place < 0 || !StandsAs(Of.Entries[place], "{folder}/{name}") {
+                TakenAway("{folder}/{name}", Of.Windows)
+                continue
+            }
+
+            stands[path] = true
+            if Of.Entries[place].Kind == FileKind.Directory {
+                Cleaned(path, known, mut stands)
+            }
+        }
+    }
+
+    // Whether what has the path is the entry, unchanged. A file whose size, permissions and time are those it was given is, where that time is one that a write of
+    // the program would have changed; else its bytes say it.
+    bool | IoError StandsAs(CopiedEntry entry, string path) {
+        if File.Kind(path) != entry.Kind {
+            return false
+        }
+
+        if entry.Kind == FileKind.Link {
+            return File.LinkTarget(path) == entry.Target
+        }
+
+        if entry.Kind == FileKind.Directory {
+            return true
+        }
+
+        if File.Size(path) != entry.Size || ModeOf(path, Of.Windows) != entry.Mode {
+            return false
+        }
+
+        match written[entry.Path] {
+            timestamp time => {
+                if File.Modified(path) != time {
+                    return false
+                }
+
+                return opened - time >= TimeStep() || HoldSame(path, "{Of.First}/{entry.Path}")
+            }
+            null => return false
+        }
+    }
+}

@@ -1,0 +1,203 @@
+// ---- the texts a value's text holds (A3 to A7, A9) -----------------------------------------------------------------------------
+
+// A4, A5, D16: the types whose own `Text()` the text of a value of the type runs, each once: the class of an instance and a `data` type whose
+// body declares one, the type itself or one it holds in a field, a case, an item, an entry or a `weak` reference. The walk goes into neither,
+// since what they hold shows nothing. With `below` it goes into the types that derive from one it meets too, whose values may stand there.
+List<Type> TextsOf(Emit e, Type type, bool below) {
+    e.Seen = Map<string, int>()
+    mut found = List<Type>()
+    TextsIn(e, type, below, mut found)
+    return found
+}
+
+void TextsIn(Emit e, Type type, bool below, mut List<Type> found) {
+    if IsReference(type) {
+        return
+    }
+
+    mut parts = List<Type>()
+    own = IsClass(e, type) || DataText(e, type)
+    if own {
+        if e.Seen.ContainsKey("text {TypeName(type)}") {
+            return
+        }
+
+        e.Seen["text {TypeName(type)}"] = 1
+        found.Add(type)
+        if below {
+            parts = Heirs(e, TypeName(type))
+        }
+    } else {
+        match type {
+            DataOf d => {
+                if IsSecret(type) {
+                    e.Seen[d.Name] = 1 // H8: its text is `[secret]`, whatever it holds (OwnTexts)
+                } else if !e.Seen.ContainsKey(d.Name) {
+                    e.Seen[d.Name] = 1
+                    for f in TheRecord(e, d.Name).Fields {
+                        parts.Add(f.Type)
+                    }
+
+                    if below {
+                        parts.AddRange(Heirs(e, d.Name))
+                    }
+                }
+            }
+            UnionOf u => {
+                if !e.Seen.ContainsKey(u.Key) {
+                    e.Seen[u.Key] = 1
+                    parts = CasesOf(e, type)
+                }
+            }
+            ListOf l => parts = One(ItemOf(e, l))
+            MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+            WeakOf => parts = One(ReadType(e, type)) // R3: the text of what its read gives
+            else => parts = List<Type>()
+        }
+    }
+
+    for part in parts {
+        TextsIn(e, part, below, mut found)
+    }
+}
+
+// The types a walk leaves out, as those it met already (`Seen`): the classes and the `data` types with a `Text()` of their own that a value of
+// the type holds, whose fields no text shows, and the secrets it holds (H8).
+Map<string, int> OwnTexts(Emit e, Type type) {
+    mut met = Map<string, int>()
+    for t in TextsOf(e, type, true) {
+        met[TypeName(t)] = 1
+    }
+
+    for name, seen in e.Seen {
+        if name.StartsWith("Secret<") {
+            met[name] = seen
+        }
+    }
+
+    return met
+}
+
+// A4, A5, K7: the place of the method `Text` of the type among the functions, -1 with none, a `static` one or a property being none.
+int TextMethod(Emit e, Type type) {
+    at = TextPlace(e, TypeName(type))
+    if at < 0 || IsStatic(e.Functions[at]) || e.Functions[at].Property {
+        return -1
+    }
+
+    return at
+}
+
+// A4, A9, D16: what stands against the text of a value of the type by its own `Text()`, "" for nothing: no such method (`no-text`), one of
+// other parameters or another result (`other`), or one without `pub` (`not-visible`).
+string TextFault(Emit e, Type type) {
+    at = TextMethod(e, type)
+    if at < 0 {
+        return "no-text"
+    }
+
+    f = e.Functions[at]
+    if f.Params.Count != 1 || f.Type != StringType() {
+        return "other"
+    }
+
+    seen = IsClass(e, type) ? Public(e, f) : f.Pub
+    return seen ? "" : "not-visible"
+}
+
+// A7, A9: whether the text of a value of the type can be shown by the texts of what it holds: `no-text` where it holds an instance whose class
+// has no `Text()`, and else `not-visible` where it holds a value whose `Text()` has no `pub`, in the C# checker's order. D16: what a type that
+// derives from one it holds has against it counts as its own, since a value of that type may stand there. N9: such a text is a call.
+void | Fail HeldTexts(Emit e, Type type, int line, string purpose) {
+    e.Seen = Map<string, int>()
+    if HoldsIn(e, type, VoidType()) {
+        return NoTextOf(e, type, line, purpose)
+    }
+
+    held = TextsOf(e, type, true)
+    for wanted in ["other", "no-text", "not-visible"] {
+        for t in held {
+            if TextFault(e, t) == wanted {
+                if wanted == "other" {
+                    return Unsupported(line, "a `Text` method of other parameters or another result than `string Text()`")
+                }
+
+                if wanted == "no-text" {
+                    return NoTextOf(e, type, line, purpose)
+                }
+
+                return NoPublicText(t, line, purpose)
+            }
+        }
+    }
+
+    if held.Count > 0 {
+        CallRan(e, null)
+    }
+}
+
+// A4, A7, A10: the `no-text` of a value of the type where `purpose` shows it, with the rules the C# checker cites for that use.
+Fail NoTextOf(Emit e, Type type, int line, string purpose) {
+    own = purpose.StartsWith("for a snapshot") ? "Y20, " : purpose.StartsWith("for ") ? "X6, " : ""
+    return Fail(line, "no-text", "{Article(type)} has no text {purpose}{WithoutText(e, type)} ({own}A4, A7, A10)")
+}
+
+// A9, A15: the `not-visible` of a `Text()` without `pub` that `use` reaches, a join named by what it joins for.
+Fail NoPublicText(Type type, int line, string purpose) {
+    mut reached = "`print` and an interpolation reach"
+    mut rules = "A9, A15, D16"
+    if purpose.StartsWith("for ") && !purpose.StartsWith("for a snapshot") {
+        reached = "{purpose.Substring(4, purpose.Bytes.Count - 13)} reaches"
+        rules = "X6, {rules}"
+    }
+
+    return Fail(line, "not-visible", "the `Text()` of `{Written(type)}` has no `pub`, and {reached} it from outside the type, inside it too ({rules})")
+}
+
+// What a `no-text` adds for its type, as the C# checker's `WithoutText` does: the part of it that has no text, the type that derives from it and
+// holds that part, and what would give the part a text; "" where the type is the part and is no class, interface or type parameter.
+string WithoutText(Emit e, Type type) {
+    name = TypeName(type)
+    if e.Opaque.ContainsKey(name) {
+        return ": no limit of it declares `Text()`"
+    }
+
+    if IsFace(e, name) {
+        return ": the interface declares no `Text()`"
+    }
+
+    if IsClass(e, type) && TextFault(e, type) == "no-text" {
+        return ": its class declares no `Text()`"
+    }
+
+    e.Seen = Map<string, int>()
+    if type != VoidType() && HoldsIn(e, type, VoidType()) {
+        return ": it holds a `void` case, which has none"
+    }
+
+    for t in TextsOf(e, type, true) {
+        if TextFault(e, t) != "no-text" {
+            continue
+        }
+
+        what = IsFace(e, TypeName(t)) || e.Opaque.ContainsKey(TypeName(t)) ? "which declares no `Text()`" : "whose class declares no `Text()`"
+        return ": {HolderOfPart(e, type, t)} {Article(t)}, {what}"
+    }
+
+    return ""
+}
+
+// D6: who holds the part: the type itself, or else a type that derives from it.
+string HolderOfPart(Emit e, Type type, Type part) {
+    if HasType(TextsOf(e, type, false), part) {
+        return "it holds"
+    }
+
+    for x in e.Records {
+        if Beneath(x, TypeName(type)) && !OfTemplate(x) && HasType(TextsOf(e, OfRecord(e, x.Id), false), part) {
+            return "its derived type `{Written(OfRecord(e, x.Id))}` holds"
+        }
+    }
+
+    return "it holds"
+}

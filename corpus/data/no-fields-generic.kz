@@ -1,0 +1,25 @@
+// expect: output
+// | nothing
+// | empty 1
+// | 2
+// rules: D8
+
+// a generic type without fields is named with its type arguments where a type stands, with a body or a base too
+data Base
+data Empty<T>
+data Counted<T> : Base
+data Named<T> {
+    pub string Name() => "named"
+}
+
+string Of(Empty<int>? e, Named<string>? n) => e == null && n == null ? "nothing" : "something"
+
+int Kind(Base b) => match b {
+    Counted<int> => 1
+    else => 2
+}
+
+print(Of(null, null))
+List<Empty<int>?> none = [null]
+print("empty {none.Count}")
+print(Kind(Base))

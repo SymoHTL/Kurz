@@ -1,0 +1,47 @@
+// expect: output
+// | [3] [1]
+// | [5, 6, 4]
+// | [8] []
+// rules: N3, M4, M7
+
+// a field assigned, an item written and a path passed as `mut` through a nullable variable, a nullable field and a nullable `mut`
+// parameter that a test knows not null reach the field's place in the value without its `null`, where it stands; a value another
+// variable held before keeps what it held, and a `null` value stays `null`; a test of a `mut` parameter shows it for one write (N9)
+data Config(List<int> Items)
+data Box(Config? Cfg)
+
+void Grow(mut List<int> xs) {
+    xs.Add(4)
+}
+
+void Fill(mut Config? held) {
+    if held != null {
+        held.Items = [7]
+    }
+
+    if held != null {
+        held.Items[0] = 8
+    }
+}
+
+cfg = Config([1])
+mut Config? c = cfg
+if c != null {
+    c.Items = [2]
+    c.Items[0] = 3
+}
+print("{c?.Items ?? []} {cfg.Items}")
+
+mut b = Box(Config([1]))
+if b.Cfg != null {
+    b.Cfg.Items = [4, 6]
+    b.Cfg.Items[0] = 5
+    Grow(mut b.Cfg.Items)
+}
+print(b.Cfg?.Items ?? [])
+
+mut Config? d = Config([1])
+mut Config? e = null
+Fill(mut d)
+Fill(mut e)
+print("{d?.Items ?? []} {e?.Items ?? []}")

@@ -1,0 +1,29 @@
+// expect: output
+// | woof
+// | 3
+// | 7
+// | hi
+// rules: T19
+
+class Animal {
+    pub T Echo<T>(T x) => x
+}
+
+class Dog : Animal {
+    pub int Three() => Echo(3)
+}
+
+actor Desk {
+    T Own<T>(T x) => x
+
+    pub int Number() => Own(7)
+
+    pub string Word() => Own("hi")
+}
+
+dog = Dog()
+print(dog.Echo("woof"))
+print(dog.Three())
+desk = spawn Desk()
+print(desk.Number())
+print(desk.Word())

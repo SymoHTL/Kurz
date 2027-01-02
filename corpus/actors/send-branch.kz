@@ -1,0 +1,44 @@
+// expect: output
+// | 2
+// rules: U6, U17
+
+// one message sends to two actors, and each calls `Add`, which waits between its read and its write: each `send` starts a branch of
+// its chain, so that the second call waits for the first one's end and does not read `count` in the middle of its change
+actor Counter {
+    mut int count = 0
+    mut int ended = 0
+
+    pub void Add() {
+        before = count
+        Environment.Sleep(20ms)
+        count = before + 1
+        ended = ended + 1
+    }
+
+    pub int Ended() => ended
+
+    pub int Count() => count
+}
+
+actor Adder(Counter To) {
+    pub void Go(duration after) {
+        Environment.Sleep(after)
+        To.Add()
+    }
+}
+
+actor Root(Adder One, Adder Two) {
+    pub void Start() {
+        send One.Go(0ms)
+        send Two.Go(5ms)
+    }
+}
+
+counter = spawn Counter()
+root = spawn Root(spawn Adder(counter), spawn Adder(counter))
+root.Start()
+while counter.Ended() < 2 {
+    Environment.Sleep(1ms)
+}
+
+print(counter.Count())

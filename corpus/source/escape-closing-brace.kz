@@ -1,0 +1,7 @@
+// expect: output
+// | { 1 }
+// | }}
+// rules: L7
+
+print("\{ {1} \}")
+print("}{'\}'}")

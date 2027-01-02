@@ -1,0 +1,181 @@
+// ---- the bits of a number, the upper half of a product, and a whole number in a list of bytes (T41, T42, X17) -------------------
+
+// T41: the type of the bits of a number of the type given, a `ulong` for a `double`, a `uint` for a `float` and `DecimalBits` for a `decimal`,
+// as the C# checker's `BitsOf` names them; `NoType()` for every other type.
+Type BitsOf(Type type) {
+    if type == DoubleType() {
+        return ULongType()
+    }
+
+    if type == FloatType() {
+        return Prim("uint")
+    }
+
+    return IsDecimal(type) ? RecordType("DecimalBits") : NoType()
+}
+
+// T41: `d.Bits`, the same bits as an integer, a NaN's among them; of a `decimal` its two words split into the four parts of `DecimalBits`, in the
+// order of C#'s `decimal.GetBits`, as the C# emitter's `NumberBits` writes them.
+Value NumberBits(Emit e, Value number) {
+    bits = BitsOf(number.Type)
+    if !IsDecimal(number.Type) {
+        return Value(bits, Got(e, "bitcast {Ir(number.Type)} {number.Ir} to {Ir(bits)}"), false)
+    }
+
+    mut made = "undef"
+    mut part = 0
+    low = DecimalLow(e, number.Ir)
+    for word in [low, DecimalHigh(e, number.Ir)] {
+        for half in [word, Got(e, "lshr i64 {word}, 32")] {
+            made = Got(e, "insertvalue {Ir(bits)} {made}, i32 {Got(e, "trunc i64 {half} to i32")}, {part}")
+            part = part + 1
+        }
+    }
+
+    return Value(bits, made, false)
+}
+
+// T41: `double.FromBits(n)` and `float.FromBits(n)`, the number of these bits, and `decimal.FromBits(bits)`, the `decimal` of the four parts, or
+// the case `Invalid` where the scale is over 28 or a bit of `Flags` that is neither the scale's nor the sign's is set, as the C# emitter's
+// `EmitFromBits` writes them.
+Value | Fail FromBits(Emit e, Call m, Type number) {
+    bits = BitsOf(number)
+    given = CommandGiven(e, m, [Param(m.Line, bits, "bits", false)])
+    if !IsDecimal(number) {
+        return Value(number, Got(e, "bitcast {Ir(bits)} {given[0].Ir} to {Ir(number)}"), false)
+    }
+
+    mut parts = List<string>()
+    for k in 0..<4 {
+        parts.Add(Got(e, "extractvalue {Ir(bits)} {given[0].Ir}, {k}"))
+    }
+
+    low = WordOf(e, parts[0], parts[1])
+    made = DecimalOfWords(e, low, WordOf(e, parts[2], parts[3]))
+    // no bit of `Flags` but the sign's, bit 31, and the scale's, bits 16 to 23
+    none = Got(e, "icmp eq i32 {Got(e, "and i32 {parts[3]}, 2130771967")}, 0")
+    scale = Got(e, "icmp ule i32 {Got(e, "and i32 {parts[3]}, 16711680")}, 1835008")
+    invalid = RecordType("Invalid")
+    result = UnionType(e, [number, invalid])
+    value = MakeUnion(e, result, number, made.Ir)
+    other = MakeUnion(e, result, invalid, "zeroinitializer")
+    return Value(result, Got(e, "select i1 {Got(e, "and i1 {none}, {scale}")}, {Ir(result)} {value}, {Ir(result)} {other}"), false)
+}
+
+// A word of 64 bits of its low half and its high one.
+string WordOf(Emit e, string low, string high) {
+    wide = Got(e, "zext i32 {low} to i64")
+    return Got(e, "or i64 {wide}, {Got(e, "shl i64 {Got(e, "zext i32 {high} to i64")}, 32")}")
+}
+
+// T42: `ulong.MultiplyHigh(a, b)` and `long.MultiplyHigh(a, b)`, the upper 64 bits of the product, from the product in 128 bits, as the C#
+// emitter's `EmitMultiplyHigh` writes them. H8: a secret beside a plain number or another secret gives a secret, as under `*%`: its number is read
+// as a plain one of its type is, and what the two give passes a barrier (SecretMade).
+Value | Fail MultiplyHigh(Emit e, Call m, Type number) {
+    parameters = [Param(m.Line, number, "a", false), Param(m.Line, number, "b", false)]
+    found = Matched(m.Line, RestOf(m), parameters, 0)
+    mut sides = ["", ""]
+    mut secret = false
+    for k in 0..<found.Args.Count {
+        place = found.Places[k]
+        Unmutated(found.Args[k], parameters[place].Id)
+        mut side = Given(e, found.Args[k], number)
+        held = SecretOf(e, side.Type)
+        if IsInteger(held) && Assignable(e, held, number) {
+            secret = true
+            side = Opened(e, side)
+        }
+
+        sides[place] = Coerce(e, side, number, LineOf(found.Args[k])).Ir
+    }
+
+    wider = IsSigned(number) ? "sext" : "zext"
+    whole = IsSigned(number) ? "nsw" : "nuw" // the product fits 128 bits
+    a = Got(e, "{wider} i64 {sides[0]} to i128")
+    b = Got(e, "{wider} i64 {sides[1]} to i128")
+    product = Got(e, "mul {whole} i128 {a}, {b}")
+    high = Value(number, Got(e, "trunc i128 {Got(e, "lshr i128 {product}, 64")} to i64"), false)
+    return secret ? SecretMade(e, high) : high
+}
+
+// T42, H8: the type `MultiplyHigh` of a number type gives, found before the call is read.
+Type HighGives(Emit e, Call m, Type number) {
+    for x in RestOf(m) {
+        mut given = ArgumentType(e, Unmarked(x))
+        if given == NoType() {
+            given = ReadApart(e, Unmarked(x))
+        }
+
+        if IsSecret(given) {
+            return SecretType(e, number)
+        }
+    }
+
+    return number
+}
+
+// X17: the members that put the bytes of a whole number after the items of a list of bytes.
+bool IsEndianAdd(string id) => id == "AddLittleEndian" || id == "AddBigEndian"
+
+// X17: whether the type is one of whole numbers wider than a byte, `short`, `ushort`, `int`, `uint`, `long` or `ulong`.
+bool IsWider(Type type) => IsInteger(type) && Width(type) > 8
+
+// X17, V10: a list whose items are no bytes has none of these members.
+void | Fail OfBytesAlone(Emit e, Type list, string id, int line) {
+    if ItemType(e, list) != ByteType() {
+        return Fail(line, "unknown-name", "{Article(list)} has no member `{id}` (V10)")
+    }
+}
+
+// X17: the number `AddLittleEndian` and `AddBigEndian` take, whose own type says how many bytes they add, so that a literal without a suffix is
+// an `int` where it fits one (L10); a value of another type is `argument-mismatch`, as the C# checker's `CheckAddEndian` reads it.
+Value | Fail EndianGiven(Emit e, Expr x, string id) {
+    line = LineOf(x)
+    given = Given(e, Unmarked(x), NoType())
+    if given.Type == VoidType() {
+        return Unvalued(x, line)
+    }
+
+    nullable = IsNullable(e, given.Type)
+    if !IsWider(nullable ? NonNull(e, given.Type) : given.Type) {
+        return Fail(line, "argument-mismatch", "`{id}` takes a `short`, a `ushort`, an `int`, a `uint`, a `long` or a `ulong`, whose type says how many bytes it adds, and not {Article(given.Type)} (X17)")
+    }
+
+    Unmutated(x, "value")
+    return nullable ? Coerce(e, given, NonNull(e, given.Type), line) : given
+}
+
+// X17: the bytes of the number in the order the member names, turned round for the highest first; every target stores the lowest first.
+string InByteOrder(Emit e, Value number, string id) {
+    if !id.EndsWith("BigEndian") {
+        return number.Ir
+    }
+
+    ir = Ir(number.Type)
+    Use(e, "llvm.bswap.{ir}", "declare {ir} @llvm.bswap.{ir}({ir})")
+    return Got(e, "call {ir} @llvm.bswap.{ir}({ir} {number.Ir})")
+}
+
+// X17: the bytes of the number put after those of the list in the slot by one store, room for all of them made at once (BuilderRoom), as the C#
+// emitter's `EmitAddEndian` writes them.
+void EndianAdded(Emit e, string slot, Value number, string id) {
+    count = Width(number.Type) / 8
+    turned = InByteOrder(e, number, id)
+    block = BuilderRoom(e, slot, "{count}")
+    Line(e, "  store {Ir(number.Type)} {turned}, ptr {Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {block})")}, align 1")
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {count})")
+}
+
+// X17: `long.FromLittleEndian(bytes, at)` and `long.FromBigEndian(bytes, at)`, the number whose bytes stand in the list from `at` on, read by one
+// load. Where the list does not hold them all, an `at` below 0 among them, which without a sign is past every count, the actor ends with
+// `index-out-of-range` in every build, as the C# emitter's `EmitFromEndian` writes it.
+Value | Fail FromEndian(Emit e, Call m, Type number) {
+    given = CommandGiven(e, m, [Param(m.Line, BytesType(), "bytes", false), Param(m.Line, IntType(), "at", false)])
+    from = Got(e, "zext i32 {given[1].Ir} to i64")
+    count = Got(e, "zext i32 {ListCount(e, given[0].Ir)} to i64")
+    last = Got(e, "sub i64 {count}, {Width(number) / 8}")
+    Outside(e, Got(e, "icmp sgt i64 {from}, {last}"), "index-out-of-range", m.Line)
+    at = Got(e, "getelementptr i8, ptr {ItemsOf(e, given[0].Ir)}, i64 {from}")
+    read = Value(number, Got(e, "load {Ir(number)}, ptr {at}, align 1"), false)
+    return Value(number, InByteOrder(e, read, After(m.Callee, 1)), false)
+}

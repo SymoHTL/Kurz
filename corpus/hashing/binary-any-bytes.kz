@@ -1,0 +1,75 @@
+// expect: output
+// | order: true true true true
+// | tree: true true true true
+// | times: true true true true
+// | kinds: true true true true
+// rules: H15
+
+enum Plan { Free = 1, Pro = 2 }
+flags Marks { New, Sold }
+data Card([DataId(Number: 1)] string Owner, [DataId(Number: 2)] char? Mark)
+data Invoice([DataId(Number: 1)] long Due)
+union Payment([DataId(Number: 1)] Card, [DataId(Number: 2)] Invoice)
+data Line([DataId(Number: 1)] string Name, [DataId(Number: 2)] decimal Price = 1.5m, [DataId(Number: 20)] bool Taxed = true)
+data Order([DataId(Number: 1)] long Id, [DataId(Number: 2)] Plan Plan, [DataId(Number: 3)] List<Line> Lines, [DataId(Number: 4)] Payment? Paid, [DataId(Number: 5)] Marks Marks)
+data Tree([DataId(Number: 1)] string Name, [DataId(Number: 2)] List<Tree> Under, [DataId(Number: 3)] Map<string, int> Counts)
+data Times([DataId(Number: 1)] timestamp At, [DataId(Number: 2)] duration For, [DataId(Number: 3)] longtimestamp Until, [DataId(Number: 4)] List<longduration> Each)
+data Kinds([DataId(Number: 1)] List<sbyte> Small, [DataId(Number: 2)] List<decimal> Money, [DataId(Number: 3)] float Part, [DataId(Number: 4)] List<char> Marks)
+
+// each byte of the value's bytes holds other numbers one after another, each goes, one is put in, and the bytes end at each place: a read gives a value,
+// which writes and reads again as itself, or says what is wrong at a place that the bytes have, and it does both
+void Try<T>(string name, T value) {
+    good = Binary.Write(value)
+    mut tried = List<Bytes>()
+    for at in 0..<good.Count {
+        for other in [0, 1, 7, 127, 128, 255] {
+            mut changed = good
+            changed[at] = byte(other)
+            tried.Add(changed)
+        }
+
+        mut less = good
+        less.RemoveAt(at)
+        tried.Add(less)
+        mut more = good
+        more.Insert(at, 255)
+        tried.Add(more)
+        tried.Add(good[0..<at])
+    }
+
+    mut values = 0
+    mut alike = 0
+    mut wrong = 0
+    mut inside = 0
+    for bytes in tried {
+        match Binary.Read<T>(bytes) {
+            T read => {
+                values = values + 1
+                alike = alike + (Same<T>(Binary.Write(read)) ? 1 : 0)
+            }
+            BinaryError e => {
+                wrong = wrong + 1
+                inside = inside + (e.At >= 0 && e.At <= bytes.Count && e.Path.StartsWith("$") ? 1 : 0)
+            }
+            Invalid => wrong = wrong + 1
+        }
+    }
+
+    print("{name}: {values > 0} {values == alike} {wrong > 0} {wrong == inside}")
+}
+
+bool Same<T>(Bytes written) {
+    match Binary.Read<T>(written) {
+        T read => return Binary.Write(read) == written
+        else => return false
+    }
+}
+
+Payment card = Card("ann", 'é')
+Try("order", Order(300, Plan.Pro, [Line("tea", 2.25m), Line("cup", 3m, false)], card, Marks.New | Marks.Sold))
+mut counts = Map<string, int>()
+counts["a"] = 1
+Try("tree", Tree("root", [Tree("leaf", [], counts), Tree("twig", [], Map<string, int>())], Map<string, int>()))
+start = timestamp.FromUnixSeconds(1)
+Try("times", Times(start, 5ms, start, [3s, -1ms]))
+Try("kinds", Kinds([sbyte(-1), sbyte(5)], [1.10m, -2m], 1.5f, ['é', 'z']))

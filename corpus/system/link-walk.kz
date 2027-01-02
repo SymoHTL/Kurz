@@ -1,0 +1,42 @@
+// expect: output
+// | not followed: shop/back
+// | 2 files
+// rules: S38
+
+int | IoError Files(string folder) {
+    mut count = 0
+    for name in Directory.List(folder) {
+        path = "{folder}/{name}"
+        match File.Kind(path) {
+            FileKind kind => match kind {
+                FileKind.File => count = count + 1
+                FileKind.Directory => count = count + Files(path)
+                FileKind.Link => print("not followed: {path}")
+                FileKind.Other => print("no file: {path}")
+            }
+            IoError e => return e
+        }
+    }
+
+    return count
+}
+
+void | IoError Walk() {
+    Directory.Create("shop/2026")
+    File.WriteAll("shop/one.txt", "1".Bytes)
+    File.WriteAll("shop/2026/two.txt", "2".Bytes)
+
+    // a walk that went on here would come back to where it began
+    Directory.CreateSymbolicLink("shop/back", ".")
+    print("{Files("shop")} files")
+    for path in ["shop/back", "shop/one.txt", "shop/2026/two.txt"] {
+        File.Delete(path)
+    }
+
+    Directory.Delete("shop/2026")
+    Directory.Delete("shop")
+}
+
+Walk() else {
+    IoError e => print(e)
+}

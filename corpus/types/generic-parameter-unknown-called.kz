@@ -1,0 +1,7 @@
+// expect: error unknown-name at 5
+// rules: E1
+
+// `Rows` names no type: the declaration's error is the one error, though the call gives `K` no type
+int Size<K>(Rows rows, int step) => step
+
+print(Size(3, 2))

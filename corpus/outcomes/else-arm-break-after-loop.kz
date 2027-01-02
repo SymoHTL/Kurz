@@ -1,0 +1,38 @@
+// expect: output
+// | 50
+// | 61
+// | -1
+// rules: O5
+
+data Bad(int N)
+
+int | Bad F(int i) {
+    if i == 2 {
+        return Bad(i)
+    }
+
+    return i
+}
+
+int Two(int a, int b) => a * 10 + b
+
+// a loop in the block of an arm of a postfix `else` leaves no label of its own to an `else` after it in the same statement, whose
+// `break` leaves the loop around the call (O5)
+int G() {
+    for i in 0..<4 {
+        n = Two(F(i + 5) else {
+            Bad => {
+                while true {
+                    return 100
+                }
+            }
+        }, F(i) else {
+            Bad => break
+        })
+        print(n)
+    }
+
+    return -1
+}
+
+print(G())

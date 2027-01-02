@@ -1,0 +1,33 @@
+// expect: output
+// | 0
+// | 16
+// | 16
+// | 50
+// | 3
+// | abc
+// | 0
+// | 4
+// rules: X15
+
+data Note(TextBuilder Body)
+
+// no block, no room
+mut tb = TextBuilder()
+print(tb.Capacity)
+tb.Capacity = 16
+print(tb.Capacity)
+tb.Append("abc")
+// `EnsureCapacity` gives the room after it: 16 holds 10 bytes, and 50 grows it
+print(tb.EnsureCapacity(10))
+print(tb.EnsureCapacity(50))
+// the room set to the count of its bytes, the text kept
+tb.Capacity = 3
+print(tb.Capacity)
+print(tb)
+mut none = TextBuilder(8)
+none.Capacity = 0
+print(none.Capacity)
+// a builder in a field of a data value is set through the path, as the field is
+mut note = Note(TextBuilder())
+note.Body.Capacity = 4
+print(note.Body.Capacity)

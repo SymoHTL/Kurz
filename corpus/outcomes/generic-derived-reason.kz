@@ -1,0 +1,32 @@
+// expect: output
+// | bad 1
+// | code 404
+// | 3
+// rules: O7, D6, U46
+
+data Failed(int Line)
+
+data Because<T>(T What) : Failed
+
+int Read(int n) {
+    if n == 1 {
+        throw Because<string>(1, "bad")
+    }
+
+    if n == 2 {
+        throw Because<int>(2, 404)
+    }
+
+    return n
+}
+
+for n in 1..3 {
+    r = attempt { "{Read(n)}" } else {
+        Crashed c => match c.Reason {
+            Because<string> b => "{b.What} {b.Line}"
+            Because<int> b => "code {b.What}"
+            else => "another"
+        }
+    }
+    print(r)
+}

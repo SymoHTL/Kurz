@@ -1,0 +1,23 @@
+// expect: output
+// | negative, at a line: true
+// | Place { At = 4 }
+// rules: W1, U46
+
+data Place(int At)
+
+int Half(int n) {
+    if n < 0 {
+        throw "negative"
+    }
+    return n / 2
+}
+
+// `c.Place` is of the type `Place` of `std/`, which no file sees
+string Tried(int n) => attempt {
+    "{Half(n)}"
+} else {
+    Crashed c => "{c.Reason}, at a line: {c.Place.Line > 0}"
+}
+
+print(Tried(-1))
+print(Place(Half(8)))

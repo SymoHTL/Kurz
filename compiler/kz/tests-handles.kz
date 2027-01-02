@@ -1,0 +1,211 @@
+// a program that opens a file, a listener or a stream as `h` and runs the statement on its second line, or on its third, after `into`
+string OnFile(string statement) => "h = File.Open(\"a\") else \{ IoError x => return }\n{statement}\n"
+
+string OnListener(string statement) => "h = TcpListener.Bind(\"127.0.0.1:0\") else \{ IoError x => return }\n{statement}\n"
+
+string OnStream(string statement) => "h = TcpStream.Connect(\"127.0.0.1:80\") else \{ IoError x => return }\n{statement}\n"
+
+string Filled(string statement) => "mut into = Bytes()\n{statement}\nprint(into.Count)"
+
+string Ending() => " else \{ IoError x => print(x) }"
+
+string Closed() => "h.Close(){Ending()}"
+
+test "File.Open and File.Create give a handle of the descriptor and the path, or IoError (S2, S5)" {
+    check(Verdict(OnFile(Closed())) == "ok true")
+    check(Writes(OnFile(Closed()), " = call i64 @\"rt.sys.OpenFile.\"(ptr ") && Writes(OnFile(Closed()), ", i1 false)\n"))
+    check(Writes("f = File.Create(\"a\") else \{ IoError x => return }\nf.Close(){Ending()}\n", ", i1 true)\n"))
+    check(Writes(OnFile(Closed()), " = call ptr @\"rt.common.Allocate.\"(i64 80)\n") && Writes(OnFile(Closed()), "  call void @\"rt.common.HandleListed.\"(ptr "))
+    check(Writes(OnFile("mut g = h\ng = h\n{Closed()}\ng.Close(){Ending()}"), "  call void @\"retain.File\"(ptr ") && Writes(OnFile(Closed()), "  call void @\"release.File\"(ptr "))
+    check(Verdict("f = File.Open() else \{ IoError x => return }\nf.Close(){Ending()}\n") == "1 argument-mismatch")
+}
+
+test "TcpListener.Bind and TcpStream.Connect give a handle of the socket and the address, or IoError (S9)" {
+    check(Verdict(OnListener("print(h.Port)")) == "ok true" && Writes(OnListener("print(h.Port)"), " = call i64 @\"rt.sys.Listen.\"(ptr "))
+    check(Writes(OnStream(Closed()), " = call i64 @\"rt.sys.Connect.\"(ptr ") && !Writes(OnStream(Closed()), "ConnectWithin"))
+    check(Writes("s = TcpStream.Connect(\"a\", 1s) else \{ IoError x => return }\ns.Close(){Ending()}\n", " = call i64 @\"rt.sys.ConnectWithin.\"(ptr "))
+    check(Writes("s = TcpStream.Connect(\"a\", timeout: 1s) else \{ IoError x => return }\ns.Close(){Ending()}\n", "@\"rt.sys.ConnectWithin.\"(ptr "))
+    // the socket of a connection in progress stands on the list of the handles while the call waits
+    check(Writes(OnStream(Closed()), "  call void @\"std.HandleUnlisted.\"(ptr ") && !Writes(OnListener("print(h.Port)"), "HandleUnlisted"))
+    check(Verdict("s = TcpStream.Connect(\"a\", 1s, 2) else \{ IoError x => return }\ns.Close(){Ending()}\n") == "1 argument-mismatch")
+    // F13: a property of the library, whose type the call knows before it picks a form
+    check(Verdict("void | IoError Bound() \{\n    l = TcpListener.Bind(\"127.0.0.1:0\")\n    c = TcpStream.Connect(l.Port)\n}\nprint(1)\n") == "3 argument-mismatch")
+}
+
+test "each member of a handle is a call in flight on it, which a closed handle refuses (S3 to S5, S9, S24, S27)" {
+    for on in [
+        "Read(mut into, 3)",
+        "Fill(mut into)",
+        "Consume(1)",
+        "Seek(0)",
+        "Write(into)",
+        "ShutdownWrite()",
+        "SetReadTimeout(1s)",
+        "SetWriteTimeout(null)",
+    ] {
+        program = on == "Seek(0)" ? OnFile("h.Seek(0) else \{ IoError x => return }") : OnStream(Filled("h.{on} else \{ IoError x => return }"))
+        check("{on} {Verdict(program)}" == "{on} ok true")
+        check(Writes(program, " = call i1 @\"enter.handle\"(ptr ") && Writes(program, "  call void @\"leave.handle\"(ptr "))
+    }
+
+    check(Verdict(OnFile(Filled("n = h.Read(mut into, 3) else \{ IoError x => 0 }\nprint(n)"))) == "ok true")
+    check(Writes(OnListener("s = h.Accept() else \{ IoError x => return }\ns.Close(){Ending()}"), " = call i64 @\"rt.sys.Accept.\"(i32 "))
+    check(Writes(OnListener("h.SetAcceptTimeout(1s){Ending()}"), ", i32 20, i64 "))
+    check(Writes(OnStream("h.SetWriteTimeout(1s){Ending()}"), ", i32 21, i64 ") && Writes(OnStream("h.SetReadTimeout(1s){Ending()}"), ", i32 20, i64 "))
+    check(Writes(OnFile(Closed()), " = call i64 @\"close.handle\"(ptr "))
+    // a socket's kinds, and the shutdown that wakes a call that waits
+    writing = "h.Write(\"x\".Bytes){Ending()}"
+    check(Writes(OnStream(writing), "@\"woken.socket\"(") && Writes(OnStream(writing), "@\"rt.sys.SocketErrorKind.\"("))
+    check(!Writes(OnFile(writing), "@\"woken.socket\"(") && !Writes(OnFile(writing), "SocketErrorKind"))
+}
+
+test "a `mut` argument stands in a call with a postfix `else` whose arms name its variable, in a larger expression too (M7, O5)" {
+    check(Verdict(OnFile(Filled("h.Read(mut into, 3) else \{ IoError x => into.Count }"))) == "ok true")
+    check(Verdict(OnFile(Filled("n = h.Read(mut into, into.Count) else \{ IoError x => 0 }\nprint(n)"))) == "ok true")
+    check(Verdict(OnFile(Filled("n = 1 + (h.Read(mut into, 3) else \{ IoError x => into.Count })\nprint(n)"))) == "ok true")
+}
+
+test "a wrong call on a handle is the C# checker's error (V10, M7, D11, O9)" {
+    check(Verdict(OnFile("h.Accept(){Ending()}")) == "2 unknown-name" && Verdict(OnFile("h.ShutdownWrite(){Ending()}")) == "2 unknown-name" && Verdict(OnFile("h.SetReadTimeout(1s){Ending()}")) == "2 unknown-name")
+    check(Verdict(OnListener("h.Seek(0){Ending()}")) == "2 unknown-name" && Verdict(OnListener("print(h.Address)")) == "2 unknown-name" && Verdict(OnFile("print(h.Port)")) == "2 unknown-name")
+    check(Verdict(OnStream("h.SetNoDelay(true){Ending()}")) == "2 unknown-name" && Verdict(OnStream("h.SetAcceptTimeout(1s){Ending()}")) == "2 unknown-name")
+    check(Verdict(OnFile(Filled("h.Read(into, 3) else \{ IoError x => 0 }"))) == "3 mut-at-call" && Verdict(OnFile(Filled("h.Read(mut into) else \{ IoError x => 0 }"))) == "3 argument-mismatch")
+    check(Verdict(OnFile("h.Close()")) == "2 unlisted-case")
+}
+
+test "a count or an offset below 0 ends the program (S3, S24, S27)" {
+    check(Writes(OnFile("h.Consume(-1){Ending()}"), "index-out-of-range") && Writes(OnFile(Filled("h.Read(mut into, -1) else \{ IoError x => 0 }")), "index-out-of-range"))
+    check(Writes(OnFile("h.Seek(-1){Ending()}"), "index-out-of-range") && !Writes(OnFile(Closed()), "index-out-of-range"))
+}
+
+test "a handle stands in a variable, a field, a list, a map, a union and a `mut` parameter, and has no text and no `==` (S5, A4, D3)" {
+    check(Verdict("data P(File F, string S)\nclass C(File F)\n{OnFile("p = P(h, \"s\")\nc = C(p.F)\nmut xs = [c.F]\nxs.Add(h)\nxs.Clear()\nmut m = Map<string, File>()\nm[\"a\"] = h\nFile? n = h\nprint(n == null)")}") == "ok true")
+    check(Verdict("void F(mut File f) \{\n    f = File.Open(\"b\") else \{ IoError x => return }\n}\nmut g = File.Open(\"a\") else \{ IoError x => return }\nF(mut g)\n") == "ok true")
+    check(Verdict(OnFile("print(h)")) == "2 no-text" && Verdict(OnFile("print(\"\{h}\")")) == "2 no-text" && Verdict("data P(File F)\n{OnFile("print(P(h))")}") == "3 no-text")
+    check(Verdict(OnFile("print(h == h)")) == "2 type-mismatch" && Verdict(OnFile("print(h < h)")) == "2 type-mismatch" && Verdict("data P(File F)\n{OnFile("print(P(h) == P(h))")}") == "3 type-mismatch")
+    check(Verdict("mut m = Map<File, int>()\nprint(m.Count)\n") == "1 type-mismatch" && Verdict(OnFile("print([h].Contains(h))")) == "2 type-mismatch")
+}
+
+test "a lambda takes a handle, and a list holds one beside an instance (R1, F15)" {
+    check(Verdict(OnFile("say = () => \{\nh.Close(){Ending()}\n}\nsay()")) == "ok true" && Verdict(OnFile("say = () => h.Close(){Ending()}\nsay()")) == "ok true")
+    check(Verdict("class N(int V)\ndata P(File F, N V)\n{OnFile("xs = [P(h, N(1))]\nprint(xs.Count)")}") == "ok true" && Verdict("class N(int V)\ndata P(File F, N V)\n{OnFile("p = P(h, N(1))\nprint(p.V.V)")}") == "ok true")
+}
+
+test "File.CreateNew gives a handle that is read and written, by the runtime's CreateNewFile (S30, issue K1320)" {
+    program = "f = File.CreateNew(\"a\") else \{ IoError x => return }\nf.Write(\"x\".Bytes){Ending()}\n"
+    check(Verdict(program) == "ok true" && Writes(program, " = call i64 @\"rt.sys.CreateNewFile.\"(ptr ") && Writes(program, "  store i32 2, ptr "))
+    check(Verdict("f = File.CreateNew() else \{ IoError x => return }\nf.Close(){Ending()}\n") == "1 argument-mismatch" && Verdict("TcpListener.CreateNew(\"a\") else \{ IoError x => print(x) }\n") == "1 unknown-name")
+}
+
+// a program that gives a stream, `h`, to an actor by the statement on its line 10
+string Given(string statement) => "actor A \{\n    pub int Take(TcpStream s) \{\n        s.Close(){Ending()}\n        return 1\n    }\n}\na = spawn A()\nh = TcpStream.Connect(\"127.0.0.1:80\") else \{ IoError x => return }\nprint(a)\n{statement}\n"
+
+test "a handle goes into an actor with `move` alone, as a new handle of the same descriptor (U12, S5, issue K1177)" {
+    check(Verdict(Given("print(a.Take(move h))")) == "ok true")
+    check(Verdict(Given("print(a.Take(h))")) == "10 send-needs-word")
+    check(Verdict(Given("print(a.Take(copy h))")) == "10 send-needs-word")
+    check(Verdict(Given("print(a.Take(move h))\n{Closed()}")) == "11 used-after-move")
+    check(Writes(Given("print(a.Take(move h))"), " = call ptr @\"rt.common.HandleMoved.\"(ptr "))
+    check(!Writes(Given("{Closed()}"), "HandleMoved"))
+}
+
+test "`Split` gives the two halves of a stream, each with the calls of its side (S9, issue K1177)" {
+    split = "p = h.Split() else \{ IoError x => return }\n"
+    library = "pub data TcpHalves(TcpReader Reader, TcpWriter Writer)\n"
+    check(StdVerdict(OnStream("{split}p.Reader.Close(){Ending()}\np.Writer.Close(){Ending()}"), library, " = call i64 @\"rt.common.StreamSplit.\"(ptr ") == "ok")
+    check(StdVerdict(OnStream("{split}p.Writer.ShutdownWrite(){Ending()}"), library, "") == "ok")
+    check(StdVerdict(OnStream("{split}p.Reader.Write(\"a\".Bytes){Ending()}"), library, "").StartsWith("a.kz 3 unknown-name"))
+    check(StdVerdict(OnStream("{split}p.Reader.ShutdownWrite(){Ending()}"), library, "").StartsWith("a.kz 3 unknown-name"))
+    used = "{split}p.Reader.Close(){Ending()}"
+    check(StdVerdict(OnListener(used), library, "").StartsWith("a.kz 2 unknown-name") && StdVerdict(OnFile(used), library, "").StartsWith("a.kz 2 unknown-name"))
+    check(StdVerdict(OnStream("{split.Replace("()", "(1)")}p.Reader.Close(){Ending()}"), library, "").StartsWith("a.kz 2 argument-mismatch"))
+}
+
+test "Directory.Watch is the function of the library's class that makes a watcher, by its parameters' names and defaults (S40)" {
+    made = "pub data DirectoryChange(List<string> Names, bool Missed)\n"
+    fields = "pub class DirectoryWatcher \{\n    File held\n    long calm\n    DirectoryWatcher(File opened, long pause) \{\n        held = opened\n        calm = pause\n    }\n\n"
+    maker = "    internal static DirectoryWatcher | IoError Watch(string path, duration quiet = 100ms, bool inside = true) \{\n        return DirectoryWatcher(File.Watch(path, inside), quiet.WholeNanoseconds)\n    }\n\n"
+    waits = "    pub DirectoryChange | IoError WaitForChange() \{\n        mut marks = List<long>()\n        mut names = List<string>()\n        held.WatchTaken(mut marks, mut names, calm)\n        return DirectoryChange(names, marks.Count == 0)\n    }\n}\n"
+    library = "{made}{fields}{maker}{waits}"
+    watched = "w = Directory.Watch(\"a\") else \{ IoError => return }\nprint(w.WaitForChange() else \{ IoError => DirectoryChange([], true) })\n"
+    check(StdVerdict(watched, library, " = call i64 @\"rt.sys.WatchNew.\"(ptr ") == "ok")
+    check(StdVerdict(watched, library, " = call i64 @\"rt.sys.WatchTaken.\"(i32 ") == "ok" && StdVerdict(watched, library, "  call void @\"rt.common.InputStarts.\"()") == "ok")
+    check(StdVerdict(watched.Replace("\"a\"", "\"a\", inside: false, quiet: 0ms"), library, "") == "ok" && StdVerdict(watched.Replace("\"a\"", "\"a\", 1s, true"), library, "") == "ok")
+    check(StdVerdict("print(\"\{(Directory.Watch(\"a\") else \{ IoError => throw \"x\" }).WaitForChange() else \{ IoError => throw \"y\" }}\")\n", library, " = call i64 @\"rt.sys.WatchNew.\"(ptr ") == "ok")
+    check(StdVerdict(watched.Replace("\"a\"", "\"a\", 1"), library, "").StartsWith("a.kz 1 type-mismatch"))
+    check(StdVerdict(watched.Replace("\"a\"", ""), library, "").StartsWith("a.kz 1 argument-mismatch") && StdVerdict(watched.Replace("\"a\"", "\"a\", inner: true"), library, "").StartsWith("a.kz 1 argument-mismatch"))
+    // K20: a watch in the initial value of a `static` field is a wait, told by the call the program writes and no call inside the library
+    first = "class T \{\n    pub static int A = Start()\n    static int Start() \{\n        Directory.Watch(\"a\") else \{ IoError => return 0 }\n        return 1\n    }\n}\nprint(1)\n"
+    check(StdVerdict(first, library, "").StartsWith("a.kz 2 static-wait: `T.A` calls `T.Start`, which calls `Directory.Watch`: the initial value"))
+    check(StdVerdict(watched.Replace("Directory.Watch", "DirectoryWatcher.Watch"), library, "").StartsWith("a.kz 1 not-visible"))
+    check(StdVerdict(watched.Replace("Directory.Watch", "Directory.watch"), library, "").StartsWith("a.kz 1 unknown-name"))
+    check(VerdictSeeing("DirectoryChange", "enum DirectoryChange \{ Red }\nprint(1)\n") == "1 redeclared" && VerdictSeeing("DirectoryWatcher", "data DirectoryWatcher(int A)\nprint(1)\n") == "1 redeclared")
+    check(Verdict("print(IoKind.TooManyWatches)\n") == "ok true")
+}
+
+test "a read of a stream and an `Accept` ask first whether their actor ends, and a write does not (U13, issue K1177)" {
+    asks = "  call void @\"rt.common.InputStarts.\"()"
+    reads = Filled("print(h.Read(mut into, 1) else \{ IoError x => 0 })")
+    check(Writes(OnStream(reads), asks) && Writes(OnStream(reads.Replace("Read(mut into, 1)", "Fill(mut into)")), asks))
+    check(Writes(OnListener("s = h.Accept() else \{ IoError x => return }\ns.Close(){Ending()}"), asks))
+    check(!Writes(OnStream("h.Write(\"a\".Bytes){Ending()}"), "InputStarts") && Verdict(OnFile(reads)) == "ok true" && !Writes(OnFile(reads), "InputStarts"))
+}
+
+test "File.OpenOrCreate gives a handle that is read and written, whose write moves the position back over the bytes read ahead (S30)" {
+    program = "f = File.OpenOrCreate(\"a\") else \{ IoError x => return }\nf.Write(\"x\".Bytes){Ending()}\n"
+    check(Verdict(program) == "ok true" && Writes(program, " = call i64 @\"rt.sys.OpenOrCreateFile.\"(ptr ") && !Writes(program, "rt.sys.OpenFile."))
+    check(Writes(program, "  store i32 2, ptr ") && !Writes(OnFile(Closed()), "  store i32 2, ptr "))
+    writing = "h.Write(\"x\".Bytes){Ending()}"
+    check(Writes(program, " = call i64 @\"rewind.reader\"(ptr ") && Writes(OnFile(writing), " = call i64 @\"rewind.reader\"(ptr ") && !Writes(OnStream(writing), "rewind.reader"))
+    check(Verdict("f = File.OpenOrCreate(path: \"a\") else \{ IoError x => return }\nf.Close(){Ending()}\n") == "ok true")
+    check(Verdict("f = File.OpenOrCreate() else \{ IoError x => return }\nf.Close(){Ending()}\n") == "1 argument-mismatch" && Verdict("f = File.OpenOrCreate(1) else \{ IoError x => return }\nf.Close(){Ending()}\n") == "1 type-mismatch")
+}
+
+test "a file's length is set after the bytes read ahead are given back, both under one hold of the reader's lock, and a stream and a listener have none (S33)" {
+    statement = "h.SetLength(1L){Ending()}"
+    check(Verdict(OnFile(statement)) == "ok true" && Verdict(OnStream(statement)) == "2 unknown-name" && Verdict(OnListener(statement)) == "2 unknown-name")
+    check(Verdict(OnFile("h.SetLength(\"a\"){Ending()}")) == "2 type-mismatch" && Verdict(OnFile("h.SetLength(){Ending()}")) == "2 argument-mismatch" && Verdict(OnFile("h.SetLength(1)")) == "2 unlisted-case")
+    check(Writes(OnFile(statement), "  call void @\"rewind.locked.reader\"(ptr ") && Writes(OnFile(statement), " = call i64 @\"rt.sys.SetFileLength.\"(i32 "))
+    check(Writes(OnFile(statement), " = call i64 @\"lock.reader\"(ptr ") && Writes(OnFile(statement), "  call void @\"unlock.reader\"(ptr ") && !Writes(OnFile(statement), "@\"rewind.reader\""))
+}
+
+test "a file is flushed to the disk and locked, each a call in flight on it, and a stream and a listener are not (S31, S32)" {
+    for member in ["FlushToDisk", "Lock", "TryLock"] {
+        statement = "h.{member}(){Ending()}"
+        check("{member} {Verdict(OnFile(statement))}" == "{member} ok true" && Writes(OnFile(statement), " = call i1 @\"enter.handle\"(ptr "))
+        check(Verdict(OnStream(statement)) == "2 unknown-name" && Verdict(OnListener(statement)) == "2 unknown-name")
+        check(Verdict(OnFile("h.{member}(1){Ending()}")) == "2 argument-mismatch" && Verdict(OnFile("h.{member}()")) == "2 unlisted-case")
+    }
+
+    check(Writes(OnFile("h.FlushToDisk(){Ending()}"), " = call i64 @\"rt.sys.FlushFile.\"(i32 "))
+    check(Writes(OnFile("h.Lock(){Ending()}"), " = call i64 @\"rt.common.FileLocked.\"(ptr ") && Writes(OnFile("h.Lock(){Ending()}"), ", i1 true)\n") && !Writes(OnFile("h.TryLock(){Ending()}"), ", i1 true)\n"))
+}
+
+test "File.WriteAll's descriptor stands on the list of the handles while its write waits (S6)" {
+    program = "match File.WriteAll(\"a\", \"x\".Bytes) \{\n    IoError x => print(x)\n    else => print(0)\n}\n"
+    check(Writes(program, "  call void @\"rt.common.HandleListed.\"(ptr ") && Writes(program, "  call void @\"std.HandleUnlisted.\"(ptr "))
+}
+
+test "the runtime of Windows names the read of a descriptor `ReadHandle` (R16)" {
+    match ReadRuntime(TestRuntime("List").Replace("@\"rt.sys.ReadFile.12\"", "@\"rt.sys.ReadHandle.12\"").Bytes) {
+        Runtime r => check(CallName(r, "rt.sys.ReadFile.") == "@\"rt.sys.ReadHandle.12\"" && CallName(r, "rt.sys.Seek.") == "@\"rt.sys.Seek.12\"" && CallName(r, "rt.sys.WriteFile.") == "@\"rt.sys.WriteFile.12\"")
+        Fail f => check(f.Text == "")
+    }
+}
+
+test "a function of the runtime is looked up by its name without the number after its last dot, and the first of a name is taken" {
+    for name in ["rt.sys.Seek.7", "rt.sys.Seek.", "rt.sys.Seeking.12", "release.string", "file.read.all", "a7", "x.7b", "7"] {
+        line = "define internal void @\"{name}\"(i32 %p0) \{\n".Bytes
+        key = name.StartsWith("rt.") ? name.Replace("12", "").Replace("7", "") : name
+        check(NameIn(line, 0) == name && "{name}: {KeyIn(line, 0, line.Count - 1)}" == "{name}: {key}")
+    }
+
+    check(KeyIn("declare i64 @write(i32)".Bytes, 0, 23) == "write" && NameIn("declare i64 @write(i32)\n@x\n".Bytes, 24) == "x")
+    match ReadRuntime("{TestRuntime("List")}define internal void @\"std.Find.99\"() \{\ndefine internal void @\"release.string\"(i8 %a) \{\n".Bytes) {
+        Runtime r => {
+            text = "s = \"a\{1}\"\nprint(s)\n"
+            check(CallName(r, "std.Find.") == "@\"std.Find.12\"" && WritesOn(text, r, "@\"release.string\"(%kz.str ") && !WritesOn(text, r, "@\"release.string\"(i8 "))
+        }
+        Fail f => check(f.Text == "")
+    }
+}

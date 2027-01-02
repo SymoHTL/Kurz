@@ -1,0 +1,27 @@
+// expect: output
+// | Id: 1
+// | Email: 2, e-mail
+// | Name: 3
+// | Level: level
+// | Note: none
+// rules: D26
+
+data Person([DataId(Number: 1)] int Id, [DataId("e-mail", 2)] string Email)
+data Admin([DataId(Number: 3)] string Name, [DataId("level")] int Level, string Note) : Person
+
+string Say(int? number, string? name) {
+    if number == null {
+        return name ?? "none"
+    }
+
+    return name == null ? "{number}" : "{number}, {name}"
+}
+
+void Show<T>() {
+    for f in T.Fields {
+        id = f.Attribute<DataIdAttribute>()
+        print("{f.Name}: {Say(id?.Number, id?.Name)}")
+    }
+}
+
+Show<Admin>()

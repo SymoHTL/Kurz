@@ -1,0 +1,22 @@
+// expect: error mock-mismatch at 20
+// rules: Y9
+
+// the type that stands in has each member the test's code uses, with the same types
+class Clock() {
+    pub int Hour() => 23
+}
+
+class Morning() {
+    pub string Hour() => "8"
+}
+
+bool Open() {
+    clock = Clock()
+    hour = clock.Hour()
+    return hour < 20
+}
+
+test "open in the morning" {
+    mock Clock with Morning
+    check Open()
+}

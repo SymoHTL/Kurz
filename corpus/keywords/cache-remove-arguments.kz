@@ -1,0 +1,6 @@
+// expect: error argument-mismatch at 6
+// rules: J16
+
+// `Remove` takes the key alone
+cache users<int, string> for 5min
+print(users.Remove())

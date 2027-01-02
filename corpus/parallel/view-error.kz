@@ -1,0 +1,10 @@
+// expect: output
+// | [1]
+// | [0]
+// rules: Z13
+
+// an error case a body gives ends the query and goes where the query stands, as in a query over a list
+List<int> | ParseError Read(List<string> texts) => from t in texts.Parallel() select int.Parse(t)
+
+print(Read(["1"]) else { ParseError => [0] })
+print(Read(["1", "x"]) else { ParseError => [0] })

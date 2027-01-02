@@ -1,0 +1,7 @@
+// expect: error syntax at 7
+// rules: Q3
+
+xs = [1, 2]
+ys = [2, 3]
+// `join` pairs the rows by one `==`; another condition stands in a `where` after a second `from`
+print(from x in xs join y in ys on x > y select x)

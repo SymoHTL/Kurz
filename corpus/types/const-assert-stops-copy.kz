@@ -1,0 +1,27 @@
+// expect: error const-assert-failed at 27
+// rules: T37
+
+data Point(int X, int Y)
+
+string Kinds<T>(T value) {
+    mut names = ""
+    for f in T.Fields {
+        names = "{names}{f.Name} "
+    }
+    return names
+}
+
+// what stands behind the `const assert` is no error of the copy it refuses: the fields of an `int`, and a second `const assert`
+string Names<T>(T value, string before) {
+    const assert(T.Kind == TypeKind.Data, "{T} is no data type")
+    mut names = before
+    for f in T.Fields {
+        names = "{names}{f.Name} "
+    }
+
+    const assert(T.Kind == TypeKind.Data, "{T} has no names")
+    return "{names}{Kinds(value)}"
+}
+
+print(Names(Point(1, 2), "a point: "))
+print(Names(1, "a number: "))

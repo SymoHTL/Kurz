@@ -1,0 +1,335 @@
+// The layout of a table's rows: the name of each field and what it holds. The file keeps each one once for a table, by a number, and a row names the one
+// it was written in. So a program whose row type has changed finds the fields of the older rows by their names, and rewrites none of them.
+
+// What a value is. The numbers stand in files, so none is given to anything else.
+enum Form {
+    Bool = 1, Byte = 2, SByte = 3, Short = 4, UShort = 5, Int = 6, UInt = 7, Long = 8, ULong = 9, Float = 10, Double = 11, Decimal = 12,
+    String = 13, Timestamp = 14, Duration = 15, Nullable = 16, List = 17, Data = 18
+}
+
+// A nullable type and a list have one part, what stands in them, and a `data` type one for each field.
+data Layout(Form Is, List<Part> Parts)
+data Part(string Name, Layout Of)
+
+// how deep the types of a row may stand in one another
+int MostNested() => 64
+
+// The bytes of the layout of a type. Any type but those here stops the build.
+Bytes LayoutBytes<T>() {
+    mut b = Bytes()
+    AddLayout<T>(mut b, 0)
+    return b
+}
+
+void AddLayout<T>(mut Bytes b, int depth) {
+    if depth > MostNested() {
+        throw "no row: a type that holds itself, or one nested more than {MostNested()} deep"
+    }
+
+    match T.Kind {
+        TypeKind.Bool => AddForm(mut b, Form.Bool)
+        TypeKind.Byte => AddForm(mut b, Form.Byte)
+        TypeKind.SByte => AddForm(mut b, Form.SByte)
+        TypeKind.Short => AddForm(mut b, Form.Short)
+        TypeKind.UShort => AddForm(mut b, Form.UShort)
+        TypeKind.Int => AddForm(mut b, Form.Int)
+        TypeKind.UInt => AddForm(mut b, Form.UInt)
+        TypeKind.Long => AddForm(mut b, Form.Long)
+        TypeKind.ULong => AddForm(mut b, Form.ULong)
+        TypeKind.Float => AddForm(mut b, Form.Float)
+        TypeKind.Double => AddForm(mut b, Form.Double)
+        TypeKind.Decimal => AddForm(mut b, Form.Decimal)
+        TypeKind.String => AddForm(mut b, Form.String)
+        TypeKind.Timestamp => AddForm(mut b, Form.Timestamp)
+        TypeKind.Duration => AddForm(mut b, Form.Duration)
+        TypeKind.Nullable => {
+            AddForm(mut b, Form.Nullable)
+            T none = null
+            AddLayoutIn(mut b, none, depth + 1)
+        }
+        TypeKind.List => {
+            AddForm(mut b, Form.List)
+            T none = []
+            AddLayoutOfItem(mut b, none, depth + 1)
+        }
+        TypeKind.Data => {
+            AddForm(mut b, Form.Data)
+            AddNumber(mut b, ulong(FieldsOf<T>()), 2)
+            for f in T.Fields {
+                AddNumber(mut b, ulong(f.Name.Bytes.Count), 2)
+                b.AddRange(f.Name.Bytes)
+                AddLayout<f.Type>(mut b, depth + 1)
+            }
+        }
+        else => const assert(false, "{T} stands in no row: numbers, bool, string, timestamp, duration, and nullable types, lists and data types of them do")
+    }
+}
+
+void AddForm(mut Bytes b, Form form) {
+    b.Add(byte(form.Number))
+}
+
+// `of` says which type stands in the other one, and is not read
+void AddLayoutIn<U>(mut Bytes b, U? of, int depth) {
+    AddLayout<U>(mut b, depth)
+}
+
+void AddLayoutOfItem<U>(mut Bytes b, List<U> of, int depth) {
+    AddLayout<U>(mut b, depth)
+}
+
+int FieldsOf<T>() {
+    mut count = 0
+    for f in T.Fields {
+        count = count + 1
+    }
+
+    return count
+}
+
+Layout | NoKey LayoutFrom(Bytes bytes) {
+    r = KeyReader(bytes)
+    layout = NextLayout(r, 0)
+    if r.At != bytes.Count {
+        return NoKey("bytes behind the layout")
+    }
+
+    return layout
+}
+
+Layout | NoKey NextLayout(KeyReader r, int depth) {
+    if depth > MostNested() {
+        return NoKey("a layout nested too deep")
+    }
+
+    form = Form.From(int(r.Number(1))) else {
+        Invalid => return NoKey("a form that is none")
+    }
+
+    mut parts = List<Part>()
+    if form == Form.Nullable || form == Form.List {
+        parts.Add(Part("", NextLayout(r, depth + 1)))
+    } else if form == Form.Data {
+        for i in 0..<int(r.Number(2)) {
+            to = int(r.Number(2)) + r.At
+            if to > r.From.Count {
+                return NoKey("a name cut short")
+            }
+
+            name = TextOf(r.From[r.At..<to])
+            r.At = to
+            parts.Add(Part(name, NextLayout(r, depth + 1)))
+        }
+    }
+
+    return Layout(form, parts)
+}
+
+// what an error says a field is
+string NameOf(Layout l) => match l.Is {
+    Form.Nullable => "{NameOf(l.Parts[0].Of)}?"
+    Form.List => "List<{NameOf(l.Parts[0].Of)}>"
+    Form.Data => "data"
+    else => "{l.Is}".ToLower()
+}
+
+// The bytes of a value of this layout where each one has as many, or -1.
+int WidthOf(Layout l) {
+    match l.Is {
+        Form.Bool => return 1
+        Form.Byte => return 1
+        Form.SByte => return 1
+        Form.Short => return 2
+        Form.UShort => return 2
+        Form.Int => return 4
+        Form.UInt => return 4
+        Form.Float => return 4
+        Form.Decimal => return -1
+        Form.String => return -1
+        Form.List => return -1
+        Form.Nullable => {
+            width = WidthOf(l.Parts[0].Of)
+            return width < 0 ? -1 : width + 1
+        }
+        Form.Data => {
+            mut sum = 0
+            for p in l.Parts {
+                width = WidthOf(p.Of)
+                if width < 0 {
+                    return -1
+                }
+
+                sum = sum + width
+            }
+
+            // no value is without a byte, so that no list of them can say more of them than it has bytes
+            return sum == 0 ? 1 : sum
+        }
+        else => return 8
+    }
+}
+
+// How many bits the largest whole number of this type has, or 0 where the type is none.
+int BitsOfMost(Form form) => match form {
+    Form.Byte => 8
+    Form.SByte => 7
+    Form.Short => 15
+    Form.UShort => 16
+    Form.Int => 31
+    Form.UInt => 32
+    Form.Long => 63
+    Form.ULong => 64
+    else => 0
+}
+
+bool HasSign(Form form) => form == Form.SByte || form == Form.Short || form == Form.Int || form == Form.Long
+
+// that another number type has every value of this one
+bool Widens(Form narrow, Form wide) {
+    bits = BitsOfMost(narrow)
+    if wide == Form.Double && narrow == Form.Float {
+        return true
+    }
+
+    if bits == 0 || narrow == wide {
+        return false
+    }
+
+    match wide {
+        // the whole numbers that it has without a gap
+        Form.Float => return bits <= 24
+        Form.Double => return bits <= 53
+        Form.Decimal => return true
+        else => return bits <= BitsOfMost(wide) && (HasSign(wide) || !HasSign(narrow))
+    }
+}
+
+// Where the parts of a value of the type `T` stand in one that was written in some layout of it, whose form is `Is` and whose `WidthOf` is `Width`. `Is` is
+// that of `T`, or the value is one of `T` all the same: a number of a type with fewer values, or no `null` where `T` can be one. For a `data` type
+// `Varying` counts the fields there whose bytes have no fixed number, `Fixed` the bytes of the others, and for each field of `T`, `Places` says which of the
+// varying ones it is or at which of the fixed bytes it stands, or -1 where the layout does not have it, and `Inner` the way on, as for the one part of
+// a list or a nullable type.
+class Way(Form Is, int Width, int Varying, int Fixed, List<int> Places, List<Way> Inner)
+
+// A row type that does not fit the rows a table has: the table, the field, by its way through the types that hold it, and why.
+pub data Misfit(string Table, string Field, string Why)
+
+// The way from values of the layout `stored` to a type of the layout `own`. A field is found by its name. One the type does not have is passed over, one
+// the values do not have is `null` where it may be, one whose type has more values now, `null` among them, is read as it stands, and any other difference
+// is none that this makes good.
+Way | Misfit WayTo(Layout stored, Layout own, string table, string field) {
+    // the type can be `null` now, and the rows never are
+    opened = own.Is == Form.Nullable && stored.Is != Form.Nullable
+    asked = opened ? own.Parts[0].Of.Is : own.Is
+    if stored.Is != asked && !Widens(stored.Is, asked) {
+        return Misfit(table, field, "the rows hold {NameOf(stored)}, and the type {NameOf(own)}")
+    }
+
+    if opened {
+        return Way(stored.Is, WidthOf(stored), 0, 0, [], [WayTo(stored, own.Parts[0].Of, table, field)])
+    }
+
+    if own.Is == Form.Nullable || own.Is == Form.List {
+        part = WayTo(stored.Parts[0].Of, own.Parts[0].Of, table, own.Is == Form.List ? "{field}[]" : field)
+        return Way(stored.Is, WidthOf(stored), 0, 0, [], [part])
+    }
+
+    mut varying = 0
+    mut fixed = 0
+    mut stand = List<int>()
+    for p in stored.Parts {
+        width = WidthOf(p.Of)
+        stand.Add(width < 0 ? varying : fixed)
+        varying = varying + (width < 0 ? 1 : 0)
+        fixed = fixed + (width < 0 ? 0 : width)
+    }
+
+    mut places = List<int>()
+    mut inner = List<Way>()
+    for p in own.Parts {
+        name = field == "" ? p.Name : "{field}.{p.Name}"
+        mut i = 0
+        while i < stored.Parts.Count && stored.Parts[i].Name != p.Name {
+            i = i + 1
+        }
+
+        if i < stored.Parts.Count {
+            places.Add(stand[i])
+            inner.Add(WayTo(stored.Parts[i].Of, p.Of, table, name))
+        } else if p.Of.Is == Form.Nullable {
+            places.Add(-1)
+            inner.Add(Way(Form.Nullable, 1, 0, 0, [], []))
+        } else {
+            return Misfit(table, name, "the rows do not have it, and it cannot be null")
+        }
+    }
+
+    return Way(stored.Is, WidthOf(stored), varying, fixed, places, inner)
+}
+
+// The layouts of all tables stand in a table of their own, by the table's name and their number, which counts from 0. No field of a program's type can
+// have its name.
+data LayoutKey(string Table, int Number)
+
+string LayoutsTable() => "the layouts"
+
+Bytes LayoutPlace(string table, int number) => KeyBytes(LayoutKey(table, number))
+
+// The rows of a table as the type `T` has them. `Own` is the layout of `T`. It belongs to the state its tables belong to.
+class TypedRows<T>(Tables On, string Table, Bytes Own) {
+    // the way from each layout the table has, by its number
+    pub mut List<Way> Ways = []
+    // the layout of `T` among them, -1 where the table has it not
+    pub mut int Number = -1
+
+    // Reads the layouts that came since it did so last.
+    pub void | Misfit | IoError | Damaged Load() {
+        own = LayoutFrom(Own) else {
+            NoKey n => throw n.Why
+        }
+
+        tree = On.Of(LayoutsTable())
+        while true {
+            bytes = tree.Get(LayoutPlace(Table, Ways.Count)) else {
+                Missing => return
+            }
+
+            stored = LayoutFrom(bytes) else {
+                NoKey n => return Damaged(tree.Top.Ref.Page, "a layout of a table, here or under this page: {n.Why}")
+            }
+
+            Ways.Add(WayTo(stored, own, Table, ""))
+            if bytes == Own {
+                Number = Ways.Count - 1
+            }
+        }
+    }
+
+    // Puts the layout of `T` with the table's, where it is not there. Rows in it can be written then.
+    pub void | Stopped | IoError | Damaged Keep() {
+        Load() else {
+            Misfit => throw "a table whose rows have two types"
+        }
+
+        if Number >= 0 {
+            return
+        }
+
+        if Ways.Count == Large() {
+            throw "a table with {Large()} layouts takes no other one"
+        }
+
+        On.Of(LayoutsTable()).Put(LayoutPlace(Table, Ways.Count), Own)
+        Load() else {
+            Misfit => throw "a type that does not fit itself"
+        }
+    }
+}
+
+// The rows of this table as the type `T` has them, or the field that does not fit the rows it has.
+TypedRows<T> | Misfit | IoError | Damaged RowsIn<T>(Tables on, string table) {
+    const assert(T.Kind == TypeKind.Data, "{T} is no row: a row is a data type")
+    rows = TypedRows<T>(on, table, LayoutBytes<T>())
+    rows.Load()
+    return rows
+}

@@ -1,0 +1,23 @@
+// expect: output
+// | 7
+// | 1
+// | 8
+// allow: keywords
+// rules: J7
+
+data K(int n)
+
+// the template's `K` is its own: the block of the use reads the file's `K`, as a type and as a constructor, while the
+// template's is `int` there; after the use `K` is the file's as everywhere
+keyword keep <type K> <K x> <block body> {
+    List<K> xs = [x]
+    body
+    print(xs.Count)
+}
+
+keep 5 {
+    K k = K(7)
+    print(k.n)
+}
+K after = K(8)
+print(after.n)

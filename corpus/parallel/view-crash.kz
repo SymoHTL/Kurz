@@ -1,0 +1,9 @@
+// expect: throws index-out-of-range at 9
+// rules: Z14
+
+xs = [0, 1]
+ys = [10]
+
+// a body's exception is the caller's own, at the line of the clause that crashes, which is not the line where the query begins
+print(from i in xs.Parallel()
+      select ys[i])

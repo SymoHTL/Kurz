@@ -1,0 +1,18 @@
+// expect: throws deadlock at 18
+// rules: U67
+
+// nothing is left to run that could open the gate
+actor Gate {
+    mut bool open = false
+
+    pub void Pass() when open {
+        print("passed")
+    }
+
+    pub void Open() {
+        open = true
+    }
+}
+
+gate = spawn Gate()
+gate.Pass()

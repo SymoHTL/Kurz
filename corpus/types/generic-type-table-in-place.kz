@@ -1,0 +1,47 @@
+// expect: output
+// | User { Name = Ann, Age = 41 }
+// | User { Name = Ann, Age = 40 }
+// | 2
+// | true
+// | [User { Name = Bob, Age = 30 }]
+// rules: D16, T19
+
+data Table<K, T>((K) => string Text, Map<string, int> At, List<T> Rows) {
+    pub mut void Put(K key, T row) {
+        text = Text(key)
+        at = At[text]
+        if at == null {
+            At[text] = Rows.Count
+            Rows.Add(row)
+            return
+        }
+
+        Rows[at] = row
+    }
+
+    pub T? Get(K key) {
+        at = At[Text(key)]
+        return at == null ? null : Rows[at]
+    }
+
+    pub mut void DropFirst() {
+        Rows.RemoveAt(0)
+    }
+
+    pub int Count() => Rows.Count
+}
+
+data User(string Name, int Age)
+data Shop(Table<int, User> Users)
+
+mut shop = Shop(Table<int, User>(k => "n{k}", Map<string, int>(), List<User>()))
+shop.Users.Put(7, User("Ann", 40))
+shop.Users.Put(8, User("Bob", 30))
+before = shop
+shop.Users.Put(7, User("Ann", 41))
+print(shop.Users.Get(7))
+print(before.Users.Get(7))
+print(shop.Users.Count())
+print(shop.Users.Get(9) == null)
+shop.Users.DropFirst()
+print(shop.Users.Rows)

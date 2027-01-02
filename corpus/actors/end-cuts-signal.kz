@@ -1,0 +1,33 @@
+// expect: output
+// | ActorGone
+// | -1
+// rules: U13, U19, S37
+
+// a call waits on a message that waits for a signal, and the supervisor of the actor that runs it crashes: the message stops where
+// it waits, and the call raises `actor-gone`
+actor Watcher {
+    pub int Next() => Environment.NextSignal().Number
+}
+
+actor Boss {
+    pub Watcher Make() => spawn Watcher()
+
+    pub void Falls() {
+        Environment.Sleep(50ms)
+        throw "the boss falls"
+    }
+}
+
+boss = spawn Boss() on crash stop
+watcher = boss.Make()
+got = attempt {
+    send boss.Falls()
+    return watcher.Next()
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        -1
+    }
+}
+
+print(got)

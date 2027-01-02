@@ -1,0 +1,79 @@
+// expect: output
+// | a name: true
+// | a name, falling: true
+// | a number of few values: true
+// | a number of few values, falling: true
+// | a number of many values: true
+// | a number of many values, falling: true
+// | a `ulong`, falling: true
+// | a letter: true
+// | an enum, falling: true
+// | the first of them: true
+// rules: Q4
+
+enum Level { Low = 1, Mid = 5, High = 9 }
+
+data Row(int Id, string Name, int Near, int Far, ulong Wide, char Letter, Level Level)
+
+ulong Drawn(mut ulong state) {
+    state = state *% 6364136223846793005UL +% 1442695040888963407UL
+    return state >> 33
+}
+
+List<Row> Rows(int count) {
+    letters = ['a', 'é', 'z', 'b', '界']
+    levels = [Level.High, Level.Low, Level.Mid]
+    names = ["", "a", "ab", "name number 1", "name number 2", "a name that goes on 1", "a name that goes on 2", "a name\0"]
+    mut state = 3UL
+    mut rows = List<Row>()
+    for i in 0..<count {
+        n = int(Drawn(mut state) % 1000000UL)
+        far = int(Drawn(mut state)) - 1073741824
+        rows.Add(Row(i, names[n % 8], n % 11 - 5, far, ulong(n % 7) +% 18446744073709551612UL, letters[n % 5], levels[n % 3]))
+    }
+
+    return rows
+}
+
+// whether the rows the ids name stand in the order `before` gives, those it does not tell apart in the order of the list
+bool InOrder(List<int> ids, List<Row> rows, (Row, Row) => bool before) {
+    mut i = 1
+    while i < ids.Count {
+        a = rows[ids[i - 1]]
+        b = rows[ids[i]]
+        if before(b, a) || (!before(a, b) && a.Id > b.Id) {
+            return false
+        }
+
+        i = i + 1
+    }
+
+    return ids.Count == rows.Count
+}
+
+mut held = [true, true, true, true, true, true, true, true, true, true]
+for count in [0, 1, 2, 20, 21, 300] {
+    rows = Rows(count)
+    names = from r in rows order by r.Name select r.Id
+    held[0] = held[0] && InOrder(names, rows, (a, b) => a.Name < b.Name)
+    held[1] = held[1] && InOrder(from r in rows order by r.Name descending select r.Id, rows, (a, b) => a.Name > b.Name)
+    held[2] = held[2] && InOrder(from r in rows order by r.Near select r.Id, rows, (a, b) => a.Near < b.Near)
+    held[3] = held[3] && InOrder(from r in rows order by r.Near descending select r.Id, rows, (a, b) => a.Near > b.Near)
+    held[4] = held[4] && InOrder(from r in rows order by r.Far select r.Id, rows, (a, b) => a.Far < b.Far)
+    held[5] = held[5] && InOrder(from r in rows order by r.Far descending select r.Id, rows, (a, b) => a.Far > b.Far)
+    held[6] = held[6] && InOrder(from r in rows order by r.Wide descending select r.Id, rows, (a, b) => a.Wide > b.Wide)
+    held[7] = held[7] && InOrder(from r in rows order by r.Letter select r.Id, rows, (a, b) => a.Letter < b.Letter)
+    held[8] = held[8] && InOrder(from r in rows order by r.Level descending select r.Id, rows, (a, b) => a.Level > b.Level)
+    held[9] = held[9] && (from r in rows order by r.Name select r.Id take 5) == names[0..<(count < 5 ? count : 5)]
+}
+
+print("a name: {held[0]}")
+print("a name, falling: {held[1]}")
+print("a number of few values: {held[2]}")
+print("a number of few values, falling: {held[3]}")
+print("a number of many values: {held[4]}")
+print("a number of many values, falling: {held[5]}")
+print("a `ulong`, falling: {held[6]}")
+print("a letter: {held[7]}")
+print("an enum, falling: {held[8]}")
+print("the first of them: {held[9]}")

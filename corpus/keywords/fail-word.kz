@@ -1,0 +1,8 @@
+// expect: error keyword-redefined at 6
+// allow: keywords
+// rules: J9
+
+// `fail c` is a statement (U72), so that no keyword has its word
+keyword fail <int n> {
+    print(n)
+}

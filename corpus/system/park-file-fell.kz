@@ -1,0 +1,122 @@
+// expect: output
+// | read 1 k
+// | CalleeCrashed
+// | done
+// | read running: 2 descriptors more
+// | read ended: 0 descriptors more
+// system: linux
+// threads: 1
+// rules: S5, U21
+
+// `Napper` crashes while its read of a FIFO runs on the pool of threads for blocking calls (S10), as in
+// `system/park-file-crash.kz`: the free of its heap closes the file its frame held (S5), and the close waits for the end of the
+// read, which the fall puts among the cut calls, so that the descriptor stays open, beside the top-level code's end of the FIFO,
+// while the read runs, and is closed once the top-level code's write ends it. `Reader`'s read first makes the pool, whose
+// descriptor stands on both sides of each count. The count after the read's end is taken again every 10 milliseconds, for at
+// most 5 seconds, while it differs from the count before, since the pool's thread closes the descriptor at the read's end.
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Child {
+    pub void Boom() {
+        throw "boom"
+    }
+}
+
+actor Napper {
+    pub int Outer() {
+        f = File.Open("park-file-fell") else {
+            IoError e => return -1
+        }
+
+        child = spawn Child() on crash escalate
+        send child.Boom()
+        mut buffer = Bytes()
+        n = f.Read(mut buffer, 1) else {
+            IoError e => return -2
+        }
+
+        return n
+    }
+}
+
+actor Caller(Napper N) {
+    pub void Go() {
+        print(N.Outer())
+    }
+
+    pub string Done() => "done"
+}
+
+actor Reader {
+    pub string Read() {
+        f = File.Open("park-file-fell.txt") else {
+            IoError e => return "open {e.Kind}"
+        }
+
+        mut buffer = Bytes()
+        n = f.Read(mut buffer, 1) else {
+            IoError e => return "read {e.Kind}"
+        }
+
+        return "read {n} {Text(buffer)}"
+    }
+}
+
+int Count() {
+    names = Directory.List("/proc/self/fd") else {
+        IoError e => return -1
+    }
+
+    return names.Count
+}
+
+int Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more != 0 && tries < 500 {
+        Environment.Sleep(10ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
+void | IoError | ExitError Main() {
+    k = File.Create("park-file-fell.txt")
+    k.Write("k".Bytes)
+    k.Close()
+    Command.New("mkfifo").Arg("park-file-fell").Status()
+    reader = spawn Reader()
+    print(reader.Read())
+    napper = spawn Napper()
+    c = spawn Caller(napper) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    before = Count()
+    send c.Go()
+    w = File.Create("park-file-fell")
+    print(c.Done())
+    print("read running: {Count() - before} descriptors more")
+    w.Write("x".Bytes)
+    w.Close()
+    print("read ended: {Settled(before)} descriptors more")
+    File.Delete("park-file-fell")
+    File.Delete("park-file-fell.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

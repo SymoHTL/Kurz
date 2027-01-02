@@ -1,0 +1,196 @@
+// Classes that derive from another (K6, K7, K10, K11, K13 to K17).
+
+string Pets() => "class Animal(string Name) \{\n    pub virtual string Sound() => \"...\"\n    pub string Say() => Sound()\n}\nclass Dog(int Legs) : Animal \{\n    pub override string Sound() => \"woof\"\n}\n"
+
+test "a value of a class another derives from is the pair of an address and a table, one of a class none derives from an address (K6)" {
+    program = "{Pets()}Animal a = Dog(\"rex\", 4)\nprint(a.Name)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "%stage1.obj = type [2 x ptr]\n"))
+    check(Writes(program, "%\"stage1.d.Animal\" = type %stage1.obj\n"))
+    check(Writes(program, "%\"stage1.d.Dog\" = type ptr\n"))
+    // the base's fields first, then its own
+    check(Writes(program, "%\"stage1.b.Dog\" = type \{ i64, %kz.str, i32 }\n"))
+    // no class derives from another: no pair and no table
+    check(!Writes("class Dog(int Legs)\nprint(Dog(4).Legs)\n", "stage1.obj") && !Writes("class Dog(int Legs)\nprint(Dog(4).Legs)\n", "stage1.table"))
+}
+
+test "a class with empty parentheses derives from another and gives its base arguments (K1, K6)" {
+    check(Verdict("class A(int X) \{\n    pub int Get() => X\n}\nclass B() : A(1) \{\n    pub int One() => 1\n}\nprint(B().Get() + B().One())\n") == "ok true")
+}
+
+test "a `virtual` method is called through the table, another one directly (K7)" {
+    program = "{Pets()}Animal a = Dog(\"rex\", 4)\nprint(a.Say())\n"
+    check(Writes(program, "ptr @\"f.Dog.Sound.6\""))
+    check(!Writes(program, "call %kz.str @\"f.Animal.Sound.2\""))
+    check(Writes(program, "call %kz.str @\"f.Animal.Say.3\""))
+}
+
+test "an instance goes where one of its base stands, and never the other way (K6, T1)" {
+    check(Verdict("{Pets()}Dog d = Animal(\"x\")\nprint(d.Name)\n") == "8 type-mismatch")
+    check(Verdict("{Pets()}mut all = [Dog(\"x\", 1)]\nall.Add(Animal(\"y\"))\nprint(all.Count)\n") == "9 type-mismatch")
+    check(Verdict("{Pets()}mut all = List<Animal>()\nall.Add(Dog(\"x\", 1))\nprint(all[0].Say())\n") == "ok true")
+    check(Verdict("{Pets()}Animal? Get() => Dog(\"x\", 1)\nprint(Get()?.Name ?? \"-\")\n") == "ok true")
+    check(Verdict("{Pets()}print(Dog(\"x\", 1).Tail)\n") == "8 unknown-name")
+}
+
+test "a method against the one of its base: `virtual`, `override` and one result (K7)" {
+    base = "class A(int X) \{\n    pub virtual int F(int a) => a\n    pub int G(int a) => a\n    pub int P => X\n}\n"
+    check(Verdict("{base}class B(int Y) : A \{\n    pub int F(int a) => 1\n}\nprint(1)\n") == "7 hides-member")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub override int G(int a) => 1\n}\nprint(1)\n") == "7 override-without-virtual")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub override int F(string a) => 1\n}\nprint(1)\n") == "7 override-without-virtual")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub override long F(int a) => 1\n}\nprint(1)\n") == "7 override-return-type")
+    // the word before a parameter is of the signature: a call through the base hands over what the base's method says
+    words = "class A(int X) \{\n    pub virtual int F(List<int> xs, move List<int> ys, mut int n) => 1\n}\n"
+    check(Verdict("{words}class B(int Y) : A \{\n    pub override int F(List<int> xs, move List<int> ys, mut int n) => 2\n}\nprint(1)\n") == "ok true")
+    check(Verdict("{words}class B(int Y) : A \{\n    pub override int F(move List<int> xs, move List<int> ys, mut int n) => 2\n}\nprint(1)\n") == "5 override-without-virtual")
+    check(Verdict("{words}class B(int Y) : A \{\n    pub override int F(List<int> xs, List<int> ys, mut int n) => 2\n}\nprint(1)\n") == "5 override-without-virtual")
+    check(Verdict("{words}class B(int Y) : A \{\n    pub override int F(List<int> xs, move List<int> ys, int n) => 2\n}\nprint(1)\n") == "5 override-without-virtual")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub int P(int a) => 1\n}\nprint(1)\n") == "7 hides-member")
+    check(Verdict("{base}class B(int P) : A\nprint(1)\n") == "6 hides-member")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub int X() => 1\n}\nprint(1)\n") == "7 redeclared")
+    check(Verdict("class A(int X) \{\n    pub override int F() => 1\n}\nprint(1)\n") == "2 override-without-virtual")
+    // a private method of the base is no method the class sees, and is called in the base alone (F9)
+    check(Verdict("class A(int X) \{\n    int H() => X\n    pub int T() => H()\n}\nclass B(int Y) : A \{\n    pub int H() => Y\n}\nprint(B(1, 2).T() + B(1, 2).H())\n") == "ok true")
+    check(Verdict("class A(int X) \{\n    int H() => X\n}\nclass B(int Y) : A\nprint(B(1, 2).H())\n") == "5 not-visible")
+}
+
+test "a field named as one of the base is that field, or `base-field-clash` (K11, K16, K17)" {
+    check(Verdict("class A(string N)\nclass B(int N) : A\nprint(1)\n") == "2 base-field-clash")
+    check(Verdict("class A(string N, int M)\nclass B(int M) : A\nprint(1)\n") == "2 base-field-clash")
+    check(Verdict("class A(string N)\nclass B(string N) : A(\"x\")\nprint(1)\n") == "2 base-field-clash")
+    check(Verdict("class A(string N)\nclass B(string N, int M) : A(N)\nprint(B(\"x\", 1).N)\n") == "ok true")
+    check(Writes("class A(string N)\nclass B(string N, int M) : A(N)\nprint(B(\"x\", 1).N)\n", "%\"stage1.b.B\" = type \{ i64, %kz.str, i32 }\n"))
+    // K14: a base with a constructor in its body takes its field from the fields between its parentheses alone
+    body = "class A(int X, int Y) \{\n    pub A(int n) : this(n, n) \{ }\n}\n"
+    check(Verdict("class A(int X) \{\n    pub A() : this(0) \{ }\n}\nclass B(int X) : A(X)\nprint(B(1).X)\n") == "ok true")
+    check(Verdict("{body}class B(int Y, int X, int Z) : A(X, Y)\nclass D(int N) : A(N)\nprint(B(1, 2, 3).X)\nprint(D(4).Y)\n") == "ok true")
+    check(Verdict("{body}class B(int Y, int X, int Z) : A(X, Y)\nclass C(int X) : A(X)\nprint(1)\n") == "5 base-field-clash")
+    check(Verdict("{body}class B(int X, int Y) : A(Y, X)\nprint(B(1, 2).X)\n") == "4 base-field-clash")
+    check(Verdict("class A(int X) \{\n    pub A() : this(0) \{ }\n}\nclass B(int X) : A()\nprint(B(1).X)\n") == "4 base-field-clash")
+}
+
+test "a constructor of the base runs before the class's own (K10, K14)" {
+    check(Verdict("class A(string N)\nclass B : A\nprint(1)\n") == "2 argument-mismatch")
+    check(Verdict("class A(string N)\nclass B : A \{\n    pub B() \{ }\n}\nprint(1)\n") == "3 argument-mismatch")
+    check(Verdict("class A(string N)\nclass B : A \{\n    pub B() : base(\"x\") \{ }\n}\nprint(B().N)\n") == "ok true")
+    check(Verdict("class A \{\n    pub A(int n) \{\n        print(n)\n    }\n}\nclass B(int M) : A\nprint(1)\n") == "6 no-primary-constructor")
+    // K14: the implied `base()` of a class in between, before the short form of the class under it
+    check(Verdict("class A(string S)\nclass B : A \{\n}\nclass C(int N) : B\nprint(1)\n") == "2 argument-mismatch")
+    check(Verdict("class A(string S = \"a\")\nclass B : A \{\n}\nclass C(int N) : B\nprint(1)\n") == "4 no-primary-constructor")
+    check(Verdict("class A(string S)\nclass B : A \{\n}\nclass C(int N) equal by M\nprint(1)\n") == "2 argument-mismatch")
+    check(Verdict("class A \{\n    A(int n) \{\n        print(n)\n    }\n}\nclass B : A \{\n    pub B() : base(1) \{ }\n}\nprint(1)\n") == "7 not-visible")
+    check(Verdict("class A(string N)\nclass B(int M) : A(M)\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class A(string N)\nclass B(int M) : A(\"a\", \"b\")\nprint(1)\n") == "2 argument-mismatch")
+    check(Verdict("class A(string N)\nclass B(int M) : A\nprint(B(\"a\").M)\n") == "3 argument-mismatch")
+    // F13: the arguments that fit none of several constructors, by a text that names the class and not the call's form
+    several = "class A(string N) \{\n    pub A(int n) : this(\"\{n}\") \{ }\n}\n"
+    for call in ["class B(bool M) : A(M)", "class B : A \{\n    pub B() : base(true) \{ }\n}"] {
+        check(ErrorText("{several}{call}\nprint(1)\n").Contains("the call fits none of the forms of `A` (F13):\n  `A(string N)`: argument 1 is a `bool`"))
+    }
+
+    check(ErrorText("{several}print(A(true).N)\n").Contains("the call fits none of the forms of `A` (F13):\n  `A(string N)`: argument 1 is a `bool`"))
+}
+
+test "two instances are equal where their classes are one and its fields that count are equal (K13, K15)" {
+    program = "class A(string N)\nclass B(int M) : A\nbool Same(A a, A b) => a == b\nprint(Same(B(\"x\", 1), A(\"x\")))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "ptr @\"stage1.equal.B\""))
+    // a class that compares by identity holds no comparison
+    check(Writes("class A(mut string N)\nclass B(int M) : A\nbool Same(A a, A b) => a == b\nprint(Same(B(\"x\", 1), A(\"x\")))\n", "@\"stage1.table.B\" = internal constant [3 x ptr] [ptr @\"stage1.last.B\", ptr null, ptr null]\n"))
+    // one beside one of its base, and never two of sibling classes
+    check(Verdict("class A(string N)\nclass B(int M) : A\nprint(B(\"x\", 1) == A(\"x\"))\nprint(A(\"x\") != B(\"x\", 1))\n") == "ok true")
+    check(Verdict("class A(string N)\nclass B(int M) : A\nclass C(int K) : A\nprint(B(\"x\", 1) == C(\"x\", 1))\n") == "4 type-mismatch")
+    // one that may be `null` beside one of the other class, on either side
+    may = "class A(int N)\nclass B(int M) : A\nB? None() => null\nA? a = B(1, 2)\nb = B(1, 2)\nB? c = b\n"
+    check(Verdict("{may}print(a == b)\nprint(b == a)\nprint(c == a)\nprint(None() == A(1))\nprint(A(1) != None())\nprint(None() == a)\n") == "ok true")
+    check(Verdict("class A(int N)\nclass B(int M) : A\nA? a = B(1, 2)\nb = B(1, 2)\nif a == b \{\n    print(a.N)\n}\n") == "ok true")
+    check(Verdict("class A(int N)\nclass B(int M) : A\nclass C(int K)\nB? b = B(1, 2)\nprint(b == C(1))\n") == "5 type-mismatch")
+    check(Verdict("class A(string N)\nclass B(Map<string, int> M) : A\nbool Same(A a, A b) => a == b\nprint(1)\n") == "3 type-mismatch")
+    check(Verdict("class A(string N) equal by N\nclass B(int M) : A equal by Q\nprint(1)\n") == "2 equal-by-unknown")
+    // under a base with fields and no clause, whose fields K13 leaves open, and not under one without fields or with a clause
+    check(Verdict("class A(mut string N)\nclass B(int M) : A equal by M\nprint(B(\"x\", 1) == B(\"y\", 1))\n") == "2 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A equal by M\nprint(B(1, 1) == B(2, 1))\n") == "2 not supported")
+    check(Verdict("class A(string N) equal by N\nclass B(int M) : A equal by M\nprint(B(\"x\", 1) == B(\"y\", 1))\n") == "ok true")
+    check(Verdict("class A \{\n    pub int One() => 1\n}\nclass B(int M) : A() equal by M\nprint(B(1) == B(1))\n") == "ok true")
+}
+
+test "a release of a class no program makes an instance of has the lists it works off (R1)" {
+    program = "class A(string N)\nclass B(int M) : A\nMap<string, A> m = Map<string, A>()\nprint(m.Count)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"stage1.drain\"() \{\n"))
+}
+
+test "a `weak` reference to a class with derived ones is the pair, let go of by the table's own function, which stands there where one can point at the chain (R3, K6)" {
+    kin = "class A(int N) \{\n    pub virtual int F() => N\n}\nclass B(int M) : A \{\n    pub override int F() => M\n}\nclass C(mut weak A? P)\n"
+    program = "{kin}b = B(1, 2)\nc = C(b)\nprint(c.P?.F() ?? 0)\nprint(c.P == null)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "%\"stage1.d.A\" = type %stage1.obj\n"))
+    check(Writes(program, "@\"stage1.table.B\" = internal constant [5 x ptr] [ptr @\"stage1.last.B\", ptr @\"stage1.equal.B\", ptr null, ptr @\"stage1.unweak.B\", ptr @\"f.B.F."))
+    check(WritesWithin(program, "define internal void @\"stage1.release.weak A?\"(%\"stage1.d.A\" %a0) ", ", i64 3\n"))
+    check(WritesWithin(program, "define internal void @\"stage1.unweak.B\"(ptr %a0) ", " = getelementptr %\"stage1.b.B\", ptr null, i32 1\n"))
+    check(Writes(program, " = call ptr @\"stage1.upgrade.weak A?\"(ptr %"))
+    // without `weak` the table has no such entry, and the method stands where it stood
+    plain = "class A(int N) \{\n    pub virtual int F() => N\n}\nclass B(int M) : A \{\n    pub override int F() => M\n}\nA a = B(1, 2)\nprint(a.F())\n"
+    check(Writes(plain, "@\"stage1.table.B\" = internal constant [4 x ptr] [ptr @\"stage1.last.B\", ptr @\"stage1.equal.B\", ptr null, ptr @\"f.B.F."))
+    check(!Writes(plain, "stage1.unweak."))
+    // what the reference reads as
+    check(Verdict("{kin}c = C(null)\nprint(c.P.N)\n") == "9 nullable-unchecked")
+    check(Verdict("{kin}c = C(B(1, 2))\nprint(match c.P \{\n    B b => b.M\n    A a => a.N\n    null => 0\n})\n") == "ok true")
+    check(Verdict("{kin}class D(int X)\nc = C(D(1))\nprint(c.P == null)\n") == "9 type-mismatch")
+    // a loop's variable holds the pair the read gave
+    loop = "{kin}List<weak A?> xs = [B(1, 2)]\nfor x in xs \{\n    print(x?.F() ?? 0)\n}\n"
+    check(Verdict(loop) == "ok true")
+    check(WritesWithin(loop, "define internal void @kz.main()", "  store %\"stage1.u.A|null\" %"))
+    check(Verdict("{kin}actor E \{\n    pub int Sum(C held) => held.P?.F() ?? 0\n}\nc = C(null)\ne = spawn E()\nprint(e.Sum(copy c))\n") == "ok true")
+}
+
+test "what stage 1 does not read of a class that derives from another is said so (K6, K7, R3, C4)" {
+    check(Verdict("class B(int M) : A\nprint(1)\n") == "1 unknown-name")
+    // a private `virtual` method, which no derived class sees
+    check(Verdict("class A \{\n    virtual int F() => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data A(int N)\nclass B(int M) : A\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N) : B\nclass B(int M) : A\nprint(1)\n") == "1 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A, C\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("class A(int N)\nclass C(int K)\nclass B(int M) : A, C\nprint(1)\n") == "3 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A \{\n    int Z = 1\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("class A(int N) \{\n    pub static int Z() => 1\n}\nclass B(int M) : A\nprint(1)\n") == "2 not supported")
+    // F12: a `Text` with other parameters above it is another method
+    check(Verdict("class A(int N) \{\n    pub string Text(int a) => \"a\"\n}\nclass B(int M) : A \{\n    pub string Text() => \"b\"\n}\nprint(1)\n") == "ok true")
+    check(Verdict("class A(int N) \{\n    virtual int F() => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N) \{\n    pub virtual override int F() => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("interface A \{\n    int F()\n}\nclass B(int M) : A \{\n    pub int F() => M\n}\nclass C(weak A? P)\nprint(1)\n") == "7 not supported")
+    check(Verdict("class A \{\n    pub A() \{\n        F()\n    }\n    pub void F() \{\n        print(1)\n    }\n}\nclass B : A\nprint(1)\n") == "3 not supported")
+}
+
+test "methods of one name in a chain are picked by their arguments, and each is overridden, hidden and implemented by one of its parameters (F12, K7)" {
+    base = "class A(int N) \{\n    pub virtual int F() => N\n    pub virtual int F(int a) => N + a\n    pub int F(string s) => 1\n}\n"
+    check(Writes("{base}class B(int M) : A \{\n    pub int G() => 1\n}\nprint(B(1, 2).F(\"a\"))\n", "call i32 @\"f.A.F.4\""))
+    check(Verdict("{base}class B(int M) : A \{\n    pub override int F(int a) => M * a + F()\n}\nprint(B(1, 2).F(4) + B(1, 2).F())\n") == "ok true")
+    check(Verdict("{base}class B(int M) : A \{\n    pub int F(bool b) => 1\n}\nprint(B(1, 2).F(true) + B(1, 2).F(4))\n") == "ok true")
+    check(Verdict("{base}class B(int M) : A \{\n    pub int F(int a) => 1\n}\nprint(1)\n") == "7 hides-member")
+    check(Verdict("{base}class B(int M) : A \{\n    pub override int F(string s) => 1\n}\nprint(1)\n") == "7 override-without-virtual")
+    check(Verdict("{base}class B(int M) : A \{\n    pub override int F(bool b) => 1\n}\nprint(1)\n") == "7 override-without-virtual")
+    check(Verdict("{base}class B(int M) : A \{\n    pub override string F(int a) => \"b\"\n}\nprint(1)\n") == "7 override-return-type")
+    check(Verdict("{base}class B(int M) : A \{\n    pub int F => 1\n}\nprint(1)\n") == "7 hides-member")
+    check(Verdict("{base}print(A(1).F(true))\n") == "6 argument-mismatch")
+    // K6: a class implements each of an interface's
+    face = "interface S \{\n    int F()\n    int F(int a)\n}\n"
+    check(Verdict("{face}class C : S \{\n    pub int F() => 1\n    pub int F(int a) => a\n}\nS s = C()\nprint(s.F(2) + s.F())\n") == "ok true")
+    check(Verdict("{face}class C : S \{\n    pub int F() => 1\n    pub int F(string a) => 2\n}\nprint(1)\n") == "5 missing-member")
+    check(Verdict("interface S \{\n    int F(int a)\n    string F(int b)\n}\nprint(1)\n") == "3 duplicate-function")
+}
+
+test "a `prot` method is seen in its class and the ones derived from it, on a value of the calling class or of one derived from that (F9)" {
+    base = "class A(int N) \{\n    prot int F() => N\n    pub int G() => F()\n}\nclass B(int M) : A \{\n    pub int H() => F() + this.F() + M\n"
+    check(Verdict("{base}}\nprint(B(1, 2).H())\nprint(A(1).G())\n") == "ok true")
+    check(Verdict("{base}}\nprint(A(1).F())\n") == "8 not-visible")
+    check(Verdict("{base}    pub int Of(B b) => b.F()\n}\nprint(B(1, 2).Of(B(3, 4)))\n") == "ok true")
+    check(Verdict("{base}    pub int Of(C c) => c.F()\n}\nclass C(int K) : B\nprint(B(1, 2).Of(C(3, 4, 5)))\n") == "ok true")
+    // through a value of the base, which the C# compiler does not read either
+    check(Verdict("{base}    pub int Of(A a) => a.F()\n}\nprint(B(1, 2).Of(A(3)))\n") == "7 not supported")
+    own = "class A(int N) \{\n    prot T Pick<T>(T a) => a\n}\n"
+    check(Verdict("{own}class B(int M) : A \{\n    pub int G() => Pick(4) + this.Pick(5)\n    pub int Of(B b) => b.Pick(6)\n}\nprint(B(1, 2).G() + B(1, 2).Of(B(3, 4)))\n") == "ok true")
+    check(Verdict("{own}print(A(1).Pick(2))\n") == "4 not-visible")
+    check(Verdict("class A(int N) \{\n    prot virtual int F() => N\n    pub int G() => F()\n}\nclass B(int M) : A \{\n    prot override int F() => M\n}\nprint(B(1, 2).G())\n") == "ok true")
+    check(Verdict("class A(int N) \{\n    prot prot int F() => N\n}\nprint(1)\n") == "2 syntax")
+}

@@ -1,0 +1,13 @@
+// expect: error type-mismatch at 6
+// rules: T19, M9
+
+// nothing in the signature says that a `K` can be a key of a map: `Distinct<K: Key>` does
+int Distinct<K>(List<K> items) {
+    mut seen = Map<K, bool>()
+    for item in items {
+        seen[item] = true
+    }
+    return seen.Count
+}
+
+print(Distinct(["a", "b", "a"]))

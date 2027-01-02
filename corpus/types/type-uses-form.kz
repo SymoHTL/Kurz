@@ -1,0 +1,9 @@
+// expect: error syntax at 7
+// rules: T33
+
+data Table<K, V>(string Name)
+data Shop(Table<int, string> Names)
+
+int Tables<T>(T row) => Table.Uses.Count(t => t)
+
+print(Tables(1))

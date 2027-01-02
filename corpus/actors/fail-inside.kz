@@ -1,0 +1,35 @@
+// expect: output
+// | 1
+// | CalleeCrashed
+// | 0 calls
+// rules: U72, U10
+
+// a call inside the actor is no message: the crash is one of the code that made the call, so that the actor crashes and stands anew
+actor Runner {
+    mut int calls = 0
+
+    pub int Run(int n) {
+        calls = calls + 1
+        return attempt {
+            if n < 0 {
+                throw "no {n}"
+            }
+
+            return n
+        } else {
+            Crashed c => fail c
+        }
+    }
+
+    pub int Twice(int n) => Run(n) + Run(-n)
+
+    pub int Calls() => calls
+}
+
+runner = spawn Runner()
+print(runner.Run(1))
+twice = attempt { "{runner.Twice(1)}" } else {
+    Crashed c => "{c.Reason.Kind}"
+}
+print(twice)
+print("{runner.Calls()} calls")

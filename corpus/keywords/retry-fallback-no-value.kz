@@ -1,0 +1,11 @@
+// expect: error syntax at 8
+// rules: J14
+
+// a body with a value beside a fallback with none: the fallback's call has a `void` success where the body's type is used, at that call
+x = retry 2 {
+    5
+} else {
+    print(0)
+}
+
+print(x)

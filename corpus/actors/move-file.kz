@@ -1,0 +1,37 @@
+// expect: output
+// | one
+// | took 4 of 8
+// | rest two
+// rules: U12
+
+// an open file goes into an actor with its position and with the bytes that were read of it and not taken
+actor Journal(File Log) {
+    pub string | IoError Rest() {
+        mut got = Bytes()
+        mut n = 1
+        while n > 0 {
+            n = Log.Read(mut got, 100)
+        }
+
+        return string.FromUtf8Lossy(got)
+    }
+}
+
+void | IoError Main() {
+    path = "move-file.txt"
+    File.WriteAll(path, "one\ntwo\n".Bytes)
+    file = File.Open(path)
+    mut head = Bytes()
+    file.Fill(mut head)
+    print(string.FromUtf8Lossy(head).Split("\n")[0])
+    file.Consume(4)
+    print("took 4 of {head.Count}")
+    journal = spawn Journal(move file) on crash stop
+    text = journal.Rest()
+    print("rest {text.Trim()}")
+    File.Delete(path)
+}
+
+Main() else {
+    IoError e => print(e)
+}

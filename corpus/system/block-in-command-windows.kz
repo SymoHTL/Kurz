@@ -1,0 +1,39 @@
+// expect: output
+// | block
+// | up: 1
+// | ended
+// system: windows
+// rules: U33
+
+// `ping` with three tries takes two seconds. The child's block runs in the top-level code's wait for it, as `block-in-command` shows on Linux
+void | IoError | ExitError Runs() {
+    Command.New("ping").Args(["-n", "3", "127.0.0.1"]).Stdout(Stdio.Null).Status()
+}
+
+actor Child {
+    pub void Fall() {
+        throw "fall"
+    }
+
+    pub int Up() => 1
+}
+
+actor Asker(Child Of) {
+    pub void Go() {
+        Environment.Sleep(200ms)
+        print("up: {Of.Up()}")
+    }
+}
+
+c = spawn Child() on crash (e) {
+    print("block")
+    restart
+}
+a = spawn Asker(c)
+send c.Fall()
+send a.Go()
+Runs() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+print("ended")

@@ -1,0 +1,21 @@
+// expect: output
+// | W
+// | R | W
+// | None
+// | R | W
+// allow: raw
+// rules: R13, D17, D19
+
+flags Access { R = 4, W = 8 }
+
+static mut Access one = Access.W
+static mut Access joined = Access.R | Access.W
+static mut Access rest = ~Access.R & ~Access.W
+
+raw {
+    print(one)
+    print(joined)
+    print(rest)
+    one = one | Access.R
+    print(one)
+}

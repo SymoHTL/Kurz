@@ -1,0 +1,99 @@
+// Each value on a page of its own, the root the places of them.
+List<PageRef> | IoError | Damaged Leaves(Pages pages) {
+    mut refs = List<PageRef>()
+    if pages.Current.Root.Page == 0L {
+        return refs
+    }
+
+    root = pages.Read(pages.Current.Root)
+    for i in 0..<Rows() {
+        refs.Add(RefAt(root, i * RefBytes()))
+    }
+
+    return refs
+}
+
+int Rows() => 6
+
+List<long> | IoError | Damaged Values(Pages pages) {
+    mut values = List<long>()
+    for r in Leaves(pages) {
+        page = pages.Read(r)
+        for i in 1..<500 {
+            if LongAt(page, i * 8) != LongAt(page, 0) {
+                return Damaged(r.Page, "a page of two commits")
+            }
+        }
+
+        values.Add(LongAt(page, 0))
+    }
+
+    return values
+}
+
+// One commit that changes one row or more. A write that fails before the commit is undone here, and one in it by the commit.
+void | Stopped | IoError | Damaged Change(Pages pages, Draws draws, long value, bool force) {
+    root = Rewritten(pages, draws, value) else {
+        IoError e => {
+            pages.Undo()
+            return e
+        }
+    }
+
+    pages.Commit(root, force)
+}
+
+// Which rows a commit writes anew: all of them where there are none, and else one that is drawn, and some more.
+List<bool> Chosen(Draws draws, bool none) {
+    mut rows = List<bool>()
+    changed = draws.Below(Rows())
+    for i in 0..<Rows() {
+        rows.Add(none || i == changed || draws.Below(3) == 0)
+    }
+
+    return rows
+}
+
+// The rows that stand after a commit of `value` over these, where `draws` stands at the place it had when `Rewritten` began.
+List<long> RowsAfter(List<long> rows, Draws draws, long value) {
+    chosen = Chosen(draws, rows.Count == 0)
+    mut after = List<long>()
+    for i in 0..<Rows() {
+        after.Add(chosen[i] ? value * 10L + long(i) : rows[i])
+    }
+
+    return after
+}
+
+// Writes some rows anew, and gives the page of all of them.
+PageRef | Stopped | IoError | Damaged Rewritten(Pages pages, Draws draws, long value) {
+    old = Leaves(pages)
+    mut refs = old
+    chosen = Chosen(draws, old.Count == 0)
+    for i in 0..<Rows() {
+        if chosen[i] {
+            mut content = Bytes()
+            for k in 0..<500 {
+                PutLong(mut content, value * 10L + long(i))
+            }
+
+            r = pages.Write(content)
+            if old.Count == 0 {
+                refs.Add(r)
+            } else {
+                pages.Drop(old[i])
+                refs[i] = r
+            }
+        }
+    }
+
+    mut root = Bytes()
+    for r in refs {
+        PutRef(mut root, r)
+    }
+
+    top = pages.Write(root)
+    pages.Drop(pages.Current.Root)
+    return top
+}
+

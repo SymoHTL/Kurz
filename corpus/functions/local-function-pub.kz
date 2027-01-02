@@ -1,0 +1,9 @@
+// expect: error syntax at 5
+// rules: F20
+
+int Run() {
+    pub int More(int n) => n + 1
+    return More(1)
+}
+
+print(Run())

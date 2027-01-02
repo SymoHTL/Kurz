@@ -1,0 +1,459 @@
+// ---- the functions on a number type (T43 to T45) -------------------------------------------------------------------------------
+
+// T43: a function on a number type, `int.Max(a, b)` or `double.Sqrt(x)`: its name, the types it stands on, `s` and `u` for the integer types with a
+// sign and without, `r` for `float` and `double` and `d` for `decimal`, the names of its parameters, of which `digits`, `n` and `bits` are an `int`,
+// `mode` is a `MidpointRounding` and every other one is a value of the type, and what it gives, "" for a value of the type.
+data MathForm(string Id, string On, string Parameters, string Gives)
+
+// Every function, one of several forms with a row for each, the rows of the C# compiler's `MathFunction.All`.
+List<MathForm> MathForms() => [
+    // T43: of every number
+    MathForm("Min", "surd", "a b", ""),
+    MathForm("Max", "surd", "a b", ""),
+    MathForm("Clamp", "surd", "x low high", ""),
+    MathForm("Abs", "srd", "x", ""),
+    MathForm("Sign", "srd", "x", "int"),
+    // T43: of a whole number
+    MathForm("Pow", "su", "x n", ""),
+    MathForm("Sqrt", "su", "x", ""),
+    MathForm("GreatestCommonDivisor", "su", "a b", ""),
+    MathForm("LeadingZeroCount", "su", "x", "int"),
+    MathForm("TrailingZeroCount", "su", "x", "int"),
+    MathForm("PopCount", "su", "x", "int"),
+    MathForm("RotateLeft", "su", "x bits", ""),
+    MathForm("RotateRight", "su", "x bits", ""),
+    // T44: rounding, and what IEEE 754 has an operation for
+    MathForm("Floor", "rd", "x", ""),
+    MathForm("Ceiling", "rd", "x", ""),
+    MathForm("Truncate", "rd", "x", ""),
+    MathForm("Round", "rd", "x", ""),
+    MathForm("Round", "rd", "x digits", ""),
+    MathForm("Round", "rd", "x mode", ""),
+    MathForm("Round", "rd", "x digits mode", ""),
+    MathForm("Sqrt", "r", "x", ""),
+    MathForm("FusedMultiplyAdd", "r", "a b c", ""),
+    MathForm("CopySign", "r", "x sign", ""),
+    MathForm("IsNaN", "r", "x", "bool"),
+    MathForm("IsInfinity", "r", "x", "bool"),
+    MathForm("IsFinite", "r", "x", "bool"),
+    // T45: what the library calculates, each `Math` and the name in std/std.kz
+    MathForm("Cbrt", "r", "x", ""),
+    MathForm("Hypot", "r", "x y", ""),
+    MathForm("Pow", "r", "x y", ""),
+    MathForm("Exp", "r", "x", ""),
+    MathForm("Exp2", "r", "x", ""),
+    MathForm("Exp10", "r", "x", ""),
+    MathForm("ExpM1", "r", "x", ""),
+    MathForm("Log", "r", "x", ""),
+    MathForm("Log2", "r", "x", ""),
+    MathForm("Log10", "r", "x", ""),
+    MathForm("LogP1", "r", "x", ""),
+    MathForm("Sin", "r", "x", ""),
+    MathForm("Cos", "r", "x", ""),
+    MathForm("Tan", "r", "x", ""),
+    MathForm("Asin", "r", "x", ""),
+    MathForm("Acos", "r", "x", ""),
+    MathForm("Atan", "r", "x", ""),
+    MathForm("Atan2", "r", "y x", ""),
+    MathForm("Sinh", "r", "x", ""),
+    MathForm("Cosh", "r", "x", ""),
+    MathForm("Tanh", "r", "x", ""),
+    MathForm("Asinh", "r", "x", ""),
+    MathForm("Acosh", "r", "x", ""),
+    MathForm("Atanh", "r", "x", "")
+]
+
+// The functions of std/std.kz that a call of these reaches, beside those the emitted code calls by a name of their own: every one of the rows of T45,
+// and the whole numbers' and the rounding's.
+List<string> MathLibrary() => ["Acos", "Acosh", "Asin", "Asinh", "Atan", "Atan2", "Atanh", "Cbrt", "Cos", "Cosh", "Divisor", "Exp", "Exp10", "Exp2", "ExpM1", "Hypot", "Log", "Log10", "Log2",
+    "LogP1", "Pow", "Power", "PowerFits", "Root", "Rounded", "RoundedAt", "RoundedSingle", "Sin", "Sinh", "Tan", "Tanh"]
+
+// T43: the forms of the function of the name on the number type, none where it has no such function.
+List<MathForm> MathOn(string type, string id) {
+    kind = type == "decimal" ? "d" : IsRealWord(type) ? "r" : IsSigned(Prim(type)) ? "s" : "u"
+    mut found = List<MathForm>()
+    for f in MathForms() {
+        if f.Id == id && f.On.Contains(kind) {
+            found.Add(f)
+        }
+    }
+
+    return found
+}
+
+// V10, T43: what to write for a member read from `Math` or `MathF`, the classes of C#'s functions, which no program has here: the function or the
+// constant of that name on the type it stands on, on two of them where it takes every number; "" for a name no type has.
+string MathInstead(string named, string member) {
+    if named != "Math" && named != "MathF" {
+        return ""
+    }
+
+    single = named == "MathF"
+    id = member == "PI" ? "Pi" : member
+    mut real = RealConstant(id, single) != null
+    mut ofWhole = false
+    for f in MathForms() {
+        if f.Id == id && f.On.Contains("r") {
+            real = true
+            ofWhole = !single && f.On.Contains("s")
+        }
+    }
+
+    if !real {
+        return ""
+    }
+
+    whole = ofWhole ? "`int.{id}` or " : ""
+    return "write {whole}`{(single ? "float" : "double")}.{id}`: the functions C# has on `{named}` stand on the type of the number (T43)"
+}
+
+// The error of a member of a number type that is no constant of it: of a function without a call (T43, F11), as `syntax`, and of any other name.
+Fail NoNumberMember(string type, Member m) {
+    if (IsIntegerWord(type) || IsRealWord(type) || type == "decimal") && MathOn(type, m.Id).Count > 0 {
+        return Fail(m.Line, "syntax", "`{type}.{m.Id}` is a function, and no value stands here (T43, F11)")
+    }
+
+    return Fail(m.Line, "unknown-name", "`{type}` has no member `{m.Id}` (V10)")
+}
+
+// T43: the type a function on the number type gives, `NoType()` where the type has none of the name.
+Type MathGives(string type, string id) {
+    forms = MathOn(type, id)
+    if forms.Count == 0 {
+        return NoType()
+    }
+
+    return Prim(forms[0].Gives == "" ? type : forms[0].Gives)
+}
+
+// T44: `double.Pi`, `double.E` and `double.Tau`, the nearest `double` to pi, to e and to twice pi, and the nearest `float` on `float`; null for
+// another name.
+double? RealConstant(string id, bool single) {
+    double? found = match id {
+        "Pi" => 3.141592653589793
+        "E" => 2.718281828459045
+        "Tau" => 6.283185307179586
+        else => null
+    }
+
+    return found != null && single ? double(float(found)) : found
+}
+
+List<Param> MathParameters(MathForm f, Type number, int line) {
+    mut parameters = List<Param>()
+    for name in f.Parameters.Split(" ") {
+        type = match name {
+            "digits" => IntType()
+            "n" => IntType()
+            "bits" => IntType()
+            "mode" => EnumType("MidpointRounding")
+            else => number
+        }
+        parameters.Add(Param(line, type, name, false))
+    }
+
+    return parameters
+}
+
+// T43 to T45: a call of a function on a number type, each argument a value of its parameter's type as at every call (T23, T7), so that a secret is
+// `type-mismatch` (H8); of `Round` the form its arguments pick (F13). As the C# emitter's `EmitMath` writes it.
+Value | Fail MathCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    number = Prim(named)
+    forms = MathOn(named, id)
+    mut form = forms[0]
+    if forms.Count > 1 {
+        mut among = List<Function>()
+        for k in 0..<forms.Count {
+            among.Add(Function(k + 1, number, id, MathParameters(forms[k], number, m.Line), Block(List<Stmt>()), true, false, Declared: -1))
+        }
+
+        form = forms[Fitting(e, Call(m.Line, id, RestOf(m)), among, 0).Line - 1]
+    }
+
+    given = CommandGiven(e, m, MathParameters(form, number, m.Line))
+    mut v = List<string>()
+    for x in given {
+        v.Add(x.Ir)
+    }
+
+    names = form.Parameters.Split(" ")
+    ir = IsDecimal(number) ? DecimalMath(e, id, names, v, m.Line) : IsReal(number) ? RealMath(e, id, names, v, number, m.Line) : IntegerMath(e, id, v, number, m.Line)
+    return Value(MathGives(named, id), ir, false)
+}
+
+// A call of LLVM's operation of the name on values of the type, which gives one of them, `last` after them.
+string MathStep(Emit e, string name, Type type, List<string> values, string last = "") {
+    ir = Ir(type)
+    full = "llvm.{name}.{(ir == "double" ? "f64" : ir == "float" ? "f32" : ir)}"
+    mut takes = List<string>()
+    mut given = List<string>()
+    for v in values {
+        takes.Add(ir)
+        given.Add("{ir} {v}")
+    }
+
+    if last != "" {
+        takes.Add("i1")
+        given.Add(last)
+    }
+
+    Use(e, full, "declare {ir} @{full}({string.Join(", ", takes)})")
+    return Got(e, "call {ir} @{full}({string.Join(", ", given)})")
+}
+
+// 1, 0 or -1 as an `int`, of two answers: whether the number is above 0, and whether it is below.
+string SignIr(Emit e, string above, string below) => Got(e, "sub i32 {Got(e, "zext i1 {above} to i32")}, {Got(e, "zext i1 {below} to i32")}")
+
+// The magnitude of a whole number: of the smallest value its own bits, which read without a sign are its magnitude.
+string MathMagnitude(Emit e, string x, Type type) => IsSigned(type) ? MathStep(e, "abs", type, [x], "i1 false") : x
+
+// The actor ends with `invalid-input`, in every build, where `outside` holds (T43, T44), by the runtime's `MathRefused`, which says what was wrong on
+// the line under the error's: `most` and `value` as it has them.
+void MathRefuse(Emit e, string outside, int most, string value, string ir, int line) {
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {outside}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    wide = ir == "i64" ? value : Got(e, "sext {ir} {value} to i64")
+    Line(e, "  call void {Fn(e, "rt.common.MathRefused.")}(i32 {most}, i64 {wide}, {Site(e, line)})")
+    Line(e, "  unreachable")
+    Open(e, ok)
+}
+
+// T43: the same for the bounds of a `Clamp`, whose low one is above the high one where `outside` holds, by `ClampRefused` with the texts of the two.
+void ClampRefuse(Emit e, string outside, string low, string high, Type type, int line) {
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {outside}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    first = ShowOf(e, Value(type, low, false))
+    second = ShowOf(e, Value(type, high, false))
+    Line(e, "  call void {Fn(e, "rt.common.ClampRefused.")}(%kz.str {first.Ir}, %kz.str {second.Ir}, {Site(e, line)})")
+    Line(e, "  unreachable")
+    Open(e, ok)
+}
+
+// A number read without a sign, in 64 bits.
+string MathWide(Emit e, string x, Type type) => Width(type) == 64 ? x : Got(e, "zext {Ir(type)} {x} to i64")
+
+// The low bits of a word, as many as the type has.
+string MathNarrow(Emit e, string x, Type type) => Width(type) == 64 ? x : Got(e, "trunc i64 {x} to {Ir(type)}")
+
+// A count of bits as an `int`.
+string MathCount(Emit e, string x, Type type) => Width(type) == 32 ? x : Got(e, "{(Width(type) == 64 ? "trunc" : "zext")} {Ir(type)} {x} to i32")
+
+// T43: a function of whole numbers. What leaves the type's range raises `overflow` in a test build and wraps in a release build (T4, T5).
+string IntegerMath(Emit e, string id, List<string> v, Type type, int line) {
+    ir = Ir(type)
+    width = Width(type)
+    signed = IsSigned(type)
+    s = signed ? "s" : "u"
+    if id == "Min" || id == "Max" {
+        return MathStep(e, "{s}{(id == "Min" ? "min" : "max")}", type, v)
+    }
+
+    if id == "Clamp" {
+        ClampRefuse(e, Got(e, "icmp {s}gt {ir} {v[1]}, {v[2]}"), v[1], v[2], type, line)
+        return MathStep(e, "{s}min", type, [MathStep(e, "{s}max", type, [v[0], v[1]]), v[2]])
+    }
+
+    if id == "Abs" {
+        if !e.Release {
+            RaiseUnless(e, Got(e, "icmp ne {ir} {v[0]}, {Limit(type, false)}"), line)
+        }
+
+        return MathMagnitude(e, v[0], type)
+    }
+
+    if id == "Sign" {
+        above = Got(e, "icmp sgt {ir} {v[0]}, 0")
+        return SignIr(e, above, Got(e, "icmp slt {ir} {v[0]}, 0"))
+    }
+
+    if id == "LeadingZeroCount" || id == "TrailingZeroCount" {
+        // 0 has as many as the type has bits
+        return MathCount(e, MathStep(e, id == "LeadingZeroCount" ? "ctlz" : "cttz", type, v, "i1 false"), type)
+    }
+
+    if id == "PopCount" {
+        return MathCount(e, MathStep(e, "ctpop", type, v), type)
+    }
+
+    if id == "RotateLeft" || id == "RotateRight" {
+        // the count modulo the width, whose power of two every one of them divides
+        turn = width == 32 ? v[1] : Got(e, "{(width == 64 ? "sext" : "trunc")} i32 {v[1]} to {ir}")
+        return MathStep(e, id == "RotateLeft" ? "fshl" : "fshr", type, [v[0], v[0], turn])
+    }
+
+    if id == "GreatestCommonDivisor" {
+        first = MathWide(e, MathMagnitude(e, v[0], type), type)
+        other = MathWide(e, MathMagnitude(e, v[1], type), type)
+        divisor = MathNarrow(e, Got(e, "call i64 {Fn(e, "std.MathDivisor.")}(i64 {first}, i64 {other})"), type)
+        if !e.Release && signed {
+            // of the smallest value and itself or 0 it is one above the largest
+            RaiseUnless(e, Got(e, "icmp sge {ir} {divisor}, 0"), line)
+        }
+
+        return divisor
+    }
+
+    if id == "Sqrt" {
+        if signed {
+            MathRefuse(e, Got(e, "icmp slt {ir} {v[0]}, 0"), -2, v[0], ir, line)
+        }
+
+        if width == 64 {
+            return Got(e, "call i64 {Fn(e, "std.MathRoot.")}(i64 {v[0]})")
+        }
+
+        // the root of a number below 2 to the 53rd rounds to no whole number above it, so that its whole part is right
+        root = MathStep(e, "sqrt", DoubleType(), [Got(e, "uitofp {ir} {v[0]} to double")])
+        return Got(e, "fptoui double {root} to {ir}")
+    }
+
+    // `Pow`
+    MathRefuse(e, Got(e, "icmp slt i32 {v[1]}, 0"), -1, v[1], "i32", line)
+    if !e.Release {
+        mut most = Limit(type, true)
+        if signed {
+            // a power below 0, of an odd exponent, reaches one further than one above
+            negative = Got(e, "icmp slt {ir} {v[0]}, 0")
+            odd = Got(e, "trunc i32 {v[1]} to i1")
+            most = Got(e, "add i64 {most}, {Got(e, "zext i1 {Got(e, "and i1 {negative}, {odd}")} to i64")}")
+        }
+
+        size = MathWide(e, MathMagnitude(e, v[0], type), type)
+        RaiseUnless(e, Got(e, "call i1 {Fn(e, "std.MathPowerFits.")}(i64 {size}, i32 {v[1]}, i64 {most})"), line)
+    }
+
+    // the low bits of a product are those of its sides' low bits
+    return MathNarrow(e, Got(e, "call i64 {Fn(e, "std.MathPower.")}(i64 {MathWide(e, v[0], type)}, i32 {v[1]})"), type)
+}
+
+// T44: the LLVM operation of a function that is one, "" for another.
+string MathOperation(string id, int count) => match id {
+    "Min" => "minimum"
+    "Max" => "maximum"
+    "Abs" => "fabs"
+    "CopySign" => "copysign"
+    "Sqrt" => "sqrt"
+    "FusedMultiplyAdd" => "fma"
+    "Floor" => "floor"
+    "Ceiling" => "ceil"
+    "Truncate" => "trunc"
+    "Round" => count == 1 ? "rint" : ""
+    else => ""
+}
+
+// T44, T45, and T43's functions of a `double` or a `float`. What the library calculates for a `float` it calculates as a `double`, whose rounding is
+// the result. `minimum` and `maximum` are IEEE 754's, which hand a NaN on and have -0 below 0, and `rint` rounds to the nearest, half to even, the
+// mode every program runs in.
+string RealMath(Emit e, string id, List<string> names, List<string> v, Type type, int line) {
+    ir = Ir(type)
+    single = type == FloatType()
+    zero = RealIr(0L)
+    infinity = "0x7FF0000000000000"
+    operation = MathOperation(id, names.Count)
+    if operation != "" {
+        return MathStep(e, operation, type, v)
+    }
+
+    if id == "Clamp" {
+        ClampRefuse(e, Got(e, "fcmp ogt {ir} {v[1]}, {v[2]}"), v[1], v[2], type, line)
+        low = Got(e, "select i1 {Got(e, "fcmp olt {ir} {v[0]}, {v[1]}")}, {ir} {v[1]}, {ir} {v[0]}")
+        return Got(e, "select i1 {Got(e, "fcmp ogt {ir} {low}, {v[2]}")}, {ir} {v[2]}, {ir} {low}")
+    }
+
+    if id == "Sign" {
+        MathRefuse(e, Got(e, "fcmp uno {ir} {v[0]}, {v[0]}"), -3, "0", "i64", line)
+        above = Got(e, "fcmp ogt {ir} {v[0]}, {zero}")
+        return SignIr(e, above, Got(e, "fcmp olt {ir} {v[0]}, {zero}"))
+    }
+
+    if id == "IsNaN" {
+        return Got(e, "fcmp uno {ir} {v[0]}, {v[0]}")
+    }
+
+    if id == "IsInfinity" || id == "IsFinite" {
+        size = MathStep(e, "fabs", type, v)
+        return Got(e, "fcmp {(id == "IsFinite" ? "olt" : "oeq")} {ir} {size}, {infinity}")
+    }
+
+    if id == "Round" && names[1] == "digits" {
+        MathRefuse(e, Got(e, "icmp ugt i32 {v[1]}, {(single ? 6 : 15)}"), single ? 6 : 15, v[1], "i32", line)
+        mode = names.Count == 3 ? v[2] : "0" // `ToEven`
+        rounded = Fn(e, single ? "std.MathRoundedSingle." : "std.MathRoundedAt.")
+        return Got(e, "call {ir} {rounded}({ir} {v[0]}, i32 {v[1]}, i32 {mode})")
+    }
+
+    mut given = List<string>()
+    for k in 0..<v.Count {
+        if names[k] == "mode" {
+            given.Add("i32 {v[k]}")
+        } else {
+            given.Add("double {(single ? Got(e, "fpext float {v[k]} to double") : v[k])}")
+        }
+    }
+
+    calculated = Fn(e, id == "Round" ? "std.MathRounded." : "std.Math{id}.")
+    result = Got(e, "call double {calculated}({string.Join(", ", given)})")
+    return single ? Got(e, "fptrunc double {result} to float") : result
+}
+
+// T44: a `decimal` rounded to so many digits after the point by the runtime.
+string RoundedDecimal(Emit e, string number, string digits, string mode) {
+    words = DecimalWords(e, number)
+    low = NewSlot(e, "i64")
+    high = NewSlot(e, "i64")
+    Line(e, "  call void {Fn(e, "rt.common.DecimalRound.")}({words}, i32 {digits}, i32 {mode}, ptr {low}, ptr {high})")
+    return DecimalHeld(e, low, high).Ir
+}
+
+// One of two `decimal`s, the first where the order of `a` and `b` stands to 0 as the condition says.
+string PickedDecimal(Emit e, string condition, string a, string b, string one, string other) {
+    holds = Got(e, "icmp {condition} i32 {DecimalOrder(e, a, b)}, 0")
+    return Got(e, "select i1 {holds}, %kz.dec {one}, %kz.dec {other}")
+}
+
+// T43, T44: a function of a `decimal`; the numbers of `MidpointRounding`'s values are C#'s, 2 `ToZero`, 3 `ToNegativeInfinity` and 4
+// `ToPositiveInfinity`.
+string DecimalMath(Emit e, string id, List<string> names, List<string> v, int line) {
+    if id == "Min" || id == "Max" {
+        return PickedDecimal(e, id == "Min" ? "sle" : "sge", v[0], v[1], v[0], v[1])
+    }
+
+    if id == "Clamp" {
+        ClampRefuse(e, Got(e, "icmp sgt i32 {DecimalOrder(e, v[1], v[2])}, 0"), v[1], v[2], DecimalType(), line)
+        least = PickedDecimal(e, "slt", v[0], v[1], v[1], v[0])
+        return PickedDecimal(e, "sgt", least, v[2], v[2], least)
+    }
+
+    if id == "Abs" {
+        // the sign alone turned off, a zero's too
+        low = DecimalLow(e, v[0])
+        return DecimalOfWords(e, low, Got(e, "and i64 {DecimalHigh(e, v[0])}, 9223372036854775807")).Ir
+    }
+
+    if id == "Sign" {
+        low = DecimalLow(e, v[0])
+        high = DecimalHigh(e, v[0])
+        digits = Got(e, "or i64 {low}, {Got(e, "and i64 {high}, 4294967295")}")
+        some = Got(e, "zext i1 {Got(e, "icmp ne i64 {digits}, 0")} to i32")
+        negative = Got(e, "icmp slt i64 {high}, 0")
+        return Got(e, "select i1 {negative}, i32 {Got(e, "sub i32 0, {some}")}, i32 {some}")
+    }
+
+    if names.Count > 1 && names[1] == "digits" {
+        MathRefuse(e, Got(e, "icmp ugt i32 {v[1]}, 28"), 28, v[1], "i32", line)
+        return RoundedDecimal(e, v[0], v[1], names.Count == 3 ? v[2] : "0")
+    }
+
+    mode = match id {
+        "Floor" => "3"
+        "Ceiling" => "4"
+        "Truncate" => "2"
+        else => names.Count == 2 ? v[1] : "0"
+    }
+    return RoundedDecimal(e, v[0], "0", mode)
+}

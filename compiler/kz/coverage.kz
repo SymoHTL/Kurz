@@ -1,0 +1,919 @@
+// ---- what `test --coverage` counts (chapter 20, Y26) ----------------------------------------------------------------------
+//
+// As the C# compiler's `Coverage.cs` has it, on LLVM's source-based coverage: the functions of the program's own files, each with its counters and the texts
+// they count, in the mapping `llvm-cov` reads. The nodes of this compiler's tree hold a line and no column, so the parser gives each text that counts a number:
+// a statement, a block, an arm, a side of `c ? a : b`, the body of a lambda and a declaration, and the emitter writes the number where its code runs. The
+// functions, their hashes and their mappings are made from the numbered texts once every file is read, and take the place of the numbers in the module's text
+// (CountersPlaced). A text is known by its place, so that one that is read twice, a hole of a string or a template at each use of its keyword, has one number.
+
+// A text with a number: the place of its first byte among the files of the program, one after another, and that after its last, whether it counts, and of the block
+// of a function how many statements its tree holds before those between its braces, its clauses among them.
+data CountedText(int Start, int End, bool Counts = false, int Front = 0)
+
+// What stands under one name in the report: a declaration that is one function (`Kind` 0); one that is none, whose lambdas and blocks count apart (1), a field's
+// value and the `on crash` of an actor among them; a statement of the top-level code (2); or a function that a block declares (3, F20), which is one of its own.
+data CountedBody(string Name, int Start, int End, int Kind)
+
+// The numbered texts of a build, by their places too; those that count, in the order they were met; the declarations they stand in; the conditions the compiler
+// answers by itself, which no program runs; and whether what is read counts: a test does not, nor a template at a use, which counts as its declaration does, nor
+// a program that a `mock` changes, whose texts are those of the program as it is written.
+// `Made` is what they give, null until every file is read, and `Folder` the directory of the build. `Changes` holds the places that `--mutate` changes, null
+// where nobody asks for them (mutants.kz).
+class CountedTexts(string Folder, mut List<CountedText> All, mut Map<string, int> Places, mut List<int> Met, mut List<CountedBody> Bodies, mut List<int> Answered, mut bool Open, mut Coverage? Made, mut ChangesMet? Changes = null)
+
+CountedTexts NothingCounted(string folder) => CountedTexts(folder, List<CountedText>(), Map<string, int>(), List<int>(), List<CountedBody>(), List<int>(), true, null)
+
+// Where the texts of a hole of a string stand: the hole's source as the file writes it, which a template's names and a `mock` change in the tree, and the place of
+// its first byte.
+class HoleTexts(CountedTexts All, int Base, Bytes Text)
+
+// ---- the numbers of the parser ----
+
+// The number of the text from the token at `from` to the last one read, but for the line ends at either end: 0 in a build that counts nothing, for a text of
+// the library, and for one that does not count.
+int TextOf(Cursor c, int from) {
+    counting = c.Words.Counting
+    if counting == null || c.Fills.ContainsKey(Std()) {
+        return 0
+    }
+
+    text = TextBetween(c, from, c.Pos - 1)
+    return text.End == 0 ? 0 : TextNumber(counting, text)
+}
+
+// The text from one token to another, both ends 0 for one that no file holds.
+CountedText TextBetween(Cursor c, int from, int to) {
+    tokens = c.Written ?? c.Tokens
+    mut first = from
+    mut last = to
+    while last > first && tokens[last].Kind == Tk.Newline {
+        last = last - 1
+    }
+
+    while first < last && tokens[first].Kind == Tk.Newline {
+        first = first + 1
+    }
+
+    if last < first || tokens[first].At < 0 {
+        return CountedText(0, 0)
+    }
+
+    return CountedText(c.Words.Base + tokens[first].At, c.Words.Base + EndOf(tokens[last]))
+}
+
+int TextNumber(CountedTexts counting, CountedText text) {
+    key = "{text.Start} {text.End}"
+    mut number = counting.Places[key] ?? 0
+    if number == 0 {
+        counting.All.Add(text)
+        number = counting.All.Count
+        counting.Places[key] = number
+    }
+
+    if counting.Open && !counting.All[number - 1].Counts {
+        counting.All[number - 1] = counting.All[number - 1] with { Counts = true }
+        counting.Met.Add(number)
+    }
+
+    return number
+}
+
+// Whether what the file goes on with counts, and what it was before.
+bool CountsNow(Keywords words, bool counts) {
+    counting = words.Counting
+    if counting == null {
+        return false
+    }
+
+    was = counting.Open
+    counting.Open = counts
+    return was
+}
+
+// How many texts count so far, and what a reading that the parser gives up counted since then taken back, the text read anew in another way.
+int CountsMet(Cursor c) => c.Words.Counting?.Met.Count ?? 0
+
+void CountsBack(Cursor c, int met) {
+    counting = c.Words.Counting
+    if counting == null {
+        return
+    }
+
+    while counting.Met.Count > met {
+        number = counting.Met[counting.Met.Count - 1]
+        counting.All[number - 1] = counting.All[number - 1] with { Counts = false }
+        counting.Met.RemoveAt(counting.Met.Count - 1)
+    }
+}
+
+// The function of an `aggregate`: the expression of a lambda there stands in the loop of the query and is no text of its own.
+Expr WithoutText(Cursor c, Expr function) {
+    match function {
+        Lambda l => {
+            if l.Braced {
+                return function
+            }
+
+            NoText(c, l.Counted)
+            return l with { Counted = 0 }
+        }
+        else => return function
+    }
+}
+
+// What was read with this number is no text of its own.
+void NoText(Cursor c, int number) {
+    counting = c.Words.Counting
+    if counting == null || number == 0 {
+        return
+    }
+
+    at = counting.Met.IndexOf(number) ?? -1
+    if at >= 0 {
+        counting.Met.RemoveAt(at)
+        counting.All[number - 1] = counting.All[number - 1] with { Counts = false }
+    }
+}
+
+// The number of the statement read from the token at `from` on; a block slot that stands alone in a template is the use's block, which has its own.
+int StatementText(Cursor c, int from) => c.Words.Counting == null || (c.Pos == from + 1 && c.Fills.ContainsKey(c.Tokens[from].Text)) ? 0 : TextOf(c, from)
+
+// The number of a value that stands as a statement of an arm does, read from the token at `from` on; a name alone has none, as the C# compiler gives it none.
+int ValueText(Cursor c, int from) => c.Pos == from + 1 && IsName(c.Tokens[from]) ? 0 : TextOf(c, from)
+
+// Gives the last of the statements the number of its text. A function that recurses reads the statement into the list first and numbers it here, so that its
+// frame holds one statement and not three (issue K958).
+void NumberLast(mut List<Stmt> items, int number) {
+    if number > 0 {
+        items[items.Count - 1] = WithNumber(items[items.Count - 1], number)
+    }
+}
+
+// A block of one statement with the number of its text.
+Block NumberedBlock(Stmt s, int number) => LastNumbered(Block([s]), number)
+
+// A block whose last statement has the number of its text.
+Block LastNumbered(Block b, int number) {
+    mut items = b.Items
+    NumberLast(mut items, number)
+    return b with { Items = items }
+}
+
+// A statement with the number of its text.
+Stmt WithNumber(Stmt s, int number) {
+    if number == 0 {
+        return s
+    }
+
+    return match s {
+        Print a => a with { Counted = number }
+        Run a => a with { Counted = number }
+        Assign a => a with { Counted = number }
+        SetField a => a with { Counted = number }
+        Declare a => a with { Counted = number }
+        If a => a with { Counted = number }
+        While a => a with { Counted = number }
+        For a => a with { Counted = number }
+        Break a => a with { Counted = number }
+        Continue a => a with { Counted = number }
+        Return a => a with { Counted = number }
+        MatchStmt a => a with { Counted = number }
+        Handle a => a with { Counted = number }
+        Throw a => a with { Counted = number }
+        RawBlock a => a with { Counted = number }
+        Deadline a => a with { Counted = number }
+        Together a => a with { Counted = number }
+        Expansion a => a with { Counted = number }
+        Gives a => a with { Counted = number }
+        Asm a => a with { Counted = number }
+    }
+}
+
+int StatementNumber(Stmt s) => match s {
+    Print a => a.Counted
+    Run a => a.Counted
+    Assign a => a.Counted
+    SetField a => a.Counted
+    Declare a => a.Counted
+    If a => a.Counted
+    While a => a.Counted
+    For a => a.Counted
+    Break a => a.Counted
+    Continue a => a.Counted
+    Return a => a.Counted
+    MatchStmt a => a.Counted
+    Handle a => a.Counted
+    Throw a => a.Counted
+    RawBlock a => a.Counted
+    Deadline a => a.Counted
+    Together a => a.Counted
+    Expansion a => a.Counted
+    Gives a => a.Counted
+    Asm a => a.Counted
+}
+
+// The declaration read from the token at `from` on, under its name in the report, that of a folder without it (F10), and the number of its text where it is one function.
+int BodyText(Cursor c, int from, string name, int kind) => DeclaredText(c, TextBetween(c, from, c.Pos - 1), name, kind)
+
+// A keyword from its name to the `}` of its template: the code of the template is a function of the report, whose counter each use of the keyword adds to.
+int KeywordText(Cursor c, int from, int to) => DeclaredText(c, TextBetween(c, from, to), c.Tokens[from].Text, 0)
+
+int DeclaredText(Cursor c, CountedText text, string name, int kind) {
+    counting = c.Words.Counting
+    if counting == null || c.Fills.ContainsKey(Std()) || text.End == 0 {
+        return 0
+    }
+
+    one = kind == 0 || kind == 3
+    if counting.Open {
+        counting.Bodies.Add(CountedBody(WithoutParameters(OutOfFolder(name)), text.Start, text.End, kind))
+    }
+
+    return one ? TextNumber(counting, text) : 0
+}
+
+// `Pool.Get` of `Pool<T>.Get`: a report names a declaration without its type parameters.
+string WithoutParameters(string name) {
+    open = name.IndexOf("<") ?? -1
+    mut close = -1
+    for i in 0..<name.Bytes.Count {
+        close = name.Bytes[i] == 62 ? i : close
+    }
+
+    return open >= 0 && close > open ? "{name.Substring(0, open)}{After(name, close + 1)}" : name
+}
+
+// A function that counts where it starts.
+Function StartCounted(Function f, int number) => number == 0 ? f : f with { Declared = number }
+
+// The member of the type `type` read from the token at `from` on, the function at the place `at` of `methods` where it made one, or the `static` field `id`.
+void MemberText(Cursor c, int from, string type, string id, mut List<Function> methods, int at) {
+    if c.Words.Counting == null {
+        return
+    }
+
+    if at >= methods.Count {
+        if id != "" {
+            BodyText(c, from, "{type}.{id}", 1)
+        }
+
+        return
+    }
+
+    f = methods[at]
+    name = f.Id.Split(" for ")[0]
+    if f.Id.EndsWith("=") {
+        BodyText(c, from, name.Substring(0, name.Bytes.Count - 1), 1)
+        return
+    }
+
+    number = BodyText(c, from, IsConstructor(f) ? type : name, 0)
+    methods[at] = StartCounted(f, number)
+    last = c.Owned.Count - 1
+    if f.Own > 0 && last >= 0 {
+        g = c.Owned[last]
+        c.Owned[last] = g with { Of = StartCounted(g.Of, number) }
+    }
+}
+
+// The name of the type a declaration starts with, for an `impl` block that of the type it is for.
+string TypeDeclared(Cursor c, int from) {
+    mut name = ""
+    mut into = false
+    mut at = from
+    while at < c.Pos && !IsSign(c.Tokens[at], "\{") && c.Tokens[at].Kind != Tk.Newline {
+        t = c.Tokens[at]
+        if IsCapital(t) && (name == "" || into) {
+            name = t.Text
+            into = false
+        }
+
+        into = into || (IsWord(t, "for") && IsWord(c.Tokens[from], "impl"))
+        at = at + 1
+    }
+
+    return name
+}
+
+// ---- the texts in the holes of a string ----
+
+// The parts of the string literal before the cursor as the file writes it, which a template's names and a `mock` change in the tree; none in a build that counts nothing.
+List<Part> | Fail PartsWritten(Cursor c) {
+    if c.Words.Counting == null || c.Fills.ContainsKey(Std()) {
+        return List<Part>()
+    }
+
+    t = (c.Written ?? c.Tokens)[c.Pos - 1]
+    if t.At < 0 {
+        return List<Part>()
+    }
+
+    quoted = LexString((t.Raw?.Text ?? t.Text).Bytes, 0, t.Line)
+    return quoted.Parts
+}
+
+HoleTexts? PlaceWritten(Cursor c, List<Part> written, int at) {
+    counting = c.Words.Counting
+    if counting == null || at >= written.Count {
+        return null
+    }
+
+    t = (c.Written ?? c.Tokens)[c.Pos - 1]
+    return HoleTexts(counting, c.Words.Base + t.At + written[at].From, written[at].Text)
+}
+
+// ---- the numbers of the emitter ----
+
+// The line that stands for the counter of a text where its code runs, which CountersPlaced writes once every function is known; 0 is none.
+void Counts(Emit e, int number) {
+    if number > 0 {
+        Line(e, "{CountMark()}{number}")
+    }
+}
+
+string CountMark() => "  ;count "
+
+// The counter of the program's start, in no mapping and so in no report. LLVM defines the word its continuous mode moves the counters by in a module that counts
+// something, and without it a test that calls no counted function would leave no file, as one whose counts were lost.
+void StartCounts(Emit e) {
+    if e.Counting != null {
+        Line(e, "{CountMark()}0")
+    }
+}
+
+// The counter of a block where its statement `at` starts: the first, and in the block of a function the first behind its clauses, which run before its `{`.
+void CountsBlock(Emit e, int number, int at) {
+    counting = e.Counting
+    if counting != null && number > 0 && counting.All[number - 1].Front == at {
+        Counts(e, number)
+    }
+}
+
+// The block of a function, `front` statements of whose tree stand before its `{`.
+Block BodyBehind(Cursor c, List<Stmt> items, int counted, int front) {
+    counting = c.Words.Counting
+    if counting != null && counted > 0 {
+        counting.All[counted - 1] = counting.All[counted - 1] with { Front = front }
+    }
+
+    return Block(items, Counted: counted)
+}
+
+// The text of a condition that the compiler answers by itself, `T.Fields.Count(f => ...)`: no program runs it, and it counts as the text around it.
+void AnswersByItself(Emit e, int number) {
+    counting = e.Counting
+    if counting != null && number > 0 && !counting.Answered.Contains(number) {
+        counting.Answered.Add(number)
+    }
+}
+
+// ---- the functions of the report and their mappings ----
+
+// A file of the program as the mapping reads it: where it starts among the files, where each of its lines does in it, and its tokens but the line ends.
+data CountedFile(string Path, string From, int Base, List<int> Lines, List<Token> Tokens)
+
+// A function the report counts: its name there, that among the names of the program, its file, its first line there, how many counters it has, the hash of its
+// mapping as the IR writes it, and the mapping.
+data CountedFunction(string Name, string Unique, int File, int Line, int Counters, string Hash, Bytes Mapping)
+
+// The directory of the build, the files, the functions in the order of the source, and for each number of a text its function, -1 for one that has no counter, and its counter there.
+class Coverage(string Folder, List<CountedFile> Files, mut List<CountedFunction> Functions, mut List<int> FunctionOf, mut List<int> CounterOf)
+
+// A text that counts by its number.
+data CountedAt(int Number, int Start, int End)
+
+// A region of a mapping: its lines and its columns in bytes, both from 1, the counter, and what it is by LLVM's number for it: code (0), whole lines with none
+// (2), or what stands between two texts on lines of their own, with the count of the second (3).
+data Region(int Line, int Column, int LastLine, int LastColumn, int Counter, int Kind)
+
+// What the numbered texts give: a function for each declaration that holds some, whose counter i counts its text i.
+Coverage | Fail CoverageOf(CountedTexts counting, List<Source> sources) {
+    mut files = List<CountedFile>()
+    mut start = 1
+    for s in sources {
+        if s.Folder == "" {
+            files.Add(CountedFile(s.Path, s.From, start, LineStarts(s.Text), TokensCounted(s.Text)))
+            start = start + s.Text.Count + 1
+        }
+    }
+
+    made = Coverage(counting.Folder, files, List<CountedFunction>(), List<int>(), List<int>())
+    for t in counting.All {
+        made.FunctionOf.Add(-1)
+        made.CounterOf.Add(0)
+    }
+
+    texts = TextsCounted(counting)
+    bodies = BodiesCounted(counting.Bodies, texts)
+    mut inner = List<CountedAt>() // in the order of their starts, as the bodies stand
+    for body in bodies {
+        if body.Inner {
+            inner.Add(body.Extents[0])
+        }
+    }
+
+    mut taken = Map<string, int>()
+    for body in bodies {
+        mut held = List<CountedAt>()
+        for extent in body.Extents {
+            held.AddRange(TextsLeftTo(TextsWithin(texts, extent.Start, extent.End), TextsWithin(inner, extent.Start, extent.End), extent, body.Whole))
+        }
+
+        if held.Count > 0 {
+            made.Functions.Add(FunctionCounted(made, body, held, mut taken))
+        }
+    }
+
+    return made
+}
+
+// F20: the texts of a declaration without those that a function which a block of it declares holds: they are that function's. A function stands in `inner` itself.
+List<CountedAt> TextsLeftTo(List<CountedAt> texts, List<CountedAt> inner, CountedAt extent, bool whole) {
+    mut nested = List<CountedAt>()
+    for n in inner {
+        if !whole || n.Start != extent.Start || n.End != extent.End {
+            nested.Add(n)
+        }
+    }
+
+    if nested.Count == 0 {
+        return texts
+    }
+
+    mut own = List<CountedAt>()
+    for t in texts {
+        mut held = false
+        for n in nested {
+            held = held || (n.Start <= t.Start && t.End <= n.End)
+        }
+
+        if !held {
+            own.Add(t)
+        }
+    }
+
+    return own
+}
+
+// How many functions the report has, 0 for a build that counts nothing.
+int FunctionsCounted(CountedTexts? counting) {
+    if counting == null {
+        return 0
+    }
+
+    made = counting.Made
+    return made == null ? 0 : made.Functions.Count
+}
+
+// The place of the first byte of each line.
+List<int> LineStarts(Bytes text) {
+    mut starts = [0]
+    for i in 0..<text.Count {
+        if text[i] == 10 {
+            starts.Add(i + 1)
+        }
+    }
+
+    return starts
+}
+
+List<Token> | Fail TokensCounted(Bytes text) {
+    mut tokens = List<Token>()
+    for t in Lex(text, 1, MarkEnd(text)) {
+        if t.Kind != Tk.Newline && t.Kind != Tk.End {
+            tokens.Add(t)
+        }
+    }
+
+    return tokens
+}
+
+// The texts that count, each before those inside it.
+List<CountedAt> TextsCounted(CountedTexts counting) {
+    mut texts = List<CountedAt>()
+    for i in 0..<counting.All.Count {
+        t = counting.All[i]
+        mut runs = t.Counts
+        for number in counting.Answered {
+            a = counting.All[number - 1]
+            runs = runs && !(a.Start <= t.Start && t.End <= a.End)
+        }
+
+        if runs {
+            texts.Add(CountedAt(i + 1, t.Start, t.End))
+        }
+    }
+
+    texts.SortBy(t => InOrder(t.Start, -t.End))
+    return texts
+}
+
+// Two numbers as one key of a sort, the first before the second.
+long InOrder(int first, int second) => long(first) * 4294967296 + long(second)
+
+// The texts inside the place from `start` to `end`, or that are it.
+List<CountedAt> TextsWithin(List<CountedAt> texts, int start, int end) {
+    mut low = 0
+    mut high = texts.Count
+    while low < high {
+        middle = (low + high) / 2
+        if texts[middle].Start < start {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+
+    mut found = List<CountedAt>()
+    while low < texts.Count && texts[low].Start < end {
+        if texts[low].End <= end {
+            found.Add(texts[low])
+        }
+
+        low = low + 1
+    }
+
+    return found
+}
+
+// A declaration, or the top-level code, by the texts that hold its code, the first its whole text where it is one function (`Whole`), one that a block declares
+// (`Inner`) among them.
+data BodyCounted(string Name, List<CountedAt> Extents, bool Whole, bool Inner = false)
+
+List<BodyCounted> BodiesCounted(List<CountedBody> bodies, List<CountedAt> texts) {
+    mut found = List<BodyCounted>()
+    mut top = List<CountedAt>()
+    for i in 0..<bodies.Count {
+        b = bodies[i]
+        if b.Kind == 2 {
+            top.Add(CountedAt(0, b.Start, b.End))
+        } else if b.Kind == 0 || b.Kind == 3 {
+            found.Add(BodyCounted(b.Name, [CountedAt(0, b.Start, b.End)], true, b.Kind == 3))
+        } else {
+            loose = LooseTexts(bodies, i, texts)
+            if loose.Count > 0 {
+                found.Add(BodyCounted(b.Name, loose, false))
+            }
+        }
+    }
+
+    if top.Count > 0 {
+        found.Add(BodyCounted("main", top, false))
+    }
+
+    found.SortBy(b => b.Extents[0].Start)
+    return found
+}
+
+// The lambdas and the blocks of a declaration that is no function, the outermost alone, less those of its members, which were read before it.
+List<CountedAt> LooseTexts(List<CountedBody> bodies, int at, List<CountedAt> texts) {
+    whole = bodies[at]
+    mut members = List<CountedBody>()
+    mut before = at - 1
+    while before >= 0 && bodies[before].Start >= whole.Start && bodies[before].End <= whole.End {
+        members.Add(bodies[before])
+        before = before - 1
+    }
+
+    mut found = List<CountedAt>()
+    mut end = 0
+    mut next = members.Count - 1
+    for t in TextsWithin(texts, whole.Start, whole.End) {
+        while next >= 0 && members[next].End <= t.Start {
+            next = next - 1
+        }
+
+        inMember = next >= 0 && members[next].Start <= t.Start && t.End <= members[next].End
+        if t.End > end && !inMember && !(t.Start == whole.Start && t.End == whole.End) {
+            found.Add(t)
+            end = t.End
+        }
+    }
+
+    return found
+}
+
+// The function of a declaration whose texts are `texts`, whose counters are theirs.
+CountedFunction FunctionCounted(Coverage made, BodyCounted body, List<CountedAt> texts, mut Map<string, int> taken) {
+    mut file = 0
+    for i in 0..<made.Files.Count {
+        if made.Files[i].Base <= texts[0].Start {
+            file = i
+        }
+    }
+
+    for i in 0..<texts.Count {
+        number = texts[i].Number - 1
+        if made.FunctionOf[number] < 0 {
+            made.FunctionOf[number] = made.Functions.Count
+            made.CounterOf[number] = i
+        }
+    }
+
+    held = made.Files[file]
+    line = LineIn(held, texts[0].Start)
+    mut unique = body.Name
+    mut more = 0
+    while taken.ContainsKey(unique) {
+        unique = "{body.Name} ({held.Path}:{line}{(more == 0 ? "" : ":{more}")})"
+        more = more + 1
+    }
+
+    taken[unique] = 1
+    mapping = MappingOf(held, file, texts, body.Whole, body.Inner)
+    return CountedFunction(body.Name, unique, file, line, texts.Count, LowHalf(mapping), mapping)
+}
+
+// The line of a file, from 1, that holds the byte at a place among the files.
+int LineIn(CountedFile file, int place) {
+    mut low = 0
+    mut high = file.Lines.Count
+    while high - low > 1 {
+        middle = (low + high) / 2
+        if file.Lines[middle] <= place - file.Base {
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+
+    return low + 1
+}
+
+int ColumnIn(CountedFile file, int place) => place - file.Base - file.Lines[LineIn(file, place) - 1] + 1
+
+// The mapping of a function whose counter i counts text i: one file, no expression, and the regions in the order of their starts.
+Bytes MappingOf(CountedFile file, int number, List<CountedAt> texts, bool whole, bool inner) {
+    mut regions = List<Region>()
+    for i in 0..<texts.Count {
+        t = texts[i]
+        line = LineIn(file, t.Start)
+        column = ColumnIn(file, t.Start)
+        regions.Add(Region(line, column, LineIn(file, t.End), ColumnIn(file, t.End), i, 0))
+        // what stands between the token before it, on a line before its own, and the text counts as the text does, so that its line shows its own count and not
+        // that of what is around it
+        before = TokenBefore(file, t.Start)
+        if before > 0 && (inner || before > texts[0].Start) && LineIn(file, before) < line && (whole || StandsInside(texts, t, before)) {
+            regions.Add(Region(LineIn(file, before), ColumnIn(file, before), line, column, i, 3))
+        }
+    }
+
+    regions.AddRange(LinesOfNone(file, texts))
+    regions.SortBy(r => r.Kind)
+    regions.SortBy(r => -InOrder(r.LastLine, r.LastColumn))
+    regions.SortBy(r => InOrder(r.Line, r.Column))
+    mut coded = Bytes()
+    AddLeb(mut coded, 1) // one file
+    AddLeb(mut coded, number + 1) // the first name is the directory's
+    AddLeb(mut coded, 0) // no expression
+    AddLeb(mut coded, regions.Count)
+    mut last = 0
+    for r in regions {
+        AddLeb(mut coded, r.Kind == 2 ? 16 : r.Counter * 4 + 1) // a counter's number, tagged 1
+        AddLeb(mut coded, r.Line - last)
+        AddLeb(mut coded, r.Column)
+        AddLeb(mut coded, r.LastLine - r.Line)
+        AddLeb(mut coded, r.LastColumn + (r.Kind == 3 ? 2147483648 : 0))
+        last = r.Line
+    }
+
+    return coded
+}
+
+// The end of the last token before a place, 0 where none stands before it.
+int TokenBefore(CountedFile file, int place) {
+    at = TokenFrom(file, place)
+    return at == 0 ? 0 : file.Base + EndOf(file.Tokens[at - 1])
+}
+
+// The number of the first token at a place or behind it.
+int TokenFrom(CountedFile file, int place) {
+    mut low = 0
+    mut high = file.Tokens.Count
+    while low < high {
+        middle = (low + high) / 2
+        if file.Base + file.Tokens[middle].At < place {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+
+    return low
+}
+
+// Whether a text of the list other than `t` holds it and starts before the place.
+bool StandsInside(List<CountedAt> texts, CountedAt t, int before) {
+    for other in texts {
+        if other.Start < before && t.End <= other.End && other.Number != t.Number {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The runs of lines inside the texts on which no token stands, blank ones and comments, each a region of whole lines, for which the columns 0 stand.
+List<Region> LinesOfNone(CountedFile file, List<CountedAt> texts) {
+    mut found = List<Region>()
+    mut end = 0
+    for t in texts {
+        if t.End <= end {
+            continue // inside the one before it
+        }
+
+        end = t.End
+        mut line = LineIn(file, t.Start)
+        mut at = TokenFrom(file, t.Start)
+        while at < file.Tokens.Count && file.Base + file.Tokens[at].At < t.End {
+            here = LineIn(file, file.Base + file.Tokens[at].At)
+            if here > line + 1 {
+                found.Add(Region(line + 1, 0, here - 1, 0, 0, 2))
+            }
+
+            line = LineIn(file, file.Base + EndOf(file.Tokens[at]))
+            at = at + 1
+        }
+    }
+
+    return found
+}
+
+void AddLeb(mut Bytes coded, long value) {
+    mut left = value
+    while left >= 128 {
+        coded.Add(byte(left % 128 + 128))
+        left = left / 128
+    }
+
+    coded.Add(byte(left))
+}
+
+// The low half of the MD5 of some bytes, by which LLVM names a function and a list of files, as a number of the IR: a name, and no secret.
+string LowHalf(Bytes coded) {
+    allow md5-insecure digest = Md5.Hash(coded)
+    return "{long.FromLittleEndian(digest, 0)}"
+}
+
+// ---- the text of the module ----
+
+// The module with the calls that count in place of the numbers of the texts, and the globals LLVM reads them by. `reached` are the functions of the report that
+// its code counts for: LLVM would leave the names of the others out, so they stand in a list of their own.
+Module WithCounters(Module made, CountedTexts counting, bool windows) {
+    c = counting.Made
+    if c == null {
+        return made
+    }
+
+    mut reached = List<bool>()
+    for f in c.Functions {
+        reached.Add(false)
+    }
+
+    mut ir = CountersPlaced(made.Ir, c, mut reached)
+    ir.AddRange(CoverageGlobals(c, reached, windows).Bytes)
+    return made with { Ir = ir }
+}
+
+Bytes CountersPlaced(Bytes ir, Coverage c, mut List<bool> reached) {
+    mark = CountMark().Bytes
+    mut out = Bytes()
+    mut from = 0
+    mut at = 0
+    while at < ir.Count {
+        // each line of the module once: a mark is the start of one
+        mut end = at
+        while end < ir.Count && ir[end] != 10 {
+            end = end + 1
+        }
+
+        if ir[at] == 32 && Starts(ir, at, mark) {
+            mut digits = at + mark.Count
+            mut number = 0
+            while digits < end && IsDigit(ir[digits]) {
+                number = number * 10 + int(ir[digits]) - 48
+                digits = digits + 1
+            }
+
+            out.AddRange(ir[from..<at])
+            called = CounterCall(c, number, mut reached)
+            if called == "" {
+                from = end + 1
+            } else {
+                out.AddRange(called.Bytes)
+                from = digits
+            }
+        }
+
+        at = end + 1
+    }
+
+    if from < ir.Count {
+        out.AddRange(ir[from..<ir.Count])
+    }
+
+    return out
+}
+
+// The call that counts a text, empty for one that has no counter.
+string CounterCall(Coverage c, int number, mut List<bool> reached) {
+    if number == 0 {
+        return "  call void @llvm.instrprof.increment(ptr {StartName()}, i64 0, i32 1, i32 0)"
+    }
+
+    at = c.FunctionOf[number - 1]
+    if at < 0 {
+        return ""
+    }
+
+    reached[at] = true
+    f = c.Functions[at]
+    return "  call void @llvm.instrprof.increment(ptr @__profn_{at}, i64 {f.Hash}, i32 {f.Counters}, i32 {c.CounterOf[number - 1]})"
+}
+
+string StartName() => "@__profn_start"
+
+// The globals of the module, as clang writes them for the mapping (LLVM's "Code Coverage Mapping Format"): a name for each function, a record for each with its
+// mapping, the names of the files, and the list of the functions no code of this module reaches. Each record holds its function's own hash, one that nothing
+// reaches too, since the first record of a name is the one `llvm-cov` takes.
+string CoverageGlobals(Coverage c, List<bool> reached, bool windows) {
+    mut names = Bytes()
+    AddNamed(mut names, c.Folder) // the first is the directory of the build
+    for f in c.Files {
+        AddNamed(mut names, FullPath(c.Folder, f.Path, windows))
+    }
+
+    mut listed = Bytes()
+    AddLeb(mut listed, c.Files.Count + 1)
+    AddLeb(mut listed, names.Count)
+    AddLeb(mut listed, 0) // the names are not compressed
+    listed.AddRange(names)
+    paths = LowHalf(listed)
+    mut lines = List<string>()
+    lines.Add("{StartName()} = private constant [9 x i8] c\"kurz test\"")
+    for i in 0..<c.Functions.Count {
+        name = c.Functions[i].Unique
+        lines.Add("@__profn_{i} = private constant [{name.Bytes.Count} x i8] c\"{Escaped(name)}\"")
+    }
+
+    mut used = List<string>()
+    mut unreached = List<string>()
+    section = windows ? ".lcovfun$M" : "__llvm_covfun"
+    for i in 0..<c.Functions.Count {
+        f = c.Functions[i]
+        count = f.Mapping.Count
+        shape = "<\{ i64, i32, i64, i64, [{count} x i8] }>"
+        lines.Add("@__covrec_{i} = private constant {shape} <\{ i64 {LowHalf(f.Unique.Bytes)}, i32 {count}, i64 {f.Hash}, i64 {paths}, [{count} x i8] c\"{HexText(f.Mapping)}\" }>, section \"{section}\", align 8")
+        used.Add("ptr @__covrec_{i}")
+        if !reached[i] {
+            unreached.Add("ptr @__profn_{i}")
+        }
+    }
+
+    head = "\{ i32 0, i32 {listed.Count}, i32 0, i32 6 }" // the version LLVM names `CovMapVersion::Version7`, which clang 23 writes
+    lines.Add("@__llvm_coverage_mapping = private constant \{ \{ i32, i32, i32, i32 }, [{listed.Count} x i8] } \{ \{ i32, i32, i32, i32 } {head}, [{listed.Count} x i8] c\"{HexText(listed)}\" }, section \"{(windows ? ".lcovmap$M" : "__llvm_covmap")}\", align 8")
+    if unreached.Count > 0 {
+        lines.Add("@__llvm_coverage_names = internal constant [{unreached.Count} x ptr] [{string.Join(", ", unreached)}]")
+    }
+
+    used.Add("ptr @__llvm_coverage_mapping")
+    lines.Add("@llvm.used = appending global [{used.Count} x ptr] [{string.Join(", ", used)}], section \"llvm.metadata\"")
+    lines.Add("declare void @llvm.instrprof.increment(ptr, i64, i32, i32)\n")
+    return string.Join("\n", lines)
+}
+
+void AddNamed(mut Bytes names, string name) {
+    AddLeb(mut names, name.Bytes.Count)
+    names.AddRange(name.Bytes)
+}
+
+// Bytes as the IR writes a string of them, each as `\` and its two hexadecimal digits.
+string HexText(Bytes coded) {
+    digits = "0123456789ABCDEF".Bytes
+    mut out = Bytes()
+    for b in coded {
+        out.Add(92)
+        out.Add(digits[int(b) / 16])
+        out.Add(digits[int(b) % 16])
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// A path from the root, one that starts elsewhere read from the folder, with no `.` and no `..` in it.
+string FullPath(string folder, string path, bool windows) {
+    text = windows ? path.Replace("/", "\\") : path
+    rooted = windows ? text.StartsWith("\\\\") || (text.Bytes.Count > 2 && text.Bytes[1] == 58 && text.Bytes[2] == 92) : text.StartsWith("/")
+    sign = windows ? "\\" : "/"
+    whole = rooted ? text : "{folder}{sign}{text}"
+    mut parts = List<string>()
+    for part in whole.Split(sign) {
+        if part == ".." && parts.Count > 1 {
+            parts.RemoveAt(parts.Count - 1)
+        } else if part != "." && part != ".." && (part != "" || parts.Count == 0 || (windows && parts.Count == 1 && parts[0] == "")) {
+            parts.Add(part)
+        }
+    }
+
+    return string.Join(sign, parts)
+}

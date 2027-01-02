@@ -1,0 +1,964 @@
+// ---- a value in an item of a list, or in a `data` value of an instance, that a statement changes (M4, M5, M9, K2, issue K1279) ----------
+
+// `ps[0].X = 7`, `ps[0].Move()` and `b.P.X = 7`: an item stands in its list as a field stands in its `data` value, so that the way to what
+// changes is read through both, from its end to what holds all of it: a variable, which has to be `mut`, or a field of an instance, which has
+// to be `mut` and which every reference to the instance reaches, however the instance itself was found, as the C# checker's
+// `Checker.Places.cs` reads it. The place is found from the other end, each list and each `data` value in a block on the way copied first where
+// another value holds it (M3), as the C# emitter's `ValuePlace` finds it. No code of the program runs on that walk: the position of each index
+// stands in a variable of its own before it (KeptWay).
+
+// Whether a call the parser made of an assignment writes an item, `xs[i] = value`, or a field past one, `xs[i].X = value` (PlaceWrite).
+bool IsPlaceWrite(string callee) => callee == "[]=" || callee == "[.]="
+
+// The type of a way of names, fields and items of lists, each part taken from the case other than `null` of the one before it, whose read
+// holds it to N2 (WayKnown); `NoType()` for any other expression.
+Type WayType(Emit e, Expr x) {
+    mut type = NoType()
+    at = StaticOf(e, x)
+    if at >= 0 {
+        return e.Statics[at].Type
+    }
+
+    match x {
+        Name => type = PlaceType(e, x)
+        Member m => {
+            if !m.Id.StartsWith("?") {
+                type = FieldType(e, WayHeld(e, m.Target), m.Id)
+            }
+        }
+        Call c => {
+            if c.Callee == "[]" {
+                held = WayHeld(e, c.Args[0]) // asked once: every index asks for the way before it
+                if IsList(held) {
+                    type = ItemType(e, held)
+                }
+            }
+        }
+        else => type = NoType()
+    }
+
+    return type
+}
+
+// What the way goes on in from there (Behind).
+Type WayHeld(Emit e, Expr x) => Behind(e, WayType(e, x))
+
+// Whether the way to a place passes an item of a list, or goes on in a `data` value after a field of an instance; every other way is one of
+// fields of `data` values from a variable, or a field of an instance itself.
+bool StandsInValue(Emit e, Expr place) => StandsPast(e, place, false, false)
+
+// The same of the rest of a way before `x`, whose parts behind it have a field of a `data` value at the end (`inValue`), or a field of an
+// instance (`inInstance`).
+bool StandsPast(Emit e, Expr x, bool inValue, bool inInstance) {
+    match x {
+        Call c => return c.Callee == "[]"
+        Member m => {
+            if IsClass(e, WayHeld(e, m.Target)) {
+                return inValue || StandsPast(e, m.Target, inValue, true)
+            }
+
+            return StandsPast(e, m.Target, inValue || !inInstance, inInstance)
+        }
+        Name n => return inValue && OfTheInstance(e, n.Id)
+        else => return false
+    }
+}
+
+// N3, R3: whether a step of the way to a place stands on a value that may be `null` or on a `weak` reference, which a test showed not `null`: an
+// assignment there is read as one that StandsInValue names.
+bool PassesNull(Emit e, Expr place) => match place {
+    Member m => HasNull(e, WayType(e, m.Target)) || PassesNull(e, m.Target)
+    Call c => c.Callee == "[]" && (HasNull(e, WayType(e, c.Args[0])) || PassesNull(e, c.Args[0]))
+    else => false
+}
+
+bool HasNull(Emit e, Type type) => IsNullable(e, type) || IsWeak(type)
+
+// K7: whether a name is a field of the instance the method runs on, by its name alone.
+bool OfTheInstance(Emit e, string id) => Find(e, id) < 0 && InReach(e, id) >= 0 && IsClass(e, RecordType(e.Class))
+
+// Whether an expression is a way that StandsInValue names, which the functions here read; none that starts at a `static` field, on which nothing
+// changes (K18).
+bool IsWay(Emit e, Expr x) => WayType(e, x) != NoType() && StandsInValue(e, x) && StaticStart(e, x) < 0
+
+// D16: the way with a field that a method of a `data` type names alone as the field of `this` it is, as Rooted writes a path.
+Expr FromThis(Emit e, Expr way) {
+    mut Expr whole = way
+    match way {
+        Name n => {
+            if Find(e, n.Id) < 0 && InReach(e, n.Id) >= 0 && !IsClass(e, RecordType(e.Class)) {
+                whole = Member(n.Line, Name(n.Line, "this"), n.Id)
+            }
+        }
+        Member m => whole = Member(m.Line, FromThis(e, m.Target), m.Id)
+        Call c => {
+            if c.Callee == "[]" {
+                whole = Call(c.Line, "[]", [FromThis(e, c.Args[0]), c.Args[1]])
+            }
+        }
+        else => whole = way
+    }
+
+    return whole
+}
+
+// Whether a field of an instance stands on the way, so that no variable on it changes (K2).
+bool InstanceOnWay(Emit e, Expr way) => match way {
+    Member m => IsClass(e, WayHeld(e, m.Target)) || InstanceOnWay(e, m.Target)
+    Call c => c.Callee == "[]" && InstanceOnWay(e, c.Args[0])
+    Name n => OfTheInstance(e, n.Id)
+    else => false
+}
+
+// The name a way starts at, "" where what is asked for is no way.
+string WayRoot(Expr way) => match way {
+    Member m => WayRoot(m.Target)
+    Call c => c.Callee == "[]" ? WayRoot(c.Args[0]) : ""
+    Name n => n.Id
+    else => ""
+}
+
+// Whether other code reaches what stands on the way while a call runs that changes it (IsReached).
+bool WayReached(Emit e, Expr way) {
+    root = Find(e, WayRoot(way))
+    return InstanceOnWay(e, way) || root < 0 || IsLent(e, e.Vars[root].Slot)
+}
+
+// N9: what a mark of a way is kept as, as PathKind says it of a path (4 is through a `weak` reference, 2 what a call can change, 1 the rest).
+int WayKind(Emit e, Expr way) => WeakOnWay(e, way) ? 4 : WayReached(e, way) ? 2 : 1
+
+bool WeakOnWay(Emit e, Expr way) => IsWeak(WayType(e, way)) || match way {
+    Member m => WeakOnWay(e, m.Target)
+    Call c => WeakOnWay(e, c.Args[0])
+    else => false
+}
+
+// N9: a way as a mark of the flow names it, `%v1.[].Counts`: the slot of its variable, so that a change of the variable ends the mark, and each part.
+string WayMark(Emit e, Expr way) => match way {
+    Member m => "{WayMark(e, m.Target)}.{m.Id}"
+    Call c => "{WayMark(e, c.Args[0])}.[]"
+    else => PathOf(e, way)
+}
+
+// N5, N9: a way past an item as the mark of what a chain asked of it names it, `%v1.[?at3].Left`: each index by the name the chain keeps its position
+// under (ItemsKept), which no other expression holds, so that the mark is of this item alone; "" for a way with an index written another way.
+string AskedMark(Emit e, Expr way) => match way {
+    Member m => Appended(AskedMark(e, m.Target), m.Id)
+    Call c => c.Callee == "[]" ? Appended(AskedMark(e, c.Args[0]), PositionName(c.Args[1])) : ""
+    else => PathOf(e, way)
+}
+
+string Appended(string mark, string part) => mark == "" || part == "" ? "" : "{mark}.{part}"
+
+string PositionName(Expr index) => match index {
+    Name n => n.Id.StartsWith("?at") ? "[{n.Id}]" : ""
+    else => ""
+}
+
+// N5: a way of a chain, its marks of `?.` with it, whose items are read once, before the chain asks what stands past them: the position of each
+// index in a variable of its own, a literal's too (AskedMark).
+Expr | Fail ItemsKept(Emit e, Expr way) {
+    match way {
+        Member m => {
+            from = ItemsKept(e, m.Target)
+            return Member(m.Line, from, m.Id)
+        }
+        Call c => {
+            WayKnown(e, way, c.Line)
+            return KeptWay(e, FromThis(e, way), true, false, true)
+        }
+        else => return way
+    }
+}
+
+// N2, N9, F9: each part of the way read where the one before it is known not to be `null`, after the arguments as before them, and in sight.
+void | Fail WayKnown(Emit e, Expr way, int line) {
+    match way {
+        Member m => {
+            WayKnown(e, m.Target, line)
+            type = WayType(e, m.Target)
+            if HasNull(e, type) && !ShownPresent(e, m.Target) {
+                return Fail(line, "nullable-unchecked", "`{m.Id}` is read from {Article(type)} without a check (N2)")
+            }
+
+            owner = TypeName(Behind(e, type))
+            if Hidden(e, owner, WayField(e, m)) {
+                return Fail(line, "not-visible", NotVisible(e, owner, m.Id))
+            }
+
+            SeenOnWay(e, line, m.Id, WayField(e, m).Type)
+        }
+        Call c => {
+            WayKnown(e, c.Args[0], line)
+            type = WayType(e, c.Args[0])
+            if IsNullable(e, type) && !ShownPresent(e, c.Args[0]) {
+                return Fail(line, "nullable-unchecked", "an item is read from {Article(type)} without a check (N2)")
+            }
+        }
+        else => {
+        }
+    }
+}
+
+// The field a member of a way names.
+Field WayField(Emit e, Member m) {
+    r = TheRecord(e, TypeName(WayHeld(e, m.Target)))
+    return r.Fields[FieldIndex(r, m.Id)]
+}
+
+// M4, M5: what refuses a change at the end of the way, `null` where nothing does: read from its end, each field of a `data` value and each item
+// on it changes too, a field of a body without `mut` being given once (D16), until a field of an instance, which has to be `mut` (K1), or a
+// variable, which has to be `mut` too (D4). `what` names the change, and is empty for an assignment of a field.
+Fail? WayRefused(Emit e, Expr way, string id, int line, string what) {
+    writes = id == "assign-immutable"
+    mut given = ""
+    mut at = way
+    mut walking = true
+    while walking {
+        match at {
+            Call c => at = c.Args[0]
+            Member m => {
+                field = WayField(e, m)
+                if IsClass(e, WayHeld(e, m.Target)) {
+                    if at == way && what == "" && !field.Mut {
+                        return Fail(line, id, "`{field.Id}` is a field without `mut`, which nothing assigns (K1)")
+                    }
+
+                    return FieldRefused(field, given, id, line, what)
+                }
+
+                if field.Body && !field.Mut {
+                    given = m.Id
+                }
+
+                at = m.Target
+            }
+            else => walking = false
+        }
+    }
+
+    root = WayRoot(way)
+    slot = Find(e, root)
+    if slot < 0 {
+        return FieldRefused(TheRecord(e, e.Class).Fields[InReach(e, root)], given, id, line, what)
+    }
+
+    v = e.Vars[slot]
+    v.Read = true
+    if IsTaken(v) {
+        return TakenChange(e, line, root, "change it")
+    }
+
+    if !v.Mut && root == "this" {
+        return Fail(line, id, writes ? "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)" : "{what}, and a method without `mut` changes nothing of the value it was called on (M5, D16)")
+    }
+
+    if !v.Mut {
+        return Fail(line, id, writes ? "`{root}` was declared without `mut`: nothing reachable through it changes (D4, M4)" : "{what}, and `{root}` was declared without `mut` (M5)")
+    }
+
+    if given != "" {
+        return GivenOnce(given, id, line, what)
+    }
+
+    if IsState(v) {
+        return Unsupported(line, "a change of a value in an item or a field on a path from a `static mut` variable (R13)")
+    }
+
+    return null
+}
+
+// K1, D16: the same of the field of an instance the way comes from, with a field of a body without `mut` after it where `given` names one.
+Fail? FieldRefused(Field field, string given, string id, int line, string what) {
+    if !field.Mut && what == "" {
+        return Fail(line, "assign-immutable", "`{field.Id}` is a field without `mut`: nothing in the value it holds is assigned (K1, M4)")
+    }
+
+    if !field.Mut {
+        return Fail(line, "mut-required", "{what}, and `{field.Id}` is a field without `mut` (M5, K1)")
+    }
+
+    if given != "" {
+        return GivenOnce(given, id, line, what)
+    }
+
+    return null
+}
+
+Fail GivenOnce(string given, string id, int line, string what) {
+    if id == "assign-immutable" {
+        return Fail(line, id, "`{given}` is a field of the body without `mut`, which its initializer alone gives (D16)")
+    }
+
+    return Fail(line, id, "{what}, and `{given}` is a field of the body without `mut`, which its initializer alone gives (M5, D16)")
+}
+
+// M7: what the expression around the change holds of the variable the way starts at, of which the path up to the first item changes
+// (ChangedPath): as of a variable's own list (ListPlace). Whether that expression was walked, and is sure to hold none of it; `alone` as NoneHeld
+// takes it.
+bool | Fail WayWalked(Emit e, Expr way, int line, string method, bool alone = false) {
+    root = WayRoot(way)
+    change = Altered(root, ChangedPath(way), line, HoldsBytes(WayHeld(e, way)), method, true)
+    if e.Vars[Find(e, root)].Depth < e.Kept {
+        ArmChange(e, change)
+    }
+
+    if method != "" && root == "this" {
+        LoneTakes(e) // E9: the call changes the value the method runs on
+    }
+
+    return NoneHeld(e, change, alone)
+}
+
+// Whether no code of the program runs where an index is read.
+bool RunsNone(Emit e, Expr x) => Literal(x) || PlainRead(e, x) != NoType()
+
+// The same of every index on the way.
+bool RunsNoneOnWay(Emit e, Expr way) => match way {
+    Member m => RunsNoneOnWay(e, m.Target)
+    Call c => RunsNone(e, c.Args[1]) && RunsNoneOnWay(e, c.Args[0])
+    else => true
+}
+
+// Whether an argument is a read of a name or of a path of fields, or a literal, or stands after `mut`, so that it neither runs code of the
+// program nor ends it.
+bool IsBareRead(Emit e, Expr x) {
+    if AfterMut(x) != null || Literal(x) {
+        return true
+    }
+
+    match Nameless(x) {
+        Name n => return PropertyOf(e, n) < 0
+        Member m => return PlainRead(e, m) != NoType() && IsBareRead(e, m.Target)
+        else => return false
+    }
+}
+
+// The way with the position of each index in a variable of its own, read once from the left, a literal as it is. Of a call (`held`) each
+// position is held to the count of its list too (T14), the list held for that read alone, since the call changes it where its place alone
+// holds it. Of a call that takes it (`taking`) the instance the way starts anew from is read there too (InstanceTaken), and of a chain (`named`)
+// a literal stands in a variable as well (AskedMark).
+Expr | Fail KeptWay(Emit e, Expr way, bool held, bool taking = false, bool named = false) {
+    match way {
+        Member m => {
+            from = taking && IsClass(e, WayHeld(e, m.Target)) ? InstanceTaken(e, m.Target, m.Line) : KeptWay(e, m.Target, held, taking, named)
+            return Member(m.Line, from, m.Id)
+        }
+        Call c => {
+            from = KeptWay(e, c.Args[0], held, taking, named)
+            if PositionName(c.Args[1]) != "" {
+                return Call(c.Line, "[]", [from, c.Args[1]]) // N5: a chain keeps it already, held to the count where the place is taken
+            }
+
+            fixed = !named && Literal(c.Args[1])
+            if fixed && !held {
+                return Call(c.Line, "[]", [from, c.Args[1]])
+            }
+
+            id = "?at{e.Slots}"
+            mut slot = ""
+            if !fixed {
+                slot = Declared(e, id, LongType(), false, 2, c.Line)
+            }
+
+            Enter(e)
+            mut count = ""
+            if held {
+                list = WayRead(e, from, NoType())
+                count = Got(e, "zext i32 {ListCount(e, list.Ir)} to i64")
+            }
+
+            position = Position(e, Index(e, c.Args[1], c.Line))
+            if held {
+                Outside(e, Got(e, "icmp uge i64 {position}, {count}"), "index-out-of-range", c.Line)
+            }
+
+            if !fixed {
+                Line(e, "  store i64 {position}, ptr {slot}")
+            }
+
+            Leave(e)
+            return Call(c.Line, "[]", [from, fixed ? c.Args[1] : Name(c.Line, id)])
+        }
+        else => return way
+    }
+}
+
+// D16: the instance on the way to the place that a call changes, in a variable of its own, read before the arguments of the call and held to the
+// end of the statement, so that an argument that replaces the instance leaves the call its place in the old one, as it does for a `mut` method
+// on the instance's own field.
+Expr | Fail InstanceTaken(Emit e, Expr from, int line) {
+    at = Find(e, Root(from))
+    if at >= 0 && !e.Vars[at].Mut {
+        return from
+    }
+
+    self = AskedRead(e, from)
+    if !IsHeld(e, self.Ir) {
+        Retained(e, self)
+        Loose(e, self)
+    }
+
+    id = "?of{e.Slots}"
+    slot = Declared(e, id, self.Type, false, 2, line)
+    Line(e, "  store {Ir(self.Type)} {self.Ir}, ptr {slot}")
+    e.Instances[id] = from
+    return Name(line, id)
+}
+
+// The way as the program names it, what InstanceTaken read in the place of the variable it made: what is known of a path not to be `null` is
+// known of that name (N3, N9).
+Expr AsNamed(Emit e, Expr way) => match way {
+    Name n => e.Instances[n.Id] ?? way
+    Member m => Member(m.Line, AsNamed(e, m.Target), m.Id)
+    Call c => c.Callee == "[]" ? Call(c.Line, "[]", [AsNamed(e, c.Args[0]), c.Args[1]]) : way
+    else => way
+}
+
+// The last instance on a way that an expression reads, whose field the rest of the way starts from; null where none is read on it.
+Expr? InstanceBefore(Emit e, Expr way) => match way {
+    Member m => IsClass(e, WayHeld(e, m.Target)) ? m.Target : InstanceBefore(e, m.Target)
+    Call c => c.Callee == "[]" ? InstanceBefore(e, c.Args[0]) : null
+    else => null
+}
+
+// D16, issue K1304: whether code that runs in the arguments of the call, or in an index on the way to what it changes, can give the place that the
+// instance `from` is read from another instance: a field of an instance and a `mut` parameter by any code, another `mut` variable by code that
+// can change it (MayChange), and a variable without `mut` and `this` by none.
+bool InstanceMoves(Emit e, Expr from, Call m) {
+    root = RootName(from)
+    at = Find(e, root)
+    through = InstanceOnWay(e, from)
+    if !through && at >= 0 && !e.Vars[at].Mut {
+        return false
+    }
+
+    for k in 0..<m.Args.Count {
+        a = m.Args[k]
+        runs = k == 0 ? RunsOnWay(e, a) : RunsCode(e, Nameless(a))
+        if runs && (through || NamesLent(e, root) || MayChange(a, root)) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether an index on the way runs code of the program, or may.
+bool RunsOnWay(Emit e, Expr way) => match way {
+    Member m => RunsOnWay(e, m.Target)
+    Call c => c.Callee == "[]" && (RunsCode(e, c.Args[1]) || RunsOnWay(e, c.Args[0]))
+    else => false
+}
+
+// M5, D16, F12, issue K1304: the call of a member that changes the list, the map, the builder or the hasher that a field of an instance holds, with
+// the instance taken before the arguments where one of them can replace it, as WayTaken takes it for a longer way.
+Call | Fail OwnerTaken(Emit e, Call m) {
+    from = InstanceBefore(e, m.Args[0])
+    if from == null || !ChangesHeld(e, WayHeld(e, m.Args[0]), After(m.Callee, 1)) || !InstanceMoves(e, from, m) {
+        return m
+    }
+
+    mut args = m.Args
+    args[0] = KeptWay(e, m.Args[0], true, true)
+    return Call(m.Line, m.Callee, args)
+}
+
+// Whether the member `id` changes a value of the type where it stands: one that changes a list, a map, a builder or a hasher, or a `mut`
+// method of a `data` type.
+bool ChangesHeld(Emit e, Type type, string id) {
+    if IsList(type) {
+        return IsChange(id) || IsSort(id)
+    }
+
+    if IsMap(type) {
+        return id == "Remove" || id == "Clear"
+    }
+
+    if type == BuilderType() {
+        return IsBuilderChange(id)
+    }
+
+    return IsHasher(type) ? IsHasherChange(id) : MutMethod(e, type, id)
+}
+
+// M5: the call of a member that changes what stands at the end of a way, with the way read before the arguments run, as C# reads it (KeptWay):
+// the call takes the place after its arguments, where each position is held to the count again. Where nothing between the two can run code of
+// the program or end it, the walk alone reads the way. `taking`, for a `mut` method and where an argument can replace the instance on the way
+// (InstanceMoves), takes that instance with it.
+Call | Fail WayTaken(Emit e, Call m, bool taking) {
+    way = m.Args[0]
+    WayKnown(e, way, m.Line)
+    mut plain = RunsNoneOnWay(e, way)
+    for k in 1..<m.Args.Count {
+        plain = plain && IsBareRead(e, m.Args[k])
+    }
+
+    if plain {
+        return m
+    }
+
+    mut args = m.Args
+    args[0] = KeptWay(e, FromThis(e, way), true, taking)
+    return Call(m.Line, m.Callee, args)
+}
+
+// M5, M9, K2: a call of a member of what stands at the end of a way: one that changes it takes its place after the arguments, and every other
+// reads the value, as a call of any other value does (EmitMemberCall).
+Value | Fail WayCall(Emit e, Call m, bool whole) {
+    id = After(m.Callee, 1)
+    held = WayHeld(e, m.Args[0])
+    if !ChangesHeld(e, held, id) {
+        counted = e.Held.Count
+        target = KeptRead(e, m.Args[0], OwnerRead(e, m.Args[0], m.Line), counted)
+        return MemberCallOn(e, m, target)
+    }
+
+    from = InstanceBefore(e, m.Args[0])
+    shown = WayShown(e, m.Args[0], m.Line)
+    c = WayTaken(e, m, MutMethod(e, held, id) || (from != null && InstanceMoves(e, from, m)))
+    if MayBeNull(e, m.Args[0]) {
+        return Fail(m.Line, "nullable-unchecked", "`{id}` is read from {Article(WayType(e, c.Args[0]))} without a check (N2)")
+    }
+
+    if IsList(held) {
+        return Quieted(e, EmitListCall(e, Slotted(e, c, "list", held)))
+    }
+
+    if IsMap(held) {
+        return Quieted(e, EmitMapCall(e, Slotted(e, c, "map", NoType())))
+    }
+
+    none = Value(NoType(), "", false)
+    if held == BuilderType() {
+        return Quieted(e, BuilderCall(e, Slotted(e, c, "builder", NoType()), none))
+    }
+
+    if IsHasher(held) {
+        return Quieted(e, HasherCall(e, c, none, held))
+    }
+
+    mut rest = List<Expr>()
+    for k in 1..<c.Args.Count {
+        rest.Add(c.Args[k])
+    }
+
+    return WayMut(e, c, whole, m.Args[0], id, rest, c.Args[0], shown)
+}
+
+// The place of what stands at the end of a way (IsWay), or of a path or a field that holds a list on it, whose type is WayType's: the fields
+// at its end taken from what they stand in, a variable, an item or a field of an instance. `within`, for a call whose code can change or
+// replace what the place stands in, takes the blocks it stands in where other code reaches them.
+string | Fail WayPlace(Emit e, Expr way, int line, Grounds within) {
+    mut owners = List<Type>()
+    mut indexes = List<int>()
+    mut root = way
+    mut walking = true
+    while walking {
+        walking = false
+        match root {
+            Member m => {
+                owner = WayType(e, m.Target)
+                if !IsClass(e, Behind(e, owner)) {
+                    owners.Insert(0, owner)
+                    indexes.Insert(0, FieldIndex(TheRecord(e, TypeName(Present(e, owner))), m.Id))
+                    root = m.Target
+                    walking = true
+                }
+            }
+            else => {
+            }
+        }
+    }
+
+    mut place = ""
+    mut list = Value(NoType(), "", false)
+    match root {
+        Call c => {
+            type = WayType(e, c.Args[0])
+            NotedWrite(e, line, type)
+            around = within.Around
+            within.Around = true
+            slot = InnerPlace(e, type, WayPlace(e, c.Args[0], line, within))
+            within.Around = around
+            position = Position(e, Index(e, c.Args[1], c.Line))
+            count = Got(e, "zext i32 {ListCount(e, Got(e, "load ptr, ptr {slot}"))} to i64")
+            Outside(e, Got(e, "icmp uge i64 {position}, {count}"), "index-out-of-range", c.Line)
+            item = ItemType(e, Present(e, type))
+            CopiedForItem(e, slot, item)
+            list = Value(Present(e, type), Got(e, "load ptr, ptr {slot}"), false)
+            place = Got(e, "getelementptr {Ir(item)}, ptr {ItemsOf(e, list.Ir)}, i64 {position}")
+        }
+        Member m => place = PlaceInInstance(e, m, line, within)
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                place = e.Vars[at].Slot
+            } else {
+                Readable(e, n.Id, line)
+                place = FieldOfInstance(e, This(e), n, n.Id)
+            }
+        }
+        else => return Unsupported(line, "a change of a value that no variable and no field holds")
+    }
+
+    reached = WayReached(e, way)
+    mut found = Writable(place, List<Value>(), List<Value>())
+    if owners.Count > 0 {
+        found = WritablePath(e, line, place, owners, indexes, true)
+    }
+
+    if reached {
+        if list.Ir != "" {
+            StandsOn(e, within, list, found.Blocks.Count == 0)
+        }
+
+        for i in 0..<found.Blocks.Count {
+            StandsOn(e, within, found.Blocks[i], i == found.Blocks.Count - 1)
+        }
+
+        for step in found.Steps {
+            LiesIn(e, within, step.Type, step.Ir)
+        }
+
+        LiesIn(e, within, WayType(e, way), found.Place)
+    }
+
+    return found.Place
+}
+
+// N5: the instance a way gives, read as the value it holds where a chain of `?.` asked the item it stands in before (AskedMark).
+Value | Fail AskedRead(Emit e, Expr way) {
+    if IsOwnState(e, way) {
+        return OwnerRead(e, way, LineOf(way)) // U10: the instance of the state, whose field is changed, not the reference
+    }
+
+    read = Evaluate(e, way, NoType())
+    return IsNullable(e, read.Type) ? Narrowed(e, way, read) : read
+}
+
+// K2: the place of a field of the instance that the way before it gives. Where the call's code can let go of the instance, whose variable it
+// can give another value, the instance is held to the end of the statement (issue K888).
+string | Fail PlaceInInstance(Emit e, Member m, int line, Grounds within) {
+    self = AskedRead(e, m.Target)
+    if IsNullable(e, self.Type) {
+        return Fail(line, "nullable-unchecked", "`{m.Id}` is read from {Article(self.Type)} without a check (N2)")
+    }
+
+    at = Find(e, Root(m.Target))
+    if within.Leads && at >= 0 && e.Vars[at].Mut && !IsHeld(e, self.Ir) {
+        Retained(e, self)
+        Loose(e, self)
+    }
+
+    return FieldOfInstance(e, self, m, m.Id)
+}
+
+// The place of the field `id` of the instance `self`, which `written` names, for a change of it (Changes).
+string | Fail FieldOfInstance(Emit e, Value self, Expr written, string id) {
+    owner = TypeName(self.Type)
+    if LendsField(e, owner, id) {
+        return Unsupported(LineOf(written), "a change of the value of a field that an `attempt` lends (U71)")
+    }
+
+    Changes(e, owner, written, id)
+    return FieldAt(e, self.Type, Placement(e, self.Type, self.Ir), FieldIndex(TheRecord(e, owner), id))
+}
+
+// The place of the list, the map, the builder or the hasher at the end of a way, for a change of it (ListPlaceIn), a write of an item or an
+// entry where `id` is `assign-immutable`.
+string | Fail WayChanged(Emit e, Expr target, string id, int line, Grounds within, string method = "") {
+    way = FromThis(e, target)
+    type = WayType(e, way)
+    named = AsNamed(e, way)
+    WayKnown(e, named, line) else {
+        // N9: nothing reads the way here for the first time, so what is not known any more a call in this line ended
+        Fail f => return f.Id == "nullable-unchecked" ? f with { Text = WithHelp(f.Text, StepHelp(e, named, named, "")) } : f
+    }
+
+    if MayBeNull(e, named) {
+        return Fail(line, "nullable-unchecked", WithHelp(ChangedUnchecked(e, type, id, method), EndedHelp(e, named, id == "assign-immutable" ? "" : ".")))
+    }
+
+    refused = WayRefused(e, way, id, line, ChangeOf(e, type, id == "assign-immutable", method))
+    if refused != null {
+        return refused
+    }
+
+    if !InstanceOnWay(e, way) {
+        WayWalked(e, way, line, "")
+    }
+
+    return InnerPlace(e, type, WayPlace(e, way, line, within))
+}
+
+// How an error names a change of what a place of the type holds: a write into it (`writes`), or a call.
+string ChangeOf(Emit e, Type type, bool writes, string method = "") {
+    held = Present(e, type)
+    if writes {
+        return IsMap(held) ? "an entry is written into the map" : "an item is written into the list"
+    }
+
+    mut kind = "list"
+    if IsMap(held) {
+        kind = "map"
+    } else if held == BuilderType() {
+        kind = "builder"
+    } else if IsHasher(held) {
+        kind = "hasher"
+    }
+
+    changer = method == "" ? "the call" : "`{method}`"
+    return "{changer} changes the {kind} it is called on"
+}
+
+// N9: the steps to the place `end`, a field or an item, that read from a value which may be `null` and which a test showed not to be, the first
+// from the root first.
+List<Expr> StepsShown(Emit e, Expr end) {
+    mut steps = List<Expr>()
+    match end {
+        Member m => steps = StepsShown(e, m.Target)
+        Call c => {
+            if c.Callee != "[]" {
+                return steps
+            }
+
+            steps = StepsShown(e, c.Args[0])
+        }
+        else => return steps
+    }
+
+    if HasNull(e, StepIn(e, StoodOn(end))) && ShownPresent(e, StoodOn(end)) {
+        steps.Add(end)
+    }
+
+    return steps
+}
+
+// N9: code of an assignment to the place `end`, its value or an index, ran before its way is read (M4, M9) and ended what a test had shown of a step on the way,
+// `shown` (StepsShown): `nullable-unchecked` for the first such step, with the help line that names the call, as the C# checker's.
+void | Fail EndedOnWay(Emit e, Expr end, List<Expr> shown, int line) {
+    for step in shown {
+        from = StoodOn(step)
+        if MayBeNull(e, from) {
+            type = StepIn(e, from)
+            mut name = ""
+            mut said = step == end ? ChangedUnchecked(e, type, "assign-immutable") : "an item is read from {Article(type)} without a check (N2)"
+            match step {
+                Member m => {
+                    name = m.Id
+                    said = "`{name}` is {(step == end ? "written through" : "read from")} {Article(type)} without a check (N2)"
+                }
+                else => {
+                }
+            }
+
+            return Fail(line, "nullable-unchecked", WithHelp(said, EndedHelp(e, from, name)))
+        }
+    }
+}
+
+// M4, M9: of a write of an item or an entry past a way, the way to its list or its map with the positions on it read before the last index, or
+// as it is where no index runs code, as any other place is. `shown` says whether the list or the map was known not to be `null` before the
+// value was read: no call of the write ended what nothing had shown (N9).
+Expr | Fail WayBefore(Emit e, Expr holder, Expr index, int line, bool shown) {
+    if !IsWay(e, holder) {
+        return holder
+    }
+
+    WayKnown(e, holder, line)
+    if !shown && MayBeNull(e, holder) {
+        return Fail(line, "nullable-unchecked", ChangedUnchecked(e, WayType(e, holder), "assign-immutable"))
+    }
+
+    if RunsNoneOnWay(e, holder) && RunsNone(e, index) {
+        return holder
+    }
+
+    return KeptWay(e, FromThis(e, holder), false)
+}
+
+// M5, M7, D16: a call of a `mut` method on the value at the end of a way, whose place is found once the arguments ran (ReceivedAt), so that a
+// copy of the list or of the value that an argument keeps stays as it was (M3). The errors stand after those of the arguments. A change of a
+// variable is held to the reads the expression around it holds as one on a path of fields is (MutCall). `taken` is the way as WayTaken left it,
+// and `before` whether each value on it was known not to be `null` before an index on it ran (WayShown).
+Value | Fail WayMut(Emit e, Call c, bool whole, Expr target, string name, List<Expr> args, Expr? taken = null, bool before = false) {
+    way = FromThis(e, target)
+    f = MethodOf(e, c, KnownPlace(e, target), name, args)
+    refused = WayRefused(e, way, "mut-required", c.Line, "`{name}` changes the value it is called on")
+    if refused != null {
+        Called(e, c, f, args, "undef")
+        return refused
+    }
+
+    mut counts = List<int>()
+    if !InstanceOnWay(e, way) {
+        root = WayRoot(way)
+        self = root == "this"
+        walked = WayWalked(e, way, c.Line, name, whole && self)
+        if !whole && !walked {
+            return Unsupported(c.Line, "a call of a `mut` method in a statement whose expression this compiler does not walk (M7)")
+        }
+
+        counts = NamedAmong(e, args, root, self, walked)
+    }
+
+    // a way whose arguments run no code comes back as written (WayTaken), a field of a `data` type's method by its name alone
+    place = taken == null ? way : FromThis(e, taken)
+    shown = before || WayShown(e, way, c.Line)
+    made = CalledAt(e, c, f, args, "", Receiving(Route("", List<Type>(), List<int>()), WayType(e, way), null, counts, place))
+    WayKnown(e, way, c.Line) else {
+        Fail ended => return shown && ended.Id == "nullable-unchecked" ? ended with { Text = WithHelp(ended.Text, StepHelp(e, way, way, name)) } : ended
+    }
+
+    if MayBeNull(e, way) {
+        text = "`{name}` is read from {Article(WayType(e, way))} without a check (N2)"
+        return Fail(c.Line, "nullable-unchecked", shown ? WithHelp(text, EndedHelp(e, way, name)) : text)
+    }
+
+    path = PathOf(e, way)
+    if path != "" {
+        EndThrough(e, path)
+    }
+
+    return made
+}
+
+// M4, M9, K2: `ps[0].X = value`, an assignment of a field past an item of a list, and `b.P.X = value`, of one in a `data` value a field of an
+// instance holds: the value first, then each index on the way from the left, then the way as they left it, whose lists are held to their
+// counts then (T14), as the C# emitter writes it. N7, N9: after its value the assignment ends what was known of every path a call can change.
+void | Fail AssignInto(Emit e, Expr place, Expr given, int line) {
+    mut target = place
+    mut id = ""
+    match place {
+        Member m => {
+            target = m.Target
+            id = m.Id
+        }
+        else => return NoneWritten(e, place, line)
+    }
+
+    if StaticStart(e, target) >= 0 {
+        Evaluate(e, place, NoType())
+        return StaticChanged(e, StaticStart(e, target), "assign-immutable", line, "")
+    }
+
+    held = WayHeld(e, target)
+    capacity = held == BuilderType() && id == "Capacity"
+    if held == NoType() || (!capacity && FieldType(e, held, id) == NoType()) {
+        return NoneAssigned(e, target, id, line)
+    }
+
+    type = capacity ? IntType() : FieldType(e, held, id)
+    if !capacity && Hidden(e, TypeName(held), WayField(e, Member(line, target, id))) {
+        return Fail(line, "not-visible", NotVisible(e, TypeName(held), id))
+    }
+
+    shown = StepsShown(e, place)
+    value = Owned(e, Given(e, given, type))
+    EndedOnWay(e, place, shown, line)
+    kept = ValueHeld(e, value, given, type, LineOf(given), line)
+    WayKnown(e, target, line)
+    if MayBeNull(e, target) {
+        return Fail(line, "nullable-unchecked", "`{id}` is written through {Article(WayType(e, target))} without a check (N2)")
+    }
+
+    from = RunsNoneOnWay(e, target) ? FromThis(e, target) : KeptWay(e, FromThis(e, target), false)
+    EndedOnWay(e, place, shown, line) // an index on the way ran (issue K1342)
+    way = capacity ? from : Member(line, from, id)
+    refused = WayRefused(e, way, "assign-immutable", line, "")
+    if refused != null {
+        return refused
+    }
+
+    if !InstanceOnWay(e, way) {
+        WayWalked(e, way, line, "")
+    }
+
+    if capacity {
+        NotNegative(e, kept.Ir, "capacity", line)
+    }
+
+    spot = WayPlace(e, way, line, Grounds(false, List<Value>()))
+    if capacity {
+        CapacitySet(e, InnerPlace(e, WayType(e, way), spot), kept.Ir, line)
+        return
+    }
+
+    CanSetNull(e, type, value.Type)
+    StoreReached(e, kept, spot)
+    Unchangeable(e)
+    // N9, R3: the write lets go of what the place held, whose count can be an instance's last
+    e.Known = Unweak(e.Known)
+    path = PathOf(e, place)
+    if path != "" {
+        Assigned(e, path, type, value.Type, 2)
+    }
+}
+
+// M4, K7, V10: the error of an assignment whose path is no way, or ends at a member that is no field: its own where the value before the member has
+// one, then of the member: a property, one of another kind, or one the type does not have.
+Fail NoneAssigned(Emit e, Expr target, string id, int line) {
+    held = Evaluate(e, target, NoType()) else {
+        Fail f => return f
+    }
+
+    if IsNullable(e, held.Type) {
+        return Fail(line, "nullable-unchecked", "`{id}` is written through {Article(held.Type)} without a check (N2)")
+    }
+
+    if WayHeld(e, target) == NoType() {
+        return Unsupported(line, "an assignment into an item of a value that is no variable and no field, or into a path that goes on after one (M4, M9)")
+    }
+
+    match held.Type {
+        DataOf d => {
+            if e.RecordAt.ContainsKey(d.Name) {
+                AssignedField(e, line, held.Type, id) else {
+                    Fail f => return f
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    Evaluate(e, Member(line, target, id), NoType()) else {
+        Fail f => return f
+    }
+
+    return Fail(line, "assign-immutable", "`{id}` is no field of a data value and cannot be assigned (M4)")
+}
+
+// M4, M9: the error of a write of an item or an entry into what no variable and no field holds: that of the value itself, of one that may be
+// `null`, which an entry of a map may be, or what this compiler does not read.
+Fail NoneWritten(Emit e, Expr holder, int line) {
+    held = Evaluate(e, holder, NoType()) else {
+        Fail f => return f
+    }
+
+    if IsNullable(e, held.Type) {
+        return Fail(line, "nullable-unchecked", ChangedUnchecked(e, held.Type, "assign-immutable"))
+    }
+
+    if PathWritten(holder) != "" {
+        return Unsupported(line, ThroughProperty())
+    }
+
+    return Unsupported(line, "an assignment into an item of a value that is no variable and no field, or into a path that goes on after one (M4, M9)")
+}
+
+// M5: whether the way to a value starts at what a call gives and goes on through items of lists and fields alone, so that no change reaches it.
+bool StartsAtCall(Emit e, Expr x) {
+    match x {
+        Call c => {
+            if c.Callee == "[]" {
+                return IsList(ArgumentType(e, c.Args[0])) && StartsAtCall(e, c.Args[0])
+            }
+
+            return !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?") && !InChain(x)
+        }
+        Member m => return !InChain(x) && FieldType(e, ArgumentType(e, m.Target), m.Id) != NoType() && StartsAtCall(e, m.Target)
+        else => return false
+    }
+}

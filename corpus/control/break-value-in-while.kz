@@ -1,0 +1,8 @@
+// expect: error break-value at 7
+// rules: C11
+
+mut i = 0
+while i < 3 {
+    i = i + 1
+    break i
+}

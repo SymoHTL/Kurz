@@ -1,0 +1,28 @@
+// expect: output
+// | [1, 2]
+// | [4]
+// | []
+// | []
+// | 4
+// | [2, 3]
+// | [4, 3]
+// | [2, 1]
+// | [1, 2, 3, 4, 2]
+// rules: Q5
+
+xs = [1, 2, 3, 4]
+print(from x in xs take 2)
+print(from x in xs skip 3)
+print(from x in xs skip 9)
+
+// a negative number takes no row and leaves none out, as in C#
+print(from x in xs take -1)
+print(from x in xs skip -1 count)
+
+// each clause reads the rows the one before it gave, so their order matters
+print(from x in xs take 3 skip 1)
+print(from x in xs order by -x take 2)
+print(from x in xs take 2 order by -x)
+
+// after `select` they count what it gives
+print(from x in xs from y in xs select x * y take 5)

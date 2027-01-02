@@ -1,0 +1,178 @@
+name: release
+
+# Builds `kurz` for each system from one commit of main, tries each build as a person gets it, and publishes them as one
+# release of this repository (design record, section 2, "Releases"; issue 70). A release starts by hand alone, on main, with
+# the version the source of that commit names; tools/release.py says what each step holds it to. A pull request that changes
+# one of the paths named here builds and tries the three files as well, and publishes nothing. A change of another source is
+# built for release on a start alone, whose builds come before anything is published. Facts of this file are pinned by
+# tools/lint_ci.py.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - tools/release.py
+      - compiler/kz/project.kz
+      - LICENSE
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to publish, as the source of this commit names it
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  checks: read
+  packages: read
+
+jobs:
+  ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse a release that may not go out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: python3 tools/release.py --ready
+
+  # The image of gates.yml, whose clang and SDK are those the gates of this commit ran with.
+  linux-x86-64:
+    needs: [ready]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/symohtl/kurz-ci@sha256:ed51b0f56372fdcec6fa07daec236f96131c6e7be86b9e73853e9e72dc4192f8
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, try and pack kurz
+        run: python3 tools/release.py --build linux-x86-64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux-x86-64
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-arm64:
+    needs: [ready]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-23.1.4-aarch64-linux
+      - name: Install the pinned LLVM
+        env:
+          LLVM_VERSION: "23.1.4"
+          LLVM_SHA256: "0975f753e0f9b5f83146a7a2f4678bc143e713496b56520716a4de047a63f99f"
+        run: |
+          set -eu
+          name="LLVM-$LLVM_VERSION-Linux-ARM64.tar.zst"
+          archive="$RUNNER_TEMP/llvm-archive/$name"
+          if [ ! -f "$archive" ]; then
+            mkdir -p "$RUNNER_TEMP/llvm-archive"
+            curl -fsSL -o "$archive" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name"
+          fi
+          echo "$LLVM_SHA256  $archive" | sha256sum -c -
+          zstd -d -q -f --long=31 "$archive" -o "$RUNNER_TEMP/llvm.tar"
+          sudo tar -xf "$RUNNER_TEMP/llvm.tar" -C /usr/local --strip-components 1
+          /usr/local/bin/clang --version
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68  # v6.0.0
+        with:
+          global-json-file: compiler/global.json
+      - name: Build, try and pack kurz
+        run: python3 tools/release.py --build linux-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux-arm64
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-x86-64:
+    needs: [ready]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/llvm-archive
+          key: llvm-23.1.4-x86_64-pc-windows-msvc
+      - name: Install the pinned LLVM
+        env:
+          LLVM_VERSION: "23.1.4"
+          LLVM_SHA256: "1a3f2f998e230b5791cc4e2bfe11a1f7c07fe42c96ff44f227c9db0bedfaf091"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ProgressPreference = 'SilentlyContinue'
+          $name = "clang+llvm-$env:LLVM_VERSION-x86_64-pc-windows-msvc.tar.zst"
+          $archive = Join-Path $env:RUNNER_TEMP llvm-archive $name
+          if (-not (Test-Path $archive)) {
+            New-Item -ItemType Directory -Force (Split-Path $archive) | Out-Null
+            Invoke-WebRequest "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/$name" -OutFile $archive
+          }
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $env:LLVM_SHA256) { throw "$name is not the archive LLVM_SHA256 pins" }
+          $llvm = Join-Path $env:ProgramFiles LLVM
+          if (Test-Path $llvm) { Remove-Item -Recurse -Force $llvm }
+          New-Item -ItemType Directory $llvm | Out-Null
+          $tar = Join-Path $env:RUNNER_TEMP llvm.tar
+          zstd -d -q -f --long=31 $archive -o $tar
+          tar -xf $tar -C $llvm --strip-components 1
+          & (Join-Path $llvm bin clang.exe) --version
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68  # v6.0.0
+        with:
+          global-json-file: compiler/global.json
+      - name: Build, try and pack kurz
+        run: python tools/release.py --build windows-x86-64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows-x86-64
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The one job that may write. No `always()`: a build that is red or did not run skips it, and nothing goes out.
+  publish:
+    needs: [ready, linux-x86-64, linux-arm64, windows-x86-64]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: release/*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: python3 tools/release.py --publish

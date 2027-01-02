@@ -1,0 +1,160 @@
+// ---- the library and the runtime that the compiler holds (issue 31) --------------------------------------------------------
+
+// The compiler holds the sources of `std/` and `runtime/` (S43), so that it is one file that needs no other beside it. What a program links of them is compiled
+// once for each build, allocator and machine, at the first command that asks for it, into a folder beside the places of `run` (as Go and Zig do). The folder's
+// name holds which compiler and which clang made it, so that another one of either makes its own, and the folder of an older one goes then *(assumed)*.
+
+// What a kept library is for: the words of the build, and the files that made it, each with its size and its time.
+data LibraryFor(bool Release, string Allocator, string? Target, string Compiler, string Clang, string Stamps)
+
+// The path of the text of the runtime for a build, made where it is not there; "" with the failure written.
+string OwnLibrary(bool release, string allocator, string? target) {
+    windows = HostIsWindows()
+    root = CacheFolder(windows)
+    if root == "" {
+        return ""
+    }
+
+    clang = SearchClang()
+    if clang.Path == "" {
+        FindClang() // writes the failure
+        return ""
+    }
+
+    compiler = OwnCommand(windows)
+    if compiler == "" {
+        Failure("the compiler's own file is not found", "its path is not UTF-8", "move it into a folder whose path is UTF-8")
+        return ""
+    }
+
+    stamps = [StampOf(windows ? compiler : "/proc/self/exe"), StampOf(clang.Path)]
+    if stamps.Contains("") {
+        // a library kept without one would be that of each later file at the path too
+        Failure("no library is kept for this compiler", "the size and the time of {(stamps[0] == "" ? compiler : clang.Path)} cannot be read", "check that the file can be read")
+        return ""
+    }
+
+    asked = LibraryFor(release, allocator, target, compiler, clang.Path, "{stamps[0]} {stamps[1]}")
+    folder = "{root}/{LibraryWord()}{LibraryKey(asked)}"
+    text = "{folder}/runtime.ll"
+    if !IsThere(text) && !LibraryMade(asked, root, folder, windows) {
+        return ""
+    }
+
+    return text
+}
+
+// What the name of a kept library's folder starts with, before the digits of its key.
+string LibraryWord() => "library-"
+
+// The folder of a kept library by the path of its object, "" for an object that stands elsewhere: the folder has a name that this file gives and holds the lines
+// of its owner, so that the error of a changed object never names a folder of a person's own as one to remove (ObjectFailed).
+string LibraryFolderOf(string object) {
+    folder = Path.GetDirectoryName(object)
+    name = Path.GetFileName(folder)
+    key = name.StartsWith(LibraryWord()) ? After(name, LibraryWord().Bytes.Count) : ""
+    return IsLibraryKey(key) && IsThere("{folder}/of") ? folder : ""
+}
+
+bool IsLibraryKey(string text) {
+    for b in text.Bytes {
+        if !IsDigit(b) && (b < 97 || b > 102) {
+            return false
+        }
+    }
+
+    return text.Bytes.Count == 32
+}
+
+// The lines that say whose library a folder holds: two with the same ones are an older and a newer one of one compiler.
+string LibraryOwner(LibraryFor asked) {
+    build = asked.Release ? "release" : "test"
+    return "{asked.Compiler}\n{asked.Clang}\n{build}\n{asked.Allocator}\n{asked.Target ?? ""}\n"
+}
+
+string LibraryKey(LibraryFor asked) => Hex.Encode(Sha256.Hash("{LibraryOwner(asked)}{asked.Stamps}\n".Bytes)).Substring(0, 32)
+
+// The size and the time of a file, which another build of it changes.
+string StampOf(string path) => match SizeAndTime(path) {
+    string stamp => stamp
+    IoError => ""
+}
+
+string | IoError SizeAndTime(string path) => "{File.Size(path)} {File.Modified(path)}"
+
+// Compiles the library in a place of the command's own, whose folder takes its name once all of it stands there, so that no command reads a part of one and
+// two that make the same one at a time do no harm: the second finds the name taken. False with the failure written.
+bool LibraryMade(LibraryFor asked, string root, string folder, bool windows) {
+    LeftPlacesGone(root, windows)
+    place = PlaceTaken(root, windows, "library")
+    if place == null {
+        return false
+    }
+
+    if Stderr.IsTerminal {
+        eprint("note: compiling the library for a {BuildNamed(asked.Release ? "release" : "test", asked.Allocator)}{(asked.Target == null ? "" : " for {asked.Target ?? ""}")}, once for this compiler")
+    }
+
+    made = "{place.Folder}/library"
+    mut done = false
+    match LibraryIn(made, asked, folder, windows) {
+        bool whole => done = whole
+        IoError x => {
+            done = IsThere("{folder}/runtime.ll") // another command was first
+            if !done {
+                Failure("the library cannot be kept", "{x}", IsFolderItself(folder) ? "remove the folder {folder}, which lacks a file of the library" : "check that {root} can be written")
+            }
+        }
+    }
+
+    PlaceGone(place, windows)
+    if done {
+        OlderGone(root, folder, LibraryOwner(asked), windows)
+    }
+
+    return done
+}
+
+bool | IoError LibraryIn(string made, LibraryFor asked, string folder, bool windows) {
+    OwnFolder(made, windows)
+    File.WriteAll("{made}/of", LibraryOwner(asked).Bytes)
+    if RuntimeMade(asked.Release, asked.Allocator, asked.Target, "{made}/runtime.ll", "{made}/runtime.o", "{folder}/runtime.o") != 0 {
+        return false
+    }
+
+    LibraryNamed(made, folder)
+    return true
+}
+
+// Gives the library made the name of its folder. A folder of that name without the text lost it, to a cleaner of the cache for one: it goes into the place of this
+// command, and with it.
+void | IoError LibraryNamed(string made, string folder) {
+    if IsFolderItself(folder) && !IsThere("{folder}/runtime.ll") {
+        File.Rename(folder, "{made}-before") else {
+            IoError => {} // another command was first, or the rename after it says why
+        }
+    }
+    File.Rename(made, folder)
+}
+
+// Removes the libraries that an older compiler at the same path, or one with an older clang, kept for the same build. What cannot be removed stays.
+void OlderGone(string root, string folder, string owner, bool windows) {
+    names = Directory.List(root) else {
+        IoError => return
+    }
+    for name in names {
+        path = "{root}/{name}"
+        if name.StartsWith(LibraryWord()) && path != folder && IsFolderItself(path) && HoldsText("{path}/of", owner) {
+            FolderGone(path, windows)
+        }
+    }
+}
+
+bool HoldsText(string path, string text) => match File.ReadAll(path) {
+    Bytes held => held == text.Bytes
+    IoError => false
+}
+
+// The path of the file this command runs from (S44). Where the system gives none that is UTF-8, or the file was removed, Linux starts it by the link of
+// the process, and Windows by none.
+string OwnCommand(bool windows) => Environment.ProcessPath() else { IoError => windows ? "" : "/proc/self/exe" }

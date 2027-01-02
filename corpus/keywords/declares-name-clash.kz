@@ -1,0 +1,14 @@
+// expect: error redeclared at 12
+// allow: keywords
+// rules: J17
+
+keyword table <name n> from <int start> {
+    int n = start
+}
+
+int users() => 1
+
+// a function of the file takes the name already: the use is `redeclared`
+table users from 2
+
+print(users())

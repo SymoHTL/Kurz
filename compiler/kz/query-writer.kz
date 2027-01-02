@@ -1,0 +1,1270 @@
+// ---- the loops of a query (Q1 to Q9) ---------------------------------------------------------------------------------------------
+
+// Q1: writes the loops of one query. Each row goes through every clause before the row after it is read, as with Rust's iterators and C#'s LINQ,
+// so that nothing is made on the way: a `where` is an `if`, a second `from` a loop in the loop, `take` a count that leaves the loop. `order by`
+// and `group by` need every row first: the loop ends there, its rows kept in lists of their own, one for each name the clauses after it read, and
+// a second loop runs over them. `join` reads its second source into a map once, in front of the loop, as C#'s and Rust's hash joins do.
+//
+// What no program can write stands in the statements the tree has, told by a `$` (query-forms.kz reads them):
+// - a variable in front of the loops, whose type the first value that feeds it gives, is a declaration of the type `cell$`;
+// - a value of the row is one of the type `let$ WORD|FEEDS`, the clause's word and what the value feeds, `L:list$3` a list, `V` a value or null,
+//   `S` a sum, `M` a list of sums, `P` a map from the value to a place, `A` a map it asks;
+// - the condition of a clause is the call `where$`, `any$`, `all$` or `join$` of it;
+// - a loop over a source of the query that is no range is a `for` whose range has the line -1;
+// - a variable read for the last time is the call `last$` of it, whose value goes on with the count it holds;
+// - a block whose names the query gives or takes is an expansion with one of the numbers below;
+// - the query is the value of an expansion, named `query`, `delete` or `update`.
+
+// Q1: the block of a `for` over a query, which sees none of the names in `Free`; one after a `group by` sees what was before it again.
+int HidesRow() => -1
+int HidesGroup() => -2
+
+// Q6: the block after a `group by`, in which the names in `Free` have no one value.
+int DropsRow() => -3
+
+// Q1: the statements of a `for` over a query.
+int HoldsRows() => -4
+
+// A name of the row and its line.
+data RowName(string Id, int Line)
+
+// A name whose values a list keeps across `order by`.
+data KeptName(string Id, int Line, string List)
+
+// The loop being written: its label, which a jump out of it names, and whether one does; the names of the counts of `take`, each of which has to be
+// above 0 for the loop to run; whether every row `order by` gives still reaches the clause being written, so that a count there bounds the rows it
+// has to sort; the count of rows a `skip` passes over, and that of the rows read of those `order by` gives, "" for none and "1" for one row.
+class WrittenLoop(string Label, mut bool Left, mut List<string> Limits, mut bool Whole, mut string Skipped, mut string Most)
+
+// A block open around the row: what stands in it so far, and the clause that opened it with the names and the loop its statements read (Closed).
+class RowBlock(string Kind, Clause Of, WrittenLoop Loop, List<string> Ids, mut List<Stmt> Items)
+
+// A query being written: the statements in front of the loop, the blocks open around the row, the innermost last, the names of the row, what `select`
+// gives, none before it, and the one name whose value a row is, "" after a second source or a `group by`. Q10: `Pending` holds what the clauses here can
+// read of the rows under the cursors and none before did (Need), and `Outside` how many blocks are open in front of the loop, conditions that name no row.
+class Writing(Cursor From, int Line, List<Clause> Clauses, RowLoop? Rows, mut List<Stmt> Front, mut List<RowBlock> Open, mut List<RowName> Names, mut WrittenLoop Loop, mut List<Expr> Selected, mut string Row, mut List<RowValued> Pending, mut int Outside)
+
+Writing NewWriting(Cursor c, int line, List<Clause> clauses, RowLoop? rows) => Writing(c, line, clauses, rows, List<Stmt>(), List<RowBlock>(), List<RowName>(), LoopNamed(""), List<Expr>(), "", List<RowValued>(), 0)
+
+WrittenLoop LoopNamed(string label) => WrittenLoop(label, false, List<string>(), false, "", "")
+
+// Q1: the value of a query whose clauses are read.
+KeywordValue | Fail WholeQuery(Cursor c, int line, List<Clause> clauses) {
+    w = NewWriting(c, line, clauses, null)
+    end = clauses[clauses.Count - 1]
+    if end.Word == "delete" || end.Word == "update" {
+        return ChangeWritten(w, end)
+    }
+
+    ClausesWritten(w)
+    Needed(w, end)
+    value = IsEnding(end.Word) ? EndWritten(w, end) : ListWritten(w)
+    return QueryOf(w, value, "query", NamesAtOnce(c, clauses))
+}
+
+// The value of the loops written; `names` are what the clauses of a query over a parallel view read (NamesAtOnce).
+KeywordValue QueryOf(Writing w, Expr value, string word, List<string> names) {
+    CloseAll(w)
+    return KeywordValue(w.Line, QueryBlock(w.Line, w.Front, names, 0), value, HiddenName(w.From, word))
+}
+
+Expansion QueryBlock(int line, List<Stmt> items, List<string> names, int kind) => Expansion(line, Block(items), names, List<string>(), List<string>(), kind, List<string>(), false, List<SlotCall>())
+
+// Q1: the loops of a `for` over the query, whose body stands where the row would go into the list: the row's value is the variable's, and the body sees
+// no name of the query.
+Stmt | Fail RowsLooped(Cursor c, int line, List<Clause> clauses, RowLoop rows, Token variable, Block body) {
+    w = NewWriting(c, line, clauses, rows)
+    ClausesWritten(w)
+    value = RowValue(w, line)
+    Need(w, NamesInAll([value]))
+    mut hidden = List<string>()
+    for n in w.Names {
+        if n.Id != variable.Text {
+            hidden.Add(n.Id)
+        }
+    }
+
+    mut kind = HidesRow()
+    for k in clauses {
+        if k.Word == "group" {
+            kind = HidesGroup()
+        }
+    }
+
+    mut same = false
+    match value {
+        Name n => same = n.Id == variable.Text
+        else => same = false
+    }
+
+    held = QueryBlock(StartOf(body, line), body.Items, hidden, kind)
+    run = held with { Body = held.Body with { Counted = body.Counted } }
+    mut items = List<Stmt>()
+    if !same {
+        items.Add(RowLet(variable.Line, variable.Text, value, "for", ""))
+    }
+
+    items.Add(run)
+    for s in EachRow(rows, line, Block(items)).Items {
+        Put(w, s)
+    }
+
+    here = w.Loop
+    here.Left = here.Left || rows.Left
+    CloseAll(w)
+    return QueryBlock(line, w.Front, List<string>(), HoldsRows()) with { Types = [rows.Label] }
+}
+
+// The line of the first statement of a block, or the one given for a block of none.
+int StartOf(Block body, int line) => body.Items.Count == 0 ? line : StatementLine(body.Items[0])
+
+// Q1: the body for one row, in a loop of one round where a `continue` leaves it.
+Block EachRow(RowLoop rows, int line, Block body) {
+    if !rows.Continued {
+        return body
+    }
+
+    mut items = body.Items
+    items.Add(BreakOut(line, ""))
+    return Block([Repeated(line, rows.Next, items)], Counted: body.Counted)
+}
+
+void | Fail ClausesWritten(Writing w) {
+    for i in 0..<w.Clauses.Count {
+        k = w.Clauses[i]
+        here = w.Loop
+        here.Whole = here.Whole && Has(["let", "select", "skip", "take", "first"], k.Word)
+        if w.Pending.Count > 0 {
+            NeedBefore(w, k, i)
+        }
+
+        if k.Word == "from" {
+            FromWritten(w, k, !HasSource(w, i))
+        } else if k.Word == "table$" {
+            TableWritten(w, k, i)
+        } else if k.Word == "reads$" {
+            w.Pending.AddRange(ReadsOf(k))
+        } else if k.Word == "value$" {
+            ValueWritten(w, ReadsOf(k)[0])
+        } else if k.Word == "where" {
+            OpenBlock(w, "where", k, List<string>())
+        } else if k.Word == "let" {
+            LetWritten(w, k)
+        } else if k.Word == "join" {
+            JoinWritten(w, k)
+        } else if k.Word == "order" {
+            OrderWritten(w, k, i)
+        } else if k.Word == "group" {
+            GroupWritten(w, k)
+        } else if k.Word == "take" {
+            TakeWritten(w, k)
+        } else if k.Word == "skip" {
+            SkipWritten(w, k)
+        } else if k.Word == "distinct" {
+            DistinctWritten(w, k)
+        } else if k.Word == "select" {
+            w.Selected = k.Values
+        }
+    }
+}
+
+// ---- the parts of the loops --------------------------------------------------------------------------------------------------------
+
+// Puts a statement into the innermost block open around the row, or in front of the loops.
+void Put(Writing w, Stmt s) {
+    if w.Open.Count == 0 {
+        w.Front.Add(s)
+        return
+    }
+
+    here = w.Open[w.Open.Count - 1]
+    here.Items.Add(s)
+}
+
+void OpenBlock(Writing w, string kind, Clause k, List<string> ids) {
+    w.Open.Add(RowBlock(kind, k, w.Loop, ids, List<Stmt>()))
+}
+
+// Closes the blocks around the row, the innermost first, and puts the loop behind the statements in front of it.
+void CloseAll(Writing w) {
+    while w.Open.Count > 0 {
+        o = w.Open[w.Open.Count - 1]
+        w.Open.RemoveAt(w.Open.Count - 1)
+        mut made = Closed(w, o)
+        if w.Open.Count == 0 {
+            here = w.Loop
+            for limit in here.Limits {
+                made = [When(w.Line, Infix(w.Line, ">", Name(w.Line, limit), Whole(w.Line, 0)), made)]
+            }
+        }
+
+        for s in made {
+            Put(w, s)
+        }
+    }
+}
+
+void StartLoop(Writing w) {
+    rows = w.Rows
+    w.Loop = LoopNamed(rows == null ? HiddenName(w.From, "rows") : rows.Label)
+    w.Outside = w.Open.Count
+}
+
+// What an open block becomes once it is full.
+List<Stmt> Closed(Writing w, RowBlock o) {
+    k = o.Of
+    at = k.Line
+    mut body = o.Items
+    if o.Kind == "from" {
+        first = o.Ids.Count > 0
+        return [LoopOver(k, body, first && o.Loop.Left ? o.Loop.Label : "")]
+    }
+
+    if o.Kind == "table" {
+        return [CursorLoop(o, body)]
+    }
+
+    if o.Kind == "where" {
+        return [When(at, Call(at, "where$", k.Values), body)]
+    }
+
+    if o.Kind == "join" {
+        return JoinClosed(o, body)
+    }
+
+    if o.Kind == "order" {
+        return [OrderClosed(o, body)]
+    }
+
+    if o.Kind == "group" {
+        Stmt dropped = QueryBlock(at, body, o.Ids[2..<o.Ids.Count], DropsRow())
+        return [For(at, o.Ids[0], "", Whole(at, 0), Name(at, o.Ids[1]), false, at, Block([dropped]), o.Loop.Left ? o.Loop.Label : "", List<MatchArm>(), 0)]
+    }
+
+    if o.Kind == "take" {
+        if LeavesLoop(body) {
+            return body
+        }
+
+        body.Add(OneMore(at, o.Ids[1]))
+        body.Add(When(at, Infix(at, "==", Name(at, o.Ids[1]), Name(at, o.Ids[0])), [Leave(w, at)]))
+        return body
+    }
+
+    if o.Kind == "taken" {
+        mut counted = [OneMore(at, o.Ids[1])]
+        counted.AddRange(body)
+        return [When(at, Infix(at, "<", Name(at, o.Ids[1]), Name(at, o.Ids[0])), counted)]
+    }
+
+    if o.Kind == "skip" {
+        return [WhenElse(at, Infix(at, "<", Name(at, o.Ids[1]), Name(at, o.Ids[0])), [OneMore(at, o.Ids[1])], body)]
+    }
+
+    if o.Kind == "distinct" {
+        mut seen = [PutAt(at, o.Ids[0], Name(at, o.Ids[1]), Whole(at, 1))]
+        seen.AddRange(body)
+        return [When(at, Infix(at, "==", ItemAt(at, o.Ids[0], Name(at, o.Ids[1])), Null(at)), seen)]
+    }
+
+    return ChangeClosed(w, o, body)
+}
+
+Stmt Leave(Writing w, int at) {
+    here = w.Loop
+    here.Left = true
+    return BreakOut(at, here.Label)
+}
+
+// Whether the statements end in a jump out of the loop, so that nothing after them is reached: a `break` out of the query's loop, or a loop of a `join`
+// whose own body ends so.
+bool LeavesLoop(List<Stmt> body) {
+    if body.Count == 0 {
+        return false
+    }
+
+    mut leaves = false
+    match body[body.Count - 1] {
+        Break b => leaves = b.Label != ""
+        While l => leaves = l.Kind == 1 && l.Label == "" && LeavesLoop(l.Body.Items)
+        else => leaves = false
+    }
+
+    return leaves
+}
+
+Stmt BreakOut(int at, string label) => Break(at, label, false, Truth(at, false))
+
+Stmt Repeated(int at, string label, List<Stmt> body) => While(at, Truth(at, true), Block(body), label, 1)
+
+Stmt When(int at, Expr condition, List<Stmt> then) => If(at, 0, condition, Block(then), Block(List<Stmt>()))
+
+Stmt WhenElse(int at, Expr condition, List<Stmt> then, List<Stmt> other) => If(at, 0, condition, Block(then), Block(other))
+
+Expr Whole(int at, int value) => Num(at, value, "", "", "")
+
+Expr Null(int at) => Name(at, "null")
+
+// A variable read for the last time: its value goes on with the count it holds.
+Expr LastOf(int at, string id) => Call(at, "last$", [Name(at, id)])
+
+Expr ItemAt(int at, string list, Expr index) => Call(at, "[]", [Name(at, list), index])
+
+Stmt PutAt(int at, string list, Expr index, Expr value) => Run(at, Call(at, "[]=", [Name(at, list), index, value]))
+
+Stmt AddTo(int at, string list, Expr value) => Run(at, Call(at, ".Add", [Name(at, list), value]))
+
+Expr CountOf(int at, string list) => Member(at, Name(at, list), "Count")
+
+// `id = id + 1`.
+Stmt OneMore(int at, string id) => Assign(at, id, Infix(at, "+", Name(at, id), Whole(at, 1)))
+
+Stmt SetTo(int at, string id, Expr value) => Assign(at, id, value)
+
+// A variable of the query's own, whose type the parser gives.
+Stmt SlotOf(int at, Type type, string id, Expr value) => Declare(at, true, type, id, value)
+
+// A value of the row that the statement declares, with the word it stands for and what it feeds, each feed the letter of its shape, a `:` and the name.
+Stmt RowLet(int at, string id, Expr value, string word, string feeds) => Declare(at, false, Named("let$ {word}|{feeds}"), id, value)
+
+// A variable whose type the first value that feeds it gives.
+Stmt CellOf(int at, string id) => Declare(at, true, Named("cell$"), id, Null(at))
+
+// One such variable in front of the loop, and its name.
+string Cell(Writing w, string what) {
+    id = HiddenName(w.From, what)
+    w.Front.Add(CellOf(w.Line, id))
+    return id
+}
+
+// A variable of the query's own with a type and a value, in front of the loop.
+string Variable(Writing w, int at, string what, Type type, Expr value) {
+    id = HiddenName(w.From, what)
+    w.Front.Add(SlotOf(at, type, id, value))
+    return id
+}
+
+// A list of `int`, or of `bool`, in front of the loop.
+string Listing(Writing w, int at, string what, string item) => Variable(w, at, what, ListOf(item), Call(at, "[", List<Expr>()))
+
+// ---- the clauses --------------------------------------------------------------------------------------------------------------------
+
+void FromWritten(Writing w, Clause k, bool first) {
+    mut from = k
+    if first {
+        StartLoop(w)
+        w.Row = k.Second == "" ? k.Id : ""
+        from = k with { Values = [Sourced(w, k.Values[0])] }
+    } else {
+        w.Row = ""
+    }
+
+    OpenBlock(w, "from", from, first ? ["first"] : List<string>())
+    w.Names.Add(RowName(k.Id, k.At))
+    if k.Second != "" {
+        w.Names.Add(RowName(k.Second, k.SecondAt))
+    }
+}
+
+// Q1, Q3, Q5, Q8: the first source, which is evaluated before the source of a `join`, the count of a `take` or a `skip`, and the start value and the
+// function of `aggregate`, as C# evaluates the receiver of a call before its arguments *(assumed)*. They stand in front of the loop, so where one of
+// them can do more than give a value, a source that can too stands in a variable in front of it, and so does the end of a range. A list that a variable
+// or a field holds is read as it is when the loop starts, with what they changed in it.
+Expr Sourced(Writing w, Expr source) {
+    mut evaluates = false
+    for i in 1..<w.Clauses.Count {
+        k = w.Clauses[i]
+        if k.Word == "order" || k.Word == "group" {
+            break
+        }
+
+        evaluates = evaluates || Evaluates(k)
+    }
+
+    if !evaluates {
+        return source
+    }
+
+    match source {
+        Call r => {
+            if r.Callee == "range.." || r.Callee == "range..<" {
+                return r with { Args = [InFront(w, r.Args[0]), InFront(w, r.Args[1])] }
+            }
+
+            if IsView(source) {
+                mut args = r.Args
+                args[0] = OnlyReads(args[0]) ? args[0] : InFront(w, args[0])
+                return r with { Args = args } // Z9: no variable holds a view
+            }
+        }
+        else => {
+        }
+    }
+
+    return OnlyReads(source) ? source : InFront(w, source)
+}
+
+// Whether what a clause reads before the first row can do more than give a value.
+bool Evaluates(Clause k) {
+    mut read = List<Expr>()
+    if k.Word == "take" || k.Word == "skip" {
+        read = k.Values
+    } else if k.Word == "join" {
+        read = SourceEnds(k.Values[0])
+    } else if k.Word == "aggregate" {
+        if !IsFolded(k.Values[k.Values.Count - 1]) {
+            return true
+        }
+
+        read = k.Values[0..<k.Values.Count - 1]
+    }
+
+    for x in read {
+        if !OnlyReads(x) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The ends of a range, and any other source alone.
+List<Expr> SourceEnds(Expr source) {
+    match source {
+        Call r => {
+            if r.Callee == "range.." || r.Callee == "range..<" {
+                return r.Args
+            }
+        }
+        else => {
+        }
+    }
+
+    return [source]
+}
+
+// The value in a variable in front of the loop, and its name; a literal as it is.
+Expr InFront(Writing w, Expr x) {
+    if IsSpelled(x) {
+        return x
+    }
+
+    at = LineOf(x)
+    return Name(at, Variable(w, at, "source", NoType(), x))
+}
+
+bool IsSpelled(Expr x) => match x {
+    Num => true
+    Str => true
+    Truth => true
+    Letter => true
+    else => false
+}
+
+// Whether evaluating the expression only reads: a literal, a variable or a field.
+bool OnlyReads(Expr x) => match x {
+    Name => true
+    Member m => OnlyReads(m.Target)
+    else => IsSpelled(x)
+}
+
+// Whether the function of `aggregate` is a lambda, whose body stands in the loop, or a name that a call can take.
+bool IsFolded(Expr function) => match function {
+    Lambda => true
+    else => OnlyReads(function)
+}
+
+// Q2: the loop over a source of the query, a range among them.
+Stmt LoopOver(Clause k, List<Stmt> body, string label) => SourceLoop(k.Line, k.Id, k.Word == "join" ? "" : k.Second, k.Values[0], body, label)
+
+Stmt SourceLoop(int at, string id, string second, Expr source, List<Stmt> body, string label) {
+    match source {
+        Call r => {
+            if r.Callee == "range.." || r.Callee == "range..<" {
+                return For(at, id, second, r.Args[0], r.Args[1], r.Callee == "range..", r.Line, Block(body), label, List<MatchArm>(), 0)
+            }
+        }
+        else => {
+        }
+    }
+
+    return For(at, id, second, source, Whole(0, 0), false, -1, Block(body), label, List<MatchArm>(), 0)
+}
+
+void LetWritten(Writing w, Clause k) {
+    Put(w, RowLet(k.At, k.Id, k.Values[0], "let", ""))
+    w.Names.Add(RowName(k.Id, k.At))
+}
+
+// Q3: the rows of the second source in a list, those of one key in a ring of `int` places, and a map from the key to the last of them, so that they
+// come in the order of their source; a row with a key of null is in no ring, as in C#'s `join`.
+void JoinWritten(Writing w, Clause k) {
+    at = k.Line
+    first = w.From.Words.Hidden + 1
+    items = Cell(w, "items")
+    ends = Cell(w, "ends")
+    ring = Listing(w, w.Line, "ring", "int")
+    item = HiddenName(w.From, "item")
+    key = HiddenName(w.From, "key")
+    end = HiddenName(w.From, "end")
+    place = HiddenName(w.From, "place")
+    alone = [AddTo(at, ring, Name(at, place))]
+    beside = [AddTo(at, ring, ItemAt(at, ring, Name(at, end))), PutAt(at, ring, Name(at, end), Name(at, place))]
+    known = [
+        RowLet(at, end, ItemAt(at, ends, Name(at, key)), "place", ""),
+        WhenElse(at, Infix(at, "==", Name(at, end), Null(at)), alone, beside),
+        PutAt(at, ends, LastOf(at, key), Name(at, place))
+    ]
+    filled = Filling(first, LoopOver(k, [
+        RowLet(at, item, Name(at, k.Id), "list", "L:{items}"),
+        RowLet(at, key, k.Values[2], "join", "P:{ends}"),
+        RowLet(at, place, CountOf(at, items), "place", ""),
+        AddTo(at, items, LastOf(at, item)),
+        WhenElse(at, KeyTest(at, key), known, alone)
+    ], ""))
+    if w.Outside == 0 {
+        w.Front.Add(filled)
+    } else {
+        around = w.Open[w.Outside - 1]
+        around.Items.Add(filled)
+    }
+
+    outer = HiddenName(w.From, "key")
+    last = HiddenName(w.From, "last")
+    now = HiddenName(w.From, "at")
+    Put(w, RowLet(at, outer, k.Values[1], "join", "A:{ends}"))
+    OpenBlock(w, "join", k, [items, ends, ring, outer, last, now])
+    w.Names.Add(RowName(k.Id, k.At))
+    w.Row = ""
+}
+
+// Q3: a loop with the number of the first of the variables that keep its rows.
+Stmt Filling(int first, Stmt loop) => match loop {
+    For f => f with { Fills = first }
+    else => loop
+}
+
+Expr KeyTest(int at, string key) => Call(at, "join$", [Infix(at, "!=", Name(at, key), Null(at))])
+
+// Q3: the loop over the rows of one key; with `join o? in orders on ...` a row of the first source with none of the second one's goes on once, `o`
+// being null.
+List<Stmt> JoinClosed(RowBlock o, List<Stmt> body) {
+    k = o.Of
+    at = k.Line
+    items = o.Ids[0]
+    ends = o.Ids[1]
+    ring = o.Ids[2]
+    outer = o.Ids[3]
+    last = o.Ids[4]
+    now = o.Ids[5]
+    onward = SetTo(at, now, ItemAt(at, ring, Name(at, now)))
+    done = Infix(at, "==", Name(at, now), Name(at, last))
+    if k.Second == "" {
+        mut round = [onward, RowLet(k.At, k.Id, ItemAt(at, items, Name(at, now)), "row", "")]
+        round.AddRange(body)
+        if !LeavesLoop(body) {
+            round.Add(When(at, done, [BreakOut(at, "")]))
+        }
+
+        found = When(at, Infix(at, "!=", Name(at, last), Null(at)), [SlotOf(at, IntType(), now, Name(at, last)), Repeated(at, "", round)])
+        return [When(at, KeyTest(at, outer), [RowLet(at, last, ItemAt(at, ends, LastOf(at, outer)), "place", ""), found])]
+    }
+
+    absent = Infix(at, "==", Name(at, last), Null(at))
+    mut each = [When(at, Infix(at, "!=", Name(at, last), Null(at)), [onward]), RowLet(k.At, k.Id, Call(at, "at$", [Name(at, items), Name(at, now)]), "row", "")]
+    each.AddRange(body)
+    if !LeavesLoop(body) {
+        each.Add(When(at, Infix(at, "||", absent, done), [BreakOut(at, "")]))
+    }
+
+    return [
+        SlotOf(at, Named("int?"), last, Null(at)),
+        When(at, KeyTest(at, outer), [SetTo(at, last, ItemAt(at, ends, LastOf(at, outer)))]),
+        SlotOf(at, IntType(), now, Infix(at, "??", Name(at, last), Whole(at, -1))),
+        Repeated(at, "", each)
+    ]
+}
+
+// Q4: a list of each key and one of each name the clauses after it read, and the loop over the rows in the keys' order, equal ones in the order they
+// came.
+void OrderWritten(Writing w, Clause k, int index) {
+    mut ids = List<string>()
+    for i in 0..<k.Values.Count {
+        at = k.Lines[i]
+        kept = Cell(w, "keys")
+        value = HiddenName(w.From, "key")
+        Put(w, RowLet(at, value, k.Values[i], "order by", "L:{kept}"))
+        Put(w, AddTo(at, kept, LastOf(at, value)))
+        ids.Add(kept)
+    }
+
+    for v in w.Pending {
+        if IsRead(w, v.Id, index + 1) {
+            Need(w, [v.Id]) // the loop over the cursor ends here
+        }
+    }
+
+    w.Pending = List<RowValued>()
+    mut after = List<RowName>()
+    for n in w.Names {
+        if IsRead(w, n.Id, index + 1) {
+            after.Add(n)
+        }
+    }
+
+    mut lists = List<KeptName>()
+    for n in after {
+        list = Cell(w, "kept")
+        value = HiddenName(w.From, "value")
+        Put(w, RowLet(n.Line, value, Name(n.Line, n.Id), "list", "L:{list}"))
+        Put(w, AddTo(n.Line, list, LastOf(n.Line, value)))
+        lists.Add(KeptName(n.Id, n.Line, list))
+    }
+
+    CloseAll(w)
+    StartLoop(w)
+    here = w.Loop
+    here.Whole = true
+    place = HiddenName(w.From, "place")
+    ids.Add(place)
+    OpenBlock(w, "order", k, ids)
+    w.Names = after
+    for n in lists {
+        Put(w, RowLet(n.Line, n.Id, ItemAt(n.Line, n.List, Name(n.Line, place)), "row", ""))
+    }
+}
+
+Stmt OrderClosed(RowBlock o, List<Stmt> body) {
+    k = o.Of
+    at = k.Line
+    loop = o.Loop
+    mut read = List<Expr>()
+    for i in 0..<k.Values.Count {
+        read.Add(Name(at, o.Ids[i]))
+    }
+
+    if loop.Most != "" {
+        read.Add(loop.Most == "1" ? Whole(at, 1) : Name(at, loop.Most))
+        if loop.Skipped != "" {
+            read.Add(Name(at, loop.Skipped))
+        }
+    }
+
+    order = Call(at, "order${string.Join("", k.Texts)}", read)
+    return For(at, o.Ids[o.Ids.Count - 1], "", order, Whole(0, 0), false, 0, Block(body), loop.Left ? loop.Label : "", List<MatchArm>(), 0)
+}
+
+// Whether a clause from the one at `from` on names it, or the row itself is what the query gives.
+bool IsRead(Writing w, string id, int from) {
+    mut read = false
+    mut given = w.Row == id && w.Selected.Count == 0 && TakesRow(w, from)
+    for i in from..<w.Clauses.Count {
+        k = w.Clauses[i]
+        given = given && k.Word != "select" && k.Word != "group"
+        read = read || k.Named.Contains(id)
+    }
+
+    return read || given
+}
+
+// Whether something from this clause on takes the row of a query without `select`: these words at the end ask only whether there is one, and `distinct`
+// compares it.
+bool TakesRow(Writing w, int from) {
+    mut takes = !Has(["count", "any", "all"], w.Clauses[w.Clauses.Count - 1].Word)
+    for i in from..<w.Clauses.Count {
+        takes = takes || w.Clauses[i].Word == "distinct"
+    }
+
+    return takes
+}
+
+// Q6: a map from the key to the number of its group, in the order their first rows came, a list of each key and one of each value the clauses after it
+// count, and the loop over the groups.
+void | Fail GroupWritten(Writing w, Clause k) {
+    at = k.Line
+    numbers = Cell(w, "groups")
+    groups = Variable(w, at, "count", IntType(), Whole(at, 0))
+    group = HiddenName(w.From, "group")
+    mut lists = List<string>()
+    mut values = List<string>()
+    mut fields = List<RowField>()
+    for i in 0..<k.Values.Count {
+        list = Cell(w, "keys")
+        value = HiddenName(w.From, "key")
+        Put(w, RowLet(k.Lines[i], value, k.Values[i], "group by", k.Values.Count == 1 ? "L:{list} P:{numbers}" : "L:{list}"))
+        lists.Add(list)
+        values.Add(value)
+        fields.Add(RowField(k.Texts[i], k.Lines[i], Name(k.Lines[i], value)))
+    }
+
+    mut whole = values[0]
+    if values.Count > 1 {
+        whole = HiddenName(w.From, "key")
+        Put(w, RowLet(at, whole, RowOf(w.From, at, fields), "group by", "P:{numbers}"))
+    }
+
+    Put(w, RowLet(at, group, Infix(at, "??", ItemAt(at, numbers, Name(at, whole)), Name(at, groups)), "place", ""))
+    mut opened = [OneMore(at, groups), PutAt(at, numbers, Name(at, whole), Name(at, group))]
+    for i in 0..<lists.Count {
+        opened.Add(AddTo(k.Lines[i], lists[i], Name(k.Lines[i], values[i])))
+    }
+
+    Put(w, When(at, Infix(at, "==", Name(at, group), Name(at, groups)), opened))
+    mut read = List<Expr>()
+    mut before = List<Stmt>()
+    counts = k.Group
+    counted = counts == null ? List<GroupCount>() : counts.Values
+    for v in counted {
+        read.Add(v.Word == "list" ? Listed(w, v, group, mut before) : Summed(w, v, group))
+    }
+
+    w.Pending = List<RowValued>()
+    CloseAll(w)
+    StartLoop(w)
+    mut ids = [group, groups]
+    for n in w.Names {
+        ids.Add(n.Id)
+    }
+
+    OpenBlock(w, "group", k, ids)
+    w.Names = List<RowName>()
+    for i in 0..<lists.Count {
+        Put(w, RowLet(k.Lines[i], k.Texts[i], ItemAt(k.Lines[i], lists[i], Name(k.Lines[i], group)), "key", ""))
+        w.Names.Add(RowName(k.Texts[i], k.Lines[i]))
+    }
+
+    for s in before {
+        Put(w, s)
+    }
+
+    for i in 0..<counted.Count {
+        v = counted[i]
+        Put(w, RowLet(v.Line, v.Id, read[i], v.Word == "count" ? "group count" : "row", ""))
+        w.Names.Add(RowName(v.Id, v.Line))
+    }
+
+    w.Row = ""
+}
+
+// Q6: the rows of each group: the rows of all in one list, those of one group in a ring of `int` places as `join` keeps them, and the place of the last
+// of each. The loop over the groups makes the group's list of them, in the order they came, by the statements put into `before`.
+Expr Listed(Writing w, GroupCount v, string group, mut List<Stmt> before) {
+    at = v.Line
+    rows = Cell(w, "list")
+    ring = Listing(w, w.Line, "ring", "int")
+    ends = Listing(w, w.Line, "ends", "int")
+    value = HiddenName(w.From, "value")
+    place = HiddenName(w.From, "place")
+    end = ItemAt(at, ends, Name(at, group))
+    Put(w, RowLet(at, value, v.Value[0], "list", "L:{rows}"))
+    Put(w, RowLet(at, place, CountOf(at, rows), "place", ""))
+    Put(w, AddTo(at, rows, LastOf(at, value)))
+    alone = [AddTo(at, ring, Name(at, place)), AddTo(at, ends, Name(at, place))]
+    beside = [
+        AddTo(at, ring, ItemAt(at, ring, end)),
+        PutAt(at, ring, end, Name(at, place)),
+        PutAt(at, ends, Name(at, group), Name(at, place))
+    ]
+    Put(w, WhenElse(at, Infix(at, "==", Name(at, group), CountOf(at, ends)), alone, beside))
+    made = HiddenName(w.From, "list")
+    now = HiddenName(w.From, "at")
+    item = HiddenName(w.From, "item")
+    before.Add(CellOf(at, made))
+    before.Add(Declare(at, true, IntType(), now, end))
+    before.Add(Repeated(at, "", [
+        SetTo(at, now, ItemAt(at, ring, Name(at, now))),
+        RowLet(at, item, ItemAt(at, rows, Name(at, now)), "row", "L:{made}"),
+        AddTo(at, made, LastOf(at, item)),
+        When(at, Infix(at, "==", Name(at, now), end), [BreakOut(at, "")])
+    ]))
+    return LastOf(at, made)
+}
+
+// Q6: counts one row into the number or the value its group has so far, and gives the expression that reads it.
+Expr Summed(Writing w, GroupCount v, string group) {
+    at = v.Line
+    if v.Word == "count" {
+        return ItemAt(at, CountsOf(w, at, group), Name(at, group))
+    }
+
+    if v.Word == "any" || v.Word == "all" {
+        held = Listing(w, at, v.Word, "bool")
+        Put(w, FirstOr(at, held, group, Truth(at, v.Word == "all"), List<Stmt>()))
+        decided = [PutAt(at, held, Name(at, group), Truth(at, v.Word == "any"))]
+        Put(w, v.Word == "any" ? When(at, Call(at, "any$", v.Value), decided) : WhenElse(at, Call(at, "all$", v.Value), List<Stmt>(), decided))
+        return ItemAt(at, held, Name(at, group))
+    }
+
+    value = HiddenName(w.From, "value")
+    list = Cell(w, v.Word)
+    adds = v.Word == "sum" || v.Word == "average"
+    Put(w, RowLet(at, value, v.Value[0], v.Word, adds ? "M:{list}" : "L:{list}"))
+    so = ItemAt(at, list, Name(at, group))
+    mut other = List<Stmt>()
+    if adds {
+        other = [PutAt(at, list, Name(at, group), Infix(at, "+", so, Name(at, value)))]
+    } else if v.Word == "min" || v.Word == "max" {
+        other = [When(at, Better(at, v.Word, Name(at, value), so), [PutAt(at, list, Name(at, group), Name(at, value))])]
+    } else if v.Word == "last" {
+        other = [PutAt(at, list, Name(at, group), Name(at, value))]
+    }
+
+    Put(w, FirstOr(at, list, group, Name(at, value), other))
+    if v.Word == "sum" {
+        return Call(at, "sum$", [so])
+    }
+
+    return v.Word == "average" ? Call(at, "mean$", [so, ItemAt(at, CountsOf(w, at, group), Name(at, group))]) : so
+}
+
+// The first row of a group puts a value into the list, and each other one does what `other` says.
+Stmt FirstOr(int at, string list, string group, Expr first, List<Stmt> other) => WhenElse(at, Infix(at, "==", Name(at, group), CountOf(at, list)), [AddTo(at, list, first)], other)
+
+// A list with the count of the rows of each group.
+string CountsOf(Writing w, int at, string group) {
+    counts = Listing(w, w.Line, "counts", "int")
+    counted = Infix(at, "+", ItemAt(at, counts, Name(at, group)), Whole(at, 1))
+    Put(w, FirstOr(at, counts, group, Whole(at, 1), [PutAt(at, counts, Name(at, group), counted)]))
+    return counts
+}
+
+// X8's order: whether the value takes the place of the least or the greatest so far, of equal ones the first staying.
+Expr Better(int at, string word, Expr value, Expr best) => Call(at, "before$", word == "min" ? [value, best] : [best, value])
+
+// Q5: the counts of a `take`, its rows read and the most it reads.
+List<string> TakeCounts(Writing w, Clause k) {
+    limit = Variable(w, k.Line, "take", IntType(), k.Values[0])
+    return [limit, Variable(w, k.Line, "taken", IntType(), Whole(k.Line, 0))]
+}
+
+void TakeWritten(Writing w, Clause k) {
+    here = w.Loop
+    ids = TakeCounts(w, k)
+    here.Limits.Add(ids[0])
+    if here.Whole {
+        here.Most = ids[0]
+        here.Whole = false
+    }
+
+    OpenBlock(w, "take", k, ids)
+}
+
+void SkipWritten(Writing w, Clause k) {
+    here = w.Loop
+    limit = Variable(w, k.Line, "skip", IntType(), k.Values[0])
+    skipped = Variable(w, k.Line, "skipped", IntType(), Whole(k.Line, 0))
+    // one `skip` is counted, as a second one's count could overflow with it
+    here.Whole = here.Whole && here.Skipped == ""
+    if here.Skipped == "" {
+        here.Skipped = limit
+    }
+
+    OpenBlock(w, "skip", k, [limit, skipped])
+}
+
+void | Fail DistinctWritten(Writing w, Clause k) {
+    seen = Cell(w, "seen")
+    value = HiddenName(w.From, "value")
+    Put(w, RowLet(k.Line, value, RowValue(w, k.Line), "distinct", "P:{seen}"))
+    if w.Selected.Count > 0 {
+        w.Selected = [Name(LineOf(w.Selected[0]), value)]
+    }
+
+    OpenBlock(w, "distinct", k, [seen, value])
+}
+
+// What a row gives: what `select` says, or the one name it has.
+Expr | Fail RowValue(Writing w, int at) {
+    if w.Selected.Count > 0 {
+        return w.Selected[0]
+    }
+
+    return w.Row == "" ? Fail(at, "syntax", "say what to `select` (Q7)") : Name(at, w.Row)
+}
+
+// ---- a table of a store (Q10) -------------------------------------------------------------------------------------------------------
+
+List<RowValued> ReadsOf(Clause k) {
+    rows = k.Rows
+    return rows == null ? List<RowValued>() : rows.Reads
+}
+
+// Whether a loop over a source stands among the clauses in front of the place, one that goes over the values a table is asked for among them.
+bool HasSource(Writing w, int to) {
+    mut has = false
+    for i in 0..<to {
+        has = has || w.Clauses[i].Word == "from" || w.Clauses[i].Word == "table$"
+    }
+
+    return has
+}
+
+// Q10: declares what these names are the first to need of a row under a cursor, and first what its value is made of.
+void Need(Writing w, List<string> names) {
+    for v in w.Pending {
+        if names.Contains(v.Id) && TakenPending(w, v.Id) {
+            Need(w, NamesInAll([v.Value]))
+            Put(w, RowLet(v.Line, v.Id, v.Value, "row", ""))
+            w.Names.Add(RowName(v.Id, v.Line))
+        }
+    }
+}
+
+// Takes a value out of the pending ones; false where another value of the row, which is made of it, declared it.
+bool TakenPending(Writing w, string id) {
+    mut left = List<RowValued>()
+    for v in w.Pending {
+        if v.Id != id {
+            left.Add(v)
+        }
+    }
+
+    taken = left.Count < w.Pending.Count
+    w.Pending = left
+    return taken
+}
+
+// Q10: what a clause reads of the rows, and in front of another source what the clauses behind it read, once and not for each row of the loop inside.
+void | Fail NeedBefore(Writing w, Clause k, int index) {
+    if k.Word != "select" && !Ends(k) {
+        Need(w, k.Word == "distinct" ? NamesInAll([RowValue(w, w.Line)]) : k.Named)
+    }
+
+    if index > 0 && (k.Word == "from" || k.Word == "table$" || k.Word == "join") {
+        for v in w.Pending {
+            if IsRead(w, v.Id, index) {
+                Need(w, [v.Id])
+            }
+        }
+    }
+}
+
+// Q10: what the end of the query reads of a row: the value that `select` gives, or the row, and the values of the word that ends it.
+void Needed(Writing w, Clause end) {
+    if w.Pending.Count == 0 {
+        return
+    }
+
+    mut read = IsEnding(end.Word) ? end.Named : List<string>()
+    if w.Selected.Count > 0 {
+        read.AddRange(NamesInAll(w.Selected))
+    } else if TakesRow(w, w.Clauses.Count) {
+        read.Add(w.Row)
+    }
+
+    Need(w, read)
+}
+
+// Q10: the loop over the rows of a table, `while cursor.Move() { }` in the place of one over a list. The row is the query's where no source stands in
+// front of it but the loops over the values that the table is asked for.
+void TableWritten(Writing w, Clause k, int index) {
+    rows = k.Rows
+    if rows == null {
+        return
+    }
+
+    first = !HasSource(w, index)
+    mut alone = true
+    for i in 0..<index {
+        alone = alone && w.Clauses[i].Word != "table$" && (w.Clauses[i].Word != "from" || w.Clauses[i].Id.Contains("$"))
+    }
+
+    if first {
+        StartLoop(w)
+    }
+
+    w.Row = alone ? k.Id : ""
+    Put(w, RowLet(k.Line, rows.Cursor, k.Values[0], "row", ""))
+    if rows.State != "" {
+        Put(w, SlotOf(k.Line, IntType(), rows.State, Whole(k.Line, 0)))
+    }
+
+    OpenBlock(w, "table", k, first ? ["first"] : List<string>())
+    w.Pending.AddRange(rows.Reads)
+}
+
+// Q10, Q3: the loop over a cursor. With `join o?` a row in front that has no partner goes on once, the row of this source being null.
+Stmt CursorLoop(RowBlock o, List<Stmt> body) {
+    k = o.Of
+    at = k.Line
+    rows = k.Rows ?? TableRows("", "", "", List<RowValued>())
+    mut Expr move = Call(at, ".Move", [Name(at, rows.Cursor)])
+    if rows.State == "" {
+        return While(at, move, Block(body), o.Ids.Count > 0 && o.Loop.Left ? o.Loop.Label : "", 0)
+    }
+
+    if rows.Asked != "" {
+        move = Infix(at, "&&", Infix(at, "!=", Name(at, rows.Asked), Null(at)), move)
+    }
+
+    met = Infix(at, "==", Name(at, rows.State), Whole(at, 1))
+    mut items = [WhenElse(at, move, [SetTo(at, rows.State, Whole(at, 1))], [When(at, met, [BreakOut(at, "")]), SetTo(at, rows.State, Whole(at, 2))])]
+    items.AddRange(body)
+    return While(at, Infix(at, "!=", Name(at, rows.State), Whole(at, 2)), Block(items), "", 0)
+}
+
+// Q10: a value that the plan puts in front of what reads it.
+void ValueWritten(Writing w, RowValued v) {
+    if v.New {
+        Put(w, RowLet(v.Line, v.Id, v.Value, "new row", "T:{TypeName(v.Type)}"))
+    } else if v.Type == NoType() {
+        Put(w, RowLet(v.Line, v.Id, v.Value, "row", ""))
+    } else {
+        Put(w, Declare(v.Line, false, v.Type, v.Id, v.Value))
+    }
+}
+
+// ---- the end ------------------------------------------------------------------------------------------------------------------------
+
+// Q7: the list of what the rows give.
+Expr | Fail ListWritten(Writing w) {
+    value = RowValue(w, w.Line)
+    at = LineOf(value)
+    list = Cell(w, "list")
+    item = HiddenName(w.From, "value")
+    Put(w, RowLet(at, item, value, "select", "L:{list}"))
+    Put(w, AddTo(at, list, LastOf(at, item)))
+    return LastOf(w.Line, list)
+}
+
+// Q8: the one value the word that ends the query gives.
+Expr | Fail EndWritten(Writing w, Clause k) {
+    at = k.Line
+    word = k.Word
+    value = HiddenName(w.From, "value")
+    if word == "count" {
+        count = Variable(w, at, "count", IntType(), Whole(at, 0))
+        Unread(w, value)
+        Put(w, OneMore(at, count))
+        return Name(at, count)
+    }
+
+    if word == "any" || word == "all" {
+        held = Variable(w, at, word, BoolType(), Truth(at, word == "all"))
+        decided = [SetTo(at, held, Truth(at, word == "any")), Leave(w, at)]
+        if k.Values.Count == 0 {
+            Unread(w, value)
+            for s in decided {
+                Put(w, s)
+            }
+        } else {
+            Put(w, word == "any" ? When(at, Call(at, "any$", k.Values), decided) : WhenElse(at, Call(at, "all$", k.Values), List<Stmt>(), decided))
+        }
+
+        return Name(at, held)
+    }
+
+    if word == "aggregate" {
+        return Aggregated(w, k, value)
+    }
+
+    if word == "sum" || word == "average" {
+        sum = Cell(w, "sum")
+        mut count = ""
+        if word == "average" {
+            count = Variable(w, at, "count", IntType(), Whole(at, 0))
+        }
+
+        Put(w, RowLet(at, value, k.Values.Count > 0 ? k.Values[0] : RowValue(w, at), word, "S:{sum}"))
+        Put(w, Assign(at, sum, Infix(at, "+", Name(at, sum), Name(at, value))))
+        if word == "sum" {
+            return Call(at, "sum$", [Name(at, sum)])
+        }
+
+        Put(w, OneMore(at, count))
+        return Call(at, "average$", [Name(at, sum), Name(at, count)])
+    }
+
+    found = Cell(w, word)
+    if word == "min" || word == "max" {
+        Put(w, RowLet(at, value, k.Values.Count > 0 ? k.Values[0] : RowValue(w, at), word, "V:{found}"))
+        better = Infix(at, "||", Infix(at, "==", Name(at, found), Null(at)), Better(at, word, Name(at, value), Name(at, found)))
+        Put(w, When(at, better, [SetTo(at, found, LastOf(at, value))]))
+        return LastOf(at, found)
+    }
+
+    Put(w, RowLet(at, value, RowValue(w, at), word, "V:{found}"))
+    Put(w, Assign(at, found, LastOf(at, value)))
+    if word == "first" {
+        Put(w, Leave(w, at))
+        here = w.Loop
+        if here.Most == "" && here.Whole {
+            here.Most = "1"
+        }
+    }
+
+    return LastOf(at, found)
+}
+
+// Q8: what `select` gives is made for each row that a word counts, as C#'s `Count` runs the function of a `Select` before it.
+void Unread(Writing w, string value) {
+    if w.Selected.Count == 0 {
+        return
+    }
+
+    made = w.Selected[0]
+    if !NameOf(made).Contains("$") {
+        Put(w, RowLet(LineOf(made), value, made, "row", ""))
+    }
+}
+
+// Q8: C#'s two forms of `Aggregate`: from the first value, null where there is none, and from a start value, whose type the result takes.
+Expr | Fail Aggregated(Writing w, Clause k, string value) {
+    at = k.Line
+    if k.Values.Count == 2 {
+        so = Variable(w, at, "so", NoType(), k.Values[0])
+        folds = HeldOnce(w, k.Values[1])
+        Put(w, RowLet(at, value, RowValue(w, at), "row", ""))
+        for s in FoldedRow(folds, so, value, at) {
+            Put(w, s)
+        }
+
+        return LastOf(at, so)
+    }
+
+    so = Cell(w, "so")
+    function = HeldOnce(w, k.Values[0])
+    Put(w, RowLet(at, value, RowValue(w, at), "aggregate", "V:{so}"))
+    Put(w, WhenElse(at, Infix(at, "==", Name(at, so), Null(at)), [SetTo(at, so, LastOf(at, value))], FoldedRow(function, so, value, at)))
+    return LastOf(at, so)
+}
+
+// Q8: the function of `aggregate`; one that an expression gives is evaluated once, in front of the loop, as C# evaluates an argument, and so is the
+// value whose method is the function.
+Expr HeldOnce(Writing w, Expr function) {
+    if IsFolded(function) {
+        return function
+    }
+
+    match function {
+        Member m => return m with { Target = WithHeld(w, m.Target) }
+        else => return WithHeld(w, function)
+    }
+}
+
+Expr WithHeld(Writing w, Expr x) => Name(LineOf(x), Variable(w, LineOf(x), "with", NoType(), x))
+
+// Q8: the value so far and a row's, put into the function: into the body of a lambda with an expression, whose parameters are values of the row, or a
+// call of the function.
+List<Stmt> | Fail FoldedRow(Expr function, string so, string value, int at) {
+    match function {
+        Lambda l => {
+            if l.Braced || l.Params.Count != 2 || !IsBare(l.Params[0]) || !IsBare(l.Params[1]) {
+                return Fail(l.Line, "syntax", "`aggregate` takes a function of two values, `(a, b) => a + b`, whose body is an expression (Q8)")
+            }
+
+            a = l.Params[0]
+            b = l.Params[1]
+            mut folded = List<Stmt>()
+            folded.Add(RowLet(a.Line, a.Id, Name(at, so), "key", ""))
+            folded.Add(RowLet(b.Line, b.Id, Name(at, value), "key", ""))
+            match l.Body[0] {
+                Return r => folded.Add(Assign(at, so, r.Value))
+                else => return Unsupported(l.Line, "this function of `aggregate`")
+            }
+
+            return folded
+        }
+        Name n => return [SetTo(at, so, Call(n.Line, n.Id, [Name(at, so), Name(at, value)]))]
+        Member m => {
+            if m.Id.StartsWith("?") {
+                return Unsupported(m.Line, "a function after `aggregate` read through `?.` (Q8, N5)")
+            }
+
+            return [SetTo(at, so, Call(m.Line, ".{m.Id}", [m.Target, Name(at, so), Name(at, value)]))]
+        }
+        else => return [SetTo(at, so, Call(LineOf(function), "()", [function, Name(at, so), Name(at, value)]))]
+    }
+}
+
+// Whether a lambda's parameter is its name alone.
+bool IsBare(Param p) => !p.Mut && !p.Moves && TypeName(p.Type) == TypeName(NoType())
+
+// ---- `delete` and `update` ----------------------------------------------------------------------------------------------------------
+
+// Q15: the table that `Scan()` and `By(...)` stand behind, and the source itself where neither does.
+Expr BehindTable(Expr source) => match source {
+    Call c => c.Args.Count > 0 && (c.Callee == ".Scan" || c.Callee == ".By") ? BehindTable(c.Args[0]) : source
+    else => source
+}
+
+// Q9: `delete` and `update`: a list of the rows that stay and the new values, in their order, which takes the place of the source once every row was
+// read, so that a crash in a condition or a value leaves the source as it was.
+KeywordValue | Fail ChangeWritten(Writing w, Clause end) {
+    at = end.Line
+    from = w.Clauses[0]
+    place = BehindTable(from.Values[0])
+    mut fits = from.Second == "" && IsChanged(place)
+    for i in 1..<w.Clauses.Count - 1 {
+        fits = fits && Has(["where", "let", "take", "skip"], w.Clauses[i].Word)
+    }
+
+    if !fits {
+        return Fail(at, "syntax", "`{end.Word}` changes the rows of one list that is a variable or a field, after `where`, `let`, `take` and `skip` alone (Q9)")
+    }
+
+    StartLoop(w)
+    list = Cell(w, "list")
+    kept = HiddenName(w.From, "kept")
+    changed = Variable(w, at, "changed", IntType(), Whole(at, 0))
+    hit = HiddenName(w.From, "hit")
+    OpenBlock(w, end.Word, from, [list, kept, changed, hit])
+    for i in 1..<w.Clauses.Count - 1 {
+        k = w.Clauses[i]
+        if k.Word == "where" {
+            OpenBlock(w, "where", k, List<string>())
+        } else if k.Word == "let" {
+            LetWritten(w, k)
+        } else if k.Word == "skip" {
+            SkipWritten(w, k)
+        } else {
+            OpenBlock(w, "taken", k, TakeCounts(w, k))
+        }
+    }
+
+    if end.Values.Count > 0 {
+        made = HiddenName(w.From, "value")
+        Put(w, RowLet(at, made, end.Values[0], "update", "L:{list}"))
+        Put(w, AddTo(at, list, LastOf(at, made)))
+    }
+
+    Put(w, Assign(at, hit, Truth(at, true)))
+    CloseAll(w)
+    // Q9: the source is a variable, a field or a path of fields to one, so that naming it a second time evaluates nothing again
+    written = Run(at, Call(at, "written$ {end.Word}", [place, Name(at, list)]))
+    w.Front.Add(When(at, Infix(at, ">", Name(at, changed), Whole(at, 0)), [written]))
+    return QueryOf(w, Name(at, changed), end.Word, List<string>())
+}
+
+// The loop over the rows of the list that `delete` and `update` change.
+List<Stmt> ChangeClosed(Writing w, RowBlock o, List<Stmt> body) {
+    from = o.Of
+    at = w.Clauses[w.Clauses.Count - 1].Line
+    mut items = [RowLet(from.At, o.Ids[1], Name(from.At, from.Id), o.Kind, "L:{o.Ids[0]}"), SlotOf(at, BoolType(), o.Ids[3], Truth(at, false))]
+    items.AddRange(body)
+    items.Add(WhenElse(at, Name(at, o.Ids[3]), [OneMore(at, o.Ids[2])], [AddTo(at, o.Ids[0], LastOf(at, o.Ids[1]))]))
+    return [LoopOver(from, items, "")]
+}
+
+// Q9: whether the source is a variable or a field, with no `?.` on the way to it.
+bool IsChanged(Expr source) {
+    mut place = false
+    match source {
+        Name n => place = n.Id != "null" && n.Id != "this"
+        Member m => place = IsPath(source)
+        else => place = false
+    }
+
+    return place
+}
+
+bool IsPath(Expr x) {
+    mut path = true
+    match x {
+        Member m => path = !m.Id.StartsWith("?") && IsPath(m.Target)
+        Call k => path = k.Callee != "?[]" && (k.Callee != "[]" || IsPath(k.Args[0]))
+        else => path = true
+    }
+
+    return path
+}

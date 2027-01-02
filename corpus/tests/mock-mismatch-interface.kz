@@ -1,0 +1,26 @@
+// expect: error mock-mismatch at 24
+// rules: Y9
+
+// the test's code hands the clock on as a `Timed`, which the type that stands in does not implement
+interface Timed {
+    int Hour()
+}
+
+class Clock() : Timed {
+    pub int Hour() => 23
+}
+
+class Morning() {
+    pub int Hour() => 8
+}
+
+bool Open(Timed clock) => clock.Hour() < 20
+
+test "open late" {
+    check !Open(Clock())
+}
+
+test "open in the morning" {
+    mock Clock with Morning
+    check Open(Clock())
+}

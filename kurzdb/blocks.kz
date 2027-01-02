@@ -1,0 +1,699 @@
+// A block of a program that reads and changes rows, all of it or nothing. Any number of them are under way at the same time, each on the state that stood
+// when it began, and what one changes stands in its own memory up to its end (`Writers`).
+
+// The keys that a walk went over: those not before `From` and before `To`, or up to `To` itself, `AndTo`, an empty `To` without it for no end.
+data Span(Bytes From, Bytes To, bool AndTo)
+
+// What the walks of a block went over in one table. Its rows and its walks are of no use once the block is `Over`: the pages of its state are free then.
+class Spans {
+    pub mut List<Span> All = []
+    pub mut bool Over = false
+}
+
+class Block(Pages On, View Begun, int Run, List<Needed> Before, Adder By) {
+    mut View of = Begun
+    mut Tables tables = Tables(On, Begun.At.Root, true)
+    mut Map<string, BlockRows> met = Map<string, BlockRows>()
+    // what it adds to logs, in the order of the calls, its messages among it
+    mut List<AddingTo> added = []
+    mut List<Needed> numbered = []
+    mut bool ended = false
+    mut Move? moved = null
+    // its place in the line, or 0
+    pub mut long Number = 0L
+    // that others stand before it there, where the line is another actor's
+    pub mut bool Waits = false
+    // the rows that it has to ask for there before it reads them, as `SlotOf` counts them
+    pub mut List<int> Crowded = []
+
+    pub bool Ended => ended
+
+    // the state it stands on
+    pub View Of => of
+
+    // how it came there, where it went on from another one
+    pub Move? Moved => moved
+
+    // that its state is there: another opening of the store ends it
+    pub bool Stands => !ended && On.Holds(of)
+
+    // The rows of the table of this name as this block sees them, the same each time.
+    pub BlockRows | IoError | Damaged In(string table) requires !ended {
+        known = met[table]
+        if known != null {
+            return known
+        }
+
+        rows = BlockRows(tables.Of(table), MostBytes(On.PageBytes), By)
+        met[table] = rows
+        return rows
+    }
+
+    // Adds an entry behind the last one of this log: it goes in with the changes of the block, or not at all where the block loses or is given up. Blocks that
+    // only add neither lose by each other nor wait for each other, since they note nothing of the log. So a block does not learn the entry's number, and does
+    // not see it in the log. One that read up to the end of the log or asked for its last number, and changes something, does lose by the entry, and where its
+    // run holds that end, this block waits for it.
+    pub void AddTo(string log, Bytes entry) requires !ended {
+        for a in added {
+            if a.Log == log {
+                a.Add(entry)
+                return
+            }
+        }
+
+        a = AddingTo(log, [])
+        a.Add(entry)
+        added.Add(a)
+    }
+
+    // sends this message to a receiver outside of the store, as an entry of the log that holds the messages
+    pub void Send(string to, Bytes message) requires !ended {
+        AddTo(MessagesTable(), MessageRow(to, message))
+    }
+
+    // what it adds to logs
+    pub List<ToLog> ToLogs => from a in added select ToLog(a.Log, a.Entries)
+
+    // Which rows its entries would be if it went in now: a run that holds what it read up to the end of a log has them among it.
+    pub void | IoError | Damaged Place(Tables now) {
+        mut rows = List<Needed>()
+        for a in added {
+            mut last = LastBefore(now.Of(a.Log), a.Entries.Count)
+            mut part = [NotYet(Bytes()) with { Did = Did.Put }]
+            for e in a.Entries {
+                last = last + 1UL
+                part.Add(NotYet(KeyBytes(last)) with { Did = Did.Put })
+            }
+
+            rows.Add(Needed(a.Log, [part], []))
+        }
+
+        numbered = rows
+    }
+
+    // what this run read and changed, and the entries as `Place` found them
+    pub List<Needed> Changed() {
+        mut all = Needs()
+        all.AddRange(numbered)
+        return all
+    }
+
+    // This block is the one that did all that in another actor, on the state that it stands on. Where that one is held no more nothing is read of it.
+    pub void | IoError | Damaged Take(Brought all) requires !ended {
+        added = from t in all.ToLogs select AddingTo(t.Log, t.Entries)
+        for n in all.Needs {
+            rows = BlockRows(Stands ? tables.Of(n.Table) : Tree(On, NoPage(), true), MostBytes(On.PageBytes), By)
+            rows.Take(n)
+            met[n.Table] = rows
+        }
+    }
+
+    // The block is given up, or its end was reached: its state is let go of.
+    pub void Drop() requires !ended {
+        if On.Holds(of) {
+            On.Release(of)
+        }
+
+        for e in met {
+            e.Value.End()
+        }
+
+        ended = true
+    }
+
+    pub bool Changes() {
+        for e in met {
+            if e.Value.Changed {
+                return true
+            }
+        }
+
+        return added.Count > 0
+    }
+
+    // Whether all that this block was told is as true in the state that is being made as in its own.
+    pub bool | IoError | Damaged Holds(Tables now) {
+        // the check ends at the first table that does not, and another one may have lost at a check before this one
+        for e in met {
+            e.Value.Forget()
+        }
+
+        for e in met {
+            if !e.Value.Holds(now.Of(e.Key)) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    // What the block needs to go on from this newer state, for which all that it was told holds.
+    pub Move | IoError | Damaged MoveTo(View v) {
+        next = ReadOnlyTables(On, v)
+        mut there = List<MovedTable>()
+        for e in met {
+            tree = next.Of(e.Key)
+            there.Add(MovedTable(e.Key, tree.Top.Ref, e.Value.AddedIn(tree)))
+        }
+
+        return Move(v, there)
+    }
+
+    // The block goes on from there, and the rows of its walks that are under way come from there too.
+    pub void Go(Move m) {
+        next = Tables(On, m.To.At.Root, true)
+        for t in m.Tables {
+            rows = met[t.Name]
+            if rows != null {
+                rows.MoveTo(next.Kept(t.Name, t.Root), t.Added)
+            }
+        }
+
+        if On.Holds(of) {
+            On.Release(of)
+        }
+
+        of = m.To
+        tables = next
+        moved = m
+    }
+
+    // the rows at which the last check found that the block lost, one of a table at most
+    pub List<TableRow> LostAt() {
+        mut rows = List<TableRow>()
+        for e in met {
+            key = e.Value.LostAt
+            if key != null {
+                rows.Add(TableRow(e.Key, key))
+            }
+        }
+
+        return rows
+    }
+
+    // what this run read and changed
+    pub List<Needed> Needs() {
+        mut needs = List<Needed>()
+        for e in met {
+            needs.Add(e.Value.Needs(e.Key))
+        }
+
+        return needs
+    }
+
+    // Changes the rows of the state that is being made as this block did those of its own, and adds its messages.
+    pub void | Stopped | IoError | Damaged ApplyTo(Tables now) {
+        for e in met {
+            if e.Value.Changed {
+                e.Value.ApplyTo(now.Of(e.Key))
+            }
+        }
+
+        for a in added {
+            AddEntries(now.Of(a.Log), a.Entries)
+        }
+    }
+}
+
+data TableRow(string Table, Bytes Key)
+
+// All that a block has to know to go on from the state `To`, nothing of it left to read: where the root of each table stands that the block asked for, and
+// the rows that it adds to, as they are there.
+data Move(View To, List<MovedTable> Tables)
+data MovedTable(string Name, PageRef Root, List<Touched> Added)
+
+// the tree of a table in the state that a block stands on, and how often that was another one
+class Ground(Tree First, Adder By) {
+    pub mut Tree Tree = First
+    pub mut int Moves = 0
+    // the row of this tree that a walk gave last: a query that changes the row it stands on asks for that one, and it is not looked for again
+    pub mut LeafRow? Last = null
+
+    // The row after the changes that were asked of it, made to what stands in this tree.
+    pub Bytes | IoError | Damaged Again(Touched t, Tree now) {
+        mut row = now.Get(t.Key) else {
+            Missing => throw "a row that was there"
+        }
+
+        for a in t.Wanted {
+            row = By.After(a.Change, row) else {
+                TooFar => continue
+                OlderRow => throw "a change that this row was held not to take"
+            }
+        }
+
+        return row
+    }
+}
+
+// The rows of one table for one block. Where a call meets an error it can be made again.
+class BlockRows(Tree First, int MostInKey, Adder By) {
+    Ground ground = Ground(First, By)
+    TouchedRows own = TouchedRows()
+    Spans walked = Spans()
+    mut bool changed = false
+    mut Bytes? lostAt = null
+
+    pub bool Changed => changed
+
+    // the table in the state that the block stands on, without what the block did
+    pub Tree State => ground.Tree
+
+    // the page of the table's root in the state that the block stands on
+    pub long Root => ground.Tree.Top.Ref.Page
+
+    // the row that the last check found to be another one, where it was that
+    pub Bytes? LostAt => lostAt
+
+    pub void Forget() {
+        lostAt = null
+    }
+
+    pub Needed Needs(string table) => Needed(table, own.Parts, walked.All)
+
+    pub void Take(Needed n) {
+        own.Take(n.Rows)
+        walked.All = n.Ranges
+        for part in n.Rows {
+            for t in part {
+                changed = changed || t.Did != Did.Nothing
+            }
+        }
+    }
+
+    // the rows this block adds to, as they are where it stands on this tree
+    pub List<Touched> | IoError | Damaged AddedIn(Tree tree) {
+        mut rows = List<Touched>()
+        for part in own.Parts {
+            for t in part {
+                if t.Did == Did.Added {
+                    rows.Add(t with { Now = ground.Again(t, tree) })
+                }
+            }
+        }
+
+        return rows
+    }
+
+    pub void MoveTo(Tree tree, List<Touched> added) {
+        for t in added {
+            own.Set(t)
+        }
+
+        ground.Tree = tree
+        ground.Last = null
+        ground.Moves = ground.Moves + 1
+    }
+
+    pub void End() {
+        walked.Over = true
+    }
+
+    pub Bytes | Missing | IoError | Damaged Get(Bytes key) requires !walked.Over {
+        t = own.At(key)
+        if t.Read == Known.All || t.Did == Did.Put || t.Did == Did.Deleted {
+            if !Has(t) {
+                return Missing
+            }
+
+            return Whole(t)
+        }
+
+        found = Seen(key)
+        if found == null {
+            own.Set(t with { Read = Known.All, Wanted = [] })
+            return Missing
+        }
+
+        // who read the row loses where it is another one at the end, so what was asked of it before says no more
+        read = t with { Read = Known.All, Was = found, Wanted = [], Did = t.Did == Did.Added ? Did.Put : Did.Nothing }
+        whole = Whole(read)
+        own.Set(read)
+        return whole
+    }
+
+    // The row as it was for the block when these rows were all that it had touched, on the state that it stands on now. It read it, so it loses where another one
+    // changed it. What the block did to it since stays.
+    pub Bytes | Missing | IoError | Damaged AsOf(List<List<Touched>> then, Bytes key) requires !walked.Over {
+        did = TouchedAt(then, key) ?? NotYet(key)
+        if did.Did == Did.Put {
+            return did.Now
+        }
+
+        if did.Did == Did.Deleted {
+            return Missing
+        }
+
+        t = own.At(key)
+        mut found = t.Was
+        if t.Read != Known.All {
+            found = Seen(key)
+            own.Set(t with { Read = Known.All, Was = found, Wanted = [], Did = t.Did == Did.Added ? Did.Put : t.Did })
+        }
+
+        if found == null {
+            return Missing
+        }
+
+        return did.Did == Did.Added ? ground.Again(did, ground.Tree) : ground.Tree.Whole(found)
+    }
+
+    LeafValue? | IoError | Damaged Seen(Bytes key) {
+        last = ground.Last
+        if last != null && last.Key == key {
+            return last.Value
+        }
+
+        return ground.Tree.Find(key) else {
+            Missing => return null
+        }
+    }
+
+    pub List<List<Touched>> Own => own.Parts
+
+    // The row for a block that changes nothing: it is not noted, since such a block goes in whatever it read.
+    pub Bytes | Missing | IoError | Damaged Look(Bytes key) requires !walked.Over && !changed => ground.Tree.Get(key)
+
+    // A row that is put is read by nobody for it, so the block does not lose where another one changed it.
+    pub void Put(Bytes key, Bytes value) requires !walked.Over && key.Count <= MostInKey {
+        own.Set(own.At(key) with { Did = Did.Put, Now = value })
+        changed = true
+    }
+
+    // whether there was one
+    pub bool | IoError | Damaged Delete(Bytes key) requires !walked.Over {
+        t = WithRow(key)
+        if !Has(t) {
+            return false
+        }
+
+        own.Set(t with { Did = Did.Deleted, Now = Bytes() })
+        changed = true
+        return true
+    }
+
+    // Makes this change to a row, and says whether it was done. It is made to the row as it is at the end of the block, whoever changed it meanwhile, so the
+    // block loses only where the answer would be another there. Where it is an `OlderRow` nothing was asked of it.
+    pub Reply | IoError | Damaged Add(Bytes key, Bytes change) requires !walked.Over {
+        t = own.At(key)
+        if t.Read == Known.All || t.Did == Did.Put || t.Did == Did.Deleted {
+            // what is there is known, and all of it counts for the end
+            if !Has(t) {
+                return Reply.NoRow
+            }
+
+            next = By.After(change, Whole(t)) else {
+                TooFar => return Reply.TooFar
+                OlderRow => return Reply.OlderRow
+            }
+
+            own.Set(t with { Did = Did.Put, Now = next })
+            changed = true
+            return Reply.Done
+        }
+
+        mut before = t.Now
+        if t.Did == Did.Nothing {
+            before = ground.Tree.Get(key) else {
+                Missing => {
+                    own.Set(t with { Wanted = With(t.Wanted, Wanted(change, Reply.NoRow)) })
+                    return Reply.NoRow
+                }
+            }
+        }
+
+        next = By.After(change, before) else {
+            TooFar => {
+                own.Set(t with { Wanted = With(t.Wanted, Wanted(change, Reply.TooFar)) })
+                return Reply.TooFar
+            }
+            OlderRow => return Reply.OlderRow
+        }
+
+        own.Set(t with { Wanted = With(t.Wanted, Wanted(change, Reply.Done)), Did = Did.Added, Now = next })
+        changed = true
+        return Reply.Done
+    }
+
+    // The rows whose keys are not before `from` and before `to`, an empty `to` for no end, one at a time, as they are for the block now: what it changes
+    // while the walk is under way does not come into it.
+    pub BlockWalk Rows(Bytes from, Bytes to, bool back = false) requires !walked.Over {
+        mine = OwnRows(own.Parts, back)
+        mine.Start(back ? to : from)
+        return BlockWalk(ground, mine, walked, from, to, back)
+    }
+
+    // Whether all that was read of these rows is as true in this tree, and each answer of `Add` the one it would give there.
+    pub bool | IoError | Damaged Holds(Tree now) {
+        // the same page has the same rows, since none is taken again that a state which is held has
+        if now.Top == ground.Tree.Top {
+            return true
+        }
+
+        for part in own.Parts {
+            for t in part {
+                if !HoldsOne(t, now) {
+                    lostAt = t.Key
+                    return false
+                }
+            }
+        }
+
+        for s in walked.All {
+            if !SameRows(ground.Tree, now, s) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    bool | IoError | Damaged HoldsOne(Touched t, Tree now) {
+        if t.Read == Known.Nothing && t.Wanted.Count == 0 {
+            return true
+        }
+
+        found = now.Find(t.Key) else {
+            Missing => return t.Read != Known.Row && t.Was == null && (t.Wanted.Count == 0 || t.Wanted[0].Answer == Reply.NoRow)
+        }
+
+        if t.Read == Known.All {
+            return t.Was == found
+        }
+
+        if t.Wanted.Count == 0 {
+            return true
+        }
+
+        mut row = now.Whole(found)
+        for a in t.Wanted {
+            next = By.After(a.Change, row) else {
+                TooFar => {
+                    if a.Answer != Reply.TooFar {
+                        return false
+                    }
+
+                    continue
+                }
+                OlderRow => return false
+            }
+
+            if a.Answer != Reply.Done {
+                return false
+            }
+
+            row = next
+        }
+
+        return true
+    }
+
+    // Changes this tree, for which all that was read holds, as the block did its own.
+    pub void | Stopped | IoError | Damaged ApplyTo(Tree now) {
+        same = now.Top == ground.Tree.Top
+        for part in own.Parts {
+            for t in part {
+                match t.Did {
+                    Did.Nothing => {}
+                    Did.Put => now.Put(t.Key, t.Now)
+                    Did.Deleted => now.Delete(t.Key)
+                    Did.Added => now.Put(t.Key, same ? t.Now : ground.Again(t, now))
+                }
+            }
+        }
+    }
+
+
+    // whether there is a row for the block, where that is known
+    bool Has(Touched t) => match t.Did {
+        Did.Put => true
+        Did.Added => true
+        Did.Deleted => false
+        Did.Nothing => t.Read == Known.Row || t.Was != null
+    }
+
+    // the row for the block, where it has one
+    Bytes | IoError | Damaged Whole(Touched t) {
+        was = t.Was
+        return t.Did == Did.Nothing && was != null ? ground.Tree.Whole(was) : t.Now
+    }
+
+    // The row of this key, read in the state the block began with where the block does not know whether there is one.
+    Touched | IoError | Damaged WithRow(Bytes key) {
+        t = own.At(key)
+        if t.Read != Known.Nothing || t.Did != Did.Nothing {
+            return t
+        }
+
+        if Seen(key) == null {
+            none = t with { Read = Known.All }
+            own.Set(none)
+            return none
+        }
+
+        there = t with { Read = Known.Row }
+        own.Set(there)
+        return there
+    }
+}
+
+
+// The rows of a range for one block: those of the state it stands on, and in their place what the block did before the walk began. A walk that ends early
+// read what it went over and no more.
+class BlockWalk(Ground On, OwnRows Own, Spans Into, Bytes From, Bytes To, bool Back) {
+    mut Walk of = Walk(On.Tree, From, To, Back)
+    // how often the block was on another state when `of` was made
+    mut int moves = On.Moves
+    // the key of the row it gave last
+    mut Bytes? given = null
+    // the row of the state that comes next, where it was read
+    mut Row? ahead = null
+    mut bool last = false
+    // that it said so, after which no other state brings a row
+    mut bool ended = false
+    // where in `Into` stands what this walk went over, or -1
+    mut int span = -1
+
+    // `Missing` behind the last row, and from then on
+    pub Row | Missing | IoError | Damaged Next() requires !Into.Over {
+        while !ended {
+            Look()
+            under = ahead
+            mine = Mine()
+            if mine == null {
+                if under == null {
+                    Note(Span(From, To, false))
+                    ended = true
+                    break
+                }
+
+                ahead = null
+                On.Last = of.Gave
+                return Given(under)
+            }
+
+            order = under == null ? -1 : (Back ? KeyOrder(under.Key, mine.Key) : KeyOrder(mine.Key, under.Key))
+            if order > 0 && under != null {
+                ahead = null
+                On.Last = of.Gave
+                return Given(under)
+            }
+
+            // what is added to a row is added to the one of the state that the block stands on by now
+            row = Row(mine.Key, mine.Did == Did.Added && moves > 0 ? On.Again(mine, On.Tree) : mine.Now)
+            Own.Move()
+            if order == 0 {
+                ahead = null
+            }
+
+            if mine.Did != Did.Deleted {
+                return Given(row)
+            }
+        }
+
+        return Missing
+    }
+
+    Row Given(Row row) {
+        given = row.Key
+        Note(Back ? Span(row.Key, To, false) : Span(From, row.Key, true))
+        return row
+    }
+
+    // Goes on behind the row that was given last in the state that the block stands on now. What it read ahead was of the one before, and where the disk refused
+    // a read it may have passed rows of its own that it did not give.
+    void Follow() {
+        moves = On.Moves
+        ahead = null
+        behind = given
+        if behind == null {
+            of = Walk(On.Tree, From, To, Back)
+            Own.Start(Back ? To : From)
+        } else if Back {
+            // nothing stands before the empty key, which as an end says that there is none
+            last = behind.Count == 0
+            of = Walk(On.Tree, From, behind, true)
+            if !last {
+                Own.Start(behind)
+            }
+
+            return
+        } else {
+            mut from = behind
+            from.Add(0)
+            of = Walk(On.Tree, from, To, false)
+            Own.Start(from)
+        }
+
+        last = false
+    }
+
+    void | IoError | Damaged Look() {
+        if moves != On.Moves {
+            Follow()
+        }
+
+        if last || ahead != null {
+            return
+        }
+
+        ahead = of.Next() else {
+            Missing => {
+                last = true
+                return
+            }
+        }
+    }
+
+    // the next row that the block did something to, where it is in the range
+    Touched? Mine() {
+        while true {
+            t = Own.Current
+            if t == null || (Back ? KeyOrder(t.Key, From) < 0 : To.Count > 0 && KeyOrder(t.Key, To) >= 0) {
+                return null
+            }
+
+            if t.Did != Did.Nothing {
+                return t
+            }
+
+            Own.Move()
+        }
+    }
+
+
+    void Note(Span s) {
+        if span < 0 {
+            span = Into.All.Count
+            Into.All.Add(s)
+        } else {
+            Into.All[span] = s
+        }
+    }
+}
+
+List<Wanted> With(List<Wanted> all, Wanted one) {
+    mut more = all
+    more.Add(one)
+    return more
+}

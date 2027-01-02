@@ -1,0 +1,15 @@
+// expect: output
+// | 1
+// | [1, 2]
+// | [3]
+// | [4]
+// rules: T40
+
+// a `?` that `[` follows starts a conditional whose first side is a list literal, as in C#, with a space between or none, and with the
+// literal in parentheses
+n = 7
+xs = n > 5 ? [1] : [2, 3]
+print(xs.Count)
+print(n == 3 ?[1] : [1, 2])
+print(n < 5 ? [1] : n < 8 ? [3] : [2, 3])
+print(n > 5 ? ([4]) : [2, 3])

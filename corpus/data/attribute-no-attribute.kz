@@ -1,0 +1,8 @@
+// expect: error type-mismatch at 6
+// rules: D25
+
+data KeyAttribute
+
+data User([Key] int Id, string Name)
+
+print(User(1, "Ann").Id)

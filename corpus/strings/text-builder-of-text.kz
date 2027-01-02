@@ -1,0 +1,17 @@
+// expect: output
+// | hello
+// | hello!
+// | hello
+// | 0
+// rules: X15
+
+// a builder that starts with the text, as C#'s `StringBuilder(string)`
+mut tb = TextBuilder("hello")
+print(tb)
+s = tb.ToString()
+// it holds the text as a value: the builder's write leaves the text as it was
+mut more = TextBuilder(s)
+more.Append('!')
+print(more)
+print(s)
+print(TextBuilder("").Bytes.Count)

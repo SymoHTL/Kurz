@@ -1,0 +1,38 @@
+// expect: output
+// | 6
+// | 1
+// | 8
+// | 12
+// | 25
+// allow: raw
+// rules: V3
+
+int Twice(int n) => n + n
+
+int Pick(string op, int m, int n) => match op {
+    "*" => m * n
+    "<" => m * n < 7 ? 1 : 0
+    "f" => m * Twice(m)
+    else => 0
+}
+
+// a line whose first name starts with a small letter is a product; `int* p = ...` declares a pointer
+print(Pick("*", 2, 3))
+print(Pick("<", 2, 3))
+print(Pick("f", 2, 3))
+
+mut number = 12
+int* p = &number
+raw {
+    print(*p)
+}
+
+int Square(int n) {
+    return retry 2 {
+        n * n
+    } else {
+        0
+    }
+}
+
+print(Square(5))

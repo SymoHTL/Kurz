@@ -1,0 +1,806 @@
+// ---- the case files of `stage1 test` (Y13) ------------------------------------------------------------------------------------------------
+//
+// Each `.kz` file of a folder, or one file named alone, whose header is the one of chapter 0, built and run in a directory of its own and held to what its
+// header says, as the C# compiler's `CaseRunner` has it. A file with no header runs its tests, and a folder inside the folder that holds `project.kz` is
+// one program, whose tests run.
+
+// What the builds of a run share: what the command names, the files, or the programs, by their paths there, the parts of the path that leads to them, the
+// grants and the sources of the library, the runtime, the options, the run's seed, and the folder that holds each one's own directory.
+data CaseWork(ProgramPath Program, List<string> Files, List<string> Whole, List<string> Allow, List<Source> Library, Runtime Rt, TestAsked Asked, ulong Seed, bool Fatal, string Built, string Place, Stops? Stops = null)
+
+// One test the run counts: its entry, its result, null where it did not run, its block, "" for one the options leave out, and the seed its line names; and
+// on the first test of a file what the start that computed the file's values wrote (Y15), and the texts `--accept` stores (Y20).
+data CaseSeen(TestEntry Entry, TestRan? Ran, string Block, ulong Seed = 0, string Said = "", CaseTexts? Texts = null)
+
+data CaseTexts(List<Source> Sources, SnapshotRun Run, Map<int, string> Kept)
+
+// What the build of a file's sources gives: its module, null where errors refuse it, and those errors.
+data CaseBuilt(Module? Made, List<Refusal> Refused)
+
+// ---- the files ----
+
+// Whether `test` reads what the command line named as case files: a folder without `project.kz`, or a file whose first line starts a header. A file that
+// cannot be read is no case, and the build of the program says why.
+bool ReadsCases(ProgramPath program, bool windows) {
+    if program.Folder {
+        return !IsPlainFile(PathWithin(program.Path, ProjectFile(), windows))
+    }
+
+    text = File.ReadAll(program.Path) else {
+        IoError => return false
+    }
+    return HoldsHeader(text)
+}
+
+// The `.kz` files of the folder and of the folders inside it, to any depth, and each folder inside it that holds `project.kz`, by their paths in the
+// folder with `/`, in the order of the code points: no name that starts with a dot, and no folder that a link names, whose files stand elsewhere.
+List<string> | IoError CaseFiles(string folder, bool windows) {
+    mut found = List<string>()
+    mut left = [""]
+    while left.Count > 0 {
+        inside = left[left.Count - 1]
+        left.RemoveAt(left.Count - 1)
+        at = inside == "" ? folder : PathWithin(folder, inside, windows)
+        for name in Directory.List(at) {
+            path = PathWithin(at, name, windows)
+            shown = inside == "" ? name : "{inside}/{name}"
+            if name.StartsWith(".") {
+                continue
+            }
+
+            if !IsFolderPath(path) {
+                if name.EndsWith(".kz") {
+                    found.Add(shown)
+                }
+            } else if File.Kind(path) != FileKind.Link {
+                if IsPlainFile(PathWithin(path, ProjectFile(), windows)) {
+                    found.Add(shown)
+                } else {
+                    left.Add(shown)
+                }
+            }
+        }
+    }
+
+    found.Sort()
+    return found
+}
+
+// Deletes what has the path: a file, a link or a folder with nothing in it. Windows refuses a folder that has the read-only attribute, and a link to one (S7), which no
+// call of the library takes off, so the system's own command does there, for this path alone and for a link as itself, and the deletion is asked for once more.
+void | IoError Deleted(string path, bool folder, bool windows) {
+    DeletedOnce(path, folder) else {
+        IoError e => {
+            if !windows || e.Kind != IoKind.PermissionDenied {
+                return e
+            }
+
+            EndedByCommand("attrib", ["-h", "-s", "-r", path.Replace("/", "\\"), "/l"])
+            DeletedOnce(path, folder)
+        }
+    }
+}
+
+void | IoError DeletedOnce(string path, bool folder) {
+    if folder {
+        Directory.Delete(path)
+    } else {
+        File.Delete(path)
+    }
+}
+
+// Whether a folder of Linux was not listed for a name in it that is no UTF-8, which no `string` holds. The system's own commands remove such an entry, by the bytes of its name
+// and past no link, as the C# compiler's `Place.Remove` does by calls of its own (issue 77).
+bool HoldsOddName(IoError e, bool windows) => !windows && e.Kind == IoKind.InvalidData
+
+// Removes a folder with what is in it: the program's own directory, where it may have left files and folders. What the system still holds stays.
+void Removed(string folder, bool windows) {
+    names = Directory.List(folder) else {
+        IoError e => {
+            if HoldsOddName(e, windows) {
+                EndedByCommand("rm", ["-rf", "--", folder])
+            }
+
+            return
+        }
+    }
+    for name in names {
+        path = "{folder}/{name}"
+        kind = File.Kind(path) else {
+            IoError => FileKind.Other
+        }
+        if kind == FileKind.Directory { // no link, behind which stand the files of another folder
+            Removed(path, windows)
+        } else {
+            Deleted(path, false, windows) else {
+                IoError => {}
+            }
+        }
+    }
+
+    Deleted(folder, true, windows) else {
+        IoError => return
+    }
+}
+
+// ---- the results ----
+
+// The entry of a case, named by its path as a Kurz string is written, at the line 1, where its header starts.
+TestEntry CaseEntry(string name) {
+    written = name.Replace("\\", "\\\\").Replace("\"", "\\\"")
+    return TestEntry(1, "\"{written}\"", name, List<string>(), null, 0, WholeTest, List<SnapshotEntry>())
+}
+
+CaseSeen CaseFailed(TestEntry entry, List<string> words, long ms = 0) {
+    mut lines = ["test {entry.Written} ... FAILED"]
+    for word in words {
+        lines.Add(word == "" ? "" : "    {word}")
+    }
+
+    return CaseSeen(entry, TestRan(false, words, "", "", ms), string.Join("\n", lines))
+}
+
+CaseSeen CaseRan(TestEntry entry, List<string> words, long ms) {
+    if words.Count > 0 {
+        return CaseFailed(entry, words, ms)
+    }
+
+    return CaseSeen(entry, TestRan(true, List<string>(), "", "", ms), "test {entry.Written} ... ok")
+}
+
+CaseSeen CaseNotRun(TestEntry entry, string why) => CaseSeen(entry, null, "test {entry.Written} ... not run ({why})")
+
+// A case that the machine kept from its build or its run.
+string NotMade() => "the case cannot be built or run:"
+
+CaseSeen CaseNotMade(TestEntry entry, string why) => CaseFailed(entry, Headed(NotMade(), LinesOf(why)))
+
+CaseSeen CaseNotMade(TestEntry entry, LinkFailed failed) => CaseNotMade(entry, FailureText(failed.What, failed.Note, failed.Help))
+
+// A case whose program clang did not build: the errors of the `asm`s its assembler refuses, as the build of a program has them, or the failure as it is.
+CaseSeen CaseUnlinked(TestEntry entry, List<Refusal> asms, LinkFailed failed, long ms) =>
+    asms.Count == 0 ? CaseNotMade(entry, failed) : CaseFailed(entry, Headed("the program does not compile:", RefusedLines(asms)), ms)
+
+// The errors of the `asm`s of the programs that the assembler of clang refuses, as those of a case or a sample (R11, R12); none for another failure.
+List<Refusal> AsmsAmong(List<ToLink> programs, Runtime rt, LinkFailed failed) {
+    mut refused = List<Refusal>()
+    if !RefusesAsm(failed.Note) {
+        return refused
+    }
+
+    for program in programs {
+        files = program.Files ?? List<FilePart>()
+        if refused.Count == 0 && files.Count > 0 {
+            for f in AsmsRefused(LinkedText(rt, program.Ir), rt) {
+                refused.Add(Refusal(OwnLine(files, f.Line), f.Id, ReportLine(files, f)))
+            }
+        }
+    }
+
+    return refused
+}
+
+// Whether what clang wrote is that the linker, which runs behind everything that clang builds, found a name nowhere: `ld.lld`, `lld-link` and `mold`, GNU `ld`, and `link`.
+bool MissesName(string note) => note.Contains("undefined symbol") || note.Contains("undefined reference to") || note.Contains("unresolved external symbol")
+
+// The line, and the others under it.
+List<string> Headed(string line, List<string> under) {
+    mut words = [line]
+    words.AddRange(Under(under))
+    return words
+}
+
+List<string> RefusedLines(List<Refusal> refused) {
+    mut lines = List<string>()
+    for r in refused {
+        lines.Add(r.Line)
+    }
+
+    return lines
+}
+
+// ---- one file ----
+
+// The build of a file's sources, whose lints refuse it too under `--warnings-as-errors` (E8), and which writes nothing.
+CaseBuilt BuiltFrom(CaseWork work, List<Source> own, ulong? seed, bool ordered) {
+    mut sources = own
+    sources.AddRange(work.Library)
+    return SourcesBuilt(sources, work.Rt with { Ordered = ordered }, work.Allow, work.Fatal, seed, 0)
+}
+
+// The build of a program, whose lints of the lines before `first` another build of the same lines says (Y19).
+CaseBuilt SourcesBuilt(List<Source> sources, Runtime rt, List<string> allow, bool fatal, ulong? seed, int first) {
+    parts = Parts(sources)
+    errors = Errors(List<Fail>())
+    mut refused = List<Refusal>()
+    made = Targeted(sources, rt.Build == "release", allow, rt, seed, null, errors) else {
+        Fail one => {
+            for f in errors.All.Count == 0 ? [one] : errors.All {
+                refused.Add(Refusal(OwnLine(parts, f.Line), f.Id, ReportLine(parts, f)))
+            }
+
+            for l in errors.Unread ?? List<Lint>() {
+                if fatal && l.Line >= first {
+                    refused.Add(Refusal(OwnLine(parts, l.Line), l.Id, LintLine(l, parts, true)))
+                }
+            }
+
+            return CaseBuilt(null, refused)
+        }
+    }
+    for l in made.Lints {
+        if fatal && l.Line >= first {
+            refused.Add(Refusal(OwnLine(parts, l.Line), l.Id, LintLine(l, parts, true)))
+        }
+    }
+
+    return CaseBuilt(made, refused)
+}
+
+// What the file or the program at the place gives: the one outcome of a case, or one of each test of a file with no header.
+List<CaseSeen> CaseOf(CaseWork work, int at) {
+    name = work.Files[at]
+    entry = CaseEntry(name)
+    windows = work.Rt.Windows
+    path = work.Program.Folder ? PathWithin(work.Program.Path, name, windows) : name
+    folder = "{work.Place}/{at}"
+    Directory.Create(folder) else {
+        IoError x => return [CaseNotMade(entry, "{x}")]
+    }
+    if IsFolderPath(path) {
+        mut granted = work.Allow
+        own = SourcesWithin(ProgramPath(path, true), name, windows, mut granted) else {
+            Fail f => return [CaseFailed(entry, Headed("the program cannot be read:", LinesOf(f.Text)))]
+        }
+        return TestsOf(work with { Allow = granted }, entry, path, folder, own, false)
+    }
+
+    bytes = File.ReadAll(path) else {
+        IoError x => return [CaseNotMade(entry, "{x}")]
+    }
+    text = string.FromUtf8(bytes[MarkEnd(bytes)..<bytes.Count]) else {
+        InvalidUtf8 => return [CaseFailed(entry, RefusedLines(BuiltFrom(work, [Source(name, bytes, "")], null, false).Refused))]
+    }
+    if !HoldsHeader(bytes) {
+        return TestsOf(work, entry, path, folder, [Source(name, bytes, "", From: path)], true)
+    }
+
+    if !Picks(work.Asked.Choice, entry) {
+        return [CaseSeen(entry, null, "")]
+    }
+
+    header = HeaderOf(text) else {
+        Fail f => return [CaseFailed(entry, ["the header cannot be read: {f.Text}"])]
+    }
+    if header.Build != "" && header.Build != (work.Rt.Build == "release" ? "release" : "test") {
+        return [CaseNotRun(entry, "build: {header.Build}")]
+    }
+
+    mut whole = work.Whole
+    if work.Program.Folder {
+        whole.AddRange(name.Split("/"))
+    }
+
+    allowed = work.Asked.OfCorpus ? work with { Allow = header.Grants } : work
+    seen = CaseHeld(allowed, header, entry, Source(NamedBy(header, whole, name), bytes, "", From: path), folder)
+    mut lacks = false
+    for grant in header.Grants {
+        lacks = lacks || !Has(allowed.Allow, grant)
+    }
+
+    match seen.Ran {
+        TestRan ran => {
+            if lacks && !ran.Passed && ran.Words[0] != NotMade() {
+                // R7: a grant is one the `project.kz` of the program's package gives, or the command's `--allow`; the header's line is the corpus's own
+                mut words = ran.Words
+                words.Add("the line `// allow: {string.Join(" ", header.Grants)}` grants nothing outside the corpus: a grant is one of the package's `{ProjectFile()}`")
+                return [CaseFailed(entry, words, ran.Ms)]
+            }
+        }
+        null => {}
+    }
+
+    return [seen]
+}
+
+// What a run of a case picks: every test, as text.
+TestChoice EveryTest() => TestChoice(null, List<string>(), List<string>(), false, false)
+
+long Since(instant start) => (instant.Now - start).WholeNanoseconds / 1000000
+
+// Whether a program that 64-bit Arm does not build is one of x86-64: it holds an `asm` or an intrinsic of that processor (R11, R18), and every refusal is of a
+// form that the build does not read, which has no id, or clang's of an `asm`, whose instructions in a `naked` function are that processor's (R12).
+bool ForOtherProcessor(Bytes text, List<Refusal> refused) {
+    words = string.FromUtf8Lossy(text)
+    for r in refused {
+        if r.Id != "" && r.Id != "asm-refused" {
+            return false
+        }
+    }
+
+    return words.Contains("asm(") || words.Contains("X86.")
+}
+
+// A case built as its header says and, where its system is this one, run and held to it (chapter 0): with the seed 0, and its ready actors first in, first
+// out where it runs on one thread (Y11).
+CaseSeen CaseHeld(CaseWork work, CaseHeader header, TestEntry entry, Source source, string folder) {
+    start = instant.Now
+    windows = work.Rt.Windows
+    mut ulong? seed = null
+    if header.Tests {
+        seed = 0UL
+    }
+
+    built = BuiltFrom(work, [source], seed, header.One)
+    executable = windows ? "{folder}/program.exe" : "{folder}/program"
+    made = built.Made
+    arm = work.Asked.OfCorpus && work.Rt.Arm
+    if made == null {
+        if header.Expects == "error" && !(arm && header.Id == "asm-refused" && ForOtherProcessor(source.Text, built.Refused)) {
+            return CaseRan(entry, RefusedWrong(header, built.Refused, ""), Since(start))
+        }
+
+        if arm && ForOtherProcessor(source.Text, built.Refused) {
+            return CaseNotRun(entry, "processor: x86-64")
+        }
+
+        return CaseFailed(entry, Headed("the program does not compile:", RefusedLines(built.Refused)), Since(start))
+    }
+
+    untested = header.Tests && made.Tests.Count == 0
+    mut picked = List<int>()
+    for i in 0..<made.Tests.Count {
+        picked.Add(i)
+    }
+
+    programs = ProgramsWanted(made, picked, executable, windows)
+    if header.Expects == "error" {
+        mut given = untested ? "the case runs its tests and holds none" : "the program compiles"
+        mut refused = built.Refused
+        if header.Id == "asm-refused" && refused.Count == 0 && !untested {
+            failed = ProgramsFailed(programs, work.Rt, folder, 1, null)
+            if failed != null {
+                refused = AsmsAmong(programs, work.Rt, failed)
+                given = "{failed.What}: {failed.Note}"
+            }
+        }
+
+        if arm && header.Id == "asm-refused" && refused.Count > 0 && ForOtherProcessor(source.Text, refused) {
+            return CaseNotRun(entry, "processor: x86-64")
+        }
+
+        return CaseRan(entry, RefusedWrong(header, refused, given), Since(start)) // read by the build alone, on every system
+    }
+
+    if untested {
+        return CaseFailed(entry, ["the case runs its tests and holds none"], Since(start))
+    }
+
+    if built.Refused.Count > 0 {
+        return CaseFailed(entry, Headed("the program does not compile:", RefusedLines(built.Refused)), Since(start))
+    }
+
+    elsewhere = header.System != "" && header.System != (windows ? "windows" : "linux")
+    failed = ProgramsFailed(programs, work.Rt, folder, 1, null)
+    if failed != null {
+        if elsewhere && work.Asked.OfCorpus && MissesName(failed.Note) {
+            return CaseNotRun(entry, "system: {header.System}") // R16: it may call functions of the other system's C library, which no link here finds
+        }
+
+        asms = AsmsAmong(programs, work.Rt, failed)
+        if arm && asms.Count > 0 && ForOtherProcessor(source.Text, asms) {
+            return CaseNotRun(entry, "processor: x86-64")
+        }
+
+        return CaseUnlinked(entry, asms, failed, Since(start))
+    }
+
+    if elsewhere {
+        return CaseNotRun(entry, "system: {header.System}") // built, so that a build that fails is seen on every system
+    }
+
+    place = CaseRoom(folder, header.One)
+    if header.Tests {
+        plan = TestPlan(executable, folder, source.Path, "", windows, EveryTest(), InputsPlain(), 0UL, SnapshotRun(SnapshotsOf(made.Tests), false, null, 0UL), "", place, Stops: work.Stops)
+        return CaseTested(plan, header, entry, made, picked, start)
+    }
+
+    run = TestHands(windows, work.Stops).Run(executable, ChildAsked(""), PlainBound(), place)
+    if run.Refused != "" {
+        return CaseNotMade(entry, run.Refused)
+    }
+
+    if run.Late {
+        return CaseFailed(entry, ["timed out after {duration.FromNanoseconds(PlainBound())}"], Since(start))
+    }
+
+    return CaseRan(entry, EndedWrong(header, source.Path, run.Code, run.Output, LeftOut(run.Error, header)), Since(start))
+}
+
+// A case marked `// command: test`: the lines a run of its program's tests writes, held to its header.
+CaseSeen CaseTested(TestPlan plan, CaseHeader header, TestEntry entry, Module made, List<int> picked, instant start) {
+    mut ready = plan
+    values = made.Runs ?? List<RunEntry>()
+    if values.Count > 0 && Any(made.Tests, picked) {
+        ran = ValuesComputed(plan, values, TestHands(plan.Windows, plan.Stops), PlainBound())
+        if ran.Failed != "" {
+            said = "{ran.Said}{ValuesNotes(plan, ran)}\n{TestCounts(made.Tests.Count, 0, 0)}\n"
+            return CaseRan(entry, TestedWrong(header, plan.File, 1, said), Since(start))
+        }
+
+        ready = plan with { Values = ran.Path }
+    }
+
+    held = TestsHeld(ready, made.Tests, picked)
+    if held.Stopped != "" {
+        return CaseNotMade(entry, held.Stopped)
+    }
+
+    mut lines = List<string>()
+    mut passed = 0
+    mut failed = 0
+    mut skipped = 0
+    for i in 0..<held.Rans.Count {
+        ran = held.Rans[i]
+        shown = ran with { Error = LeftOut(ran.Error, header) }
+        lines.Add(TestBlock(made.Tests[i], shown, 0UL))
+        if shown.Skip != null {
+            skipped = skipped + 1
+        } else if shown.Passed {
+            passed = passed + 1
+        } else if shown.Idle == "" {
+            failed = failed + 1
+        }
+    }
+
+    lines.Add(TestCounts(made.Tests.Count, passed, failed))
+    return CaseRan(entry, TestedWrong(header, plan.File, failed > 0 || skipped > 0 ? 1 : 0, "{string.Join("\n", lines)}\n"), Since(start))
+}
+
+// Whether a process runs one of the picked tests.
+bool Any(List<TestEntry> tests, List<int> picked) {
+    for i in picked {
+        if RunsAtAll(tests[i]) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The tests of a file with no header, or of a program of several files, as `test` of it alone runs them, one after the other in the command's directory and
+// under the run's seed, each named after its file, `math.kz: "adds"`, which is what `--filter` reads. A file with neither a test nor a header is a
+// failure, so that no file of the folder is passed over. The samples of its documentation follow its tests, each named after its own file (Y19).
+List<CaseSeen> TestsOf(CaseWork work, TestEntry entry, string path, string folder, List<Source> own, bool alone) {
+    choice = work.Asked.Choice
+    built = BuiltFrom(work, own, work.Seed, false)
+    mut refused = Headed("the program does not compile:", RefusedLines(built.Refused))
+    if alone {
+        refused.Add("a program of several files needs {ProjectFile()} in its folder")
+    }
+
+    made = built.Made
+    if made == null {
+        return [CaseFailed(entry, refused)]
+    }
+
+    if built.Refused.Count > 0 {
+        return [CaseFailed(entry, refused)]
+    }
+
+    samples = SamplesOf(own, true)
+    if made.Tests.Count == 0 && samples.Count == 0 {
+        return [CaseFailed(entry, [alone ? "the file has no case header and no test" : "the program has no test"])]
+    }
+
+    mut seen = List<CaseSeen>()
+    mut picked = List<int>()
+    for i in 0..<made.Tests.Count {
+        test = made.Tests[i]
+        named = test with { Name = "{entry.Name}: {test.Name}", Written = "{entry.Name}: {test.Written}" }
+        seen.Add(CaseSeen(named, null, ""))
+        if Picks(choice, named) {
+            picked.Add(i)
+        }
+    }
+
+    mut asked = List<int>()
+    for i in 0..<samples.Count {
+        seen.Add(CaseSeen(samples[i], null, ""))
+        if Picks(choice, samples[i]) {
+            asked.Add(i)
+        }
+    }
+
+    if picked.Count == 0 && asked.Count == 0 {
+        return seen
+    }
+
+    windows = work.Rt.Windows
+    executable = windows ? "{folder}/program.exe" : "{folder}/program"
+    if made.Tests.Count > 0 {
+        programs = ProgramsWanted(made, picked, executable, windows)
+        failed = ProgramsFailed(programs, work.Rt, folder, 1, null)
+        if failed != null {
+            return [CaseUnlinked(entry, AsmsAmong(programs, work.Rt, failed), failed, 0)]
+        }
+    }
+
+    plan = TestPlan(executable, folder, path, work.Built, windows, choice, work.Asked.Inputs, work.Seed, SnapshotRun(SnapshotsOf(made.Tests), work.Asked.Accept, null, work.Seed), Stops: work.Stops)
+    mut ready = plan with { Snapshots = plan.Snapshots with { Again = RunAgain(plan) } }
+    values = made.Runs ?? List<RunEntry>()
+    mut said = ""
+    if values.Count > 0 && Any(made.Tests, picked) {
+        ran = ValuesComputed(ready, values, TestHands(windows, work.Stops), PlainBound())
+        if ran.Failed != "" {
+            // Y15: the tests of this file alone do not run
+            mut left = [CaseFailed(entry, LinesOf("{ran.Said}{ValuesNotes(ready, ran, "no test of the file")}"))]
+            left.AddRange(seen)
+            return left
+        }
+
+        said = ran.Said
+        ready = ready with { Values = ran.Path }
+    }
+
+    held = TestsHeld(ready, made.Tests, picked)
+    if held.Stopped != "" {
+        return [CaseNotMade(entry, held.Stopped)]
+    }
+
+    for i in 0..<held.Rans.Count {
+        test = seen[picked[i]].Entry
+        seen[picked[i]] = CaseSeen(test, held.Rans[i], TestBlock(test, held.Rans[i], work.Seed), work.Seed)
+    }
+
+    SamplesHeld(work, own, made, samples, asked, folder, mut seen)
+    mut CaseTexts? texts = null
+    match held.Texts {
+        Map<int, string> kept => {
+            if plan.Snapshots.Entries.Count > 0 {
+                texts = CaseTexts(own, ready.Snapshots, kept)
+            }
+        }
+        null => {}
+    }
+
+    seen[0] = seen[0] with { Said = said, Texts = texts }
+    return seen
+}
+
+// Y19: builds and runs the picked samples of the file or the program, one after the other, and puts what they gave behind its tests.
+void SamplesHeld(CaseWork work, List<Source> own, Module made, List<TestEntry> samples, List<int> asked, string folder, mut List<CaseSeen> seen) {
+    if asked.Count == 0 {
+        return
+    }
+
+    mut sources = own
+    sources.AddRange(work.Library)
+    built = SampleWorkOf(sources, made.Runs ?? List<RunEntry>(), work.Allow, work.Rt, work.Fatal, work.Seed)
+    hands = TestHands(work.Rt.Windows, work.Stops)
+    for i in asked {
+        start = instant.Now
+        test = samples[i]
+        match test.Sample {
+            DocSample sample => {
+                place = SampleFolder(folder, i)
+                program = SampleMade(built, sample, place)
+                ran = program.Ended ?? SampleRan(test, sample, program.Path, ChildAsked("0", work.Seed), hands)
+                timed = ran with { Ms = Since(start) }
+                FolderGone(place, work.Rt.Windows)
+                seen[made.Tests.Count + i] = CaseSeen(test, timed, TestBlock(test, timed, work.Seed), work.Seed)
+            }
+            null => {}
+        }
+    }
+}
+
+// ---- the run ----
+
+// Hands out the files in their order and writes what each gave once every one before it is written.
+actor CaseBoard(int Count, bool Json) {
+    mut int taken = 0
+    mut int shown = 0
+    mut Map<int, List<CaseSeen>> landed = Map<int, List<CaseSeen>>()
+    mut List<CaseSeen> all = List<CaseSeen>()
+
+    pub int? Take() within 87600h {
+        if taken == Count {
+            return null
+        }
+
+        taken = taken + 1
+        return taken - 1
+    }
+
+    pub void Put(int at, List<CaseSeen> seen) within 87600h {
+        landed[at] = seen
+        while landed.ContainsKey(shown) {
+            for one in landed[shown] ?? List<CaseSeen>() {
+                Show(one)
+            }
+
+            landed.Remove(shown)
+            shown = shown + 1
+        }
+    }
+
+    void Show(CaseSeen one) {
+        if one.Said != "" {
+            eprint(one.Said.Substring(0, one.Said.Bytes.Count - 1))
+        }
+
+        if !Json {
+            if one.Block != "" {
+                print(one.Block)
+            }
+        } else {
+            match one.Ran {
+                TestRan ran => print(TestEventOf(one.Entry, ran, one.Seed))
+                null => {}
+            }
+        }
+
+        all.Add(one with { Said = "" })
+    }
+
+    // Every outcome, in the order of the files, up to the first file that a lane did not bring back, which ends the run with 1 (CasesEnded).
+    pub List<CaseSeen> All() within 87600h => all
+}
+
+// The builds and runs of a lane's files, one after the other, in an actor of its own, whose crash fails its case alone. It serves the whole lane: an
+// actor lives until the one that spawned it ends, so that one for each file keeps memory of every file. It reads code, on the stack the command has (CompilerRun).
+actor CaseMaker(CaseWork Work) stack 64mb {
+    pub List<CaseSeen> Of(int at) within 87600h => CaseOf(Work, at)
+}
+
+// Y12: one of the `--jobs` that build and run files at one moment.
+actor CaseLane(CaseWork Work, CaseBoard Board) {
+    mut int served = 0
+
+    pub void Go() {
+        maker = spawn CaseMaker(Work)
+        mut open = true
+        while open {
+            match Board.Take() {
+                int at => {
+                    Board.Put(at, Made(maker, at))
+                    Removed("{Work.Place}/{at}", Work.Rt.Windows)
+                    served = served + 1
+                }
+                null => open = false
+            }
+        }
+    }
+
+    List<CaseSeen> Made(CaseMaker maker, int at) {
+        return attempt {
+            maker.Of(at)
+        } else {
+            Crashed => [CaseNotMade(CaseEntry(Work.Files[at]), "this compiler crashed, at the line its log on standard error names")]
+        }
+    }
+
+    pub int Served() within 87600h => served
+}
+
+// `stage1 test` of case files, at most `Jobs` built or run at one moment, and the exit code of the run: 0 where at least one test ran, none failed, none was
+// skipped but under `--allow-skips`, each tag the options name stands at a test and each text of `--accept` was stored, else 1.
+int CasesTested(ProgramPath program, List<string> folders, List<string> allow, Runtime runtime, TestAsked asked, ulong seed, bool fatal, string built, string root) {
+    start = instant.Now
+    windows = runtime.Windows
+    name = ProgramName(program)
+    mut files = [program.Path]
+    if program.Folder {
+        files = CaseFiles(name, windows) else {
+            IoError x => {
+                Failure("the folder cannot be read", "{x}", "name a folder that can be read")
+                return 1
+            }
+        }
+    }
+
+    if files.Count == 0 {
+        Failure("no case in the folder", "{name} holds no .kz file and no {ProjectFile()}", "put a case file in the folder, or a {ProjectFile()} beside the files of a program")
+        return 1
+    }
+
+    library = Sources(List<string>(), folders) else {
+        Fail => return 1 // written
+    }
+    if !CpuKnown(runtime, true) {
+        return 1
+    }
+
+    refused = ObjectFailed(runtime)
+    if refused != null {
+        return Written(refused)
+    }
+
+    held = PlaceTaken(root, windows)
+    if held == null {
+        return 1
+    }
+
+    place = held.Folder
+
+    stops = windows ? null : StopsTaken(false, true) // the keys of a terminal reach no process of a case, which has a group of its own (Y16)
+    work = CaseWork(program, files, Parted(WholePath(name, windows), windows), allow, library, runtime, asked, seed, fatal, built, place, stops)
+    board = spawn CaseBoard(files.Count, asked.Choice.Json)
+    mut lanes = List<CaseLane>()
+    while lanes.Count < (asked.Jobs ?? Environment.ProcessorCount) && lanes.Count < files.Count {
+        lanes.Add(spawn CaseLane(work, board))
+    }
+
+    for lane in lanes {
+        send lane.Go()
+    }
+
+    mut served = 0
+    for lane in lanes {
+        served = served + lane.Served() // answered once its work is done
+    }
+
+    all = board.All()
+    PlaceGone(held, work.Rt.Windows)
+    return CasesEnded(work, name, all, served == files.Count, Since(start))
+}
+
+// The end of the run: the texts `--accept` stores, the counts or the summary's event, and why a run without a failed test ends with 1.
+int CasesEnded(CaseWork work, string name, List<CaseSeen> all, bool whole, long ms) {
+    choice = work.Asked.Choice
+    mut entries = List<TestEntry>()
+    mut passed = 0
+    mut failed = 0
+    mut skipped = 0
+    mut left = 0
+    mut said = List<string>()
+    mut stored = 0
+    mut unstored = !whole
+    for one in all {
+        entries.Add(one.Entry)
+        match one.Ran {
+            TestRan ran => {
+                if ran.Skip != null {
+                    skipped = skipped + 1
+                } else if ran.Passed {
+                    passed = passed + 1
+                } else if ran.Idle == "" {
+                    failed = failed + 1
+                }
+            }
+            null => left = left + (one.Block == "" ? 1 : 0)
+        }
+        match one.Texts {
+            CaseTexts t => {
+                wrote = SnapshotsStored(t.Sources, t.Run, t.Kept, work.Rt.Windows)
+                said.AddRange(wrote.Said)
+                stored = stored + wrote.Written
+                unstored = unstored || wrote.Failed
+            }
+            null => {}
+        }
+    }
+
+    if work.Asked.Accept {
+        said.Add("{stored} {(stored == 1 ? "snapshot" : "snapshots")} written (seed {work.Seed})")
+    }
+
+    if said.Count > 0 {
+        eprint(string.Join("\n", said))
+    }
+
+    unmatched = Unmatched(entries, choice)
+    none = passed + failed + skipped == 0
+    bad = unstored || failed > 0 || (skipped > 0 && !choice.AllowSkips) || none || unmatched != ""
+    counts = TestCounts(all.Count, passed, failed)
+    print(choice.Json ? TestEvent("summary", name, bad ? "failed" : "passed", ms, work.Seed, counts) : counts)
+    if unmatched != "" {
+        eprint(unmatched)
+    } else if none {
+        which = left == 0 ? "each is" : "the options leave {left} out, and the rest are"
+        eprint("error: no case of {name} runs here\n  note: {which} for another system or another kind of build")
+    }
+
+    return bad ? 1 : 0
+}

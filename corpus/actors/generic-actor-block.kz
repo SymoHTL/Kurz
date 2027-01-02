@@ -1,0 +1,62 @@
+// expect: output
+// | Pool of int threw 3
+// | 3
+// | Pool of string threw a
+// | a
+// | Desk passes on 7
+// | asked again
+// rules: U30
+
+// the `Reason` of a block holds what its child throws, and what an instance of a generic actor throws has the type arguments of its `spawn`:
+// each of the two blocks of a `Pool` below reads a type of its own
+actor Pool<T: Crosses>(T start) {
+    mut T item = start
+
+    pub T Get() => item
+
+    pub void Lose() {
+        throw item
+    }
+}
+
+// an actor that passes on the crash of an instance throws what the instance throws
+actor Desk {
+    pub void Ask(int n) {
+        pool = spawn Pool(n) on crash escalate
+        send pool.Lose()
+        print(pool.Get())
+    }
+
+    pub string Again() => "asked again"
+}
+
+ints = spawn Pool(3) on crash (c) {
+    match c.Reason {
+        int n => print("Pool of int threw {n}")
+        RuntimeError e => print(e.Detail)
+    }
+
+    restart
+}
+send ints.Lose()
+print(ints.Get())
+texts = spawn Pool("a") on crash (c) {
+    match c.Reason {
+        string s => print("Pool of string threw {s}")
+        RuntimeError e => print(e.Detail)
+    }
+
+    restart
+}
+send texts.Lose()
+print(texts.Get())
+desk = spawn Desk() on crash (c) {
+    match c.Reason {
+        int n => print("Desk passes on {n}")
+        RuntimeError e => print(e.Detail)
+    }
+
+    restart
+}
+send desk.Ask(7)
+print(desk.Again())

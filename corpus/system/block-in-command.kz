@@ -1,0 +1,41 @@
+// expect: output
+// | block
+// | up: 1
+// | ended
+// system: linux
+// rules: U33
+
+// The top-level code waits a second for `sleep`. The child crashed by then: its block runs in that wait, and the restarted child
+// answers `Asker` before `sleep` ends. The wait for `sleep` is made by the pool of threads for blocking calls, on any number of
+// worker threads, so that the block finds the main thread free
+void | IoError | ExitError Runs() {
+    Command.New("sleep").Args(["1"]).Status()
+}
+
+actor Child {
+    pub void Fall() {
+        throw "fall"
+    }
+
+    pub int Up() => 1
+}
+
+actor Asker(Child Of) {
+    pub void Go() {
+        Environment.Sleep(200ms)
+        print("up: {Of.Up()}")
+    }
+}
+
+c = spawn Child() on crash (e) {
+    print("block")
+    restart
+}
+a = spawn Asker(c)
+send c.Fall()
+send a.Go()
+Runs() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+print("ended")

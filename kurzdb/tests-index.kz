@@ -1,0 +1,816 @@
+// The indexes of a store's tables, each held against what the rows say. The three types list one table, whose rows have other marks in each.
+
+allow unused-index data Member([Key] int Id, [Unique] string? Mail, [Index] int Age, string Name, [Coins] int Coins)
+data Club(Table<int, Member> Members)
+data Plainly([Key] int Id, string? Mail, int Age, string Name, [Coins] int Coins)
+data ClubPlain(Table<int, Plainly> Members)
+allow unused-index data Named2([Key] int Id, [Index] string? Mail, int Age, [Index] string Name, [Coins] int Coins)
+data ClubNamed(Table<int, Named2> Members)
+
+Store<S> OpenedAs<S>(string path) => KurzDb.Open<S>(path, Plain) else {
+    Misfit m => throw "{m.Table}.{m.Field}: {m.Why}"
+    StoreFailed f => throw ToldBy(f)
+    else => throw "it does not open"
+}
+
+// Puts the row, as `Put` does it, and says what came of it.
+vouch pure string PutIn<V>(Table<int, V> t, int id, V row, bool anew = false) {
+    bytes = RowBytes(row, t.Rows.Own, t.Rows.Ways[t.Rows.Own])
+    if anew {
+        there = t.On.Insert(t.Name, KeyBytes(id), bytes, true) else {
+            Taken k => return "taken {k.Field}"
+            NoSuchRow k => return "nobody {k.Field}"
+            StoreFailed f => return ToldBy(f)
+            Unsure => return "unsure"
+        }
+        return there ? "in" : "there"
+    }
+
+    t.On.Put(t.Name, KeyBytes(id), bytes, true) else {
+        Taken k => return "taken {k.Field}"
+        NoSuchRow k => return "nobody {k.Field}"
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+    }
+    return "in"
+}
+
+// what a file has as an opening after a failure of the power finds it
+Pages StoreIn(Bytes file) {
+    pages = Pages(TestDisk(file, Recorded()), UsualPage())
+    pages.Open() else {
+        else => throw "it does not open"
+    }
+    return pages
+}
+
+List<Row> RowsUnder(Pages pages, string name) {
+    walk = Walk(Tables(pages, pages.Current.Root, true).Of(name) else {
+        else => throw "no table"
+    }, Bytes(), Bytes())
+    mut all = List<Row>()
+    while true {
+        all.Add(walk.Next() else {
+            Missing => return all
+            IoError e => throw "{e}"
+            Damaged d => throw d.Why
+        })
+    }
+}
+
+// a row of any of the three types
+data AnyMember(int Id, string? Mail, long Age, string Name)
+
+// The entries that rows have to have under a field, in the order of a tree. `field` is 1 for the mail, 2 for the age as an `int` and 3 for the name.
+List<Row> EntriesFor(List<AnyMember> rows, int field, bool unique) {
+    mut all = List<Row>()
+    for m in rows {
+        id = KeyBytes(m.Id)
+        mut key = Bytes()
+        mail = m.Mail
+        if field == 1 && mail == null {
+            key.Add(0)
+        } else if field == 1 && mail != null {
+            key.Add(1)
+            AddText(mut key, mail.Bytes)
+        } else if field == 2 {
+            AddNumber(mut key, ulong(m.Age + 2147483648L), 4)
+        } else {
+            AddText(mut key, m.Name.Bytes)
+        }
+
+        alone = unique && !(field == 1 && mail == null)
+        if !alone {
+            key.AddRange(id)
+        }
+
+        row = Row(key, alone ? id : Bytes())
+        mut at = 0
+        while at < all.Count && KeyOrder(all[at].Key, key) < 0 {
+            at = at + 1
+        }
+
+        all.Insert(at, row)
+    }
+
+    return all
+}
+
+// what is wrong with the indexes in the file for rows whose marks are those of `Club` or `ClubNamed`, or none
+string WrongIndexes(string path, List<AnyMember> rows, int type) => WrongIn(File.ReadAll(path) else {
+    IoError e => throw "{e}"
+}, rows, type)
+
+string WrongIn(Bytes file, List<AnyMember> rows, int type) {
+    pages = StoreIn(file)
+    for name in ["Mail", "Age", "Name"] {
+        field = name == "Mail" ? 1 : (name == "Age" ? 2 : 3)
+        marked = type == 0 ? field < 3 : type == 2 && field != 2
+        want = marked ? EntriesFor(rows, field, type == 0 && field == 1) : List<Row>()
+        have = RowsUnder(pages, IndexName("Members", name))
+        if have != want {
+            return "{name}: {have.Count} entries for {want.Count}"
+        }
+
+        left = RowsUnder(pages, SortingName(IndexName("Members", name)))
+        if left.Count > 0 {
+            return "{name}: {left.Count} entries of parts"
+        }
+    }
+
+    mut stages = List<Stage>()
+    for r in RowsUnder(pages, IndexesTable()) {
+        for s in StatesFrom(r.Value) else { NoKey n => throw n.Why } {
+            stages.Add(s.Stage)
+        }
+    }
+
+    return stages == (type == 1 ? List<Stage>() : [Stage.Whole, Stage.Whole]) ? "" : "{stages.Count} stages"
+}
+
+// A store of one of the types: a row that is put, one that is deleted, and several puts in one block, which is given up at the end or not.
+data Doing((AnyMember, bool) => string Put, (int) => string Delete, (List<AnyMember>, bool) => string Block)
+
+Member AsMember(AnyMember m) => Member(m.Id, m.Mail, int(m.Age), m.Name, 0)
+Plainly AsPlainly(AnyMember m) => Plainly(m.Id, m.Mail, int(m.Age), m.Name, 0)
+Named2 AsNamed(AnyMember m) => Named2(m.Id, m.Mail, int(m.Age), m.Name, 0)
+
+string Deleted<V>(Table<int, V> t, int id) {
+    there = t.Delete(id) else {
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+    }
+    return "{there}"
+}
+
+string Blocked(string | GivenUp | StoreFailed | Unsure given) {
+    match given {
+        GivenUp => return "given up"
+        StoreFailed f => return ToldBy(f)
+        Unsure => return "unsure"
+        string s => return s
+    }
+}
+
+Doing WithType(string path, int type) {
+    if type == 0 {
+        store = OpenedAs<Club>(path)
+        t = store.Tables().Members
+        return Doing((m, anew) => PutIn(t, m.Id, AsMember(m), anew), id => Deleted(t, id), (all, leaves) => Blocked(store.Begin().Write(tx => {
+            mut said = ""
+            for m in all {
+                said = "{said} {PutIn(tx.Members, m.Id, AsMember(m))}"
+            }
+
+            if leaves {
+                return GivenUp
+            }
+
+            return said
+        })))
+    }
+
+    if type == 1 {
+        store = OpenedAs<ClubPlain>(path)
+        t = store.Tables().Members
+        return Doing((m, anew) => PutIn(t, m.Id, AsPlainly(m), anew), id => Deleted(t, id), (all, leaves) => Blocked(store.Begin().Write(tx => {
+            mut said = ""
+            for m in all {
+                said = "{said} {PutIn(tx.Members, m.Id, AsPlainly(m))}"
+            }
+
+            if leaves {
+                return GivenUp
+            }
+
+            return said
+        })))
+    }
+
+    store = OpenedAs<ClubNamed>(path)
+    t = store.Tables().Members
+    return Doing((m, anew) => PutIn(t, m.Id, AsNamed(m), anew), id => Deleted(t, id), (all, leaves) => Blocked(store.Begin().Write(tx => {
+        mut said = ""
+        for m in all {
+            said = "{said} {PutIn(tx.Members, m.Id, AsNamed(m))}"
+        }
+
+        if leaves {
+            return GivenUp
+        }
+
+        return said
+    })))
+}
+
+// What `PutIn` has to say of this row where these stand in the table, which has it then where it went in.
+string PutOver(mut List<AnyMember> rows, AnyMember m, bool anew, bool unique) {
+    mut at = 0
+    while at < rows.Count && rows[at].Id < m.Id {
+        at = at + 1
+    }
+
+    there = at < rows.Count && rows[at].Id == m.Id
+    if anew && there {
+        return "there"
+    }
+
+    if unique && m.Mail != null && (from r in rows any r.Id != m.Id && r.Mail == m.Mail) {
+        return "taken Mail"
+    }
+
+    if there {
+        rows[at] = m
+    } else {
+        rows.Insert(at, m)
+    }
+
+    return "in"
+}
+
+// the first two rows, in the order of the keys, that have the first mail that two of them have, as an opening says it
+string? FirstPair(List<AnyMember> rows) {
+    mut string? first = null
+    mut string? said = null
+    for i in 0..<rows.Count {
+        for k in 0..<i {
+            mail = rows[i].Mail
+            if mail != null && rows[k].Mail == mail && (first == null || KeyOrder(mail.Bytes, first.Bytes) < 0) {
+                first = mail
+                said = "Members.Mail: two rows, with the keys {rows[k].Id} and {rows[i].Id}, have the same one, and it is [Unique] now"
+            }
+        }
+    }
+
+    return said
+}
+
+AnyMember MemberDrawn(Draws draws) {
+    mail = draws.Below(4) == 0 ? null : "{draws.Below(12)}@x"
+    return AnyMember(draws.Below(16) - 8, mail, long(draws.Below(5) - 2), draws.Below(3) == 0 ? "" : "n\0{draws.Below(4)}")
+}
+
+// Openings of one file after the other, each with a type that is drawn, and calls and blocks in each: "" where all of them say what a list of the rows says
+// and the indexes have the entries that the rows have to have, or what differs. `pairs` counts the openings that found a value twice.
+string OverTypes(uint seed, string name, mut int pairs) {
+    draws = Draws(seed)
+    mut rows = List<AnyMember>()
+    mut path = "{name}-0.db"
+    Gone(path)
+    for epoch in 0..<6 {
+        type = epoch == 0 ? 0 : draws.Below(3)
+        pair = FirstPair(rows)
+        if type == 0 && pair != null {
+            pairs = pairs + 1
+            said = Opening<Club>(path, Plain)
+            if said != pair {
+                return "epoch {epoch}: {said} for {pair}"
+            }
+
+            plain = Opening<ClubPlain>(path, Plain)
+            wrong = plain == "open" ? WrongIndexes(path, rows, 1) : plain
+            if wrong != "" {
+                return "epoch {epoch}, after a value twice: {wrong}"
+            }
+        } else {
+            store = WithType(path, type)
+            for n in 0..<25 {
+                what = draws.Below(6)
+                m = MemberDrawn(draws)
+                mut want = ""
+                mut said = ""
+                if what < 3 {
+                    want = PutOver(mut rows, m, what == 0, type == 0)
+                    said = store.Put(m, what == 0)
+                } else if what == 3 {
+                    before = rows.Count
+                    rows = from r in rows where r.Id != m.Id
+                    want = "{rows.Count < before}"
+                    said = store.Delete(m.Id)
+                } else {
+                    leaves = draws.Below(3) == 0
+                    mut all = List<AnyMember>()
+                    mut after = rows
+                    for i in 0..draws.Below(4) {
+                        one = MemberDrawn(draws)
+                        all.Add(one)
+                        want = "{want} {PutOver(mut after, one, false, type == 0)}"
+                    }
+
+                    said = store.Block(all, leaves)
+                    want = leaves ? "given up" : want
+                    rows = leaves ? rows : after
+                }
+
+                if said != want {
+                    return "epoch {epoch}, call {n}: {said} for {want}"
+                }
+            }
+
+            wrong = WrongIndexes(path, rows, type)
+            if wrong != "" {
+                return "epoch {epoch}: {wrong}"
+            }
+        }
+
+        next = "{name}-{epoch + 1}.db"
+        path = Copied(path, next)
+    }
+
+    return ""
+}
+
+void GoneAll(string name) {
+    for i in 0..6 {
+        Gone("{name}-{i}.db")
+    }
+}
+
+test "the indexes have the entries of the rows, whichever type opens the store, and no value of a unique field stands twice" within 60s {
+    mut pairs = 0
+    for seed in 1..8 {
+        check(OverTypes(uint(seed), "index-m{seed}", mut pairs) == "")
+        GoneAll("index-m{seed}")
+    }
+
+    check(pairs > 3)
+}
+
+// Puts rows with the mails of all numbers under `count`, by a call of its own and by a block in turn. Two of them do so at the same time, and of the two rows
+// with one mail exactly one goes in.
+actor Joining(Store<Club> Store, int First) {
+    mut List<string> said = []
+
+    pub void Join(int count) {
+        for n in 0..<count {
+            id = First + n
+            m = Member(id, "{n}@x", n, "a", 0)
+            said.Add(n % 2 == 0 ? PutIn(Store.Tables().Members, id, m) : Blocked(Store.Begin().Write(tx => PutIn(tx.Members, id, m))))
+        }
+    }
+
+    pub List<string> Said() => said
+}
+
+test "of two that put a value at the same time one goes in" within 60s {
+    Gone("index-two.db")
+    store = OpenedAs<Club>("index-two.db")
+    one = spawn Joining(store, 1000)
+    two = spawn Joining(store, 2000)
+    send one.Join(60)
+    send two.Join(60)
+    // a question waits behind all that its actor was sent, whose changes go to the disk one by one
+    while (one.Said() within 60s).Count < 60 || (two.Said() within 60s).Count < 60 {
+        Environment.Sleep(5ms)
+    }
+
+    left = one.Said()
+    right = two.Said()
+    for n in 0..<60 {
+        check(left[n] == "in" && right[n] == "taken Mail" || left[n] == "taken Mail" && right[n] == "in")
+    }
+
+    rows = store.Tables().Members.Range(0, 5000) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    check(rows.Count == 60)
+    check(WrongIndexes("index-two.db", (from m in rows select AnyMember(m.Id, m.Mail, long(m.Age), m.Name)), 0) == "")
+    Gone("index-two.db")
+}
+
+// a program's store without actors for blocks, on one opened by hand, and the actor of its calls
+data ByHand<S>(Store<S> Store, Single One)
+
+// Its indexes are not built.
+ByHand<S> AsType<S>(Bare bare) {
+    kept = RegisteredBy(bare.One, WantedBy<S>()) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    layouts = kept.Tables
+    disk = bare.Disk
+    one = spawn Single(bare.Keeper, 4, () => ReadOn(disk), () => IndexesOf<S>(TableWays(layouts)), layouts)
+    return ByHand<S>(Store<S>(bare.Keeper, [one], [], spawn FreeWorkers(0), layouts), one)
+}
+
+Single AsTypeOf(Bare bare, int type) => match type {
+    0 => AsType<Club>(bare).One
+    1 => AsType<ClubPlain>(bare).One
+    else => AsType<ClubNamed>(bare).One
+}
+
+void Ends(Bare bare, Single one) {
+    bare.One.Leave()
+    LetGo(bare.Keeper, one)
+}
+
+// Members with the numbers from 0 to 39, put by a program whose type has no index.
+List<AnyMember> Forty(Platter disk) {
+    rows = FortyRows()
+    PutPlainly(disk, rows)
+    return rows
+}
+
+List<AnyMember> FortyRows() {
+    mut rows = List<AnyMember>()
+    for i in 0..<40 {
+        rows.Add(AnyMember(i, i % 5 == 0 ? null : "{i}@x", long(i % 7), "n{i % 3}"))
+    }
+
+    return rows
+}
+
+void PutPlainly(Platter disk, List<AnyMember> rows) {
+    bare = BareOn(disk)
+    plain = AsType<ClubPlain>(bare)
+    for m in rows {
+        plain.Store.Tables().Members.Put(AsPlainly(m), wait: false) else {
+            StoreFailed f => throw ToldBy(f)
+            Unsure => throw "no row"
+        }
+    }
+
+    Ends(bare, plain.One)
+}
+
+// Takes at most so many steps to the indexes of the type, and says whether there is more to do.
+bool StepsOf(Tending t, int count) {
+    for i in 0..<count {
+        t.Step() else {
+            StoreFailed f => throw ToldBy(f)
+            else => throw "no step"
+        }
+        if t.Over {
+            return false
+        }
+    }
+
+    return true
+}
+
+// the upkeep of a store opened by hand, in rounds of this size
+Tending TendingOf(Bare bare, Single one, int most = 1500) => Tending(bare.Keeper, one, most)
+
+test "an opening that ends between two rounds is gone on with, whichever type opens the store after it" within 60s {
+    for type in 0..2 {
+        mut stop = 0
+        mut more = true
+        while more {
+            disk = spawn Platter()
+            rows = Forty(disk)
+            first = BareOn(disk)
+            club = AsTypeOf(first, 0)
+            more = StepsOf(TendingOf(first, club), stop)
+            Ends(first, club)
+            second = BareOn(disk)
+            one = AsTypeOf(second, type)
+            check(Unfit(TendingOf(second, one)) == null)
+            check(WrongIn(disk.Held(), rows, type) == "")
+            Ends(second, one)
+            stop = stop + 1
+        }
+
+        // each round has room for few entries, and 80 come in
+        check(stop > 5)
+    }
+}
+
+// takes all steps, and says why the rows do not fit the type
+string? Unfit(Tending t) {
+    wrong = Tended(t) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    return wrong == null ? null : "{wrong.Table}.{wrong.Field}: {wrong.Why}"
+}
+
+test "two rows with the same value do not fit, whichever parts and rounds they stand in" within 60s {
+    mails = FortyRows()
+    // side by side, far away from each other, and three
+    for alike in [[3, 4], [2, 38], [1, 17, 39]] {
+        mut rows = mails
+        for i in alike {
+            rows[i] = rows[i] with { Mail = mails[alike[0]].Mail }
+        }
+
+        // a round for each row, some rows and all of them
+        for most in [1, 900, 100000] {
+            disk = spawn Platter()
+            PutPlainly(disk, rows)
+            first = BareOn(disk)
+            club = AsTypeOf(first, 0)
+            check(Unfit(TendingOf(first, club, most)) == FirstPair(rows))
+            Ends(first, club)
+            // the opening after it says so too, from where that one was
+            again = BareOn(disk)
+            same = AsTypeOf(again, 0)
+            check(Unfit(TendingOf(again, same, most)) == FirstPair(rows))
+            Ends(again, same)
+            second = BareOn(disk)
+            plain = AsTypeOf(second, 1)
+            check(Unfit(TendingOf(second, plain, most)) == null)
+            check(WrongIn(disk.Held(), rows, 1) == "")
+            Ends(second, plain)
+        }
+    }
+}
+
+test "entries are sorted by all bytes of their keys, and those with the same one stay in their order" {
+    mut same = 0
+    for seed in 1..40 {
+        draws = Draws(uint(seed))
+        mut all = List<IndexEntry>()
+        mut want = List<IndexEntry>()
+        for n in 0..<draws.Below(60) {
+            // most begin like others, some are the beginning of others, and a byte of 200 comes behind one of 1
+            mut key = Bytes()
+            for i in 0..<draws.Below(12) {
+                key.Add(draws.Below(5) == 0 ? byte(200) : byte(draws.Below(2)))
+            }
+
+            e = IndexEntry(key, NumberedKey(n), true, null)
+            all.Add(e)
+            mut at = 0
+            while at < want.Count && KeyOrder(want[at].Key, key) <= 0 {
+                at = at + 1
+            }
+
+            same = same + (at > 0 && want[at - 1].Key == key ? 1 : 0)
+            want.Insert(at, e)
+        }
+
+        check(InOrder(all) == want)
+    }
+
+    check(same > 20)
+}
+
+test "the smallest of many parts comes first, and of the same ones that of the first part" {
+    for seed in 1..40 {
+        draws = Draws(uint(seed))
+        smallest = Smallest()
+        mut left = List<int>()
+        for part in 0..<1 + draws.Below(9) {
+            key = draws.Below(6)
+            smallest.Add(Ahead([byte(key)], Bytes(), part))
+            left.Add(key * 100 + part)
+        }
+
+        while left.Count > 0 {
+            left.Sort()
+            p = smallest.First
+            check(p != null && int(p.Key[0]) * 100 + p.Part == left[0])
+            if p != null && draws.Below(3) > 0 && p.Key[0] < 100 {
+                // its part goes on with an entry that is not smaller
+                key = int(p.Key[0]) + draws.Below(4)
+                smallest.Then(Ahead([byte(key)], Bytes(), p.Part))
+                left[0] = key * 100 + p.Part
+            } else {
+                smallest.Drop()
+                left.RemoveAt(0)
+            }
+        }
+
+        check(smallest.First == null)
+    }
+}
+
+test "a place that no build writes is damage" {
+    check(PlaceSaid([0, 0, 1, 2], 0) == "258")
+    check(PlaceSaid([9, 63, 255, 255, 255], 1) == "1073741823")
+    why = "a place in the parts of an index that no build writes"
+    check(PlaceSaid([0, 0, 1], 0) == why && PlaceSaid([64, 0, 0, 0], 0) == why && PlaceSaid([255, 0, 0, 0], 0) == why)
+}
+
+string PlaceSaid(Bytes from, int at) {
+    n = PlaceAt(from, at) else {
+        Damaged d => return d.Why
+    }
+    return "{n}"
+}
+
+test "an opening that the disk refuses something is gone on with" within 60s {
+    mut refusals = 0
+    for done in [false, true] {
+        mut after = 0
+        mut refused = true
+        while refused {
+            disk = spawn Platter()
+            rows = Forty(disk)
+            first = BareOn(disk)
+            club = AsTypeOf(first, 0)
+            disk.Refuse(after, done)
+            ToTheError(TendingOf(first, club))
+            refused = disk.Refused()
+            disk.Refuse(-1, false)
+            Ends(first, club)
+            second = BareOn(disk)
+            one = AsTypeOf(second, 0)
+            check(Unfit(TendingOf(second, one)) == null)
+            check(WrongIn(disk.Held(), rows, 0) == "")
+            Ends(second, one)
+            refusals = refusals + (refused ? 1 : 0)
+            after = after + 3
+        }
+    }
+
+    check(refusals > 10)
+}
+
+// steps up to the end or the first one that an error ends
+void ToTheError(Tending t) {
+    while !t.Over {
+        t.Step() else {
+            else => return
+        }
+    }
+}
+
+string Letters(int count) {
+    mut all = Bytes()
+    for i in 0..<count {
+        all.Add(97)
+    }
+
+    return string.FromUtf8Lossy(all)
+}
+
+// Puts the row in a block of this chain, with the indexes that `Club` has. The block does not end.
+string PutByHand(Bare bare, Map<string, TableLayouts> layouts, AnyMember m) {
+    disk = bare.Disk
+    tx = BlockRunner(bare.Keeper, 5, () => ReadOn(disk), () => FieldAdder()).Begin() else {
+        else => return "no block"
+    }
+    return MemberIn(tx, TableWays(layouts), m)
+}
+
+string MemberIn(Tx tx, TableWays ways, AnyMember m) {
+    own = ways.For("Members")
+    rows = tx.In("Members") else {
+        else => return "no table"
+    }
+    PutRow(tx, rows, IndexesFor(IndexesOf<Club>(ways), "Members"), KeyBytes(m.Id), RowBytes(AsMember(m), own.Own, own.Ways[own.Own])) else {
+        Taken t => return "taken {t.Field}"
+        else => return "an error"
+    }
+    return "in"
+}
+
+// Two blocks begin on the same state, and each puts a member with the same mail and is told that it is in. The one that ends first goes in, and the other one
+// runs again: what it is told then.
+string SameMailAtOnce() {
+    disk = spawn Platter()
+    bare = BareOn(disk)
+    kept = RegisteredBy(bare.One, WantedBy<Club>()) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    ways = TableWays(kept.Tables)
+    first = BlockRunner(bare.Keeper, 5, () => ReadOn(disk), () => FieldAdder())
+    second = BlockRunner(bare.Keeper, 6, () => ReadOn(disk), () => FieldAdder())
+    one = first.Begin() else {
+        else => throw "no block"
+    }
+    two = second.Begin() else {
+        else => throw "no block"
+    }
+    check(MemberIn(one, ways, AnyMember(1, "a", 1L, "")) == "in" && MemberIn(two, ways, AnyMember(2, "a", 1L, "")) == "in")
+    check(GoesIn(first))
+    match second.End(false) {
+        Tx again => return MemberIn(again, ways, AnyMember(2, "a", 1L, ""))
+        Through => return "it went in"
+        else => return "an error"
+    }
+}
+
+test "of two blocks on one state that put the same value of a unique field the one that ends last loses, and is told so" within 60s {
+    check(SameMailAtOnce() == "taken Mail")
+}
+
+test "a row whose entry would be longer than a key says so as the store is opened, and as it is put" within 60s {
+    for path in ["index-l0.db", "index-l1.db", "index-l2.db"] {
+        Gone(path)
+    }
+
+    // a byte that says that there is one, and two behind it
+    fits = Letters(981)
+    tooLong = Letters(982)
+    store = OpenedAs<ClubPlain>("index-l0.db")
+    for m in [AnyMember(1, "b", 1L, ""), AnyMember(2, fits, 1L, ""), AnyMember(3, tooLong, 1L, "")] {
+        check(PutIn(store.Tables().Members, m.Id, AsPlainly(m)) == "in")
+    }
+
+    why = "the row with the key 3 takes 985 bytes in the index, where an entry has at most 984"
+    check(Opening<Club>(Copied("index-l0.db", "index-l1.db"), Plain) == "Members.Mail: {why}")
+    // the type of before opens it
+    check(Deleted(OpenedAs<ClubPlain>("index-l1.db").Tables().Members, 3) == "true")
+    club = OpenedAs<Club>(Copied("index-l1.db", "index-l2.db"))
+    // a contract, as for a key that is too long, which ends the call and changes nothing
+    said = attempt { PutIn(club.Tables().Members, 3, AsMember(AnyMember(3, tooLong, 1L, ""))) } else {
+        Crashed => "crashed"
+    }
+    check(said == "crashed")
+    // a call hears that its actor crashed, and not why, so the text is of a put without one, in a file whose pages are full
+    bare = BareOne()
+    kept = RegisteredBy(bare.One, WantedBy<Club>()) else {
+        StoreFailed f => throw ToldBy(f)
+    }
+    layouts = kept.Tables
+    heard = attempt { PutByHand(bare, layouts, AnyMember(3, Letters(998), 1L, "")) } else {
+        Crashed c => "{c.Reason}"
+    }
+    check(heard == "Mail of Members takes 1001 bytes in the index, where an entry has at most 1000")
+    check(PutIn(club.Tables().Members, 1, AsMember(AnyMember(1, fits, 1L, ""))) == "taken Mail")
+    check(PutIn(club.Tables().Members, 3, AsMember(AnyMember(3, "c", 1L, "")), true) == "in")
+    for path in ["index-l0.db", "index-l1.db", "index-l2.db"] {
+        Gone(path)
+    }
+}
+
+test "an entry that is not there is damage, and not passed over" within 60s {
+    disk = spawn Platter()
+    rows = Forty(disk)
+    bare = BareOn(disk)
+    club = AsType<Club>(bare)
+    check(!StepsOf(TendingOf(bare, club.One, MostInUpkeep()), 1))
+    name = IndexName("Members", "Mail")
+    other = spawn Single(bare.Keeper, 5, () => ReadOn(disk), () => {
+        mut all = Map<string, List<RowIndex>>()
+        all[IndexName("Members", "Mail")] = []
+        return all
+    }, Map<string, TableLayouts>())
+    entry = EntriesFor((from m in rows where m.Id == 7), 1, true)[0]
+    there = other.Delete(name, entry.Key, true) within (Patience()) else {
+        StoreFailed f => throw ToldBy(f)
+        else => throw "no answer"
+    }
+    check(there.Said.Done)
+    check(Deleted(club.Store.Tables().Members, 7).Contains("the index Members by Mail"))
+    check(PutIn(club.Store.Tables().Members, 7, AsMember(rows[7] with { Mail = "nobody has it" })).Contains("the index Members by Mail"))
+    // the row itself is there, and its other field changes
+    check(PutIn(club.Store.Tables().Members, 7, AsMember(rows[7] with { Age = 6L })) == "in")
+}
+
+test "what the file says of the indexes is read as it was written, and cut short it is damage" {
+    all = [IndexState("Mail", true, [1, 2, 3], "Clubs", Stage.Building, [200, 0]), IndexState("", false, [], "", Stage.Going, [])]
+    // one field has one state, since the first of two would be the one that is asked for, and the second stay for ever
+    twice = StatesFrom(StatesBytes([all[0], all[1], all[0] with { Stage = Stage.Going }])) else {
+        NoKey n => [IndexState(n.Why, false, [], "", Stage.Going, [])]
+    }
+    check(twice[0].Field == "two states of the field Mail")
+    bytes = StatesBytes(all)
+    read = StatesFrom(bytes) else {
+        NoKey n => throw n.Why
+    }
+    check(read == all)
+    for count in 0..<bytes.Count {
+        StatesFrom(bytes[0..<count]) else {
+            NoKey => continue
+        }
+        check(false)
+    }
+
+    mut more = bytes
+    more.Add(0)
+    said = StatesFrom(more) else {
+        NoKey n => [IndexState(n.Why, false, [], "", Stage.Going, [])]
+    }
+    check(said[0].Field == "bytes behind the last one")
+    // a stage that is none stands behind the name, its end and the mark
+    mut forged = bytes
+    forged[9] = 6
+    wrong = StatesFrom(forged) else {
+        NoKey n => [IndexState(n.Why, false, [], "", Stage.Going, [])]
+    }
+    check(wrong[0].Field == "a stage that is none")
+}
+
+data Doc([Key] string Name, [Index] string Kind, string Note)
+data Shelf(Table<string, Doc> Docs)
+
+test "a text that `Path` makes is kept with its bytes, as a key, in an index and in a field" {
+    Gone("index-path.db")
+    store = OpenedAs<Shelf>("index-path.db")
+    docs = store.Tables().Docs
+    made = Path.Combine("data", "shop.db")
+    written = made.Contains("\\") ? "data\\shop.db" : "data/shop.db" // `Path` puts the system's own sign between the two
+    rows = [Doc(made, "key", "a"), Doc("kind", made, "b"), Doc("note", "text", made)]
+    for row in rows {
+        docs.Put(row) else {
+            else => throw "a row does not go in"
+        }
+    }
+
+    for row in rows {
+        there = docs.Get(row.Name) else {
+            else => throw "no answer"
+        }
+        check(there == row)
+    }
+
+    names = (from d in docs where d.Kind == written select d.Name) else {
+        else => throw "no answer by the index"
+    }
+    kinds = (from d in docs where d.Name == written select d.Kind) else {
+        else => throw "no answer by the key"
+    }
+    check(names == ["kind"] && kinds == ["key"])
+    Gone("index-path.db")
+}

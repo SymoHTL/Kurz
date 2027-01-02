@@ -1,0 +1,6 @@
+// expect: error default-not-constant at 4
+// rules: F12
+
+int Size(List<int> xs = []) => xs.Count
+
+print(Size())

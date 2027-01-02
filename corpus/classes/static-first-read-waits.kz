@@ -1,0 +1,17 @@
+// expect: error static-wait at 6
+// rules: K20
+
+// a wait that the calls of a field's initial value lead to is an error of the program
+class Settings {
+    pub static int Size = Length("settings.txt")
+
+    static int Length(string path) {
+        bytes = File.ReadAll(path) else {
+            IoError => return 0
+        }
+
+        return bytes.Count
+    }
+}
+
+print(Settings.Size)

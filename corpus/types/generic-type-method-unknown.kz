@@ -1,0 +1,10 @@
+// expect: error unknown-name at 7
+// rules: T19
+
+data Box<T>(T Item) {
+    pub T Get() => Item
+
+    pub T Uncalled() => Missing
+}
+
+print(Box(1).Get())

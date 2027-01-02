@@ -1,0 +1,14 @@
+// expect: output
+// | 47 47
+// | 35 47
+// | true
+// rules: S43
+
+// the bytes are those of the file, and a write to them changes a copy (M3)
+bytes = File.Embed("embed-file.kz")
+print("{bytes[0]} {bytes[1]}")
+mut changed = bytes
+changed[0] = 35
+print("{changed[0]} {File.Embed("embed-file.kz")[0]}")
+changed.Clear()
+print(bytes.Count == File.EmbedText("embed-file.kz").Bytes.Count)

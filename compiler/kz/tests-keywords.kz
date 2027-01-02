@@ -1,0 +1,712 @@
+// ---- the tests of a file's keywords (chapter 21) ----------------------------------------------------------------------------
+
+test "a keyword's use as a statement stands for its template, before its declaration too, its blocks the use's and its expression slots evaluated in front (J1, J4, J5)" {
+    r = "keyword repeat <int times> <block body> \{\n    for i in 0..<times \{\n        body\n    }\n}\n"
+    check(Verdict("{r}mut n = 0\ni = 40\nrepeat 3 \{\n    n = n + 1\n    print(n + i)\n}\n") == "ok true")
+    check(Verdict("mut n = 0\nrepeat n + 1 \{\n    n = n + 1\n}\nprint(n)\n{r}") == "ok true")
+    check(Verdict("{r}repeat 2 \{\n    repeat 3 \{\n        print(\"x\")\n    }\n}\n") == "ok true")
+    check(Verdict("{r}repeat \"a\" \{\n    print(1)\n}\n") == "6 type-mismatch")
+    // a `return` of the block leaves the function around the use
+    u = "keyword unless <bool condition> <block body> \{\n    if !condition \{\n        body\n    }\n}\n"
+    check(Verdict("{u}int F(int x) \{\n    unless x > 2 \{\n        return x * 10\n    }\n\n    return x\n}\nprint(F(1))\n") == "ok true")
+    check(Verdict("{u}for q in 0..<3 \{\n    unless q > 5 \{\n        if q == 1 \{\n            continue\n        }\n\n        print(q)\n    }\n}\n") == "ok true")
+}
+
+test "the names a template declares are its own, a name slot is the use's, and a free name is a function or a type of the file (J7)" {
+    s = "keyword show <string text> \{\n    held = \"\{text}!\"\n    print(\"<\{held}>\")\n}\n"
+    check(Verdict("{s}held = \"a\"\nshow held\nshow \"b\{held}\"\nprint(held)\n") == "ok true")
+    check(Verdict("{s}show \"a\"\nprint(held)\n") == "6 unknown-name")
+    e = "keyword each <List<string> items> <name item> <block body> \{\n    for item in items \{\n        body\n    }\n}\n"
+    check(Verdict("{e}each [\"a\"] w \{\n    each [w, \"z\"] v \{\n        print(\"\{w}\{v}\")\n    }\n}\n") == "ok true")
+    check(Verdict("{e}each [\"a\"] w \{\n    print(item)\n}\n") == "7 unknown-name")
+    check(Verdict("{e}w = 1\nprint(w)\neach [\"a\"] w \{\n    print(w)\n}\n") == "8 redeclared")
+    // the slots' names are none of the file's variables
+    check(Verdict("n = 1\nprint(n)\nkeyword k <int n> \{\n    print(n)\n}\nk 2\n") == "ok true")
+    check(Verdict("x = 1\nprint(x)\nkeyword k <int n> \{\n    print(n + x)\n}\n") == "4 unknown-name")
+    // a member around the use that takes a free name of the template
+    b = "int Twice(int n) => n * 2\nkeyword both <int n> \{\n    print(Twice(n))\n}\n"
+    check(Verdict("{b}both 3\n") == "ok true")
+    check(Verdict("{b}class A(int V) \{\n    pub int Twice(int n) => n * V\n    pub void Go() \{\n        both 3\n    }\n}\nA(10).Go()\n") == "8 unknown-name")
+    // a member, an argument by name and a field of `with` keep their names
+    check(Verdict("data P(string Name, int Age)\nkeyword hail <P who> \{\n    print(\"hi \{who.Name}\")\n    older = who with \{ Age = who.Age + 1 }\n    print(older)\n}\nhail P(\"a\", 1)\n") == "ok true")
+}
+
+test "a keyword's declaration is held to its pattern and its template, whether or not a use follows (J2, J8, J9)" {
+    check(Verdict("keyword k <int a> with <int b> \{\n    print(a + b)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int a> <int b> \{\n    print(a + b)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int a> to <int a> \{\n    print(a)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int a> to <int b> \{\n    print(a + b)\n}\nk 1 to 2\n") == "ok true")
+    check(Verdict("print(1)\nkeyword k <int n> \{\n    print(1)\n}\n") == "2 syntax")
+    // a name by its place, an argument's or a member's, names no slot
+    check(Verdict("void G(int a) \{\n    print(a)\n}\nkeyword k <int a> to <int b> \{\n    G(a: b)\n}\n") == "4 syntax")
+    check(Verdict("data B(int N)\nkeyword k <B x> <block n> \{\n    print(x.n)\n}\n") == "2 syntax")
+    check(Verdict("data B(int N)\nkeyword k <B x> <block n> \{\n    print(\"\{x.n}\")\n}\n") == "2 syntax")
+    check(Verdict("keyword k <block b> \{\n    print(b)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n>\nprint(1)\n") == "1 syntax")
+    check(Verdict("void F() \{\n    keyword k <int n> \{\n        print(n)\n    }\n}\nF()\n") == "2 syntax")
+    check(Verdict("keyword k <int n> \{\n    string s = n\n    print(s)\n}\n") == "2 type-mismatch")
+    // an error of a template is its declaration's, whatever stands around a use before it or after it
+    check(Verdict("for x in 0..<2 \{\n    k\n}\nkeyword k \{\n    print(x)\n}\n") == "5 unknown-name")
+    check(Verdict("keyword while <int n> \{\n    print(n)\n}\n") == "1 keyword-redefined")
+    check(Verdict("keyword without <int n> \{\n    print(n)\n}\n") == "1 keyword-redefined" && Verdict("keyword fail <int n> \{\n    print(n)\n}\n") == "1 keyword-redefined")
+    // J9: `union` and `closed` are words of one form each, and a keyword takes them, as in the C# parser
+    check(Verdict("keyword union <int n> \{\n    print(n)\n}\nunion 3\n") == "ok true" && Verdict("keyword closed <int n> \{\n    print(n)\n}\nclosed 3\n") == "ok true")
+    check(Verdict("keyword k <int n> \{\n    print(n)\n}\nkeyword k <string s> \{\n    print(s)\n}\n") == "4 keyword-redefined")
+    check(Verdict("keyword k <int n> \{\n    k n\n}\nk 3\n") == "2 keyword-depth")
+    check(Verdict("keyword one <int n> \{\n    two n\n}\nkeyword two <int n> \{\n    one n\n}\n") == "5 keyword-depth")
+    check(Verdict("keyword one <int n> \{\n    two n + 1\n}\nkeyword two <int n> \{\n    print(n)\n}\none 3\n") == "ok true")
+}
+
+test "an error names a name as the template or the pattern wrote it, and `as` stands in a use above its declaration (J1, J4)" {
+    check(ErrorText("keyword k <int n> \{\n    held = n\n    held = 3\n    print(held)\n}\nk 1\n").Contains("`held`"))
+    check(ErrorText("void G(mut int a) \{\n    a = 1\n}\nkeyword k <int n> \{\n    G(mut n)\n}\nk 1\n").Contains("`n`"))
+    check(Verdict("counted 3 as t \{\n    print(t)\n}\nkeyword counted <int n> as <name t> <block b> \{\n    for t in 0..<n \{\n        b\n    }\n}\n") == "ok true")
+    check(Verdict("x = 1 as y\nprint(x)\n") == "1 syntax")
+}
+
+test "a variable a name slot names is unread at a use alone (J2, V5)" {
+    k = "keyword k <int n> <name t> <block b> \{\n    if true \{\n        int t = n\n        b\n    }\n}\n"
+    check(Verdict(k) == "ok true")
+    check(Verdict("{k}k 4 v \{\n    print(v)\n}\n") == "ok true")
+    check(Verdict("{k}k 4 v \{\n    print(1)\n}\n") == "7 unused-variable")
+    // a variable of the template that no slot names
+    check(Verdict("keyword k <int n> \{\n    if true \{\n        int t = n\n    }\n}\n") == "3 unused-variable")
+}
+
+test "a use that its keyword's pattern does not match is keyword-no-match where it stops matching, and the word is no variable's (J3, J9)" {
+    k = "keyword k <int n> to <int m> \{\n    print(n + m)\n}\n"
+    check(Verdict("{k}k 1 to 2\n") == "ok true")
+    check(Verdict("{k}k 1\n") == "4 keyword-no-match")
+    check(Verdict("{k}k\n") == "4 keyword-no-match")
+    check(Verdict("{k}k 1 to 2 3\n") == "4 keyword-no-match")
+    check(Verdict("{k}k = 2\n") == "4 reserved-word")
+    // an empty pattern, whose use is its word alone (J2)
+    check(Verdict("keyword k \{\n    print(1)\n}\nk\n") == "ok true")
+    check(Verdict("keyword k \{\n    print(1)\n}\nk 2\n") == "4 keyword-no-match")
+    check(Verdict("keyword k <block b> \{\n    b\n}\nk 1\n") == "4 keyword-no-match")
+}
+
+test "a keyword without the grant keywords is keyword-grant at its line, beside every other error (J10)" {
+    k = "print(1)\nkeyword k <int n> \{\n    print(n)\n}\n"
+    check(Ungranted("{k}k 2\n") == "2 keyword-grant")
+    check(Ungranted("{k}k \"a\"\n") == "2 keyword-grant")
+    check(Ungranted("{k}keyword m <int n> \{\n    print(n)\n}\n") == "2 keyword-grant")
+    check(Verdict("{k}k 2\n") == "ok true")
+}
+
+// What stage 1 says of a program without a grant.
+string Ungranted(string text) {
+    mut verdict = "ok"
+    match StrictIr([Source("t.kz", text.Bytes, "")], List<string>(), Unbuilt()) {
+        Bytes => verdict = "ok"
+        Fail f => {
+            if f.Id == "" {
+                verdict = "{f.Line} not supported"
+            } else {
+                verdict = "{f.Line} {f.Id}"
+            }
+        }
+    }
+
+    return verdict
+}
+
+test "an optional part binds its slots and fills its groups where the use writes its first word, and nothing where it does not (J2, J5)" {
+    k = "void to(int n) \{\n    print(n)\n}\n\nkeyword k <int n> [to <int m>] [then <block b>] \{\n    print(n)\n    [to(m)\n    print(m)]\n    b\n}\n"
+    check(Verdict("{k}k 1\nk 1 to 2\nk 1 then \{\n    print(3)\n}\nk 1 to 2 then \{\n    print(4)\n}\n") == "ok true")
+    check(Verdict("{k}k 1 then \{\n    print(3)\n} to 2\n") == "13 keyword-no-match")
+    check(Verdict("{k}k 1 to\n") == "11 keyword-no-match")
+    check(Verdict("{k}k 1 to \"a\"\n") == "11 type-mismatch")
+    // V5: the value of a slot that a group alone reads, in a use without the group
+    check(Verdict("void to(int n) \{\n    print(n)\n}\nint Two() => 2\nkeyword k <int n> <block b> [to <block c>] \{\n    b\n    [to(n)\n    c]\n}\nk Two() \{\n    print(1)\n}\nk 4 \{\n    print(2)\n} to \{\n    print(5)\n}\n") == "ok true")
+    // J7: a value slot of a part left out is a variable around a use in the template, whose word `g` it is
+    around = "int g() => 10\nvoid to(int n) \{\n    print(n)\n}\nkeyword inner <int v> \{\n    print(v + g())\n}\n"
+    check(Verdict("{around}keyword k <int a> [to <int g>] \{\n    inner a\n    [to(a + g)]\n}\nk 2 to 3\nk 1\n") == "9 unknown-name")
+    check(Verdict("{around}keyword k <int a> [to <int h>] \{\n    inner a\n    [to(a + h)]\n}\nk 2 to 3\nk 1\n") == "ok true")
+    // the pattern, and where its expression slots end
+    check(Verdict("keyword k <int n> [] \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [<int m>] \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <int m> \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <int n>] \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <name t>] <int m> \{\n    print(n + m)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <block b> [to <int m>] else <block c> \{\n    b\n    c\n}\n") == "1 syntax")
+    check(Verdict("keyword k <block b> [else <block c>] \{\n    b\n    c\n}\nk \{\n    print(1)\n} else \{\n    print(2)\n}\n") == "ok true")
+}
+
+test "a template is read with every set of its optional parts left out, an error of one its declaration's (J2)" {
+    // a slot read outside the group of its part, whether or not a use follows and whatever else has its name
+    check(Verdict("int m() => 1\nkeyword k <int n> [to <int m>] \{\n    print(n + m)\n}\n") == "3 unknown-name")
+    check(Verdict("keyword k <int n> [to <int m>] \{\n    print(n + m)\n}\nk 1\n") == "2 unknown-name")
+    // a name of the template that a group alone declares
+    p = "void to(int n) \{\n    print(n)\n}\n\n"
+    check(Verdict("{p}keyword k <int n> [to <int m>] \{\n    [to(m)\n    held = m]\n    print(n + held)\n}\nk 1 to 2\n") == "8 unknown-name")
+    // one that a group alone reads
+    check(Verdict("{p}keyword k <int n> [to <int m>] \{\n    held = n\n    [to(m + held)]\n}\nk 1 to 2\n") == "6 unused-variable")
+    // more than eight parts that a group names or that hold an expression slot
+    check(Verdict("keyword k <int n> [a <int p>] [c <int q>] [d <int r>] [e <int s>] [f <int t>] [g <int u>] [h <int v>] [i <int w>] [j <int x>] \{\n    print(n)\n    [a(p)]\n    [c(q)]\n    [d(r)]\n    [e(s)]\n    [f(t)]\n    [g(u)]\n    [h(v)]\n    [i(w)]\n    [j(x)]\n}\n") == "1 not supported")
+}
+
+test "a group starts with the first word of one optional part, is no index, and ends at its bracket (J2)" {
+    p = "int to(int n) => n\n"
+    check(Verdict("{p}keyword k <List<int> xs> [to <block b>] \{\n    print(xs[to(0)])\n    b\n}\nk [4]\nk [5] to \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("keyword k <block a> [to <block b>] \{\n    a\n    [else \{\n        b\n    }]\n}\n") == "3 syntax")
+    check(Verdict("{p}keyword k <block a> [to <block b>] \{\n    [to(1)\n    a\n    b\n}\n") == "3 syntax")
+    check(Verdict("{p}keyword k [to <block a>] [to <block b>] \{\n    a\n    b\n    print([to(1)].Count)\n}\n") == "5 syntax")
+    check(Verdict("void to(List<int> n) \{\n    print(n.Count)\n}\n\nint on(int n) => n\n\nkeyword k [to <block a>] [on <block b>] \{\n    [to([on(1)])]\n    a\n    b\n}\n") == "8 not supported")
+    // a list that starts with another word is a list, over lines too
+    check(Verdict("keyword k <int n> [to <block b>] \{\n    xs = [n,\n        n]\n    print(xs)\n    b\n}\nk 1\n") == "ok true")
+}
+
+test "a quoted token is the one sign or word it holds, which a use writes bare (J2, J3)" {
+    k = "keyword k \"[\" <int n> \"]\" \{\n    print(n)\n}\n"
+    check(Verdict("{k}k [1]\n") == "ok true")
+    check(Verdict("{k}k 1\n") == "4 keyword-no-match")
+    check(Verdict("keyword k <int n> \"to\" <int m> \{\n    print(n + m)\n}\nk 1 to 2\n") == "ok true")
+    check(Verdict("keyword k <int n> \"\" \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> \", ,\" \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> \"+\" <int m> \{\n    print(n + m)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <name t>] \"(\" <int m> \")\" \{\n    print(n + m)\n}\n") == "1 syntax")
+    // an optional part whose first word is quoted, and one that starts with a sign
+    check(Verdict("void to(int n) \{\n    print(n)\n}\n\nkeyword k [\"to\" <int n>] \{\n    [to(n)\n    print(n)]\n}\nk to 3\nk\n") == "ok true")
+    check(Verdict("keyword k <block b> [\",\" <int n>] \{\n    b\n}\n") == "1 syntax")
+}
+
+test "a detached block stands in a lambda of the template too, and a jump that would leave it is keyword-jump (J6)" {
+    k = "void Go(() => void f) \{\n    f()\n}\n\nkeyword k <detached block b> \{\n    Go(() => \{\n        b\n    })\n}\n"
+    check(Verdict("{k}x = 4\nk \{\n    for i in 0..<9 \{\n        if i > 2 \{\n            break\n        }\n\n        print(i + x)\n    }\n}\n") == "ok true")
+    check(Verdict("{k}int F() \{\n    k \{\n        return 1\n    }\n\n    return 0\n}\nprint(F())\n") == "12 keyword-jump")
+    check(Verdict("{k}for q in 0..<2 \{\n    k \{\n        if q > 0 \{\n            break\n        }\n    }\n}\n") == "13 keyword-jump")
+    check(Verdict("{k}for q in 0..<2 \{\n    k \{\n        continue\n    }\n}\n") == "12 keyword-jump")
+    // outside a lambda too
+    check(Verdict("keyword k <detached block b> \{\n    b\n}\nfor q in 0..<2 \{\n    k \{\n        continue\n    }\n}\n") == "6 keyword-jump")
+    check(Verdict("{k}k \{\n    k \{\n        print(1)\n    }\n}\n") == "ok true")
+    // a block that is not detached
+    check(Verdict("void Go(() => void f) \{\n    f()\n}\n\nkeyword k <block b> \{\n    Go(() => \{\n        b\n    })\n}\n") == "5 keyword-jump")
+    // a brace inside a loop's head is not its body's, that of a `with` in the subject of a `match` among them
+    check(BodyAt("for x in F(p with \{ A = 2 }) \{\n") == 13)
+    check(BodyAt("for x in match p \{ P(2) => a } \{\n") == 13)
+    check(BodyAt("for x in match p with \{ A = 2 } \{ P(2) => a } \{\n") == 19)
+    check(BodyAt("for x in xs\n") == -1)
+    p = "data P(int A, int B)\n\nList<int> F(P p) => [p.A, p.B]\n\n"
+    check(Verdict("{p}keyword k <detached block b> \{\n    b\n}\nk \{\n    for x in F(P(1, 2) with \{ A = 5 }) \{\n        if x == 2 \{\n            break\n        }\n    }\n}\n") == "ok true")
+    check(Verdict("{p}keyword k <detached block b> \{\n    b\n}\nk \{\n    for x in F(P(1, 2) with \{ A = 5 }) \{\n        print(x)\n    }\n\n    break\n}\n") == "13 keyword-jump")
+    check(Verdict("{p}keyword k <block b> \{\n    for x in F(P(1, 2) with \{ A = 5 }) \{\n        print(x)\n        b\n    }\n}\nfor i in 0..<2 \{\n    k \{\n        break\n    }\n\n    print(i)\n}\n") == "13 not supported")
+    check(Verdict("List<int> Kept(List<int> xs, (int) => bool f) => from x in xs where f(x)\nkeyword k <block b> \{\n    for x in Kept([1, 2], y => \{\n        return y > 0\n    }) \{\n        print(x)\n        b\n    }\n}\nfor i in 0..<2 \{\n    k \{\n        break\n    }\n\n    print(i)\n}\n") == "12 not supported")
+    check(Verdict("keyword k <int n> <block b> \{\n    for x in match n \{\n        1 => [1]\n        else => [2]\n    } \{\n        print(x)\n        b\n    }\n}\nfor i in 0..<2 \{\n    k i \{\n        break\n    }\n\n    print(i)\n}\n") == "12 not supported")
+}
+
+// The place of the token that opens the body of the loop the text starts with, by LoopBody, and -2 where the text has no tokens.
+int BodyAt(string text) => match Lex(text.Bytes, 1) {
+    List<Token> tokens => LoopBody(tokens, 0)
+    Fail => -2
+}
+
+test "a variable of a template takes no name that the file declares and a template sees, and may take one of the file's variables (J7, V9, J16)" {
+    keep = "keyword keep <int n> \{\n    held = n\n    print(held)\n}\n"
+    for declared in ["int held() => 1", "T held<T>(T a) => a", "data held(int A)", "data held<T>(T A)", "class held(int A) \{\n}", "actor held(mut int A) \{\n}", "interface held \{\n    int A()\n}", "union held(int, string)", "enum held \{ A, B }", "flags held \{ A, B }", "cache held<int, int> for 5min"] {
+        check(Verdict("{keep}{declared}\nkeep 1\n") == "2 redeclared")
+        check(Verdict("{keep}{declared}\n") == "2 redeclared")
+    }
+
+    // each form of a declaration, and the uses that a template is read at alone, where it reads a name slot
+    held = "int held() => 1\n"
+    for body in ["for held in 0..n \{\n        print(held)\n    }", "f = (int held) => held + n\n    print(f(0))", "mut held = n\n    held = held + 1\n    print(held)"] {
+        check(Verdict("keyword keep <int n> \{\n    {body}\n}\n{held}keep 1\n") == "2 redeclared")
+    }
+    check(Verdict("keyword keep <int n> \{\n    print(match n \{\n        1 => 2\n        int held => held\n    })\n}\n{held}keep 1\n") == "4 redeclared")
+    check(Verdict("keyword keep <name x> \{\n    print(x)\n    held = x\n    print(held)\n}\n{held}y = 1\nkeep y\n") == "3 redeclared")
+    // V7: what stands after the `=>` of an arm, or of an arrow that no type stands before, assigns the slot and declares nothing
+    check(Verdict("keyword keep <int n> \{\n    match 1 \{\n        1 => n = 5\n        else => print(2)\n    }\n}\nkeep 1\n") == "3 assign-immutable")
+    check(Verdict("keyword keep <int n> \{\n    match 1 \{\n        1 => mut n = 5\n        else => print(2)\n    }\n}\nkeep 1\n") == "3 redeclared")
+    // a name that a use of another keyword declares (J17)
+    table = "keyword table <name x> from <int s> \{\n    int x = s\n}\ntable held from 2\n"
+    check(Verdict("{keep}{table}print(held)\n") == "2 assign-immutable")
+    check(Verdict("keyword keep <int n> \{\n    int held = n\n    print(held)\n}\n{table}print(held)\n") == "2 redeclared")
+    check(Verdict("keyword keep <name x> \{\n    int held = x\n    print(held)\n}\n{table}y = 1\nkeep y\nprint(held)\n") == "2 redeclared")
+    // a variable of the file, its arguments and a field around a use
+    check(Verdict("{keep}held = 3\nkeep 1\nprint(held)\n") == "ok true")
+    check(Verdict("keyword keep <int n> \{\n    args = n\n    print(args)\n}\nkeep 1\nprint(args.Count)\n") == "ok true")
+    check(Verdict("{keep}class Box(int held) \{\n    pub int F() \{\n        keep 1\n        return held\n    }\n}\nprint(Box(1).F())\n") == "ok true")
+    check(Verdict("keyword keep <name x> \{\n    held = x\n    print(held)\n}\nclass Box(int held) \{\n    pub int F() \{\n        y = 2\n        keep y\n        return held\n    }\n}\nprint(Box(1).F())\n") == "ok true")
+}
+
+test "a name that a template gives to another keyword's name slot is the template's own (J7, issue K1430)" {
+    named = "keyword named as <name v> <block body> \{\n    v = 5\n    print(v)\n    body\n}\n"
+    outer = "{named}keyword outer <block body> \{\n    named as w \{\n        body\n    }\n}\n"
+    check(Verdict("{outer}if true \{\n    w = 9\n    outer \{\n        print(w)\n    }\n}\n") == "ok true")
+    // the block of a use reads none of it, and it is held to the names that the file declares
+    check(Verdict("{outer}outer \{\n    print(w)\n}\n") == "12 unknown-name")
+    check(Verdict("{outer}int w(int n) => n\nprint(w(1))\n") == "7 redeclared")
+    // one that the other keyword's template reads is none of them
+    reads = "keyword shows <name v> \{\n    print(v)\n}\nkeyword outer <block body> \{\n    shows w\n    body\n}\n"
+    check(Verdict("{reads}w = 3\nouter \{\n    print(1)\n}\n") == "5 unknown-name")
+    // a name slot that it gives on is one it declares, so that the use's name has to be new where it stands
+    passed = "{named}keyword passed as <name x> <block body> \{\n    named as x \{\n        body\n    }\n}\n"
+    check(Verdict("{passed}passed as q \{\n    print(q)\n}\n") == "ok true")
+    check(ErrorText("{passed}if true \{\n    q = 7\n    passed as q \{\n        print(q)\n    }\n}\n").StartsWith("`q` is declared already where this use of `named` stands, "))
+}
+
+test "what a template declares is read from the place of a name: a field of `with`, a write through a pointer, a brace that closed (J7)" {
+    p = "data P(int A, int port)\n\n"
+    check(Verdict("{p}keyword k <int port> \{\n    c = P(1, 2) with \{ port = port }\n    print(c.port)\n}\nk 5\n") == "ok true")
+    check(Verdict("{p}keyword k <int n> \{\n    c = P(1, 2) with \{ A = n, port = n }\n    print(c.port)\n}\nport = 3\nk port\n") == "ok true")
+    check(Verdict("keyword k <int* p> \{\n    raw \{\n        *p = 4\n    }\n}\nmut n = 1\nk Ptr<int>(&n)\nprint(n)\n") == "ok true")
+    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n        n = 1\n    }\n}\nk v \{\n    print(v)\n}\n") == "ok true")
+    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n    }\n\n    n = 5\n}\nk v \{\n    print(v)\n}\n") == "ok true") // J17
+    // the second block declares the name again, for its own statements
+    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n    }\n\n    if true \{\n        n = 5\n    }\n}\nk v \{\n    print(v)\n}\n") == "11 unused-variable")
+    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n    }\n\n    if true \{\n        n = 5\n        print(n)\n    }\n}\nk v \{\n    print(v)\n}\n") == "ok true")
+    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        print(\"\{n}\")\n        mut int n = 0\n        b\n    }\n}\nk v \{\n    print(v)\n}\n") == "3 unknown-name")
+    // a name after the two dots of a range in a hole, and a member of a slot's name there
+    check(Verdict("keyword k <int m> \{\n    n = 1\n    ys = [1, 2, 3]\n    print(\"\{ys[0..n].Count}\{ys[0..m].Count}\")\n}\nk 1\n") == "ok true")
+    check(Verdict("data B(List<int> items)\n\nkeyword k <name items> \{\n    c = B([1, 2])\n    print(\"\{c.items.Contains(1)}\")\n    print(items)\n}\nn = 7\nk n\n") == "ok true")
+    check(Verdict("keyword k <name c> \{\n    m = [1]\n    c[m?[0] ?? 0] = 1\n}\n") == "3 syntax")
+    // F16: the code after a template is the top-level code, whose variables a function cannot read, and only a parameter takes their name
+    k = "keyword k <int n> \{\n    print(n)\n}\n"
+    check(Verdict("{k}int F(int p) => p\np = 1\nk F(p)\n") == "ok true")
+    check(Verdict("{k}int F(int q) \{\n    p = q\n    return p\n}\np = 1\nk F(p)\n") == "5 redeclared")
+    check(Verdict("{k}int F(int q) => q + p\np = 1\nk F(p)\n") == "4 unknown-name")
+    check(Verdict("{k}int F(int q) => q\np = 1\nk F(p)\n") == "ok true")
+}
+
+test "a name slot the template reads stands for what the use's name names (J7)" {
+    k = "keyword k <name c> \{\n    i = 1\n    print(c + i)\n}\n"
+    check(Verdict("{k}i = 5\nk i\n") == "ok true")
+    check(Verdict("{k}void F(int n) \{\n    k n\n}\nF(2)\n") == "ok true")
+    check(Verdict("int Twice(int n) => n * 2\nkeyword k <name f> \{\n    print(f(3))\n}\nk Twice\n") == "ok true")
+    // an error in the use is the template's or the use's, but for a name that names nothing
+    check(Verdict("{k}k gone\n") == "5 unknown-name")
+    check(Verdict("{k}k \"a\"\n") == "5 keyword-no-match")
+    check(Verdict("{k}b = true\nk b\n") == "6 not supported")
+    check(Verdict("keyword k <name c> \{\n    c + 1\n}\nprint(k gone)\n") == "4 unknown-name")
+    // of several slots the one changed on the first line, whatever their order in the pattern, before one read above its declaration
+    two = "keyword k <name a> <name b> \{\n    print(a)\n    print(b)\n"
+    check(Verdict("{two}    b = 1\n    a = 1\n}\nprint(1)\n") == "4 syntax" && Verdict("{two}    a = 1\n    b = 1\n}\nprint(1)\n") == "4 syntax")
+    check(Verdict("{two}    int b = 1\n    int a = b\n    print(a)\n}\nprint(1)\n") == "2 unknown-name" && Verdict("{two}    int a = 1\n    b = a\n}\nprint(1)\n") == "5 syntax")
+    check(Said("keyword k <name x> \{\n    print(\"\{x.Count}\")\n    print(\"\{x.Add(1)}\")\n}\nmut xs = [1]\nk xs\n") == "a template that calls a member of a name slot it does not declare in a hole of a string")
+    // a write through a pointer declares none, in an arm and through two pointers too
+    assigns = "a template that assigns a name slot it does not declare"
+    check(Said("keyword k <name x> \{\n    raw \{\n        *x = 2\n    }\n}\n") == assigns && Said("keyword k <name x> \{\n    raw \{\n        **x = 2\n    }\n}\n") == assigns)
+    check(Said("keyword k <int n> <name x> \{\n    raw \{\n        match n \{\n            1 => *x = 2\n            else => print(n)\n        }\n    }\n}\n") == assigns)
+    // the parameter of a lambda ends with its expression, so that an assignment after it declares the slot
+    ends = "keyword k <name x> \{\n    if true \{\n        (int) => int f = x => x + 1\n        x = 3\n        print(f(x))\n    }\n}\n"
+    check(Verdict("{ends}k v\n") == "ok true")
+    check(Verdict("{ends.Replace("        x = 3", "        int x = 3")}k v\n") == "ok true")
+    // one the template assigns, or reads before it declares it
+    check(Verdict("keyword k <name c> \{\n    c[0] = 1\n}\n") == "2 syntax")
+    check(Verdict("keyword k <name c> \{\n    c.X[0].Y = 1\n}\n") == "2 syntax")
+    // M12: `+=` declares nothing, so that it changes what the use names with no read before it, and changes the template's own once that is declared
+    check(Verdict("keyword k <name c> \{\n    c += 1\n}\nmut n = 1\nk n\n") == "2 syntax" && Verdict("keyword k <name c> \{\n    c[0] -= 1\n}\n") == "2 syntax")
+    check(ErrorText("keyword k <name c> \{\n    c += 1\n}\nmut n = 1\nk n\n").Contains("assigns `c`, a name slot it reads and does not declare"))
+    check(Verdict("keyword k <name c> \{\n    mut c = 1\n    c += 1\n}\nif true \{\n    k n\n    print(n)\n}\n") == "2 syntax") // J17: the slot's own error
+    // one that a template ends in is the statement it is anywhere, and gives no value (J11)
+    check(Verdict("keyword k <int c> \{\n    mut x = c\n    print(x)\n    x += 2\n}\nk 1\n") == "ok true" && Verdict("keyword k <int c> \{\n    x = c\n    x += 2\n}\n") == "3 assign-immutable")
+    check(Verdict("class H(mut int N)\nkeyword k <H c> \{\n    c.N += 2\n}\nh = H(1)\nk h\nprint(h.N)\n") == "ok true")
+    check(Verdict("keyword k <name c> \{\n    print(c)\n    c = 1\n    c = 2\n}\n") == "3 syntax")
+    check(Verdict("keyword k <name c> \{\n    print(\"\{c}\")\n    F = () => \{\n        c = 1\n    }\n}\n") == "4 syntax")
+    check(Verdict("void F(mut int n) \{\n    n = 1\n}\n\nkeyword k <name c> \{\n    F(mut c)\n}\n") == "6 syntax")
+    check(Verdict("keyword k <name c> \{\n    print(c)\n    int c = 1\n    print(c)\n}\n") == "2 unknown-name")
+    check(Verdict("keyword k <name c> \{\n    print(c)\n    for c in 0..<3 \{\n        print(c)\n    }\n}\n") == "2 unknown-name")
+    // a call of a member changes what the use names where its type says so, in the use of another template too, and not where the method
+    // changes nothing or assigns the fields of an instance (M5, K7)
+    push = "keyword k <name c> \{\n    c.Add(1)\n}\n"
+    check(Verdict("{push}mut xs = [7]\nk xs\nprint(xs)\n") == "2 syntax")
+    check(Verdict("{push}keyword j <name d> \{\n    k d\n}\nmut xs = [7]\nj xs\nprint(xs)\n") == "2 syntax")
+    check(Verdict("{push}class Bag(mut int N) \{\n    pub void Add(int more) \{\n        N = N + more\n    }\n}\nb = Bag(1)\nk b\nprint(b.N)\n") == "ok true")
+    sum = "data Bag(int N) \{\n    pub mut void Add(int more) \{\n        N = N + more\n    }\n}\nmut b = Bag(1)\nk b\nprint(b.N)\n"
+    check(Verdict("{push}{sum}") == "2 syntax")
+    check(Verdict("{push}{sum.Replace("pub mut void", "pub void").Replace("N = N + more", "print(N + more)")}") == "ok true")
+    check(Verdict("{push.Replace("c.Add", "c.Items.Add")}class Bag(mut List<int> Items)\nb = Bag([1])\nk b\nprint(b.Items)\n") == "2 syntax")
+    check(Verdict("{push.Replace("c.Add(1)", "c.Remove(1)")}mut m = Map<int, int>()\nm[1] = 2\nk m\nprint(m.Count)\n") == "2 syntax")
+    check(Verdict("{push.Replace("c.Add(1)", "c.Append(1)")}mut t = TextBuilder()\nk t\nprint(t)\n") == "2 syntax")
+    check(Verdict("{push.Replace("c.Add(1)", "print(c.Contains(1))")}xs = [7]\nk xs\n") == "ok true")
+    // a value that may be `null`, the slot's own or one on the way, has another error at the use (N2)
+    check(Verdict("{push}mut List<int>? a = null\nk a\nprint(a)\n") == "5 not supported")
+    check(Verdict("{push.Replace("c.Add", "c.Items.Add")}class Bag(mut List<int> Items)\nmut Bag? b = null\nk b\nprint(b == null)\n") == "6 not supported")
+    // a field that a method names alone, of a class and of a `data` type (issue K1010)
+    check(Verdict("{push}class Bag(mut List<int> Items) \{\n    pub void Fill() \{\n        k Items\n    }\n}\nb = Bag([1])\nb.Fill()\n") == "2 syntax")
+    check(Verdict("{push}data Bag(List<int> Items) \{\n    pub mut void Fill() \{\n        k Items\n    }\n}\nmut b = Bag([1])\nb.Fill()\nprint(b.Items)\n") == "2 syntax")
+    check(Verdict("{push}k gone\n") == "4 unknown-name")
+    // the instance of the method around a use is none of the template's, and one of what the use gives (issue K1011)
+    inside = "class Bag(mut List<int> Items) \{\n    pub void Fill() \{\n        k Items\n    }\n}\nb = Bag([1])\nb.Fill()\n"
+    own = "keyword k <name c> \{\n    print(c.Count)\n    print(this.Items.Count)\n}\n"
+    check(Verdict("{own}{inside}") == "3 unknown-name" && Verdict(own) == "3 unknown-name")
+    check(Verdict("{own}keyword j <name d> \{\n    k d\n}\n{inside.Replace("k Items", "j Items")}") == "3 unknown-name")
+    check(Verdict("{own.Replace("print(this.Items.Count)", "this.Items = [2]")}{inside}") == "3 not supported")
+    check(Verdict("{own.Replace("print(this.Items.Count)", "print(\"\{this.Items.Count}\")")}{inside}") == "7 not supported")
+    given = "keyword k <name c> <int n> <block b> \{\n    print(c.Count + n)\n    b\n}\n"
+    check(Verdict("{given}{inside.Replace("k Items", "k Items this.Items.Count \{\n            print(this.Items.Count)\n        }")}") == "ok true")
+    // in a hole, after an index and after `?.` it is not read; a call of the slot itself and a member read change nothing
+    check(Verdict("keyword k <name c> \{\n    c[0].Add(1)\n}\n") == "2 not supported")
+    check(Verdict("keyword k <name c> \{\n    c?.Add(1)\n}\n") == "2 not supported")
+    check(Verdict("void F(mut int n) \{\n    n = 1\n}\nkeyword k <name c> \{\n    print(\"\{F(mut c)}\")\n}\n") == "5 not supported")
+    check(Verdict("keyword k <name c> \{\n    print(1)\n    print(\"\{c.RemoveAt(0)}\")\n}\n") == "3 not supported")
+    check(Verdict("keyword k <name c> \{\n    print(c.Count)\n}\nxs = [7]\nk xs\n") == "ok true")
+    check(Verdict("keyword k <name c> <block b> \{\n    print(c)\n    if true \{\n        mut c = 2\n        print(c)\n    }\n\n    b\n}\n") == "2 unknown-name")
+    // one that a template with a block declares at its outermost level with `mut`, a variable of the block (J7, J17)
+    e = "keyword k <int n> [as <name i>] <block b> \{\n    mut i = 0\n    while i < n \{\n        b\n        i = i + 1\n    }\n}\n"
+    check(Verdict("{e}k 2 as v \{\n    print(v)\n}\nk 2 \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("keyword k <name t> \{\n    mut t = 1\n    print(t)\n}\n") == "2 syntax")
+}
+
+test "a template whose name slots no use fills is read with each as a name of no known type (J4, J7)" {
+    // a value made of the name has no type and no error, and what holds none of it is checked
+    check(Verdict("keyword k <name c> \{\n    i = 1\n    print(c + i)\n}\n") == "ok true")
+    check(Verdict("keyword k <int n> [to <name c>] \{\n    print(n)\n    [to(c)]\n}\nk 1\n") == "3 unknown-name")
+    check(Verdict("keyword k <name c> \{\n    c.Add(1)\n}\n") == "ok true")
+    check(Verdict("keyword k <name c> \{\n    parallel \{\n        a = c.One()\n        b = c.Two()\n    }\n    print(a + b)\n}\n") == "ok true")
+    // a comparison, `&&` and a text with a hole have their type whatever the name is, and a test beside one still holds (N3)
+    check(Verdict("keyword k <name c> \{\n    string? t = c.Text\n    if t != null && c.On \{\n        print(t.Bytes.Count)\n    }\n    print(t.Bytes.Count)\n}\n") == "6 nullable-unchecked")
+    // a call of a function of the program has its type, and its arguments that hold no such name are checked
+    check(Verdict("data Done\nint | Done Find(int n) => n > 1 ? n : Done\nkeyword k <name c> \{\n    r = Find(c.N) else \{\n        Done => 0\n    }\n    print(r + 1)\n    r.Nope()\n}\n") == "8 unknown-name")
+    check(Verdict("int F(int a, int b) => a\nkeyword k <name c> \{\n    print(F(c, 1).Nope)\n}\n") == "3 unknown-name")
+    check(Verdict("int F(int a, int b) => a\nkeyword k <name c> \{\n    print(F(c, \"a\"))\n}\n") == "3 type-mismatch")
+    check(Verdict("keyword k <name c> \{\n    for x in c.Items \{\n        print(x.Nope)\n        nope(x)\n    }\n}\n") == "4 unknown-name")
+    check(Verdict("keyword k <name c> \{\n    print(c.Count > 3 || c.Nope(nope))\n}\n") == "2 unknown-name")
+    for given in ["x = c.Count\n    x = 2", "x = c.Count\n    x = c.N", "for x in c.Items \{\n        x = 2\n    }"] {
+        check(Verdict("keyword k <name c> \{\n    {given}\n}\n") == "3 assign-immutable")
+    }
+
+    check(Verdict("keyword k <name c> \{\n    mut x = c.Count\n    x += 2\n    x = 4\n    x = c.N\n}\n") == "ok true")
+    check(Verdict("actor Room \{\n    pub int N() => 1\n}\nkeyword k <name c> \{\n    r = spawn Room()\n    print(c.Of(r.N()) + r.N())\n    print(\"\{c} \{r.Nope()}\")\n}\n") == "7 unknown-name")
+}
+
+test "what stands beside a name slot no use fills is read with what a check around it shows (J4, N2, N3)" {
+    check(Verdict("string? Given(int n) => n > 0 ? \"abc\" : null\nkeyword k <name c> \{\n    x = Given(1)\n    print(x != null ? x.Bytes.Count : c)\n}\n") == "ok true")
+    check(Verdict("string? Given(int n) => n > 0 ? \"abc\" : null\nkeyword k <name c> \{\n    x = Given(1)\n    print(x == null ? c : x.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("string? Given(int n) => n > 0 ? \"abc\" : null\nkeyword k <name c> \{\n    x = Given(1)\n    print(x == null ? x.Bytes.Count : c)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("string? Given(int n) => n > 0 ? \"abc\" : null\nkeyword k <name c> \{\n    x = Given(1)\n    if x != null && c.Count > 0 && x.Bytes.Count > 0 \{\n        print(1)\n    }\n}\n") == "ok true")
+    check(Verdict("string? Given(int n) => n > 0 ? \"abc\" : null\nkeyword k <name c> \{\n    x = Given(1)\n    if x == null || c.Count > 0 || x.Bytes.Count > 0 \{\n        print(1)\n    }\n}\n") == "ok true")
+    check(Verdict("string? Given(int n) => n > 0 ? \"abc\" : null\nkeyword k <name c> \{\n    x = Given(1)\n    if x != null || c.Count > 0 || x.Bytes.Count > 0 \{\n        print(1)\n    }\n}\n") == "4 nullable-unchecked")
+    // the call and the other arms beside one that gives the name, the statements of a `parallel` block, and the value of a `break`
+    check(Verdict("data Done\nint | Done Find(int n) => n > 1 ? n : Done\nkeyword k <name c> \{\n    r = Find(nope) else \{\n        Done => c\n    }\n    print(r)\n}\n") == "4 unknown-name")
+    check(Verdict("data Done\nint | Done Find(int n) => n > 1 ? n : Done\nkeyword k <name c> \{\n    r = Find(3) else \{\n        Done => c\n    }\n    print(r)\n}\n") == "ok true")
+    check(Verdict("int F(int a, string b) => a\nkeyword k <name c> \{\n    parallel \{\n        a = F(c, 1)\n        b = 2\n    }\n    print(a + b)\n}\n") == "4 type-mismatch")
+    check(Verdict("keyword k <name c> \{\n    for i in 0..3 \{\n        break \"no \{c}\"\n    }\n}\n") == "3 break-value")
+    // what stands beside the name in a write, a call and a loop
+    check(Verdict("keyword k <name c> \{\n    mut n = c.Count\n    n = nope(1)\n}\n") == "3 unknown-name")
+    check(Verdict("int F(int a, int b) => a\nkeyword k <name c> \{\n    print(F(nope, b: c))\n}\n") == "3 unknown-name")
+    check(Verdict("data P(string Name)\nkeyword k <name c> \{\n    mut p = P(\"a\")\n    p.Name = c.Count == 1\n    print(p)\n}\n") == "4 type-mismatch")
+    check(Verdict("keyword k <name c> \{\n    i = 1\n    print(i)\n    for i in c.Items \{\n        print(i)\n    }\n}\n") == "4 redeclared")
+}
+
+test "a use stands as a value behind each word that takes one (J11, Q8, U40, Y6)" {
+    words = "keyword big <int n> \{\n    n > 2\n}\nkeyword same <int n> \{\n    n + 0\n}\nkeyword one \{\n    1\n}\nxs = [1, 2, 3]\n"
+    for given in ["check big xs[2]", "check one == xs[0]", "print(from x in xs any big x)", "print(from x in xs all big x)", "print(from x in xs sum same x)",
+        "print((from x in xs max same x) ?? 0)", "print((from x in xs min same x) ?? 0)", "print(from x in xs select x take same 2)", "print(from x in xs skip same 1 select x)"] {
+        check("{given}: {Verdict("{words}{given}\n")}" == "{given}: ok true")
+    }
+
+    check(Verdict("keyword secs <int n> \{\n    duration.FromSeconds(n)\n}\nactor A \{\n    pub int Get() => 1\n}\na = spawn A()\nprint(a.Get() within secs 3)\n") == "ok true")
+}
+
+test "a use stands as a value behind every operator, and behind `+=` and its kin (J11, T12, M12)" {
+    words = "keyword k <int c> \{\n    c + 1\n}\nkeyword z \{\n    5\n}\n"
+    for op in ["+", "&", "|", "^", "<<", ">>", "+%", "-%", "*%"] {
+        check(Verdict("{words}print(1 {op} k 3)\nprint(1 {op} z)\n") == "ok true")
+        check(Verdict("{words}mut x = 1\nmut xs = [1]\nx {op}= k 3\nx {op}= z\nxs[0] {op}= k 3\nprint(x + xs[0])\n") == "ok true")
+    }
+
+    check(Verdict("{words}print(~k 3)\nprint(~z)\n") == "ok true")
+    // behind a comparison, unless the word stands among type arguments or behind them, and behind a fixed word of another use
+    for given in ["print(n < z)", "print(n > z)", "print(n < z && n > z)", "print(n + 1 < z || z < 9)", "if n > z \{\n    print(1)\n}", "print(n < k (3))", "print(n > k (3))"] {
+        check(Verdict("{words}n = 3\n{given}\n") == "ok true")
+    }
+
+    check(Verdict("{words}List<int> z = [1]\n") == "7 reserved-word" && Verdict("{words}List<int> k = [1]\n") == "7 reserved-word")
+    sets = "{words}keyword set <name n> as <int v> \{\n    n = v\n}\n"
+    check(Verdict("{sets}set q as z\nprint(q)\n") == "ok true" && Verdict("{sets}set q as k 2\nprint(q)\n") == "ok true" && Verdict("{sets}set q as z + 1\nprint(q)\n") == "ok true")
+}
+
+test "a keyword's use as an expression has the value its template ends in (J11)" {
+    // the pattern's end is the use's, a slot at it takes the whole expression, and an empty pattern is the word alone
+    check(Verdict("keyword k <int n> \{\n    m = n * 2\n    m\n}\nprint(k 3)\n") == "ok true")
+    check(Verdict("keyword k <block b> \{\n    b\n    1\n}\nv = k \{\n    print(2)\n} + 1\nprint(v)\n") == "ok true")
+    check(Verdict("keyword k \{\n    7\n}\nint F() \{\n    return k - 1\n}\nmut long n = k\nn = k + n\nprint(F() + n)\n") == "ok true")
+    check(Verdict("int F(int n) => n\nkeyword k <int n> \{\n    F(n)\n}\nk 3\nprint(k 3)\n") == "ok true")
+    check(Verdict("keyword k <name c> \{\n    c.Count + 1\n}\nxs = [1, 2]\nprint(k xs)\n") == "ok true")
+    check(Verdict("keyword k \{\n    loop \{\n        break 4\n    }\n}\nk\nprint(k)\n") == "ok true")
+    // code that is a function of its own, a lambda and a guarded block, stands before the value (F7, R18)
+    check(Verdict("keyword k <int n> \{\n    f = (int x) => x > n\n    m = f(2) ? 1 : 0\n    m\n}\nprint(k 1)\n") == "ok true")
+    check(Verdict("keyword k <int n> \{\n    mut m = n\n    if X86.Sse41.IsSupported \{\n        m = X86.Sse41.Extract(Vector128.Create(n), 1)\n    }\n    m\n}\nprint(k 1)\n") == "ok true")
+    // its type is the last expression's, against the type that stands around the use
+    check(Verdict("keyword k <int n> \{\n    n * 2\n}\nstring s = k 3\nprint(s)\nprint(s)\n") == "4 type-mismatch")
+    check(Verdict("keyword k \{\n    700\n}\nbyte b = k\nprint(b)\nprint(b)\n") == "4 constant-overflow")
+    // an error of the last expression is the declaration's
+    check(Verdict("data P(int X)\nkeyword k <int n> \{\n    P(n).Y\n}\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("keyword k \{\n    null\n}\nprint(1)\n") == "2 type-mismatch")
+}
+
+test "a use as an expression whose template gives no value is refused at the use (J11, O10, C11)" {
+    check(Verdict("keyword k <int n> \{\n    m = n\n}\nx = k 2\nprint(x)\n") == "4 keyword-place")
+    check(Verdict("keyword k <block b> \{\n    b\n}\nx = k \{\n    print(1)\n}\nprint(x)\n") == "4 keyword-place")
+    check(Verdict("keyword k <int n> \{\n    print(n)\n}\nx = k 1\nprint(x)\nprint(x)\n") == "4 syntax")
+    check(Verdict("void F(int n) \{\n    print(n)\n}\nkeyword k <int n> \{\n    F(n)\n}\nx = k 1\nprint(x)\nprint(x)\n") == "7 syntax")
+    check(Verdict("keyword k \{\n    loop \{\n        break\n    }\n}\nx = k\nprint(x)\nprint(x)\n") == "6 syntax")
+    // a value alone is no statement (F5)
+    check(Verdict("keyword k <int n> \{\n    n + 1\n}\nk 3\n") == "4 syntax")
+}
+
+test "a use as an expression stands wherever a value does, beside what its statement evaluated before it (J11, M7)" {
+    k = "keyword k <block b> \{\n    b\n    1\n}\nkeyword seven \{\n    7\n}\nmut n = 5\n"
+    check(Verdict("{k}print(k \{\n    n = 9\n} + n)\n") == "ok true")
+    check(Verdict("{k}print(n + k \{\n    n = 9\n})\n") == "ok true")
+    check(Verdict("{k}xs = [seven, 2]\nprint(xs.Count + n)\nif seven > n \{\n    print(1)\n}\n") == "ok true")
+    // in parentheses before the block of a loop, which are not those of a declaration, whose parameter is a name (J9)
+    check(Verdict("{k}for i in 0..(k \{\n    n = 3\n}) \{\n    print(i)\n}\nwhile n < (seven) \{\n    n = n + 1\n}\n") == "ok true")
+    // behind a comparison and a product, whose signs close no type; behind those that do, the parameter of a declaration
+    check(Verdict("{k}int F(int a) => a\nif 90 > (n + seven) \{\n    print(1)\n}\nif n > F(n + seven) \{\n    print(2)\n}\nfor i in 0..2 * F(1 + seven) \{\n    print(i)\n}\n") == "ok true")
+    check(Verdict("{k}void F<T>(T seven) \{\n    print(1)\n}\nF(n)\n") == "9 reserved-word" && Verdict("{k}List<int> F(int seven) \{\n    return [1]\n}\nprint(F(n))\n") == "9 reserved-word")
+    check(Verdict("{k}int F(int k) \{\n    return 1\n}\nprint(F(n))\n") == "9 reserved-word")
+    check(Verdict("{k}int F(int a) => a\nmatch F(seven) \{\n    7 => print(1)\n    else => print(2)\n}\nif F(seven) == F(seven) \{\n    print(n)\n}\n") == "ok true")
+    for sign in ["+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!="] {
+        check(Verdict("keyword twice <int a> \{\n    a * 2\n}\nx = 5\nprint(x {sign} twice 3)\n") == "ok true")
+    }
+
+    // a side of a conditional, a named argument, and the members of a type
+    label = "keyword label <int n> \{\n    s = \"n\{n}\"\n    s\n}\n"
+    check(Verdict("{label}string Join(string a, string b) => \"\{a}\{b}\"\nprint(Join(b: label 1, a: true ? label 2 : label 3))\n") == "ok true")
+    check(Verdict("{label}class C(int N) \{\n    pub string A = true ? label 2 : \"a\"\n    pub string B => N > 1 ? \"b\" : label 3\n    pub bool Is(string s) => s == label 4\n}\nc = C(1)\nprint(\"\{c.A}\{c.B}\{c.Is(\"n4\")}\")\n") == "ok true")
+    // behind type arguments, whose `,` ends no member
+    picks = "keyword twice <int a> \{\n    a * 2\n}\nint Pick<T, U>(int n) => n\n"
+    check(Verdict("{picks}class C(int A) \{\n    pub int G() => Pick<Map<int, List<string>>, string>(twice 3)\n    pub int H = 1\n}\nprint(C(1).G() + C(1).H)\n") == "ok true")
+    check(Verdict("{picks}enum E \{ A = 1, twice }\n") == "5 reserved-word" && Verdict("{picks}m = Map<int, twice>()\n") == "5 not supported")
+    // the body after `=>` of a `void` function and an arm of a `match` that is a statement, each a statement
+    say = "keyword say <string s> \{\n    print(s)\n}\n"
+    check(Verdict("{say}void F() => say \"a\"\nF()\nmatch 1 \{\n    1 => say \"b\"\n    else => say \"c\"\n}\n") == "ok true")
+    // a list the statement holds, changed in the use's value and in its block
+    grow = "int Grow(mut List<int> xs) \{\n    xs.Add(5)\n    return xs.Count\n}\nint Sum(List<int> xs, int n) => xs.Count + n\nkeyword twice <int a> \{\n    a * 2\n}\nmut all = [1]\n"
+    check(Verdict("{grow}print(Sum(all, twice all.Count))\n") == "ok true")
+    check(Verdict("{grow}print(Sum(all, twice Grow(mut all)))\n") == "10 changed-while-held")
+    // a block that leaves the function gives no value, and nothing after the use is run
+    check(Verdict("{k}int F() \{\n    v = k \{\n        return 2\n    }\n    return v\n}\nprint(F() + n)\n") == "ok true")
+    // a text changed in the block, beside another part of the statement and as the argument before the use
+    texts = "keyword k <block b> \{\n    b\n    1\n}\nmut n = 5\nbool Has(string t, int v) => t.Bytes.Count > v\nmut s = \"a\"\n"
+    check(Verdict("{texts}print(n + k \{\n    s = \"\{n}\"\n})\nprint(s)\n") == "ok true")
+    check(Verdict("{texts}print(Has(s, k \{\n    s = \"\{n}\"\n}))\n") == "9 changed-while-held")
+}
+
+test "a use of a keyword stands in a hole of a string, in the order of the holes (J11, L6)" {
+    inc = "keyword inc <int a> \{\n    a + 1\n}\n"
+    for text in ["\"\{inc 1}\"", "\"a \{2} \{inc 1:x4} \{inc 2}\"", "\"\{\"b\{inc 5}\"}\"", "(from k in [1, 2] select \"\{inc k}\")[0]"] {
+        check(Verdict("{inc}s = {text}\nprint(s)\n") == "ok true")
+    }
+
+    // a word of the string alone starts no use, and a hole holds one expression
+    check(Verdict("{inc}s = \"inc 1\"\nprint(s)\n") == "ok true")
+    check(Verdict("{inc}s = \"\{inc 1 2}\"\nprint(s)\n") == "4 syntax")
+    check(Verdict("{inc}s = \"\{inc \"a\"}\"\nprint(s)\n") == "4 type-mismatch")
+    // the text of a `const assert` and the template of a log's line are read from the source of the string
+    check(Verdict("{inc}const assert(1 == 1, \"\{inc 1}\")\n") == "4 not supported")
+    check(Verdict("{inc}Log.Information(\"at \{inc 1}\")\n") == "4 not supported")
+}
+
+test "a use as an expression that is not read (J11, M7, F3)" {
+    k = "keyword k <block b> \{\n    b\n    1\n}\nkeyword seven \{\n    7\n}\nmut n = 5\n"
+    // in the text of a log's line and a value that can hold a function; a block with a jump is read, and what is wrong there is `n`, never read
+    check(Verdict("{k}Log.Information(\"\{seven} \{n}\")\n") == "9 not supported")
+    check(Verdict("{k}for i in 0..<2 \{\n    n = k \{\n        break\n    }\n}\n") == "8 unused-variable")
+    check(Verdict("{k}keyword f <int a> \{\n    () => a\n}\ng = f 3\nprint(g() + n)\n") == "12 not supported")
+    // an arm of a `match` used as a value is one that is read, and the word is no name a declaration gives
+    check(Verdict("{k}x = match n \{\n    5 => seven\n    else => 1\n}\nprint(x)\n") == "ok true")
+    check(Verdict("{k}f = (seven) => 1\n") == "9 reserved-word")
+    check(Verdict("{k}void F(seven a) \{\n    print(1)\n}\n") == "9 unknown-name")
+    check(Verdict("{k}enum E \{ A = 1, seven }\n") == "9 not supported")
+    check(Verdict("{k}int? seven = 3\n") == "9 reserved-word")
+}
+
+test "a template may end in the use of another keyword, whose value it gives (J11)" {
+    more = "keyword more <int n> \{\n    n + 1\n}\n"
+    outer = "{more}keyword outer <int n> \{\n    print(\"outer\")\n    more n\n}\n"
+    check(Verdict("{outer}x = outer 5\nprint(x + outer 4)\n") == "ok true")
+    check(Verdict("{outer}keyword most <int n> \{\n    outer n\n}\nprint(most 4)\n") == "ok true")
+    check(Verdict("{more}keyword two <int n> \{\n    more n + 1\n}\nprint(two 4)\n") == "ok true")
+    // a use whose value nothing takes, at its own line, and in a template before the last statement at the template's
+    check(Verdict("{outer}outer 5\n") == "8 syntax")
+    check(Verdict("{more}keyword outer <int n> \{\n    more n\n    print(1)\n}\nprint(1)\n") == "5 syntax")
+    // the template that one ends in a call, a statement as it stands
+    say = "keyword say <int n> \{\n    print(n)\n}\nkeyword outer <int n> \{\n    print(0)\n    say n\n}\n"
+    check(Verdict("{say}outer 3\n") == "ok true")
+    check(Verdict("{say}x = outer 3\nprint(x)\nprint(x)\n") == "8 syntax")
+    check(Verdict("int F(int n) => n\nkeyword f <int n> \{\n    F(n)\n}\nkeyword outer <int n> \{\n    f n\n}\nouter 3\nprint(outer 4)\n") == "ok true")
+}
+
+test "a use in an arm of `else` gives the value its template ends in, or stands as the statement it is (J11, O5)" {
+    find = "data Bad(int Why)\n\nint | Bad Find(int n) \{\n    if n > 2 \{\n        return Bad(n)\n    }\n\n    return n\n}\n\n"
+    all = "{find}keyword say <string s> \{\n    print(s)\n}\nkeyword more <int n> \{\n    n + 1\n}\nkeyword both <block a> \{\n    a\n    a\n}\n"
+    // the last statement of the arm, the arm itself, and one before the last
+    check(Verdict("{all}x = Find(3) else \{\n    Bad b => \{\n        print(1)\n        more b.Why\n    }\n}\nprint(x)\n") == "ok true")
+    check(Verdict("{all}x = Find(3) else \{\n    Bad b => more b.Why\n}\nprint(x)\n") == "ok true")
+    check(Verdict("{all}x = Find(3) else \{\n    Bad => \{\n        say \"bad\"\n        0\n    }\n}\nprint(x)\n") == "ok true")
+    // a use with no value where the arm gives one, and one with a value where it gives none
+    check(Verdict("{all}x = Find(3) else \{\n    Bad => \{\n        say \"bad\"\n    }\n}\nprint(x)\nprint(x)\n") == "23 syntax")
+    tell = "{all}void | Bad Tell(int n) \{\n    if n > 2 \{\n        return Bad(n)\n    }\n}\n"
+    check(Verdict("{tell}Tell(3) else \{\n    Bad => say \"one\"\n}\nTell(4) else \{\n    Bad b => both \{\n        print(b.Why)\n    }\n}\n") == "ok true")
+    check(Verdict("{tell}Tell(3) else \{\n    Bad b => \{\n        more b.Why\n    }\n}\n") == "28 syntax")
+    // a jump out of its block, where the use is a statement, and where it gives the arm's value
+    jump = "for i in 1..4 \{\n    x = Find(i) else \{\n        Bad b => \{\n            both \{\n                if b.Why == 4 \{\n                    break\n                }\n\n                print(i)\n            }\n"
+    check(Verdict("{all}{jump}            9\n        }\n    }\n    print(x)\n}\n") == "ok true")
+    check(Verdict("{all.Replace("    a\n    a\n", "    a\n    5\n")}{jump}        }\n    }\n    print(x)\n}\n") == "ok true")
+}
+
+test "a type slot takes the type the values of a use give it (J2, J5)" {
+    // each use its own, from a value, a list, a nullable type and a literal beside a value
+    check(Verdict("keyword k <type K> <K x> \{\n    List<K> xs = [x, x]\n    xs\n}\nys = k 3\nprint(ys[0] + 1)\nzs = k \"a\"\nprint(zs[1])\n") == "ok true")
+    check(Verdict("keyword k <type K> <type V> <List<K> ks> to <V v> \{\n    Map<string, V> m = Map<string, V>()\n    print(m.Count + ks.Count)\n    V w = v\n    print(\"\{ks.Count}\")\n    x = [w]\n    print(x.Count)\n}\nk [1] to true\nk [\"a\"] to 2\n") == "ok true")
+    check(Verdict("keyword k <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\nx = 1\nk 2 and x\nk 1 and 2.5\n") == "ok true")
+    check(Verdict("keyword k <type K> <K? a> \{\n    K? b = a\n    print(b == null)\n}\nint? n = 3\nk n\nk 4\n") == "ok true")
+    // two types, no type, and a value the place around the use does not take
+    check(Verdict("keyword k <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\nk 1 and \"a\"\n") == "5 type-mismatch")
+    check(Verdict("class A(string N) \{\n}\nclass B(string N) : A(N) \{\n}\nkeyword k <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\nk A(\"a\") and B(\"b\")\n") == "9 type-mismatch")
+    check(Verdict("class A(string N) \{\n}\nclass B(string N) : A(N) \{\n}\nkeyword k <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\nk B(\"a\") and A(\"b\")\nk A(\"a\") and A(\"b\")\n") == "9 type-mismatch")
+    // of a class and one derived from it neither, wherever the slot stands and whichever is read first, where a call takes the base (T19)
+    classes = "class A(string N) \{\n}\n\nclass B(string N) : A(N) \{\n}\n\n"
+    both = "\{\n    List<K> all = [x]\n    print(all.Count + xs.Count)\n}\n\n"
+    animals = "List<A> animals = [A(\"a\")]\n"
+    check(Verdict("{classes}keyword both <type K> <List<K> xs> and <K x> {both}{animals}both animals and B(\"d\")\n") == "13 type-mismatch")
+    check(Verdict("{classes}keyword both <type K> <K x> and <List<K> xs> {both}{animals}both B(\"d\") and animals\n") == "13 type-mismatch")
+    check(Verdict("{classes}keyword both <type K> <List<K> xs> and <K x> {both}List<B> dogs = [B(\"a\")]\nboth dogs and A(\"d\")\n") == "13 type-mismatch")
+    check(Verdict("{classes}keyword both <type K> <List<K> xs> and <List<K> ys> \{\n    print(ys.Count + xs.Count)\n}\n\n{animals}List<B> dogs = [B(\"d\")]\nboth animals and dogs\n") == "13 type-mismatch")
+    check(Verdict("{classes}keyword both <type K> <List<K> xs> and <K x> and <K y> \{\n    List<K> all = [x, y]\n    print(all.Count + xs.Count)\n}\n\n{animals}both animals and B(\"d\") and B(\"e\")\n") == "13 type-mismatch")
+    check(Verdict("{classes}keyword both <type K> <Map<string, K> xs> and <K x> {both}m = Map<string, A>()\nboth m and B(\"d\")\n") == "13 type-mismatch")
+    check(Verdict("{classes}keyword both <type K> <List<K?> xs> and <K x> {both}List<A?> animals = [A(\"a\")]\nboth animals and B(\"d\")\n") == "13 type-mismatch")
+    check(Verdict("interface Named \{\n    int Count()\n}\n\nclass A : Named \{\n    pub int Count() => 1\n}\n\nkeyword both <type K> <List<K> xs> and <K x> {both}List<Named> all = [A()]\nboth all and A()\n") == "15 type-mismatch")
+    check(Verdict("{classes}keyword both <type K> <List<K> xs> and <K x> {both}{animals}both animals and A(\"d\")\n") == "ok true")
+    check(Verdict("{classes}int Both<K>(List<K> xs, K x) \{\n    List<K> all = [x]\n    return all.Count + xs.Count\n}\n\n{animals}print(Both(animals, B(\"d\")))\n") == "ok true")
+    check(Verdict("keyword k <type K> <List<K> xs> \{\n    print(xs.Count)\n}\nk []\n") == "4 cannot-infer")
+    check(Verdict("keyword k <type K> <K n> \{\n    n\n}\nstring s = k 3\nprint(s)\nprint(s)\n") == "4 type-mismatch")
+    // in a generic function, and a call of one in the template
+    check(Verdict("int Many<T>(List<T> xs) => xs.Count\nvoid F<T>(T x) \{\n    k x\n}\nkeyword k <type K> <K n> \{\n    print(Many<K>([n]))\n}\nF(1)\nF(\"a\")\n") == "ok true")
+}
+
+test "a type slot is a type parameter with no limit in the template, whose name is its own (J2, J7, J8)" {
+    check(Verdict("keyword k <type K> <K x> \{\n    K y = x\n    print(y == x)\n}\nk 1\n") == "3 type-mismatch")
+    check(Verdict("keyword k <type K> <K x> \{\n    K y = x\n    print(y)\n}\nk 1\n") == "3 no-text")
+    check(Verdict("keyword k <type K> <K x> \{\n    K y = x\n    print(y.ToUpper())\n}\nk \"a\"\n") == "3 unknown-name")
+    // the block of the use reads the file's type of that name
+    check(Verdict("data K(int N)\nkeyword k <type K> <K x> <block b> \{\n    List<K> xs = [x]\n    b\n    print(xs.Count)\n}\nk 5 \{\n    K a = K(7)\n    print(a.N)\n}\nK c = K(8)\nprint(c.N)\n") == "ok true")
+    check(Verdict("keyword k <type K> <K x> \{\n    K = 1\n    List<K> xs = [x]\n    print(xs.Count + K)\n}\nk 1\n") == "2 redeclared")
+    check(Verdict("keyword k <type int> <int x> \{\n    print(x)\n}\nk 1\n") == "1 reserved-word")
+    // named by no expression slot, and between two of them
+    check(Verdict("keyword k <type K> <int x> \{\n    List<K> xs = []\n    print(x + xs.Count)\n}\nk 1\n") == "1 syntax")
+    check(Verdict("keyword k <K a> <type K> <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\n") == "1 syntax")
+    // a limit, one in an optional part, one read as a type or in a hole
+    check(Verdict("keyword k <type K: Named> <K x> \{\n    print([x].Count)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int n> [and <type K> <K x>] \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <type K> <K x> \{\n    print([x].Count)\n    print(K(1))\n}\n") == "3 not supported")
+    check(Verdict("keyword k <type K> <K x> \{\n    print([x].Count)\n    print(\"\{K}\")\n}\n") == "3 not supported")
+}
+
+test "the uses of a keyword fill the list its declaration names, read-only data in the order of the file (J12)" {
+    n = "keyword n <int a> into xs \{\n    a\n}\n"
+    // two keywords, uses before the list's declaration, a name bound in the template, and no use at all
+    text = "{n}keyword m <int a> into xs \{\n    b = a\n    b\n}\nm 1\nList<int> xs\nn 2\nm -4\nprint(xs.Count)\n"
+    check(Writes(text, "private unnamed_addr constant \{ i64, i32, i32, [3 x i32] } \{ i64 -9223372036854775808, i32 3, i32 3, [3 x i32] [i32 1, i32 2, i32 -4] }"))
+    none = "{n}List<int> xs\nprint(xs.Count)\n"
+    check(Verdict(none) == "ok true" && !Writes(none, "stage1.entries"))
+    // a `data` value with an argument by name and a default, a duration, and a lambda that captures nothing
+    check(Verdict("data P(int X, int Y = 7)\nkeyword p <int x> into ps \{\n    P(X: x)\n}\nList<P> ps\np 1\nprint(ps[0].Y)\n") == "ok true")
+    check(Verdict("keyword d <duration t> into ts \{\n    t\n}\nList<duration> ts\nd 5s\nprint(ts[0])\n") == "ok true")
+    check(Verdict("keyword f <(int) => int g> into fs \{\n    g\n}\nList<(int) => int> fs\nf x => x + 1\nfor g in fs \{\n    print(g(4))\n}\n") == "ok true")
+    // the list changes through no name of it
+    check(Verdict("{n}List<int> xs\nxs.Add(3)\nprint(xs.Count)\n") == "5 mut-required")
+    check(Verdict("{n}List<int> xs\nxs = [2]\nprint(xs.Count)\n") == "5 assign-immutable")
+    check(Verdict("{n}List<int> xs\nn \"a\"\nprint(xs.Count)\n") == "5 type-mismatch")
+}
+
+test "an entry is a value the build computes, of a use that stands alone at the top level (J12)" {
+    // a field's default is read as an argument is, and so is a lambda on a side of a conditional
+    check(Verdict("data Q(int A) \{\n    pub int B = 4\n}\ndata P(int X, Q Y = Q(3))\nkeyword p <int x> into ps \{\n    P(X: x)\n}\nList<P> ps\np 1\nprint(ps[0].X)\n") == "ok true")
+    check(Verdict("data F(int V, () => int G)\nkeyword p <int x> into ps \{\n    y = x\n    F(V: x, G: true ? () => y : () => 1)\n}\nList<F> ps\np 1\nprint(ps.Count)\n") == "7 keyword-entry-value")
+    n = "keyword n <int a> into xs \{\n    a\n}\n"
+    // the list: `mut`, of another type, with a value, declared nowhere
+    check(Verdict("{n}mut List<int> xs\nprint(1)\n") == "4 keyword-entry")
+    check(Verdict("{n}int xs\nprint(1)\n") == "4 keyword-entry")
+    check(Verdict("{n}List<int> xs = [1]\nprint(xs.Count)\n") == "1 keyword-entry")
+    check(Verdict("{n}print(1)\n") == "1 keyword-entry")
+    // the use: in a block, as a value
+    check(Verdict("{n}List<int> xs\nif xs.Count == 0 \{\n    n 1\n}\n") == "6 keyword-entry")
+    check(Verdict("{n}List<int> xs\ny = n 1\nprint(xs.Count + y)\n") == "5 keyword-entry")
+    // the value: a call, a variable, a lambda that captures
+    check(Verdict("int F() => 1\n{n}List<int> xs\nn F()\nprint(xs.Count)\n") == "6 keyword-entry-value")
+    check(Verdict("k = 1\n{n}List<int> xs\nn k\nprint(xs.Count)\n") == "6 keyword-entry-value")
+    check(Verdict("k = 1\nkeyword f <(int) => int g> into fs \{\n    g\n}\nList<(int) => int> fs\nf x => x + k\nprint(fs.Count)\n") == "6 keyword-entry-value")
+    // the template ends in no value, whether or not a use follows
+    check(Verdict("keyword n <int a> into xs \{\n    print(a)\n}\nList<int> xs\nprint(xs.Count)\n") == "1 keyword-place")
+    check(Verdict("void G(int a) \{\n}\nkeyword n <int a> into xs \{\n    G(a)\n}\nList<int> xs\nprint(xs.Count)\n") == "3 keyword-place")
+    // a keyword's word as a variable of a template (J9)
+    check(Verdict("keyword n <int a> into xs \{\n    n = a\n    n\n}\nList<int> xs\nprint(xs.Count)\n") == "2 reserved-word")
+    // a slot of a nullable type, an entry of a generic `data` type, one of a keyword with a type slot, and `into` before anything but a list
+    // at the pattern's end
+    check(Verdict("keyword n <int? a> into xs \{\n    a\n}\nList<int?> xs\nn 1\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("data T<A>(A X)\nkeyword n <int a> into xs \{\n    T(a)\n}\nList<T<int>> xs\nn 1\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("keyword n <type K> <K a> into xs \{\n    a\n}\nList<int> xs\nn 1\nprint(xs.Count)\n") == "5 not supported")
+    check(Verdict("keyword n <int a> into \{\n    print(a)\n}\n") == "1 not supported")
+}
+
+test "a label in a template keeps its name in every use (C12)" {
+    k = "keyword k <int n> \{\n    outer: for i in 0..<n \{\n        for j in 0..<n \{\n            if j == 1 \{\n                break outer\n            }\n            print(j)\n        }\n    }\n}\n"
+    check(Verdict("{k}k 3\nk 2\n") == "ok true")
+    check(Verdict("{k}outer: for q in 0..<2 \{\n    k 1\n    print(q)\n}\n") == "12 duplicate-label")
+    check(Verdict("{k}outer = 5\nk 1\nprint(outer)\n") == "12 label-shares-name")
+    check(Verdict("keyword k <block b> \{\n    outer: for i in 0..<2 \{\n        b\n    }\n}\nk \{\n    outer: for j in 0..<1 \{\n        print(j)\n    }\n}\n") == "7 duplicate-label")
+    // the value of a labelled `loop`, bound and as the template's own
+    check(Verdict("keyword k <int n> \{\n    x = outer: loop \{\n        break outer n\n    }\n    print(x)\n}\nk 3\n") == "ok true")
+    check(Verdict("keyword k <int n> \{\n    outer: loop \{\n        break outer n\n    }\n}\nx = k 3\nprint(x)\n") == "ok true")
+    // at the declaration, with no use
+    check(Verdict("keyword k <int n> \{\n    outer: print(n)\n}\n") == "2 label-not-loop")
+    check(Verdict("keyword k <int n> \{\n    n: for i in 0..<n \{\n        break n\n    }\n}\n") == "2 label-shares-name")
+    check(Verdict("keyword k <int n> \{\n    outer: for i in 0..<n \{\n        outer = 3\n        print(outer)\n    }\n}\n") == "2 not supported")
+    check(Verdict("keyword k <name t> \{\n    t: for i in 0..<3 \{\n        break t\n    }\n}\n") == "2 not supported")
+}
+
+test "the forms of a keyword stage 1 does not read are not supported at their line (J2, J6, J11, J12, J17)" {
+    check(Verdict("keyword k <int n> [to <int m> [by2 <int s>]] \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int... n> \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int n> \"5\" \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int n> \{\n    print(n)\n}\nprint(\"\{k}\")\n") == "4 reserved-word") // no use starts (J9)
+    // a jump out of a block that the template runs in a loop of its own
+    r = "keyword r <int n> <block b> \{\n    for i in 0..<n \{\n        b\n    }\n}\n"
+    check(Verdict("{r}for q in 0..<2 \{\n    r 1 \{\n        continue\n    }\n}\n") == "8 not supported")
+    check(Verdict("{r}for q in 0..<2 \{\n    r 1 \{\n        for x in [1, 2] \{\n            print(x)\n            break\n        }\n        break\n    }\n}\n") == "12 not supported")
+    // one that a loop of the block holds acts on that loop, with a label too
+    check(Verdict("{r}r 1 \{\n    for x in [1, 2] \{\n        print(x)\n        break\n    }\n    inner: while true \{\n        loop \{\n            break inner\n        }\n    }\n}\n") == "ok true")
+    check(Verdict("keyword v <block b> \{\n    b\n    3\n}\nprint(1 + v \{\n    for x in [1, 2] \{\n        if x == 1 \{\n            continue\n        }\n        print(x)\n    }\n})\n") == "ok true")
+    check(Verdict("keyword v <block b> \{\n    b\n    3\n}\nfor q in 0..<2 \{\n    print(1 + v \{\n        break\n    })\n}\n") == "ok true")
+    // a keyword of `std/`
+    check(Verdict("retry 3 \{\n    print(1)\n}\n") == "1 not supported")
+    // `keyword` elsewhere is a name (L12)
+    check(Verdict("mut keyword = 1\nprint(keyword)\nkeyword = 2\nprint(keyword)\n") == "ok true")
+}
+
+// The keyword `twice`, whose value is an `int`, and a function whose `match` has the arm written from the fifth line on.
+string TwiceArm(string arm) => "keyword twice <int n> \{\n    n * 2\n}\nint Of(int k) => match k \{\n    {arm}\n    else => 4\n}\nprint(Of(1))\n"
+
+test "a use of a keyword that gives a value is an arm of a `match` used as a value (J3, J11, C9)" {
+    for arm in ["1 => twice 3", "1 => twice 3 + 1", "1 => twice(3) + 1", "1 => twice twice k", "1 =>\n        twice 3"] {
+        check(Verdict(TwiceArm(arm)) == "ok true")
+    }
+
+    check(Verdict(TwiceArm("1 => twice \"a\"")) == "5 type-mismatch")
+    check(Verdict(TwiceArm("1 => twice nope")) == "5 unknown-name")
+    check(Verdict(TwiceArm("1 => twice 3 4")) == "5 syntax")
+    check(Verdict(TwiceArm("1 => twice 3;")) == "5 semicolon")
+    check(Verdict("keyword seven \{\n    7\n}\nint Of(int k) => match k \{\n    1 => seven\n    else => seven + 1\n}\nprint(Of(1) + Of(2))\n") == "ok true")
+    check(Verdict("keyword pick <int a> or <int b> \{\n    x = a + b\n    x * x\n}\nint Of(int k) => match k \{\n    1 => pick 2 or 3\n    else => pick k or k\n}\nprint(Of(1) + Of(2))\n") == "ok true")
+}
+
+test "a use of a keyword that gives no value is no arm of a `match` used as a value (J11, J12, C9, O10)" {
+    noisy = "keyword noisy <block body> \{\n    body\n}\nint k = 1\nv = match k \{\n    1 => "
+    check(Verdict("{noisy}noisy \{ 3 }\n    else => 0\n}\nprint(v)\n") == "6 syntax")
+    check(Verdict("{noisy}noisy \{ print(\"in\") } + 1\n    else => 0\n}\nprint(v)\n") == "6 keyword-place")
+    check(Verdict("keyword say <string s> \{\n    print(s)\n}\nint Of(int k) => match k \{\n    1 => say \"a\"\n    else => 3\n}\nprint(Of(1))\n") == "5 syntax")
+    check(Verdict("keyword entry <int n> into numbers \{\n    n\n}\nList<int> numbers\nint Of(int k) => match k \{\n    1 => entry 4\n    else => 0\n}\nprint(Of(1))\n") == "6 keyword-entry")
+}
+
+test "a template that reads a variable of the file, or one around its use, is told which template it is (J7, V10)" {
+    told = "`w` is a variable of the file, which the template of `outer` does not read: a template reads the functions and the types of the file, and takes a value as a slot (J7)"
+    check(ErrorText("w = 9\nkeyword outer \{\n    print(w)\n}\nouter\nprint(w)\n") == told)
+    check(ErrorText("keyword outer \{\n    print(w)\n}\nw = 9\nouter\nprint(w)\n") == told)
+    check(ErrorText("keyword outer \{\n    print(w)\n}\nprint(1)\n") == "no `w` is visible here (V10)")
+    check(ErrorText("int Count() => 4\nkeyword outer \{\n    print(Count())\n}\nclass A \{\n    pub int Count() => 1\n    pub void Show() \{\n        outer\n    }\n}\nA().Show()\n") == "the template of `outer` reads `Count`, the name of a variable or a member around this use too: a template reads the functions and the types of the file alone, so rename one of the two, or take the value as a slot (J7)")
+}

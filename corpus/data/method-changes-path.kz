@@ -1,0 +1,33 @@
+// expect: output
+// | Order { Lines = Lines { Items = [tea, milk, sugar] }, Total = 6 }
+// | Order { Lines = Lines { Items = [tea] }, Total = 0 }
+// rules: D16
+
+data Lines(List<string> Items)
+
+void Raise(mut int total, int price) {
+    total = total + price
+}
+
+void Put(mut List<string> to, string item) {
+    to.Add(item)
+}
+
+data Order(Lines Lines, int Total) {
+    pub mut void Buy(string item, int price) {
+        Lines.Items.Add(item)
+        Raise(mut Total, price)
+    }
+
+    pub mut void Pass(string item, int price) {
+        Put(mut Lines.Items, item)
+        Raise(mut this.Total, price)
+    }
+}
+
+mut order = Order(Lines(["tea"]), 0)
+before = order
+order.Buy("milk", 2)
+order.Pass("sugar", 4)
+print(order)
+print(before)

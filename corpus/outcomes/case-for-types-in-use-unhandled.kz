@@ -1,0 +1,16 @@
+// expect: error unlisted-case at 16
+// rules: O12, T33
+
+data Table<K, V>(string Name)
+data StillUsed
+
+data User(string Name)
+data Order(long Number, User Buyer)
+
+data Shop(Table<int, User> Users, Table<long, Order> Orders)
+
+void | StillUsed when (Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<V>()) > 0) > 0) Free<V>(V row) {
+}
+
+Free(Order(1, User("Ann")))
+Free(User("Ann"))

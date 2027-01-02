@@ -1,0 +1,9 @@
+// expect: error unknown-name at 6
+// rules: S36
+
+// the directory is a value, read without `()`, where `Environment.Args()` is a function
+print(Environment.Args().Count >= 1)
+match Environment.CurrentDirectory() {
+    string here => print(here)
+    IoError e => print(e)
+}

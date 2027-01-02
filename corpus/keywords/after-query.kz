@@ -1,0 +1,16 @@
+// expect: output
+// | taken 7
+// | [2, 3]
+// allow: keywords
+// rules: Q1
+
+keyword take <int n> {
+    print("taken {n}")
+}
+
+xs = [1, 2, 3]
+
+// a line that begins with a keyword of the file is a use of it, and no clause of the query before it
+ys = from x in xs where x > 1
+take 7
+print(ys)

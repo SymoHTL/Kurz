@@ -1,0 +1,13 @@
+// expect: error unknown-name at 7
+// rules: Y15
+
+// a function that a program calls outside a test has no value for the run, so it takes the value as an argument
+data Config(int Port)
+
+int Port() => config.Port
+
+per run Config config = Config(80)
+
+test "reads" {
+    check Port() == config.Port
+}

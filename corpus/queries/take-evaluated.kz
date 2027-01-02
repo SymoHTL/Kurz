@@ -1,0 +1,33 @@
+// expect: output
+// | source
+// | count 1
+// | count 2
+// | [1, 2]
+// | source
+// | read 3
+// | read 1
+// | read 2
+// | count 2
+// | [1, 2]
+// rules: Q5
+
+List<int> Rows() {
+    print("source")
+    return [3, 1, 2]
+}
+
+int Count(int n) {
+    print("count {n}")
+    return n
+}
+
+int Read(int x) {
+    print("read {x}")
+    return x
+}
+
+// a count is evaluated once, after the source and before the first row
+print(from x in Rows() skip Count(1) take Count(2))
+
+// behind an `order by` it is evaluated once the rows are read
+print(from x in Rows() order by Read(x) take Count(2))

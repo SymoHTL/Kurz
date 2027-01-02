@@ -1,0 +1,16 @@
+// expect: error lend-target at 9
+// rules: U71
+
+actor Desk {
+    mut List<int>? kept = null
+
+    pub int Lend() {
+        return attempt {
+            return attempt lend kept { 1 } else {
+                Crashed => 0
+            }
+        } else {
+            Crashed => 0
+        }
+    }
+}

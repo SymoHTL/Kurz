@@ -1,0 +1,15 @@
+// expect: output
+// | 3.141592653589793 2.718281828459045 6.283185307179586
+// | 3.1415927 2.7182817 6.2831855
+// | true
+// | 12.566370614359172
+// rules: T44
+
+print("{double.Pi} {double.E} {double.Tau}")
+print("{float.Pi} {float.E} {float.Tau}")
+print(double.Pi * 2.0 == double.Tau)
+
+// a constant stands as a parameter's default
+double Area(double radius, double pi = double.Pi) => pi * radius * radius
+
+print(Area(2.0))

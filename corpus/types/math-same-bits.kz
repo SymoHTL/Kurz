@@ -1,0 +1,77 @@
+// expect: output
+// | Cbrt 5b4c6d324208034f
+// | Exp 362a0ebf9b24edfa
+// | Exp2 7162c392e4ee122a
+// | Exp10 0f16d8de9acf7893
+// | ExpM1 e6488288b572bbac
+// | Log 427c7fe43fdd41b0
+// | Log2 7c005beb6653c7bd
+// | Log10 b8f481e86998c572
+// | LogP1 453edb247cde3be5
+// | Sin bdff840bc0fc1b7f
+// | Cos e1968094a263468e
+// | Tan ff1b7369d20015ac
+// | Asin 37e87eb0326cd2d8
+// | Acos 0fea6df42e70f906
+// | Atan d5a80bd38a8fa3f2
+// | Sinh 683f321c6809ab1a
+// | Cosh 14297d7397986373
+// | Tanh 9dd2ed0b3364f4fe
+// | Asinh 22f6ecad0b38e6d5
+// | Acosh 11b7cbb9d1dcdb07
+// | Atanh b03fa88c230e0d8a
+// | Pow 5560e5063466d882
+// | Hypot ebcdfdc5e1e280cd
+// | Atan2 5fb3e3b66a1d0eaf
+// | Sin 26ac6ee46cdec7b3
+// rules: T45
+
+// the bits of what each function gives for 2000 arguments, one after the other: the same on every system and every processor
+ulong Mixed(ulong seed) {
+    first = (seed ^ (seed >> 30)) *% 0xBF58476D1CE4E5B9UL
+    second = (first ^ (first >> 27)) *% 0x94D049BB133111EBUL
+    return second ^ (second >> 31)
+}
+
+// a number of either sign between 2 to the -20th and 2 to the 10th
+double Argument(ulong n) {
+    bits = Mixed(n *% 0x9E3779B97F4A7C15UL)
+    power = 1003UL + ((bits >> 52) & 0x7FFUL) % 30UL
+    return double.FromBits((bits & 0x800FFFFFFFFFFFFFUL) | (power << 52))
+}
+
+void Told(string name, (double) => double f) {
+    mut ulong sum = 0
+    for n in 1..2000 {
+        sum = (sum ^ f(Argument(ulong(n))).Bits) *% 0x100000001B3UL
+    }
+
+    print("{name} {sum:x16}")
+}
+
+Told("Cbrt", x => double.Cbrt(x))
+Told("Exp", x => double.Exp(x))
+Told("Exp2", x => double.Exp2(x))
+Told("Exp10", x => double.Exp10(x))
+Told("ExpM1", x => double.ExpM1(x))
+Told("Log", x => double.Log(double.Abs(x)))
+Told("Log2", x => double.Log2(double.Abs(x)))
+Told("Log10", x => double.Log10(double.Abs(x)))
+Told("LogP1", x => double.LogP1(double.Abs(x)))
+Told("Sin", x => double.Sin(x))
+Told("Cos", x => double.Cos(x))
+Told("Tan", x => double.Tan(x))
+Told("Asin", x => double.Asin(x))
+Told("Acos", x => double.Acos(x))
+Told("Atan", x => double.Atan(x))
+Told("Sinh", x => double.Sinh(x))
+Told("Cosh", x => double.Cosh(x))
+Told("Tanh", x => double.Tanh(x))
+Told("Asinh", x => double.Asinh(x))
+Told("Acosh", x => double.Acosh(1.0 + double.Abs(x)))
+Told("Atanh", x => double.Atanh(x))
+Told("Pow", x => double.Pow(double.Abs(x), 1.0 / 3.0))
+Told("Hypot", x => double.Hypot(x, 1.0))
+Told("Atan2", x => double.Atan2(x, -0.75))
+// far from 0, where an angle needs more digits of pi than a `double` has
+Told("Sin", x => double.Sin(x * 1e300))

@@ -1,0 +1,6 @@
+// expect: error syntax at 5
+// rules: S44
+
+// a property in C#, and a call here, since each one asks the system and can fail
+path = Environment.ProcessPath
+print(path)

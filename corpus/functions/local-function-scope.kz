@@ -1,0 +1,12 @@
+// expect: error unknown-name at 9
+// rules: F20
+
+void Run() {
+    if true {
+        int Twice(int n) => n * 2
+        print(Twice(1))
+    }
+    print(Twice(2))
+}
+
+Run()

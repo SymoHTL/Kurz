@@ -1,0 +1,621 @@
+// ---- raw memory ----------------------------------------------------------------------------------------------------------
+
+// R10, R14: the type a pointer reads or writes, `type-mismatch` for a value that is no pointer and for a `void*`.
+Type | Fail Through(Emit e, Type pointer, int line, string form) {
+    if pointer == VoidType() || pointer == NoType() {
+        return Unsupported(line, "{form} on a call with no value")
+    }
+
+    if !IsPointer(pointer) {
+        return Fail(line, "type-mismatch", "{form} reads or writes through a pointer, and {Article(pointer)} is none (R10)")
+    }
+
+    if Pointee(e, pointer) == VoidType() {
+        return Fail(line, "type-mismatch", "nothing is read or written through a `void*` (R14)")
+    }
+
+    return Pointee(e, pointer)
+}
+
+// R10: `&x`, the address of a variable's slot, of state outside a function (R13) and of a field of an instance in its block (K1), for which the
+// pointer takes no count. It needs no `raw` block and no `mut`, and it reads the variable (V5). The address of an item, of a field of a `data`
+// value and of a place through a pointer is not read, as the C# compiler builds none.
+Value | Fail AddressOf(Emit e, Unary u) {
+    if !NamesPlace(u.Operand) {
+        return Fail(u.Line, "syntax", "`&` takes a variable, a field or an element (R10, E4)")
+    }
+
+    match u.Operand {
+        Name n => {
+            if Find(e, n.Id) < 0 {
+                return FieldNamed(e, n, u.Line)
+            }
+
+            return VariableAddress(e, n, u.Line)
+        }
+        Member m => {
+            if PathWritten(m) != "" {
+                return MemberAddress(e, m, u.Line)
+            }
+        }
+        else => { }
+    }
+
+    PlaceErrors(e, u.Operand)
+    NoItemMember(e, u.Operand)
+    return Unsupported(u.Line, "the address of an item or of a place through a pointer (R10)")
+}
+
+// R10, E4: a member of an instance that an item holds, which the C# checker takes for no place.
+void | Fail NoItemMember(Emit e, Expr x) {
+    match x {
+        Member m => {
+            NoItemMember(e, m.Target)
+            if FromItem(e, m.Target) && IsClass(e, ArgumentType(e, m.Target)) {
+                OwnError(e, m)
+                return Fail(m.Line, "syntax", "`&` takes a variable, a field or an element, and `{m.Id}` is no field of a data value (R10, E4)")
+            }
+        }
+        else => { }
+    }
+}
+
+// Whether a place starts at an item of a list or a map, and not at what a pointer points to.
+bool FromItem(Emit e, Expr x) => match x {
+    Member m => FromItem(e, m.Target)
+    Call c => c.Callee == "[]" && !IsPointer(ArgumentType(e, c.Args[0]))
+    else => false
+}
+
+// R10, E4: whether an expression has the form of a place: a name, a member of one, an item, and what a pointer points to.
+bool NamesPlace(Expr x) => match x {
+    Name => true
+    Member m => !m.Id.StartsWith("?") && NamesPlace(m.Target)
+    Unary u => u.Op == "*"
+    Call c => c.Callee == "[]"
+    else => false
+}
+
+// R10, E4: a name or a member that is no place, a property and a function among them.
+Fail NotPlace(string id, int line) => Fail(line, "syntax", "`&` takes a variable, a field or an element, and `{id}` is none (R10, E4)")
+
+// K18: a `static` field is a constant, which has no place.
+Fail StaticPlace(int line) => Unsupported(line, "the address of a `static` field (R10)")
+
+Value | Fail VariableAddress(Emit e, Name n, int line) {
+    v = e.Vars[Find(e, n.Id)]
+    if IsState(v) {
+        // R13: the address of state is no read of it, and needs no `raw` block
+        if ThreadState(e, n.Id) {
+            return Unsupported(line, "the address of a thread's own state (R10, R13)")
+        }
+
+        if IsUnion(v.Type) || IsData(v.Type) {
+            return Unsupported(line, "the address of state of a union or of a `data` value (R10, R13)")
+        }
+
+        v.Read = true
+        return Value(PointerTo(e, v.Type, line, "the address `&x`"), v.Slot, false)
+    }
+
+    // the errors a read of the name has (V10, F16) stand here too
+    read = Load(e, n)
+    if IsNaming(v) {
+        return Unsupported(line, "the address of a name a use declares (R10, J17)")
+    }
+
+    return Addressed(e, read.Type, v.Type, v.Slot, line)
+}
+
+// R13: whether a name is state that each thread has of its own.
+bool ThreadState(Emit e, string id) {
+    for s in e.States {
+        if s.Id == id && s.Thread {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R10, N3: the pointer to a place that declares the type `held`, whose value the flow before it shows of the type `type`: of one known not `null`
+// the address of the value beside the mark of its case.
+Value | Fail Addressed(Emit e, Type type, Type held, string place, int line) {
+    pointer = PointerTo(e, type, line, "the address `&x`")
+    if type == held || Niche(e, held) != "" {
+        return Value(pointer, place, false)
+    }
+
+    return Value(pointer, Got(e, "getelementptr {Ir(held)}, ptr {place}, i32 0, i32 1"), false)
+}
+
+// R10, K7: `&Count` in a method, the address of a field of the instance by its name alone.
+Value | Fail FieldNamed(Emit e, Name n, int line) {
+    read = Load(e, n)
+    if StaticHere(e, n.Id) >= 0 {
+        return StaticPlace(line)
+    }
+
+    if ReadsUnmade(e, n.Id) || ConstantType(e, n.Id) != "" {
+        return Unsupported(line, "the address of a name a use declares or of a constant (R10, J17)")
+    }
+
+    field = InReach(e, n.Id)
+    if field < 0 {
+        return NotPlace(n.Id, line)
+    }
+
+    return FieldAddress(e, This(e), field, read.Type, line)
+}
+
+// R10, K1: `&o.In.Count` and `&this.Count`, the address of a field of an instance that a path of names reaches.
+Value | Fail MemberAddress(Emit e, Member m, int line) {
+    root = RootName(m)
+    if Find(e, root) >= 0 && IsState(e.Vars[Find(e, root)]) {
+        return Unsupported(line, "the address of a field of state outside a function (R10, R13)")
+    }
+
+    named = NamedBefore(e, NameOf(m.Target), m.Id, line)
+    fixed = named != "" && NoVariable(e, named) && e.StaticAt.ContainsKey("{named}.{m.Id}")
+    // the errors a read of the path has (V10, F9, N2)
+    read = Evaluate(e, m, NoType())
+    if fixed {
+        return StaticPlace(line)
+    }
+
+    NoProperty(e, m, line)
+    owner = OwnerRead(e, m.Target, m.Line)
+    if !IsClass(e, owner.Type) {
+        return Unsupported(line, "the address of a field of a `data` value (R10)")
+    }
+
+    return FieldAddress(e, owner, FieldIndex(TheRecord(e, TypeName(owner.Type)), m.Id), read.Type, line)
+}
+
+// K7, E4: what a property on the path gives is a call's value, and no place.
+void | Fail NoProperty(Emit e, Expr x, int line) {
+    match x {
+        Name n => {
+            if Find(e, n.Id) < 0 && PropertyOf(e, n) >= 0 {
+                return NotPlace(n.Id, line)
+            }
+        }
+        Member m => {
+            NoProperty(e, m.Target, line)
+            if PropertyIn(e, IsOwnState(e, m.Target) ? RecordType(e.Class) : ArgumentType(e, m.Target), m.Id) >= 0 {
+                return NotPlace(m.Id, line)
+            }
+        }
+        else => { }
+    }
+}
+
+// K1: the address of the field `at` of an instance, whose value the flow before it shows of the type `type`.
+Value | Fail FieldAddress(Emit e, Value owner, int at, Type type, int line) {
+    if !IsClass(e, owner.Type) {
+        return Unsupported(line, "the address of a field of a `data` value (R10)")
+    }
+
+    held = FieldsOf(e, owner.Type)[at].Type
+    return Addressed(e, type, held, FieldAt(e, owner.Type, Placement(e, owner.Type, owner.Ir), at), line)
+}
+
+// E1, V10: the errors a place has of its own whose address is not read: those of the name it starts at, of an index in it and of a path of members. A
+// place through a pointer is asked for no `raw` block here (R10).
+void | Fail PlaceErrors(Emit e, Expr place) {
+    match place {
+        Name n => OwnError(e, n)
+        Unary u => PlaceErrors(e, u.Operand)
+        Member m => {
+            PlaceErrors(e, m.Target)
+            if PathWritten(m) != "" {
+                OwnError(e, m)
+            }
+        }
+        Call c => {
+            if c.Callee == "()" || c.Callee == "[]" {
+                PlaceErrors(e, c.Args[0])
+            }
+
+            if c.Callee == "[]" {
+                OwnError(e, c.Args[1])
+            }
+        }
+        else => {
+        }
+    }
+}
+
+// R10: an offset, an integer that widens into a `long`.
+bool IsOffset(Type type) => type == LongType() || (IsInteger(type) && Widens(type, LongType()))
+
+// R10: the address `n` elements after a pointer.
+string Stepped(Emit e, Value pointer, string n) => Got(e, "getelementptr {Ir(Pointee(e, pointer.Type))}, ptr {pointer.Ir}, i64 {n}")
+
+// R10: `p[i]`, the element `i` elements after `p`, the pointer read before the index: its address, for a read and for a write.
+Value | Fail Element(Emit e, Value pointer, Expr index, int line, int at) {
+    offset = Evaluate(e, index, NoType())
+    pointee = Through(e, pointer.Type, line, "an index")
+    if offset.Type == VoidType() {
+        return Unsupported(line, "an index that is a call with no value")
+    }
+
+    NoSecret(offset.Type, line, "as the offset of a pointer")
+
+    if !IsOffset(offset.Type) {
+        return Fail(line, "type-mismatch", "an index through a pointer is an `int` or a `long`, not {Article(offset.Type)} (R10)")
+    }
+
+    NeedsRaw(e, at, "a read through a raw pointer", "R10")
+    return Value(pointee, Stepped(e, pointer, Position(e, offset)), false)
+}
+
+// R10: `p[i]`, what the element holds.
+Value | Fail ReadElement(Emit e, Call c, Value pointer) {
+    place = Element(e, pointer, c.Args[1], c.Line, c.Line)
+    return SecretRead(e, Value(place.Type, Got(e, "load {Ir(place.Type)}, ptr {place.Ir}"), false))
+}
+
+// R10, M4: the place of the field that a path of names reaches from what a pointer points to, `(*p).In.X`, whose steps are fields of `data` values
+// that are no counted block, since no pointer points to one.
+Value | Fail FieldBehind(Emit e, Value pointed, string path, int line) {
+    if path == "" {
+        return pointed
+    }
+
+    mut type = pointed.Type
+    mut owners = List<Type>()
+    mut indexes = List<int>()
+    for id in path.Split(".") {
+        if id.StartsWith("?") {
+            return Unsupported(line, "an assignment through `?.` (N5)")
+        }
+
+        if IsNullable(e, type) {
+            return Fail(line, "nullable-unchecked", "`{id}` is written through {Article(type)} without a check (N2)")
+        }
+
+        if !IsData(type) || !e.RecordAt.ContainsKey(TypeName(type)) {
+            return IsUnion(type) ? OneOfItsCases(type, line) : NoSuchMember(type, id, line)
+        }
+
+        owner = TypeName(type)
+        r = TheRecord(e, owner)
+        at = FieldIndex(r, id)
+        if at < 0 {
+            return Fail(line, "unknown-name", "{Article(type)} has no member `{id}` (V10)")
+        }
+
+        if Hidden(e, owner, r.Fields[at]) {
+            return Fail(line, "not-visible", NotVisible(e, owner, id))
+        }
+
+        SeenOnWay(e, line, id, r.Fields[at].Type)
+
+        if r.Fields[at].Body && !r.Fields[at].Mut {
+            return Fail(line, "assign-immutable", "`{id}` is a field of the body without `mut`, which its initializer alone gives (D16)")
+        }
+
+        owners.Add(type)
+        indexes.Add(at)
+        type = r.Fields[at].Type
+    }
+
+    return Value(type, WritablePath(e, e.Here, pointed.Ir, owners, indexes, false).Place, false)
+}
+
+// R10, M4: the write of a field that a path ends at after an item, the call of `[.]=` with the place and the value: `p[i].In.X = value`, a field of
+// what an element of a pointer holds, and `ps[0].X = value`, one past an item of a list or in a value an instance holds (AssignInto).
+Value | Fail FieldPastItem(Emit e, Call c) {
+    match PathStart(c.Args[0]) {
+        Call k => {
+            if k.Callee == "[]" && IsPointer(PointerPlace(e, k.Args[0])) {
+                return PointerWrite(e, Call(c.Line, "[]={FieldsAfter(c.Args[0])}", [k.Args[0], k.Args[1], c.Args[1]]), Evaluate(e, k.Args[0], NoType()))
+            }
+        }
+        else => {
+        }
+    }
+
+    AssignInto(e, c.Args[0], c.Args[1], c.Line)
+    return Value(VoidType(), "", false)
+}
+
+// R10: `*p = value`, `(*p).X = value`, `p[i] = value` and `p[i].X = value`, the place found before the value is read, as the C# emitter writes
+// it; the value is of the type the pointer points to or of its field, neither of which holds a counted reference, so that the store lets go of
+// nothing.
+Value | Fail PointerWrite(Emit e, Call c, Value pointer) {
+    mut place = pointer
+    if c.Callee.StartsWith("*=") {
+        pointee = Through(e, pointer.Type, c.Line, "`*`")
+        NeedsRaw(e, c.Line, "a write through a raw pointer", "R10")
+        place = FieldBehind(e, Value(pointee, pointer.Ir, false), After(c.Callee, 2), c.Line)
+    } else {
+        place = FieldBehind(e, Element(e, pointer, c.Args[1], c.Line, c.Line), After(c.Callee, 3), c.Line)
+    }
+
+    value = c.Args[c.Args.Count - 1]
+    read = Given(e, value, place.Type)
+    if read.Type == VoidType() {
+        return Fail(c.Line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    given = Coerce(e, read, place.Type, LineOf(value))
+    Line(e, "  store {Ir(place.Type)} {given.Ir}, ptr {place.Ir}")
+    // N9: a write through a pointer, `*p = v` and `p[i] = v`, can reach any place a call can change; EmitCall reads no `[]=` as a call
+    Unchangeable(e)
+    return Value(VoidType(), "", false)
+}
+
+// R10, R14: an operator with a pointer on a side: the comparisons of two pointers of one type, which `null` is of too (NullTest),
+// `p + n`, `n + p` and `p - n`, which count elements, and `p - q`, a `long` of them; `type-mismatch` for other operands and for the
+// arithmetic of a `void*`.
+Value | Fail PointerOperation(Emit e, string op, Value left, Value right, int line) {
+    if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+        if left.Type != right.Type {
+            return Fail(line, "type-mismatch", "`{op}` compares two pointers of one pointee type, not {Article(left.Type)} and {Article(right.Type)} (R10, T1)")
+        }
+
+        return ComparePointers(e, op, left.Ir, right.Ir)
+    }
+
+    difference = op == "-" && left.Type == right.Type
+    forward = IsPointer(left.Type) && IsOffset(right.Type)
+    swapped = op == "+" && IsPointer(right.Type) && IsOffset(left.Type)
+    if (op != "+" && op != "-") || (!difference && !forward && !swapped) {
+        return Fail(line, "type-mismatch", "`{op}` takes a pointer and an `int` or a `long`, or two pointers of one pointee type, not {Article(left.Type)} and {Article(right.Type)} (R10, T1)")
+    }
+
+    mut pointer = left
+    mut offset = right
+    if swapped {
+        pointer = right
+        offset = left
+    }
+
+    if Pointee(e, pointer.Type) == VoidType() {
+        return Fail(line, "type-mismatch", "`{op}` takes no `void*`, whose elements have no size (R14)")
+    }
+
+    if difference {
+        from = Got(e, "ptrtoint ptr {right.Ir} to i64")
+        to = Got(e, "ptrtoint ptr {left.Ir} to i64")
+        bytes = Got(e, "sub i64 {to}, {from}")
+        return Value(LongType(), Got(e, "sdiv exact i64 {bytes}, {ItemSize(e, Pointee(e, pointer.Type))}"), false)
+    }
+
+    mut n = Position(e, offset)
+    if op == "-" {
+        n = Got(e, "sub i64 0, {n}")
+    }
+
+    return Value(pointer.Type, Stepped(e, pointer, n), false)
+}
+
+// R10: two addresses compared, their order that of numbers without a sign.
+Value ComparePointers(Emit e, string op, string left, string right) {
+    test = match op {
+        "==" => "eq"
+        "!=" => "ne"
+        "<" => "ult"
+        "<=" => "ule"
+        ">" => "ugt"
+        else => "uge"
+    }
+
+    return Value(BoolType(), Got(e, "icmp {test} ptr {left}, {right}"), false)
+}
+
+// R15: `l.Pointer`, the address of the list's items, and for a list with no block an address no item stands at, of the items'
+// alignment, as the C# emitter gives it.
+Value | Fail ListPointer(Emit e, Value list, int line) {
+    item = ItemType(e, list.Type)
+    type = PointerTo(e, item, line, "`l.Pointer`")
+    NeedsRaw(e, line, "`l.Pointer`", "R15")
+    items = ItemsOf(e, list.Ir)
+    dangling = Got(e, "inttoptr i64 {Measure(e, item).Align} to ptr")
+    none = Got(e, "icmp eq ptr {list.Ir}, null")
+    return Value(type, Got(e, "select i1 {none}, ptr {dangling}, ptr {items}"), false)
+}
+
+// R14, R15: whether a callee is one of the forms of raw memory that name a type (ParseTypeCall, ParseAtom) or a write through a pointer
+// (ParsePointerWrite).
+bool IsRawForm(string callee) => callee.StartsWith("*=") || callee.StartsWith("Ptr<") || callee.StartsWith("SizeOf<") || (callee.StartsWith("List<") && (callee.EndsWith(">.FromRaw") || callee.EndsWith(">.Allocate")))
+
+// Whether a callee is a member of a type with its type arguments, `T<int>.Nope` (MemberOfTyped).
+bool IsTypedMember(string callee) => !callee.StartsWith(".") && !callee.StartsWith("?.") && callee.Contains(">.") && !IsRawForm(callee)
+
+// V10: no type with type arguments has a function that is called through its name but the ones of R15; a `static` method of a generic type is not read where it is declared.
+Fail NoTypedMember(Emit e, Call c) {
+    at = c.Callee.IndexOf(">.") ?? 0
+    return match Resolve(e, Named(c.Callee.Substring(0, at + 1)), c.Line) {
+        Fail f => f
+        Type known => Fail(c.Line, "unknown-name", "`{Written(known)}` has no member `{After(c.Callee, at + 2)}` (V10)")
+    }
+}
+
+Value | Fail RawForm(Emit e, Call c) {
+    if c.Callee.StartsWith("*=") {
+        pointer = Evaluate(e, c.Args[0], NoType())
+        return PointerWrite(e, c, pointer)
+    }
+
+    if c.Callee.StartsWith("Ptr<") {
+        return Quieted(e, PointerAt(e, c))
+    }
+
+    if c.Callee.StartsWith("SizeOf<") {
+        // R14: the bytes of a value of the type, a constant
+        type = Resolve(e, WordType(c.Callee.Substring(7, c.Callee.Bytes.Count - 8)), c.Line)
+        if type == VoidType() {
+            return Fail(c.Line, "type-mismatch", "`void` has no size: `SizeOf<void>()` names none (R14)")
+        }
+
+        PointerTo(e, type, c.Line, "`SizeOf<T>()`")
+        return Quieted(e, Value(LongType(), "{ItemSize(e, type)}", false))
+    }
+
+    owner = c.Callee.Split(">.")[c.Callee.Split(">.").Count - 1]
+    name = c.Callee.Substring(0, c.Callee.Bytes.Count - owner.Bytes.Count - 1)
+    inner = name.Substring(5, name.Bytes.Count - 6)
+    if inner == "void" {
+        return Fail(c.Line, "type-mismatch", "`void` has no size: `List<void>.{owner}` counts no items (R14, R15)")
+    }
+
+    item = Resolve(e, WordType(inner), c.Line)
+    if owner == "Allocate" {
+        return ListRoom(e, c, item, 0)
+    }
+
+    return TakenList(e, c, item, 0)
+}
+
+// M7: whether an argument has `mut` before it.
+bool Marked(Expr a) {
+    mut marked = false
+    match a {
+        Unary u => marked = u.Op == "mut"
+        else => marked = false
+    }
+
+    return marked
+}
+
+// M7: the error of the `mut` before the argument `x` of what changes nothing, a conversion or `print`.
+Fail ChangesNothing(Expr x, string what) => Fail(LineOf(x), "mut-at-call", "{what} changes nothing: no `mut` before its argument (M7)")
+
+// R14: `Ptr<T>(x)`, the pointer of the type at the address a pointer or an integer holds, which reads nothing.
+Value | Fail PointerAt(Emit e, Call c) {
+    pointee = Resolve(e, WordType(c.Callee.Substring(4, c.Callee.Bytes.Count - 5)), c.Line)
+    type = PointerTo(e, pointee, c.Line, "`Ptr<T>`")
+    x = c.Args[0]
+    if Marked(x) {
+        return Fail(LineOf(x), "mut-at-call", "a conversion changes nothing: no `mut` before its argument (M7)")
+    }
+
+    mut reach = NoType()
+    if Literal(x) {
+        reach = LongType()
+    }
+
+    v = Handed(e, Evaluate(e, x, reach))
+    if IsPointer(v.Type) {
+        NoPlainPointer(e, v.Type, pointee, c.Line)
+        return Value(type, v.Ir, false)
+    }
+
+    if v.Type == VoidType() {
+        return Unsupported(c.Line, "a pointer of a call with no value")
+    }
+
+    if !IsOffset(v.Type) {
+        return Fail(c.Line, "type-mismatch", "`Ptr<T>(x)` takes a pointer or a `long`, not {Article(v.Type)} (R14, T1)")
+    }
+
+    return Value(type, Got(e, "inttoptr i64 {Position(e, v)} to ptr"), false)
+}
+
+// R15, R19, D11: the arguments of `FromRaw`, `Allocate` and `FromPtr` after the first `skip`, by their places or by the `names` of the
+// parameters, each of its parameter's type, read in the order written and given in the parameters'.
+List<string> | Fail RawArguments(Emit e, Call c, int skip, List<Type> wanted, List<string> names) {
+    found = Matched(c.Line, ArgumentsFrom(c, skip), ParametersOf(c.Line, wanted, names), 0)
+    mut given = List<string>()
+    for name in names {
+        given.Add("")
+    }
+
+    for k in 0..<found.Args.Count {
+        x = found.Args[k]
+        at = found.Places[k]
+        Unmutated(x, names[at])
+        v = Given(e, x, wanted[at])
+        if !Assignable(e, v.Type, wanted[at]) {
+            Coerce(e, v, wanted[at], StartOf(x)) // R15, R19, T1: how the two types differ, as at any call
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        given[at] = Convert(e, v, wanted[at]).Ir
+    }
+
+    return given
+}
+
+// D11: the parameters of a member the compiler builds itself, by their types and their names.
+List<Param> ParametersOf(int line, List<Type> types, List<string> names) {
+    mut parameters = List<Param>()
+    for i in 0..<types.Count {
+        parameters.Add(Param(line, types[i], names[i], false))
+    }
+
+    return parameters
+}
+
+// The arguments of a call after its first `skip`.
+List<Expr> ArgumentsFrom(Call c, int skip) {
+    mut rest = List<Expr>()
+    for k in skip..<c.Args.Count {
+        rest.Add(c.Args[k])
+    }
+
+    return rest
+}
+
+// R15: the end of the program where a count of items, `n`, is past the largest `int`, as a refused allocation of `bytes` bytes ends it.
+void TooLong(Emit e, string n, long bytes) {
+    past = Label(e)
+    fits = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {n}, 2147483647")}, label %{past}, label %{fits}")
+    Open(e, past)
+    mut asked = n
+    if bytes > 0 {
+        asked = Got(e, "mul i64 {n}, {bytes}")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 {asked})")
+    Line(e, "  unreachable")
+    Open(e, fits)
+}
+
+// R15: `List<T>.Allocate(n)`, room for `n` items in a list's block, which `List<T>.FromRaw` takes over; a block the system refuses ends
+// the program with the bytes asked for (M9).
+Value | Fail ListRoom(Emit e, Call c, Type item, int skip) {
+    type = PointerTo(e, item, c.Line, "`List<T>.Allocate`")
+    NeedsRaw(e, c.Line, "`List<T>.Allocate`", "R15")
+    args = RawArguments(e, c, skip, [LongType()], ["n"])
+    Noted(e, c.Line, "allocation", "{Article(ListOf(TypeName(item)))}: room that `Allocate` gives")
+    asked = Asked(e)
+    items = Got(e, "call ptr {Fn(e, "std.ListAllocate.")}(i64 {args[0]}, i64 {ItemSize(e, item)}, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {items}, null"), asked)
+    return Quieted(e, Value(type, items, false))
+}
+
+// R15: `List<T>.FromRaw(p, n)`, the list of the `n` items at `p`, which takes over the block `List<T>.Allocate` gave, the one count of
+// it the caller's.
+Value | Fail TakenList(Emit e, Call c, Type item, int skip) {
+    type = PointerTo(e, item, c.Line, "`List<T>.FromRaw`")
+    NeedsRaw(e, c.Line, "`List<T>.FromRaw`", "R15")
+    args = RawArguments(e, c, skip, [type, LongType()], ["p", "n"])
+    TooLong(e, args[1], ItemSize(e, item))
+    return Value(ListOf(TypeName(item)), Got(e, "call ptr {Fn(e, "std.ListTakeOver.")}(ptr {args[0]}, i64 {args[1]})"), false)
+}
+
+// R15: `string.Allocate(n)`, room for `n` bytes in a string's block, and `string.FromRaw(p, n)`, the string of the `n` bytes at `p`,
+// which takes over that block, its count marked in its highest bit as one that holds a block.
+Value | Fail StringRaw(Emit e, Call c) {
+    NeedsRaw(e, c.Line, "`string{c.Callee}`", "R15")
+    if c.Callee == ".Allocate" {
+        room = RawArguments(e, c, 1, [LongType()], ["n"])
+        Noted(e, c.Line, "allocation", "a `string`: room that `Allocate` gives")
+        return Quieted(e, Value(PtrOf("byte"), Got(e, "call ptr {Callee(e, e.Rt.Allocate)}(i64 {room[0]})"), false))
+    }
+
+    args = RawArguments(e, c, 1, [PtrOf("byte"), LongType()], ["p", "n"])
+    TooLong(e, args[1], 0)
+    Line(e, "  call void {Callee(e, e.Rt.TakeOver)}(ptr {args[0]}, i64 {args[1]})")
+    held = Got(e, "insertvalue %kz.str undef, ptr {args[0]}, 0")
+    count = Got(e, "or i64 {args[1]}, -9223372036854775808")
+    return Value(StringType(), Got(e, "insertvalue %kz.str {held}, i64 {count}, 1"), false)
+}
+
+// T2: a number type of an operation, an integer type no narrower than `int` (T28).
+bool IsNumber(Type type) => IsInteger(type) && !IsNarrow(type)

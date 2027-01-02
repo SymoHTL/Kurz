@@ -1,0 +1,19 @@
+// expect: output
+// | hi
+// | hi
+// | 5
+// | ho 4
+// | 4
+// allow: keywords
+// rules: Q1
+
+// a query in a template reads the slots of its keyword, and its rows' names are the template's own
+keyword each_big <List<int> list> <block do> {
+    big = from x in list where x > 1
+    for y in big { do }
+    print(from x in big sum x)
+}
+
+each_big [1, 2, 3] { print("hi") }
+x = 4
+each_big [1, x] { print("ho {x}") }

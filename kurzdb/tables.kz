@@ -1,0 +1,112 @@
+// The tables of a store: each is a tree of its own, and a tree over their names says where the root of each stands. So a commit names one root for all
+// of them, and the tables of a state are all of the same commit. A name without a row has no entry, so an emptied table leaves nothing behind.
+
+// a table, and what the tree of the names says of it, a root on no page where it says nothing
+class Named(Tree Rows, PageRef Before) {
+    pub mut PageRef Said = Before
+}
+
+// The tables of a state that is held, up to its release.
+Tables ReadOnlyTables(Pages on, View v) requires on.Holds(v) => Tables(on, v.At.Root, true)
+
+// The tables of the state that `On` is making, whose tree of names has its root at `Start`. As a tree, it is made anew where that state is given up.
+class Tables(Pages On, PageRef Start, bool Fixed = false) {
+    Tree names = Tree(On, Start, Fixed)
+    mut Map<string, Named> met = Map<string, Named>()
+    // where the names were written last
+    mut PageRef stands = Start
+
+    // The table of this name, the same tree each time, so that whoever asks again sees what was changed. It has no row where the state has no such table.
+    pub Tree | IoError | Damaged Of(string name) {
+        known = met[name]
+        if known != null {
+            return known.Rows
+        }
+
+        return Met(name)
+    }
+
+    // The names of the tables, each with the page of its table's root.
+    pub Walk Names() requires Fixed => Walk(names, Bytes(), Bytes())
+
+    // the name that a row of these has
+    pub string | Damaged NameIn(Row row) {
+        return TextOf(row.Key) else {
+            NoKey => return Damaged(stands.Page, "a name of a table that is no text, here or under this one")
+        }
+    }
+
+    Tree | IoError | Damaged Met(string name) requires name.Bytes.Count <= MostBytes(On.PageBytes) {
+        found = names.Get(name.Bytes) else {
+            Missing => return Kept(name, NoPage())
+        }
+
+        if found.Count != RefBytes() || RefAt(found, 0).Page == 0L {
+            return Damaged(stands.Page, "a name of a table without the page of its root, here or under this one")
+        }
+
+        return Kept(name, RefAt(found, 0))
+    }
+
+    // Takes what stands on the page `m.Goal` or behind it for `Save` to write anew, from the place `from` on, and gives the place to go on from, or `Through`
+    // where nothing is left, the tree of the names among it.
+    pub Reached | Through | Stopped | IoError | Damaged Move(Moving m, Reached from) requires !Fixed {
+        walk = Walk(names, from.Table, Bytes())
+        while true {
+            row = walk.Next() else {
+                Missing => break
+            }
+
+            // no round goes past the table that ends it
+            if m.Left <= 0 {
+                return Reached(row.Key, Bytes())
+            }
+
+            name = TextOf(row.Key) else {
+                NoKey => return Damaged(stands.Page, "a name of a table that is no text, here or under this one")
+            }
+            table = Of(name)
+            goesOn = row.Key == from.Table
+            table.Move(m, goesOn ? from.Key : Bytes(), goesOn ? from.Behind : 0)
+            next = m.Next
+            if next != null {
+                return Reached(row.Key, next, m.Behind)
+            }
+        }
+
+        names.Move(Moving(m.Goal, int.MaxValue), Bytes())
+        return Through
+    }
+
+    // the table of this name, whose root is known to stand there
+    pub Tree Kept(string name, PageRef root) {
+        t = Named(Tree(On, root, Fixed), root)
+        met[name] = t
+        return t.Rows
+    }
+
+    // Writes each table that was changed, and the names where the root of one is another. Where it meets an error it can be asked again. The tables of a
+    // state that is held refuse it, as each of their trees does.
+    pub PageRef | Stopped | IoError | Damaged Save() {
+        for e in met {
+            t = e.Value
+            root = t.Rows.Save()
+            if root == t.Said {
+                continue
+            }
+
+            if root.Page == 0L {
+                names.Delete(e.Key.Bytes)
+            } else {
+                mut entry = Bytes()
+                PutRef(mut entry, root)
+                names.Put(e.Key.Bytes, entry)
+            }
+
+            t.Said = root
+        }
+
+        stands = names.Save()
+        return stands
+    }
+}

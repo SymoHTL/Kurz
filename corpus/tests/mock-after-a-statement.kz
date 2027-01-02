@@ -1,0 +1,17 @@
+// expect: error syntax at 15
+// rules: Y9
+
+// a `mock` stands before the other statements of its test, whose first lines would run with the real type
+class Clock() {
+    pub int Hour() => 23
+}
+
+class Morning() {
+    pub int Hour() => 8
+}
+
+test "open in the morning" {
+    clock = Clock()
+    mock Clock with Morning
+    check clock.Hour() < 20
+}

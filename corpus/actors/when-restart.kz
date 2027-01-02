@@ -1,0 +1,31 @@
+// expect: output
+// | the crash: CalleeCrashed
+// | passed at 1
+// | passed at 1
+// rules: U21, U68
+
+// a crash drops no call that waits: the new instance asks its condition anew, on its own fields
+actor Gate {
+    mut int opened = 0
+
+    pub void Pass() when opened > 0 {
+        print("passed at {opened}")
+    }
+
+    pub void Open() {
+        opened = opened + 1
+    }
+
+    pub void Break() {
+        print([1][opened + 1])
+    }
+}
+
+gate = spawn Gate() on crash restart
+send gate.Pass()
+attempt { gate.Break() } else {
+    Crashed c => print("the crash: {c.Reason.Kind}")
+}
+
+gate.Open()
+gate.Pass()

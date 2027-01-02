@@ -1,0 +1,28 @@
+// expect: output
+// | A#1
+// | A#1
+// | shown
+// | shown
+// rules: T19
+
+// a limit whose one method is `string Text()` is met by the text a value has, an actor's reference by the one `print` gives, and the
+// call through it is no message; a call on the reference itself, and one through the interface, is
+
+interface Shown {
+    string Text()
+}
+
+actor A : Shown {
+    pub string Text() => "shown"
+}
+
+string Of<T : Shown>(T x) => x.Text()
+
+string Asked<T : Shown>(T x, A it) => it.Text()
+
+a = spawn A()
+Shown s = a
+print(Of(a))
+print(a)
+print(Asked(a, a))
+print(s.Text())

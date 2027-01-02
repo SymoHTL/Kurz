@@ -1,0 +1,15 @@
+// expect: output
+// | User { Name = Ada, Role = guest, City = Graz }
+// | User { Name = ?, Role = guest, City = Vienna }
+// rules: T33
+
+data User(string Name, string Role = "guest", string City = "Vienna")
+
+// A field that the map does not hold takes its default value, and one without a default a text of its own
+T Read<T>(Map<string, string> known) => T.Make(f => known[f.Name] ?? (f.HasDefault ? f.Default : "?"))
+
+mut written = Map<string, string>()
+written["Name"] = "Ada"
+written["City"] = "Graz"
+print(Read<User>(written))
+print(Read<User>(Map<string, string>()))

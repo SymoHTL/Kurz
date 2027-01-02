@@ -1,0 +1,17 @@
+// expect: output
+// | 4 6
+// rules: K7
+
+// Where the type has a function and a value of it a method of the one name, the name before it is the field, `Price.Plus()`, and the type's
+// own function is reached outside the class, where C# would let the arguments choose between the two.
+data Price(int Cents) {
+    pub int Plus() => Cents + 1
+
+    pub static int Plus(int cents) => cents + 1
+}
+
+class Order(Price Price) {
+    pub int Next() => Price.Plus()
+}
+
+print("{Order(Price(3)).Next()} {Price.Plus(5)}")

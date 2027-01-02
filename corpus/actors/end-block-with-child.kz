@@ -1,0 +1,65 @@
+// expect: output
+// | outer 2
+// | inner 1
+// | the child of the inner block is through
+// | end
+// rules: U13
+
+// The end of the outer block asks for the end of `middle` while the inner block of its message runs. The inner block's code then returns
+// while the child it made still runs its message: the end of that child is asked for by the thread that runs the inner block, which waits
+// for no hold of its own there. Each message goes on to its end, since nothing in it waits for a connection
+actor Steps {
+    mut int reached = 0
+
+    pub void Reach(int step) {
+        reached = step
+    }
+
+    pub int Reached() => reached
+}
+
+void Wait(Steps of, int step) {
+    while of.Reached() < step {
+        Environment.Sleep(2ms)
+    }
+}
+
+actor Slow(Steps Seen) {
+    pub void Work() {
+        Seen.Reach(1)
+        Wait(Seen, 3)
+        print("the child of the inner block is through")
+        Seen.Reach(4)
+    }
+}
+
+actor Middle(Steps Seen) {
+    pub void Go() {
+        inner = attempt {
+            slow = spawn Slow(Seen)
+            send slow.Work() // which tells that it runs, so that the outer block ends only then
+            Wait(Seen, 2) // the outer block has ended, and with it the end of this actor was asked for
+            return 1
+        } else {
+            Crashed c => -1
+        }
+
+        print("inner {inner}")
+        Seen.Reach(3)
+    }
+}
+
+steps = spawn Steps()
+outer = attempt {
+    middle = spawn Middle(steps)
+    send middle.Go()
+    Wait(steps, 1)
+    return 2
+} else {
+    Crashed c => -2
+}
+
+print("outer {outer}")
+steps.Reach(2)
+Wait(steps, 4)
+print("end")

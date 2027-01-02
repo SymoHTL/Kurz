@@ -1,0 +1,9 @@
+// expect: error redeclared at 5
+// rules: V9, T35
+
+// `{N}` would have two values
+void Say<const int N, const int N>(string text) {
+    print("{text} {N}")
+}
+
+Say<1, 2>("a")

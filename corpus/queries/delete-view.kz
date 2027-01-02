@@ -1,0 +1,7 @@
+// expect: error syntax at 6
+// rules: Q9
+
+mut xs = [1, 2]
+// a parallel view has no rows to change: `delete` stands in a query over the list itself
+from x in xs.Parallel() where x > 1 delete
+print(xs)

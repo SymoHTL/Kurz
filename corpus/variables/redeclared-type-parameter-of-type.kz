@@ -1,0 +1,9 @@
+// expect: error redeclared at 6
+// rules: V9
+
+// `T` is the box's already, so that no name means two types in one body
+class Box<T>(T Item) {
+    pub T Put<T>(T other) => other
+}
+
+print(Box(1).Item)

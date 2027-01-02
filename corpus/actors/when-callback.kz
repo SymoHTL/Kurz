@@ -1,0 +1,36 @@
+// expect: output
+// | passed
+// rules: U68
+
+// two statements of one `parallel` block call back the actor that waits for the block: the call held back is asked again after the other one opened the gate
+actor Gate {
+    mut bool open = false
+
+    pub string Pass() when open => "passed"
+
+    pub void Open() {
+        open = true
+    }
+
+    pub string Both(Caller one, Caller two) {
+        me = this
+        parallel {
+            said = one.Pass(me)
+            two.Open(me)
+        }
+
+        return said
+    }
+}
+
+actor Caller {
+    pub string Pass(Gate gate) => gate.Pass()
+
+    pub void Open(Gate gate) {
+        Environment.Sleep(20ms)
+        gate.Open()
+    }
+}
+
+top = spawn Gate()
+print(top.Both(spawn Caller(), spawn Caller()))

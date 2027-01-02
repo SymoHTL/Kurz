@@ -1,0 +1,27 @@
+// expect: output
+// | 9
+// | abc
+// | Pair { One = a, Two = 1 }
+// rules: F20
+
+T Largest<T>(List<T> of, T least, (T, T) => bool above) {
+    T Pick(T a, T b, bool first) => first ? a : b
+    U Other<U>(U one, T two) => one
+
+    mut top = least
+    for x in of {
+        top = Pick(x, top, above(x, top))
+    }
+    return Other(top, least)
+}
+
+data Pair<A, B>(A One, B Two) {
+    pub Pair<B, A> Turned() {
+        Pair<B, A> Of(B b, A a) => Pair(b, a)
+        return Of(Two, One)
+    }
+}
+
+print(Largest([3, 9, 4], 0, (a, b) => a > b))
+print(Largest(["b", "abc"], "", (a, b) => a.Bytes.Count > b.Bytes.Count))
+print(Pair(1, "a").Turned())

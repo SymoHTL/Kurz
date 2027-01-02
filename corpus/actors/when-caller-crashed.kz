@@ -1,0 +1,57 @@
+// expect: output
+// | gone
+// | served 1
+// rules: U68, U20
+
+// a call held back runs once its condition holds, also where the actor that made it has crashed: its answer goes nowhere
+actor Pool {
+    mut int free = 0
+    mut int served = 0
+
+    pub int Take() when free > 0 {
+        free = free - 1
+        served = served + 1
+        return served
+    }
+
+    pub void Give() {
+        free = free + 1
+    }
+
+    pub int Served() => served
+}
+
+actor Friend {
+    pub int Back(Taker from) {
+        // time for the other statement's call to reach the pool
+        Environment.Sleep(100ms)
+        return from.Fall()
+    }
+}
+
+actor Taker(Pool pool, Friend friend) {
+    pub int Go() {
+        me = this
+        shared = pool
+        other = friend
+        parallel {
+            a = shared.Take()
+            b = other.Back(me)
+        }
+
+        print("took {a}")
+        return a + b
+    }
+
+    pub int Fall() {
+        throw "fall"
+    }
+}
+
+pool = spawn Pool()
+taker = spawn Taker(pool, spawn Friend())
+attempt { print("{taker.Go()}") } else {
+    Crashed => print("gone")
+}
+pool.Give()
+print("served {pool.Served()}")

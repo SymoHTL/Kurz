@@ -1,0 +1,6 @@
+// expect: error redeclared at 4
+// rules: H15
+
+data BinaryError(string Text)
+
+print(1)

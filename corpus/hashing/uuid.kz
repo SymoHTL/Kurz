@@ -1,0 +1,22 @@
+// expect: output
+// | version 7, variant 2
+// | true
+// | version 4, variant 2
+// | false
+// | 36
+// rules: H12
+
+string Marks(Uuid id) => "version {id.High >> 12 & 15UL}, variant {id.Low >> 62}"
+
+// a new id starts with the time, so that a later one stands behind it
+first = Uuid.New()
+Environment.Sleep(2ms)
+second = Uuid.New()
+print(Marks(first))
+print(first < second)
+
+// a random one tells nothing of when it was made
+random = Uuid.NewRandom()
+print(Marks(random))
+print(random == Uuid.NewRandom())
+print("{random}".Bytes.Count)

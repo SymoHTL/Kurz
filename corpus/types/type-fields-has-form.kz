@@ -1,0 +1,13 @@
+// expect: error syntax at 9
+// rules: T33
+
+data KeyAttribute : Attribute
+data User([Key] int Id, string Name)
+
+void Show<T>() {
+    for f in T.Fields {
+        print(f.Has("Key"))
+    }
+}
+
+Show<User>()

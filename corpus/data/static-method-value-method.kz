@@ -1,0 +1,8 @@
+// expect: error static-mismatch at 8
+// rules: D16
+
+data Money(int Cents) {
+    pub int Units() => Cents / 100
+}
+
+print(Money.Units())

@@ -1,0 +1,9 @@
+// expect: throws contract-failed at 5
+// | 2
+// rules: I2
+
+int Half(int n) ensures result * 2 == n => n / 2
+
+print(Half(4))
+print(Half(3))
+print("after")

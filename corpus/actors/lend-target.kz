@@ -1,0 +1,10 @@
+// expect: error lend-target at 7
+// rules: U71
+
+class Desk {
+    mut List<int>? lent = null
+
+    pub int Lend() => attempt lend lent { 1 } else {
+        Crashed => 0
+    }
+}

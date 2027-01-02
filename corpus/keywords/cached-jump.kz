@@ -1,0 +1,17 @@
+// expect: error cached-jump at 10
+// rules: J16
+
+// the body gives the cache its value, and a `return` would leave it with none
+cache users<int, string> for 5min
+
+string Name(int id) {
+    return cached users[id] {
+        if id < 0 {
+            return "none"
+        }
+
+        "user {id}"
+    }
+}
+
+print(Name(1))

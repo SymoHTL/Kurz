@@ -1,0 +1,248 @@
+// ---- logging (chapter 17) -------------------------------------------------------------------------------------------------------
+
+// P1, P3: the place of a level among the six, from the lowest, each the name of a function of `Log`; -1 for another name.
+int LogLevel(string name) {
+    names = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"]
+    for i in 0..<names.Count {
+        if names[i] == name {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// P1: whether the tokens at `at` are the callee of a log call, `Log.Information`, with no `.` before `Log`, which would name a member.
+bool StartsLog(List<Token> tokens, int at) {
+    if at < 0 || at + 2 >= tokens.Count || !IsWord(tokens[at], "Log") || !IsSign(tokens[at + 1], ".") {
+        return false
+    }
+
+    return LogLevel(tokens[at + 2].Text) >= 0 && (at == 0 || !IsSign(tokens[at - 1], "."))
+}
+
+// P4, P5: marks the file as one whose program reads `KURZ_LOG` at its start where a log call stands at the cursor, as the parser reads it, since
+// the start stands before every function that could hold one. A call on a member of the
+// program's own that is named `Log` and has a method named as a level is, so that its program reads `KURZ_LOG` and says so where the
+// setting is no filter, though it logs nothing.
+void MarkLog(Cursor c) {
+    if StartsLog(c.Tokens, c.Pos) {
+        words = c.Words
+        words.Logs = true
+    }
+}
+
+// P2: a string literal in parentheses as the one argument of a log call, which the C# compiler refuses with `log-template` and the tree,
+// which keeps no parentheses, cannot tell from the literal.
+void | Fail NoWrapped(Expr argument) {
+    if IsTemplateText(argument) {
+        return Fail(LineOf(argument), "log-template", "the template of a log call is a string literal, whose holes name the fields of the line (P2)")
+    }
+}
+
+// L6: whether an expression is a string literal, with holes or without.
+bool IsTemplateText(Expr x) {
+    mut found = false
+    match x {
+        Str => found = true
+        Interp => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// P4, P5: `KURZ_LOG` read before the first statement, which the runtime's `LogFilter` keeps or refuses, and the lowest level a call site
+// may be on at, as the C# emitter's `EmitLogStart` reads them.
+void LogStart(Emit e) {
+    level = Setting(e, "KURZ_LOG")
+    UseLowest(e)
+    Line(e, "  store i32 {Got(e, "call i32 {Fn(e, "rt.common.LogFilter.")}({level})")}, ptr @kz.log.lowest")
+}
+
+// P1, K7: whether a name that holds functions of the library, `Log` or `Environment`, is before a member a property of the type whose method is read,
+// which stands before the name every file sees, as a field in reach does (InReach).
+bool PropertyBefore(Emit e, string id) => IsLibraryWord(id) && e.Initializing < 0 && !InStatic(e) && Find(e, id) < 0 && PropertyIn(e, RecordType(e.Class), id) >= 0
+
+// K7: whether such a name stands in a field's default of a type that has a property of the name, where it is `unknown-name`, as it is alone.
+bool PropertyAhead(Emit e, string id) => IsLibraryWord(id) && e.Initializing >= 0 && Find(e, id) < 0 && PropertyIn(e, RecordType(e.Class), id) >= 0
+
+// P1, K7: whether `Log` stands in a field's default of a type that has a property of the name or a field of it that the default does not
+// reach, where the name before a member is `unknown-name`, as it is alone.
+bool LogAhead(Emit e, Expr log) => e.Initializing >= 0 && (FieldIndex(TheRecord(e, e.Class), "Log") >= 0 || PropertyOf(e, log) >= 0)
+
+// The word of the lowest level, which the runtime's object defines, and its text where that is joined.
+void UseLowest(Emit e) {
+    if e.Rt.Object != "" {
+        Use(e, "kz.log.lowest", "@kz.log.lowest = external global i32")
+    }
+}
+
+// P1, P2: `Log.Information("Paid {order.Id}")`, as the C# checker's `CheckLogFunction` reads it: a member that names no level is
+// `unknown-name` (V10), one argument that is no string literal is `log-template`, whatever its name, and any other count of arguments, or
+// another name than `template`, is `argument-mismatch` (D11). P3: the call site is off where its level is below the lowest the filter
+// turns on, or where its own word says so, 1 where it is off and 2 where it is on, which the runtime's `LogEnabled` gives it the first time
+// it is reached past the first test, as the C# emitter's `EmitLog` writes it. Only a site that is on runs the holes, in a region of its
+// own, and what they show of a path holds past them only where it held before (N3).
+Value | Fail LogCall(Emit e, Call m) {
+    if LogAhead(e, m.Args[0]) {
+        return Fail(LineOf(m.Args[0]), "unknown-name", "`Log` is a member of `{e.Class}` that a field's default does not reach (K7, P1, V10)")
+    }
+
+    id = After(m.Callee, 1)
+    level = LogLevel(id)
+    if level < 0 {
+        return Fail(m.Line, "unknown-name", "`Log` has no function `{id}`: its functions are named after the levels, `Trace` to `Critical` (P1, V10)")
+    }
+
+    template = LogTemplate(m)
+    e.CountAt["log sites"] = (e.CountAt["log sites"] ?? 0) + 1
+    state = "@\"stage1.log.{e.CountAt["log sites"] ?? 0}\""
+    Global(e, "{state} = internal global i8 0\n")
+    UseLowest(e)
+    check = Label(e)
+    unread = Label(e)
+    runs = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sge i32 {level}, {Got(e, "load i32, ptr @kz.log.lowest")}")}, label %{check}, label %{done}")
+    Open(e, check)
+    Line(e, "  switch i8 {Got(e, "load i8, ptr {state}")}, label %{unread} [ i8 1, label %{done} i8 2, label %{runs} ]")
+    Open(e, unread)
+    category = Constant(e, LogCategory(e, m.Line))
+    enabled = Got(e, "call i1 {Fn(e, "rt.common.LogEnabled.")}(%kz.str {category}, i32 {level})")
+    Line(e, "  store i8 {Got(e, "select i1 {enabled}, i8 2, i8 1")}, ptr {state}")
+    Line(e, "  br i1 {enabled}, label %{runs}, label %{done}")
+    Open(e, runs)
+    before = e.Known
+    Enter(e)
+    LogWritten(e, template, level, category)
+    e.Known = Common(before, e.Known)
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(VoidType(), "", false)
+}
+
+// P2: the template of a log call, its one argument.
+Expr | Fail LogTemplate(Call m) {
+    mut given = List<Expr>()
+    for k in 1..<m.Args.Count {
+        given.Add(m.Args[k])
+    }
+
+    if given.Count == 1 {
+        bare = Nameless(given[0])
+        WordedTemplate(bare, m.Line)
+
+        if IsTextOfUses(bare) {
+            return Unsupported(LineOf(bare), "a use of a keyword in a hole of the template of a log call (P2, J11)")
+        }
+
+        if !IsTemplateText(bare) {
+            return Fail(LineOf(bare), "log-template", "the template of a log call is a string literal, whose holes name the fields of the line (P2)")
+        }
+    }
+
+    mut parameters = List<Param>()
+    parameters.Add(Param(m.Line, StringType(), "template", false))
+    return Matched(m.Line, given, parameters, 0).Args[0]
+}
+
+// M7, U12: the error of a template of a log call after `mut` or `move`, which its parameter is not written; one after `copy` is not read.
+void | Fail WordedTemplate(Expr a, int line) {
+    match a {
+        Unary u => {
+            if u.Op == "mut" {
+                return Fail(line, "mut-at-call", "the parameter `template` is not `mut`: no `mut` before the argument (M7)")
+            }
+        }
+        Call c => {
+            if c.Callee == "move " {
+                return Fail(line, "move-at-call", "the argument 1 of a log call is written `move`, whose parameter is not; at a call that is no message, `move` stands before an argument of a parameter written `move` alone (U12)")
+            }
+
+            if c.Callee.StartsWith("copy ") {
+                return Unsupported(line, "a template of a log call after `copy` (P2)")
+            }
+        }
+        else => return
+    }
+}
+
+// P6, P7: the category of a log call: the name of the type whose member holds it, without its type arguments, and else the name of the
+// line's file, without its folder and `.kz`.
+string LogCategory(Emit e, int line) {
+    if e.Class != "" {
+        return Stem(e.Class)
+    }
+
+    parts = e.Files[PartAt(e.Files, line)].Path.Replace("\\", "/").Split("/")
+    file = parts[parts.Count - 1]
+    if file.EndsWith(".kz") {
+        return file.Substring(0, file.Bytes.Count - 3)
+    }
+
+    return file
+}
+
+// P2, P7: the line of a call site that is on: each hole run once, in its order, its value a piece of the message, as an interpolation
+// makes it (L6), and of a field, ` name=value`, a `string` in quotes (the runtime's `LogQuoted`), then the wall clock and the runtime's
+// `LogLine`, as the C# emitter's `EmitLogLine` writes it. The message takes the format of a hole and the field the value's own text (X13).
+void | Fail LogWritten(Emit e, Expr template, int level, string category) {
+    mut message = ""
+    mut fields = Constant(e, "")
+    match template {
+        Str s => message = Constant(e, s.Value)
+        Interp s => {
+            mut pieces = List<Piece>()
+            mut values = List<Piece>()
+            for p in s.Parts {
+                if !p.Hole {
+                    pieces.Add(Piece(Constant(e, string.FromUtf8Lossy(p.Text)), false, false))
+                    continue
+                }
+
+                h = HoleOf(e, p)
+                shown = HolePiece(e, p, h)
+                pieces.Add(shown)
+                values.Add(Piece(Constant(e, " {string.FromUtf8Lossy(p.Text).Trim()}="), false, false))
+                values.Add(LogField(e, p, h, shown))
+            }
+
+            message = LogMessage(e, s, pieces)
+            fields = Joined(e, values)
+            Loose(e, Value(StringType(), fields, false))
+        }
+        else => message = ""
+    }
+
+    now = WallNow(e)
+    Line(e, "  call void {Fn(e, "rt.common.LogLine.")}(i32 {level}, %kz.str {category}, %kz.str {message}, %kz.str {fields}, i64 {now.Ir})")
+}
+
+// P7, X13: the value of a field of a line, the piece of the message where the hole has no format.
+Piece | Fail LogField(Emit e, Part p, HoleValue h, Piece shown) {
+    mut own = shown
+    if p.Formatted {
+        own = HolePiece(e, p with { Formatted = false }, h)
+    }
+
+    if h.Written.Type == StringType() {
+        quoted = Got(e, "call %kz.str {Fn(e, "rt.common.LogQuoted.")}(%kz.str {own.Ir})")
+        Loose(e, Value(StringType(), quoted, false))
+        return Piece(quoted, false, false)
+    }
+
+    return own
+}
+
+// The message of a line: one hole's text itself, where that is all the template holds and no number, and else the pieces in one text.
+string LogMessage(Emit e, Interp s, List<Piece> pieces) {
+    if pieces.Count == 1 && !pieces[0].Number {
+        return pieces[0].Ir
+    }
+
+    joined = InOne(e, s, pieces)
+    Loose(e, Value(StringType(), joined, false))
+    return joined
+}

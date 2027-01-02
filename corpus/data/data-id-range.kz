@@ -1,0 +1,7 @@
+// expect: error data-id at 5
+// rules: D26
+
+// the numbers of fields start at 1
+data User([DataId(Number: 0)] int Id)
+
+print(User(1).Id)

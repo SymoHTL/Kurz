@@ -1,0 +1,6 @@
+// expect: error syntax at 6
+// rules: Q8
+
+xs = [1, 2]
+// `all` takes a condition on the row, and after `select` no name stands for it
+print(from x in xs select x * 2 all x > 1)

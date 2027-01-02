@@ -1,0 +1,9 @@
+// expect: error syntax at 8
+// rules: J14
+
+// a body with no value beside a fallback that is a value on its own, at a use as a statement: the value is no statement, at its line
+retry 2 {
+    print(1)
+} else {
+    5
+}

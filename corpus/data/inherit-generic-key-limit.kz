@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 8
+// rules: M9, T19
+
+data Plain(int N)
+
+data Sub<U>(U X) : Plain // `U: Key` is what a key of the base asks for, whatever values the program makes
+
+mut m = Map<Plain, int>()
+m[Plain(1)] = 1
+print(m.Count)

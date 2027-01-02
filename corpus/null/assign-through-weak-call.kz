@@ -1,0 +1,26 @@
+// expect: error nullable-unchecked at 24
+// rules: N9, R3
+
+// the value of a write runs before the way to its place is read, and a call in it can free the instance a `weak` reference names, so
+// that the write is one through a reference nothing shows not null; the call runs into a variable before the test, or the write goes
+// through a strong reference, which holds the instance
+class Till {
+    pub mut int Count = 0
+}
+
+int Next(int n) => n + 1
+
+till = Till()
+weak Till? near = till
+next = Next(4)
+if near != null {
+    near.Count = next
+}
+if near != null {
+    strong = near
+    strong.Count = Next(strong.Count)
+}
+if near != null {
+    near.Count = Next(1)
+}
+print(till.Count)

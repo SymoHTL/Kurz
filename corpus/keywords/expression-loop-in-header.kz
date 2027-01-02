@@ -1,0 +1,19 @@
+// expect: output
+// | 4
+// allow: keywords
+// rules: J11, C11
+
+// the block of a use in an `if`'s condition is a block of its own, in which a `loop` stands as a value
+keyword orZero <block body> {
+    body
+    0
+}
+
+mut left = 0
+if orZero {
+    left = loop {
+        break 4
+    }
+} == 0 {
+    print(left)
+}

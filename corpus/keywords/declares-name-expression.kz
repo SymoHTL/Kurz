@@ -1,0 +1,17 @@
+// expect: output
+// | 3
+// | 5
+// allow: keywords
+// rules: J17
+
+keyword twice <name n> from <int start> {
+    n = start * 2
+    n + 1
+}
+
+// a use as an expression of a template that declares a name slot gives its value, and its name slot is a variable of the use's
+// block, so `other` stays a name the top-level code declares after it
+x = twice other from 1
+print(x)
+other = 5
+print(other)

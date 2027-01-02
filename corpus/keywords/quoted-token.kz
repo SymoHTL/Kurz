@@ -1,0 +1,15 @@
+// expect: output
+// | 6
+// | x
+// allow: keywords
+// rules: J2, J3
+
+// `"["` and `"]"` are quoted tokens, which a use writes bare
+keyword at "[" <int i> "]" <block body> {
+    print(i * 2)
+    body
+}
+
+at [3] {
+    print("x")
+}

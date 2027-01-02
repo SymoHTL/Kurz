@@ -1,0 +1,11 @@
+// expect: error closed-made at 11
+// rules: K21
+
+closed class Shape
+class Circle(int R) : Shape()
+
+void Draw(Shape s) {
+    print("drawn")
+}
+
+Draw(Shape())

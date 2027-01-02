@@ -1,0 +1,12 @@
+// expect: output
+// | 3
+// | 2
+// rules: Z9
+
+// the item type of the view is a type parameter of the function
+int Count<T>(List<T> items) => from i in items.Parallel() count
+
+List<T> All<T>(List<T> items) => from i in items.Parallel()
+
+print(Count([1, 2, 3]))
+print(All(["a", "b"]).Count)

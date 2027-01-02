@@ -1,0 +1,10 @@
+// expect: error no-bytes at 10
+// rules: H15
+
+class Door {
+    pub mut int Opened = 0
+}
+
+data House([DataId(Number: 1)] Door Front)
+
+print(Binary.Write(House(Door())))

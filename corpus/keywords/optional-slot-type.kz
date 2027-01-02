@@ -1,0 +1,17 @@
+// expect: error type-mismatch at 15
+// allow: keywords
+// rules: J2, J5
+
+void idle(int gap) {
+    print("idle {gap}")
+}
+
+keyword hold <int total> [idle <int gap>] <block body> {
+    print("total {total}")
+    [idle(gap)]
+    body
+}
+
+hold 5 idle "two" {
+    print("a")
+}

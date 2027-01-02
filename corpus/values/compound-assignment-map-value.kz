@@ -1,0 +1,6 @@
+// expect: error nullable-unchecked at 5
+// rules: M12
+
+mut counts = Map<string, int>()
+counts["a"] += 1
+print(counts)

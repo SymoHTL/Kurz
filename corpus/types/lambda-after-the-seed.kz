@@ -1,0 +1,14 @@
+// expect: error narrowing-conversion at 14
+// rules: T27, T7
+
+// the seed `0` makes `A` an `int` before the lambda is read, so the `long` its body gives does not fit; `0L` does
+A Fold<T, A>(List<T> items, A seed, (A, T) => A next) {
+    mut sum = seed
+    for item in items {
+        sum = next(sum, item)
+    }
+    return sum
+}
+
+sizes = [5L, 7L]
+print(Fold(sizes, 0, (sum, size) => sum + size))

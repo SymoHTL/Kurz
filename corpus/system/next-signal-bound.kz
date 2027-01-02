@@ -1,0 +1,22 @@
+// expect: throws call-timeout at 21
+// | 1
+// | 2
+// rules: S37
+
+// the call parks the code that waits, here the top-level code, and the other actors go on; it ends with a deadline around it
+actor Other {
+    mut int n = 0
+
+    pub void Prints() {
+        n = n + 1
+        print(n)
+    }
+}
+
+other = spawn Other()
+send other.Prints()
+send other.Prints()
+within 200ms {
+    // no signal comes
+    print(Environment.NextSignal())
+}

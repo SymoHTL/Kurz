@@ -1,0 +1,15 @@
+// expect: error type-mismatch at 15
+// rules: T18
+
+// `==` takes no value of a union with a `void` case, which holds no value to compare
+data NotFound
+
+void | NotFound Remove(int id) {
+    if id < 0 {
+        return NotFound
+    }
+}
+
+void | NotFound a = Remove(1)
+void | NotFound b = Remove(2)
+print(a == b)

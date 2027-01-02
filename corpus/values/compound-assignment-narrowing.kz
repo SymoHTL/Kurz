@@ -1,0 +1,7 @@
+// expect: error narrowing-conversion at 6
+// rules: M12
+
+mut byte b = 250
+i = 5
+b += i
+print(b)

@@ -1,0 +1,8 @@
+// expect: error redeclared at 4
+// rules: V9
+
+void Say<T, T>(T text) {
+    print(1)
+}
+
+Say<string, string>("a")

@@ -1,0 +1,25 @@
+// expect: output
+// | true false
+// | Closed
+// | 2
+// rules: K7
+
+// In a method of a `data` type with a field `Status Status`, `Status.Open` is the value of the enum, since no value of it has a member
+// `Open`, and `Status` alone is the field.
+enum Status { Open, Closed }
+
+data Order(Status Status) {
+    pub bool IsOpen() => Status == Status.Open
+
+    pub Order Close() => this with { Status = Status.Closed }
+
+    pub int Place() => match Status {
+        Status.Open => 1
+        Status.Closed => 2
+    }
+}
+
+o = Order(Status.Open)
+print("{o.IsOpen()} {o.Close().IsOpen()}")
+print(o.Close().Status)
+print(o.Close().Place())

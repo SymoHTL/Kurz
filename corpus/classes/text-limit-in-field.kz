@@ -1,0 +1,40 @@
+// expect: output
+// | 1
+// | 2
+// | 5
+// | 7
+// rules: A10, T19
+
+// a type argument meets the limit by its text alone where a field, a parameter of a class and a method of an interface write the
+// type, before the declarations of the limit and of the type or after them
+data Line(Box<int> Of, Cell<Dot> To)
+
+class Row(Box<int> first) {
+    Box<int> last = Box(5)
+
+    pub int First() => first.Value
+    pub int Last() => last.Value
+}
+
+interface Maker {
+    Box<int> Make()
+}
+
+class Sevens : Maker {
+    pub Box<int> Make() => Box(7)
+}
+
+interface Texty {
+    string Text()
+}
+
+data Box<T: Texty>(T Value)
+class Cell<T: Texty>(T Item)
+data Dot(int X)
+
+print(Line(Box(1), Cell(Dot(4))).Of.Value)
+row = Row(Box(2))
+print(row.First())
+print(row.Last())
+Maker maker = Sevens()
+print(maker.Make().Value)

@@ -1,0 +1,14 @@
+// expect: error syntax at 11
+// allow: keywords
+// rules: J11
+
+// a use as an expression whose template ends in a call with no value is a `void` success used as a value (O10)
+keyword hi <block body> {
+    body
+    print(1)
+}
+
+x = hi {
+    print(2)
+}
+print(x)

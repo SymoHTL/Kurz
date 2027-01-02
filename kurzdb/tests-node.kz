@@ -1,0 +1,379 @@
+// What a node in memory has of its page's bytes. That a tree of them says what a list says is held in `tests-tree.kz`.
+
+Bytes NumberedKey(int n) => [byte(n >> 8), byte(n & 255)]
+
+// The page of a node with these entries, each put into a new one.
+Bytes PageAnew(Node node) {
+    made = Node(node.Leaf)
+    for i in 0..<node.Count {
+        if node.Leaf {
+            made.Insert(i, node.Key(i), node.Value(i))
+        } else {
+            made.InsertChild(i, node.Key(i), node.ChildAt(i))
+        }
+    }
+
+    return made.Content()
+}
+
+// What is wrong with a node: its page is the one that its entries give in their order, and `Size` is the bytes that these take of it.
+string AsMade(Node node) {
+    page = node.Content()
+    anew = PageAnew(node)
+    if anew.Count != node.Size {
+        return "{anew.Count} bytes, and it says {node.Size}"
+    }
+
+    // one that was read has the zeros behind them too
+    return page == Filled(anew, page.Count) ? "" : "another page than its entries give"
+}
+
+// one on pages of its own has as many bytes in the leaf as every fourth of the others
+LeafValue ValueInLeaf(Draws draws) {
+    apart = draws.Below(4) == 0
+    return LeafValue(LongOf(draws, apart || draws.Below(4) == 0 ? ApartBytes() : draws.Below(50)), apart)
+}
+
+// A leaf or a branch changed by draws, against lists of its entries: "" where they agree after each change.
+string | Damaged ChangedBy(uint seed, bool leaf) {
+    draws = Draws(seed)
+    mut keys = List<Bytes>()
+    mut values = List<LeafValue>()
+    mut children = List<Child>()
+    mut node = Node(leaf)
+    for n in 0..<400 {
+        what = keys.Count == 0 ? 0 : draws.Below(6)
+        i = keys.Count == 0 ? 0 : draws.Below(keys.Count)
+        value = ValueInLeaf(draws)
+        child = OnPage(PageRef(long(n), uint(n)))
+        if what <= 1 {
+            key = NumberedKey(draws.Below(60000))
+            at = node.From(key)
+            if at == keys.Count || keys[at] != key {
+                keys.Insert(at, key)
+                values.Insert(at, value)
+                children.Insert(at, child)
+                if leaf {
+                    node.Insert(at, key, value)
+                } else {
+                    node.InsertChild(at, key, child)
+                }
+            }
+        } else if what == 2 {
+            keys.RemoveAt(i)
+            values.RemoveAt(i)
+            children.RemoveAt(i)
+            node.RemoveAt(i)
+        } else if what == 3 {
+            values[i] = value
+            children[i] = child
+            if leaf {
+                node.SetValue(i, value)
+            } else {
+                node.SetChild(i, child)
+            }
+        } else if what == 4 && keys.Count > 3 {
+            // what one of the two halves has goes behind the other again
+            other = node.Cut(i)
+            said = other.Count == keys.Count - i && AsMade(node) == "" ? AsMade(other) : "a half with other entries"
+            if said != "" {
+                return "change {n}: {said}"
+            }
+
+            node.Append(other, 0)
+        } else if what == 5 && keys.Count > 1 {
+            // as its page has it, the smallest one that takes it or one with much room
+            page = node.Content()
+            least = page.Count > 4096 ? page.Count : 4096
+            node = NodeOf(Filled(page, draws.Below(2) == 0 ? least : 32768), 1L)
+        }
+
+        if node.Count != keys.Count {
+            return "change {n}: {node.Count} entries for {keys.Count}"
+        }
+
+        for k in 0..<keys.Count {
+            if node.Key(k) != keys[k] || !(leaf ? node.Value(k) == values[k] : node.ChildAt(k) == children[k]) {
+                return "change {n}: another entry {k}"
+            }
+        }
+
+        said = AsMade(node)
+        if said != "" {
+            return "change {n}: {said}"
+        }
+    }
+
+    return ""
+}
+
+test "a node says of its entries what a list says, and its page has them in their order" {
+    for seed in 1..6 {
+        for leaf in [true, false] {
+            check((ChangedBy(uint(seed), leaf) else {
+                Damaged d => d.Why
+            }) == "")
+        }
+    }
+}
+
+test "what a node was changed from does not pile up in memory" {
+    leaf = Node(true)
+    for i in 0..<20 {
+        leaf.Insert(i, NumberedKey(i), LeafValue(LongOf(Draws(uint(i)), 40), false))
+    }
+
+    mut most = 0
+    for n in 0..<2000 {
+        leaf.SetValue(n % 20, LeafValue(LongOf(Draws(uint(n)), 40 + n / 20 % 2), false))
+        most = leaf.Held.Count > most ? leaf.Held.Count : most
+    }
+
+    check(leaf.Size == NodeHead() + 20 * 49)
+    // and not the 90,000 of all the changes
+    check(most > 5000 && most <= 2 * leaf.Size + 4096 + 47)
+    check(AsMade(leaf) == "")
+
+    // nor does what a node was that lost most of its entries, one by one or many at once
+    for how in 0..2 {
+        large = Node(true)
+        for i in 0..<30 {
+            large.Insert(i, NumberedKey(i), LeafValue(LongOf(Draws(uint(i)), 900), false))
+        }
+
+        check(large.Held.Count > 27000)
+        if how == 0 {
+            for i in 0..<29 {
+                large.RemoveAt(1)
+            }
+        } else if how == 1 {
+            check(large.Cut(1).Count == 29)
+        } else {
+            large.Lose(1, 30)
+        }
+
+        check(large.Count == 1 && large.Held.Count <= 2 * large.Size + 4096)
+        check(AsMade(large) == "")
+    }
+}
+
+// Whether a node says, before a change, that this can leave less than a quarter of a page of it, is right for this one, which takes nothing where the node
+// has no such key.
+bool SaysWhatFalls(Node node, Bytes key, LeafValue value, bool gone) {
+    can = node.CanFall(4096, key, value, gone)
+    i = node.From(key)
+    if i < node.Count && node.Key(i) == key {
+        if gone {
+            node.RemoveAt(i)
+        } else {
+            node.SetValue(i, value)
+        }
+    }
+
+    return can == (node.Size < 1024)
+}
+
+// a leaf of two rows that has `left` bytes without the second one, whose key and value have `size` bytes each
+Node LeftWith(int left, int size) {
+    node = Node(true)
+    node.Insert(0, NumberedKey(1), LeafValue(Filled(Bytes(), left - NodeHead() - 8), false))
+    node.Insert(1, Filled(NumberedKey(2), size), LeafValue(Filled(Bytes(), size), false))
+    return node
+}
+
+test "a node says before a change whether it can leave less than a quarter of a page of it" {
+    mut falls = 0
+    for seed in 1..400 {
+        draws = Draws(uint(seed))
+        node = Node(true)
+        for i in 0..draws.Below(12) {
+            node.Insert(i, NumberedKey(2 * i), LeafValue(LongOf(draws, draws.Below(500)), false))
+        }
+
+        key = NumberedKey(draws.Below(2 * node.Count))
+        check(SaysWhatFalls(node, key, LeafValue(LongOf(draws, draws.Below(500)), false), draws.Below(2) == 0))
+        falls = falls + (node.Size < 1024 ? 1 : 0)
+    }
+
+    check(falls > 100 && falls < 300)
+
+    // the fullest leaf that one row can take below a quarter, and one with a byte more, for the longest row that a page takes and for a short one
+    for size in [MostBytes(4096), 100] {
+        for left in 1023..1024 {
+            node = LeftWith(left, size)
+            check(SaysWhatFalls(node, Filled(NumberedKey(2), size), LeafValue(Bytes(), false), true) && node.Size == left)
+        }
+    }
+
+    // a branch does not know which of its children goes
+    longest = Filled(NumberedKey(2), MostBytes(4096))
+    branch = Node(false)
+    branch.InsertChild(0, NumberedKey(1), OnPage(PageRef(3L, 0U)))
+    branch.InsertChild(1, longest, OnPage(PageRef(4L, 0U)))
+    mut n = 2
+    while branch.Size < 1023 + 4 + MostBytes(4096) + RefBytes() - 18 {
+        branch.InsertChild(n, Filled(NumberedKey(n + 1), n % 2 == 0 ? 2 : 3), OnPage(PageRef(long(n) + 3L, 0U)))
+        n = n + 1
+    }
+
+    check(branch.CanFall(4096, NumberedKey(1), LeafValue(Bytes(), false), false))
+    size = branch.Size
+    branch.RemoveAt(1)
+    check(branch.Size == size - 4 - MostBytes(4096) - RefBytes() && branch.Size < 1024)
+    check(branch.CanFall(4096, NumberedKey(1), LeafValue(Bytes(), false), false))
+}
+
+// What is wrong with the children that a branch has in memory alone, held against these and against the range that it names, and "" where nothing is.
+string WrongChanged(Node node, List<int> changed) {
+    for i in 0..<node.Count {
+        if node.IsChanged(i) != changed.Contains(i) {
+            return "another child {i}"
+        }
+
+        if node.IsChanged(i) && (i < node.ChangedFrom || i >= node.ChangedEnd) {
+            return "child {i} is not in {node.ChangedFrom} to {node.ChangedEnd}"
+        }
+    }
+
+    return ""
+}
+
+test "a branch names a range that has all its children that are in memory alone" {
+    made = Node(false)
+    for i in 0..<20 {
+        made.InsertChild(i, NumberedKey(10 * i), OnPage(PageRef(long(i) + 3L, 0U)))
+    }
+
+    page = made.Content()
+    for first in [0, 7, 19] {
+        for last in [0, 7, 19] {
+            node = KnownNode(page, 3L)
+            // one that nobody changed has none to look at
+            check(node.ChangedFrom == node.ChangedEnd)
+            node.SetChild(first, InMemory(1))
+            node.SetChild(last, InMemory(2))
+            low = first < last ? first : last
+            high = first < last ? last : first
+            check(node.ChangedFrom == low && node.ChangedEnd == high + 1)
+            check(WrongChanged(node, [first, last]) == "")
+            // they move with an entry that comes in front of them or goes
+            node.InsertChild(0, Bytes(), OnPage(PageRef(90L, 0U)))
+            check(WrongChanged(node, [first + 1, last + 1]) == "")
+            node.RemoveAt(0)
+            check(WrongChanged(node, [first, last]) == "")
+        }
+    }
+}
+
+test "what is written in its place leaves a node as its page has it, and an entry that comes, goes or moves does not" {
+    mut leaf = Node(true)
+    mut branch = Node(false)
+    for i in 0..<20 {
+        leaf.Insert(i, NumberedKey(10 * i), LeafValue([byte(i), 1, 2], false))
+        branch.InsertChild(i, NumberedKey(10 * i), OnPage(PageRef(long(i) + 3L, 0U)))
+    }
+
+    check(!leaf.AsPage && !branch.AsPage)
+    rows = leaf.Content()
+    children = branch.Content()
+    same = KnownNode(rows, 3L)
+    same.SetValue(7, LeafValue([9, 9, 9], false))
+    check(same.AsPage && same.Count == 20 && same.Content() != rows)
+    other = KnownNode(rows, 3L)
+    other.SetValue(7, LeafValue([9, 9], false))
+    check(!other.AsPage && other.Count == 20)
+    child = KnownNode(children, 3L)
+    child.SetChild(7, OnPage(PageRef(90L, 0U)))
+    check(child.AsPage && child.Count == 20 && child.Content() != children)
+    for what in 0..2 {
+        moved = KnownNode(rows, 3L)
+        if what == 0 {
+            moved.Insert(0, Bytes(), LeafValue([1], false))
+        } else if what == 1 {
+            moved.RemoveAt(19)
+        } else {
+            moved.RemoveAt(0)
+        }
+
+        check(!moved.AsPage && moved.Count == (what == 0 ? 21 : 19))
+    }
+}
+
+// What is wrong with a page as a node, or "" where nothing is.
+string WrongAsNode(Bytes page) {
+    NodeOf(page, 3L) else {
+        Damaged d => return d.Why
+    }
+
+    return ""
+}
+
+test "a page that no change writes is no node" {
+    mut rows = List<Row>()
+    mut children = List<PageRef>()
+    for i in 0..<20 {
+        rows.Add(Row(KeyBytes(long(i)), LongOf(Draws(uint(i)), 10)))
+        children.Add(PageRef(long(i + 3), 0U))
+    }
+
+    leaf = LeafOf(rows)
+    branch = BranchOf(rows, children)
+    check(WrongAsNode(leaf) == "" && WrongAsNode(branch) == "")
+
+    mut kind = branch
+    kind[0] = 7
+    check(WrongAsNode(kind) == "a page that is no node")
+    check(WrongAsNode(BranchOf(rows[0..<1], children[0..<1])) == "a branch without two children")
+
+    // the place of the second entry is another than its own, and the last entry has a byte behind the page
+    for page in [leaf, branch] {
+        mut place = page
+        place[NodeHead() + 2] = byte(int(place[NodeHead() + 2]) ^ 1)
+        check(WrongAsNode(place) == "an entry that no change writes")
+        check(WrongAsNode(page[0..<page.Count - 1]) == "an entry that no change writes")
+    }
+
+    // as long as an entry of a leaf can be, and longer by one byte
+    most = MostBytes(UsualPage())
+    for more in 0..1 {
+        bytes = LongOf(Draws(1U), most + more)
+        said = more == 0 ? "" : "an entry that no change writes"
+        check(WrongAsNode(Filled(LeafOf([Row(KeyBytes(1L), bytes)]), UsualPage())) == said)
+        check(WrongAsNode(Filled(LeafOf([Row(bytes, [byte(1)])]), UsualPage())) == said)
+    }
+}
+
+// a key of `count` bytes: up to `differs` those that every such key has, `one` there, and `rest` behind it
+Bytes KeyThat(int count, int differs, byte one, byte rest) {
+    mut key = Bytes()
+    for i in 0..<count {
+        key.Add(i < differs ? byte(i * 37 % 256) : (i == differs ? one : rest))
+    }
+
+    return key
+}
+
+// the key with `front` bytes in front of it and nine behind it, as on a page
+Bytes Framed(Bytes key, int front) {
+    mut page = KeyThat(front, 0, 11, 11)
+    page.AddRange(key)
+    page.AddRange(KeyThat(9, 0, byte(front), 200))
+    return page
+}
+
+int Sign(int n) => n < 0 ? -1 : (n > 0 ? 1 : 0)
+
+test "two keys stand in the order of their bytes, wherever they differ and however long they are" {
+    for count in 0..20 {
+        for other in 0..20 {
+            for differs in 0..20 {
+                // the first byte that differs says it, the greatest one with its top bit set, and those behind it would say the opposite
+                a = KeyThat(count, differs, 127, 255)
+                b = KeyThat(other, differs, 128, 0)
+                want = differs < count && differs < other ? -1 : Sign(count - other)
+                check(Sign(KeyOrder(a, b)) == want && Sign(KeyOrder(b, a)) == -want)
+                check(Sign(OrderOfParts(Framed(a, 3), 3, count, Framed(b, 6), 6, other)) == want)
+            }
+        }
+    }
+}

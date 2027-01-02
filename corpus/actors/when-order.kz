@@ -1,0 +1,36 @@
+// expect: output
+// | Ada took 3 as number 1
+// | Cai took 1 as number 2
+// | Ben took 2 as number 3
+// | Dora took 1 as number 4
+// | 4
+// rules: U68
+
+// a condition reads the message's parameters, and the calls that wait are asked in the order in which they came: one place came back, which
+// is enough for Cai and Dora, and Cai came first; `Ben`, who came before both, waits on, and gets his two before Dora her one
+actor Pool {
+    mut int free = 3
+    mut int served = 0
+
+    pub void Take(int places, string who) when places <= free {
+        free = free - places
+        served = served + 1
+        print("{who} took {places} as number {served}")
+    }
+
+    pub void Give(int places) {
+        free = free + places
+    }
+
+    pub int Served() => served
+}
+
+pool = spawn Pool()
+send pool.Take(3, "Ada")
+send pool.Take(2, "Ben")
+send pool.Take(1, "Cai")
+send pool.Take(1, "Dora")
+pool.Give(1)
+pool.Give(2)
+pool.Give(1)
+print(pool.Served())

@@ -1,0 +1,117 @@
+// ---- logging (chapter 17) ---------------------------------------------------------------------------------------------------------------
+
+test "a log call is a site that asks the filter once and runs its holes where it is on (P1, P3)" {
+    said = "n = 3\nLog.Information(\"n \{n}\")\nprint(n)\n"
+    check(Verdict(said) == "ok true")
+    check(Writes(said, "@\"stage1.log.1\" = internal global i8 0"))
+    check(!Writes(said, "@\"stage1.log.2\""))
+    check(Writes(said, "icmp sge i32 2, "))
+    check(Writes(said, "call void @\"rt.common.LogLine.\"(i32 2, "))
+    check(Writes("{said}Log.Error(\"again\")\n", "@\"stage1.log.2\" = internal global i8 0"))
+    // the numbers of the runtime's `LogLine`, written out
+    levels = ["0 Trace", "1 Debug", "2 Information", "3 Warning", "4 Error", "5 Critical"]
+    for l in levels {
+        level = l.Split(" ")
+        check(Writes("Log.{level[1]}(\"a\")\n", "call void @\"rt.common.LogLine.\"(i32 {level[0]}, "))
+    }
+
+    // the function branches at the site's word before the call of the hole
+    counted = "int Counted() => 1\nvoid F() \{\n    Log.Debug(\"\{Counted()}\")\n}\nF()\n"
+    check(Verdict(counted) == "ok true")
+    check(WritesWithin(counted, "define internal void @\"f.F.2\"(", "i8 2, label %"))
+    check(WritesWithin(counted, "define internal void @\"f.F.2\"(", "call i32 @\"f.Counted.1\"("))
+    check(WritesWithin(counted, "i8 2, label %", "call i32 @\"f.Counted.1\"("))
+}
+
+test "a program with a log call reads KURZ_LOG at its start, one with none does not (P4, P5)" {
+    check(Writes("Log.Information(\"a\")\n", "c\"KURZ_LOG\""))
+    check(Writes("void F() \{\n    Log.Information(\"a\")\n}\nF()\n", "call i32 @\"rt.common.LogFilter.\""))
+    check(!Writes("print(1)\n", "c\"KURZ_LOG\""))
+    check(!Writes("Log.Information(\"a\")\n", "c\"KURZ_THREADS\""))
+    // what a function holds counts whether something calls it or not (P5, U1)
+    check(Writes("void F() \{\n    Log.Information(\"a\")\n}\nprint(1)\n", "c\"KURZ_LOG\""))
+    for name in ["KURZ_LOG", "KURZ_THREADS"] {
+        check(Writes("actor A \{\n    pub int One() => 1\n}\nvoid F() \{\n    print(spawn A().One())\n}\nprint(1)\n", "c\"{name}\""))
+    }
+    // a call in a hole of a string, and one in a hole of a string in a hole
+    two = "int Two((() => void) f) \{\n    f()\n    return 2\n}\n"
+    hole = "\"\{Two(() => Log.Information(\"a\"))}\""
+    for shown in [hole, "\"\{{hole}}\""] {
+        check(Writes("{two}print({shown})\n", "call i32 @\"rt.common.LogFilter.\""))
+    }
+
+    check(!Writes("{two}print(\"Log.Information \{Two(() => \{})}\")\n", "c\"KURZ_LOG\""))
+}
+
+test "a template that no use runs reads no variable of the environment, and a use of it does (P5, U35)" {
+    made = "actor A \{\n    pub int One() => 1\n}\n\n"
+    for body in ["print(spawn A().One()) KURZ_LOG KURZ_THREADS", "Log.Information(\"a\") KURZ_LOG", "print(\"\{spawn A().One()}\") KURZ_LOG KURZ_THREADS"] {
+        at = body.IndexOf(" KURZ_") ?? 0
+        around = "{made}keyword around <block body> \{\n    {body.Substring(0, at)}\n    body\n}\n\n"
+        alone = "{around}print(3)\n"
+        used = "{around}around \{\n    print(3)\n}\n"
+        check(Verdict(alone) == "ok true" && Verdict(used) == "ok true")
+        for name in ["KURZ_LOG", "KURZ_THREADS"] {
+            check(!Writes(alone, "c\"{name}\""))
+            read = body.EndsWith(name) || body.Contains("{name} ")
+            check(Writes(used, "c\"{name}\"") == read)
+        }
+    }
+}
+
+test "a string field stands in quotes and a field takes no format (P7, X13)" {
+    check(Writes("s = \"a\"\nLog.Information(\"\{s}\")\n", "call %kz.str @\"rt.common.LogQuoted.\""))
+    check(!Writes("n = 1\nLog.Information(\"\{n}\")\n", "call %kz.str @\"rt.common.LogQuoted.\""))
+    check(Writes("half = 0.5\nLog.Information(\"\{ half :F2}\")\n", "c\" half=\""))
+    check(Writes("n = 1\nLog.Information(\"\{n + 1}\")\n", "c\" n + 1=\""))
+}
+
+test "the category of a call is its type's name, and its file's outside a type (P6)" {
+    check(Writes("Log.Information(\"at the top\")\n", "c\"t\""))
+    check(!Writes("print(\"at the top\")\n", "c\"t\""))
+    check(Writes("class Orders \{\n    pub void Pay() \{\n        Log.Information(\"a\")\n    }\n}\nOrders().Pay()\n", "c\"Orders\""))
+    check(Writes("data Price(int Cents) \{\n    pub void Show() \{\n        Log.Information(\"a\")\n    }\n}\nPrice(1).Show()\n", "c\"Price\""))
+    check(Writes("actor Keeper \{\n    pub int Add() \{\n        Log.Information(\"a\")\n        return 1\n    }\n}\nk = spawn Keeper()\nprint(k.Add())\n", "c\"Keeper\""))
+    check(Writes("data Cash(int Amount)\ndata Card(string Name)\nunion Pay(Cash, Card) \{\n    pub void Note() \{\n        Log.Warning(\"a\")\n    }\n}\nPay p = Cash(1)\np.Note()\n", "c\"Pay\""))
+    // a lambda has the category of the type whose method it stands in, and of the file outside one
+    run = "void Run((() => void) f) \{\n    f()\n}\n"
+    check(Writes("{run}data Price(int Cents) \{\n    pub void Show() \{\n        Run(() => Log.Warning(\"a\"))\n    }\n}\nPrice(4).Show()\n", "c\"Price\""))
+    check(Writes("{run}Run(() => Log.Warning(\"a\"))\n", "c\"t\""))
+}
+
+test "the function of a log call is a level's, and its argument a string literal (P1, P2)" {
+    check(Verdict("Log.Verbose(\"a\")\n") == "1 unknown-name")
+    check(Verdict("Log.information(\"a\")\n") == "1 unknown-name")
+    check(Verdict("text = \"a\"\nLog.Information(text)\n") == "2 log-template")
+    check(Verdict("Log.Information(text: 1)\n") == "1 log-template")
+    check(Verdict("Log.Information(template: \"a\")\n") == "ok true")
+    check(Verdict("Log.Information(text: \"a\")\n") == "1 argument-mismatch")
+    check(Verdict("Log.Information()\n") == "1 argument-mismatch")
+    check(Verdict("Log.Information(\"a\", \"b\")\n") == "1 argument-mismatch")
+    check(Verdict("Log.Information(\"\{total}\")\n") == "1 unknown-name")
+    check(Verdict("Log.Information((\"a\"))\n") == "1 log-template")
+    check(Verdict("Log.Information(copy \"a\")\n") == "1 not supported")
+    // a call of another name takes the same argument
+    check(Verdict("void F(string s) \{\n    print(s)\n}\nF((\"a\"))\n") == "ok true")
+}
+
+test "a member named Log stands before the log call where it is in reach (P1, K7)" {
+    notes = "class Notes \{\n    pub int Information(string s) => s.Bytes.Count\n}\n"
+    check(!Writes("{notes}class Shop(Notes Log) \{\n    pub int Go() => Log.Information(\"a\")\n}\nprint(Shop(Notes()).Go())\n", "LogLine"))
+    check(!Writes("{notes}class Shop(Notes n) \{\n    pub Notes Log => n\n    pub int Go() => Log.Information(\"a\")\n}\nprint(Shop(Notes()).Go())\n", "LogLine"))
+    check(Verdict("{notes}class Shop(Notes Log) \{\n    pub int Go() => Log.Information(\"a\")\n}\nprint(Shop(Notes()).Go())\n") == "ok true")
+    check(Verdict("{notes}class Shop(Notes n) \{\n    pub Notes Log => n\n    pub int Go() => Log.Information(\"a\")\n}\nprint(Shop(Notes()).Go())\n") == "ok true")
+    check(Verdict("{notes}class Shop \{\n    int A = Log.Information(\"a\")\n    Notes Log = Notes()\n    pub int Go() => A + Log.Information(\"b\")\n}\nprint(Shop().Go())\n") == "5 unknown-name")
+    // a method of the name is no value, so the log call stands
+    check(Writes("class Shop \{\n    pub int Log() => 1\n    pub void Go() \{\n        Log.Information(\"a\")\n        print(Log())\n    }\n}\nShop().Go()\n", "LogLine"))
+}
+
+test "a log call has no value and ends no null check but where a hole runs code (P1, O10, N9)" {
+    check(Verdict("int F() => Log.Information(\"a\")\nprint(F())\n") == "1 syntax")
+    check(Verdict("paid = Log.Information(\"a\")\nprint(paid)\n") == "1 syntax")
+    check(Verdict("void F() \{\n    print(1)\n}\nmut n =\n    F()\nprint(n)\n") == "4 syntax")
+    check(Verdict("void F() => Log.Information(\"a\")\nF()\n") == "ok true")
+    mail = "class Mail(mut string? To)\nvoid Clear(Mail m) \{\n    m.To = null\n}\nint Sent(Mail m) \{\n    if m.To != null \{\n        Log.Information(\"a \{m.To}\")\n        return m.To.Bytes.Count\n    }\n    return 0\n}\nprint(Sent(Mail(\"ab\")))\n"
+    check(Verdict(mail) == "ok true")
+    check(Verdict(mail.Replace("a \{m.To}", "a \{Read(m)}").Replace("int Sent", "int Read(Mail m) \{\n    Clear(m)\n    return 1\n}\nint Sent")) == "12 nullable-unchecked")
+}

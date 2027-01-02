@@ -1,0 +1,63 @@
+// expect: output
+// | 0
+// rules: Z1, U17, U21
+
+// the call of the second statement waits in `Store` while that of the first one runs there, on top of the message that waits on the
+// block; the first one throws, and the call of the second runs in the new instance
+actor Store {
+    mut int saved = 0
+
+    pub void Save(Checker one, Checker two) {
+        me = this
+        saved = 5
+        parallel {
+            one.Check(me, true)
+            two.Check(me, false)
+        }
+    }
+
+    pub int Load(bool fails, Gate gate) {
+        if fails {
+            gate.Open()
+            Environment.Sleep(20ms)
+            throw "down"
+        }
+
+        return saved
+    }
+}
+
+actor Gate {
+    mut bool open = false
+
+    pub void Open() {
+        open = true
+    }
+
+    pub bool IsOpen() => open
+}
+
+actor Checker(Gate First) {
+    mut int got = -1
+
+    pub void Check(Store from, bool fails) {
+        // the second one calls once the first one's call runs
+        while !fails && !First.IsOpen() {
+            Environment.Sleep(1ms)
+        }
+
+        got = from.Load(fails, First)
+    }
+
+    // runs once `Check` ended, in a chain of its own
+    pub int Got() => got
+}
+
+door = spawn Gate()
+keeper = spawn Store()
+second = spawn Checker(door)
+attempt { keeper.Save(spawn Checker(door), second) } else {
+    Crashed c => {}
+}
+
+print(second.Got())

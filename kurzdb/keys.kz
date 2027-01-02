@@ -1,0 +1,230 @@
+// The bytes of a key, by which a tree orders its rows: of two keys of one type the smaller one has the bytes that `Order` puts first, and two keys have the
+// same bytes where they are equal, and only there. A key is a whole number, a `bool`, `false` before `true`, a `string`, a `timestamp`, a `duration`, or a
+// `data` type of those, whose first field decides before the second one does. Its fields are those of its constructor: what the type's body makes of them
+// is made again where the key is read. A number that has two forms, as 1.0 and 1.00 of a `decimal` or 0.0 and -0.0 of a `double`, is no key, and an `enum`
+// is none, since no generic code can make a value of one from its number (issue K1064).
+Bytes KeyBytes<K>(K key) {
+    mut b = Bytes()
+    match K.Kind {
+        // alone it ends where the key does
+        TypeKind.String => b.AddRange(key.Bytes)
+        else => AddKey(mut b, key)
+    }
+
+    return b
+}
+
+// Bytes that are no key of the type, as a program with another type for the key finds them. Where they give the parts of a key, the type's body runs on
+// them as on those of any other value, and one that fails for some numbers falls there as it does for them anywhere.
+data NoKey(string Why)
+
+// The key of these bytes.
+K | NoKey KeyFrom<K>(Bytes bytes) {
+    match K.Kind {
+        TypeKind.String => return TextOf(bytes)
+        else => {
+            r = KeyReader(bytes)
+            key = NextKey<K>(r)
+            if r.At != bytes.Count {
+                return NoKey("bytes behind the key")
+            }
+
+            return key
+        }
+    }
+}
+
+string | NoKey TextOf(Bytes bytes) => string.FromUtf8(bytes) else {
+    InvalidUtf8 => return NoKey("a text that is no UTF-8")
+}
+
+void AddKey<K>(mut Bytes b, K key) {
+    match K.Kind {
+        TypeKind.Byte => b.Add(key)
+        TypeKind.UShort => AddNumber(mut b, ulong(key), 2)
+        TypeKind.UInt => AddNumber(mut b, ulong(key), 4)
+        TypeKind.ULong => AddNumber(mut b, key, 8)
+        TypeKind.SByte => AddNumber(mut b, Raised(long(key), 1), 1)
+        TypeKind.Short => AddNumber(mut b, Raised(long(key), 2), 2)
+        TypeKind.Int => AddNumber(mut b, Raised(long(key), 4), 4)
+        TypeKind.Long => AddNumber(mut b, Raised(key, 8), 8)
+        TypeKind.Timestamp => AddNumber(mut b, Raised((key - Epoch()).WholeNanoseconds, 8), 8)
+        TypeKind.Duration => AddNumber(mut b, Raised(key.WholeNanoseconds, 8), 8)
+        TypeKind.Bool => b.Add(key ? byte(1) : byte(0))
+        TypeKind.String => AddText(mut b, key.Bytes)
+        TypeKind.Data => {
+            // Two keys that differ in what their parts do not say would have the same bytes, so a value of a type derived from the key's is no key, and
+            // none is one whose `mut` field of the body was given another value.
+            if K.Make(f => Added(mut b, f.Get(key))) != key {
+                throw "no key: its type makes another value of its parts"
+            }
+        }
+        else => const assert(false, "{K} is no key, and no part of one: whole numbers, bool, string, timestamp, duration and data types of them are")
+    }
+}
+
+P Added<P>(mut Bytes b, P part) {
+    AddKey(mut b, part)
+    return part
+}
+
+timestamp Epoch() => timestamp.FromUnixSeconds(0)
+
+// A signed number of `size` bytes, counted from the least of them, so that the negative ones come first, and the way back.
+ulong Raised(long n, int size) => n < 0 ? Half(size) - 1UL - ulong(-(n + 1L)) : Half(size) + ulong(n)
+
+long Lowered(ulong n, int size) => n < Half(size) ? -long(Half(size) - 1UL - n) - 1L : long(n - Half(size))
+
+// where 0 stands among them
+ulong Half(int size) => 1UL << (8 * size - 1)
+
+// the `size` low bytes of a number, the highest first
+void AddNumber(mut Bytes b, ulong n, int size) {
+    for i in 0..<size {
+        b.Add(byte(n >> (8 * (size - 1 - i)) & 255UL))
+    }
+}
+
+// A text that another field can follow: two zeros end it, and a zero in it has a one behind it, so that a text comes before each one it starts.
+void AddText(mut Bytes b, Bytes text) {
+    mut from = 0
+    for i in 0..<text.Count {
+        if text[i] == 0 {
+            b.AddRange(text[from..i])
+            b.Add(1)
+            from = i + 1
+        }
+    }
+
+    b.AddRange(from == 0 ? text : text[from..<text.Count])
+    b.Add(0)
+    b.Add(0)
+}
+
+// Takes one part of a key after the other out of its bytes.
+class KeyReader(Bytes From) {
+    pub mut int At = 0
+
+    pub ulong | NoKey Number(int size) {
+        if At + size > From.Count {
+            return NoKey("a number cut short")
+        }
+
+        mut n = 0UL
+        for i in 0..<size {
+            n = n << 8 | ulong(From[At + i])
+        }
+
+        At = At + size
+        return n
+    }
+
+    pub void | NoKey Pass(int size) {
+        if At + size > From.Count {
+            return NoKey("a number cut short")
+        }
+
+        At = At + size
+    }
+
+    pub void | NoKey PassText() {
+        while At + 1 < From.Count {
+            if From[At] != 0 {
+                At = At + 1
+                continue
+            }
+
+            At = At + 2
+            if From[At - 1] == 0 {
+                return
+            }
+        }
+
+        return NoKey("a text without its end")
+    }
+
+    pub string | NoKey Text() {
+        mut text = Bytes()
+        mut i = At
+        while i + 1 < From.Count {
+            if From[i] != 0 {
+                i = i + 1
+                continue
+            }
+
+            start = At
+            mark = From[i + 1]
+            At = i + 2
+            if mark == 0 {
+                last = From[start..<i]
+                if text.Count == 0 {
+                    return TextOf(last)
+                }
+
+                text.AddRange(last)
+                return TextOf(text)
+            }
+
+            if mark != 1 {
+                return NoKey("a zero in a text without its mark")
+            }
+
+            // the zero is the text's
+            text.AddRange(From[start..i])
+            i = At
+        }
+
+        return NoKey("a text without its end")
+    }
+}
+
+// Goes on behind the next part of a key, of which no value is made.
+void | NoKey PassKey<K>(KeyReader r) {
+    match K.Kind {
+        TypeKind.Byte => r.Pass(1)
+        TypeKind.SByte => r.Pass(1)
+        TypeKind.Bool => r.Pass(1)
+        TypeKind.UShort => r.Pass(2)
+        TypeKind.Short => r.Pass(2)
+        TypeKind.UInt => r.Pass(4)
+        TypeKind.Int => r.Pass(4)
+        TypeKind.String => r.PassText()
+        TypeKind.Data => {
+            for f in K.Fields {
+                PassKey<f.Type>(r)
+            }
+        }
+        // a `long`, a `ulong`, a `timestamp` and a `duration`, and of no other type is there a key
+        else => r.Pass(8)
+    }
+}
+
+K | NoKey NextKey<K>(KeyReader r) {
+    match K.Kind {
+        TypeKind.Byte => return byte(r.Number(1))
+        TypeKind.UShort => return ushort(r.Number(2))
+        TypeKind.UInt => return uint(r.Number(4))
+        TypeKind.ULong => return r.Number(8)
+        TypeKind.SByte => return sbyte(Lowered(r.Number(1), 1))
+        TypeKind.Short => return short(Lowered(r.Number(2), 2))
+        TypeKind.Int => return int(Lowered(r.Number(4), 4))
+        TypeKind.Long => return Lowered(r.Number(8), 8)
+        TypeKind.Timestamp => return Epoch() + duration.FromNanoseconds(Lowered(r.Number(8), 8))
+        TypeKind.Duration => return duration.FromNanoseconds(Lowered(r.Number(8), 8))
+        TypeKind.Bool => {
+            n = r.Number(1)
+            if n > 1UL {
+                return NoKey("a bool that is neither")
+            }
+
+            return n == 1UL
+        }
+        TypeKind.String => return r.Text()
+        TypeKind.Data => return K.Make(f => NextKey<f.Type>(r))
+        else => {
+            const assert(false, "{K} is no key, and no part of one: whole numbers, bool, string, timestamp, duration and data types of them are")
+            // no copy that builds gets here
+            throw "no key"
+        }
+    }
+}

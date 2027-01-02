@@ -1,0 +1,523 @@
+// J7, J4: the template of a keyword that reads a name slot, `c.Count`, for a set of its parts that no use of the program writes (ReadSets). What the
+// name stands for is known at a use alone, so that what the template does with it is checked there; the rest of the template is checked by itself, as the C#
+// checker's `StandIn` does it: a value made of the name has no type and no error, and a value of a known type that the name takes part in, a comparison
+// or what a function gives, is a variable of that type (StandsFor). In a form that neither this nor the statements of it walk, such as an argument of a
+// method or a `match` used as a value, nothing but the name's own part says what stands there, so its errors are told at a use.
+
+// The name of the function that the `number`th set with such a name is read as, among those of the keyword.
+string UnreadId(string word, int number) => "template {word} unread {number}"
+
+// Once every use is parsed: the functions without those of the sets that a use writes, whose templates are read there.
+List<Function> | Fail WithoutRead(Keywords words, List<Function> functions) {
+    mut read = List<string>()
+    for k in words.All {
+        for i in 0..<k.Needed.Count {
+            if k.Seen.Contains(k.Needed[i]) {
+                read.Add(UnreadId(k.Word, i))
+            } else if !words.Fixed.ContainsKey("unread {UnreadId(k.Word, i)}") {
+                return Unsupported(k.Line, "a keyword whose template reads a name slot and a type slot, with parts that no use of the program writes so")
+            }
+        }
+    }
+
+    return read.Count == 0 ? functions : (from f in functions where !read.Contains(f.Id))
+}
+
+// The names of the name slots that such a function reads, each with the depth of its parameters, null for another function.
+Map<string, int>? UnreadNames(Emit e, Function f) {
+    mut names = Map<string, int>()
+    if f.Id.Contains(" unread ") {
+        start = "{PartAt(e.Files, f.Line)} reads {f.Id} "
+        for one, _ in e.Uses {
+            if one.StartsWith(start) {
+                id = After(one, start.Bytes.Count)
+                names[id] = 0
+                names[Changing(id)] = 0 // an assignment of the slot is an error of its own (J7)
+            }
+        }
+    }
+
+    return names.Count == 0 ? null : names
+}
+
+bool IsUnread(Emit e, string id) {
+    names = e.Unread
+    return names != null && names.ContainsKey(id)
+}
+
+// The variables made of such a name that the scope at this depth declares leave it (Pop).
+void UnreadLeave(Emit e) {
+    names = e.Unread
+    if names == null {
+        return
+    }
+
+    mut kept = Map<string, int>()
+    for id, depth in names {
+        if depth < e.Depth {
+            kept[id] = depth
+        }
+    }
+
+    e.Unread = kept
+}
+
+// A variable made of such a name, which an assignment changes where it `changes`, as one declared with `mut` does (V7).
+void NowUnread(Emit e, string id, bool changes = false) {
+    mut names = e.Unread ?? Map<string, int>()
+    names[id] = e.Depth
+    if changes {
+        names[Changing(id)] = e.Depth
+    }
+
+    e.Unread = names
+}
+
+// The entry that a name has beside its own where it may be assigned.
+string Changing(string id) => "mut {id}"
+
+// Whether the expression holds such a name. The statements of a lambda or a `loop` in braces are asked one by one.
+bool HoldsUnread(Emit e, Expr x) => match x {
+    Name n => IsUnread(e, n.Id)
+    Call c => IsUnread(e, c.Callee.Split("<")[0]) || AnyUnread(e, c.Args)
+    Lambda l => !l.Braced && l.Body.Count == 1 && OnUnread(e, l.Body[0])
+    Interp s => AnyUnread(e, from p in s.Parts where p.Hole select HoleRead(p))
+    KeywordValue => true
+    else => AnyUnread(e, InnerParts(x))
+}
+
+bool AnyUnread(Emit e, List<Expr> parts) {
+    for x in parts {
+        if HoldsUnread(e, x) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// A variable of the type in the place of a value made of such a name, which nothing of the code says more of.
+Expr StandsFor(Emit e, Type type, int line) {
+    id = "0 unread {e.Vars.Count}"
+    Declared(e, id, type, false, 1, line)
+    return Name(line, id)
+}
+
+// The expression without such a name, its parts of a known type each a variable of that type, or null where the value is made of the name itself and has no type.
+// What stands beside the name is read.
+Expr? | Fail Filled(Emit e, Expr x) {
+    if !HoldsUnread(e, x) {
+        return x
+    }
+
+    match x {
+        Name => return null
+        Member m => {
+            target = Filled(e, m.Target)
+            return target == null ? null : m with { Target = target }
+        }
+        Unary u => {
+            operand = Filled(e, u.Operand)
+            return operand == null ? null : u with { Operand = operand }
+        }
+        Infix b => return FilledSides(e, b)
+        Either c => {
+            // N3: each side is read with what the condition shows there
+            condition = FilledCondition(e, c.Condition)
+            shown = Condition(e, condition)
+            before = e.Known
+            e.Known = Both(before, Showing(e, shown, true))
+            then = Filled(e, c.Then)
+            if then == null || HoldsUnread(e, c.Else) {
+                Beside(e, then)
+            }
+
+            e.Known = Both(before, Showing(e, shown, false))
+            other = Filled(e, c.Else)
+            if then == null || other == null {
+                Beside(e, other)
+            }
+
+            e.Known = before
+            return then != null && other != null ? c with { Condition = condition, Then = then, Else = other } : null
+        }
+        Interp s => {
+            for p in s.Parts {
+                if p.Hole {
+                    hole = HoleRead(p)
+                    if HoldsUnread(e, hole) {
+                        Beside(e, Filled(e, hole))
+                    } else {
+                        EmitInterp(e, Interp(s.Line, [p]))
+                    }
+                }
+            }
+
+            return StandsFor(e, StringType(), s.Line)
+        }
+        Call c => return FilledCall(e, c)
+        Rescue r => {
+            target = FilledTarget(e, r.Target)
+            if target != null && !AnyUnread(e, from a in r.Arms select a.Result) {
+                return r with { Target = target }
+            }
+
+            if target != null {
+                // the call with each arm that holds the name leaving in its place, so that the call and the other arms are read
+                Evaluate(e, r with { Target = target, Arms = from a in r.Arms select HoldsUnread(e, a.Result) ? a with { Result = Truth(a.Line, true), Body = Block([Throw(a.Line, true, Str(a.Line, ""))]), Braced = true } : a }, NoType())
+            }
+
+            UnreadArms(e, target == null ? r.Arms : from a in r.Arms where HoldsUnread(e, a.Result), "", "")
+            return null
+        }
+        else => return null
+    }
+}
+
+// The sides of an operator: a comparison is a `bool` whatever such a name is, and `&&` and `||` keep the side that holds none, which says what
+// stands behind it (N3).
+Expr? | Fail FilledSides(Emit e, Infix b) {
+    if b.Op == "&&" || b.Op == "||" {
+        left = FilledSide(e, b.Left)
+        shown = Condition(e, left)
+        before = e.Known
+        e.Known = Both(before, Showing(e, shown, b.Op == "&&"))
+        right = FilledSide(e, b.Right)
+        e.Known = before
+        return b with { Left = left, Right = right }
+    }
+
+    left = Filled(e, b.Left)
+    right = Filled(e, b.Right)
+    if left != null && right != null {
+        return b with { Left = left, Right = right }
+    }
+
+    Beside(e, left)
+    Beside(e, right)
+    return IsComparison(b.Op) ? StandsFor(e, BoolType(), b.Line) : null
+}
+
+Expr | Fail FilledSide(Emit e, Expr x) {
+    held = HoldsUnread(e, x)
+    return held || Evaluate(e, x, NoType()).Type == BoolType() ? FilledCondition(e, x) : StandsFor(e, BoolType(), LineOf(x))
+}
+
+// The call whose cases arms take, or null where it gives a value made of such a name.
+Call? | Fail FilledTarget(Emit e, Call c) {
+    filled = Filled(e, c)
+    if filled != null {
+        match filled {
+            Call held => return held
+            else => {}
+        }
+    }
+
+    return null
+}
+
+Expr | Fail FilledCondition(Emit e, Expr x) => Filled(e, x) ?? StandsFor(e, BoolType(), LineOf(x))
+
+// A call with such a name: one of the name or of a member of it has no type, and neither has one whose parameters are not asked for here, a method's or a
+// constructor's; a function of the program is called with a variable of its parameter's type for each argument made of the name.
+Expr? | Fail FilledCall(Emit e, Call c) {
+    if IsUnread(e, c.Callee) || c.Callee == "[" {
+        AllBeside(e, c.Args)
+        return null
+    }
+
+    at = FindFunction(e, c.Callee)
+    if at < 0 || IsGeneric(e, c.Callee) || e.Overloaded.ContainsKey(c.Callee) {
+        member = c.Args.Count > 0 && OfTarget(c.Callee)
+        target = member ? Filled(e, c.Args[0]) : null
+        given = member ? c.Args[1..<c.Args.Count] : c.Args
+        if target != null && !AnyUnread(e, given) {
+            mut all = [target]
+            all.AddRange(given)
+            return c with { Args = all }
+        }
+
+        AllBeside(e, given)
+        Beside(e, target)
+        NamesCallee(e, c)
+        return null
+    }
+
+    f = e.Functions[at]
+    mut given = List<Expr>()
+    for i in 0..<c.Args.Count {
+        a = c.Args[i]
+        known = i < f.Params.Count && !f.Params[i].Mut && !f.Params[i].Moves && ArgumentName(a) == ""
+        if !HoldsUnread(e, a) {
+            given.Add(a)
+        } else if known {
+            given.Add(Filled(e, a) ?? StandsFor(e, f.Params[i].Type, c.Line))
+        } else {
+            AllBeside(e, c.Args)
+            return null
+        }
+    }
+
+    return c with { Args = given }
+}
+
+// Whether the first argument of a call is what it is called on: a member's, or an item's in brackets.
+bool OfTarget(string callee) => callee.StartsWith(".") || callee.StartsWith("?") || callee.StartsWith("[")
+
+// V10: the error of a name in front of a call's arguments that nothing in sight has.
+void | Fail NamesCallee(Emit e, Call c) {
+    if OfTarget(c.Callee) || !IsLetter(c.Callee.Bytes[0]) || c.Callee.Contains("<") || c.Callee.Contains(" ") {
+        return
+    }
+
+    match EmitCall(e, c with { Args = List<Expr>() }) {
+        Value => {}
+        Fail f => {
+            if f.Id == "unknown-name" && f.Line == c.Line {
+                return f
+            }
+        }
+    }
+}
+
+void | Fail AllBeside(Emit e, List<Expr> args) {
+    for a in args {
+        Beside(e, Filled(e, a))
+    }
+}
+
+// A value beside such a name, for which no type stands: null where it is made of a name itself.
+void | Fail Beside(Emit e, Expr? x) {
+    if x != null {
+        ReadAlone(e, x)
+    }
+}
+
+// A value of a form that has a type of its own; what another form is, `null` and the name of a function among them, its place says.
+void | Fail ReadAlone(Emit e, Expr x) {
+    typed = match x {
+        Num => true
+        Str => true
+        Truth => true
+        Letter => true
+        Name n => !IsNull(x) && (Find(e, n.Id) >= 0 || FindFunction(e, n.Id) < 0)
+        Member => true
+        Infix => true
+        Interp => true
+        Unary u => u.Op == "-" || u.Op == "!" || u.Op == "~"
+        Call c => !c.Callee.StartsWith("[") || c.Callee == "[]"
+        else => false
+    }
+    if typed {
+        Evaluate(e, x, NoType())
+    }
+}
+
+// Whether the statement is one whose own expression holds such a name, which UnreadStatement reads; a block in it is read by its statements.
+bool OnUnread(Emit e, Stmt s) => match s {
+    Print p => HoldsUnread(e, p.Value)
+    Run r => HoldsUnread(e, r.Target)
+    Assign a => IsUnread(e, a.Id) || HoldsUnread(e, a.Value)
+    Declare d => IsUnread(e, d.Id) || HoldsUnread(e, d.Value)
+    SetField f => IsUnread(e, f.Root) || HoldsUnread(e, f.Value)
+    If i => HoldsUnread(e, i.Condition)
+    While w => HoldsUnread(e, w.Condition)
+    For f => IsUnread(e, f.Id) || IsUnread(e, f.Second) || HoldsUnread(e, f.From) || HoldsUnread(e, f.To)
+    Return r => r.Valued && HoldsUnread(e, r.Value)
+    Throw t => t.Valued && HoldsUnread(e, t.Value)
+    Break b => b.Valued && HoldsUnread(e, b.Value)
+    MatchStmt m => HoldsUnread(e, m.Subject)
+    Gives g => HoldsUnread(e, g.Value)
+    Deadline d => HoldsUnread(e, d.Bound)
+    Handle h => HoldsUnread(e, h.Value.Target)
+    Expansion x => AnyNamed(e, x.Reads) || AnyNamed(e, x.Names)
+    Asm a => AsmUnread(e, a)
+    RawBlock => false
+    Together t => AnyStated(e, t.Items)
+    Continue => false
+}
+
+bool AnyStated(Emit e, List<Stmt> items) {
+    for s in items {
+        if OnUnread(e, s) {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool AsmUnread(Emit e, Asm a) {
+    for o in a.Operands {
+        if AnyUnread(e, o.Values) {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool AnyNamed(Emit e, List<string> ids) {
+    for id in ids {
+        if IsUnread(e, id) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// A statement with such a name in its own expression (OnUnread): what stands beside the name is read, and the statement as it is without it.
+void | Fail UnreadStatement(Emit e, Stmt s, string exit, string again) {
+    match s {
+        Print p => {
+            value = Filled(e, p.Value)
+            if value != null {
+                StatementAlone(e, p with { Value = value }, exit, again)
+            }
+        }
+        Run r => {
+            target = FilledCall(e, r.Target)
+            if target != null {
+                match target {
+                    Call c => StatementAlone(e, r with { Target = c }, exit, again)
+                    else => {}
+                }
+            }
+        }
+        Assign a => UnreadAssign(e, a, exit, again)
+        Declare d => {
+            value = Filled(e, d.Value)
+            if value == null && d.Type == NoType() {
+                FreshUnread(e, d.Id, d.Line, d.Mut)
+            } else {
+                StatementAlone(e, d with { Value = value ?? StandsFor(e, Resolve(e, d.Type, d.Line), d.Line) }, exit, again)
+            }
+        }
+        If i => StatementAlone(e, i with { Condition = FilledCondition(e, i.Condition) }, exit, again)
+        While w => StatementAlone(e, w with { Condition = FilledCondition(e, w.Condition) }, exit, again)
+        For f => UnreadLoop(e, f, exit, again)
+        SetField f => {
+            value = Filled(e, f.Value)
+            if value != null && !IsUnread(e, f.Root) {
+                StatementAlone(e, f with { Value = value }, exit, again)
+            } else {
+                Beside(e, value)
+            }
+        }
+        Return r => {
+            value = Filled(e, r.Value)
+            if value != null {
+                StatementAlone(e, r with { Value = value }, exit, again)
+            }
+        }
+        Throw t => Beside(e, Filled(e, t.Value))
+        Break b => {
+            value = Filled(e, b.Value)
+            if value != null {
+                StatementAlone(e, b with { Value = value }, exit, again) // C11: a `while` and a `for` take none
+            }
+        }
+        Gives g => Beside(e, Filled(e, g.Value))
+        MatchStmt m => {
+            Beside(e, Filled(e, m.Subject))
+            UnreadArms(e, m.Arms, exit, again)
+        }
+        Handle h => {
+            target = FilledTarget(e, h.Value.Target)
+            if target == null {
+                UnreadArms(e, h.Value.Arms, exit, again)
+            } else {
+                StatementAlone(e, h with { Value = h.Value with { Target = target } }, exit, again)
+            }
+        }
+        Deadline d => {
+            Beside(e, Filled(e, d.Bound))
+            MayRun(e, d.Line, d.Body, exit, again)
+        }
+        Together t => {
+            for one in t.Items {
+                if OnUnread(e, one) {
+                    UnreadStatement(e, one, exit, again)
+                } else {
+                    StatementAlone(e, one, exit, again)
+                }
+            }
+        }
+        Expansion x => StatementAlone(e, x with { Reads = KnownOf(e, x.Reads), Names = KnownOf(e, x.Names), Calls = List<SlotCall>() }, exit, again)
+        else => {}
+    }
+}
+
+List<string> KnownOf(Emit e, List<string> ids) => from id in ids where !IsUnread(e, id)
+
+// A block that may run.
+void | Fail MayRun(Emit e, int line, Block b, string exit, string again) {
+    StatementAlone(e, If(line, 0, StandsFor(e, BoolType(), line), b, Block(List<Stmt>())), exit, again)
+}
+
+// The arms over a value made of such a name, each of which may run: the name an arm gives the value has no type either.
+void | Fail UnreadArms(Emit e, List<MatchArm> arms, string exit, string again) {
+    for arm in arms {
+        Push(e)
+        if arm.Bind != "" {
+            FreshName(e, arm.Bind, arm.Line)
+            NowUnread(e, arm.Bind)
+        }
+
+        if arm.Braced || arm.Body.Items.Count > 0 {
+            MayRun(e, arm.Line, arm.Body, exit, again)
+        } else {
+            Beside(e, Filled(e, arm.Result))
+        }
+
+        Pop(e)
+    }
+}
+
+void | Fail UnreadAssign(Emit e, Assign a, string exit, string again) {
+    value = Filled(e, a.Value)
+    at = Find(e, a.Id)
+    if IsUnread(e, a.Id) {
+        if !IsUnread(e, Changing(a.Id)) {
+            return Fail(a.Line, "assign-immutable", "`{a.Id}` was declared without `mut` (V7)")
+        }
+
+        Beside(e, value)
+        return
+    }
+
+    if value != null {
+        StatementAlone(e, a with { Value = value }, exit, again)
+    } else if at >= 0 {
+        StatementAlone(e, a with { Value = StandsFor(e, e.Vars[at].Type, a.Line) }, exit, again)
+    } else {
+        FreshUnread(e, a.Id, a.Line, false)
+    }
+}
+
+void | Fail FreshUnread(Emit e, string id, int line, bool changes) {
+    OwnNameAllowed(e, id, line, true)
+    NameAllowed(e, id, line)
+    NowUnread(e, id, changes)
+}
+
+// A loop over what such a name holds: its variables have no type, and its body is that of a loop that may run.
+void | Fail UnreadLoop(Emit e, For f, string exit, string again) {
+    Beside(e, Filled(e, f.From))
+    if f.RangeLine > 0 {
+        Beside(e, Filled(e, f.To))
+    }
+
+    Push(e)
+    FreshName(e, f.Id, f.Line)
+    NowUnread(e, f.Id)
+    if f.Second != "" {
+        FreshName(e, f.Second, f.Line)
+        NowUnread(e, f.Second)
+    }
+
+    StatementAlone(e, While(f.Line, StandsFor(e, BoolType(), f.Line), f.Body, f.Label, 0, f.Counted), exit, again)
+    Pop(e)
+    UnreadArms(e, f.Arms, exit, again)
+}

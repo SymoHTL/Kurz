@@ -1,0 +1,162 @@
+// expect: output
+// | assigned 1, now 2
+// | given 2, now 3
+// | returned 3, now 4
+// | captured 4, now 5
+// | in a list 5, now 6
+// | in a loop 6, now 7
+// | a part 7, now 8
+// | through a base 8, now 9
+// | read on the way 10
+// | in a field 10, in another 10, in an entry 10, now 11
+// | in a loop over a map 1, now 2
+// | after the call 11 11, then 11 12
+// | left by a return 1, now 2, then 2 3
+// rules: M3, M7, D16
+
+// A read that keeps the list takes a copy with the numbers as they are then; one on the way to a number sees every change.
+data Failed(int At)
+
+data Leaf(int N) {
+    pub mut void Assigned(Keep k) {
+        k.Old = k.Items
+        N = N + 1
+        print("assigned {First(k.Old)}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Given(Keep k) {
+        k.Put(k.Items)
+        N = N + 1
+        print("given {First(k.Old)}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Returned(Keep k) {
+        held = k.All()
+        N = N + 1
+        print("returned {First(held)}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Captured(Keep k) {
+        items = k.Items
+        () => int read = () => First(items)
+        N = N + 1
+        print("captured {read()}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Listed(Keep k) {
+        all = [k.Items]
+        N = N + 1
+        print("in a list {First(all[0])}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Looped(Keep k) {
+        for item in k.Items {
+            N = N + 1
+            print("in a loop {item?.N}, now {k.Items[0]?.N}")
+        }
+    }
+
+    pub mut void Parted(Keep k) {
+        part = k.Items[0..<1]
+        N = N + 1
+        print("a part {First(part)}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Based(Reader r, Keep k) {
+        held = r.All()
+        N = N + 1
+        print("through a base {First(held)}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Passed(Keep k) {
+        N = N + 1
+        print("read on the way {k.Items[0]?.N}")
+    }
+
+    pub mut void Held(Keep k) {
+        shelf = Shelf(k.Items, "first")
+        other = Shelf([], "other") with { Items = k.Items }
+        mut entries = Map<string, List<Leaf?>>()
+        entries["a"] = k.Items
+        N = N + 1
+        print("in a field {First(shelf.Items)}, in another {First(other.Items)}, in an entry {First(entries["a"] ?? [])}, now {k.Items[0]?.N}")
+    }
+
+    pub mut void Walked(Index index) {
+        for _, leaf in index.Items {
+            N = N + 1
+            print("in a loop over a map {leaf.N}, now {index.Items["a"]?.N}")
+        }
+    }
+
+    pub mut int More(Keep k) {
+        k.Old = k.Items
+        N = N + 1
+        return N
+    }
+}
+
+data Shelf(List<Leaf?> Items, string Name)
+
+class Index(mut Map<string, Leaf> Items)
+
+int First(List<Leaf?> items) => items[0]?.N ?? -1
+
+interface Reader {
+    List<Leaf?> All()
+}
+
+class Keep(mut List<Leaf?> Items, mut List<Leaf?> Old) : Reader {
+    pub void Put(List<Leaf?> items) {
+        Old = items
+    }
+
+    pub List<Leaf?> All() => Items
+}
+
+keep = Keep([Leaf(1)], [])
+keep.Items[0]?.Assigned(keep)
+keep.Items[0]?.Given(keep)
+keep.Items[0]?.Returned(keep)
+keep.Items[0]?.Captured(keep)
+keep.Items[0]?.Listed(keep)
+keep.Items[0]?.Looped(keep)
+keep.Items[0]?.Parted(keep)
+keep.Items[0]?.Based(keep, keep)
+keep.Items[0]?.Passed(keep)
+keep.Items[0]?.Held(keep)
+
+mut leaves = Map<string, Leaf>()
+leaves["a"] = Leaf(1)
+names = Index(leaves)
+names.Items["a"]?.Walked(names)
+
+// the call ended: a copy shares the block, and a change after it copies it
+copy = keep.Items
+before = First(copy)
+more = keep.Items[0]?.More(keep)
+print("after the call {First(copy)} {First(keep.Old)}, then {before} {more}")
+
+// a jump out of the statement of the call ends the change too
+data Tree(Leaf In, Tree? Rest) {
+    pub mut int Try(Woods w) {
+        n = Raise(mut In.N, w) else {
+            Failed f => return f.At
+        }
+        return n
+    }
+}
+
+class Woods(mut Tree? Tree, mut Tree? Old = null)
+
+int | Failed Raise(mut int n, Woods w) {
+    w.Old = w.Tree
+    n = n + 1
+    return Failed(n)
+}
+
+woods = Woods(Tree(Leaf(1), null))
+once = woods.Tree?.Try(woods) ?? 0
+first = woods.Old?.In.N ?? 0
+twice = woods.Tree?.Try(woods) ?? 0
+print("left by a return {first}, now {once}, then {woods.Old?.In.N} {twice}")

@@ -1,0 +1,13 @@
+// expect: output
+// | [3, 1, 2]
+// | [3, 1]
+// | [3]
+// | [97, 98]
+// rules: M9
+
+xs = [3, 1, 2]
+// the item at 2 is in the part, as in `0..2`; C#'s and Rust's `..2` leave it out
+print(xs[..2])
+print(xs[..<2])
+print(xs[..0])
+print("abc".Bytes[..1])

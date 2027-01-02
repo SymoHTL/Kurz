@@ -1,0 +1,674 @@
+
+// What a query over a table compiles to. A cursor stands on one row after the other and reads single fields of it, where the page has them: the row is not
+// made unless the query asks for all of it, and a text is compared without one of its own.
+
+// Which keys a cursor goes over: from `From` on, or behind it with `After`, and up to `To`, itself among them with `With`, `null` for no bound. `Back` gives
+// the last one first.
+data Bounds<K>(K? From = null, bool After = false, K? To = null, bool With = false, bool Back = false)
+
+// the keys from `From` on and those before `To`, an empty one for no bound there, and with `Back` the last one first
+data KeyRange(Bytes From, Bytes To, bool Back)
+
+KeyRange RangeOf<K>(Bounds<K> b) {
+    mut from = Bytes()
+    low = b.From
+    if low != null {
+        from = KeyBytes(low)
+        if b.After {
+            from.Add(0)
+        }
+    }
+
+    mut to = Bytes()
+    high = b.To
+    if high != null {
+        to = KeyBytes(high)
+        if b.With {
+            to.Add(0)
+        }
+    }
+
+    return KeyRange(from, to, b.Back)
+}
+
+// the key that is asked for, where no other one is within the bounds
+Bytes? OneKey<K>(Bounds<K> b) {
+    low = b.From
+    high = b.To
+    if low == null || high == null || b.After || !b.With {
+        return null
+    }
+
+    one = KeyBytes(low)
+    return one == KeyBytes(high) ? one : null
+}
+
+// The row that a cursor stands on, and by which layout it was written. Its bytes are in `Held`, from `Start` on and before `End`.
+class RowAt(string Table, List<Way> Ways, FirstError Out) {
+    mut KeyReader held = KeyReader(Bytes())
+    mut int start = 0
+    mut int end = 0
+    mut int number = -1
+    mut Way layout = Way(Form.Bool, 1, 0, 0, [], [])
+    // how many bytes an end takes, and how many all of them do
+    mut int size = 2
+    mut int ends = 0
+
+    pub Way Layout => layout
+    pub int Size => size
+    pub KeyReader Held => held
+    // where the row begins behind the number of its layout, where its fields of a fixed width begin, and where it ends
+    pub int Start => start + 2
+    pub int Fields => start + 2 + ends
+    pub int End => end
+
+    // stands on the row that these bytes are from `from` on and before `to`
+    pub void | StoreFailed Stand(KeyReader on, int from, int to) {
+        held = on
+        start = from
+        end = to
+        Read()
+    }
+
+    void | StoreFailed Read() {
+        from = held.From
+        if start + 2 > end {
+            return Bad("no number of a layout")
+        }
+
+        now = int(from[start]) << 8 | int(from[start + 1])
+        if now != number {
+            if now % Large() >= Ways.Count {
+                return Bad("a layout that its table does not have")
+            }
+
+            number = now
+            layout = Ways[now % Large()]
+            size = now >= Large() ? 4 : 2
+            ends = layout.Varying > 1 ? (layout.Varying - 1) * size : 0
+        }
+
+        if start + 2 + ends + layout.Fixed > end {
+            return Bad("a value cut short")
+        }
+    }
+
+    pub StoreFailed Bad(string why) => Out.Hurts(Damaged(-1L, "a row of {Table}: {why}"))
+
+    pub F | StoreFailed Field<F>(int n) {
+        read = FieldOf<F>(held, start + 2, start + 2 + ends, end, layout, n, size) else {
+            NoKey no => return Bad(no.Why)
+        }
+        return read.Value
+    }
+
+    pub bool | StoreFailed Is<F>(int n, F value) {
+        return FieldIs<F>(held, start + 2, start + 2 + ends, end, layout, n, size, value) else {
+            NoKey no => return Bad(no.Why)
+        }
+    }
+
+    pub V | StoreFailed Row<V>() {
+        read = ValueOf<V>(held, start + 2, end, layout, size) else {
+            NoKey no => return Bad(no.Why)
+        }
+        return read.Value
+    }
+}
+
+// The way of a cursor over the rows of a table. They come from the pages of a state, `Straight`, or, for a block that changes some, as that block sees
+// them, which notes what it was told. Where no more than one row can be there, it was looked for already, and is `One`.
+class RowPlace(RowAt At, Row? One, Walk? Straight, Tree Of, BlockWalk? Told, FirstError Out) {
+    // the leaf that `held` has the bytes of
+    mut Node? leaf = null
+    mut KeyReader held = KeyReader(Bytes())
+    mut Bytes key = Bytes()
+    mut Row? one = One
+
+    pub Bytes Key() {
+        walk = Straight
+        return walk == null ? key : walk.Leaf.Key(walk.Entry)
+    }
+
+    pub bool | StoreFailed Move() {
+        alone = one
+        if alone != null {
+            one = null
+            Take(alone)
+            return true
+        }
+
+        walk = Straight
+        if walk == null {
+            return InBlock()
+        }
+
+        there = walk.Move() else {
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+        if !there {
+            return false
+        }
+
+        node = walk.Leaf
+        i = walk.Entry
+        if node.IsApart(i) {
+            whole = Of.Whole(node.Value(i)) else {
+                IoError e => return Out.Fails(e)
+                Damaged d => return Out.Hurts(d)
+            }
+            At.Stand(KeyReader(whole), 0, whole.Count)
+            return true
+        }
+
+        if leaf != node {
+            leaf = node
+            held = KeyReader(node.Held)
+        }
+
+        start = node.RestFrom(i)
+        At.Stand(held, start, start + node.RestSize(i))
+        return true
+    }
+
+    bool | StoreFailed InBlock() {
+        told = Told
+        if told == null {
+            return false
+        }
+
+        row = told.Next() else {
+            Missing => return false
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+        Take(row)
+        return true
+    }
+
+    void | StoreFailed Take(Row row) {
+        key = row.Key
+        At.Stand(KeyReader(row.Value), 0, row.Value.Count)
+    }
+}
+
+// Goes over rows of a table. Its other methods read the row that the last `Move` came to.
+data Cursor<K, V>(RowPlace On, RowAt At) {
+    // goes to the first row, and then on by one, and says whether there is one
+    pub vouch pure bool | StoreFailed Move() => On.Move()
+
+    // the field with this place in the constructor of `V`, whose type is `F`
+    pub vouch pure F | StoreFailed Field<F>(int n) => At.Field<F>(n)
+
+    // Whether that field is equal to this value. A text is compared where it stands, and none is made of it.
+    pub vouch pure bool | StoreFailed Is<F>(int n, F value) => At.Is<F>(n, value)
+
+    pub vouch pure V | StoreFailed Row() => At.Row<V>()
+
+    pub vouch pure K | StoreFailed Key() {
+        return KeyFrom<K>(On.Key()) else {
+            NoKey no => return At.Bad(no.Why)
+        }
+    }
+
+    pub vouch pure AnyCursor<K, V> Any() => AnyCursor<K, V>(() => On.Move(), At)
+}
+
+// Goes over rows of a table by the way that a query picked as it ran, the key or one of its indexes.
+data AnyCursor<K, V>(() => bool | StoreFailed Goes, RowAt At) {
+    pub vouch pure bool | StoreFailed Move() => Goes()
+
+    pub vouch pure F | StoreFailed Field<F>(int n) => At.Field<F>(n)
+
+    pub vouch pure bool | StoreFailed Is<F>(int n, F value) => At.Is<F>(n, value)
+
+    pub vouch pure V | StoreFailed Row() => At.Row<V>()
+}
+
+// The least text that stands behind every text that begins with `start`, or null where none does. Texts stand in the order of their code points.
+string? LeastBehind(string start) {
+    bytes = start.Bytes
+    mut end = bytes.Count
+    while end > 0 {
+        // the last code point: a byte of the form 10xxxxxx goes on with one
+        mut at = end - 1
+        while (bytes[at] & 0xC0) == 0x80 {
+            at = at - 1
+        }
+
+        mut code = end - at == 1 ? int(bytes[at]) : int(bytes[at]) & (0x7F >> (end - at))
+        for b in bytes[(at + 1)..<end] {
+            code = code * 64 + (int(b) & 0x3F)
+        }
+
+        // nothing stands behind the last one there is, and the numbers from 0xD800 to 0xDFFF are none
+        if code < 0x10FFFF {
+            mut whole = bytes[0..<at]
+            AddCode(mut whole, code == 0xD7FF ? 0xE000 : code + 1)
+            return string.FromUtf8Lossy(whole)
+        }
+
+        end = at
+    }
+
+    return null
+}
+
+// the bytes of a code point in UTF-8
+void AddCode(mut Bytes into, int code) {
+    if code < 0x80 {
+        into.Add(byte(code))
+        return
+    }
+
+    more = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3
+    into.Add(byte(((0xFF00 >> (more + 1)) & 0xFF) | (code >> (6 * more))))
+    for i in 1..more {
+        into.Add(byte(0x80 | ((code >> (6 * (more - i))) & 0x3F)))
+    }
+}
+
+// Which entries of an index a query goes over where its field may be `null` and no bound is given: all of them, in which those with `null` come first, those
+// alone, or the others. No `null` is within a bound.
+enum Nulls { Among, Alone, Not }
+
+// the entries of the index of a field of the type `P`, which is `Q` or `Q?`
+KeyRange EntriesOf<P, Q>(Bounds<Q> b, Nulls nulls) {
+    orNull = P.Kind == TypeKind.Nullable
+    low = b.From
+    high = b.To
+    if nulls == Nulls.Alone {
+        // one that is never `null` has none of these entries
+        mut end = Bytes()
+        end.Add(orNull ? byte(1) : byte(0))
+        return KeyRange(Bytes(), end, b.Back)
+    }
+
+    mut from = Bytes()
+    if low != null {
+        from = StartOf(low, orNull)
+        if b.After {
+            // nothing stands behind the last value that there is
+            from = Behind(from) else {
+                NoneBehind => return KeyRange([byte(0)], [byte(0)], b.Back)
+            }
+        }
+    } else if orNull && (high != null || nulls == Nulls.Not) {
+        from.Add(1)
+    }
+
+    mut to = Bytes()
+    if high != null {
+        to = StartOf(high, orNull)
+        if b.With {
+            to = Behind(to) else {
+                NoneBehind => Bytes()
+            }
+        }
+    }
+
+    return KeyRange(from, to, b.Back)
+}
+
+// The entry of the one value that is asked for, where a unique index has no other one within the bounds.
+Bytes? OneEntry<P, Q>(Bounds<Q> b) {
+    low = b.From
+    high = b.To
+    if low == null || high == null || b.After || !b.With {
+        return null
+    }
+
+    orNull = P.Kind == TypeKind.Nullable
+    one = StartOf(low, orNull)
+    return one == StartOf(high, orNull) ? one : null
+}
+
+// how each entry of this value begins, and none of another one, since no value's bytes begin with those of another
+Bytes StartOf<Q>(Q value, bool orNull) {
+    mut b = Bytes()
+    if orNull {
+        b.Add(1)
+    }
+
+    AddValue(mut b, value)
+    return b
+}
+
+data NoneBehind
+
+// the first bytes that stand behind all that begin with these
+Bytes | NoneBehind Behind(Bytes start) {
+    mut b = start
+    while b.Count > 0 && b[b.Count - 1] == 255 {
+        b.RemoveAt(b.Count - 1)
+    }
+
+    if b.Count == 0 {
+        return NoneBehind
+    }
+
+    b[b.Count - 1] = byte(int(b[b.Count - 1]) + 1)
+    return b
+}
+
+// The way of a cursor over an index, in the order of its field. The row that an entry names is read where a query asks for more of it than the field and its
+// key, and is the one that stood there as the walk began: a block may change rows while it goes over them, and what it did before is in the table as it is in
+// the index. `Then` is what it had done to the table by then.
+// Where no more than one entry can be there, it was looked for already, and is `One`.
+class IndexPlace(string Name, bool Unique, RowAt At, Row? One, Walk? Straight, BlockWalk? Told, long Root, TxRows Rows, List<List<Touched>> Then, FirstError Out) {
+    mut Node? leaf = null
+    mut KeyReader held = KeyReader(Bytes())
+    // where the entry's key starts and ends, and where the field ends in it, or -1
+    mut int start = 0
+    mut int end = 0
+    mut int behind = -1
+    // the value of the entry, which a unique one has
+    mut Bytes value = Bytes()
+    mut bool stands = false
+    mut Row? one = One
+
+    pub bool | StoreFailed Move() {
+        stands = false
+        behind = -1
+        alone = one
+        if alone != null {
+            one = null
+            Take(alone)
+            return true
+        }
+
+        walk = Straight
+        if walk == null {
+            return InBlock()
+        }
+
+        there = walk.Move() else {
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+        if !there {
+            return false
+        }
+
+        node = walk.Leaf
+        if leaf != node {
+            leaf = node
+            held = KeyReader(node.Held)
+        }
+
+        start = node.KeyFrom(walk.Entry)
+        end = node.RestFrom(walk.Entry)
+        if Unique {
+            // the key of a row, which is never too long to stand in the page
+            if node.IsApart(walk.Entry) {
+                return Bad("a key of a row that stands on pages of its own")
+            }
+
+            value = node.Value(walk.Entry).Raw
+        }
+
+        return true
+    }
+
+    bool | StoreFailed InBlock() {
+        told = Told
+        if told == null {
+            return false
+        }
+
+        e = told.Next() else {
+            Missing => return false
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+        Take(e)
+        return true
+    }
+
+    void Take(Row e) {
+        held = KeyReader(e.Key)
+        start = 0
+        end = e.Key.Count
+        value = e.Value
+    }
+
+    pub P | StoreFailed Value<P>() {
+        held.At = start
+        read = NextPart<P>(held) else {
+            NoKey n => return Bad(n.Why)
+        }
+        Passed()
+        return read.Value
+    }
+
+    // the reader went over the field, whose end is known once it stands in the entry
+    void | StoreFailed Passed() {
+        if held.At > end {
+            return Bad("a field that stands outside of its entry")
+        }
+
+        behind = held.At
+    }
+
+    // the bytes of the key of the row
+    pub Bytes | StoreFailed Key<P>() {
+        if behind < 0 {
+            held.At = start
+            PassPart<P>(held) else {
+                NoKey n => return Bad(n.Why)
+            }
+            Passed()
+        }
+
+        // an entry with `null` has the key behind it also where the index is a unique one
+        return behind == end ? value : held.From[behind..<end]
+    }
+
+    pub void | StoreFailed Read<P>() {
+        if stands {
+            return
+        }
+
+        row = Rows.AsOf(Then, Key<P>()) else {
+            Missing => return Bad("the table has no row for it")
+            Stopped => return Out.Stops()
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+        At.Stand(KeyReader(row), 0, row.Count)
+        stands = true
+    }
+
+    pub StoreFailed Bad(string why) => Out.Hurts(Damaged(Root, "the index {Name}, here or under this page: an entry: {why}"))
+}
+
+// Goes over rows of a table by the index of a field, whose type is `P`. Its other methods are of the row that the last `Move` came to.
+data IndexCursor<K, V, P>(IndexPlace On, RowAt At) {
+    pub vouch pure bool | StoreFailed Move() => On.Move()
+
+    // the field of the index, for which the row is not read
+    pub vouch pure P | StoreFailed Value() => On.Value<P>()
+
+    // and no more it is for its key
+    pub vouch pure K | StoreFailed Key() {
+        return KeyFrom<K>(On.Key<P>()) else {
+            NoKey no => return On.Bad(no.Why)
+        }
+    }
+
+    pub vouch pure F | StoreFailed Field<F>(int n) {
+        On.Read<P>()
+        return At.Field<F>(n)
+    }
+
+    pub vouch pure bool | StoreFailed Is<F>(int n, F value) {
+        On.Read<P>()
+        return At.Is<F>(n, value)
+    }
+
+    pub vouch pure V | StoreFailed Row() {
+        On.Read<P>()
+        return At.Row<V>()
+    }
+
+    pub vouch pure AnyCursor<K, V> Any() => AnyCursor<K, V>(() => {
+        if !On.Move() {
+            return false
+        }
+
+        On.Read<P>()
+        return true
+    }, At)
+}
+
+// The row of a table that was looked for last, by its key.
+class NamedPlace(string Table, TxRows Rows, RowAt At, FirstError Out) {
+    mut Bytes? stands = null
+
+    pub void | StoreFailed Find(Bytes key) {
+        now = stands
+        if now != null && now == key {
+            return
+        }
+
+        stands = null
+        row = Rows.Get(key) else {
+            Missing => return Out.Hurts(Damaged(-1L, "the table {Table} has no row with the key of a Ref in another table"))
+            Stopped => return Out.Stops()
+            IoError e => return Out.Fails(e)
+            Damaged d => return Out.Hurts(d)
+        }
+        At.Stand(KeyReader(row), 0, row.Count)
+        stands = key
+    }
+}
+
+// Finds the rows that a `Ref` names, whose fields a query reads for each row of another table. The same row twice in a row is looked for once.
+data NamedRows<K, V>(NamedPlace On, RowAt At) {
+    // the field with this place in the constructor of `V`, whose type is `F`
+    pub vouch pure F | StoreFailed Field<F>(K key, int n) {
+        On.Find(KeyBytes(key))
+        return At.Field<F>(n)
+    }
+
+    pub vouch pure V | StoreFailed Row(K key) {
+        On.Find(KeyBytes(key))
+        return At.Row<V>()
+    }
+}
+
+// The tables as they stand at one moment, or in a block as that one sees them, for the code of a query. It is no `Place`, whose calls outside of a block ask
+// the actors that run this code.
+class Inside(Tx Of, FirstError Met) {
+    // the row with this key, for a table that a query looks into for each row of another one
+    pub vouch pure V? | StoreFailed Find<K, V>(string table, TableWays ways, K key) {
+        rows = Of.In(table) else {
+            IoError e => return Met.Fails(e)
+            Damaged d => return Met.Hurts(d)
+        }
+        bytes = rows.Get(KeyBytes(key)) else {
+            Missing => return null
+            Stopped => return Met.Stops()
+            IoError e => return Met.Fails(e)
+            Damaged d => return Met.Hurts(d)
+        }
+        return RowFrom<V>(bytes, ways.For(table).Ways) else {
+            NoRow n => return Met.Hurts(Damaged(-1L, "a row of {table}: {n.Why}"))
+        }
+    }
+
+    pub vouch pure Cursor<K, V> | StoreFailed Rows<K, V>(string table, TableWays ways, Bounds<K> between) {
+        rows = Of.In(table) else {
+            IoError e => return Met.Fails(e)
+            Damaged d => return Met.Hurts(d)
+        }
+        at = RowAt(table, ways.For(table).Ways, Met)
+        tree = rows.Rows.State
+        only = OneKey(between)
+        if only != null {
+            found = rows.Get(only) else {
+                Missing => return Cursor<K, V>(RowPlace(at, null, null, tree, null, Met), at)
+                Stopped => return Met.Stops()
+                IoError e => return Met.Fails(e)
+                Damaged d => return Met.Hurts(d)
+            }
+            return Cursor<K, V>(RowPlace(at, Row(only, found), null, tree, null, Met), at)
+        }
+
+        r = RangeOf(between)
+        // nobody asks a block that changes nothing what it read
+        straight = rows.Changes ? null : Walk(tree, r.From, r.To, r.Back)
+        told = rows.Changes ? rows.Walk(r.From, r.To, r.Back) : null
+        return Cursor<K, V>(RowPlace(at, null, straight, tree, told, Met), at)
+    }
+
+    pub vouch pure NamedRows<K, V> | StoreFailed Named<K, V>(string table, TableWays ways) {
+        rows = Of.In(table) else {
+            IoError e => return Met.Fails(e)
+            Damaged d => return Met.Hurts(d)
+        }
+        at = RowAt(table, ways.For(table).Ways, Met)
+        return NamedRows<K, V>(NamedPlace(table, rows, at, Met), at)
+    }
+
+    // The end of the texts that begin with this one: the least that stands behind them all, or null where none does.
+    pub vouch pure string? EndOf(string start) => LeastBehind(start)
+
+    // the change of a query that ends in `delete`, for the row with this key
+    pub vouch pure RowChange Goes<K>(K key) => RowChange(KeyBytes(key), null)
+
+    // The change of one that ends in `update`, which puts `row` in the place of the row with this key. No row gets another key so.
+    pub vouch pure RowChange Comes<K, V>(string table, TableWays ways, K key, V row) {
+        at = KeyBytes(key)
+        now = KeyOf<K, V>(row)
+        if KeyBytes(now) != at {
+            throw "an `update` of {table} gives the row with the key {key} the key {now}: it changes no key, so delete the row and put another one"
+        }
+
+        its = ways.For(table)
+        return RowChange(at, RowBytes(row, its.Own, its.Ways[its.Own]))
+    }
+
+    // the `Ref` with this key, for a condition on `o.Buyer.Key`
+    pub vouch pure Ref<V>? RefOf<V>(V.FieldType<KeyAttribute>? key) => key == null ? null : Ref<V>(key)
+
+    // `Rows` and `RowsBy` for the code that the compiler writes for a query, with nothing in them that only this package has a name for. The bound `to` is
+    // within it where `itself` says so
+    pub vouch pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, TableWays ways, K? from, bool after, K? to, bool itself, bool back) =>
+        Rows<K, V>(table, ways, Bounds<K>(from, after, to, itself, back))
+
+    // `nulls` is 0 for all entries, 1 for those whose field is `null` alone, and 2 for the others
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, TableWays ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) =>
+        RowsBy<K, V, P, Q>(table, field, ways, Bounds<Q>(from, after, to, itself, back), nulls == 0 ? Nulls.Among : nulls == 1 ? Nulls.Alone : Nulls.Not)
+
+    // The same in the order of a field that has an index, which is of the type `P`: `Q`, or `Q?`.
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsBy<K, V, P, Q>(string table, string field, TableWays ways, Bounds<Q> between, Nulls nulls = Nulls.Among) {
+        name = IndexName(table, field)
+        unique = IsUniqueIn<V>(field)
+        entries = Of.In(name) else {
+            IoError e => return Met.Fails(e)
+            Damaged d => return Met.Hurts(d)
+        }
+        rows = Of.In(table) else {
+            IoError e => return Met.Fails(e)
+            Damaged d => return Met.Hurts(d)
+        }
+        at = RowAt(table, ways.For(table).Ways, Met)
+        only = unique ? OneEntry<P, Q>(between) : null
+        if only != null {
+            found = entries.Get(only) else {
+                Missing => return IndexCursor<K, V, P>(IndexPlace(name, unique, at, null, null, null, entries.Rows.Root, rows, rows.Rows.Own, Met), at)
+                Stopped => return Met.Stops()
+                IoError e => return Met.Fails(e)
+                Damaged d => return Met.Hurts(d)
+            }
+            return IndexCursor<K, V, P>(IndexPlace(name, unique, at, Row(only, found), null, null, entries.Rows.Root, rows, rows.Rows.Own, Met), at)
+        }
+
+        r = EntriesOf<P, Q>(between, nulls)
+        straight = entries.Changes ? null : Walk(entries.Rows.State, r.From, r.To, r.Back)
+        told = entries.Changes ? entries.Walk(r.From, r.To, r.Back) : null
+        return IndexCursor<K, V, P>(IndexPlace(name, unique, at, null, straight, told, entries.Rows.Root, rows, rows.Rows.Own, Met), at)
+    }
+}

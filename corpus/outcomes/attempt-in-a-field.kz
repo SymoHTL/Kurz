@@ -1,0 +1,36 @@
+// expect: output
+// | 3 4
+// | 4
+// | 6
+// rules: U46, K14
+
+// an `attempt` is the value of a field of a class and of an actor's state, and stands in a constructor's block, as in any other code
+int Third(int n) => 3 / n
+
+class Kept(int N) {
+    pub int A = attempt { Third(1) } else { Crashed => 4 }
+    pub int B = attempt { Third(0) } else { Crashed => 4 }
+}
+
+class Made {
+    pub int A
+
+    pub Made(int n) {
+        x = attempt { Third(n) } else { Crashed => 4 }
+        A = x
+    }
+}
+
+actor Shop(int n) {
+    mut int left = attempt { Third(n) } else { Crashed => 5 }
+
+    pub int Take() {
+        left = left + 1
+        return left
+    }
+}
+
+k = Kept(1)
+print("{k.A} {k.B}")
+print(Made(0).A)
+print(spawn Shop(0).Take())

@@ -1,0 +1,13 @@
+// expect: error unlisted-case at 13
+// rules: O12
+
+// `Email` is `[Unique]`, so the call for a `User` has the case `Taken`, which top-level code has to handle
+data UniqueAttribute : Attribute
+data User(int Id, [Unique] string Email)
+data Product(int Id, string Name)
+data Taken
+
+void | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) {}
+
+Put(Product(1, "chair"))
+Put(User(1, "ann@example.com"))

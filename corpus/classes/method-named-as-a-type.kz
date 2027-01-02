@@ -1,0 +1,19 @@
+// expect: output
+// | 8 3
+// rules: K7
+
+// A method that has the name of a type stays the method inside its class, before written type arguments too.
+data Price(int Cents)
+data Box<T>(T Held)
+
+class Order(int cents) {
+    int Price(int n) => cents * n
+
+    T Box<T>(T held) => held
+
+    pub int Twice() => Price(2)
+
+    pub int Three() => Box<int>(3)
+}
+
+print("{Order(4).Twice()} {Order(4).Three()}")

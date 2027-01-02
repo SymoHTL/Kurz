@@ -1,0 +1,1712 @@
+// ---- the command `test` (chapter 20) ----------------------------------------------------------------------------------------
+
+// Y18: what a run of the tests picks and how it writes: the part `--filter` gives, null where none is given, the tags of `--only` and of
+// `--exclude` in the order given, `--allow-skips`, `--format json`, whether `--fuzz` picks the tests with parameters alone (Y26), and the test and the order of `--schedule`,
+// null without it (Y22).
+data TestChoice(string? Filter, List<string> Only, List<string> Exclude, bool AllowSkips, bool Json, bool Fuzz = false, OrderGiven? Order = null)
+
+// The words of `stage1 test` that are its own, read: `Seed` and `Jobs` null where none is given, and `Rest` the words every command takes; `Accept` is
+// `--accept` (Y20), `Seeds` the count of `--seeds`, 0 where none is given (Y22), `Changed` is `--changed` (Y23), and `Explore`
+// the most preemptions of `--explore`, -1 where it is not given, and `Most` the count of `--max-schedules`, 0 where none is (Y22); `Coverage` is `--coverage`
+// with the files of its report, null where it is not given (Y26); `Again` holds the words without `--watch`, null where it is not given, and `Watched` is the
+// folder a watch shares with the run this command is, "" where it is none (Y23, watch.kz); `Mutate` is `--mutate` (Y21); and `OfCorpus` is no word of it, but the run
+// of the word `corpus` (recorded.kz).
+data TestAsked(TestChoice Choice, ulong? Seed, int? Jobs, List<string> Rest, long Inputs = 100, bool Accept = false, int Seeds = 0, FuzzTime? Fuzz = null, bool Changed = false, int Explore = -1, int Most = 0, CoverageAsked? Coverage = null, List<string>? Again = null, string Watched = "", bool Mutate = false, bool OfCorpus = false)
+
+// What the process of a test gave: its exit code, whether it met its bound, what it wrote on each stream, why it did not start, "" where
+// it did, and whether the actor that read its streams crashed (OutputLeft).
+data TestChild(int Code, bool Late, string Output, string Error, string Refused = "", bool Unread = false)
+
+// Y3, Y12, Y18: the result of a test: the words of its failure without their indent, its output without its result line, the whole
+// milliseconds its process took, and the reason of its `skip` where no process ran it; Y17: what its line says where its test has no inputs, "" elsewhere,
+// the count of the inputs that ran, or the number of the one that failed, -1 for a test that runs none, and that input as a row; Y22: under `--seeds` the
+// count of the seeds up to the one the result is of, or of them all where it passed, 0 elsewhere, and that seed; Y26: how many inputs reached new code, -1 elsewhere;
+// Y19: `Still` for the result that the build of a sample decides, which no seed and no order changes; Y21: `Late` for a test that its bound ended, and `Refused` for a
+// sample whose program has errors.
+data TestRan(bool Passed, List<string> Words, string Output, string Error, long Ms = 0, string? Skip = null, string Idle = "", long Inputs = -1, string Input = "", int Runs = 0, ulong Seed = 0, long Reached = -1, bool Walked = false, string Schedule = "", bool Unread = false, bool Still = false, bool Late = false, bool Refused = false)
+
+// The turn of one test: its place among the picked ones, the test, and which of the seeds of the run it runs under, 0 the first (Y22).
+data TestTurn(int At, TestEntry Test, int Under = 0, ActorOrder? Order = null)
+
+// ---- what the build writes ----
+
+// Y11, Y12: the 64-bit FNV-1a hash of the bytes of a test's name as its value, with which the runtime makes the bits of the run's seed
+// exclusive-or for the seed the test's process starts its generators from (`RunTests`).
+ulong NameHash(string name) {
+    mut hash = 14695981039346656037UL
+    for b in name.Bytes {
+        hash = (hash ^ ulong(b)) *% 1099511628211UL
+    }
+
+    return hash
+}
+
+// The bits of a `ulong` as an `i64` constant of the IR, which is signed.
+string SignedText(ulong bits) => bits < 9223372036854775808UL ? "{bits}" : "-{0UL -% bits}"
+
+// Y17: the name of the function an entry stands for (ParseTest).
+string PartId(TestEntry t) {
+    mut id = "{TestedWord()}{t.Line}"
+    match t.Part {
+        WholeTest => id = "test"
+        OneRow r => id = "{id}:{r.At}"
+        else => id = "{id}"
+    }
+
+    return id
+}
+
+// Y17: the place of an entry among the runs of its test, its row's or the one after the rows for its inputs; -1 for a test without parameters.
+int PlaceOf(TestEntry t) {
+    mut at = -1
+    match t.Part {
+        OneRow r => at = r.At
+        Inputs i => at = i.At
+        NoInputs i => at = i.At
+        else => at = -1
+    }
+
+    return at
+}
+
+// Y17: the text of the row an entry runs, `(1, 2)`; "" for another entry.
+string RowText(TestEntry t) {
+    mut text = ""
+    match t.Part {
+        OneRow r => text = r.Text
+        else => text = ""
+    }
+
+    return text
+}
+
+// Y3, Y17: the name of an entry as its result line has it: the test's as written, and after it the row as the source writes it.
+string ShownTest(TestEntry t) => RowText(t) == "" ? t.Written : "{t.Written} {RowText(t)}"
+
+// Y12, Y17: what `KURZ_TEST` names the entry by, `3`, or `3.2` for a row and for the inputs after the rows.
+string TestIndex(TestEntry t) => PlaceOf(t) < 0 ? "{t.Test}" : "{t.Test}.{PlaceOf(t)}"
+
+// Y17: whether the table of the runner has the entry: not one without inputs.
+bool InTable(TestEntry t) => IdleLine(t) == ""
+
+// Y2, Y5, Y12: what `kz.main` runs in the build of `stage1 test` in place of the program's statements: the table of the tests in the order of
+// the program's lines, each entry the test's function or its row's (Y17), its name as written with the row's text, its line, the hash of its name, its file, its
+// index and its row's, -1 for a test without parameters, and the runtime's `RunTests`, which runs the one `KURZ_TEST` names in
+// an actor of its own, or each where it names none, and ends the process, after the function that writes the texts of its
+// snapshots, null for a program with none (Y20). The program's statements, which the C# compiler checks and does not emit there, stand after it in a block that nothing reaches.
+void TestsRun(Emit e, ulong seed) {
+    GeneratorsKnown(e)
+    SnapshotsRead(e)
+    mut entries = List<string>()
+    for t in e.Entries {
+        if !InTable(t) {
+            continue
+        }
+
+        mut entry = "@\"f.test.{t.Line}.{PlaceOf(t)}\""
+        if PlaceOf(t) < 0 {
+            entry = "@\"{FunctionKey(e, "test", t.Line)}\""
+        } else if RowText(t) == "" {
+            entry = InputsOf(e, t)
+        }
+
+        entries.Add("\{ ptr, %kz.str, i64, i64, %kz.str, i64, i64 } \{ ptr {entry}, %kz.str {Constant(e, ShownTest(t))}, i64 {OwnLine(e.Files, t.Line)}, i64 {SignedText(NameHash(t.Name))}, %kz.str {FileAt(e, t.Line)}, i64 {t.Test}, i64 {PlaceOf(t)} }")
+    }
+
+    Global(e, "@kz.tests = internal constant [{entries.Count} x \{ ptr, %kz.str, i64, i64, %kz.str, i64, i64 }] [{string.Join(", ", entries)}]\n")
+    kept = SnapshotsAsked(e)
+    OrderAsked(e)
+    named = Setting(e, "KURZ_TEST")
+    drawn = RunSeed(e, seed)
+    if AnyInputs(e) {
+        InputsAsked(e, entries.Count, drawn, named)
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.RunTests.")}(ptr @kz.tests, i64 {entries.Count}, i64 {drawn}, i1 {e.Rt.Ordered}, {named}, ptr {kept})")
+    Line(e, "  ret void")
+    Ended(e)
+}
+
+// Y22: the seed of the run in a process of its tests: the one `KURZ_SEED` holds, which the runner sets for each, so that one program runs under every seed of
+// `--seeds`, else the seed of the build (the runtime's `SeedRead`).
+string RunSeed(Emit e, ulong built) => Got(e, "call i64 {Fn(e, "rt.common.SeedRead.")}({Setting(e, "KURZ_SEED")}, i64 {SignedText(built)})")
+
+// ---- the command's words ----
+
+// The words of `stage1 test`, its own read and the others left for the command; a value none of its options takes is a failure with its
+// words, and an option given twice or with no value one without, which the usage answers.
+TestAsked | Fail TestAsking(List<string> words) {
+    mut rest = List<string>()
+    mut string? filter = null
+    mut only = List<string>()
+    mut exclude = List<string>()
+    mut skips = false
+    mut accept = false
+    mut changed = false
+    mut mutate = false
+    mut watch = -1
+    mut watched = ""
+    mut seeds = 0
+    mut explore = -1
+    mut uncounted = -1 // the place of an `--explore` that no count follows
+    mut most = 0
+    mut OrderGiven? order = null
+    mut format = ""
+    mut ulong? seed = null
+    mut int? jobs = null
+    mut long? inputs = null
+    mut FuzzTime? fuzz = null
+    mut coverage = false
+    mut string? lcov = null
+    mut string? html = null
+    mut named = false
+    mut at = 0
+    while at < words.Count {
+        word = words[at]
+        if named && word.StartsWith("--") && !Has(["--std", "--runtime", "--allow"], word) {
+            return Fail(0, "", "") // Y2: the program is the last word, and an option behind it is the usage's
+        }
+
+        if word == "--allow-skips" {
+            if skips {
+                return Fail(0, "", "")
+            }
+
+            skips = true
+        } else if word == "--accept" {
+            if accept {
+                return Fail(0, "", "")
+            }
+
+            accept = true
+        } else if word == "--changed" {
+            if changed {
+                return Fail(0, "", "")
+            }
+
+            changed = true
+        } else if word == "--mutate" {
+            if mutate {
+                return Fail(0, "", "")
+            }
+
+            mutate = true
+        } else if word == "--watch" {
+            if watch >= 0 {
+                return Fail(0, "", "")
+            }
+
+            watch = at
+        } else if word == "--coverage" {
+            if coverage {
+                return Fail(0, "", "")
+            }
+
+            coverage = true
+        } else if word == "--explore" {
+            if explore >= 0 {
+                return Fail(0, "", "")
+            }
+
+            explore = PreemptionsPlain()
+            if at + 1 < words.Count && IsDigits(words[at + 1]) {
+                at = at + 1
+                number = AskedNumber(words[at]) else {
+                    Fail => 4294967296UL
+                }
+                if number > 2147483647 {
+                    return Fail(0, "", "error: explore ({words[at]})\n  help: give the most preemptions of an order, 0 to 2147483647, or none for 2")
+                }
+
+                explore = int(number)
+            } else {
+                uncounted = at
+            }
+        } else if Has(["--seed", "--seeds", "--jobs", "--inputs", "--fuzz", "--max-schedules", "--schedule", "--filter", "--only", "--exclude", "--format", "--lcov", "--html", "--watched"], word) {
+            at = at + 1
+            if at == words.Count {
+                return Fail(0, "", "")
+            }
+
+            value = words[at]
+            if word == "--seed" {
+                if seed != null {
+                    return Fail(0, "", "")
+                }
+
+                number = AskedNumber(value) else {
+                    Fail => return Fail(0, "", "error: seed ({value})")
+                }
+                seed = number
+            } else if word == "--seeds" {
+                if seeds > 0 {
+                    return Fail(0, "", "")
+                }
+
+                number = AskedNumber(value) else {
+                    Fail => 0UL
+                }
+                if number < 1 || number > 2147483647 {
+                    return Fail(0, "", "error: seeds ({value})")
+                }
+
+                seeds = int(number)
+            } else if word == "--jobs" {
+                if jobs != null {
+                    return Fail(0, "", "")
+                }
+
+                number = AskedNumber(value) else {
+                    Fail => 0UL
+                }
+                if number < 1 || number > 2147483647 {
+                    return Fail(0, "", "error: jobs ({value})")
+                }
+
+                jobs = int(number)
+            } else if word == "--inputs" {
+                if inputs != null {
+                    return Fail(0, "", "")
+                }
+
+                number = AskedNumber(value) else {
+                    Fail => 0UL
+                }
+                if number < 1 || number > 1000000000 {
+                    return Fail(0, "", "error: inputs ({value})\n  help: give the count of the generated inputs of a test with parameters, 1 to 1000000000")
+                }
+
+                inputs = long(number)
+            } else if word == "--fuzz" {
+                if fuzz != null {
+                    return Fail(0, "", "")
+                }
+
+                fuzz = FuzzTimeOf(value)
+                if fuzz == null {
+                    return Fail(0, "", "error: fuzz ({value})\n  help: give the time for each test with parameters, as `30s` or `5min`")
+                }
+            } else if word == "--max-schedules" {
+                if most > 0 {
+                    return Fail(0, "", "")
+                }
+
+                number = AskedNumber(value) else {
+                    Fail => 0UL
+                }
+                if number < 1 || number > 2147483647 {
+                    return Fail(0, "", "error: max-schedules ({value})\n  help: give the most orders of a test to run, 1 to 2147483647")
+                }
+
+                most = int(number)
+            } else if word == "--schedule" {
+                if order != null {
+                    return Fail(0, "", "")
+                }
+
+                order = OrderOf(value)
+                if order == null {
+                    return Fail(0, "", "error: schedule ({value})\n  note: the text is one that a failure of --explore printed, as 7f3a9c21-4.1-9.2")
+                }
+            } else if word == "--filter" {
+                if filter != null {
+                    return Fail(0, "", "")
+                }
+
+                filter = value
+            } else if word == "--lcov" {
+                if lcov != null {
+                    return Fail(0, "", "")
+                }
+
+                lcov = value
+            } else if word == "--html" {
+                if html != null {
+                    return Fail(0, "", "")
+                }
+
+                html = value
+            } else if word == "--watched" {
+                watched = value
+            } else if word == "--only" {
+                only.Add(value)
+            } else if word == "--exclude" {
+                exclude.Add(value)
+            } else {
+                if format != "" {
+                    return Fail(0, "", "")
+                }
+
+                if value != "text" && value != "json" {
+                    return Fail(0, "", "error: format ({value})")
+                }
+
+                format = value
+            }
+        } else {
+            rest.Add(word)
+            if Has(["--cpu", "--allocator", "--limit", "--std", "--runtime", "--allow"], word) && at + 1 < words.Count {
+                at = at + 1
+                rest.Add(words[at])
+            } else {
+                named = at > 0 && !word.StartsWith("-")
+            }
+        }
+
+        at = at + 1
+    }
+
+    alone = Uncovered(coverage, lcov != null, html != null, mutate ? "mutate" : seeds > 0 ? "seeds" : explore >= 0 ? "explore" : order != null ? "schedule" : watch >= 0 ? "watch" : changed ? "changed" : "")
+    if alone != "" {
+        return Fail(0, "", alone)
+    }
+
+    if fuzz != null {
+        refused = Unfuzzed(inputs != null ? "inputs" : mutate ? "mutate" : seeds > 0 ? "seeds" : explore >= 0 ? "explore" : order != null ? "schedule" : coverage ? "coverage" : watch >= 0 ? "watch" : changed ? "changed" : accept ? "accept" : "")
+        if refused != "" {
+            return Fail(0, "", refused)
+        }
+    }
+
+    mut List<string>? again = null
+    if watch >= 0 {
+        mut left = words[0..<watch]
+        if uncounted >= 0 && uncounted == watch - 1 {
+            left.Add("{explore}") // the word behind `--watch` is a path, and would be its count
+        }
+
+        left.AddRange(words[(watch + 1)..<words.Count])
+        again = left
+    }
+
+    return TestAsked(TestChoice(filter, only, exclude, skips, format == "json", fuzz != null, order), seed, jobs, rest, inputs ?? InputsPlain(), accept, seeds, fuzz, changed, explore, most, coverage ? CoverageAsked(lcov, html) : null, again, watched, mutate)
+}
+
+// A number of digits alone, of at most 64 bits.
+ulong | Fail AskedNumber(string text) {
+    for b in text.Bytes {
+        if !IsDigit(b) {
+            return Fail(0, "", "")
+        }
+    }
+
+    number = ulong.Parse(text) else {
+        ParseError => return Fail(0, "", "")
+    }
+    return number
+}
+
+// ---- the picks and the texts ----
+
+// Y18: whether the run picks the test: the value of its name holds the part, case-sensitive, it carries a tag of `--only` where one is given,
+// and none of `--exclude`; under `--changed` a test that no change reaches is none (Y23).
+bool Picks(TestChoice choice, TestEntry test) {
+    if test.Left || !test.Name.Contains(choice.Filter ?? "") || (choice.Fuzz && !HasParameters(test)) {
+        return false
+    }
+
+    match choice.Order {
+        OrderGiven one => {
+            if one.Name != WalkedName(test) || MakesInputs(test) || IdleLine(test) != "" {
+                return false // Y22: `--schedule` runs one test, and never its inputs
+            }
+        }
+        null => {}
+    }
+
+    mut wanted = choice.Only.Count == 0
+    for tag in test.Tags {
+        if choice.Exclude.Contains(tag) {
+            return false
+        }
+
+        wanted = wanted || choice.Only.Contains(tag)
+    }
+
+    return wanted
+}
+
+// Y18: the line that ends a run whose options leave every test out, or one of whose tags no test carries; "" where neither holds.
+string Unmatched(List<TestEntry> tests, TestChoice choice) {
+    mut given = List<string>()
+    mut words = List<string>()
+    for tag in choice.Only {
+        given.Add(tag)
+        words.Add("--only {tag}")
+    }
+
+    for tag in choice.Exclude {
+        given.Add(tag)
+        words.Add("--exclude {tag}")
+    }
+
+    mut picked = false
+    mut carried = Map<string, int>()
+    for test in tests {
+        picked = picked || Picks(choice, test)
+        for tag in test.Tags {
+            carried[tag] = 1
+        }
+    }
+
+    match choice.Order {
+        OrderGiven one => {
+            if !picked {
+                return "error: schedule ({OrderText(one)})\n  note: no test this run picks has the name the text stands for\n  help: a text of `--schedule` names its test by the first eight digits, so a renamed test has another"
+            }
+        }
+        null => {}
+    }
+
+    mut found = picked
+    for tag in given {
+        found = found && carried.ContainsKey(tag)
+    }
+
+    mut parts = List<string>()
+    if choice.Filter != null {
+        parts.Add("the filter ({choice.Filter ?? ""})")
+    }
+
+    if given.Count > 0 {
+        parts.Add("the tags ({string.Join(" ", words)})")
+    }
+
+    if found || parts.Count == 0 {
+        return ""
+    }
+
+    return "error: no test matches {string.Join(" and ", parts)}"
+}
+
+// The lines of a text, a last piece with no line feed a line too.
+List<string> LinesOf(string text) {
+    mut pieces = text.Split("\n")
+    if pieces[pieces.Count - 1] == "" {
+        pieces.RemoveAt(pieces.Count - 1)
+    }
+
+    return pieces
+}
+
+// The result line of a test as the runtime and the runner write it.
+string PassedLine(TestEntry test) => "test {ShownTest(test)} ... ok"
+
+string FailedLine(TestEntry test, ulong seed) => "test {ShownTest(test)} ... FAILED (seed {seed})"
+
+// Y3, Y12, Y16: the result of a test's process, which writes its result line last, and under a failed one its words, each after four spaces:
+// they are taken off the end of its output, wherever that line starts. A process past its bound fails its test with `call-timeout`, and one
+// with any other end than its result line's with `callee-crashed`, both at the test's line.
+TestRan TestResultOf(TestChild run, TestEntry test, ulong seed, long ms) {
+    ok = "{PassedLine(test)}\n"
+    failed = "{FailedLine(test, seed)}\n"
+    mut output = run.Output
+    mut words = List<string>()
+    mut code = -1
+    if output.EndsWith(ok) {
+        code = 0
+        output = output.Substring(0, output.Bytes.Count - ok.Bytes.Count)
+    } else {
+        pieces = output.Split(failed)
+        last = pieces[pieces.Count - 1]
+        mut whole = pieces.Count > 1 && (last == "" || last.EndsWith("\n"))
+        for line in LinesOf(last) {
+            whole = whole && line.StartsWith("    ")
+        }
+
+        if whole {
+            code = 1
+            for line in LinesOf(last) {
+                words.Add(line.Substring(4, line.Bytes.Count - 4))
+            }
+
+            output = output.Substring(0, output.Bytes.Count - last.Bytes.Count - failed.Bytes.Count)
+        }
+    }
+
+    if run.Late {
+        return TestRan(false, ["call-timeout \"timed out after {duration.FromNanoseconds(test.Bound)}\" at {test.File}:{test.Own}"], output, run.Error, ms) with { Late = true }
+    }
+
+    if code >= 0 && code == run.Code {
+        return TestRan(code == 0, words, output, run.Error, ms)
+    }
+
+    return TestRan(false, ["callee-crashed \"the test's process ended with exit code {run.Code}\" at {test.File}:{test.Own}"], output, run.Error, ms)
+}
+
+// Y3: the lines under a test's result line: the words of its failure, then its standard output, then its standard error.
+List<string> LinesUnder(TestRan ran) {
+    mut lines = ran.Words
+    lines.AddRange(LinesOf(ran.Output))
+    lines.AddRange(LinesOf(ran.Error))
+    return lines
+}
+
+// Y3, Y18: the block of a test, its result line and under it each line after four spaces, an empty one left empty; without its last line feed.
+string TestBlock(TestEntry test, TestRan ran, ulong seed) {
+    if ran.Skip != null {
+        return "test {ShownTest(test)} ... skipped ({ran.Skip ?? ""})"
+    }
+
+    if ran.Idle != "" {
+        return "test {ShownTest(test)} ... {ran.Idle}"
+    }
+
+    mut lines = [ran.Passed ? "{PassedLine(test)}{RanOn(ran)}" : FailedLine(test, ran.Runs > 0 ? ran.Seed : seed)]
+    for line in LinesUnder(ran) {
+        lines.Add(line == "" ? "" : "    {line}")
+    }
+
+    return string.Join("\n", lines)
+}
+
+// What a passed test ran on, after its line: the seeds of `--seeds` (Y22) and the inputs of each (Y17), ` (100 seeds of 20 inputs)`; "" for one run.
+string RanOn(TestRan ran) {
+    mut parts = List<string>()
+    if ran.Runs > 0 {
+        parts.Add("{ran.Runs} {(ran.Walked ? "schedule" : "seed")}{(ran.Runs == 1 ? "" : "s")}")
+    }
+
+    if ran.Inputs >= 0 {
+        parts.Add("{ran.Inputs} {(ran.Inputs == 1 ? "input" : "inputs")}{(ran.Reached < 0 ? "" : ", {ran.Reached} reached new code")}")
+    }
+
+    return parts.Count == 0 ? "" : " ({string.Join(" of ", parts)})"
+}
+
+// Y3, Y18: the counts, those neither passed nor failed not run.
+string TestCounts(int count, int passed, int failed) => "{count} {(count == 1 ? "test" : "tests")}: {passed} passed, {failed} failed, {count - passed - failed} not run"
+
+// Y18, Y17: the name of a test in its event, the value of its name, and after it the row as the source writes it.
+string EventName(TestEntry test) => RowText(test) == "" ? test.Name : "{test.Name} {RowText(test)}"
+
+// Y18: the event of a test; Y22: under `--seeds` its seed is the one that decided it, and the count of the seeds up to it follows its output; Y17: that of its inputs ends with their count, or the number of the one that failed, and that one as a row, and that of a test
+// without inputs says why, as one that did not run.
+string TestEventOf(TestEntry test, TestRan ran, ulong seed) {
+    if ran.Idle != "" {
+        return TestEvent("test", EventName(test), "skipped", ran.Ms, seed, ran.Idle, ",\"inputs\":{ran.Inputs}")
+    }
+
+    if ran.Skip != null {
+        return TestEvent("test", EventName(test), "skipped", ran.Ms, seed, ran.Skip ?? "")
+    }
+
+    mut output = ""
+    for line in LinesUnder(ran) {
+        output = "{output}{line}\n"
+    }
+
+    mut more = ran.Runs > 0 ? ",\"runs\":{ran.Runs}" : ""
+    if ran.Schedule != "" {
+        more = "{more},\"schedule\":{JsonText(ran.Schedule)}"
+    }
+
+    if ran.Inputs >= 0 {
+        more = "{more},\"inputs\":{ran.Inputs}"
+    }
+
+    if ran.Input != "" {
+        more = "{more},\"input\":{JsonText(ran.Input)}"
+    }
+
+    return TestEvent("test", EventName(test), ran.Passed ? "passed" : "failed", ran.Ms, ran.Runs > 0 ? ran.Seed : seed, output, more)
+}
+
+// Y18: an event of `--format json`, one object on one line, its seed a string; `more` the fields after those every event has.
+string TestEvent(string type, string name, string result, long ms, ulong seed, string output, string more = "") => "\{\"type\":{JsonText(type)},\"name\":{JsonText(name)},\"result\":{JsonText(result)},\"ms\":{ms},\"seed\":\"{seed}\",\"output\":{JsonText(output)}{more}}"
+
+// Y18: a string as JSON writes it, `"` and `\` after a backslash, each control character, U+0000 to U+001F and U+007F to U+009F, by its short
+// escape or its four digits, and every other character as it is.
+string JsonText(string text) {
+    mut out = Bytes()
+    out.Add(34)
+    mut lead = false
+    for b in text.Bytes {
+        if lead && b < 160 {
+            // the second byte of one of U+0080 to U+009F
+            out.AddRange("\\u{b:X4}".Bytes)
+        } else {
+            if lead {
+                out.Add(194)
+                out.Add(b)
+            } else if b == 34 || b == 92 {
+                out.Add(92)
+                out.Add(b)
+            } else if b == 8 {
+                out.AddRange("\\b".Bytes)
+            } else if b == 9 {
+                out.AddRange("\\t".Bytes)
+            } else if b == 10 {
+                out.AddRange("\\n".Bytes)
+            } else if b == 12 {
+                out.AddRange("\\f".Bytes)
+            } else if b == 13 {
+                out.AddRange("\\r".Bytes)
+            } else if b < 32 || b == 127 {
+                out.AddRange("\\u{b:X4}".Bytes)
+            } else if b != 194 {
+                out.Add(b)
+            }
+        }
+
+        lead = !lead && b == 194
+    }
+
+    out.Add(34)
+    return string.FromUtf8Lossy(out)
+}
+
+// ---- the run ----
+
+// Y12: the tests the run picked, handed out in the order of the file to whoever asks, and their results, each written once every one before
+// it is, whatever order they come in. A test that writes `skip` is handed to nobody (Y18), nor is one whose types have no inputs (Y17). A process that did not start ends the run. The
+// methods of the four actors name a bound no run comes to, since a call waits 5 seconds where none is named (U36), and a test, the
+// tests of a lane or a reader of the output may take longer.
+//
+// A board that `Keeps` the results writes none, for a case file, whose verdict or whose place among other files comes first (Y13).
+//
+// Y22: under `--seeds` each test runs under every seed of `Sweep`, the plan of the run, up to its lowest failing one, whatever order the processes end in, and
+// the seeds of one test run beside one another before those of the test after it. Under `--explore` each test has a walk of its own (OrderWalk), which says what order
+// runs, and a turn whose `At` is -1 is none: every order left waits for the result of one under way.
+//
+// Y21: a board of a changed program, `First`, hands out no test after one that failed, which says that the tests see the change; a sample that the change keeps from
+// compiling says nothing of it.
+actor TestBoard(List<TestEntry> Tests, List<int> Picked, TestChoice Choice, ulong Seed, bool Keeps = false, TestPlan? Sweep = null, string Watched = "", bool First = false, Stops? Stops = null) {
+    mut HeldRun held = HeldRun(List<TestRan>(), "", null)
+    mut int taking = 0 // the first test that has a run nobody took
+    mut int shown = 0
+    mut int passed = 0
+    mut int failed = 0
+    mut int skipped = 0
+    mut bool stopped = false
+    mut bool enough = false
+    mut Map<int, TestState> states = Map<int, TestState>()
+    mut Map<int, OrderWalk> walks = Map<int, OrderWalk>()
+    mut Map<int, string> kept = Map<int, string>() // Y20: the texts `--accept` stores, by the number of their check
+
+    pub TestTurn? Take() within 87600h {
+        if Stopped(Stops) {
+            return null
+        }
+
+        if Explores() {
+            return OrderedTurn()
+        }
+
+        while taking < Picked.Count && !stopped && !enough {
+            at = taking
+            state = StateOf(at)
+            if state.Next >= state.Limit {
+                taking = taking + 1 // for good, since a limit only falls
+                continue
+            }
+
+            states[at] = state with { Next = state.Next + 1, Running = state.Running + 1 }
+            test = Tests[Picked[at]]
+            idle = IdleLine(test)
+            if test.Skip == null && idle == "" {
+                return TestTurn(at, test, state.Next)
+            }
+
+            left = TestRan(false, List<string>(), "", "", 0, test.Skip)
+            Put(at, state.Next, test.Skip == null ? left with { Idle = idle, Inputs = 0 } : left)
+        }
+
+        return null
+    }
+
+    bool Explores() => (Sweep?.Explore ?? -1) >= 0
+
+    TestTurn? OrderedTurn() {
+        mut at = shown
+        while at < Picked.Count && !stopped {
+            test = Tests[Picked[at]]
+            walk = WalkOf(at)
+            number = walk.Next()
+            if number < 0 {
+                at = at + 1
+                continue
+            }
+
+            idle = IdleLine(test)
+            if test.Skip == null && idle == "" {
+                return TestTurn(at, test, number, walk.Order(number))
+            }
+
+            PutOrder(at, number, TestRan(true, List<string>(), "", "", 0, test.Skip, idle, test.Skip == null ? 0 : -1), Bytes())
+            at = shown > at ? shown : at
+        }
+
+        return shown == Picked.Count || stopped ? null : TestTurn(-1, Tests[0])
+    }
+
+    OrderWalk WalkOf(int at) {
+        match walks[at] {
+            OrderWalk walk => return walk
+            null => {}
+        }
+
+        walk = OrderWalk(Sweep?.Explore ?? 0, Sweep?.Most ?? 1)
+        walks[at] = walk
+        return walk
+    }
+
+    // The result of an order of a test and the choices its process made.
+    pub void PutOrder(int at, int number, TestRan ran, Bytes met) within 87600h {
+        if Stopped(Stops) {
+            return // the signal may have ended the process, so that the test stays without a result
+        }
+
+        WalkOf(at).Took(number, ran, met, StandsStill(Tests[Picked[at]]) || ran.Still)
+        while shown < Picked.Count && WalkOf(shown).Ended() {
+            test = Tests[Picked[shown]]
+            match Sweep {
+                TestPlan plan => Show(test, WalkOf(shown).Shown(plan, test, StandsStill(test)), -1)
+                null => {}
+            }
+
+            walks.Remove(shown)
+            shown = shown + 1
+        }
+    }
+
+    TestState StateOf(int at) => states[at] ?? TestState(Sweep?.Seeds ?? 1)
+
+    // The result of a test's run under a seed of the sweep, 0 the first; a run without one has that seed alone.
+    pub void Put(int at, int under, TestRan ran) within 87600h {
+        if Stopped(Stops) {
+            return
+        }
+
+        states[at] = StateAfter(StateOf(at), under, ran)
+        while shown < Picked.Count && Decided(StateOf(shown)) {
+            state = StateOf(shown)
+            match state.Kept {
+                TestRan next => Show(Tests[Picked[shown]], next with { Ms = state.Ms }, state.Failed)
+                null => {}
+            }
+
+            states.Remove(shown)
+            shown = shown + 1
+            taking = taking < shown ? shown : taking // its state is gone
+        }
+    }
+
+    // The line that says how far the first test without a result is, "" before one of its runs ended.
+    pub string Far() within 87600h {
+        if shown >= Picked.Count {
+            return ""
+        }
+
+        written = Tests[Picked[shown]].Written
+        if Explores() {
+            ran = WalkOf(shown).Ran()
+            return ran == 0 ? "" : "test {written}: {ran} schedules"
+        }
+
+        ended = StateOf(shown).Ended
+        return ended == 0 ? "" : "test {written}: {ended} of {Sweep?.Seeds ?? 1} seeds"
+    }
+
+    void Show(TestEntry test, TestRan result, int under) {
+        if Keeps {
+            held.Rans.Add(result)
+            enough = enough || (First && !result.Passed && !result.Refused)
+            return
+        }
+
+        ran = Explores() ? result : SweptRan(Sweep, test, result, under)
+        StillWhereOver()
+        if ran.Skip != null {
+            skipped = skipped + 1
+        } else if ran.Idle == "" && ran.Passed {
+            passed = passed + 1
+        } else if ran.Idle == "" {
+            failed = failed + 1
+        }
+
+        TestSettled(Watched, test, ran.Passed || ran.Skip != null || ran.Idle != "")
+        print(Choice.Json ? TestEventOf(test, ran, Seed) : TestBlock(test, ran, Seed))
+    }
+
+    pub void Stop(string why) within 87600h {
+        if !stopped && !Stopped(Stops) {
+            stopped = true
+            if Keeps {
+                held = held with { Stopped = why }
+                return
+            }
+
+            Failure("the run of the tests ended before its last test", why, "the counts are those of the tests run before it")
+        }
+    }
+
+    pub void Keep(List<SnapshotText> texts) within 87600h {
+        for t in texts {
+            kept[t.Number] = t.Text
+        }
+    }
+
+    // Y20: the texts to store, null of a run that ended before its last test, which stores none.
+    pub Map<int, string>? Kept() within 87600h => stopped || shown < Picked.Count ? null : kept
+
+    pub HeldRun Held() within 87600h => held with { Texts = Kept() }
+
+    // Y3, Y18: the counts, or the summary's event, written, and after the counts or before the event what the run covered (Y26); the exit code of the run, 1
+    // where a text could not be stored (Y20) or the report is not whole, and 128 and the number of the signal that ended a run which holds it off.
+    pub int End(string file, long ms, bool unstored, string covered = "") within 87600h {
+        // a test that no lane brought back, whose lane crashed or which a signal ended, is none that passed
+        signal = SignalOf(Stops)
+        bad = signal != 0 || stopped || unstored || failed > 0 || shown < Picked.Count || (skipped > 0 && !Choice.AllowSkips)
+        counts = TestCounts(stopped ? shown : Tests.Count, passed, failed)
+        if Choice.Json && covered != "" {
+            print(covered)
+        }
+
+        print(Choice.Json ? TestEvent("summary", file, bad ? "failed" : "passed", ms, Seed, counts) : counts)
+        if !Choice.Json && covered != "" {
+            print(covered)
+        }
+
+        return signal != 0 ? 128 + signal : bad ? 1 : 0
+    }
+}
+
+// Y22: what a board knows of a test it handed out: the seeds before `Limit` run, `Next` the first of them no lane took, `Running` at this moment, `Failed` the
+// lowest that failed, -1 for none, the milliseconds of all its runs, the result of that seed, else of the first, and how many runs ended.
+data TestState(int Limit, int Next = 0, int Running = 0, int Failed = -1, long Ms = 0, TestRan? Kept = null, int Ended = 0)
+
+// Y22: whether `--explore` runs the test once, in the plain order: its generated inputs, and a test that no process runs.
+bool StandsStill(TestEntry test) => test.Skip != null || IdleLine(test) != "" || MakesInputs(test)
+
+// Whether the result is the same under every seed and in every order, since no process ran.
+bool StandsStill(TestRan ran) => ran.Skip != null || ran.Idle != "" || ran.Still
+
+// The state once the run under a seed came back. No seed after a failing one runs, and a test no process runs has one result for all of them.
+TestState StateAfter(TestState state, int under, TestRan ran) {
+    made = state with { Running = state.Running - 1, Ms = state.Ms + ran.Ms, Ended = state.Ended + 1 }
+    if StandsStill(ran) {
+        return made with { Limit = 1, Kept = ran }
+    }
+
+    if !ran.Passed && (state.Failed < 0 || under < state.Failed) {
+        return made with { Limit = under < state.Limit ? under : state.Limit, Failed = under, Kept = ran }
+    }
+
+    return under == 0 && state.Kept == null ? made with { Kept = ran } : made
+}
+
+// Whether every run of the test that decides its result came back.
+bool Decided(TestState state) => state.Kept != null && state.Running == 0 && state.Next >= state.Limit
+
+// Y11, Y22: the seed of the run and those after it by one, past the greatest `ulong` from 0 on.
+ulong SeedAt(ulong first, int under) => first +% ulong(under)
+
+// Y22: the result of a test under the seeds of a sweep, `under` the lowest that failed, -1 for none: its seed, the count of the seeds up to it, and under a failure the
+// command that repeats that run alone. As it is where the run has no sweep, and for a test no process ran.
+TestRan SweptRan(TestPlan? sweep, TestEntry test, TestRan ran, int under) {
+    match sweep {
+        TestPlan plan => {
+            if StandsStill(ran) {
+                return ran
+            }
+
+            seed = SeedAt(plan.Seed, under < 0 ? 0 : under)
+            if ran.Passed {
+                return ran with { Runs = plan.Seeds, Seed = seed }
+            }
+
+            mut words = ran.Words
+            words.Add(RepeatHelp(plan with { Seed = seed }, test))
+            return ran with { Words = words, Runs = under + 1, Seed = seed }
+        }
+        null => return ran
+    }
+}
+
+// What a board that keeps the results has once its lane ended: them in the order of the picks, why a process or a file of the run was refused, "" where none was,
+// and the texts `--accept` stores (Y20).
+data HeldRun(List<TestRan> Rans, string Stopped, Map<int, string>? Texts)
+
+// The picked tests of a file beside others, one after the other, their results kept; those of a run of `--mutate` (Y21) `jobs` at once, with the samples of its program.
+HeldRun TestsHeld(TestPlan plan, List<TestEntry> tests, List<int> picked, int jobs = 1, SampleWork? samples = null) {
+    board = spawn TestBoard(tests, picked, plan.Choice, plan.Seed, true, First: plan.First, Stops: plan.Stops)
+    built = spawn SampleMakers()
+    mut lanes = List<TestLane>()
+    while lanes.Count < jobs && lanes.Count < picked.Count {
+        mut SamplesAsked? asked = null
+        match samples {
+            SampleWork work => asked = SamplesAsked(built, spawn SampleMaker(work, plan.Folder))
+            null => {}
+        }
+
+        lanes.Add(spawn TestLane(plan, board, null, lanes.Count, asked))
+    }
+
+    for lane in lanes {
+        send lane.Work()
+    }
+
+    for lane in lanes {
+        lane.Served() // answered once its work is done
+    }
+
+    return board.Held()
+}
+
+// Y16: the standard output of a test past its bound, kept where the read of its standard error, which can crash the reader, does not take it
+// along (OutputLeft). A read of the standard output that crashes the reader takes the standard error with it, since a `File` is read by the actor
+// that opened it alone (U12).
+actor TestLeft {
+    mut string kept = ""
+
+    pub void Keep(string text) within 87600h {
+        kept = text
+    }
+
+    pub string Kept() within 87600h => kept
+}
+
+// Y13, Y21: the command with the directory and the environment of a case, or in the copy of the folder, and as it is for every other process.
+Command InPlace(Command command, CaseRoom? place) {
+    mut made = command
+    match place {
+        CaseRoom p => {
+            made = made.Dir(p.Folder)
+            made = p.Kept ? made : made.EnvRemove("KURZ_TRACE").EnvRemove("KURZ_LOG").EnvRemove("KURZ_THREADS")
+            if p.One {
+                made = made.Env("KURZ_THREADS", "1")
+            }
+        }
+        null => {}
+    }
+
+    return made
+}
+
+// What the environment of a process of the run says: the test it runs, `KURZ_TEST` (Y12), "" for a program that runs its statements, the run's seed, `KURZ_SEED`
+// (Y22), and what `KURZ_INPUTS` (Y17), `KURZ_SNAPSHOTS` (Y20) and `KURZ_VALUES` (Y15) ask of it, "" for each it is not given; and `KURZ_SCHEDULE`, the
+// choices of the order it runs in, null for none, with `KURZ_CHOICES`, the file its choices go to (Y22); and the file it counts into, "" for none (Y26).
+data ChildAsked(string Index, ulong Seed = 0, string Inputs = "", string Snapshots = "", string Values = "", string? Schedule = null, string Choices = "", string Counts = "")
+
+// The two actors that wait for the processes of a lane, one process after the other: an actor lives until the one that spawned it ends, so that two for
+// each process kept memory of every one (60 MB after the 8000 of a sweep of seeds). A crash has two new ones take their place, since the start of
+// one that crashed waits a pause (U23).
+class TestHands(bool Windows, Stops? Stops = null) {
+    mut TestProcess process = spawn TestProcess()
+    mut TestLeft left = spawn TestLeft()
+
+    // One process of a program the run built, what it left where it met its bound among it.
+    pub TestChild Run(string executable, ChildAsked asked, long bound, CaseRoom? place) {
+        run = attempt {
+            process.Run(executable, asked, duration.FromNanoseconds(bound), place, left, Windows, Stops)
+        } else {
+            Crashed => TestChild(1, true, left.Kept(), "", Unread: true)
+        }
+        if run.Unread {
+            process = spawn TestProcess()
+            left = spawn TestLeft()
+        } else if run.Late {
+            left.Keep("") // the words of this test are no other's
+        }
+
+        return run
+    }
+
+    // Y26: the process of a search that a time ends, in which the bound holds each input: the record is another one where an input began, ran or got smaller,
+    // and a process in which none did for as long as the bound is ended. `told` is the test as its lines on a terminal name it, "" for none.
+    pub TestChild Search(string executable, ChildAsked asked, long bound, string record, bool windows, string told) {
+        into = spawn SearchEnd()
+        send process.Search(executable, asked, into)
+        mut seen = 0L
+        start = instant.Now
+        mut since = start
+        mut late = false
+        mut far = 0L
+        while !late || Since(since) < 1000 {
+            Environment.Sleep(50ms)
+            match into.Run() {
+                TestChild run => return run with { Late = late }
+                null => {}
+            }
+
+            head = late ? seen : RecordWord(record, 0)
+            if head != seen {
+                seen = head
+                since = instant.Now
+            } else if !late && (instant.Now - since).WholeNanoseconds >= bound {
+                EndedByNumber(into.Number(), windows)
+                late = true
+                since = instant.Now
+            }
+
+            seconds = Since(start) / 1000
+            if told != "" && head != 0 && seconds / FarSeconds() > far {
+                far = seconds / FarSeconds()
+                eprint(SearchFar(told, RecordWord(record, 8) - 1, seconds))
+            }
+        }
+
+        // another process holds its standard error, whose end the actor waits for
+        process = spawn TestProcess()
+        return TestChild(1, true, "", "")
+    }
+}
+
+// The command with what the environment of the process says; a variable of the runner that it is not given is taken out, so that none of the environment of this
+// command reaches a test. The program of a case that runs its statements reads none of them.
+Command ChildCommand(Command command, ChildAsked asked) {
+    if asked.Index == "" {
+        return command
+    }
+
+    mut told = command.Env("KURZ_TEST", asked.Index).Env("KURZ_SEED", "{asked.Seed}")
+    told = asked.Inputs == "" ? told.EnvRemove("KURZ_INPUTS") : told.Env("KURZ_INPUTS", asked.Inputs)
+    told = asked.Snapshots == "" ? told.EnvRemove("KURZ_SNAPSHOTS") : told.Env("KURZ_SNAPSHOTS", asked.Snapshots)
+    told = asked.Values == "" ? told.EnvRemove("KURZ_VALUES") : told.Env("KURZ_VALUES", asked.Values)
+    told = asked.Counts == "" ? told : told.Env(CountsVariable(), asked.Counts)
+    match asked.Schedule {
+        string order => return told.Env("KURZ_SCHEDULE", order).Env("KURZ_CHOICES", asked.Choices)
+        null => return told.EnvRemove("KURZ_SCHEDULE").EnvRemove("KURZ_CHOICES")
+    }
+}
+
+// Y16: ends what the process of a test started and left at its bound, which ended that process: its group on Linux, whose number the system gives to no other one while
+// a process is in it. On Windows the job ended with the process, which held it (`OwnGroup` in `runtime/windows/`).
+void GroupEnded(int id, bool windows) {
+    if !windows {
+        EndedByCommand("sh", ["-c", "kill -s KILL -- -{id}"])
+    }
+}
+
+// Y12, Y16: the process of a test, waited for in an actor apart from the lane, so that a wait for what a process of the test left open ends in it (OutputLeft).
+actor TestProcess {
+    pub TestChild Run(string executable, ChildAsked asked, duration bound, CaseRoom? place, TestLeft left, bool windows, Stops? stops) within 87600h {
+        child = ChildCommand(InPlace(Command.New(executable), place), asked).Stdin(Stdio.Null).Stdout(Stdio.Piped).Stderr(Stdio.Piped).Timeout(bound).Spawn() else {
+            IoError x => return TestChild(1, false, "", "", "{x}")
+        }
+        match stops {
+            Stops s => {
+                s.Began(child.Id)
+                ran = Waited(child, left, windows)
+                if EndedByKey(ran.Code) {
+                    SignalDue()
+                }
+
+                s.Gone(child.Id)
+                return ran
+            }
+            null => return Waited(child, left, windows)
+        }
+    }
+
+    TestChild Waited(ChildProcess child, TestLeft left, bool windows) {
+        match child.WaitWithOutput() {
+            ProcessOutput o => return TestChild(0, false, string.FromUtf8Lossy(o.Stdout), string.FromUtf8Lossy(o.Stderr))
+            ExitError x => return TestChild(x.Output.Status.Code, false, string.FromUtf8Lossy(x.Output.Stdout), string.FromUtf8Lossy(x.Output.Stderr))
+            IoError x => {
+                if x.Kind != IoKind.TimedOut {
+                    return TestChild(1, false, "", "", "{x}")
+                }
+
+                GroupEnded(child.Id, windows)
+                left.Keep("")
+                out = string.FromUtf8Lossy(OutputLeft(child.Stdout))
+                left.Keep(out)
+                error = OutputLeft(child.Stderr)
+                return TestChild(1, true, out, string.FromUtf8Lossy(error))
+            }
+        }
+    }
+
+    // Y26: the process of a search that a time ends, whose end goes to `into`: what its inputs print goes nowhere, and of its errors the last part is kept.
+    pub void Search(string executable, ChildAsked asked, SearchEnd into) within 87600h {
+        child = ChildCommand(Command.New(executable), asked).Stdin(Stdio.Null).Stdout(Stdio.Null).Stderr(Stdio.Piped).Spawn() else {
+            IoError x => {
+                into.Ended(TestChild(1, false, "", "", "{x}"))
+                return
+            }
+        }
+        into.Began(child.Id)
+        error = string.FromUtf8Lossy(TailOf(child.Stderr))
+        match child.Wait() {
+            void => into.Ended(TestChild(0, false, "", error))
+            ExitError x => into.Ended(TestChild(x.Output.Status.Code, false, "", error))
+            IoError x => into.Ended(TestChild(1, false, "", error, "{x}"))
+        }
+    }
+}
+
+// What a process ended at its bound wrote before it, which the wait handed back to the pipe; a process it started that holds the pipe and
+// wrote nothing gives no end of it, so that the read has a bound of its own, whose end is the crash of the actor that reads.
+Bytes OutputLeft(File? pipe) {
+    mut got = Bytes()
+    match pipe {
+        File f => {
+            within 200ms {
+                f.Read(mut got, 67108864) else {
+                    IoError => 0
+                }
+            }
+        }
+        null => got = Bytes()
+    }
+
+    return got
+}
+
+// Y12: one of the runs that go on at once: it asks the board for a test, runs it and hands its result back until none is left.
+actor TestLane(TestPlan Plan, TestBoard Board, SeedsAsked? Values = null, int Place = 0, SamplesAsked? Samples = null) {
+    mut List<string> uncounted = List<string>() // Y26: the names of the tests of which a process changed no file of the lane's counts
+    mut TestPlan current = Plan // Y22: the plan of the turn under way, with its seed and the values of that seed
+    mut TestHands hands = TestHands(Plan.Windows, Plan.Stops)
+    mut int served = 0
+    mut string? schedule = null // Y22: the choices of the order of the turn under way, null for a run without orders, and the file its choices go to
+    mut string choices = ""
+    mut string refused = "" // why a process did not start, or a file of the run was not written or read, each of which ends the run
+
+    pub void Work() {
+        mut open = true
+        while open {
+            match Board.Take() {
+                TestTurn turn => {
+                    if turn.At < 0 {
+                        Environment.Sleep(1ms) // a result under way decides which order runs
+                    } else {
+                        Serve(turn)
+                    }
+                }
+                null => open = false
+            }
+        }
+    }
+
+    void Serve(TestTurn turn) {
+        served = served + 1
+        match turn.Order ?? Plan.Choice.Order?.Order {
+            ActorOrder order => {
+                InOrder(turn, order)
+                return
+            }
+            null => {}
+        }
+
+        seed = SeedAt(Plan.Seed, turn.Under)
+        current = Plan with { Seed = seed, Snapshots = Plan.Snapshots with { Seed = seed } }
+        if turn.Under > 0 && turn.Test.Sample == null {
+            match Values {
+                SeedsAsked asked => {
+                    made = asked.Makers.First(seed, asked.Own).Of(seed)
+                    if made.Failed != "" {
+                        Board.Put(turn.At, turn.Under, ValueMissed(Plan, made))
+                        return
+                    }
+
+                    current = current with { Values = made.Path }
+                }
+                null => {}
+            }
+        }
+
+        start = instant.Now
+        ran = MakesInputs(turn.Test) ? Searched(turn) : Compared(turn)
+        if refused != "" {
+            Board.Stop(refused)
+            return
+        }
+
+        if MakesInputs(turn.Test) {
+            Gone(InputsPath(turn))
+        }
+
+        Board.Put(turn.At, turn.Under, ran with { Ms = (instant.Now - start).WholeNanoseconds / 1000000 })
+    }
+
+    // Y22: the run of a test in one order, whose choices the process leaves in a file of the run, which goes with it.
+    void InOrder(TestTurn turn, ActorOrder order) {
+        current = Plan with { Snapshots = Plan.Snapshots with { Ordered = true } }
+        schedule = ChoicesText(order)
+        choices = "{Plan.Folder}/choices-{turn.At}-{turn.Under}"
+        start = instant.Now
+        mut ran = MakesInputs(turn.Test) ? Searched(turn) : Compared(turn)
+        if refused != "" {
+            Board.Stop(refused)
+            return
+        }
+
+        if MakesInputs(turn.Test) {
+            Gone(InputsPath(turn))
+            // before the line that gives the command, which is the last one
+            again = from w in ran.Words where w.EndsWith("repeats this run") select w
+            mut words = from w in ran.Words where !w.EndsWith("repeats this run") select w
+            words.Add("note: `--explore` runs the generated inputs in the plain order alone")
+            words.AddRange(again)
+            ran = ran with { Words = words }
+        }
+
+        ran = ran with { Ms = (instant.Now - start).WholeNanoseconds / 1000000 }
+        met = File.ReadAll(choices) else {
+            IoError => Bytes() // the process ended before it opened the file, which its result says
+        }
+        Gone(choices)
+        if turn.Order == null {
+            Board.Put(turn.At, turn.Under, ReplayedOrder(order, ran, met))
+        } else {
+            Board.PutOrder(turn.At, turn.Under, ran, met)
+        }
+    }
+
+    // Y20: the result of a test that runs no inputs, with what its snapshots say, whose texts the process leaves in a file of the run, which goes with it.
+    TestRan Compared(TestTurn turn) {
+        match turn.Test.Sample {
+            DocSample sample => return Sampled(turn, sample)
+            null => {}
+        }
+
+        path = "{Plan.Folder}/snapshots-{turn.At}-{turn.Under}"
+        asked = turn.Test.Snapshots.Count == 0 ? "" : "{(Plan.Snapshots.Accept ? "accept::" : "compare:")}{path}"
+        run = Once(turn.Test, "", asked)
+        ran = TestResultOf(run, turn.Test, current.Seed, 0) with { Unread = StoppedByFile(run) }
+        if asked == "" {
+            return ran
+        }
+
+        file = File.ReadAll(path) else {
+            IoError x => {
+                if x.Kind != IoKind.NotFound {
+                    refused = "the texts of a test stay unread: {x}"
+                }
+
+                return ran // no file: every text was the stored one
+            }
+        }
+        Gone(path)
+        texts = TextsOfRun(file, Plan.Snapshots.Entries.Count)
+        seen = SnapshotsSeen(current.Snapshots, ran, texts)
+        if Plan.Snapshots.Accept && seen.Passed {
+            Board.Keep(texts)
+        }
+
+        return seen
+    }
+
+    // Y19: the result of a sample of documentation, whose program goes with its one run, and with the run of the tests where it runs more than once.
+    TestRan Sampled(TestTurn turn, DocSample sample) {
+        samples = Samples
+        at = turn.At
+        built = attempt {
+            BuiltOnce(samples, at, sample)
+        } else {
+            Crashed => SampleUnmade("this compiler crashed, at the line its log on standard error names")
+        }
+        ran = built.Ended ?? SampleRan(turn.Test, sample, built.Path, ChildAsked("0", current.Seed, Schedule: schedule, Choices: choices), hands, Plan.Place)
+        if Plan.Seeds == 0 && Plan.Explore < 0 {
+            FolderGone(SampleFolder(Plan.Folder, turn.At), Plan.Windows)
+        }
+
+        return ran
+    }
+
+    // One process of the test; Y17: `inputs` what `KURZ_INPUTS` tells it, "" for a test that runs none, and Y20: `snapshots` what `KURZ_SNAPSHOTS` does.
+    TestChild Once(TestEntry test, string inputs, string snapshots = "") {
+        asked = ChildAsked(TestIndex(test), current.Seed, inputs, snapshots, current.Values, schedule, choices, CountsPath(Plan.Counts, Place, test.Program))
+        before = CountsHeld(test)
+        run = hands.Run(ProgramOf(Plan.Executable, test, Plan.Windows), asked, test.Bound, Plan.Place)
+        Counted(test, before)
+        if refused == "" {
+            refused = run.Refused
+        }
+
+        return run
+    }
+
+    // The process of the search: a count of inputs, which the bound of the test holds whole, or under `--fuzz` a time, each input of which it holds (Y26).
+    TestChild Search(TestEntry test, string path) {
+        match Plan.Fuzz {
+            FuzzTime time => {
+                run = hands.Search(ProgramOf(Plan.Executable, test, Plan.Windows), ChildAsked(TestIndex(test), current.Seed, "z{time.Ms}:{path}", "", current.Values), test.Bound, path, Plan.Windows, Plan.Tells ? test.Written : "")
+                refused = run.Refused
+                return run
+            }
+            null => return Once(test, "{(Plan.Plain ? "f" : "s")}{Plan.Inputs}:{path}")
+        }
+    }
+
+    string InputsPath(TestTurn turn) => "{Plan.Folder}/inputs-{turn.At}-{turn.Under}"
+
+    // Y17: the search of the inputs of a test in one process, and the input that failed in a process of its own, whose words and output are shown.
+    TestRan Searched(TestTurn turn) {
+        path = InputsPath(turn)
+        run = Search(turn.Test, path)
+        ran = TestResultOf(run, turn.Test, current.Seed, 0)
+        found = RecordOf(path) ?? InputRecord(0, 0, Bytes(), "", "")
+        if found.Kind == 0 || refused != "" || StoppedByFile(run) {
+            return ran with { Output = run.Output } // no input ran, or a file of the run stopped the process
+        }
+
+        // no input runs again past the bound, so that what a process past it wrote is that of them all
+        count = Plan.Fuzz == null ? Plan.Inputs : 0
+        first = SearchRan(ran with { Output = "", Error = run.Late ? "" : ran.Error }, found, count)
+        if first.Input == "" || Plan.First {
+            return first
+        }
+
+        shown = InputLine(found, count, Plan.Plain)
+        help = RowHelp(turn.Test, first.Input)
+        if run.Late && found.Kind != 102 {
+            return Repeated(first, first.Words, [shown], help, turn.Test)
+        }
+
+        File.WriteAll(path, found.Draws) else {
+            IoError x => {
+                refused = "{x}"
+                return first
+            }
+        }
+        again = Once(turn.Test, "g1:{path}")
+        alone = TestResultOf(again, turn.Test, current.Seed, 0) with { Inputs = first.Inputs, Input = first.Input }
+        if refused != "" || StoppedByFile(again) {
+            return alone with { Inputs = -1, Input = "" }
+        }
+
+        if alone.Passed {
+            note = "note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time"
+            return Repeated(alone with { Passed = false }, first.Words, [shown, note], List<string>(), turn.Test)
+        }
+
+        return Repeated(alone, alone.Words, [shown], help, turn.Test)
+    }
+
+    TestRan Repeated(TestRan ran, List<string> words, List<string> input, List<string> help, TestEntry test) {
+        mut lines = words
+        lines.AddRange(input)
+        lines.AddRange(help)
+        if Plan.Seeds == 0 && !Plan.Plain {
+            lines.Add(RepeatHelp(Plan, test)) // a sweep names the command of the seed that failed itself (SweptRan), and `--mutate` its own
+        }
+
+        return ran with { Words = lines }
+    }
+
+    // Y26: what the files of the lane's counts hold, before a process of the test and after it.
+    string CountsHeld(TestEntry test) => CountsMark(Plan.Counts, Place, test.Program)
+
+    void Counted(TestEntry test, string before) {
+        if Plan.Counts != "" && CountsHeld(test) == before {
+            uncounted.Add(test.Name)
+        }
+    }
+
+    pub int Served() within 87600h => served
+
+    pub List<string> Uncounted() within 87600h => uncounted
+
+    pub HeldRun Held() within 87600h => Board.Held()
+}
+
+// `stage1 test`: the tests of the program, built into a folder of its own as `run` builds a program, each run in a process of its own, at most
+// `Jobs` at once, and the exit code of the run (Y3, Y4): 0 where the run came to its last test, no test failed, none was skipped but under `--allow-skips` and
+// each text of `--accept` was stored (Y20), else 1.
+int TestProgram(List<string> files, List<string> folders, List<string> allow, Runtime runtime, TestAsked asked, bool fatal, string? cpu) {
+    if asked.Accept && asked.Mutate {
+        Failure("accept (not with --mutate)", "the text of a changed program is never stored", "store the texts with --accept first, then run --mutate")
+        return 1
+    }
+
+    if asked.Seeds > 0 && asked.Mutate {
+        Failure("seeds (not with --mutate)", "a sweep holds the program as it is to many seeds, and --mutate holds changed programs to one", "run the two one after the other")
+        return 1
+    }
+
+    if asked.Accept && asked.Seeds > 0 {
+        Failure("accept (not with --seeds)", "a snapshot stores one text, and a test can give another under each seed", "store the texts under one seed with --accept, and run --seeds against them")
+        return 1
+    }
+
+    refused = OrderRefused(asked)
+    if refused != "" {
+        eprint(refused)
+        return 1
+    }
+
+    ci = EnvironmentText("CI")
+    if asked.Accept && ci != "" {
+        Failure("accept (CI is set)", "a run that stores what its tests gave checks no snapshot", "run the tests with --accept on your machine and commit the texts it writes")
+        return 1
+    }
+
+    alone = Unwatched(asked, ci)
+    if alone != "" {
+        eprint(alone)
+        return 1
+    }
+
+    root = asked.Watched != "" ? asked.Watched : CacheFolder(runtime.Windows)
+    if root == "" {
+        return 1
+    }
+
+    if asked.Watched == "" {
+        LeftPlacesGone(root, runtime.Windows)
+    }
+
+    program = ProgramNamed(files[0], runtime.Windows)
+    seed = asked.Seed ?? DrawnSeed()
+    released = runtime.Build == "release" ? "--release " : ""
+    tuned = cpu == null ? released : "{released}--cpu {cpu ?? ""} "
+    options = runtime.Allocator == "" ? tuned : "{tuned}{After(AllocatorWords(runtime.Allocator), 1)} "
+    if files.Count == 1 && ReadsCases(program, runtime.Windows) {
+        option = asked.Mutate ? "mutate" : asked.Seeds > 0 ? "seeds" : asked.Explore >= 0 ? "explore" : asked.Choice.Order != null ? "schedule" : asked.Coverage != null ? "coverage" : asked.Fuzz != null ? "fuzz" : asked.Again != null ? "watch" : asked.Changed ? "changed" : ""
+        if option != "" {
+            eprint("error: --{option} takes a program, not case files\n  help: name one file with `test` blocks, or a folder that holds project.kz")
+            return 1
+        }
+
+        return CasesTested(program, folders, allow, runtime, asked, seed, fatal, options, root)
+    }
+
+    again = asked.Again
+    if again != null && IsPlainFile(program.Folder ? PathWithin(program.Path, ProjectFile(), runtime.Windows) : program.Path) {
+        return WatchTests(program, asked, again, root, seed, runtime.Windows) // of a program that is not there the read says so
+    }
+
+    if asked.Watched != "" && !runtime.Windows {
+        lost = spawn WatchLost()
+        send lost.Wait(asked.Watched)
+    }
+
+    mut sources = List<Source>()
+    mut granted = allow
+    match ReadProgram(files, folders, runtime.Windows, mut granted) {
+        List<Source> read => sources = read
+        Fail => return 1 // written
+    }
+
+    mut project = Bytes()
+    mut HeadState? head = null
+    if asked.Changed {
+        project = ProjectText(program, runtime.Windows)
+        head = HeadRead(program, sources, project, runtime.Windows)
+        if head == null {
+            return 1
+        }
+    }
+
+    errors = Errors(List<Fail>())
+    counting = asked.Coverage == null ? null : NothingCounted(CurrentFolder(runtime.Windows))
+    mut made = Targeted(sources, runtime.Build == "release", granted, runtime, seed, null, errors, counting) else {
+        Fail f => {
+            ReportAll(Parts(sources), errors, f, fatal)
+            return 1
+        }
+    }
+
+    samples = SamplesOf(sources, program.Folder)
+    tested = made.Tests.Count > 0
+    mut each = made.Tests
+    each.AddRange(samples)
+    made = made with { Tests = each }
+    known = CpuKnown(runtime, each.Count > 0)
+    built = Warned(made.Lints, Parts(sources), fatal)
+    if each.Count == 0 {
+        eprint("error: no test in {ProgramName(program)}\n  help: write a test as `test \"name\" \{ ... }` at the top level of {(program.Folder ? "a file of the folder" : "the file")}")
+        return 1
+    }
+
+    if !built || !known {
+        return 1
+    }
+
+    mut unmatched = Unmatched(made.Tests, asked.Choice with { Fuzz = false })
+    if unmatched == "" && asked.Fuzz != null {
+        unmatched = NoneFuzzed(made.Tests, asked.Choice)
+    }
+
+    if unmatched != "" {
+        eprint(unmatched)
+        return 1
+    }
+
+    if head != null {
+        tests = ChangedTests(head, sources, project, made.Tests, asked.Choice, allow, runtime, seed)
+        if tests == null {
+            return 1
+        }
+
+        made = made with { Tests = tests }
+    }
+
+    if asked.Watched != "" {
+        tests = WatchedChoice(asked.Watched, program, sources, made.Tests, asked.Choice, seed, runtime.Windows)
+        if tests == null {
+            return WatchedCode(StateLeft(asked.Watched), asked.Choice.AllowSkips)
+        }
+
+        made = made with { Tests = tests }
+    }
+
+    mut CoverageTools? tools = null
+    if asked.Coverage != null {
+        if !tested || FunctionsCounted(counting) == 0 {
+            eprint("error: coverage (nothing to count in {ProgramName(program)})\n  note: --coverage counts what `test` blocks run of the code outside them, and nothing that a sample of documentation runs")
+            return 1
+        }
+
+        tools = ToolsFound(runtime.Clang, runtime.Windows)
+        if tools == null {
+            return 1
+        }
+    }
+
+    jobs = asked.Jobs ?? Environment.ProcessorCount // Y12, S34
+    place = PlaceTaken(root, runtime.Windows)
+    if place == null {
+        return 1
+    }
+
+    mut code = tested ? ProgramsLinked(made, runtime, place, asked.Choice, jobs) : 0 // of samples alone there is no program with a test
+    counts = tools == null || code != 0 ? "" : CountsFolder(place.Folder)
+    if tools != null && counts == "" && code == 0 {
+        code = 1
+    }
+
+    if code != 0 {
+        PlaceGone(place, runtime.Windows)
+        return code
+    }
+
+    plan = TestPlan(ExecutableIn(place, runtime.Windows), place.Folder, ProgramName(program), options, runtime.Windows, asked.Choice, asked.Inputs, seed, SnapshotRun(SnapshotsOf(made.Tests), false, null, seed), Seeds: asked.Seeds, Fuzz: asked.Fuzz, Explore: asked.Explore, Most: asked.Most > 0 ? asked.Most : SchedulesPlain(), Counts: counts, Watched: asked.Watched, Tells: Stderr.IsTerminal)
+    if asked.Mutate {
+        failing = MutantsTested(plan, root, made.Tests, made.Runs ?? List<RunEntry>(), sources, granted, runtime, jobs, SampleWorkFor(made, sources, granted, runtime, asked.Choice, fatal, seed))
+        PlaceGone(place, runtime.Windows)
+        return failing
+    }
+
+    held = asked.Seeds > 0 || asked.Explore >= 0 // off an interrupt, so that a long run ends with its counts
+    stops = held || !runtime.Windows ? StopsTaken(runtime.Windows, !held) : null
+    compares = plan with { Snapshots = plan.Snapshots with { Accept = asked.Accept, Again = RunAgain(plan) }, Stops = stops }
+    match ValuesPlanned(compares, made.Tests, made.Runs ?? List<RunEntry>()) {
+        TestPlan ready => code = RunTests(ready, made.Tests, jobs, sources, asked.Accept, made.Runs ?? List<RunEntry>(), CoverageRunOf(counting, tools, asked, counts), SampleWorkFor(made, sources, granted, runtime, asked.Choice, fatal, seed))
+        int failed => code = failed
+    }
+
+    PlaceGone(place, runtime.Windows) // the folder of the counts stands in it
+    return code
+}
+
+// What the report of a run is made from, null for one without `--coverage`.
+CoverageRun? CoverageRunOf(CountedTexts? counting, CoverageTools? tools, TestAsked asked, string counts) {
+    made = counting == null ? null : counting.Made
+    files = asked.Coverage
+    return made == null || tools == null || files == null ? null : CoverageRun(made, tools, files, counts)
+}
+
+// Y22: the seconds between two lines on a terminal that say how far a long run is.
+long FarSeconds() => 10
+
+actor TestFar(TestBoard Of) {
+    pub void Tell() {
+        while true {
+            Environment.Sleep(10s)
+            line = Of.Far()
+            if line != "" {
+                eprint(line)
+            }
+        }
+    }
+}
+
+int RunTests(TestPlan plan, List<TestEntry> tests, int jobs, List<Source> sources, bool accept, List<RunEntry> values, CoverageRun? counts, SampleWork? samples) {
+    start = instant.Now
+    mut picked = List<int>()
+    for i in 0..<tests.Count {
+        if Picks(plan.Choice, tests[i]) {
+            picked.Add(i)
+        }
+    }
+
+    sweeps = plan.Seeds > 0
+    walks = plan.Explore >= 0
+    board = spawn TestBoard(tests, picked, plan.Choice, plan.Seed, false, sweeps || walks ? plan : null, plan.Watched, Stops: plan.Stops)
+    makers = spawn SeedMakers()
+    built = spawn SampleMakers()
+    mut lanes = List<TestLane>()
+    while lanes.Count < jobs && lanes.Count < long(picked.Count) * (sweeps ? plan.Seeds : walks ? plan.Most : 1) {
+        mut SamplesAsked? asked = null
+        match samples {
+            SampleWork work => asked = SamplesAsked(built, spawn SampleMaker(work, plan.Folder))
+            null => {}
+        }
+
+        lanes.Add(spawn TestLane(plan, board, sweeps && plan.Values != "" ? SeedsAsked(makers, spawn SeedValues(plan, values)) : null, lanes.Count, asked))
+    }
+
+    for lane in lanes {
+        send lane.Work()
+    }
+
+    if plan.Tells && (sweeps || walks) {
+        far = spawn TestFar(board)
+        send far.Tell()
+    }
+
+    mut served = 0
+    for lane in lanes {
+        served = served + lane.Served() // answered once its work is done
+    }
+
+    mut unstored = false
+    mut whole = false
+    match board.Kept() {
+        Map<int, string> kept => {
+            whole = true
+            stored = SnapshotsStored(sources, plan.Snapshots, kept, plan.Windows)
+            unstored = stored.Failed
+            mut said = stored.Said
+            if accept {
+                said.Add("{stored.Written} {(stored.Written == 1 ? "snapshot" : "snapshots")} written (seed {plan.Seed})")
+            }
+
+            if said.Count > 0 {
+                eprint(string.Join("\n", said))
+            }
+        }
+        null => {}
+    }
+
+    mut covered = CoverageSaid("", "")
+    if counts != null && whole {
+        mut missing = List<string>()
+        for lane in lanes {
+            missing.AddRange(lane.Uncounted())
+        }
+
+        covered = CoverageReport(counts, plan.Executable, UncountedNames(plan, tests, missing), plan.Choice.Json, plan.Windows)
+        if covered.Error != "" {
+            eprint(covered.Error)
+        }
+    }
+
+    return board.End(plan.File, (instant.Now - start).WholeNanoseconds / 1000000, unstored || covered.Error != "", covered.Text)
+}
+
+// The processes whose counts are missing, each once: that of the values for the run, and those of the tests, in their order.
+List<string> UncountedNames(TestPlan plan, List<TestEntry> tests, List<string> missing) {
+    mut names = List<string>()
+    if plan.Uncounted {
+        names.Add("the values for the run")
+    }
+
+    for t in tests {
+        name = "the test {JsonText(t.Name)}"
+        if missing.Contains(t.Name) && !names.Contains(name) {
+            names.Add(name)
+        }
+    }
+
+    return names
+}
+
+// Y11: the seed of a run that names none, drawn from the system as the C# compiler's command draws it.
+ulong DrawnSeed() => ulong.FromLittleEndian(SecureRandom.Bytes(8), 0)

@@ -1,0 +1,22 @@
+// expect: output
+// | work 1
+// | work 2
+// | -1
+// rules: J14, U46
+
+// the last run crashed too, and the value of `else` stands, which reads nothing of the crash
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+y = retry 2 as k {
+    Work(k)
+} else {
+    -1
+}
+print(y)

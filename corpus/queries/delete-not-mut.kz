@@ -1,0 +1,7 @@
+// expect: error mut-required at 6
+// rules: Q9
+
+xs = [1, 2]
+// `delete` changes the list, so its variable is `mut`
+from x in xs where x > 1 delete
+print(xs)

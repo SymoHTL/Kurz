@@ -1,0 +1,18 @@
+// expect: output
+// | 010b07000000
+// | own 7
+// rules: H15
+
+// the names of the library's own functions and types are free for a program
+class BinaryReader(int Of) {
+    pub int Width => Of
+}
+
+string PutValue(int value) => "own {value}"
+
+int Deeper(int depth) => depth
+
+data Order([DataId(Number: 1)] int Id)
+
+print(Hex.Encode(Binary.Write(Order(Deeper(7)))))
+print(PutValue(BinaryReader(7).Width))

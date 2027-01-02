@@ -1,0 +1,7 @@
+// expect: throws overflow at 6
+// build: test
+// rules: M12
+
+mut byte b = 250
+b += 10
+print(b)

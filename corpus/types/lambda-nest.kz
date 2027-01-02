@@ -1,0 +1,21 @@
+// expect: output
+// | 5
+// | 15
+// | 5
+// rules: T27
+
+// each call takes its type from the lambda in it, five of them inside one another
+U Read<U>(() => U run) => run()
+
+U Turn<T, U>(T value, (T) => U change) => change(value)
+
+U Either<U>(bool first, () => U a, () => U b) => first ? a() : b()
+
+print(Read(() => Read(() => Read(() => Read(() => Read(() => 5))))))
+
+// a parameter of each lambda, whose type the call around it gives
+print(Turn(1, a => Turn(a + 2, b => Turn(b + 3, c => Turn(c + 4, d => Turn(d + 5, e => e))))))
+
+// two lambdas beside each other in each call, whose types are one
+print(Either(true, () => Either(true, () => Either(true, () => Either(true, () => Either(false,
+    () => 6, () => 5), () => 4), () => 3), () => 2), () => 1))

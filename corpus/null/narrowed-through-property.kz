@@ -1,0 +1,24 @@
+// expect: error nullable-unchecked at 23
+// rules: N9
+
+// a property's body runs at every read, so a test of a path through one shows nothing of the next read, which here gives another box
+class Box(string? S)
+
+class Turn(mut int N) {
+    pub Box P => Fresh()
+
+    pub Box Fresh() {
+        N = N + 1
+        if N % 2 == 0 {
+            return Box(null)
+        }
+
+        return Box("abc")
+    }
+}
+
+b = Turn(0)
+if b.P.S != null {
+    // the second read of `b.P` gives a box with no string
+    print(b.P.S.Bytes.Count)
+}

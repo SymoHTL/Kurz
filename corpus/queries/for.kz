@@ -1,0 +1,26 @@
+// expect: output
+// | seen 1
+// | seen 2
+// | 2
+// | [3, 1, 2]
+// rules: Q1
+
+int Seen(int x) {
+    print("seen {x}")
+    return x
+}
+
+// a loop over a query runs its body for each row as the query reads it, and makes no list of them
+for x in from x in [1, 2, 3] where Seen(x) > 1 {
+    print(x)
+    if x == 2 {
+        break
+    }
+}
+
+xs = [3, 1, 2]
+mut ys = List<int>()
+for x in from x in xs {
+    ys.Add(x)
+}
+print(ys)

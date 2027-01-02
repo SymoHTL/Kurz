@@ -1,0 +1,15 @@
+// expect: error no-text at 11
+// rules: A7, D6
+
+data Plain(int N)
+
+data Sub<U>(U X) : Plain
+
+class Plug(int Pins)
+
+void Show(Plain p) {
+    print(p) // the value can be a `Sub<Plug>`, which the program makes and which has no text
+}
+
+Show(Plain(1))
+Show(Sub<Plug>(1, Plug(3)))

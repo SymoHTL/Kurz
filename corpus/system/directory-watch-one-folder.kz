@@ -1,0 +1,27 @@
+// expect: output
+// | [two]
+// | [three]
+// rules: S40
+
+// `inside: false` watches the one folder and none in it, and with `quiet: 0ms` the wait ends at the first change
+void | IoError Pages() {
+    Directory.Create("pages-w2/one")
+    watcher = Directory.Watch("pages-w2", quiet: 0ms, inside: false)
+    File.WriteAll("pages-w2/one/a.md", "a".Bytes)
+    Directory.Create("pages-w2/two")
+    print(watcher.WaitForChange().Names)
+    File.WriteAll("pages-w2/one/a.md", "b".Bytes)
+    Directory.Create("pages-w2/three")
+    print(watcher.WaitForChange().Names)
+    watcher.Close()
+    File.Delete("pages-w2/one/a.md")
+    for name in ["one", "two", "three"] {
+        Directory.Delete("pages-w2/{name}")
+    }
+
+    Directory.Delete("pages-w2")
+}
+
+Pages() else {
+    IoError e => print(e)
+}

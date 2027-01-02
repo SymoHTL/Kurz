@@ -1,0 +1,62 @@
+// expect: output
+// | peer hello
+// | reader bcdef
+// | own Other
+// | writer Other
+// | again Other
+// rules: S9
+
+// the two halves in one piece of code: the bytes that the stream had read and nobody took go with the half that reads, the half that
+// writes ends the stream for the other side at its `Close`, and the stream itself is closed for each of its holders
+string | IoError Rest(TcpStream stream) {
+    mut got = Bytes()
+    mut n = 1
+    while n > 0 {
+        n = stream.Read(mut got, 100)
+    }
+
+    return string.FromUtf8Lossy(got)
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    peer = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    own = listener.Accept()
+    peer.Write("abc".Bytes)
+    mut first = Bytes()
+    own.Fill(mut first)
+    own.Consume(1)
+    halves = own.Split()
+    reader = halves.Reader
+    writer = halves.Writer
+    writer.Write("hello".Bytes)
+    writer.Close()
+    print("peer {Rest(peer)}")
+    peer.Write("def".Bytes)
+    peer.ShutdownWrite()
+    mut got = Bytes()
+    mut n = 1
+    while n > 0 {
+        n = reader.Read(mut got, 100)
+    }
+
+    print("reader {string.FromUtf8Lossy(got)}")
+    match own.Read(mut got, 1) {
+        int x => print("read {x}")
+        IoError e => print("own {e.Kind}")
+    }
+
+    match writer.Write("x".Bytes) {
+        void => print("wrote")
+        IoError e => print("writer {e.Kind}")
+    }
+
+    match own.Split() {
+        TcpHalves h => print("halves")
+        IoError e => print("again {e.Kind}")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+}

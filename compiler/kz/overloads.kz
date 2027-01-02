@@ -1,0 +1,640 @@
+// ---- how a call of a name with more than one function weighs its arguments (F13) -----------------------------------------------------
+
+// F13: an argument as it is weighed against a parameter of each function (Weigh): its own type, `NoType()` for a list
+// literal with none, for a conditional or a `match` whose values have no type in common, which is `Apart`, and for a lambda, but one weighed against a union (OwnFunction); of a call with cases beside its success the whole result, whose success is its own type (O4), and `NoType()` for
+// another argument; the count of a lambda's parameters, -1 for another argument; and the expressions of a list literal's items with what
+// each weighs, where it is `Listed` (M11).
+data Weighed(Type Own, Type Whole, int Lambda, bool Listed, List<Expr> Items, List<Weighed> Each, bool Apart = false)
+
+// F13: what an argument weighs, found before stage 1 reads it: the type of a place, a `mut` one's as it was declared (M7), `null`'s, which
+// fits each parameter (N6), the count of a lambda's parameters, the items of a list literal, and of a call its result, whole where it
+// has cases beside its success (O4). An argument whose type stage 1 does not find so is read for its own error, which stands alone there
+// (E1), and is not read where it has none. A conditional and a `match` whose values have no type in common take the parameter's, once the
+// other arguments picked the function (T40, issue K1184).
+Weighed | Fail Weigh(Emit e, Expr a, int line) {
+    operand = Unmarked(a)
+    mut type = PassesTypeOn(operand) ? SideType(e, operand) : WeighedPlace(e, operand)
+    mut whole = NoType()
+    if type == ApartType() {
+        return Weighed(NoType(), NoType(), -1, false, List<Expr>(), List<Weighed>(), true)
+    }
+    if AfterMut(a) != null && PlaceType(e, operand) != NoType() {
+        // M7: a `mut` argument is the place, of the type it was declared with, whatever a test showed
+        type = PlaceType(e, operand)
+    }
+
+    match operand {
+        Name n => {
+            if n.Id == "null" {
+                // N6: `null` has no type of its own and fits each parameter here, as in the C# checker (Untyped)
+                type = NullType()
+            }
+        }
+        Lambda l => return Weighed(NoType(), NoType(), l.Params.Count, false, List<Expr>(), List<Weighed>())
+        Call k => {
+            if k.Callee == "[" {
+                return WeighList(e, k, line)
+            }
+
+            given = CallGives(e, k)
+            if IsUnnamed(e, given) && !ReadsItem(k) && !k.Callee.StartsWith("on ") && k.Callee != "within " && k.Callee != "vouch " {
+                if IsNullable(e, given) {
+                    type = given
+                } else {
+                    // O10: a `void` success too, which a parameter that keeps the call's cases takes and no other does
+                    whole = given
+                    type = CasesOf(e, given)[0]
+                }
+            }
+        }
+        else => whole = NoType()
+    }
+
+    if type == NoType() && HasSides(operand) {
+        // T40, C9: the type the sides give together, and the whole with the cases of the calls among them
+        match SidesOf(e, operand) {
+            SideTypes read => {
+                type = read.Success
+                whole = read.Whole == read.Success ? NoType() : read.Whole
+            }
+            ValuesApart => return Weighed(NoType(), NoType(), -1, false, List<Expr>(), List<Weighed>(), true)
+            Fail => type = NoType()
+        }
+    }
+
+    if type == NoType() {
+        SidesError(e, operand)
+        type = ReadsAs(e, operand) else {
+            // C11: the breaks of a `loop` with no type in common may fit the parameter's, and O4: a parameter may keep the cases of a call
+            Fail x => {
+                if IsLoop(operand) && TellsBreaks(x) {
+                    return Weighed(NoType(), NoType(), -1, false, List<Expr>(), List<Weighed>(), true)
+                }
+
+                return x.Id == "unlisted-case" || (x.Id == "type-mismatch" && PassesTypeOn(operand) && !HasSides(operand)) ? Unsupported(line, Unweighed()) : x
+            }
+        }
+
+        if type == VoidType() {
+            return Unvalued(operand, LineOf(operand))
+        }
+
+        if type == NoType() {
+            return Unsupported(line, Unweighed())
+        }
+    }
+
+    return Weighed(type, whole, -1, false, List<Expr>(), List<Weighed>())
+}
+
+string Unweighed() => "a call of a name with more than one function, of an argument whose type stage 1 does not find before it reads it"
+
+// T40, C9, C11, J11: whether an expression is a conditional, a `match`, a `loop` or a keyword's use, each of whose values takes the type that
+// stands around it.
+bool PassesTypeOn(Expr x) => match x {
+    Either => true
+    MatchExpr => true
+    Endless => true
+    KeywordValue => true
+    else => false
+}
+
+bool IsLoop(Expr x) => match x {
+    Endless => true
+    else => false
+}
+
+// E1: reads an argument for an error of its own. A case its call leaves unhandled is none here, since a parameter may keep the call's whole
+// result (O4).
+void | Fail OwnError(Emit e, Expr operand) {
+    SidesError(e, operand)
+    match Evaluate(e, operand, NoType()) {
+        Value => {
+        }
+        Fail x => {
+            if x.Id != "unlisted-case" {
+                return x
+            }
+        }
+    }
+}
+
+// E1, O10: OwnError of an argument whose type stage 1 does not find before it reads it, and the one of a call that gives no value.
+void | Fail Misread(Emit e, Expr operand) {
+    SidesError(e, operand)
+    match ReadsAs(e, operand) {
+        Type given => {
+            if given == VoidType() {
+                return Unvalued(operand, LineOf(operand))
+            }
+        }
+        Fail x => {
+            if x.Id != "unlisted-case" {
+                return x
+            }
+        }
+    }
+}
+
+// E1: the first error of its own among the arguments weighed, a lambda and `null` left out, which have none without a parameter.
+void | Fail OwnErrors(Emit e, Call c, List<Weighed> given) {
+    for k in 0..<given.Count {
+        if given[k].Lambda < 0 && given[k].Own != NullType() {
+            OwnError(e, Unmarked(c.Args[k]))
+        }
+    }
+}
+
+// M11, T27: what a list literal weighs: its items, and the list type they give, that of the items that are no literals, where a literal
+// beside them fits it, and else the one the literals have in common; `NoType()` where they give none, `[]` among them. The literal is read for the
+// type of its own where an item takes its type from the others, a list literal, a lambda, `null` and a conditional whose sides have no type in common,
+// or where two have different types: none where that reading has an error, which is the call's where no function takes the literal (E1).
+Weighed | Fail WeighList(Emit e, Call c, int line) {
+    mut each = List<Weighed>()
+    mut own = NoType()
+    mut common = NoType()
+    mut several = false
+    mut apart = false
+    for x in c.Args {
+        w = Weigh(e, x, line)
+        each.Add(w)
+        if w.Listed || TakesItsType(w) {
+            apart = true
+        } else if OfLiterals(x) {
+            common = LiteralBoth(common, w.Own)
+            several = several || common == NoType()
+        } else if own == NoType() || own == w.Own {
+            own = w.Own
+        } else {
+            apart = true
+        }
+    }
+
+    if own == NoType() && !several {
+        own = common
+    } else if own != NoType() && !apart {
+        for i in 0..<each.Count {
+            fits = !OfLiterals(c.Args[i]) || ItemFits(e, each[i], c.Args[i], own)
+            apart = apart || !fits
+        }
+    }
+
+    if apart {
+        own = ReadsAs(e, c) else {
+            Fail f => {
+                if f.Id == "" {
+                    return f
+                }
+
+                return Weighed(NoType(), NoType(), -1, true, c.Args, each)
+            }
+        }
+    } else if own != NoType() {
+        own = ItemList(own)
+    }
+
+    return Weighed(own, NoType(), -1, true, c.Args, each)
+}
+
+// N6, F7, T40: whether an argument takes its type from the place it stands in alone: `null`, a lambda and a conditional or a `match` whose values
+// have no type in common.
+bool TakesItsType(Weighed w) => w.Lambda >= 0 || w.Own == NullType() || w.Apart
+
+// M11: the list type a list literal takes where this type stands: the type itself, or the one list type among the cases of a union;
+// `NoType()` where there is none.
+Type ListAmong(Emit e, Type want) {
+    if IsList(want) || !IsUnion(want) {
+        return IsList(want) ? want : NoType()
+    }
+
+    mut lists = List<Type>()
+    for k in ArmCases(e, want) {
+        if IsList(k) {
+            lists.Add(k)
+        }
+    }
+
+    return lists.Count == 1 ? lists[0] : NoType()
+}
+
+// O4: whether a parameter of the type keeps the cases of a call: the argument's, or of an item of a list literal, by the item type of the
+// list that stands there.
+bool KeepsAt(Emit e, Weighed w, Type to) {
+    if !w.Listed {
+        return w.Whole != NoType() && KeepsCases(e, to, w.Whole)
+    }
+
+    list = ListAmong(e, to)
+    for i in w.Each {
+        if list != NoType() && KeepsAt(e, i, ItemType(e, list)) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// O4: the type an argument has on a parameter of the type: a call's whole result where the parameter keeps its cases, its own elsewhere.
+Type LandsAs(Emit e, Weighed w, Type to) => KeepsAt(e, w, to) ? w.Whole : w.Own
+
+// D9, D24: the function types among the cases of a union and of the unions among them, as the C# checker's `FunctionCases`. Each union is read
+// once, however many of the others list it.
+List<Type> FunctionCases(Emit e, Type type) {
+    mut found = List<Type>()
+    mut met = Map<string, bool>()
+    mut open = List<Type>()
+    if IsUnion(type) {
+        open.Add(type)
+    }
+
+    mut at = 0
+    while at < open.Count {
+        for k in CasesOf(e, open[at]) {
+            one = IsNullable(e, k) ? NonNull(e, k) : k
+            if IsFunction(one) {
+                found.Add(one)
+            } else if IsUnion(one) && !met.ContainsKey(TypeName(one)) {
+                met[TypeName(one)] = true
+                open.Add(one)
+            }
+        }
+
+        at = at + 1
+    }
+
+    return found
+}
+
+// F7, D9: whether a parameter of the type is a union with a function type of so many parameters among its cases, which a lambda fits by a type
+// of its own alone.
+bool TakesByType(Emit e, Type to, int count) {
+    if !IsUnion(IsNullable(e, to) ? NonNull(e, to) : to) {
+        return false
+    }
+
+    for f in FunctionCases(e, to) {
+        if FunctionParts(TypeName(f)).Count == count + 1 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// F7, D9 (issue K1109): the type of its own that a lambda with a written type for each of its parameters has, `NoType()` for one without.
+Type | Fail OwnFunction(Emit e, Expr operand) {
+    mut own = NoType()
+    match operand {
+        Lambda l => {
+            mut taken = List<Type>()
+            for p in l.Params {
+                if p.Type != NoType() {
+                    taken.Add(Resolve(e, p.Type, p.Line))
+                }
+            }
+
+            if taken.Count == l.Params.Count {
+                own = ReadFunction(e, l, taken)
+            }
+        }
+        else => own = NoType()
+    }
+
+    return own
+}
+
+// F7, E1: that type, from a reading of the lambda for the pick (BodyReading); one whose body has an error of its own has no result, `f(int:)`, and
+// fits by its parameters' types, so that the reading that stands says the error.
+Type | Fail ReadFunction(Emit e, Lambda l, List<Type> taken) {
+    result = BodyReading(e, l, taken, NoType()).Result
+    mut names = List<string>()
+    for i in 0..<taken.Count {
+        name = TypeName(taken[i])
+        names.Add(l.Params[i].Moves ? "move {name}" : name)
+    }
+
+    if result == NoType() {
+        return FunctionNamed(names, "")
+    }
+
+    made = MadeAgain(e, result, l.Line)
+    return FunctionNamed(names, TypeName(made))
+}
+
+// F7, D9: whether a lambda fits a union by its own type, of which a case takes a value, as the C# checker's `FitsCase`; one without a result fits a
+// function type with its parameters' types.
+bool FitsCase(Emit e, Weighed w, Type to) {
+    if w.Own == NoType() {
+        return false
+    }
+
+    mine = FunctionParts(TypeName(w.Own))
+    if mine[mine.Count - 1] != "" {
+        return Assignable(e, w.Own, to)
+    }
+
+    for f in FunctionCases(e, to) {
+        theirs = FunctionParts(TypeName(f))
+        mut same = theirs.Count == mine.Count
+        for i in 0..<mine.Count - 1 {
+            same = same && theirs[i] == mine[i]
+        }
+
+        if same {
+            return true
+        }
+    }
+
+    return false
+}
+
+// F13: whether a parameter of the type takes the argument: a lambda by the count of its parameters (F11), and where a union stands by its own type
+// (FitsCase), a list literal by each item under the item type (M11), another by its type (Assignable).
+bool | Fail FitsAt(Emit e, Weighed w, Type to) {
+    if w.Own == NullType() || w.Apart {
+        return true // T40: the other arguments pick the function, whose parameter each of its values has to fit then
+    }
+
+    if w.Lambda >= 0 {
+        taken = IsNullable(e, to) ? NonNull(e, to) : to
+        if IsUnion(taken) {
+            return FitsCase(e, w, to)
+        }
+
+        return IsFunction(taken) && PartTypes(e, taken).Count == w.Lambda + 1
+    }
+
+    if !w.Listed {
+        return Assignable(e, LandsAs(e, w, to), to)
+    }
+
+    list = ListAmong(e, to)
+    if list == NoType() {
+        // a union with several lists among its cases takes the literal by its own type
+        return w.Own != NoType() && IsUnion(to) && HoldsList(e, to) && Assignable(e, w.Own, to)
+    }
+
+    for i in 0..<w.Each.Count {
+        fits = ItemFits(e, w.Each[i], w.Items[i], ItemType(e, list))
+        if !fits {
+            return false
+        }
+    }
+
+    return true
+}
+
+// M11, L17: whether an item of a list literal fits an item type, a number's literal by the value that type gives it, and a call whose cases
+// the item type does not keep where each of them can leave the code around it (O3, O9), as the C# checker reads the literal under the type. One
+// that takes its type from there is read under it (FitsUnder).
+bool | Fail ItemFits(Emit e, Weighed w, Expr x, Type item) {
+    if TakesItsType(w) || PassesTypeOn(x) {
+        return FitsUnder(e, x, item)
+    }
+
+    if !Literal(x) {
+        fits = FitsAt(e, w, item)
+        return fits && (w.Whole == NoType() || KeepsAt(e, w, item) || CasesLeave(e, w.Whole))
+    }
+
+    return match Evaluate(e, x, item) {
+        Value v => Assignable(e, v.Type, item)
+        Fail => false
+    }
+}
+
+// M11, F13: whether an expression has no error where the type stands, as the C# checker asks of each item of a list literal: a lambda's body with
+// the parameters' types that stand there, both sides of a conditional. Nothing of the reading stays.
+bool | Fail FitsUnder(Emit e, Expr x, Type to) {
+    saved = Saved(e)
+    graph = Graphed(e.Graph)
+    e.Code = "" // (Drafted)
+    mut failed = Fail(0, "", "")
+    mut fits = false
+    match Evaluate(e, x, to) {
+        Value v => fits = Assignable(e, v.Type, to)
+        Fail f => failed = f
+    }
+
+    Restored(e, saved)
+    Regraphed(e.Graph, graph)
+    if failed.Line > 0 && failed.Id == "" {
+        return failed
+    }
+
+    return fits
+}
+
+// F13: whether the argument is of the parameter's type itself: a lambda says nothing against it but where a union stands, of which its own type is
+// a case, and a list literal is where each item is
+// that is a call whose cases the item type keeps, by its whole result, and the literal's own item type for every other one (O4).
+bool FitsExactly(Emit e, Weighed w, Type to) {
+    if w.Apart {
+        return true
+    }
+
+    if w.Lambda >= 0 {
+        return !IsUnion(IsNullable(e, to) ? NonNull(e, to) : to)
+    }
+
+    if !w.Listed {
+        return LandsAs(e, w, to) == to
+    }
+
+    if !IsList(to) || w.Own == NoType() {
+        return false
+    }
+
+    item = ItemType(e, to)
+    for i in w.Each {
+        if (KeepsAt(e, i, item) ? i.Whole : ItemType(e, w.Own)) != item {
+            return false
+        }
+    }
+
+    return true
+}
+
+// O3: the cases the code around a call may pass on: those its function's result lists after its success, none where it lists none.
+List<Type> OutcomesListed(Emit e) {
+    mut listed = List<Type>()
+    if IsUnnamed(e, e.Returns) {
+        returned = CasesOf(e, e.Returns)
+        for i in 1..<returned.Count {
+            listed.Add(returned[i])
+        }
+    }
+
+    return listed
+}
+
+// O3, O9: whether every case beside the success of a call's result can leave the code around the call, a function whose result lists it
+// (OutcomesListed), as Unwrap lets it.
+bool CasesLeave(Emit e, Type whole) {
+    cases = CasesOf(e, whole)
+    listed = OutcomesListed(e)
+    for i in 1..<cases.Count {
+        if CasesFor(e, cases[i], listed).Count != 1 {
+            return false
+        }
+    }
+
+    return e.InFunction
+}
+
+// F13: the one result that functions of one name have, `NoType()` where they have several.
+Type OneResult(List<Function> among) {
+    mut given = NoType()
+    for f in among {
+        if given != NoType() && f.Type != given {
+            return NoType()
+        }
+
+        given = f.Type
+    }
+
+    return given
+}
+
+// F13: the result of a call of a name with several functions, found before the call is read: that of the one its arguments pick (Overload), which is
+// asked for where the functions have several results. `NoType()` for a `void`, where one of them is generic, whose copy the call itself makes,
+// and where none fits, which the call itself tells.
+Type OverloadGives(Emit e, Call c) {
+    name = Stem(c.Callee)
+    if IsGeneric(e, name) {
+        return NoType()
+    }
+
+    mut among = List<Function>()
+    for f in FunctionsUnder(e, name) {
+        if f.Id == name && !KeptBack(e, f) {
+            among.Add(f)
+        }
+    }
+
+    mut given = OneResult(among)
+    if given == NoType() {
+        match Fitting(e, c, among, 0) {
+            Function f => given = f.Type
+            Fail => given = NoType()
+        }
+    }
+
+    return given == VoidType() ? NoType() : given
+}
+
+// F12, F13, K7: the same of a method of the type around the code by its name alone, of the kind that the code sees; `NoType()` where the two kinds
+// have several results, of which the call itself picks one (BarePlace).
+Type BareGives(Emit e, Call c, string id) {
+    fixed = KindPlace(e, id, true)
+    if InStatic(e) {
+        return MethodsGive(e, c, e.Class, fixed, c.Args)
+    }
+
+    other = KindPlace(e, id, false)
+    if fixed < 0 || other < 0 {
+        return MethodsGive(e, c, e.Class, fixed < 0 ? other : fixed, c.Args)
+    }
+
+    given = MethodsGive(e, c, e.Class, fixed, c.Args)
+    return given == MethodsGive(e, c, e.Class, other, c.Args) ? given : NoType()
+}
+
+// F12, F13: the same of the methods of a type that have the name and the kind, `static` or not, of the one at `at` (PickOf).
+Type MethodsGive(Emit e, Call c, string owner, int at, List<Expr> args) {
+    if at < 0 {
+        return NoType()
+    }
+
+    mut among = List<Function>()
+    for f in NamedAlike(e, owner, e.Functions[at]) {
+        if f.Own > 0 || f.Property {
+            return NoType()
+        }
+
+        if InSight(e, f) {
+            among.Add(f)
+        }
+    }
+
+    mut given = OneResult(among)
+    if given == NoType() && among.Count > 0 {
+        match PickOf(e, c, among, args, IsStatic(e.Functions[at]) ? 0 : 1) {
+            Function f => given = f.Type
+            Fail => given = NoType()
+        }
+    }
+
+    return given == VoidType() ? NoType() : given
+}
+
+// X7, T41 to T45, X17, K7: the type a call of a member gives, found before the call is read: `Parse`, `FromBits`, `MultiplyHigh`,
+// `FromLittleEndian`, `FromBigEndian` and the functions of mathematics of a number type, a method of an instance or of a
+// `data` value, and a `static` method by the name of its type, each the one of its name; `NoType()` for another member. `receiver` is the
+// type of what the member is called on (ArgumentType).
+Type MemberGives(Emit e, Call c, Type receiver) {
+    if !c.Callee.StartsWith(".") || c.Args.Count == 0 {
+        return NoType()
+    }
+
+    id = After(c.Callee, 1)
+    named = NamedBefore(e, NameOf(c.Args[0]), id, c.Line)
+    if id == "Parse" && IsNumberWord(named) {
+        return UnionType(e, [Prim(named), RecordType("ParseError")])
+    }
+
+    if id == "FromBits" && named == "decimal" {
+        return UnionType(e, [DecimalType(), RecordType("Invalid")])
+    }
+
+    if id == "MultiplyHigh" && (named == "long" || named == "ulong") {
+        return HighGives(e, c, Prim(named))
+    }
+
+    if (id == "FromBits" && IsRealWord(named)) || ((id == "FromLittleEndian" || id == "FromBigEndian") && IsNumberWord(named) && IsWider(Prim(named))) {
+        return Prim(named)
+    }
+
+    if IsNumberWord(named) && MathGives(named, id) != NoType() {
+        return MathGives(named, id)
+    }
+
+    if NamesGenericData(e, named) {
+        return StaticGives(e, c, named)
+    }
+
+    mut owner = ""
+    mut fixed = false
+    if named != "" && NoVariable(e, named) && e.RecordAt.ContainsKey(named) {
+        // a field of another type, or one whose value has the member, stands before the type of its name, as in the call itself (K7, D16)
+        owner = named
+        fixed = !NamesPerNode(e, c.Args[0]) // U51: its methods are messages of the one actor
+    } else {
+        match receiver {
+            DataOf d => owner = d.Name
+            ActorOf a => owner = a.Name // U4: what a message gives
+            else => owner = ""
+        }
+    }
+
+    if owner != "" && !fixed && CalledProperty(e, RecordType(owner), id) >= 0 {
+        return ResultHeld(e, e.Functions[CalledProperty(e, RecordType(owner), id)].Type) // F11
+    }
+
+    at = FindFunction(e, "{owner}.{id}")
+    if owner != "" && at >= 0 && e.Overloaded.ContainsKey("{owner}.{id}") {
+        return MethodsGive(e, c, owner, KindPlace(e, "{owner}.{id}", fixed), Behind(c))
+    }
+
+    if owner == "" || at < 0 || e.Functions[at].Property || IsStatic(e.Functions[at]) != fixed || e.Functions[at].Type == VoidType() {
+        return NoType()
+    }
+
+    if e.Functions[at].Own > 0 {
+        mut rest = c.Args
+        rest.RemoveAt(0)
+        return OwnGives(e, c, e.Functions[at], rest, fixed ? 0 : 1)
+    }
+
+    return e.Functions[at].Type
+}

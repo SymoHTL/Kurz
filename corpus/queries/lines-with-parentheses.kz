@@ -1,0 +1,15 @@
+// expect: output
+// | [8, 6]
+// | 6
+// rules: Q1
+
+xs = [3, 1, 2]
+
+// a line that begins with a clause's word and a `(` goes on with the query after `where`, `select` and `aggregate`, whose value can begin with one
+ys = from x in xs
+    where (x > 1)
+    select (x + 1) * 2
+print(ys)
+total = from x in xs
+    aggregate (a, b) => a + b
+print(total)

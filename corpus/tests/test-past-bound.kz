@@ -1,0 +1,20 @@
+// expect: throws call-timeout at 11
+// | test "spins" ... FAILED (seed 0)
+// |     call-timeout "timed out after 2s" at tests/test-past-bound.kz:11
+// | test "adds" ... ok
+// | 2 tests: 1 passed, 1 failed, 0 not run
+// command: test
+// rules: Y16
+
+// a test past its own bound, written after its name, fails with `call-timeout` at its line and the words of its bound, the runner
+// having ended its process, and the test after it runs
+test "spins" within 2s {
+    mut n = 0
+    while true {
+        n = n % 7 + 1
+    }
+}
+
+test "adds" {
+    check 1 + 1 == 2
+}

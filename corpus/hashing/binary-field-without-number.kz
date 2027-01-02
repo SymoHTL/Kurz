@@ -1,0 +1,8 @@
+// expect: error const-assert-failed at 8
+// rules: H15
+
+data Line([DataId(Number: 1)] string Name, int Count)
+
+data Order([DataId(Number: 1)] List<Line> Lines)
+
+print(Binary.Write(Order([Line("Tea", 2)])))

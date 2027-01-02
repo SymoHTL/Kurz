@@ -1,0 +1,27 @@
+// expect: output
+// | 2
+// | none
+// | IndexOutOfRange
+// | -1
+// rules: U46
+
+int? Half(int n) {
+    xs = [0, 1, 2]
+    return n % 2 == 0 ? xs[n / 2] : null
+}
+
+// the `null` of the block is its value and no crash, so the arm of `Crashed` does not run for it
+string Show(int n) {
+    v = attempt { Half(n) } else {
+        Crashed c => {
+            print(c.Reason.Kind)
+            -1
+        }
+    }
+
+    return v == null ? "none" : "{v}"
+}
+
+print(Show(4))
+print(Show(3))
+print(Show(8))

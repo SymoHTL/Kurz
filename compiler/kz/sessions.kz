@@ -1,0 +1,425 @@
+// Sessions of the command: each starts commands in a folder of its own, one behind the other, as a person does, and holds what they say and leave to what a file of
+// `compiler/sessions/` says. `stage1 sessions` replays them with the command it is given, so that one text holds both compilers' commands.
+//
+// A file of sessions:
+//   //// NAME                 opens one
+//   -- PATH                   a file that stands there, its text on the lines below; a line `\` at its end: the text ends without a new line, and a line of the
+//                             text that reads as a mark, or starts with `\`, stands behind a `\`
+//   -- PATH/                  an empty folder
+//   $ [NAME=VALUE ...] [@FOLDER] kurz WORDS   a command; a word with a space, a quote or a new line stands in quotes, with \n, \t, \r, \" and \\
+//   < TEXT                    a line of its input
+//   | TEXT, ! TEXT            a line of its output, of its error stream; a line `|\` or `!\`: the last line ends without a new line
+//   ? N                       its exit code, where that is not 0
+//   ++ PATH                   a text file that it wrote, its text below; `+ PATH` any other file that it wrote, a page of the coverage among them, `- PATH` one that it took away
+// `<root>` stands for the folder of the session, and a text of more than LongText() lines ends with the count of the others.
+
+data SessionText(int Line, string Name, List<string> Lines)
+
+int LongText() => 200
+
+// What a command said, and its exit code.
+data Answer(string Output, string Error, int Code)
+
+// Whether a line of a session is one of its marks, and none of a file's text.
+bool IsMark(string line) {
+    starts = ["//// ", "-- ", "$ ", "| ", "! ", "? ", "++ ", "+ ", "- ", "< "]
+    return (from x in starts any line.StartsWith(x)) || (from x in ["|", "!", "<", "|\\", "!\\"] any line == x)
+}
+
+List<SessionText> SessionsIn(string text) {
+    mut sessions = List<SessionText>()
+    mut number = 0
+    // the end of the last line starts no line of its own
+    for line in (text.EndsWith("\n") ? text.Substring(0, text.Bytes.Count - 1) : text).Split("\n") {
+        number = number + 1
+        if line.StartsWith("//// ") {
+            sessions.Add(SessionText(number, Behind(line, 5), List<string>()))
+        } else if sessions.Count > 0 {
+            last = sessions[sessions.Count - 1]
+            mut lines = last.Lines
+            lines.Add(line)
+            sessions[sessions.Count - 1] = SessionText(last.Line, last.Name, lines)
+        }
+    }
+
+    return sessions
+}
+
+string Behind(string text, int bytes) => text.Substring(bytes, text.Bytes.Count - bytes)
+
+// The words of a command line.
+List<string> CommandWords(string line) {
+    mut words = List<string>()
+    mut word = ""
+    mut open = false
+    mut quoted = false
+    mut escaped = false
+    for c in line.Chars {
+        if escaped {
+            word = "{word}{(c == 'n' ? "\n" : c == 't' ? "\t" : c == 'r' ? "\r" : "{c}")}"
+            escaped = false
+        } else if quoted && c == '\\' {
+            escaped = true
+        } else if c == '"' {
+            quoted = !quoted
+            open = true
+        } else if c == ' ' && !quoted {
+            if open {
+                words.Add(word)
+            }
+
+            word = ""
+            open = false
+        } else {
+            word = "{word}{c}"
+            open = true
+        }
+    }
+
+    if open {
+        words.Add(word)
+    }
+
+    return words
+}
+
+// The lines of a text behind a mark, and a line of the mark and `\` where the text ends without a new line.
+List<string> MarkedLines(string mark, string text) {
+    mut lines = List<string>()
+    if text == "" {
+        return lines
+    }
+
+    // the end of the last line starts no line of its own
+    ended = text.EndsWith("\n")
+    parts = (ended ? text.Substring(0, text.Bytes.Count - 1) : text).Split("\n")
+    for i in 0..<parts.Count {
+        if i == LongText() {
+            lines.Add("{mark}\\ and {parts.Count - i} {(parts.Count - i == 1 ? "line" : "lines")} more")
+            return lines
+        }
+
+        taken = mark == "" && (IsMark(parts[i]) || parts[i].StartsWith("\\"))
+        lines.Add(taken ? "\\{parts[i]}" : mark == "" || parts[i] == "" ? "{mark}{parts[i]}" : "{mark} {parts[i]}")
+    }
+
+    if !ended {
+        lines.Add("{mark}\\")
+    }
+
+    return lines
+}
+
+// Every file below a folder by its path from there, with its bytes; a folder's path ends in `/`.
+Map<string, Bytes> | IoError FilesBelow(string root, string below) {
+    mut found = Map<string, Bytes>()
+    mut names = Directory.List("{root}/{below}")
+    names.Sort()
+    for name in names {
+        path = "{below}{name}"
+        if File.Kind("{root}/{path}") == FileKind.Directory {
+            found["{path}/"] = Bytes()
+            for inner, bytes in FilesBelow(root, "{path}/") {
+                found[inner] = bytes
+            }
+        } else {
+            found[path] = File.ReadAll("{root}/{path}") else {
+                IoError => Bytes()
+            }
+        }
+    }
+
+    return found
+}
+
+// What the command wrote, with the words that stand for what differs from one machine and run to the next: the folder and the cache, a drawn seed, a time,
+// a count of milliseconds, the numbers of a chain of messages and of a place, and the clang with its path and its version.
+string SteadyText(string text, string root) {
+    cache = Environment.Variable("XDG_CACHE_HOME") else {
+        EnvError => "<cache>"
+    }
+    mut said = text.Replace(root, "<root>").Replace(cache, "<cache>")
+    for m in SteadyMasks() {
+        if m.Holds == "" || said.Contains(m.Holds) {
+            said = m.Pattern.Replace(said, m.Put)
+        }
+    }
+
+    return said
+}
+
+// What differs, and the word in its place. `Holds` stands in every text that the pattern takes, so that one without it is not searched; "" for a pattern of digits alone.
+data SteadyMask(string Holds, Regex Pattern, string Put)
+
+List<SteadyMask> SteadyMasks() => [
+    SteadyMask("Z", Regex.New(r"\d{4}-\d\d-\d\dT(\d\d:){2}\d\d\.\d{3}Z"), "<time>"),
+    SteadyMask("", Regex.New(r"\b[0-9a-f]{64}\b"), "<hash>"),
+    SteadyMask("=", Regex.New(r"\b(chain|branch|parent)=[0-9a-f]{16,32}\b"), "$1=<id>"),
+    SteadyMask("-", Regex.New(r"\b(place|library)-[0-9a-f]{32}\b"), "$1-<id>"),
+    SteadyMask("seed", Regex.New(r#"(seed[ ":]+)\d{15,20}\b"#), "$1<seed>"),
+    SteadyMask("\"ms\":", Regex.New(r#""ms":\d+"#), "\"ms\":<n>"),
+    SteadyMask("took ", Regex.New(r"\btook \d+ ms"), "took <n> ms"),
+    SteadyMask(" ms", Regex.New(r"(?m)^((?:[|!] )?[a-z][a-z -]*) \d+\.\d ms$"), "$1 <n> ms"),
+    SteadyMask("at input ", Regex.New(r"\bat input \d+"), "at input <n>"),
+    SteadyMask(" inputs, ", Regex.New(r"\(\d+ inputs, "), "(<n> inputs, "),
+    SteadyMask("(LLVM ", Regex.New(r"\(LLVM \d+, clang [^)]*\)"), "(<clang>)"),
+    SteadyMask("clang", Regex.New(r"(clang: |clang found, )[^ ,\n]+"), "$1<clang>"),
+    SteadyMask("clang", Regex.New(r"(\bclang(?: version:)?) \d+\.\d+\.\d+"), "$1 <version>"),
+]
+
+Answer | IoError Answered(List<string> command, string root, List<string> words, string input) {
+    mut at = 0
+    mut folder = root
+    mut cmd = Command.New(command[0]).EnvRemove("CI") // a command line that means it says `CI=true` itself
+    while at < words.Count && words[at] != "kurz" {
+        if words[at].StartsWith("@") {
+            folder = "{root}/{Behind(words[at], 1)}"
+        } else {
+            parts = words[at].Split("=")
+            cmd = cmd.Env(parts[0], Behind(words[at], parts[0].Bytes.Count + 1).Replace("<root>", root))
+        }
+
+        at = at + 1
+    }
+
+    for i in 1..<command.Count {
+        cmd = cmd.Arg(command[i])
+    }
+
+    for i in (at + 1)..<words.Count {
+        cmd = cmd.Arg(words[i].Replace("<root>", root))
+    }
+
+    done = cmd.Dir(folder).Input(input).Timeout(120s).Output() else {
+        ExitError e => e.Output
+    }
+    return Answer(SteadyText(string.FromUtf8Lossy(done.Stdout), root), SteadyText(string.FromUtf8Lossy(done.Stderr), root), done.Status.Code)
+}
+
+void | IoError PutFile(string root, string path, string text) {
+    folder = Path.GetDirectoryName(path)
+    Directory.Create(folder == "" ? root : "{root}/{folder}")
+    File.WriteAll("{root}/{path}", text.Bytes)
+}
+
+// The session as a run of it in the folder `root` shows it: its files and its command lines as they stand, and what each command said and left.
+List<string> | IoError Replayed(List<string> command, string root, SessionText s) {
+    mut shown = List<string>()
+    mut i = 0
+    while i < s.Lines.Count {
+        line = s.Lines[i]
+        i = i + 1
+        if line.StartsWith("-- ") {
+            shown.Add(line)
+            path = Behind(line, 3)
+            if path.EndsWith("/") {
+                Directory.Create("{root}/{path}")
+                continue
+            }
+
+            mut text = List<string>()
+            mut ended = true
+            while i < s.Lines.Count && !IsMark(s.Lines[i]) {
+                if s.Lines[i] == "\\" {
+                    ended = false
+                    shown.Add("\\")
+                } else {
+                    text.Add(s.Lines[i].StartsWith("\\") ? Behind(s.Lines[i], 1) : s.Lines[i])
+                    shown.Add(s.Lines[i])
+                }
+
+                i = i + 1
+            }
+
+            PutFile(root, path, text.Count == 0 ? "" : "{string.Join("\n", text)}{(ended ? "\n" : "")}".Replace("<root>", root))
+        } else if line.StartsWith("$ ") {
+            shown.Add(line)
+            mut input = ""
+            while i < s.Lines.Count && !s.Lines[i].StartsWith("-- ") && !s.Lines[i].StartsWith("$ ") {
+                if s.Lines[i].StartsWith("< ") || s.Lines[i] == "<" {
+                    shown.Add(s.Lines[i])
+                    input = "{input}{(s.Lines[i] == "<" ? "" : Behind(s.Lines[i], 2))}\n"
+                }
+
+                i = i + 1
+            }
+
+            for word in CommandWords(Behind(line, 2)) {
+                if word == "kurz" {
+                    break
+                }
+
+                if word.StartsWith("@") {
+                    Directory.Create("{root}/{Behind(word, 1)}")
+                }
+            }
+
+            before = FilesBelow(root, "")
+            seen = Answered(command, root, CommandWords(Behind(line, 2)), input)
+            shown.AddRange(MarkedLines("|", seen.Output))
+            shown.AddRange(MarkedLines("!", seen.Error))
+            if seen.Code != 0 {
+                shown.Add("? {seen.Code}")
+            }
+
+            after = FilesBelow(root, "")
+            mut paths = List<string>()
+            for path, _ in after {
+                paths.Add(path)
+            }
+
+            paths.Sort()
+            for path in paths {
+                bytes = after[path] ?? Bytes()
+                old = before[path]
+                if (old != null && old == bytes) || (path.EndsWith("/") && (from p, _ in after any p != path && p.StartsWith(path))) {
+                    continue // a folder with something in it is shown by that
+                }
+
+                text = string.FromUtf8Lossy(bytes)
+                if path.EndsWith("/") || IsPage(path) || text.Contains("\0") || text.Contains("\uFFFD") || text.StartsWith("; the runtime") {
+                    shown.Add("+ {SteadyText(path, root)}")
+                } else {
+                    shown.Add("++ {SteadyText(path, root)}")
+                    shown.AddRange(MarkedLines("", SteadyText(text, root)))
+                }
+            }
+
+            for path, _ in before {
+                if !after.ContainsKey(path) {
+                    shown.Add("- {SteadyText(path, root)}")
+                }
+            }
+        } else if line != "" {
+            shown.Add("NO LINE OF A SESSION: {line}")
+        }
+    }
+
+    return shown
+}
+
+// Whether a file is part of the pages of a coverage, which LLVM writes: their text is its own, and holds the time.
+bool IsPage(string path) => path.EndsWith(".html") || path.EndsWith(".css") || path.EndsWith(".js")
+
+// The first line in which the two differ, "" where they are alike; a line of FILE may name what differs from run to run as one run said it.
+string FirstOther(List<string> wanted, List<string> shown) {
+    for i in 0..<(wanted.Count > shown.Count ? wanted.Count : shown.Count) {
+        left = i < wanted.Count ? wanted[i] : "(no line)"
+        right = i < shown.Count ? shown[i] : "(no line)"
+        if left != right && SteadyText(left, "<root>") != right {
+            return "said {left}\n    seen {right}"
+        }
+    }
+
+    return ""
+}
+
+// `stage1 sessions [--only TEXT] [--part K/N] --into FOLDER FILE... -- COMMAND...`: replays the sessions of the files with the command, each in a new folder of FOLDER, which
+// holds none of an earlier run, and names those that go another way than their file says. `--only` takes the sessions with TEXT in their names, and `--part` every Nth, from the
+// one at K, which counts from 0. `stage1 sessions --write --into FOLDER FILE... -- COMMAND...` writes each file anew with what was seen, but none with a session that did not run.
+int ReplaySessions(List<string> words) {
+    dashes = words.IndexOf("--") ?? words.Count
+    command = dashes < words.Count ? words[dashes + 1..<words.Count] : List<string>()
+    mut files = List<string>()
+    mut write = false
+    mut only = ""
+    mut into = ""
+    mut part = 0
+    mut parts = 1
+    mut at = 1
+    while at < dashes {
+        word = words[at]
+        at = at + 1
+        if word == "--write" {
+            write = true
+        } else if at < dashes && Has(["--only", "--part", "--into"], word) {
+            if word == "--only" {
+                only = words[at]
+            } else if word == "--into" {
+                into = words[at]
+            } else {
+                both = words[at].Split("/")
+                part = int.Parse(both[0]) else {
+                    ParseError => return Usage()
+                }
+                parts = int.Parse(both[both.Count - 1]) else {
+                    ParseError => return Usage()
+                }
+            }
+
+            at = at + 1
+        } else {
+            files.Add(word)
+        }
+    }
+
+    if files.Count == 0 || into == "" || command.Count == 0 || part < 0 || part >= parts || (write && (only != "" || parts > 1)) {
+        return Usage()
+    }
+
+    Directory.Create(into) else {
+        IoError e => {
+            print("NOT RUN: {e}")
+            return 2
+        }
+    }
+    mut same = 0
+    mut other = 0
+    mut unrun = 0
+    mut count = 0
+    for file in files {
+        text = File.ReadAll(file) else {
+            IoError e => {
+                print("NOT RUN {file}: {e}")
+                return 2
+            }
+        }
+        before = unrun
+        mut written = List<string>()
+        for s in SessionsIn(string.FromUtf8Lossy(text)) {
+            count = count + 1
+            if (count - 1) % parts != part || !s.Name.Contains(only) {
+                continue
+            }
+
+            root = "{into}/{count}"
+            Directory.CreateNew(root) else {
+                IoError e => {
+                    print("NOT RUN {file}:{s.Line}: {e}; FOLDER holds none of an earlier run")
+                    return 2
+                }
+            }
+            shown = Replayed(command, root, s) else {
+                IoError e => {
+                    unrun = unrun + 1
+                    print("NOT RUN {file}:{s.Line}: {s.Name}\n    {e}")
+                    continue
+                }
+            }
+            said = FirstOther(s.Lines, shown)
+            if said == "" {
+                same = same + 1
+            } else {
+                other = other + 1
+                print("DIFFERS {file}:{s.Line}: {s.Name}\n    {said}")
+            }
+
+            written.Add("//// {s.Name}")
+            written.AddRange(shown)
+        }
+
+        if write && unrun > before {
+            print("NOT WRITTEN {file}: {unrun - before} of its sessions did not run")
+        } else if write {
+            File.WriteAll(file, "{string.Join("\n", written)}\n".Bytes) else {
+                IoError e => {
+                    print("NOT WRITTEN {file}: {e}")
+                    return 2
+                }
+            }
+        }
+    }
+
+    print("{same} sessions as written, {other} differ{(unrun == 0 ? "" : ", {unrun} did not run")}")
+    return other == 0 && unrun == 0 && same > 0 ? 0 : 1
+}

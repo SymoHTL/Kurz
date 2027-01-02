@@ -1,0 +1,12 @@
+// expect: output
+// | 9
+// | 7
+// | 2
+// rules: Q1
+
+xs = [1, 2, 3]
+
+// a query takes the longest expression it can, and parentheses end it
+print(from x in xs sum x + 1)
+print((from x in xs sum x) + 1)
+print((from x in xs where x > 1).Count)

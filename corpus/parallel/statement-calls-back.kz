@@ -1,0 +1,47 @@
+// expect: output
+// | 555
+// rules: Z1, U17
+
+// the statements of a block call the actor whose message runs the block, which lets them in while it waits for them, one after the
+// other, and so does a statement of a block inside a statement
+actor Store {
+    mut int saved = 0
+    mut bool busy = false
+
+    pub int Save(Checker one, Checker two, Checker three) {
+        me = this
+        saved = 5
+        parallel {
+            a = one.Check(me, 1)
+            b = Both(me, two, three)
+        }
+        return a + b
+    }
+
+    pub int Load() {
+        // no call of the statement beside it gets in while this one waits
+        if busy {
+            return 1000
+        }
+
+        busy = true
+        Environment.Sleep(5ms)
+        busy = false
+        return saved
+    }
+}
+
+actor Checker {
+    pub int Check(Store from, int times) => from.Load() * times
+}
+
+int Both(Store store, Checker two, Checker three) {
+    parallel {
+        c = two.Check(store, 10)
+        d = three.Check(store, 100)
+    }
+    return c + d
+}
+
+keeper = spawn Store()
+print(keeper.Save(spawn Checker(), spawn Checker(), spawn Checker()))

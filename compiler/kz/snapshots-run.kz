@@ -1,0 +1,642 @@
+// ---- the snapshots of a run of the tests (Y20) ---------------------------------------------------------------------------
+//
+// What `stage1 test` does with the texts of `check snapshot(...)`, as the C# compiler's `Snapshots` and `SnapshotText` do: the words under a test whose text
+// differs, and under `--accept` the texts written once the last test ended, one with no line feed as the literal beside its value and one with a line feed
+// as its file. A test's process writes its texts to a file of the run's own folder, and nothing but SnapshotsStored writes a source or a `.snap` file.
+
+// A text that a process gave for the check of the number.
+data SnapshotText(int Number, string Text)
+
+// What the words of a run's snapshots need of it: whether it stores, and the rest of the command that does; null for a case file with a header, whose texts
+// are compared and not written.
+data SnapshotRun(List<SnapshotEntry> Entries, bool Accept, string? Again, ulong Seed, bool Ordered = false)
+
+// The snapshots of the tests, each at the place of its number.
+List<SnapshotEntry> SnapshotsOf(List<TestEntry> tests) {
+    mut all = List<SnapshotEntry>()
+    for t in tests {
+        all.AddRange(t.Snapshots)
+    }
+
+    return all
+}
+
+// Whether the file's first line is that of a case's header (chapter 0), `// expect`, letters or none and a colon, whose snapshots `--accept` does not store.
+bool HoldsHeader(Bytes text) {
+    start = MarkEnd(text)
+    head = "// expect"
+    if !string.FromUtf8Lossy(text[start..<text.Count]).StartsWith(head) {
+        return false
+    }
+
+    mut at = start + head.Bytes.Count
+    while at < text.Count && text[at] >= 97 && text[at] <= 122 {
+        at = at + 1
+    }
+
+    return at < text.Count && text[at] == 58
+}
+
+// The texts a process wrote, each its check's number and the count of its bytes, eight bytes each, the lowest first, and its bytes; one cut short ends them.
+List<SnapshotText> TextsOfRun(Bytes file, int count) {
+    mut texts = List<SnapshotText>()
+    mut at = 0
+    while file.Count - at >= 16 {
+        number = WordIn(file, at)
+        size = WordIn(file, at + 8)
+        if number < 0 || number >= long(count) || size < 0 || size > long(file.Count - at - 16) {
+            return texts
+        }
+
+        start = at + 16
+        at = start + int(size)
+        texts.Add(SnapshotText(int(number), PlainLines(string.FromUtf8Lossy(file[start..<at]))))
+    }
+
+    return texts
+}
+
+// The result of a test with what its snapshots say: the stored and the new text of one that differs; under `--accept` a check that gave two texts fails its
+// test, and a test that failed stores none.
+TestRan SnapshotsSeen(SnapshotRun run, TestRan ran, List<SnapshotText> texts) {
+    mut given = List<SnapshotText>()
+    mut changed = List<SnapshotText>()
+    for t in texts {
+        if !given.Contains(t) {
+            given.Add(t)
+            if run.Entries[t.Number].Stored != t.Text {
+                changed.Add(t)
+            }
+        }
+    }
+
+    mut words = ran.Words
+    if run.Accept && !ran.Passed {
+        if changed.Count > 0 {
+            words.Add("no snapshot of a test that fails is stored")
+        }
+
+        return ran with { Words = words }
+    }
+
+    if !run.Accept {
+        mut unread = false
+        for t in changed {
+            words.AddRange(TextsThatDiffer(run.Entries[t.Number], t.Text))
+            unread = unread || run.Entries[t.Number].Problem != ""
+        }
+
+        if unread {
+            words.Add("help: take that file away or mend it, since `--accept` writes over no text it did not show")
+        } else if changed.Count > 0 && run.Again != null && run.Ordered {
+            words.Add("help: the text came in an order of `--explore` or `--schedule`, and `--accept` stores that of a run without them; `kurz test --seed {run.Seed} {run.Again ?? ""}` compares that one")
+        } else if changed.Count > 0 && run.Again != null {
+            words.Add("help: `kurz test --seed {run.Seed} --accept {run.Again ?? ""}` stores the new text")
+        }
+
+        return ran with { Words = words }
+    }
+
+    for i in 0..<given.Count {
+        for k in i + 1..<given.Count {
+            if given[k].Number == given[i].Number {
+                s = run.Entries[given[i].Number]
+                twice = ["snapshot({s.Value}) at {s.File}:{s.Own} gave two texts, and a check stores one:", "one: {TextLiteral(given[i].Text)}", "two: {TextLiteral(given[k].Text)}"]
+                return ran with { Passed = false, Words = twice }
+            }
+        }
+    }
+
+    for t in changed {
+        s = run.Entries[t.Number]
+        words.Add("snapshot accepted at {s.File}:{s.Own}")
+        words.AddRange(TextsThatDiffer(s, t.Text))
+    }
+
+    return ran with { Words = words }
+}
+
+// The stored and the new text of a snapshot, each as a literal where neither has a line feed, else the lines that differ.
+List<string> TextsThatDiffer(SnapshotEntry s, string text) {
+    mut lines = List<string>()
+    if s.Problem != "" {
+        lines.Add(s.Problem)
+    }
+
+    stored = s.Stored ?? ""
+    if !text.Contains("\n") && !stored.Contains("\n") {
+        if s.Stored != null {
+            lines.Add("stored: {TextLiteral(stored)}")
+        }
+
+        lines.Add("new:    {TextLiteral(text)}")
+        return lines
+    }
+
+    if s.Stored != null && !s.Literal {
+        lines.Add("stored in {s.Path}")
+    }
+
+    lines.AddRange(LinesThatDiffer(s.Stored, text))
+    return lines
+}
+
+// ---- how a text is written ----
+
+// The text as a string literal of one line (L7, L16), each character a terminal does not show, or that turns the direction of the text, as its escape.
+string TextLiteral(string text) => "\"{ShownText(text, true, HiddenOf(text))}\""
+
+// The text of a string literal as the compiler reads it, null for what is none, or one with a hole.
+string? LiteralText(string literal) {
+    tokens = Lex(literal.Bytes, 1) else {
+        Fail => return null
+    }
+    return tokens.Count == 2 && tokens[0].Kind == Tk.Text ? tokens[0].Text : null
+}
+
+// The ranges of the characters a terminal shows nothing of, or shows as another: control, format, the separators, those of private use and those
+// not assigned, and those of other categories that Unicode lets a font leave out or that are blank: the combining joiner, the fillers of
+// Hangul, the vowels of Khmer that are none, the selectors of a variation and the blank of Braille. None for a text of ASCII alone, which IsHidden answers.
+List<int> HiddenOf(string text) => IsPlainAscii(text) ? List<int>() : CategoryRanges(["cc", "cf", "zl", "zp", "zs", "co", "cn"])
+
+bool IsHidden(int point, List<int> hidden) {
+    if point < 128 {
+        return point < 32 || point == 127
+    }
+
+    blank = point == 847 || point == 4447 || point == 4448 || point == 6068 || point == 6069 || (point >= 6155 && point <= 6159) || point == 10240 || point == 12644
+    return blank || (point >= 65024 && point <= 65039) || point == 65440 || (point >= 917760 && point <= 917999) || InRanges(hidden, point)
+}
+
+string ShownText(string text, bool quoted, List<int> hidden) {
+    bytes = text.Bytes
+    mut out = TextBuilder()
+    mut at = 0
+    while at < bytes.Count {
+        read = PointAt(bytes, at)
+        point = int(read.Point)
+        c = Cut(bytes, at, read.End)
+        at = read.End
+        if point == 92 {
+            out.Append("\\\\") // in a line too, so that an escape there is never text
+        } else if quoted && (point == 34 || point == 123) {
+            out.Append("\\{c}")
+        } else if point == 10 {
+            out.Append("\\n")
+        } else if point == 9 {
+            out.Append("\\t")
+        } else if point == 13 {
+            out.Append("\\r")
+        } else if IsHidden(point, hidden) {
+            out.Append(point > 65535 ? "\\U{point:X8}" : "\\u{point:X4}")
+        } else {
+            out.Append(c)
+        }
+    }
+
+    return out.ToString()
+}
+
+// A line that differs or stands around one: its spaces at the end as `·`, a dot there as its escape, so that no two lines that differ look alike for one of these.
+string MarkedLine(string mark, string text, List<int> hidden) {
+    bytes = text.Bytes
+    mut end = bytes.Count
+    while end > 0 && bytes[end - 1] == 32 {
+        end = end - 1
+    }
+
+    mut shown = end
+    while shown > 1 && bytes[shown - 1] == 183 && bytes[shown - 2] == 194 {
+        shown = shown - 2
+    }
+
+    mut out = "{mark} {ShownText(text.Substring(0, shown), false, hidden)}"
+    for i in 0..<(end - shown) / 2 {
+        out = "{out}\\u00B7"
+    }
+
+    for i in end..<bytes.Count {
+        out = "{out}·"
+    }
+
+    return out == "{mark} " ? mark : out
+}
+
+// A line of two texts held side by side: `-` for one of the stored text, `+` for one of the new one, a space for one of both, and the number its place has in the new one.
+data LineChange(string Mark, string Text, int Number)
+
+// The lines in which the new text differs from the stored one, with three around each change after a line that names the first by its number in the new text; every
+// line of the new text where none is stored.
+List<string> LinesThatDiffer(string? stored, string text) {
+    now = text.Split("\n")
+    hidden = HiddenOf("{stored ?? ""}{text}")
+    mut lines = List<string>()
+    if stored == null {
+        for l in now {
+            lines.Add(MarkedLine("+", l, hidden))
+        }
+
+        return lines
+    }
+
+    changes = LineChanges((stored ?? "").Split("\n"), now)
+    mut near = List<bool>() // whether the line is a change or one of the three before or behind one
+    for c in changes {
+        near.Add(false)
+    }
+
+    for i in 0..<changes.Count {
+        mut k = Max(0, i - 3)
+        while changes[i].Mark != " " && k <= i + 3 && k < changes.Count {
+            near[k] = true
+            k = k + 1
+        }
+    }
+
+    for i in 0..<changes.Count {
+        if near[i] && (i == 0 || !near[i - 1]) {
+            lines.Add("@@ line {changes[i].Number} @@")
+        }
+
+        if near[i] {
+            lines.Add(MarkedLine(changes[i].Mark, changes[i].Text, hidden))
+        }
+    }
+
+    return lines
+}
+
+// Every line of both texts in order, one of both once. Two texts with more than 4000000 pairs of lines between their common ends show every line there as changed.
+List<LineChange> LineChanges(List<string> old, List<string> now) {
+    mut start = 0
+    while start < old.Count && start < now.Count && old[start] == now[start] {
+        start = start + 1
+    }
+
+    mut end = 0
+    while end < old.Count - start && end < now.Count - start && old[old.Count - 1 - end] == now[now.Count - 1 - end] {
+        end = end + 1
+    }
+
+    rows = old.Count - start - end
+    columns = now.Count - start - end
+    wide = columns + 1
+    compared = long(rows) * long(columns) <= 4000000
+    mut common = List<int>() // the longest common lines from each pair on
+    if compared {
+        for i in 0..<(rows + 1) * wide {
+            common.Add(0)
+        }
+
+        for a in 1..<rows + 1 {
+            i = rows - a
+            for b in 1..<wide {
+                k = columns - b
+                same = old[start + i] == now[start + k]
+                common[i * wide + k] = same ? common[(i + 1) * wide + k + 1] + 1 : Max(common[(i + 1) * wide + k], common[i * wide + k + 1])
+            }
+        }
+    }
+
+    mut changes = List<LineChange>()
+    for i in 0..<start {
+        changes.Add(LineChange(" ", now[i], i + 1))
+    }
+
+    mut i = 0
+    mut k = 0
+    while i < rows || k < columns {
+        if compared && i < rows && k < columns && old[start + i] == now[start + k] {
+            changes.Add(LineChange(" ", now[start + k], start + k + 1))
+            i = i + 1
+            k = k + 1
+        } else if i < rows && (k == columns || !compared || common[(i + 1) * wide + k] >= common[i * wide + k + 1]) {
+            changes.Add(LineChange("-", old[start + i], start + k + 1))
+            i = i + 1
+        } else {
+            changes.Add(LineChange("+", now[start + k], start + k + 1))
+            k = k + 1
+        }
+    }
+
+    for n in now.Count - end..<now.Count {
+        changes.Add(LineChange(" ", now[n], n + 1))
+    }
+
+    return changes
+}
+
+// ---- the texts stored ----
+
+// An edit of a source: the text written from the place `Start` to the end of the entry's.
+data SnapshotEdit(SnapshotEntry Entry, int Start, string Text)
+
+// What storing the texts did: the lines on standard error, the count of the texts stored and whether one could not be, which fails the run; the files that hold a
+// text, by the numbers of their checks, and the edits of the sources.
+class SnapshotStore(mut List<string> Said, mut int Written, mut bool Failed, mut Map<int, string> Files, mut List<SnapshotEdit> Edits)
+
+// After the last test: writes the texts `--accept` kept and takes the other form of each away; then names each `.snap` file of the program's files that no check
+// reads. A source or a stored text that is no longer what the build read is neither written over nor removed, nor is a file whose text no failure showed.
+SnapshotStore SnapshotsStored(List<Source> sources, SnapshotRun run, Map<int, string> kept, bool windows) {
+    store = SnapshotStore(List<string>(), 0, false, Map<int, string>(), List<SnapshotEdit>())
+    for s in run.Entries {
+        if !s.Literal && (s.Stored != null || s.Problem != "") {
+            store.Files[s.Number] = s.Path
+        }
+    }
+
+    for s in run.Entries {
+        match kept[s.Number] {
+            string text => {
+                if s.Stored != text {
+                    StoreText(store, s, text)
+                }
+            }
+            null => {}
+        }
+    }
+
+    for source in sources {
+        EditSource(store, source)
+    }
+
+    if run.Again != null {
+        NameUnread(store, sources, windows)
+    }
+
+    return store
+}
+
+void Unstored(SnapshotStore store, SnapshotEntry s, string why) {
+    store.Failed = true
+    store.Said.Add("error: the snapshot at {s.File}:{s.Own} is not stored\n  note: {why}")
+}
+
+// The new text of a check: an edit of its source where it has no line feed, else its file, written at once.
+void StoreText(SnapshotStore store, SnapshotEntry s, string text) {
+    if !text.Contains("\n") {
+        literal = TextLiteral(text)
+        mut why = s.Literal || s.Problem != "" ? "" : ChangedText(s)
+        if why == "" && LiteralText(literal) != text {
+            why = "a string literal does not give the text back"
+        }
+
+        if why == "" {
+            store.Edits.Add(SnapshotEdit(s, s.Start, s.Literal ? literal : ", {literal}"))
+        } else {
+            Unstored(store, s, why)
+        }
+
+        return
+    }
+
+    mut why = ""
+    for number, path in store.Files {
+        if number != s.Number && SameButCase(path, s.Path) {
+            why = "{s.Path} is the file of another test, whose name differs in the case of its letters at most: give one of the two another name"
+        }
+    }
+
+    if why == "" {
+        why = TextFileWritten(s, text)
+    }
+
+    if why != "" {
+        Unstored(store, s, why)
+        return
+    }
+
+    store.Files[s.Number] = s.Path
+    if s.Literal {
+        store.Edits.Add(SnapshotEdit(s, s.After, ""))
+    } else {
+        store.Written = store.Written + 1
+    }
+}
+
+// Whether two paths are one but for the case of their letters: character for character the same, or with the same full upper case.
+bool SameButCase(string a, string b) {
+    if a == b {
+        return true
+    }
+
+    if a.Chars.Count != b.Chars.Count {
+        return false
+    }
+
+    one = a.Chars
+    two = b.Chars
+    for i in 0..<one.Count {
+        if one[i] != two[i] && "{one[i]}".ToUpper() != "{two[i]}".ToUpper() {
+            return false
+        }
+    }
+
+    return true
+}
+
+// Why the file of a stored text is no longer what the build read, "" where it is.
+string ChangedText(SnapshotEntry s) {
+    held = HeldIn(TextAt(s))
+    return held.Problem == "" && held.Text == s.Stored ? "" : "{s.Path} changed while the tests ran"
+}
+
+// Writes the file of a text; why it is not written, "" where it is.
+string TextFileWritten(SnapshotEntry s, string text) {
+    if s.Problem != "" {
+        return s.Problem
+    }
+
+    if !s.Literal {
+        changed = ChangedText(s)
+        if changed != "" {
+            return changed
+        }
+    } else if IsThere(TextAt(s)) {
+        return "{s.Path} is there and no check read it: take it away, or take the text beside the value out"
+    }
+
+    if TextOfFile("{text}\n") != text {
+        return "the text has a carriage return at its end or before a line break, which its file does not keep"
+    }
+
+    Directory.Create(SnapshotFolder(ReadFrom(s.File, s.From))) else {
+        IoError x => return "{x}"
+    }
+    return WrittenSafely(TextAt(s), "{text}\n".Bytes)
+}
+
+// The edits of one source, and what stands in the place of each text that moved: all of them, or none, and then no file of a text that would have
+// left the source stays.
+void EditSource(SnapshotStore store, Source source) {
+    mut edits = List<SnapshotEdit>()
+    for x in store.Edits {
+        if x.Entry.File == source.Path {
+            edits.Add(x)
+        }
+    }
+
+    if edits.Count == 0 {
+        return
+    }
+
+    why = SourceWritten(source, edits)
+    if why == "" {
+        store.Written = store.Written + edits.Count
+    }
+
+    for x in edits {
+        s = x.Entry
+        if why != "" {
+            Unstored(store, s, why)
+            if x.Text == "" {
+                store.Files.Remove(s.Number)
+                Gone(TextAt(s))
+            }
+        } else if x.Text == "" {
+            store.Said.Add("note: the text at {s.File}:{s.Own} is taken out of the source: the new one has a line feed and stands in {s.Path}")
+        } else {
+            if !s.Literal && s.Stored != null {
+                kept = TextFileRemoved(s)
+                store.Failed = store.Failed || kept != ""
+                if kept == "" {
+                    store.Said.Add("note: {s.Path} is removed: the new text has no line feed and stands at {s.File}:{s.Own}")
+                } else {
+                    store.Said.Add("error: {s.Path} is not removed, and its new text stands at {s.File}:{s.Own}\n  note: {kept}")
+                }
+            }
+
+            store.Files.Remove(s.Number)
+        }
+    }
+}
+
+string TextFileRemoved(SnapshotEntry s) {
+    changed = ChangedText(s)
+    return changed == "" ? Gone(TextAt(s)) : changed
+}
+
+// Removes a file; what the system says where it does not, "" where it does.
+string Gone(string path) {
+    File.Delete(path) else {
+        IoError x => return "{x}"
+    }
+    return ""
+}
+
+// Writes a source with its edits, which stand in the order of its lines, and every other byte as it is; why it is not written, "" where it is. The new source holds
+// the tokens of the one before it but for those of the texts, so that it parses as that one did.
+string SourceWritten(Source source, List<SnapshotEdit> edits) {
+    from = ReadFrom(source.Path, source.From)
+    now = File.ReadAll(from) else {
+        IoError x => return "{x}"
+    }
+    if now != source.Text {
+        return "{source.Path} changed while the tests ran"
+    }
+
+    mut made = Bytes()
+    mut at = 0
+    mut more = 0
+    for x in edits {
+        made.AddRange(now[at..<x.Start])
+        made.AddRange(x.Text.Bytes)
+        at = x.Entry.End
+        more = more + (x.Text == "" ? -2 : (x.Entry.Literal ? 0 : 2))
+    }
+
+    made.AddRange(now[at..<now.Count])
+    if TokensIn(made) != TokensIn(now) + more {
+        return "{source.Path} with the new text would not parse"
+    }
+
+    return WrittenSafely(from, made)
+}
+
+// The count of the tokens of a source, -1 for one that does not read.
+int TokensIn(Bytes text) {
+    tokens = Lex(text, 1, MarkEnd(text)) else {
+        Fail => return -1
+    }
+    return tokens.Count
+}
+
+// The file beside `path` that a write of it goes through.
+string NewBeside(string path) {
+    folder = SnapshotFolder(path)
+    return "{folder.Substring(0, folder.Bytes.Count - 9)}.{NameHash(path):X}.tmp"
+}
+
+// Writes a file through a new one beside it and a rename, so that a write cut short leaves the old one: the file that a link leads to, with its permissions. What
+// the system says where it is not written, "" where it is.
+string WrittenSafely(string path, Bytes bytes) {
+    target = LinkedTo(path)
+    made = NewBeside(target)
+    Replaced(made, target, bytes) else {
+        IoError x => {
+            Gone(made)
+            return "{x}"
+        }
+    }
+
+    return ""
+}
+
+void | IoError Replaced(string made, string target, Bytes bytes) {
+    File.WriteAll(made, bytes)
+    match File.GetUnixFileMode(target) {
+        UnixFileMode mode => File.SetUnixFileMode(made, mode)
+        IoError => {} // no file stands there, or the system is Windows (S39)
+    }
+    File.Rename(made, target)
+}
+
+// The file that a path names past each link (S38), the path itself where the links lead to no file.
+string LinkedTo(string path) {
+    mut at = path
+    mut links = 0
+    while links < 40 {
+        target = File.LinkTarget(at) else {
+            IoError => return path
+        }
+        if target == null {
+            return at
+        }
+
+        at = Path.Combine(Path.GetDirectoryName(at), target)
+        links = links + 1
+    }
+
+    return path
+}
+
+// Whether `path` is one of the files that a check read, on Windows whatever the case of its letters.
+bool IsRead(List<string> read, string path, bool windows) => windows ? (from r in read any SameButCase(r, path)) : read.Contains(path)
+
+// The `.snap` files named after the program's files that no check reads, each a line.
+void NameUnread(SnapshotStore store, List<Source> sources, bool windows) {
+    mut read = List<string>()
+    for number, path in store.Files {
+        read.Add(path)
+    }
+
+    for source in sources {
+        if source.Folder != "" {
+            continue
+        }
+
+        folder = SnapshotFolder(source.Path)
+        start = "{SnapshotStem(source.Path)}."
+        within = SnapshotFolder(ReadFrom(source.Path, source.From))
+        mut names = Directory.List(within) else {
+            IoError => List<string>() // a check that reads a file there said so
+        }
+        names.Sort()
+        for name in names {
+            path = "{folder}/{name}"
+            if name.StartsWith(start) && name.EndsWith(".snap") && !IsRead(read, path, windows) && !IsFolderPath("{within}/{name}") {
+                store.Said.Add("note: no check reads {path}")
+            }
+        }
+    }
+}

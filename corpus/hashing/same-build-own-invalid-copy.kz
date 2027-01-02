@@ -1,0 +1,15 @@
+// expect: error no-bytes at 15
+// rules: H14
+
+// the function itself is right, and the type that a call gives it can be `OtherBuild`, `Invalid` or a union with one of them, so that the error stands at that call
+string Told<T>(Bytes from) {
+    match SameBuild.Read<T>(from) {
+        OtherBuild => return "another build"
+        Invalid => return "damaged"
+        else => return "a value"
+    }
+}
+
+bytes = SameBuild.Write(7)
+print(Told<int>(bytes))
+print(Told<int | Invalid>(bytes))

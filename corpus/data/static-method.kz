@@ -1,0 +1,32 @@
+// expect: output
+// | 300
+// | 550
+// | Money { Cents = 25, Fee = 200 }
+// | no amount
+// rules: D16
+
+data Money(int Cents) {
+    pub int Fee = Rate(2)
+
+    static int Rate(int units) => units * 100
+
+    pub static Money Of(int units) => Money(Rate(units))
+
+    pub static Money | Invalid Parse(string text) {
+        cents = int.Parse(text) else {
+            ParseError => return Invalid
+        }
+
+        return Money(cents)
+    }
+
+    pub int With(int units) => Cents + Fee + Rate(units)
+}
+
+print(Money.Of(3).Cents)
+print(Money(50).With(3))
+print(Money.Parse("25") else { Invalid => Money(0) })
+match Money.Parse("much") {
+    Money m => print(m)
+    Invalid => print("no amount")
+}

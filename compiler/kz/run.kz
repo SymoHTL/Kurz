@@ -1,0 +1,210 @@
+// ---- the commands `run`, `exec` and `--version` ----------------------------------------------------------------------------
+
+// `stage1 run` and `stage1 exec`: the program of the sources, or of the files where there are none, built into a folder of its own under
+// the command's cache folder and started with `given` as its arguments, in the directory and with the streams and the environment of the
+// command, as the C# compiler's command runs one (S13); its exit code (S23), or 1 where it was refused or the command failed, written.
+// The place stays under its lock until the program ended, and goes then (run-places.kz).
+int RunProgram(List<Source> text, List<string> files, List<string> folders, List<string> allow, Runtime runtime, List<string> given, bool fatal) {
+    root = CacheFolder(runtime.Windows)
+    if root == "" {
+        return 1
+    }
+
+    LeftPlacesGone(root, runtime.Windows)
+    mut sources = text
+    mut granted = allow
+    if files.Count > 0 {
+        match ReadProgram(files, folders, runtime.Windows, mut granted) {
+            List<Source> read => sources = read
+            Fail => return 1 // written
+        }
+    } else {
+        match Sources(files, folders) {
+            List<Source> read => sources.AddRange(read)
+            Fail => return 1 // written
+        }
+    }
+
+    mut code = 1
+    errors = Errors(List<Fail>())
+    match Targeted(sources, runtime.Build == "release", granted, runtime, null, null, errors) {
+        Module made => {
+            known = CpuKnown(runtime, !LacksStart(made, files, runtime.Windows))
+            built = Warned(made.Lints, Parts(sources), fatal)
+            if HasStart(made, files, runtime.Windows) && built && known {
+                code = RunModule(made, runtime, root, given)
+            }
+        }
+        Fail f => ReportAll(Parts(sources), errors, f, fatal)
+    }
+
+    return code
+}
+
+// F10: whether a program that is a folder holds top-level code, at which it starts, its failure written where not; a file without any is a
+// program that does nothing.
+bool HasStart(Module made, List<string> files, bool windows) {
+    if !LacksStart(made, files, windows) {
+        return true
+    }
+
+    program = ProgramNamed(files[0], windows)
+    Failure("no top-level code in {ProgramName(program)}", "the program starts at the statements at the top level of one of its files, and none has any", "write them in one file of the folder")
+    return false
+}
+
+bool LacksStart(Module made, List<string> files, bool windows) => !made.Starts && files.Count == 1 && ProgramNamed(files[0], windows).Folder
+
+// The executable of a run's program in the command's place.
+string ExecutableIn(Place place, bool windows) => windows ? "{place.Folder}/program.exe" : "{place.Folder}/program"
+
+// Takes the signals over while a program of `run` or `exec` runs: an interrupt and a quit from the terminal reach the program too, which says how it ends,
+// and the command waits for it; a hangup and a request to end are for the command, and end it.
+actor SignalsHeld {
+    pub void Hold() {
+        while true {
+            signal = Environment.NextSignal()
+            if signal != Signal.Interrupt && signal != Signal.Quit {
+                Environment.Exit(128 + signal.Number)
+            }
+        }
+    }
+}
+
+// The module linked into a place of its own and started; the program's exit code, 128 and the signal's number where a signal ended it.
+int RunModule(Module made, Runtime runtime, string root, List<string> given) {
+    place = PlaceTaken(root, runtime.Windows)
+    if place == null {
+        return 1
+    }
+
+    executable = ExecutableIn(place, runtime.Windows)
+    mut code = Executables([ToLink(made.Ir, made.Libraries, made.Whole, executable, made.Files)], runtime, place.Folder, Environment.ProcessorCount, null)
+    if code == 0 {
+        code = ProgramRan(executable, root, given)
+    }
+
+    PlaceGone(place, runtime.Windows)
+    return code
+}
+
+// The program started in the directory and with the streams of the command, and waited for.
+int ProgramRan(string executable, string root, List<string> given) {
+    holds = spawn SignalsHeld()
+    send holds.Hold()
+    mut code = 0
+    match Command.New(executable).Args(given).Spawn() {
+        ChildProcess child => code = CodeOf(child)
+        IoError x => {
+            Failure("the built program cannot be started", "{x}", "check that programs may run from {root}")
+            code = 1
+        }
+    }
+
+    return code
+}
+
+// The exit code a child ends with.
+int CodeOf(ChildProcess child) {
+    mut code = 0
+    match child.Wait() {
+        ExitError x => code = x.Output.Status.Code
+        IoError x => {
+            Failure("the built program cannot be waited for", "{x}", "run it again")
+            code = 1
+        }
+        else => code = 0
+    }
+
+    return code
+}
+
+// The folder under which each run has its own, the one the C# compiler's command takes: `kurz` in `XDG_CACHE_HOME` where that names a path
+// from the root, else in `.cache` of the home directory, on Windows in the folder `LOCALAPPDATA` names; "" with the failure written where the
+// environment names none.
+string CacheFolder(bool windows) {
+    if windows {
+        local = EnvironmentText("LOCALAPPDATA")
+        if local == "" {
+            Failure("no directory for the command's places", "LOCALAPPDATA is not set", "run the command as a user with a profile")
+            return ""
+        }
+
+        return "{local}/kurz"
+    }
+
+    kept = EnvironmentText("XDG_CACHE_HOME")
+    if kept.StartsWith("/") {
+        return "{kept}/kurz"
+    }
+
+    home = EnvironmentText("HOME")
+    if home == "" {
+        Failure("no directory for the command's places", "XDG_CACHE_HOME is not set to an absolute path, and HOME is not set", "set HOME, or XDG_CACHE_HOME to an absolute path")
+        return ""
+    }
+
+    return "{home}/.cache/kurz"
+}
+
+// The value of a variable of the environment, "" where it is not set or no text.
+string EnvironmentText(string name) => Environment.Variable(name) else {
+    EnvError => ""
+}
+
+// The compiler's version, the one the C# compiler's `kurz --version` names.
+string CompilerVersion() => "0.1.0"
+
+// `stage1 --version [--verbose]`: the version, the release of LLVM it builds with and the clang it found, on one line or on a line each,
+// as `kurz --version` writes them; 1 with the failure written where no clang of that release is found.
+int WriteVersion(List<string> words) {
+    verbose = words.Count == 2 && words.Contains("--verbose")
+    if !words.Contains("--version") || (words.Count != 1 && !verbose) {
+        return Usage()
+    }
+
+    clang = FindClang().Path
+    mut release = ""
+    if clang != "" {
+        release = ClangRelease(clang)
+    }
+
+    if verbose {
+        print("kurz {CompilerVersion()}\nLLVM version: {PinnedClang()}")
+        if clang != "" {
+            print("clang: {clang}\nclang version: {release}")
+        }
+    } else if clang != "" {
+        print("kurz {CompilerVersion()} (LLVM {PinnedClang()}, clang {release} at {clang})")
+    } else {
+        print("kurz {CompilerVersion()} (LLVM {PinnedClang()})")
+    }
+
+    return clang == "" ? 1 : 0
+}
+
+// The release a clang names in its answer to `--version`, `23.1.6`, "" where it names none.
+string ClangRelease(string clang) {
+    mut answer = ""
+    match Command.New(clang).Args(["--version"]).Output() {
+        ProcessOutput done => answer = string.FromUtf8Lossy(done.Stdout)
+        else => answer = ""
+    }
+
+    return ReleaseIn(answer)
+}
+
+string ReleaseIn(string answer) {
+    after = answer.Split("clang version ")
+    if after.Count < 2 {
+        return ""
+    }
+
+    text = after[1].Bytes
+    mut end = 0
+    while end < text.Count && (IsDigit(text[end]) || text[end] == 46) {
+        end = end + 1
+    }
+
+    return after[1].Substring(0, end)
+}

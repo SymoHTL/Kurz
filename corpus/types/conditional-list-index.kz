@@ -1,0 +1,16 @@
+// expect: output
+// | 5
+// | 4
+// | [1]
+// | [2]
+// | 9
+// rules: T40, N5
+
+// a `?` before a `[` reads an item where the `:` after it is another conditional's, and starts a list literal where one is left for it
+List<int>? some = [4, 5]
+n = 7
+print(n > 5 ? some?[1] : 0)
+print(n > 5 ? n > 6 ? some?[0] : 1 : 2)
+print(some?[0] == 4 ? [1] : [2])
+print(n > 5 ? n > 9 ? [1] : [2] : [3])
+print(n > 5 ? [n > 6 ? [9] : [8], [7]][0][0] : 6)

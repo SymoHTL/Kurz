@@ -1,0 +1,30 @@
+// expect: output
+// | 5 5
+// | [1, 9, 4]
+// | Point { X = 7, Y = 2 } Point { X = 1, Y = 2 }
+// | [Point { X = 8, Y = 4 }]
+// rules: M4, M5
+
+data Point(int X, int Y)
+
+class Item(mut int Count) {
+    pub mut List<int> Numbers = [1, 2]
+    pub mut Point At = Point(1, 2)
+    pub mut List<Point> Way = [Point(3, 4)]
+}
+
+// the instance changes for every reference to it, and the list that holds one need not be `mut`
+items = [Item(1), Item(2)]
+first = items[0]
+items[0].Count = 5
+print("{items[0].Count} {first.Count}")
+items[0].Numbers[1] = 9
+items[0].Numbers.Add(4)
+print(first.Numbers)
+
+// a `data` value in a `mut` field of the instance changes in that field
+at = first.At
+items[0].At.X = 7
+first.Way[0].X = 8
+print("{first.At} {at}")
+print(first.Way)

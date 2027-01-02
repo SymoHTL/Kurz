@@ -1,0 +1,300 @@
+// ---- an `asm` the assembler refuses (R11, R12) ----------------------------------------------------------------------------
+
+// R11, R12: an `asm` of a program without the rest of it: its line, its rule, the symbols its `sym`s name, declared, and its IR, the call of a
+// statement or the assembly at the module's level of a `naked` function.
+data AsmAlone(int Line, string Rule, List<string> Declared, string Ir)
+
+// The exit code of a build whose clang failed, the failure written: `asm-refused` at the line of each `asm` its assembler refuses, as the C#
+// compiler's `Builder` names them, and any other failure as it is.
+int Unlinked(List<ToLink> programs, Runtime runtime, LinkFailed failed) {
+    if !RefusesAsm(failed.Note) {
+        return Written(failed)
+    }
+
+    for program in programs {
+        files = program.Files ?? List<FilePart>()
+        refused = files.Count == 0 ? List<Fail>() : AsmsRefused(LinkedText(runtime, program.Ir), runtime)
+        for f in refused {
+            Report(files, f)
+        }
+
+        if refused.Count > 0 {
+            return 1
+        }
+    }
+
+    return Written(failed)
+}
+
+// R11, R12: the errors of the `asm`s of a module that clang refuses, each assembled behind those before it that it took, since a label two of them
+// define is refused in the second; none where clang takes each of them so.
+List<Fail> AsmsRefused(Bytes ir, Runtime runtime) {
+    lines = string.FromUtf8Lossy(ir).Split("\n")
+    labels = AsmLabels(lines)
+    mut taken = List<AsmAlone>()
+    mut refused = List<Fail>()
+    mut told = Map<string, int>()
+    for one in AsmsHeld(lines, ir, runtime) {
+        mut tried = taken
+        tried.Add(one)
+        mut words = ["-c", "-x", "ir", "-", "-o", HasWindowsPaths(runtime) ? "NUL" : "/dev/null"]
+        words.AddRange(OptionsOf(runtime))
+        words.Add("-O0")
+        answer = ClangAsked(runtime.Clang, words, AsmTogether(labels, tried).Bytes)
+        if answer.Code == 0 || !answer.Error.Contains("<inline asm>") {
+            taken = tried
+            continue
+        }
+
+        said = "the assembler refuses an instruction of the `asm`: {AsmSaid(answer.Error)} ({one.Rule})"
+        // an `asm` of a function emitted or copied twice, once for each message (E1)
+        if !told.ContainsKey("{one.Line} {said}") {
+            told["{one.Line} {said}"] = 1
+            refused.Add(Fail(one.Line, "asm-refused", said))
+        }
+    }
+
+    return refused
+}
+
+// What the assembler says of the first instruction it refuses, `<inline asm>:1:2: error: ...`.
+string AsmSaid(string error) {
+    for line in error.Split("\n") {
+        if line.Contains("<inline asm>:") && line.Contains(": error: ") {
+            return After(line, line.Split(": error: ")[0].Bytes.Count + 9).Trim()
+        }
+    }
+
+    return "the instruction is not one it reads"
+}
+
+// R11, R12: the `asm`s of a module's IR in the order LLVM meets them: the `naked` functions', which it writes before every function, then the statements.
+// A release build assembles the copies the optimiser and the code generator leave of the statements (AsmCopies).
+List<AsmAlone> AsmsHeld(List<string> lines, Bytes ir, Runtime runtime) {
+    mut held = List<AsmAlone>()
+    mut statements = List<AsmAlone>()
+    mut from = 0
+    mut body = List<string>()
+    for line in lines {
+        if line.StartsWith("module asm ") {
+            if from == 0 {
+                from = NakedAt(line)
+                body = List<string>()
+            }
+
+            body.Add(line)
+            if from > 0 && line == "module asm \".popsection\"" {
+                held.Add(AsmAlone(from, "R12", List<string>(), string.Join("\n", body)))
+                from = 0
+            }
+        } else if line.StartsWith("  ") {
+            one = AsmStatement(line)
+            if one != null {
+                statements.Add(one)
+            }
+        }
+    }
+
+    if runtime.Build != "release" {
+        held.AddRange(statements)
+        return held
+    }
+
+    mut words = ["-S", "-mllvm", "-stop-after=block-placement", "-x", "ir", "-", "-o", "-"]
+    words.AddRange(OptionsOf(runtime))
+    code = ClangAsked(runtime.Clang, words, ir)
+    if code.Code != 0 {
+        return List<AsmAlone>()
+    }
+
+    held.AddRange(AsmCopies(code.Out.Split("\n"), statements))
+    return held
+}
+
+// R12: what stands behind the first line of a `naked` function's assembly in the IR, which holds no mark as a call does: the line of its `asm` and, after a
+// space, the function's symbol.
+string NakedMark() => " ; naked at "
+
+// The line of the `asm` of the `naked` function whose assembly starts at a line of the IR, 0 at any other.
+int NakedAt(string line) {
+    parts = line.Split(NakedMark())
+    if parts.Count != 2 {
+        return 0
+    }
+
+    at = int.Parse(parts[1].Split(" ")[0]) else { ParseError p => 0 }
+    return at
+}
+
+// R11: the `asm` a line of the IR calls, null where it calls none with a mark: its template and constraints as they stand, as a call with an effect,
+// which LLVM does not drop, whose inputs are poison values of their types and the symbols its `sym`s name.
+AsmAlone? AsmStatement(string line) {
+    marked = line.Split(", !srcloc !\{i64 ")
+    quoted = marked[0].Split("\"")
+    if marked.Count != 2 || quoted.Count < 5 || !quoted[0].Contains("call ") || !quoted[0].Contains(" asm ") {
+        return null
+    }
+
+    at = int.Parse(marked[1].Split("}")[0]) else { ParseError p => 0 }
+    head = After(quoted[0], quoted[0].Split("call ")[0].Bytes.Count + 5)
+    result = head.Split(" asm ")[0]
+    words = After(head, result.Bytes.Count + 5).Replace("sideeffect ", "")
+    behind = After(marked[0], quoted[0].Bytes.Count + quoted[1].Bytes.Count + quoted[2].Bytes.Count + quoted[3].Bytes.Count + 4)
+    mut declared = List<string>()
+    mut inputs = List<string>()
+    for given in AsmInputs(After(behind.Split(") nounwind")[0], 1)) {
+        parts = given.Split(" @")
+        if parts.Count > 1 {
+            declared.Add("declare void @{After(given, parts[0].Bytes.Count + 2)}()")
+            inputs.Add(given)
+        } else {
+            values = given.Split(" ")
+            inputs.Add("{given.Substring(0, given.Bytes.Count - values[values.Count - 1].Bytes.Count)}poison")
+        }
+    }
+
+    called = "  call {result} asm sideeffect {words}\"{quoted[1]}\", \"{quoted[3]}\"({string.Join(", ", inputs)}) nounwind"
+    return at == 0 ? null : AsmAlone(at, "R11", declared, called)
+}
+
+// The inputs of a call of the IR, split at the commas outside a symbol's quotes.
+List<string> AsmInputs(string text) {
+    mut inputs = List<string>()
+    mut start = 0
+    mut quoted = false
+    bytes = text.Bytes
+    for i in 0..<bytes.Count {
+        if bytes[i] == 34 {
+            quoted = !quoted
+        } else if bytes[i] == 44 && !quoted {
+            inputs.Add(text.Substring(start, i - start).Trim())
+            start = i + 1
+        }
+    }
+
+    if start < bytes.Count {
+        inputs.Add(After(text, start).Trim())
+    }
+
+    return inputs
+}
+
+// R11: the statements a release build assembles, read in LLVM's text of machine IR as the code generator holds it once it placed the blocks: one for each
+// call of inline assembly there, in that order, whose mark names its line and whose template is a statement's at that line. A call without a mark is
+// the runtime's.
+List<AsmAlone> AsmCopies(List<string> code, List<AsmAlone> statements) {
+    mut lineOf = Map<string, string>()
+    for line in code {
+        node = line.Trim()
+        if node.StartsWith("!") && node.Contains(" = !\{i64 ") && node.EndsWith("}") {
+            parts = node.Split(" = !\{i64 ")
+            lineOf[After(parts[0], 1)] = parts[1].Split("}")[0]
+        }
+    }
+
+    mut copies = List<AsmAlone>()
+    for line in code {
+        call = line.Trim()
+        if !call.StartsWith("INLINEASM &") {
+            continue
+        }
+
+        // a template is quoted as the IR quotes it, or bare where it is a name LLVM writes without quotes, `&nop`
+        named = After(call, 11)
+        bare = !named.StartsWith("\"")
+        template = bare ? named.Split(",")[0] : named.Split("\"")[1]
+        marks = After(named, template.Bytes.Count + (bare ? 0 : 2)).Split(", !")
+        if marks.Count < 2 {
+            continue
+        }
+
+        at = lineOf[marks[1].Split(",")[0].Split(" ")[0]] ?? ""
+        for one in statements {
+            if "{one.Line}" == at && one.Ir.Contains("\"{template}\", \"") {
+                copies.Add(one)
+                break
+            }
+        }
+    }
+
+    return copies
+}
+
+// R12: a symbol the IR defines, a function or a global, and a line of assembly that defines a label for it under the name LLVM gives it, a private
+// one's behind `.L`, so that a label of an `asm` that is one of them is refused in the text of that `asm`; none for a declaration.
+data AsmLabel(string Symbol, string Line)
+
+List<AsmLabel> AsmLabels(List<string> lines) {
+    mut labels = List<AsmLabel>()
+    for line in lines {
+        function = line.StartsWith("define ")
+        if !function && !line.StartsWith("@") {
+            continue
+        }
+
+        before = line.Split("@")[0]
+        named = After(line, before.Bytes.Count + 1)
+        quoted = named.StartsWith("\"")
+        symbol = quoted ? named.Split("\"")[1] : named.Split(function ? "(" : " ")[0]
+        mut words = before.Split(" ")
+        if !function {
+            words = List<string>()
+            for word in After(named, symbol.Bytes.Count + (quoted ? 2 : 0)).Split(" ") {
+                if word == "global" || word == "constant" || word == "alias" {
+                    break
+                }
+
+                words.Add(word)
+            }
+        }
+
+        if !symbol.StartsWith("llvm.") && !words.Contains("external") && !words.Contains("extern_weak") {
+            hidden = words.Contains("private") ? ".L" : ""
+            labels.Add(AsmLabel(symbol, "module asm \"\\22{hidden}{symbol}\\22:\""))
+        }
+    }
+
+    return labels
+}
+
+// R11, R12: one module of IR that holds the `asm`s given behind the labels of the program's symbols: the assembly of the `naked` functions, and the calls
+// of the statements in the function `main`, in the place of its label, which every program defines and no `sym` names.
+string AsmTogether(List<AsmLabel> labels, List<AsmAlone> asms) {
+    mut text = List<string>()
+    mut calls = List<string>()
+    mut declared = Map<string, int>()
+    for one in asms {
+        if one.Rule == "R11" {
+            calls.Add(one.Ir)
+        }
+
+        for line in one.Declared {
+            if !declared.ContainsKey(line) {
+                declared[line] = 1
+                text.Add(line)
+            }
+        }
+    }
+
+    for label in labels {
+        if calls.Count == 0 || label.Symbol != "main" {
+            text.Add(label.Line)
+        }
+    }
+
+    for one in asms {
+        if one.Rule != "R11" {
+            text.Add(one.Ir)
+        }
+    }
+
+    if calls.Count > 0 {
+        text.Add("define void @main() \{")
+        text.AddRange(calls)
+        text.Add("  ret void")
+        text.Add("}")
+    }
+
+    text.Add("")
+    return string.Join("\n", text)
+}

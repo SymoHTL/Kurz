@@ -1,0 +1,1044 @@
+// Blocks that are under way at the same time, against models: plain lists that hold what the store has, and for each block what it had when the block began.
+
+// Adds to the first byte of a row, which stays from `least` up to 200. A row of more than four bytes counts in the four behind it how often that was done, so
+// that no two such rows are the same.
+Bytes Sum(int more, int least) => [byte(more + 100), byte(least)]
+
+class Summing : Adder {
+    pub Bytes | TooFar | OlderRow | Damaged After(Bytes change, Bytes row) {
+        n = (row.Count == 0 ? 0 : int(row[0])) + int(change[0]) - 100
+        if n < int(change[1]) || n > 200 {
+            return TooFar
+        }
+
+        mut next = row
+        if row.Count == 0 {
+            next.Add(byte(n))
+        } else {
+            next[0] = byte(n)
+        }
+
+        if row.Count > 4 {
+            mut at = 4
+            while next[at] == 255 {
+                next[at] = 0
+                at = at - 1
+            }
+
+            next[at] = byte(int(next[at]) + 1)
+        }
+
+        return next
+    }
+}
+
+enum Kind { Get, Put, Delete, Add, Walk }
+
+// One call of a block. A walk goes from `Key` to `Value` and gives `Count` rows at most.
+data Call(Kind Kind, int Table, Bytes Key, Bytes Value, int By, int Least, int Count, bool Back)
+
+// what a call gave: the rows of a walk or the one of a `Get`, and a word
+data Heard(string Word, List<Row> Rows)
+
+// The call on plain lists.
+Heard ByModel(Call c, List<Model> tables) {
+    List<Row> none = []
+    model = tables[c.Table]
+    old = model.From(c.Key, 1)
+    there = old.Count > 0 && old[0].Key == c.Key
+    match c.Kind {
+        Kind.Get => return Heard("", there ? old : none)
+        Kind.Put => {
+            model.Put(c.Key, c.Value)
+            return Heard("", [])
+        }
+        Kind.Delete => return Heard("{model.Delete(c.Key)}", [])
+        Kind.Add => {
+            if !there {
+                return Heard("NoRow", [])
+            }
+
+            next = Summing().After(Sum(c.By, c.Least), old[0].Value) else {
+                TooFar => return Heard("TooFar", [])
+                OlderRow => return Heard("OlderRow", [])
+                Damaged => throw "no such sum"
+            }
+
+            model.Put(c.Key, next)
+            return Heard("Done", [])
+        }
+        Kind.Walk => {
+            mut rows = List<Row>()
+            mut Bytes? last = null
+            while rows.Count < c.Count {
+                i = NextAt(model.Rows, last, c.Key, c.Value, c.Back)
+                if i < 0 {
+                    return Heard("end", rows)
+                }
+
+                rows.Add(model.Rows[i])
+                last = model.Rows[i].Key
+            }
+
+            return Heard("", rows)
+        }
+    }
+}
+
+// The rows of the list that a walk with this answer went over.
+List<Row> WentOver(Call c, Heard said, List<Row> rows) {
+    mut over = List<Row>()
+    for r in rows {
+        from = KeyOrder(r.Key, c.Key) >= 0
+        to = c.Value.Count == 0 || KeyOrder(r.Key, c.Value) < 0
+        mut met = said.Word == "end"
+        if !met && said.Rows.Count > 0 {
+            last = KeyOrder(r.Key, said.Rows[said.Rows.Count - 1].Key)
+            met = c.Back ? last >= 0 : last <= 0
+        }
+
+        if from && to && met {
+            over.Add(r)
+        }
+    }
+
+    return over
+}
+
+// A block, and the same calls on lists of its own.
+class Twin(Block Real, List<List<Row>> Start) {
+    pub mut List<Model> Mine = Models(Start)
+    pub mut List<Call> Calls = []
+    pub mut List<Heard> Answers = []
+
+    // whether the block did something to a row
+    pub bool Changes() {
+        for i in 0..<Calls.Count {
+            word = Answers[i].Word
+            if Calls[i].Kind == Kind.Put || word == "true" || word == "Done" {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    // Whether the block has to go in where the store holds `now`: every call would be answered as it was, and no row of a range that it went over is another.
+    // Its changes are made to `now`.
+    pub bool GoesInto(List<Model> now) {
+        for i in 0..<Calls.Count {
+            c = Calls[i]
+            if c.Kind == Kind.Walk && WentOver(c, Answers[i], Start[c.Table]) != WentOver(c, Answers[i], now[c.Table].Rows) {
+                return false
+            }
+        }
+
+        after = Models(RowsOf(now))
+        for i in 0..<Calls.Count {
+            if ByModel(Calls[i], after) != Answers[i] {
+                return false
+            }
+        }
+
+        for t in 0..<now.Count {
+            table = now[t]
+            table.Rows = after[t].Rows
+        }
+
+        return true
+    }
+}
+
+List<Model> Models(List<List<Row>> rows) {
+    mut models = List<Model>()
+    for r in rows {
+        m = Model()
+        m.Rows = r
+        models.Add(m)
+    }
+
+    return models
+}
+
+List<List<Row>> RowsOf(List<Model> models) {
+    mut rows = List<List<Row>>()
+    for m in models {
+        rows.Add(m.Rows)
+    }
+
+    return rows
+}
+
+// What a run met: blocks that went in, that lost, that made calls and changed nothing, that were given up; calls and ends that met a refused request; stores
+// opened again; commits of more than one block; answers of `Add`; walks that gave rows, and how often their block changed their table between two rows.
+class BlocksRun {
+    pub mut string Wrong = ""
+    pub mut int Went = 0
+    pub mut int Lost = 0
+    pub mut int Readers = 0
+    pub mut int Dropped = 0
+    pub mut int Reads = 0
+    pub mut int Ends = 0
+    pub mut int Reopened = 0
+    pub mut int Groups = 0
+    pub mut int Done = 0
+    pub mut int TooFar = 0
+    pub mut int Walks = 0
+    pub mut int Beside = 0
+    pub mut int Longs = 0
+    pub mut int NoRow = 0
+    pub mut int Back = 0
+}
+
+string TableNamed(int i) => "table {i}"
+
+// the call of the block, a walk alone left out
+Heard | IoError | Damaged Asked1(Call c, Block b) {
+    rows = b.In(TableNamed(c.Table))
+    match c.Kind {
+        Kind.Get => {
+            value = rows.Get(c.Key) else {
+                Missing => return Heard("", [])
+            }
+
+            return Heard("", [Row(c.Key, value)])
+        }
+        Kind.Put => {
+            rows.Put(c.Key, c.Value)
+            return Heard("", [])
+        }
+        Kind.Delete => return Heard("{rows.Delete(c.Key)}", [])
+        Kind.Add => return Heard("{rows.Add(c.Key, Sum(c.By, c.Least))}", [])
+        Kind.Walk => throw "a walk"
+    }
+}
+
+// Ends the blocks, each its first run, and says of each whether it went in. None that lost runs again.
+List<bool> | Stopped | IoError | Damaged EndsOf(Writers writers, List<Block> blocks, bool force) {
+    mut went = List<bool>()
+    for e in writers.End(blocks, force) {
+        again = e.Again
+        if again != null {
+            writers.Forget(again)
+        }
+
+        went.Add(e.How == How.Went)
+    }
+
+    return went
+}
+
+class BlocksOf(Draws Draws, int PageBytes, bool Long) {
+    pub HinderedDisk Disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    pub BlocksRun Run = BlocksRun()
+    mut int made = 0
+
+    Bytes ValueOf() {
+        made = made + 1
+        if Long && Draws.Below(4) == 0 {
+            // one of its own, on pages of its own
+            mut value = Bytes()
+            value.Add(byte(Draws.Below(20)))
+            for i in 0..<4 {
+                value.Add(0)
+            }
+
+            PutUint(mut value, uint(made))
+            for i in 0..<Draws.Below(3 * PageBytes) + PageBytes / 4 {
+                value.Add(byte(i & 255))
+            }
+
+            return value
+        }
+
+        return [byte(Draws.Below(6))]
+    }
+
+    Bytes KeyOfWorld() => KeyOf(Draws, 24, 6, MostBytes(PageBytes))
+
+    pub Call NextCall() {
+        table = Draws.Below(3)
+        kind = Draws.Below(12)
+        key = KeyOfWorld()
+        if kind < 3 {
+            return Call(Kind.Get, table, key, Bytes(), 0, 0, 0, false)
+        }
+
+        if kind < 6 {
+            return Call(Kind.Put, table, key, ValueOf(), 0, 0, 0, false)
+        }
+
+        if kind < 7 {
+            return Call(Kind.Delete, table, key, Bytes(), 0, 0, 0, false)
+        }
+
+        if kind < 10 {
+            return Call(Kind.Add, table, key, Bytes(), Draws.Below(5) - 2, Draws.Below(3), 0, false)
+        }
+
+        to = Draws.Below(4) == 0 ? Bytes() : KeyOfWorld()
+        return Call(Kind.Walk, table, Draws.Below(4) == 0 ? Bytes() : key, to, 0, 0, Draws.Below(3) == 0 ? 1000 : Draws.Below(8), Draws.Below(2) == 0)
+    }
+
+    // Makes the call, again where a read of it was refused.
+    Heard | IoError | Damaged Asked(Call c, Block b) {
+        Disk.Reads = Draws.Below(3) == 0 ? Draws.Below(4) : -1
+        said = Asked1(c, b) else {
+            IoError => {
+                Run.Reads = Run.Reads + 1
+                Asked1(c, b)
+            }
+        }
+
+        Disk.Reads = -1
+        return said
+    }
+
+    // One call of the block and its model. A walk has other calls between its rows, which it does not see.
+    pub void | IoError | Damaged Step(Twin t, bool inWalk) {
+        c = NextCall()
+        if c.Kind != Kind.Walk {
+            said = Asked(c, t.Real)
+            t.Calls.Add(c)
+            t.Answers.Add(said)
+            Compare(c, said, ByModel(c, t.Mine))
+            Run.Done = Run.Done + (said.Word == "Done" ? 1 : 0)
+            Run.TooFar = Run.TooFar + (said.Word == "TooFar" ? 1 : 0)
+            Run.NoRow = Run.NoRow + (said.Word == "NoRow" ? 1 : 0)
+            return
+        }
+
+        if inWalk {
+            return
+        }
+
+        at = t.Calls.Count
+        t.Calls.Add(c)
+        t.Answers.Add(Heard("", []))
+        should = ByModel(c, t.Mine)
+        walk = t.Real.In(TableNamed(c.Table)).Rows(c.Key, c.Value, c.Back)
+        mut rows = List<Row>()
+        mut word = ""
+        while word == "" && rows.Count < c.Count {
+            Disk.Reads = Draws.Below(6) == 0 ? Draws.Below(3) : -1
+            row = walk.Next() else {
+                Missing => {
+                    word = "end"
+                    continue
+                }
+                IoError => {
+                    Run.Reads = Run.Reads + 1
+                    continue
+                }
+            }
+
+            rows.Add(row)
+            Run.Longs = Run.Longs + (row.Value.Count > MostBytes(PageBytes) ? 1 : 0)
+            Disk.Reads = -1
+            if Draws.Below(3) == 0 {
+                before = t.Mine[c.Table].Rows
+                Step(t, true)
+                Run.Beside = Run.Beside + (t.Mine[c.Table].Rows == before ? 0 : 1)
+            }
+        }
+
+        Disk.Reads = -1
+        t.Answers[at] = Heard(word, rows)
+        Compare(c, t.Answers[at], should)
+        Run.Walks = Run.Walks + (rows.Count > 0 ? 1 : 0)
+        Run.Back = Run.Back + (rows.Count > 0 && c.Back ? 1 : 0)
+    }
+
+    void Compare(Call c, Heard said, Heard should) {
+        if said != should && Run.Wrong == "" {
+            Run.Wrong = "{c.Kind} of table {c.Table}: {said.Word} with {said.Rows.Count} rows, and not {should.Word} with {should.Rows.Count}"
+        }
+    }
+}
+
+// Up to five blocks at a time that make calls in turns, and end one alone or some in one commit, or are given up, on a disk that refuses a request now and then.
+BlocksRun | Stopped | IoError | Damaged BlocksBy(uint seed, int steps, int pageBytes, bool long1) {
+    draws = Draws(seed * 7919U + 11U)
+    of = BlocksOf(draws, pageBytes, long1)
+    run = of.Run
+    pages = Pages(of.Disk, pageBytes, 0)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    mut store = [Model(), Model(), Model()]
+    mut open = List<Twin>()
+    for step in 0..<steps {
+        what = draws.Below(30)
+        if open.Count < 5 && (open.Count == 0 || what < 4) {
+            open.Add(Twin(writers.Begin(), RowsOf(store)))
+        } else if what < 26 {
+            of.Step(open[draws.Below(open.Count)], false)
+        } else if draws.Below(12) == 0 {
+            i = draws.Below(open.Count)
+            open[i].Real.Drop()
+            open.RemoveAt(i)
+            run.Dropped = run.Dropped + 1
+        } else {
+            mut ending = List<Twin>()
+            for n in 0..<1 + draws.Below(3) {
+                if open.Count > 0 {
+                    i = draws.Below(open.Count)
+                    ending.Add(open[i])
+                    open.RemoveAt(i)
+                }
+            }
+
+            mut blocks = from t in ending select t.Real
+            hinder = draws.Below(5)
+            of.Disk.Reads = hinder == 0 ? draws.Below(8) : -1
+            of.Disk.Writes = hinder == 1 ? draws.Below(8) : -1
+            force = draws.Below(2) == 0
+            before = pages.Current
+            mut met = false
+            mut ends = EndsOf(writers, blocks, force) else {
+                IoError => {
+                    met = true
+                    []
+                }
+            }
+
+            of.Disk.Reads = -1
+            of.Disk.Writes = -1
+            if met {
+                run.Ends = run.Ends + 1
+                if pages.Current != before {
+                    run.Wrong = "a commit that met an error stands"
+                }
+
+                if pages.IsStopped {
+                    // the disk refused the head: whoever goes on opens the store again, and every other block lost
+                    if (from b in blocks any !b.Ended) {
+                        run.Wrong = "a block that may be in can be ended again"
+                    }
+
+                    pages.Open()
+                    run.Reopened = run.Reopened + 1
+                    others = from t in open select t.Real
+                    for went in EndsOf(writers, others, force) {
+                        run.Wrong = went ? "a block of a store before it was opened again went in" : run.Wrong
+                    }
+                } else {
+                    ends = EndsOf(writers, blocks, force)
+                }
+            }
+
+            if ends.Count == 0 {
+                open.Clear()
+            } else {
+                mut went = 0
+                for i in 0..<ending.Count {
+                    t = ending[i]
+                    should = !t.Changes() || t.GoesInto(store)
+                    if ends[i] != should && run.Wrong == "" {
+                        run.Wrong = "a block of {t.Calls.Count} calls went in: {ends[i]}, and should: {should}"
+                    }
+
+                    run.Readers = run.Readers + (t.Changes() || t.Calls.Count == 0 ? 0 : 1)
+                    run.Went = run.Went + (should && t.Changes() ? 1 : 0)
+                    run.Lost = run.Lost + (should ? 0 : 1)
+                    went = went + (should && t.Changes() ? 1 : 0)
+                    if !t.Real.Ended {
+                        run.Wrong = "a block that ended holds its state"
+                    }
+                }
+
+                run.Groups = run.Groups + (went > 1 ? 1 : 0)
+                if pages.Current.Commit != before.Commit + (went > 0 ? 1L : 0L) {
+                    run.Wrong = "{pages.Current.Commit - before.Commit} commits for {went} blocks"
+                }
+            }
+
+            tables = Tables(pages, pages.Current.Root)
+            for i in 0..<store.Count {
+                if tables.Of(TableNamed(i)).From(Bytes(), 1000000) != store[i].Rows && run.Wrong == "" {
+                    run.Wrong = "the table {i} says other rows"
+                }
+            }
+        }
+
+        if run.Wrong != "" {
+            run.Wrong = "seed {seed}, step {step}: {run.Wrong}"
+            return run
+        }
+    }
+
+    for t in open {
+        t.Real.Drop()
+    }
+
+    pages.Commit(pages.Current.Root, true)
+    if pages.Waiting > 0 {
+        run.Wrong = "seed {seed}: {pages.Waiting} pages wait where no state is held"
+    }
+
+    // each page belongs to a table, so none is left of an end that was refused; a value on pages of its own is not counted there
+    if !long1 && run.Wrong == "" {
+        run.Wrong = Differs(pages, [TableNamed(0), TableNamed(1), TableNamed(2)], store, TablesRun())
+    }
+
+    return run
+}
+
+BlocksRun BlocksFor(uint seed, int steps, int pageBytes, bool long1) {
+    run = BlocksRun()
+    return BlocksBy(seed, steps, pageBytes, long1) else {
+        Stopped => {
+            run.Wrong = "seed {seed}: stopped"
+            run
+        }
+        IoError e => {
+            run.Wrong = "seed {seed}: {e}"
+            run
+        }
+        Damaged d => {
+            run.Wrong = "seed {seed}: {d.Why} at page {d.Page}"
+            run
+        }
+    }
+}
+
+test "blocks that run at the same time go in where all they read still holds, and lose where not" within 60s {
+    for seed in 2..5 {
+        for ran in [BlocksFor(uint(seed), 3000, 512, false), BlocksFor(uint(seed), 3000, 512, true), BlocksFor(uint(seed), 3000, UsualPage(), true)] {
+            check(ran.Wrong == "")
+            check(ran.Went >= 150)
+            check(ran.Lost >= 25)
+            check(ran.Readers >= 50)
+            check(ran.Dropped >= 15)
+            check(ran.Reads >= 100)
+            check(ran.Ends >= 40)
+            check(ran.Reopened >= 1)
+            check(ran.Groups >= 25)
+            check(ran.Done >= 200)
+            check(ran.TooFar >= 30)
+            check(ran.NoRow >= 30)
+            check(ran.Back >= 50)
+            check(ran.Walks - ran.Back >= 50)
+            check(ran.Beside >= 30)
+        }
+
+        check(BlocksFor(uint(seed), 3000, 512, true).Longs >= 100)
+    }
+}
+
+// The tables of the rows at which a block lost, at three checks one after the other, each against other changes made on the same state: of the second table it
+// read, of the first and the second one, and of a third one.
+string | Stopped | IoError | Damaged LostWhere() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    block = writers.Begin()
+    for name in ["a", "b", "c"] {
+        block.In(name).Get(KeyAt(1)) else {
+            Missing => Bytes()
+        }
+    }
+
+    mut said = ""
+    for changed in [["b"], ["a", "b"], ["c"]] {
+        tables = Tables(pages, pages.Current.Root)
+        for name in changed {
+            tables.Of(name).Put(KeyAt(1), [1])
+        }
+
+        holds = block.Holds(tables)
+        said = "{said}{holds} {from r in block.LostAt() select r.Table} "
+        pages.Undo()
+    }
+
+    return said
+}
+
+test "a block that lost says at which row, and none of a check before" {
+    said = LostWhere() else {
+        else => throw "it met an error"
+    }
+    check(said == "false [b] false [a] false [c] ")
+}
+
+// The rows that a walk gives, up to `count` of them.
+List<Row> | IoError | Damaged Given(BlockWalk walk, int count) {
+    mut rows = List<Row>()
+    while rows.Count < count {
+        row = walk.Next() else {
+            Missing => return rows
+        }
+
+        rows.Add(row)
+    }
+
+    return rows
+}
+
+// A block that puts and deletes many rows of a table that has some, against a list: each `Get`, and walks both ways from any place to any other. After each
+// hundredth change a walk begins, and once all are made each of these gives what the block had at its start.
+string | Stopped | IoError | Damaged ManyOf(uint seed) {
+    draws = Draws(seed)
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    first = writers.Begin()
+    model = Model()
+    for n in 0..<700 {
+        first.In("t").Put(KeyAt(n * 3), [byte(1)])
+        model.Put(KeyAt(n * 3), [byte(1)])
+    }
+
+    EndsOf(writers, [first], false)
+    block = writers.Begin()
+    rows = block.In("t")
+    mut walks = List<BlockWalk>()
+    mut given = List<List<Row>>()
+    for n in 0..<2400 {
+        key = KeyAt(draws.Below(2100))
+        if draws.Below(4) == 0 {
+            if rows.Delete(key) != model.Delete(key) {
+                return "a deleted row, after {n}"
+            }
+        } else {
+            rows.Put(key, [byte(n & 255), byte(2)])
+            model.Put(key, [byte(n & 255), byte(2)])
+        }
+
+        if n % 100 == 0 {
+            back = n % 200 == 0
+            walks.Add(rows.Rows(Bytes(), Bytes(), back))
+            mut all = model.Rows
+            if back {
+                all.Reverse()
+            }
+
+            given.Add(all)
+        }
+
+        from = KeyAt(draws.Below(2100))
+        to = KeyAt(draws.Below(2100))
+        for back in [false, true] {
+            if n % 40 == 0 && Given(rows.Rows(from, to, back), 1000000) != ByModel(Call(Kind.Walk, 0, from, to, 0, 0, 1000000, back), [model]).Rows {
+                return "a walk after {n}, back: {back}"
+            }
+        }
+    }
+
+    for i in 0..<walks.Count {
+        if Given(walks[i], 1000000) != given[i] {
+            return "the walk {i} gives what came behind its start"
+        }
+    }
+
+    // where a walk begins, at each place between two rows, and before each row is read, which the block would note
+    for n in 0..<2100 {
+        for back in [false, true] {
+            from = back ? Bytes() : KeyAt(n)
+            to = back ? KeyAt(n) : Bytes()
+            if Given(rows.Rows(from, to, back), 1) != ByModel(Call(Kind.Walk, 0, from, to, 0, 0, 1, back), [model]).Rows {
+                return "the first row of a walk at {n}, back: {back}"
+            }
+        }
+    }
+
+    for n in 0..<2100 {
+        value = rows.Get(KeyAt(n)) else {
+            Missing => Bytes()
+        }
+
+        if value != model.Get(KeyAt(n)) {
+            return "the row {n}"
+        }
+    }
+
+    went = EndsOf(writers, [block], false)[0]
+    return went && Tables(pages, pages.Current.Root).Of("t").From(Bytes(), 1000000) == model.Rows ? "" : "the store has other rows"
+}
+
+test "a block of many rows gives them in order, both ways, and a walk those of its start" within 60s {
+    for seed in 1..3 {
+        check((ManyOf(uint(seed)) else {
+            Stopped => "stopped"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }) == "")
+    }
+}
+
+bool OneByte(Bytes b, int is) => b.Count == 1 && int(b[0]) == is
+
+// What it takes to ask for the row that a walk of the block gave last, and for others, on a store that keeps no page in memory.
+string | Missing | Stopped | IoError | Damaged AskedBehindAWalk() {
+    disk = CountingDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 256, 0)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    // the row 5 stands on pages of its own
+    mut wide = Bytes()
+    for i in 0..<300 {
+        wide.Add(byte(i % 7))
+    }
+
+    first = writers.Begin()
+    for n in 0..<60 {
+        first.In("t").Put(KeyAt(n), n == 5 ? wide : [byte(n)])
+    }
+
+    EndsOf(writers, [first], false)
+    block = writers.Begin()
+    rows = block.In("t")
+    walk = rows.Rows(KeyAt(3), Bytes())
+    walk.Next()
+    disk.Reads = 0
+    third = rows.Get(KeyAt(3))
+    known = disk.Reads
+    fourth = rows.Get(KeyAt(4))
+    other = disk.Reads
+    walk.Next()
+    row = walk.Next()
+    disk.Reads = 0
+    fifth = rows.Get(KeyAt(5))
+    apart = disk.Reads
+    walk.Next()
+    disk.Reads = 0
+    went = rows.Delete(KeyAt(6))
+    gone = disk.Reads
+    // the state behind another block, which changed the row that a walk gives here
+    walk.Next()
+    after = writers.Begin()
+    after.In("t").Put(KeyAt(7), [77])
+    EndsOf(writers, [after], false)
+    rows.MoveTo(writers.Begin().In("t").State, [])
+    seventh = rows.Get(KeyAt(7))
+    return Each([
+        Unless("the row of the walk: {third}, {known} reads", OneByte(third, 3) && known == 0),
+        Unless("another one: {fourth}, {other} reads", OneByte(fourth, 4) && other > 0),
+        Unless("one on pages of its own: {apart} reads", row.Value == wide && fifth == wide && apart > 0 && apart < other + 2),
+        Unless("one that goes: {gone} reads", went && gone == 0),
+        Unless("one of the state behind it: {seventh}", OneByte(seventh, 77))
+    ])
+}
+
+test "a block that asks for the row its walk gave last does not look for it again, and has the one of the state that it stands on" {
+    check((AskedBehindAWalk() else {
+        Missing => "missing"
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }) == "")
+}
+
+// A block adds to a row, goes on from the state of another one that put that row, and reads it as a query does, as it was for the block by then: the row that
+// each read gives, whether the block goes in, and the row after it.
+string | Missing | Stopped | IoError | Damaged AddedAndAsked() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    first = writers.Begin()
+    first.In("t").Put(KeyAt(1), [5])
+    EndsOf(writers, [first], false)
+    a = writers.Begin()
+    rows = a.In("t")
+    rows.Add(KeyAt(1), [107, 0])
+    b = writers.Begin()
+    b.In("t").Put(KeyAt(1), [50])
+    EndsOf(writers, [b], false)
+    a.Go(a.MoveTo(pages.Hold()))
+    asked = rows.AsOf(rows.Own, KeyAt(1))
+    got = rows.Get(KeyAt(1))
+    went = EndsOf(writers, [a], false)[0]
+    return "{asked} {got} {went} {writers.Begin().In("t").Get(KeyAt(1))}"
+}
+
+test "a row that a block added to is that of the state that the block stands on, for a query, for a read of all of it and at the end" {
+    check((AddedAndAsked() else {
+        Missing => "missing"
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }) == "[57] [57] true [57]")
+}
+
+// What the end of a block reads that went over the rows from `from` up to `to` of 600 and changes one of another table, where another block changed the row
+// `other` of the table "t" or, below 0, one of a third table, and whether it went in.
+data Judged(bool Went, int Reads, int Rows)
+
+Judged | Stopped | IoError | Damaged EndOf(int from, int to, int other) {
+    disk = CountingDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 256, 0)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    first = writers.Begin()
+    for n in 0..<600 {
+        first.In("t").Put(KeyAt(n), [7, 7, 7])
+    }
+
+    first.In("u").Put(KeyAt(1), [1])
+    EndsOf(writers, [first], false)
+    a = writers.Begin()
+    b = writers.Begin()
+    count = Given(a.In("t").Rows(KeyAt(from), KeyAt(to)), 1000000).Count
+    a.In("v").Put(KeyAt(1), [1])
+    b.In(other < 0 ? "u" : "t").Put(KeyAt(other < 0 ? 1 : other), [8, 8, 8])
+    EndsOf(writers, [b], false)
+    disk.Reads = 0
+    went = EndsOf(writers, [a], false)[0]
+    return Judged(went, disk.Reads, count)
+}
+
+test "a range is checked without a look at what was not changed" {
+    beside = EndOf(0, 500, 550) else {
+        else => throw "an error"
+    }
+    within = EndOf(0, 500, 250) else {
+        else => throw "an error"
+    }
+    apart = EndOf(0, 500, -1) else {
+        else => throw "an error"
+    }
+    // the way down to the row that was changed in both trees, and to the names of the tables: the rows of the range stand on more than forty pages
+    check(beside.Went && beside.Rows == 500 && beside.Reads <= 13)
+    check(!within.Went && within.Reads <= 13)
+    // a table that nobody changed has its root where it was
+    check(apart.Went && apart.Reads <= 3)
+}
+
+// Twenty blocks that wait for the disk in one commit, and as many that change nothing: the forces and the writes that the disk was asked for.
+string | Stopped | IoError | Damaged Shared() {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    mut blocks = List<Block>()
+    for n in 0..<20 {
+        b = writers.Begin()
+        b.In("t").Put(KeyAt(n), [byte(n)])
+        blocks.Add(b)
+    }
+
+    before = log.All.Count
+    went = EndsOf(writers, blocks, true)
+    mut forces = 0
+    for i in before..<log.All.Count {
+        forces = forces + (IsForce(log.All[i]) ? 1 : 0)
+    }
+
+    blocks.Clear()
+    for n in 0..<20 {
+        b = writers.Begin()
+        b.In("t").Get(KeyAt(n)) else {
+            Missing => return "the row {n} is not there"
+        }
+        blocks.Add(b)
+    }
+
+    after = log.All.Count
+    read = EndsOf(writers, blocks, true)
+    return "{from w in went all w} {forces} {from w in read all w} {log.All.Count - after} {pages.Current.Commit}"
+}
+
+test "blocks that end together share one force, and those that change nothing need none" {
+    check((Shared() else {
+        else => "an error"
+    }) == "true 1 true 0 1")
+}
+
+// A block whose force the disk refuses: it is not known to stand, every other one is lost with the store, and the opening after it says which rows stand.
+string | Stopped | IoError | Damaged Unforced(int at, bool forces) {
+    disk = RefusingDisk(TestDisk(Bytes(), Recorded()), at, forces, false)
+    pages = Pages(disk, 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    a = writers.Begin()
+    b = writers.Begin()
+    // this one changes nothing
+    c = writers.Begin()
+    a.In("t").Delete(KeyAt(1))
+    a.In("t").Put(KeyAt(1), [1])
+    b.In("t").Put(KeyAt(2), [2])
+    mut said = ""
+    EndsOf(writers, [a], true) else {
+        IoError e => {
+            said = "refused {e.Code}, ended {a.Ended}"
+            []
+        }
+    }
+    for one in [b, c] {
+        EndsOf(writers, [one], true) else {
+            Stopped => {
+                said = "{said}, stopped"
+                []
+            }
+        }
+    }
+
+    if b.Ended {
+        return said
+    }
+
+    pages.Open()
+    ends = EndsOf(writers, [b, c], true)
+    return "{said}, {ends[0]} {ends[1]}, {Tables(pages, pages.Current.Root).Of("t").From(Bytes(), 10).Count}"
+}
+
+string SaidUnforced(int at, bool forces) => Unforced(at, forces) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "a block whose force was refused stands or not, which the next opening finds out" {
+    // the third force is that of the block's commit
+    check(SaidUnforced(2, true) == "refused 5, ended true, stopped, stopped, false false, 1")
+    // of the writes of that commit the head alone does this, and behind the others the block can be ended again
+    mut heads = 0
+    mut others = 0
+    for at in 2..<20 {
+        said = SaidUnforced(at, false)
+        heads = heads + (said == "refused 28, ended true, stopped, stopped, false false, 0" ? 1 : 0)
+        others = others + (said == "refused 28, ended false" ? 1 : 0)
+    }
+
+    check(heads == 1)
+    check(others >= 2)
+}
+
+BlockRows | IoError | Damaged EndedRows(Block b) {
+    rows = b.In("t")
+    b.Drop()
+    return rows
+}
+
+// What a program does wrong: a block that is used after its end, or ends twice, or a key that is too long.
+string | Stopped | IoError | Damaged Misused(int kind) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    a = writers.Begin()
+    b = writers.Begin()
+    match kind {
+        0 => EndsOf(writers, [a, b], false)
+        1 => EndsOf(writers, [a, b, a], false)
+        2 => {
+            EndsOf(writers, [a], false)
+            EndsOf(writers, [b, a], false)
+        }
+        3 => {
+            a.Drop()
+            a.In("t")
+        }
+        4 => {
+            a.Drop()
+            a.Drop()
+        }
+        5 => a.In("t").Put(Filling(Draws(1U), 0), [1])
+        7 => EndedRows(a).Get(KeyAt(1)) else {
+            Missing => return "none"
+        }
+        8 => EndedRows(a).Put(KeyAt(1), [1])
+        9 => EndedRows(a).Delete(KeyAt(1))
+        10 => EndedRows(a).Add(KeyAt(1), Sum(1, 0))
+        11 => EndedRows(a).Rows(Bytes(), Bytes())
+        12 => {
+            walk = a.In("t").Rows(Bytes(), Bytes())
+            a.Drop()
+            walk.Next() else {
+                Missing => return "none"
+            }
+        }
+        else => {
+            mut key = Bytes()
+            while key.Count <= MostBytes(512) {
+                key.Add(1)
+            }
+
+            a.In("t").Put(key, [1])
+        }
+    }
+
+    return "fine"
+}
+
+test "a block ends once and is of no use after it, and its keys fit in a page" {
+    // the contract that each breaks
+    contracts = ["", "EachOnce", "EachOnce", "Block.In", "Block.Drop", "", "BlockRows.Put", "BlockRows.Get", "BlockRows.Put", "BlockRows.Delete", "BlockRows.Add", "BlockRows.Rows",
+        "BlockWalk.Next"]
+    for kind in 0..<contracts.Count {
+        broken = contracts[kind]
+        said = attempt {
+            Misused(kind) else {
+                else => "an error"
+            }
+        } else {
+            Crashed c => "{c.Reason}"
+        }
+
+        check(broken == "" ? said == "fine" : said.Contains(broken))
+    }
+}
+
+// A walk over ten rows with the same value, where another block took one of them and put one with that value beside it.
+bool | Stopped | IoError | Damaged SameValue() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    writers = Writers(pages, Summing())
+    first = writers.Begin()
+    for n in 0..<10 {
+        first.In("t").Put(KeyAt(n * 2), [5])
+    }
+
+    EndsOf(writers, [first], false)
+    a = writers.Begin()
+    Given(a.In("t").Rows(Bytes(), Bytes()), 100)
+    a.In("u").Put(KeyAt(1), [1])
+    b = writers.Begin()
+    b.In("t").Delete(KeyAt(6))
+    b.In("t").Put(KeyAt(7), [5])
+    EndsOf(writers, [b], false)
+    return EndsOf(writers, [a], false)[0]
+}
+
+test "a range is another one where a row stands at another key with the same value" {
+    check(!(SameValue() else {
+        else => true
+    }))
+}
+
+// Adds as `Summing` does, and takes a row that begins with 250 for one of an older layout.
+class OfTwoAges : Adder {
+    pub Bytes | TooFar | OlderRow | Damaged After(Bytes change, Bytes row) {
+        if row.Count > 0 && row[0] == 250 {
+            return OlderRow
+        }
+
+        return Summing().After(change, row)
+    }
+}
+
+// Whether a block goes in whose change was answered for the row that began with 7, or for none where `none`, and that finds one of an older layout at its end.
+bool | Stopped | IoError | Damaged EndsAtOlder(bool none) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    writers = Writers(pages, OfTwoAges())
+    first = writers.Begin()
+    first.In("t").Put(KeyAt(1), [7])
+    EndsOf(writers, [first], false)
+    a = writers.Begin()
+    check(a.In("t").Add(none ? KeyAt(2) : KeyAt(1), Sum(1, 0)) == (none ? Reply.NoRow : Reply.Done))
+    // a block that changes nothing goes in whatever it read
+    a.In("u").Put(KeyAt(1), [1])
+    b = writers.Begin()
+    b.In("t").Put(none ? KeyAt(2) : KeyAt(1), [250])
+    check(b.In("t").Add(KeyAt(1), Sum(1, 0)) == (none ? Reply.Done : Reply.OlderRow))
+    EndsOf(writers, [b], false)
+    return EndsOf(writers, [a], false)[0]
+}
+
+test "a block whose change meets a row of an older layout at its end loses" {
+    for none in [false, true] {
+        went = EndsAtOlder(none) else {
+            else => throw "it met an error"
+        }
+        check(!went)
+    }
+}

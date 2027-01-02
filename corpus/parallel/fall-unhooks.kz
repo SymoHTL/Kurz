@@ -1,0 +1,54 @@
+// expect: output
+// | done
+// threads: 1
+// rules: Z1, U20
+
+// the crash of a call of the chain, which runs on top of the code that waits on the block's first statement, takes the reply of
+// the second statement off its message too: that statement ends after the code's stack went back to the system, the pool full
+actor Sleeper {
+    pub void Nap(int i) {
+        if i >= 0 {
+            Environment.Sleep(20ms)
+        }
+    }
+}
+
+actor Helper {
+    pub int Ask(Napper napper) {
+        Environment.Sleep(100ms)
+        return napper.Boom()
+    }
+}
+
+actor Napper {
+    pub void Outer(Helper helper) {
+        me = this
+        parallel {
+            a = helper.Ask(me)
+            b = Late()
+        }
+
+        print(a + b)
+    }
+
+    pub int Boom() {
+        xs = [1]
+        return xs[5]
+    }
+}
+
+int Late() {
+    Environment.Sleep(200ms)
+    return 1
+}
+
+for i in 0..<70 {
+    s = spawn Sleeper()
+    send s.Nap(i)
+}
+
+h = spawn Helper()
+n = spawn Napper()
+send n.Outer(h)
+Environment.Sleep(400ms)
+print("done")

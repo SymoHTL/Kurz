@@ -1,0 +1,280 @@
+// Arguments by the names of their parameters in the calls of the standard library that read their arguments by place (D11): those of a
+// list, a parallel view, a map, a string, a builder, `string.Join`, a file's and a directory's functions and a socket's. A call is put into
+// the order of its member's parameters once, before its emitter reads it (Slotted). The members whose emitters hold a list of parameters
+// (Matched), a handle's, a hash's, a command's and a regular expression's among them, take the names off there.
+
+// D11: the forms of a member, each the names of its parameters in their order, as the C# checker's candidates name them; none for a member
+// that takes no argument or is not in this list.
+List<string> LibraryForms(string kind, string id) => match "{kind}.{id}" {
+    "list.Add" => ["item"]
+    "list.AddRange" => ["collection"]
+    "list.AddLittleEndian" => ["value"]
+    "list.AddBigEndian" => ["value"]
+    "list.Insert" => ["index item"]
+    "list.RemoveAt" => ["index"]
+    "list.IndexOf" => ["item", "value"]
+    "list.Contains" => ["item"]
+    "list.SortBy" => ["keySelector"]
+    "view.ForEach" => ["action"]
+    "map.ContainsKey" => ["key"]
+    "map.Remove" => ["key"]
+    "text.Contains" => ["value"]
+    "text.StartsWith" => ["value"]
+    "text.EndsWith" => ["value"]
+    "text.IndexOf" => ["value"]
+    "text.Split" => ["separator"]
+    "text.Trim" => ["trimChar"]
+    "text.TrimStart" => ["trimChar"]
+    "text.TrimEnd" => ["trimChar"]
+    "text.Substring" => ["startIndex length"]
+    "text.Replace" => ["oldValue newValue", "oldChar newValue", "oldChar newChar"]
+    "builder.Append" => ["value", "value repeatCount"]
+    "builder.AppendLine" => ["value"]
+    "builder.AppendJoin" => ["separator values"]
+    "builder.Insert" => ["index value", "index value count"]
+    "builder.Remove" => ["startIndex length"]
+    "builder.Replace" => ["oldValue newValue", "oldChar newValue", "oldChar newChar", "oldValue newValue startIndex count", "oldChar newChar startIndex count"]
+    "builder.EnsureCapacity" => ["capacity"]
+    "builder.ToString" => ["startIndex length"]
+    "string.Join" => ["separator values"]
+    "File.Open" => ["path"]
+    "File.Create" => ["path"]
+    "File.OpenOrCreate" => ["path"]
+    "File.CreateNew" => ["path"]
+    "File.ReadAll" => ["path"]
+    "File.ReadAllLines" => ["path"]
+    "File.Embed" => ["path"]
+    "File.EmbedText" => ["path"]
+    "Directory.Embed" => ["path"]
+    "File.WriteAll" => ["path bytes"]
+    "File.Delete" => ["path"]
+    "File.Rename" => ["from to"]
+    "File.Size" => ["path"]
+    "File.Exists" => ["path"]
+    "File.Modified" => ["path"]
+    "File.Kind" => ["path"]
+    "File.LinkTarget" => ["path"]
+    "File.CreateSymbolicLink" => ["path target"]
+    "File.GetUnixFileMode" => ["path"]
+    "File.SetUnixFileMode" => ["path mode"]
+    "Directory.Create" => ["path"]
+    "Directory.CreateNew" => ["path"]
+    "Directory.List" => ["path"]
+    "Directory.Delete" => ["path"]
+    "Directory.FlushToDisk" => ["path"]
+    "Directory.CreateSymbolicLink" => ["path target"]
+    "Path.GetDirectoryName" => ["path"]
+    "Path.GetFileName" => ["path"]
+    "Path.GetExtension" => ["path"]
+    "Path.Combine" => ["path1 path2"]
+    "TcpListener.Bind" => ["address"]
+    "TcpStream.Connect" => ["address", "address timeout"]
+    else => List<string>()
+}
+
+// D11: a call of a member of the library, on a value of the kind `kind` and of the type given, with each argument in the place of its
+// parameter and without its name; a call without a name is as it was. A name the member does not have, one that fills a parameter filled
+// already, an argument without a name after one with, and a count that fits no form are `argument-mismatch`.
+Call | Fail Slotted(Emit e, Call m, string kind, Type type) {
+    mut named = false
+    for k in 1..<m.Args.Count {
+        named = named || ArgumentName(m.Args[k]) != ""
+    }
+
+    if !named {
+        return m
+    }
+
+    id = After(m.Callee, 1)
+    forms = LibraryForms(kind, id)
+    if kind == "list" && !ListHas(id) {
+        return m // V10: `unknown-name`, once the list is read (ListRead)
+    }
+
+    if forms.Count == 0 {
+        return Unsupported(m.Line, "an argument by the name of its parameter in a call of `{id}` (D11)")
+    }
+
+    mut order = List<int>()
+    for form in forms {
+        if order.Count == 0 {
+            order = SlotOrder(m, form.Split(" "))
+        }
+    }
+
+    if order.Count == 0 {
+        return kind == "list" && id == "SortBy" ? NoSortKey(m.Line, ItemType(e, type)) : NoSlots(e, m, FormsShown(e, kind, id, type), forms[0])
+    }
+
+    for k in 1..<m.Args.Count {
+        NameFits(e, m, m.Args[k], type)
+    }
+
+    mut args = List<Expr>()
+    args.Add(m.Args[0])
+    for k in order {
+        args.Add(Nameless(m.Args[k]))
+    }
+
+    if !MayReorder(e, m, order) {
+        return Unsupported(m.Line, "arguments by name in another order than their parameters, more than one of which runs code or can fail, or one of which runs code beside a variable or a lambda (D11)")
+    }
+
+    return Call(m.Line, m.Callee, args)
+}
+
+// D11, F13: the error of arguments whose names fit no form of a member: what keeps them from the one form it has, or a line for each of several.
+Fail NoSlots(Emit e, Call m, List<string> shown, string form) {
+    if shown.Count > 1 {
+        return NoForm(e, m.Line, After(m.Callee, 1), shown, RestOf(m), List<Weighed>()) // whose names alone are read: none fits, so that no value is weighed
+    }
+
+    parameters = from name in form.Split(" ") select Param(m.Line, NoType(), name, false)
+    match Matched(m.Line, RestOf(m), parameters, 0) {
+        Fail x => return x
+        Placing => return Unsupported(m.Line, "this order of arguments by name (D11)")
+    }
+}
+
+// F13: the forms of a member as its errors write them, none of one that has a single form.
+List<string> FormsShown(Emit e, string kind, string id, Type type) {
+    if kind == "list" && id == "IndexOf" {
+        return RunForms(type, ItemType(e, type))
+    }
+
+    if kind == "builder" && Has(["Append", "AppendLine", "AppendJoin", "Insert", "Replace", "ToString"], id) {
+        return BuilderForms(id)
+    }
+
+    if kind == "text" && id != "Substring" {
+        return TextForms(id)
+    }
+
+    return kind == "string" ? JoinForms() : kind == "TcpStream" ? ConnectForms() : List<string>()
+}
+
+// D11: for each parameter of a form the argument that fills it, those without a name in their order before those with one; none where they do
+// not fill each parameter once.
+List<int> SlotOrder(Call m, List<string> names) {
+    mut order = List<int>()
+    if names.Count != m.Args.Count - 1 {
+        return order
+    }
+
+    mut after = false
+    for k in 1..<m.Args.Count {
+        bare = ArgumentName(m.Args[k]) == ""
+        if bare && after {
+            return order
+        }
+
+        after = after || !bare
+    }
+
+    for s in 0..<names.Count {
+        mut found = 0
+        mut times = 0
+        for k in 1..<m.Args.Count {
+            name = ArgumentName(m.Args[k])
+            if name == names[s] || (name == "" && k == s + 1) {
+                found = k
+                times = times + 1
+            }
+        }
+
+        if times != 1 {
+            return List<int>()
+        }
+
+        order.Add(found)
+    }
+
+    return order
+}
+
+// F13, D11: a name that one form of a member alone has picks that form, whose parameter is a `string` (`oldValue`, `newValue`), a `char`
+// (`oldChar`, `newChar`), an item of the list (`item`) or a list as it (`value` of `IndexOf`): `argument-mismatch` for an argument of the
+// other form, and an argument whose type is not found before it is read is not read there.
+void | Fail NameFits(Emit e, Call m, Expr a, Type type) {
+    name = ArgumentName(a)
+    id = After(m.Callee, 1)
+    mut want = NoType()
+    if name == "oldValue" || name == "newValue" {
+        want = StringType()
+    } else if name == "oldChar" || name == "newChar" {
+        want = CharType()
+    } else if id == "IndexOf" && IsList(type) && name != "" {
+        want = type
+    }
+
+    if want == NoType() {
+        return
+    }
+
+    given = ArgumentType(e, Nameless(a))
+    if given == NoType() {
+        return Unsupported(m.Line, "an argument by the name of its parameter in a call of `{id}`, whose type stage 1 does not find before it reads it (D11, F13)")
+    }
+
+    if (given == want) == (name == "item") {
+        return Fail(m.Line, "argument-mismatch", "no form of `{id}` takes {Article(given)} as `{name}` (D11, F13)")
+    }
+}
+
+// Whether an expression is written out in literals, a list literal of them among these, so that it reads nothing.
+bool IsWrittenOut(Expr x) {
+    mut out = OfLiterals(x)
+    match x {
+        Call k => {
+            if k.Callee == "[" {
+                out = true
+                for item in k.Args {
+                    out = out && OfLiterals(item)
+                }
+            }
+        }
+        else => out = out
+    }
+
+    return out
+}
+
+// D11: whether the arguments can be read in the order of their parameters, where the call writes them in another: at most one of them is
+// more than a literal, or all but one only read a variable or make a function value, and that one runs no code that could change what they read.
+bool MayReorder(Emit e, Call m, List<int> order) {
+    mut moved = false
+    for i in 1..<order.Count {
+        moved = moved || order[i] < order[i - 1]
+    }
+
+    if !moved {
+        return true
+    }
+
+    mut reads = 0
+    mut works = 0
+    mut runs = false
+    for k in 1..<m.Args.Count {
+        a = Nameless(m.Args[k])
+        match a {
+            Name => {
+                // K7: a property is a call at every read
+                if PropertyOf(e, a) >= 0 {
+                    works = works + 1
+                    runs = true
+                } else {
+                    reads = reads + 1
+                }
+            }
+            Lambda => reads = reads + 1
+            else => {
+                if !IsWrittenOut(a) {
+                    works = works + 1
+                    runs = runs || RunsCode(e, a)
+                }
+            }
+        }
+    }
+
+    return works == 0 || (works == 1 && (reads == 0 || !runs))
+}

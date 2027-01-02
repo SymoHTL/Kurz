@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 8
+// rules: T27, N6
+
+// a body that gives `null` alone gives `U` nothing: the one error is that `null`'s, and the call has none beside it
+U Read<U>(() => U run) => run()
+
+x = Read(() =>
+    null)
+print(x)

@@ -1,0 +1,32 @@
+// expect: output
+// | 1
+// | 10
+// | 2
+// | 1
+// | 3
+// allow: keywords
+// rules: J6, J11
+
+// a `break` in the block of a use leaves the loop around the expression that holds the use, and a `continue` goes on with its next round
+keyword held <block b> {
+    b
+    5
+}
+
+for i in 1..9 {
+    print(i)
+    n = held {
+        if i == 2 {
+            break
+        }
+    } + 5
+    print(n * i)
+}
+for i in 1..3 {
+    n = held {
+        if i == 2 {
+            continue
+        }
+    } - 5
+    print(n + i)
+}

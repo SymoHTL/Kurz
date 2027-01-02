@@ -1,0 +1,43 @@
+// expect: output
+// | key 1
+// | key 2
+// | key 3
+// | [3, 2, 1]
+// | test 1
+// | test 2
+// | true
+// | test 1
+// | false
+// | test 1
+// | test 2
+// | 20
+// | test 1
+// | test 2
+// | [2]
+// | key 3
+// | [-3]
+// rules: Q8
+
+bool Big(int x) {
+    print("test {x}")
+    return x > 1
+}
+
+int Key(int x) {
+    print("key {x}")
+    return -x
+}
+
+xs = [1, 2, 3]
+
+// a clause runs once for each row it reads, in their order
+print(from x in xs order by Key(x))
+
+// `any`, `all`, `first` and `take` read no row past the one that settles what they give
+print(from x in xs any Big(x))
+print(from x in xs all Big(x))
+print(from x in xs where Big(x) select x * 10 first)
+print(from x in xs where Big(x) take 1)
+
+// `select` runs for the rows that are left
+print(from x in xs order by -x take 1 select Key(x))

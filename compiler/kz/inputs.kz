@@ -1,0 +1,778 @@
+// ---- the generated inputs of a test with parameters (chapter 20, Y17) ------------------------------------------------------
+//
+// The types a value is drawn of and the drawing, as the C# compiler's `InputTypes` and `Emitter.Inputs.cs` have them: the runtime's functions named
+// `Input` draw the numbers, the letters and the lengths and keep the text of the input, a row of the test in source.
+
+// The words of the state of the inputs, the block the runtime's functions take, in a program with such a test alone.
+string InputState() => "@kz.inputs"
+
+// ---- the types an input is made of -----------------------------------------------------------------------------------------
+
+// The types whose values a value of the type is made of: a list's items, a map's keys and values, a union's cases, and the fields a construction of
+// a `data` type gives (D16).
+List<Type> InputParts(Emit e, Type type) {
+    mut parts = List<Type>()
+    match type {
+        ListOf l => parts.Add(ItemOf(e, l))
+        MapOf => {
+            parts.Add(KeyOfMap(e, type))
+            parts.Add(ValueOfMap(e, type))
+        }
+        UnionOf => parts = CasesOf(e, type)
+        DataOf d => {
+            for f in TheRecord(e, d.Name).Fields {
+                if !f.Body {
+                    parts.Add(f.Type)
+                }
+            }
+        }
+        else => parts = List<Type>()
+    }
+
+    return parts
+}
+
+// Whether a value of the type is drawn, whatever the types inside it: a number, `bool`, `char`, `string`, `duration`, `null`, an enum with a value, a
+// list, a map, a union, and a `data` type that is not `closed`; a `flags` type, a point in time, a `longduration` and a `Secret` are not.
+bool IsDrawn(Emit e, Type type) {
+    mut drawn = false
+    match type {
+        Prim p => drawn = Has(["sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal", "bool", "char", "string", "duration", "null"], p.Name)
+        EnumOf x => drawn = !IsFlags(e, type) && TheEnum(e, x.Name).Values.Count > 0
+        ListOf => drawn = true
+        MapOf => drawn = true
+        UnionOf => drawn = true
+        DataOf d => drawn = IsDataAlone(e, d.Name) && !TheRecord(e, d.Name).Kin.Closed && !IsSecret(type)
+        else => drawn = false
+    }
+
+    return drawn
+}
+
+// The type for which no value is made, the one given or one inside it, `NoType` where each has values: a type of another kind, and one whose every
+// value holds another of it, so that none ends.
+Type UndrawnOf(Emit e, Type type) {
+    mut seen = List<Type>()
+    return Undrawn(e, type, mut seen)
+}
+
+// The same, `seen` the types read on the way to it.
+Type Undrawn(Emit e, Type type, mut List<Type> seen) {
+    if HasType(seen, type) {
+        return NoType() // a type under way
+    }
+
+    seen.Add(type)
+    if !IsDrawn(e, type) {
+        return type
+    }
+
+    for part in InputParts(e, type) {
+        found = Undrawn(e, part, mut seen)
+        if found != NoType() {
+            return found
+        }
+    }
+
+    return InputDepth(e, type) < 0 ? type : NoType()
+}
+
+// The types a value of the type can hold at any depth, itself where it can hold another of it.
+List<Type> InputsReach(Emit e, Type type) {
+    mut reached = List<Type>()
+    mut pending = InputParts(e, type)
+    mut at = 0
+    while at < pending.Count {
+        next = pending[at]
+        at = at + 1
+        if !HasType(reached, next) {
+            reached.Add(next)
+            pending.AddRange(InputParts(e, next))
+        }
+    }
+
+    return reached
+}
+
+// How many values of `data` types stand one inside another in the smallest value of the type, -1 where every value of it holds another of its own
+// or of a type that has none: found for the types inside it too, from those that hold none on, as often as one more or a smaller one is found.
+int InputDepth(Emit e, Type type) {
+    mut types = [type]
+    for t in InputsReach(e, type) {
+        if t != type {
+            types.Add(t)
+        }
+    }
+
+    mut depths = Map<string, int>()
+    for t in types {
+        depths[TypeName(t)] = IsUnion(t) || IsData(t) ? -1 : 0 // an empty list or map holds none
+    }
+
+    mut more = true
+    while more {
+        more = false
+        for t in types {
+            if IsUnion(t) || IsData(t) {
+                depth = DepthOf(e, t, depths)
+                more = more || depth != (depths[TypeName(t)] ?? -1)
+                depths[TypeName(t)] = depth
+            }
+        }
+    }
+
+    return depths[TypeName(type)] ?? -1
+}
+
+// The depth of a union, that of its least case, or of a `data` type, one more than that of its deepest field, by what is known of their parts.
+int DepthOf(Emit e, Type type, Map<string, int> depths) {
+    mut least = -1
+    mut most = 0
+    mut whole = true
+    for part in InputParts(e, type) {
+        depth = depths[TypeName(part)] ?? -1
+        whole = whole && depth >= 0
+        most = Max(most, depth)
+        if depth >= 0 && (least < 0 || depth < least) {
+            least = depth
+        }
+    }
+
+    if IsUnion(type) {
+        return least
+    }
+
+    return whole ? most + 1 : -1
+}
+
+// The cases of a union in the order of their draws, the simplest first, which an input of draws of 0 takes, so that such a value ends: `null`, or
+// else the first case that can hold no value of the union, or else the first of those that take the fewest values inside another.
+List<Type> DrawnCases(Emit e, Type whole) {
+    cases = CasesOf(e, whole)
+    mut first = -1
+    for i in 0..<cases.Count {
+        if cases[i] == NullType() {
+            first = i
+        }
+    }
+
+    for i in 0..<cases.Count {
+        if first < 0 && cases[i] != whole && !HasType(InputsReach(e, cases[i]), whole) {
+            first = i
+        }
+    }
+
+    if first < 0 {
+        first = 0
+        for i in 1..<cases.Count {
+            depth = InputDepth(e, cases[i])
+            held = InputDepth(e, cases[first])
+            if depth >= 0 && (held < 0 || depth < held) {
+                first = i
+            }
+        }
+    }
+
+    mut drawn = [cases[first]]
+    for i in 0..<cases.Count {
+        if i != first {
+            drawn.Add(cases[i])
+        }
+    }
+
+    return drawn
+}
+
+// The types whose text a value of the type can have: its own, and for a union those of its cases, of the unions among them too.
+List<Type> InputTexts(Emit e, Type type) {
+    if !IsUnion(type) {
+        return [type]
+    }
+
+    mut texts = List<Type>()
+    for c in CasesOf(e, type) {
+        texts.AddRange(InputTexts(e, c))
+    }
+
+    return texts
+}
+
+// Whether the text of a case could stand for another case of the union: a list beside a list, whose empty ones read the same, a named union beside
+// another, and one that holds, however many named unions down, a type that stands beside it or a list where one does.
+bool IsAmbiguousCase(Emit e, Type whole, Type one) {
+    mut beside = List<Type>()
+    mut listed = false
+    mut unions = false
+    for c in CasesOf(e, whole) {
+        if c != one {
+            beside.Add(c)
+            unions = unions || IsUnion(c)
+            for t in InputTexts(e, c) {
+                listed = listed || IsList(t)
+            }
+        }
+    }
+
+    if IsList(one) {
+        return listed
+    }
+
+    if !IsUnion(one) {
+        return false
+    }
+
+    for t in InputTexts(e, one) {
+        for o in beside {
+            unions = unions || t == o || (IsList(t) && IsList(o))
+        }
+    }
+
+    return unions
+}
+
+// ---- what a test's entry is ------------------------------------------------------------------------------------------------
+
+// Y17: the function of an entry as the checks read it: that of a test with parameters as the functions of the file hold it, the types of its parameters
+// read (NamesRead), and a row's or a whole test's as the program's tests hold it.
+Function TestHeld(Emit e, Function test) {
+    at = IsTested(test) && !IsRow(test) ? FindFunction(e, test.Id) : -1
+    return at < 0 ? test : e.Functions[at] with { Bound = test.Bound }
+}
+
+// Y17: the entries of the tests, those of inputs told from those of a type without a generator, whose name the line of the test says in place of a
+// result; before the first line of `kz.main`, which holds the table of them.
+void GeneratorsKnown(Emit e) {
+    mut entries = List<TestEntry>()
+    for t in e.Entries {
+        mut part = t.Part
+        match t.Part {
+            Inputs at => {
+                refused = FirstUndrawn(e, e.Functions[FindFunction(e, PartId(t))])
+                if refused != "" {
+                    part = NoInputs(at.At, refused)
+                }
+            }
+            else => part = t.Part
+        }
+
+        entries.Add(t with { Part = part })
+    }
+
+    e.Entries = entries
+}
+
+// The type of the first parameter for which no input is made, or the one inside it, as a message names it; "" where each has a generator.
+string FirstUndrawn(Emit e, Function f) {
+    for p in f.Params {
+        refused = UndrawnOf(e, p.Type)
+        if refused != NoType() {
+            return Written(refused)
+        }
+    }
+
+    return ""
+}
+
+// Y1: the errors of the tests with the name of a test before them, in whichever file of the program, each at the line of its `test` (E4). Both are read as tests, so that
+// the code of the second gets its errors too (E1).
+List<Fail> SecondTests(Emit e) {
+    mut lines = Map<string, int>()
+    mut wrongs = List<Fail>()
+    mut last = 0
+    for t in e.Entries {
+        if t.Line == last {
+            continue // the rows of a test and its own function stand on its line (Y17)
+        }
+
+        last = t.Line
+        first = lines[t.Name] ?? 0
+        if first == 0 {
+            lines[t.Name] = t.Line
+        } else {
+            wrongs.Add(Fail(t.Line, "syntax", "a second test named {t.Written}, whose first stands at {Lined(e.Files, first)}: a test's name is its own (Y1)"))
+        }
+    }
+
+    return wrongs
+}
+
+// Y17: a test without rows runs on its inputs alone, so that a parameter whose type has a part no input is made of is `no-generator` at the line of the
+// test, in every command.
+List<Fail> Ungenerated(Emit e, TestEntry t, Function f) {
+    mut wrongs = List<Fail>()
+    if PlaceOf(t) != 0 || RowText(t) != "" {
+        return wrongs
+    }
+
+    for p in f.Params {
+        refused = UndrawnOf(e, p.Type)
+        if refused != NoType() {
+            inside = refused == p.Type ? "" : ", inside `{Written(p.Type)}`,"
+            wrongs.Add(Fail(t.Line, "no-generator", "no input is made for the parameter `{p.Id}` of the test: `{Written(refused)}`{inside} {WhyUndrawn(e, refused)}; give the test `rows`, or take the parameter out and make the value in the test (Y17)"))
+        }
+    }
+
+    return wrongs
+}
+
+string WhyUndrawn(Emit e, Type type) {
+    mut why = "is none of the numbers, `bool`, `char`, `string`, `duration`, enums, lists, maps, unions and `data` types of these"
+    match type {
+        DataOf d => {
+            if IsDrawn(e, type) {
+                why = "holds another of its own type in every value, so that none ends"
+            } else if IsDataAlone(e, d.Name) && TheRecord(e, d.Name).Kin.Closed {
+                why = "is `closed`, so that the types derived from it alone make one"
+            }
+        }
+        UnionOf => why = "has no value that ends, since each of its cases holds another of these types"
+        EnumOf => {
+            if !IsFlags(e, type) {
+                why = "has no value"
+            }
+        }
+        else => why = "{why}"
+    }
+
+    return why
+}
+
+// Whether the name is that of a `data` type of the program or of `std/`, and no class, interface or actor.
+bool IsDataAlone(Emit e, string name) => e.RecordAt.ContainsKey(name) && !IsClass(e, DataOf(name)) && !TheRecord(e, name).Kin.Face && !TheRecord(e, name).Kin.Actor
+
+// ---- what the start of the program and the function of an entry run --------------------------------------------------------
+
+// The function of an entry of inputs, whose body stands after the program's functions (InputBody).
+string InputsOf(Emit e, TestEntry t) {
+    key = "input.run.{t.Line}"
+    e.CountAt[key] = e.Others.Count
+    e.Others.Add(key)
+    return "@\"stage1.{key}\""
+}
+
+bool AnyInputs(Emit e) {
+    for t in e.Entries {
+        match t.Part {
+            Inputs => return true
+            else => continue
+        }
+    }
+
+    return false
+}
+
+// Y17: before the tests run, what `KURZ_INPUTS` asks of the inputs (the runtime's `InputsStart`): a search, whose file is opened for what it tells the
+// runner and which ends the process, or the one input whose draws the file holds; with the variable not set, a program run by hand, nothing more.
+// `count` is that of the table's entries, `seed` the run's (RunSeed), and `named` what `KURZ_TEST` holds.
+void InputsAsked(Emit e, int count, string seed, string named) {
+    Global(e, "{InputState()} = internal global [304 x i8] zeroinitializer, align 8\n")
+    Global(e, "@kz.inputs.file = internal global i32 -1\n")
+    asked = Setting(e, "KURZ_INPUTS")
+    value = asked.Split(", %kz.str ")[1]
+    mode = Got(e, "call i32 {Fn(e, "rt.common.InputsStart.")}(ptr {InputState()}, {asked}, i64 {seed}, ptr {OtherHelper(e, "input.keep", IntType())})")
+    searches = Label(e)
+    reads = Label(e)
+    done = Label(e)
+    Line(e, "  switch i32 {mode}, label %{done} [ i32 1, label %{searches} i32 2, label %{searches} i32 4, label %{searches} i32 3, label %{reads} ]")
+    Open(e, searches)
+    Line(e, "  store i32 {InputsOpened(e, value, true)}, ptr @kz.inputs.file")
+    match e.Rt.Fuzz {
+        Fuzzing literals => CountersSaid(e, literals)
+        null => {}
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.InputsRun.")}(ptr {InputState()}, ptr @kz.tests, i64 {count}, i64 {seed}, i1 {e.Rt.Ordered}, {named})")
+    Line(e, "  unreachable")
+    Open(e, reads)
+    InputsRead(e, InputsOpened(e, value, false))
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// The descriptor of the runner's file, whose path stands in the value of `KURZ_INPUTS` after its letters; a system that does not open it ends the process.
+string InputsOpened(Emit e, string value, bool writes) {
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {value})")
+    from = Got(e, "call i64 {Fn(e, "rt.common.InputsPath.")}(ptr {InputState()})")
+    opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenFile.")}(ptr {Got(e, "getelementptr i8, ptr {copy}, i64 {from}")}, i1 {writes})")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {value})")
+    InputsFail(e, opened, "0")
+    return Got(e, "trunc i64 {opened} to i32")
+}
+
+// A result of the system below the least one ends the process with the words of the runtime's `InputsFailed`.
+void InputsFail(Emit e, string result, string least) => FailsBelow(e, result, least, "InputsFailed")
+
+void FailsBelow(Emit e, string result, string least, string failing) {
+    failed = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {result}, {least}")}, label %{failed}, label %{ok}")
+    Open(e, failed)
+    Line(e, "  call void {Fn(e, "rt.common.{failing}.")}(i64 {result})")
+    Line(e, "  unreachable")
+    Open(e, ok)
+}
+
+// The draws of the one input the process runs, the bytes of the file, of which `InputsGiven` takes 32768 at most.
+void InputsRead(Emit e, string file) {
+    Global(e, "@kz.inputs.given = internal global [32768 x i8] zeroinitializer, align 8\n")
+    at = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {at}")
+    more = Label(e)
+    room = Label(e)
+    added = Label(e)
+    end = Label(e)
+    Line(e, "  br label %{more}")
+    Open(e, more)
+    held = Got(e, "load i64, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp ult i64 {held}, 32768")}, label %{room}, label %{end}")
+    Open(e, room)
+    into = Got(e, "getelementptr i8, ptr @kz.inputs.given, i64 {held}")
+    read = Got(e, "call i64 {Fn(e, "rt.sys.ReadFile.")}(i32 {file}, ptr {into}, i64 {Got(e, "sub i64 32768, {held}")})")
+    InputsFail(e, read, "0")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {read}, 0")}, label %{end}, label %{added}")
+    Open(e, added)
+    Line(e, "  store i64 {Got(e, "add i64 {held}, {read}")}, ptr {at}")
+    Line(e, "  br label %{more}")
+    Open(e, end)
+    Got(e, "call i64 {Fn(e, "rt.sys.CloseFile.")}(i32 {file})")
+    Line(e, "  call void {Fn(e, "rt.common.InputsGiven.")}(ptr {InputState()}, ptr @kz.inputs.given, i64 {Got(e, "load i64, ptr {at}")})")
+}
+
+// The body of a function of the inputs, by its key (OtherBody): what keeps a record of the runner's file, the entry of a test, and the draw of a
+// value of a type made of others.
+void InputBody(Emit e, string key) {
+    name = "@\"stage1.{key}\""
+    if key.StartsWith("input.keep.") {
+        file = Got(e, "load i32, ptr @kz.inputs.file")
+        InputsFail(e, Got(e, "call i64 {Fn(e, "rt.sys.Seek.")}(i32 {file}, i64 0)"), "0") // over the record before it
+        InputsFail(e, Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {file}, ptr %a0, i64 %a1)"), "%a1")
+        Line(e, "  ret void")
+        Close(e, "define internal void {name}(ptr %a0, i64 %a1) \{")
+        return
+    }
+
+    if key == CountersKey() {
+        CountersBody(e)
+        return
+    }
+
+    if key.StartsWith("input.run.") {
+        InputsEntry(e, int.Parse(After(key, 10)) else {
+            ParseError => 0
+        })
+        Close(e, "define internal void {name}() \{")
+        return
+    }
+
+    cased = key.StartsWith("input.case.")
+    type = KeyType(e, After(key, 11))
+    Line(e, "  ret {Ir(type)} {DrawnParts(e, type, cased)}")
+    Close(e, "define internal {Ir(type)} {name}() \{")
+}
+
+// Y17: the function of the entry of a test's inputs, which the runtime runs as any test's: for each input it has to run (`InputNext`), the value of each
+// parameter drawn, and the test's function called with them. The values are the function's own, which it lends the test as any call lends its
+// arguments, and lets go of after it.
+void InputsEntry(Emit e, int line) {
+    f = e.Functions[FindFunction(e, "{TestedWord()}{line}")]
+    mut name = ""
+    for t in e.Entries {
+        if t.Line == line {
+            name = t.Name
+        }
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.InputsBegin.")}(ptr {InputState()}, i64 {SignedText(NameHash(name))})")
+    next = Label(e)
+    draw = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{next}")
+    Open(e, next)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.InputNext.")}(ptr {InputState()})")}, label %{draw}, label %{done}")
+    Open(e, draw)
+    mut values = List<Value>()
+    mut passed = List<string>()
+    for p in f.Params {
+        if values.Count > 0 {
+            Say(e, ", ")
+        }
+
+        value = Drawn(e, p.Type, false)
+        values.Add(Value(p.Type, value, false))
+        passed.Add("{Ir(p.Type)} {value}")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.InputDrawn.")}(ptr {InputState()})")
+    Line(e, "  call void @\"{OwnKey(e, f)}\"({string.Join(", ", passed)}){(e.Rt.Fuzz == null ? "" : " noinline")}")
+    for v in values {
+        Released(e, v)
+    }
+
+    Line(e, "  br label %{next}")
+    Open(e, done)
+    Line(e, "  ret void")
+}
+
+// ---- the draws -------------------------------------------------------------------------------------------------------------
+
+// The text of the input goes on with the text given, a type of a folder by its name alone.
+void Say(Emit e, string text) {
+    SayIr(e, Constant(e, OutOfFolder(text)))
+}
+
+void SayIr(Emit e, string text) {
+    Line(e, "  call void {Fn(e, "rt.common.InputText.")}(ptr {InputState()}, %kz.str {text})")
+}
+
+// What a function of the runtime draws, of the IR type given.
+string Draws(Emit e, string ir, string name, string more = "") => Got(e, "call {ir} {Fn(e, "rt.common.{name}.")}(ptr {InputState()}{more})")
+
+// One of so many answers, 0 the simplest.
+string InputPicked(Emit e, int count) => Draws(e, "i64", "InputPick", ", i64 {count}")
+
+// A value of the type drawn, whose text goes to the input's. `cased` holds where the value stands in a union, where a literal is an `int` or a `double`:
+// a number of another type stands in its conversion there, `byte(5)`, and a `decimal` as its own literal, `1.5m`, since a conversion takes the digits
+// of a `double`; in a place that has the type, a parameter, a field, an item, the literal stands alone.
+string Drawn(Emit e, Type type, bool cased) {
+    mut kind = ""
+    match type {
+        Prim p => kind = p.Name
+        else => kind = ""
+    }
+
+    if kind == "" {
+        // the text of a list's items alone hangs on where the value stands; a type that holds itself calls its function again
+        return Got(e, "call {Ir(type)} {OtherHelper(e, cased && IsList(type) ? "input.case" : "input.type", type)}()")
+    }
+
+    converts = cased && !Has(["int", "double", "bool", "char", "string", "duration"], kind)
+    if converts && kind != "decimal" {
+        Say(e, "{kind}(")
+    }
+
+    value = DrawnPlain(e, type, kind)
+    if converts {
+        Say(e, kind == "decimal" ? "m" : ")")
+    }
+
+    return value
+}
+
+string DrawnPlain(Emit e, Type type, string kind) {
+    if kind == "bool" {
+        holds = Got(e, "icmp ne i64 {InputPicked(e, 2)}, 0")
+        SayIr(e, Got(e, "select i1 {holds}, %kz.str {Constant(e, "true")}, %kz.str {Constant(e, "false")}"))
+        return holds
+    }
+
+    if kind == "char" {
+        return Draws(e, "i32", "InputChar")
+    }
+
+    if kind == "string" {
+        return Draws(e, "%kz.str", "InputString")
+    }
+
+    if kind == "duration" {
+        return Draws(e, "i64", "InputDuration")
+    }
+
+    if kind == "double" {
+        return Got(e, "bitcast i64 {Draws(e, "i64", "InputReal", ", i1 false")} to double")
+    }
+
+    if kind == "float" {
+        bits = Got(e, "trunc i64 {Draws(e, "i64", "InputReal", ", i1 true")} to i32")
+        return Got(e, "bitcast i32 {bits} to float")
+    }
+
+    if kind == "decimal" {
+        low = NewSlot(e, "i64")
+        high = NewSlot(e, "i64")
+        Line(e, "  call void {Fn(e, "rt.common.InputDecimal.")}(ptr {InputState()}, ptr {low}, ptr {high})")
+        half = Got(e, "insertvalue %kz.dec undef, i64 {Got(e, "load i64, ptr {low}")}, 0")
+        return Got(e, "insertvalue %kz.dec {half}, i64 {Got(e, "load i64, ptr {high}")}, 1")
+    }
+
+    whole = Draws(e, "i64", "InputWhole", ", i32 {Width(type)}, i1 {IsSigned(type)}")
+    return Width(type) == 64 ? whole : Got(e, "trunc i64 {whole} to {Ir(type)}")
+}
+
+// The value of a type made of others, or of an enum.
+string DrawnParts(Emit e, Type type, bool cased) {
+    deeper = (IsData(type) || IsNamedUnion(e, type)) && HasType(InputsReach(e, type), type)
+    if deeper {
+        Line(e, "  call void {Fn(e, "rt.common.InputEnter.")}(ptr {InputState()})")
+    }
+
+    mut value = ""
+    if IsUnion(type) {
+        value = DrawnCase(e, type)
+    } else if IsList(type) {
+        value = DrawnList(e, type, cased)
+    } else if IsMap(type) {
+        value = DrawnMap(e, type)
+    } else if IsData(type) {
+        value = DrawnData(e, type)
+    } else {
+        value = DrawnName(e, type)
+    }
+
+    if deeper {
+        Line(e, "  call void {Fn(e, "rt.common.InputLeave.")}(ptr {InputState()})")
+    }
+
+    return value
+}
+
+// The labels of so many answers, one drawn, the first the simplest; each stands before what makes it, which goes on at Answers' end.
+List<string> AnswersDrawn(Emit e, int count) {
+    mut labels = List<string>()
+    mut cases = List<string>()
+    for i in 0..<count {
+        labels.Add(Label(e))
+        if i > 0 {
+            cases.Add("i64 {i}, label %{labels[i]}")
+        }
+    }
+
+    Line(e, "  switch i64 {InputPicked(e, count)}, label %{labels[0]} [ {string.Join(" ", cases)} ]")
+    return labels
+}
+
+string DrawnName(Emit e, Type type) {
+    listed = TheEnum(e, TypeName(type))
+    labels = AnswersDrawn(e, listed.Values.Count)
+    slot = NewSlot(e, Ir(type))
+    done = Label(e)
+    for i in 0..<labels.Count {
+        Open(e, labels[i])
+        Say(e, "{Written(type)}.{listed.Values[i].Id}")
+        Line(e, "  store {Ir(type)} {Stored(listed, i)}, ptr {slot}")
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+    return Got(e, "load {Ir(type)}, ptr {slot}")
+}
+
+// A union: one of its cases (DrawnCases). Where the text of a case could stand for another (IsAmbiguousCase), the row names its type, by a call of a
+// function that declares it.
+string DrawnCase(Emit e, Type type) {
+    cases = DrawnCases(e, type)
+    labels = AnswersDrawn(e, cases.Count)
+    slot = NewSlot(e, Ir(type))
+    done = Label(e)
+    for i in 0..<labels.Count {
+        Open(e, labels[i])
+        c = cases[i]
+        mut value = "zeroinitializer"
+        if c == NullType() {
+            Say(e, "null")
+        } else if IsAmbiguousCase(e, type, c) {
+            Line(e, "  call void {Fn(e, "rt.common.InputTyped.")}(ptr {InputState()}, %kz.str {Constant(e, Written(c))})")
+            value = Drawn(e, c, false)
+            Line(e, "  call void {Fn(e, "rt.common.InputTypedEnd.")}(ptr {InputState()})")
+        } else {
+            value = Drawn(e, c, true)
+        }
+
+        Line(e, "  store {Ir(type)} {MakeUnion(e, type, c, value)}, ptr {slot}")
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+    return Got(e, "load {Ir(type)}, ptr {slot}")
+}
+
+// A list, its items added one by one while a draw says so (`InputMore`), so that fewer draws are fewer items.
+string DrawnList(Emit e, Type type, bool cased) {
+    Say(e, "[")
+    round = RoundDrawn(e)
+    SayIr(e, Got(e, "select i1 {Got(e, "icmp eq i64 {round.Had}, 0")}, %kz.str {Constant(e, "")}, %kz.str {Constant(e, ", ")}"))
+    item = ItemType(e, type)
+    value = Drawn(e, item, cased)
+    Pushed(e, round.Slot, item, value)
+    RoundEnded(e, round)
+    Say(e, "]")
+    return Got(e, "load ptr, ptr {round.Slot}")
+}
+
+// A map, its entries set one by one, as a list's items are added; its text is a call of a function that makes it, since no literal is a map's.
+string DrawnMap(Emit e, Type type) {
+    text = Constant(e, OutOfFolder(Written(type)))
+    key = KeyOfMap(e, type)
+    item = ValueOfMap(e, type)
+    round = RoundDrawn(e)
+    Line(e, "  call void {Fn(e, "rt.common.InputEntry.")}(ptr {InputState()}, %kz.str {text}, i64 {round.Had})")
+    k = Drawn(e, key, false)
+    Say(e, "] = ")
+    value = Drawn(e, item, false)
+    Line(e, "  call void {OtherHelper(e, "map.set", type)}(ptr {round.Slot}, {Ir(key)} {k}, {Ir(item)} {value})")
+    RoundEnded(e, round)
+    Line(e, "  call void {Fn(e, "rt.common.InputEntries.")}(ptr {InputState()}, %kz.str {text}, i64 {round.Had})")
+    return Got(e, "load ptr, ptr {round.Slot}")
+}
+
+// The loop that fills a list or a map: the slot of its block, that of its count, the count at the head of the loop, and the labels of its head and end.
+data DrawnRound(string Slot, string Counted, string Had, string Next, string Done)
+
+// The start of the loop, in whose body one more item is drawn and added; a collection starts with nothing in its slot.
+DrawnRound RoundDrawn(Emit e) {
+    slot = NewSlot(e, "ptr")
+    counted = NewSlot(e, "i64")
+    Line(e, "  store ptr null, ptr {slot}")
+    Line(e, "  store i64 0, ptr {counted}")
+    next = Label(e)
+    more = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{next}")
+    Open(e, next)
+    had = Got(e, "load i64, ptr {counted}")
+    Line(e, "  br i1 {Draws(e, "i1", "InputMore", ", i64 {had}")}, label %{more}, label %{done}")
+    Open(e, more)
+    return DrawnRound(slot, counted, had, next, done)
+}
+
+void RoundEnded(Emit e, DrawnRound round) {
+    Line(e, "  store i64 {Got(e, "add i64 {round.Had}, 1")}, ptr {round.Counted}")
+    Line(e, "  br label %{round.Next}")
+    Open(e, round.Done)
+}
+
+// A value of a `data` type, made as its construction makes it (Filled), the fields of its body by their initializers (D16).
+string DrawnData(Emit e, Type type) {
+    r = TheRecord(e, TypeName(type))
+    fields = r.Fields.Count > 0
+    Say(e, "{Written(type)}{(fields ? "(" : "")}")
+    mut values = List<string>()
+    mut given = 0
+    for f in r.Fields {
+        if f.Body {
+            values.Add("zeroinitializer")
+            continue
+        }
+
+        if given > 0 {
+            Say(e, ", ")
+        }
+
+        given = given + 1
+        values.Add(Drawn(e, f.Type, false))
+    }
+
+    if fields {
+        Say(e, ")")
+    }
+
+    if IsBlock(e, type) {
+        return BodyFields(e, r, Instance(e, type, MakeBlock(e, type, values)), r.Line, false)
+    }
+
+    mut made = fields ? "undef" : "zeroinitializer"
+    for i in 0..<values.Count {
+        made = Got(e, "insertvalue {Ir(type)} {made}, {Ir(r.Fields[i].Type)} {values[i]}, {i}")
+    }
+
+    return BodyFields(e, r, made, r.Line, false)
+}

@@ -1,0 +1,93 @@
+// The verdicts of a case with a condition, `int | Taken when (T.Kind == TypeKind.Int) Put<T>(T row)` (O12), and of a call with cases as a side
+// of a conditional and as the value of an arm (O4). Each text was given to the C# compiler too, whose verdict stands beside it.
+
+// A function with a case that its copy for an `int` alone has.
+string PutsTaken() => "data Taken\nint | Taken when (T.Kind == TypeKind.Int) Put<T>(T row) => 1\n"
+
+test "a case with a condition is one of the copies its condition holds for alone (O12)" {
+    check(Tagging("data UniqueAttribute : Attribute\ndata User([Unique] string Name)\ndata Product(string Name)\ndata Taken\nvoid | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) \{\n    match V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0 \{\n        true => print(\"unique\")\n        false => print(\"plain\")\n    }\n}\nPut(Product(\"a\"))\nPut(User(\"a\")) else \{ Taken => print(\"taken\") }\n") == "ok true")
+    check(Tagging("data UniqueAttribute : Attribute\ndata User([Unique] string Name)\ndata Product(string Name)\ndata Taken\nint | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) \{\n    for f in V.Fields \{\n        match f.Has<UniqueAttribute>() \{\n            true => return Taken\n            false => \{}\n        }\n    }\n    return 1\n}\nprint(Put(Product(\"a\")) else \{ Taken => 2 })\n") == "14 type-mismatch")
+    check(Tagging("data UniqueAttribute : Attribute\ndata User([Unique] string Name)\ndata Taken\nint | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) => Taken\nprint(Put(User(\"a\")) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("data UniqueAttribute : Attribute\ndata Product(string Name)\ndata Taken\nint | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) => Taken\nprint(Put(Product(\"a\")))\n") == "4 type-mismatch")
+    check(Tagging("data UniqueAttribute : Attribute\ndata Product(string Name)\ndata Taken\nint | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) \{\n    return Taken\n}\nprint(Put(Product(\"a\")))\n") == "5 type-mismatch")
+    check(Tagging("data UniqueAttribute : Attribute\ndata User([Unique] string Name)\ndata Taken\nint | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row) => 1\nprint(Put(User(\"a\")))\n") == "5 unlisted-case")
+    check(Tagging("data Taken\ndata Late\nint | Taken when (T.Kind == TypeKind.Int) | Late when (T.Kind == TypeKind.String) Put<T>(T row) => 1\nprint(Put(1) else \{ Taken => 2 })\nprint(Put(\"a\") else \{ Late => 3 })\nprint(Put(true))\n") == "ok true")
+    check(Tagging("data Taken\ndata Late\nint | Taken when (T.Kind == TypeKind.Int) | Late Put<T>(T row) => 1\nprint(Put(1) else \{\n    Taken => 2\n    Late => 3\n})\nprint(Put(\"a\") else \{ Late => 3 })\n") == "ok true")
+    check(Tagging("data Taken\ndata Late\nint | Taken when (T.Kind == TypeKind.Int) | Late Put<T>(T row) => 1\nprint(Put(\"a\") else \{\n    Taken => 2\n    Late => 3\n})\n") == "5 type-mismatch")
+    check(Tagging("data Taken\nint when (T.Kind == TypeKind.Int) | Taken Put<T>(T row) => 1\nprint(Put(1) else \{ Taken => 2 })\n") == "2 syntax")
+    check(Tagging("data Taken\nint | Taken when (true) Put<T>(T row) => 1\nprint(Put(1) else \{ Taken => 2 })\n") == "2 case-condition")
+    check(Tagging("data Taken\nint | Taken when (1 > 0) Put(int row) => 1\nprint(Put(1) else \{ Taken => 2 })\n") == "2 case-condition")
+    check(Tagging("data Taken\nint | Taken when (row > 0) Put<T>(int row, T t) => 1\nprint(Put(1, 2) else \{ Taken => 2 })\n") == "2 case-condition")
+    check(Tagging("data Taken\nint | Taken when (T.Fields.Count(f => f.Is<int>()) > 0) Put<T>(T row) => 1\nprint(Put(1) else \{ Taken => 2 })\n") == "3 kind-not-read")
+    // T33: it is said at the first call that leads to the copy, and for other types at theirs
+    asked = "data Taken\nint | Taken when (T.Fields.Count(f => f.Is<int>()) > 0) Put<T>(T row) => 1\nprint(Put(1))\nprint(Put(2))\n"
+    check(AllErrors(asked) == "3 kind-not-read" && AllErrors("{asked}print(Put(\"a\"))\n") == "3 kind-not-read, 5 kind-not-read")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) F<T>(int | Taken when (true) x) => 1\nprint(F(1))\n") == "2 syntax")
+    check(Tagging("data Taken\nint | Taken when (true) x = 1\nprint(1)\n") == "2 syntax")
+    check(Tagging("data Taken\nclass Box(int Value) \{\n    pub int | Taken when (T.Kind == TypeKind.Int) Get<T>(T t) => 1\n}\nprint(Box(1).Get(1) else \{ Taken => 2 })\nprint(Box(1).Get(\"a\"))\n") == "ok true")
+    check(Tagging("data Taken\ndata Shelf<V>(List<V> Rows) \{\n    pub int | Taken when (V.Kind == TypeKind.Int) First() => Rows.Count\n}\nprint(Shelf<string>([\"a\"]).First())\nprint(Shelf<int>([1, 2]).First() else \{ Taken => 9 })\n") == "ok true")
+    check(Tagging("data Taken\ndata Shelf<V>(List<V> Rows) \{\n    pub int | Taken when (V.Fields.Count(f => f.Is<int>()) > 0) First() => Rows.Count\n}\nprint(Shelf<string>([\"a\"]).First())\n") == "5 kind-not-read")
+    check(Tagging("data Taken\ndata Shelf<V>(List<V> Rows) \{\n    pub int | Taken when (V.Fields.Count(f => f.Is<int>()) > 0) First() => Rows.Count\n    pub int Other() => 7\n}\nprint(Shelf<string>([\"a\"]).Other())\n") == "ok true")
+    check(Tagging("data Taken\ndata Shelf<V>(List<V> Rows) \{\n    pub int | Taken when (V.Kind == TypeKind.Int) First() => Rows.Count\n}\nprint(Shelf<string>([\"a\"]).First() else \{ Taken => 3 })\n") == "5 type-mismatch")
+    check(Tagging("data Taken\ndata Shelf(int N) \{\n    pub int | Taken when (T.Kind == TypeKind.Int) First<T>(T t) => N\n}\nprint(Shelf(4).First(\"a\"))\nprint(Shelf(5).First(1) else \{ Taken => 3 })\n") == "ok true")
+    counted = "data Taken\nint | Taken when (N > 3) Put<const int N>(int row) => row > 5 ? Taken : row\n"
+    check(Tagging("{counted}print(Put<4>(7) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("{counted}print(Put<4>(7))\n") == "3 unlisted-case")
+    check(Tagging("data Taken\nint | Taken when (N > 3) Put<const int N>(int row) => row\nprint(Put<2>(1))\nprint(Put<4>(1) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int && !(T.Kind == TypeKind.String)) Put<T>(T row) => 1\nint | Taken when (T.Kind == TypeKind.Int) Twice<T>(T row) => Put(row) + Put(row)\nprint(Twice(\"a\"))\nprint(Twice(1) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("{PutsTaken()}int Twice<T>(T row) => Put(row)\nprint(Twice(\"a\"))\n") == "ok true")
+    check(Tagging("{PutsTaken()}int Twice<T>(T row) => Put(row)\nprint(Twice(1))\n") == "3 unlisted-case")
+    check(Tagging("{PutsTaken()}x = Put(\"a\")\nmatch Put(1) \{\n    int n => print(n + x)\n    Taken => print(\"taken\")\n}\nmatch Put(\"a\") \{\n    int n => print(n)\n    Taken => print(\"taken\")\n}\n") == "10 type-mismatch")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == \"a\") Put<T>(T row) => 1\nprint(Put(\"a\"))\n") == "2 type-mismatch")
+    check(Tagging("data Taken\nint | Taken when (T.Kind) Put<T>(T row) => 1\nprint(Put(\"a\"))\n") == "2 type-mismatch")
+    check(Tagging("data Taken\nint | Taken when (missing) Put<T>(T row) => 1\nprint(Put(\"a\"))\n") == "2 case-condition")
+    check(Tagging("data Taken\ndata Row(int A)\nlimit = 1\nint | Taken when (T.Fields.Count(f => true) > limit) Put<T>(T row) => 1\nprint(Put(Row(1)))\n") == "4 unknown-name")
+    check(Tagging("int | Missing when (T.Kind == TypeKind.Int) Put<T>(T row) => 1\nprint(Put(\"a\"))\n") == "1 unknown-name")
+    check(Tagging("data Taken\nint | Taken when (\n    T.Kind == TypeKind.Int\n    || T.Kind == TypeKind.String\n) Put<T>(T row) => 1\nprint(Put(true))\nprint(Put(\"a\") else \{ Taken => 3 })\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when () Put<T>(T row) => 1\nprint(Put(true))\n") == "2 syntax")
+    check(Tagging("data Taken\nvoid | Taken when (T.Kind == TypeKind.Int) Put<T>(T a) \{\n    print(\"in\")\n}\nPut(\"a\")\nPut(1)\n") == "6 unlisted-case")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) Put<T>(T a) => 1\nactor Store(int N) \{\n    pub int Go() => Put(\"a\") + N\n}\ns = spawn Store(1)\nprint(s.Go())\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) Put<T>(T a) => 1\ntest \"a\" \{\n    check(Put(\"a\") == 1)\n}\nprint(Put(\"a\"))\n") == "ok true")
+    check(Tagging("data Row(int Id)\ndata Taken\nint | Taken when (T.Fields.Count(f => f.Is<K>()) > 0) Put<T, K>(T a, K k) => 1\nprint(Put(Row(1), \"a\"))\nprint(Put(Row(1), 2) else \{ Taken => 5 })\n") == "ok true")
+}
+
+test "a condition reads the constants of its copy, and what the function gives and its callers handle follow it (O12, O3, T1)" {
+    check(Tagging("data Taken\nint | Taken when (T.Fields.Count(f => f.HasDefault) == 0 && T.Fields.Count(f => f.Name == \"Id\") == 1) Put<T>(T row) => 1\ndata A(int Id)\ndata B(int Id = 3)\nprint(Put(B(1)))\nprint(Put(A(1)) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when (C == 'a') Put<const char C>(int row) => row\nprint(Put<'b'>(1))\nprint(Put<'a'>(1) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("enum Mode \{ Slow, Fast }\ndata Taken\nint | Taken when (M == Mode.Fast) Put<const Mode M>(int row) => row\nprint(Put<Mode.Slow>(1))\nprint(Put<Mode.Fast>(1) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when (N) Put<const bool N>(int row) => row\nprint(Put<false>(1))\nprint(Put<true>(1) else \{ Taken => 2 })\n") == "ok true")
+    // a constant that generic code hands on has no value on its text, where each case stands
+    hands = "data Taken\nint | Taken when (N > 3) Put<const int N>(int row) => row\nint Outer<const int K>(int row) => Put<K>(row)"
+    check(Tagging("{hands} else \{ Taken => 7 }\nprint(Outer<4>(1))\n") == "ok true")
+    check(Tagging("{hands}\nprint(Outer<4>(1))\n") == "3 unlisted-case")
+    check(Tagging("{PutsTaken()}int | Taken Any<T>(T row) => Put(row)\nprint(Any(\"a\") else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("{PutsTaken()}int? Any<T>(T row) => Put(row) else \{ Taken => null }\nprint(Any(1) ?? 4)\n") == "3 type-mismatch")
+    check(Tagging("{PutsTaken()}int Any<T>(T row) => Put(row) else \{ Taken => 7 }\nprint(Any(1))\n") == "ok true")
+    check(Tagging("{PutsTaken()}int Any<T>(T row) => Put(row) else \{ Taken => 7 }\nprint(Any(\"a\"))\n") == "3 type-mismatch")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) Put<T>(T row) \{\n    match T.Kind \{\n        TypeKind.Int => return Taken\n        else => return 1\n    }\n}\nprint(Put(\"a\"))\nprint(Put(1) else \{ Taken => 7 })\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) Put<T>(T row) => throw Taken\nprint(Put(\"a\"))\n") == "2 syntax")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) | Taken Put<T>(T row) => 1\nprint(Put(\"a\") else \{ Taken => 7 })\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) | null Put<T>(T row) => 1\nprint(Put(\"a\") ?? 3)\n") == "2 syntax")
+    check(Tagging("data Taken\nint | T when (T.Kind == TypeKind.String) Put<T>(T row) => 1\nprint(Put(1))\nprint(Put(\"a\") else \{ string s => 3 })\n") == "ok true")
+    check(Tagging("data Taken\ndata Late\nint | (Taken | Late) when (T.Kind == TypeKind.Int) Put<T>(T row) => 1\nprint(Put(\"a\"))\n") == "ok true")
+    check(Tagging("data Taken\nint | List<Taken> when (T.Kind == TypeKind.Int) Put<T>(T row) => 1\nprint(Put(\"a\"))\nprint(Put(1) else \{ List<Taken> l => l.Count })\n") == "ok true")
+    check(Tagging("data Taken\ndata Late\npub int | Taken when (T.Kind == TypeKind.Int) | Late when (T.Kind == TypeKind.Int) Put<T>(T row) => 1\nprint(Put(\"a\"))\nprint(Put(1) else \{\n    Taken => 2\n    Late => 3\n})\n") == "ok true")
+    check(Tagging("data Taken\nint | Taken when (T.Kind == TypeKind.Int) Put<T>(T row, int n = 3) => n\nprint(Put(\"a\"))\nprint(Put(\"a\", n: 4))\n") == "ok true")
+    check(Tagging("interface Shown \{\n    string Say()\n}\nclass Shop : Shown \{\n    pub string Say() => \"s\"\n}\ndata Taken\nint | Taken when (T.Kind == TypeKind.Int) Put<T: Shown>(T row) => 1\nprint(Put(Shop()))\n") == "ok true")
+    // O4, C9: such a call as the value of an arm
+    arm = "{PutsTaken()}int GIVES Go(int n) => match n \{\n    1 => Put(WITH)\n    else => 2\n}\nprint(Go(1)"
+    check(Tagging("{arm.Replace("GIVES", "| Taken").Replace("WITH", "1")} else \{ Taken => 3 })\n") == "ok true")
+    check(Tagging("{arm.Replace("GIVES ", "").Replace("WITH", "\"a\"")})\n") == "ok true")
+    check(Tagging("{arm.Replace("GIVES ", "").Replace("WITH", "1")})\n") == "4 unlisted-case")
+    // the parameter of a lambda hides a parameter of the function inside the lambda, and not beside it
+    unique = "data UniqueAttribute : Attribute\ndata User([Unique] string Name)\ndata Taken\nint | Taken when (T.Fields.Count(row => row.Has<UniqueAttribute>()) > 0"
+    check(Tagging("{unique}) Put<T>(T a, int row) => 1\nprint(Put(User(\"a\"), 1) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("{unique} && row > 1) Put<T>(T a, int row) => 1\nprint(1)\n") == "4 case-condition")
+    check(Tagging("data Taken\nint | Taken when (K.Kind == TypeKind.Int) Put<K>(Map<K, int> m) => m.Count\nprint(Put(Map<string, int>()))\nprint(Put(Map<int, int>()) else \{ Taken => 2 })\n") == "2 type-mismatch")
+    check(Tagging("{PutsTaken()}int | Taken when (T.Kind == TypeKind.Int) Rec<T>(T row, int n) => n == 0 ? Put(row) : Rec(row, n - 1)\nprint(Rec(\"a\", 3))\nprint(Rec(1, 3) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("{PutsTaken()}print(Put(\"a\") else \{ Taken => 7 })\nprint(Put(true) else \{ Taken => 7 })\n") == "3 type-mismatch")
+    check(Tagging("data Taken\ndata Shelf<V>(List<V> Rows) \{\n    pub int | Taken when (V.Fields.Count(f => f.Is<int>()) > 0) First() => Rows.Count\n    pub int Both() => First()\n}\nprint(Shelf<string>([\"a\"]).Both())\n") == "6 kind-not-read")
+    check(Tagging("data Taken\ndata Shelf<V>(List<V> Rows) \{\n    pub int | Taken when (V.Kind == TypeKind.Int) First() => Rows.Count\n    pub int | Taken when (V.Kind == TypeKind.Int) Both() => First() + 1\n}\nprint(Shelf<string>([\"a\"]).Both())\nprint(Shelf<int>([1]).Both() else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("data Taken\ndata Shelf<V>(List<V> Rows) \{\n    pub int | Taken when (K.Kind == TypeKind.Int && V.Kind == TypeKind.Int) Pair<K>(K k) => Rows.Count\n}\nprint(Shelf<string>([\"a\"]).Pair(1))\nprint(Shelf<int>([1]).Pair(\"a\"))\nprint(Shelf<int>([1]).Pair(1) else \{ Taken => 2 })\n") == "ok true")
+    check(Tagging("{PutsTaken()}xs = [\"a\", \"b\"]\nprint(xs.Select(x => Put(x)))\n") == "4 unknown-name")
+}

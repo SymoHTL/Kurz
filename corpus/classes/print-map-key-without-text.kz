@@ -1,0 +1,10 @@
+// expect: error no-text at 10
+// rules: A7
+
+// a map writes the text of each key, and an instance of a class that declares none has none as a key either
+class Counter(int Count)
+
+mut m = Map<Counter, int>()
+c = Counter(1)
+m[c] = 2
+print(m)

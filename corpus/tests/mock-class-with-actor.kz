@@ -1,0 +1,16 @@
+// expect: error type-mismatch at 14
+// rules: Y9
+
+// a call of an actor waits where one of a class does not, so an actor stands in for an actor alone
+class Clock() {
+    pub int Hour() => 23
+}
+
+actor Morning {
+    pub int Hour() => 8
+}
+
+test "open in the morning" {
+    mock Clock with Morning
+    check Clock().Hour() < 20
+}

@@ -1,0 +1,105 @@
+// expect: output
+// | add [1, 2, 0] [1, 2]
+// | item [[1, 0], [2]] [[1], [2]]
+// | index [[1, 9], [2]] [[1], [2]]
+// | data [1, 0] [1]
+// | insert [9, 1, 2] [1, 2]
+// | removed 1 [2] [1, 2]
+// | sorted [2, 1] [1, 2]
+// | entry [] [a: 1]
+// | text [a] []
+// | hash true
+// | field [1, 2, 0] [1, 2]
+// | list given [7, 0]
+// | assigned [7, 0] [5, 2]
+// rules: D16, M5, M4
+
+// a member that changes a list, a map, a builder or a hasher in a field of an instance takes its instance before its arguments, as a `mut`
+// method does, and an argument that gives the variable another instance leaves the change in the old one; an assignment takes its place after its value
+data Row(List<int> Ns)
+
+class Cell {
+    pub mut List<int> Ns = [1, 2]
+    pub mut List<List<int>> Rows = [[1], [2]]
+    pub mut Row At = Row([1])
+    pub mut Map<string, int> M = Map<string, int>()
+    pub mut TextBuilder B = TextBuilder()
+    pub mut Sha256 H = Sha256.New()
+}
+
+class Box {
+    pub mut Cell C = Cell()
+}
+
+int Reset(mut Cell c) {
+    c = Cell()
+    return 0
+}
+
+string Named(mut Cell c) {
+    c = Cell()
+    c.M["a"] = 1
+    return "a"
+}
+
+(int) => int Falling(mut Cell c) {
+    c = Cell()
+    return n => 0 - n
+}
+
+int Emptied(Box x) {
+    x.C = Cell()
+    return 0
+}
+
+int Given(Cell c) {
+    c.Ns = [7]
+    return 0
+}
+
+mut one = Cell()
+mut old = one
+one.Ns.Add(Reset(mut one))
+print("add {old.Ns} {one.Ns}")
+old = one
+one.Rows[0].Add(Reset(mut one))
+print("item {old.Rows} {one.Rows}")
+old = one
+one.Rows[Reset(mut one)].Add(9)
+print("index {old.Rows} {one.Rows}")
+old = one
+one.At.Ns.Add(Reset(mut one))
+print("data {old.At.Ns} {one.At.Ns}")
+old = one
+one.Ns.Insert(Reset(mut one), 9)
+print("insert {old.Ns} {one.Ns}")
+old = one
+gone = one.Ns.RemoveAt(Reset(mut one))
+print("removed {gone} {old.Ns} {one.Ns}")
+old = one
+one.Ns.SortBy(Falling(mut one))
+print("sorted {old.Ns} {one.Ns}")
+one.M["a"] = 1
+old = one
+one.M.Remove(Named(mut one))
+print("entry {old.M} {one.M}")
+old = one
+one.B.Append(Named(mut one))
+print("text [{old.B.ToString()}] [{one.B.ToString()}]")
+old = one
+one.H.Update(Named(mut one).Bytes)
+print("hash {old.H.Finish() == Sha256.Hash("a".Bytes)}")
+
+// the instance is read from a field of another one, which any code can assign
+box = Box()
+was = box.C
+box.C.Ns.Add(Emptied(box))
+print("field {was.Ns} {box.C.Ns}")
+
+// the field itself is given another list, and the change is one of that list
+one.Ns.Add(Given(one))
+print("list given {one.Ns}")
+
+old = one
+one.Ns[0] = Reset(mut one) + 5
+print("assigned {old.Ns} {one.Ns}")

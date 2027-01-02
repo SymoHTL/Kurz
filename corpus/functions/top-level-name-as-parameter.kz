@@ -1,0 +1,16 @@
+// expect: output
+// | 1 5
+// rules: F16
+
+mut count = 0
+
+int Next(int count) => count + 1
+
+void Raise(mut int count, int more) {
+    count += more
+}
+
+count = Next(count)
+mut other = 2
+Raise(mut other, 3)
+print("{count} {other}")

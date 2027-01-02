@@ -1,0 +1,34 @@
+// expect: output
+// | pay 100 euros
+// | tampered
+// | tampered
+// | tampered
+// | tampered
+// | tampered
+// | tampered
+// rules: H9, H10
+
+key = Sha256.Hash("a key".Bytes)
+nonce = "twenty-four bytes of it.".Bytes
+
+void Show(Bytes | Tampered opened) {
+    match opened {
+        Bytes b => print(string.FromUtf8Lossy(b))
+        Tampered => print("tampered")
+    }
+}
+
+order = "orders/17".Bytes
+encrypted = XAesGcm.Encrypt(key, nonce, "pay 100 euros".Bytes, order)
+Show(XAesGcm.Decrypt(key, nonce, encrypted, order))
+// a byte of the text, a byte of the tag, the last byte cut off, another order, another key, and fewer bytes than a tag
+mut text = encrypted
+text[4] = byte(int(text[4]) ^ 1)
+Show(XAesGcm.Decrypt(key, nonce, text, order))
+mut tag = encrypted
+tag[tag.Count - 1] = byte(int(tag[tag.Count - 1]) ^ 128)
+Show(XAesGcm.Decrypt(key, nonce, tag, order))
+Show(XAesGcm.Decrypt(key, nonce, encrypted[0..<encrypted.Count - 1], order))
+Show(XAesGcm.Decrypt(key, nonce, encrypted, "orders/18".Bytes))
+Show(XAesGcm.Decrypt(Sha256.Hash("no key".Bytes), nonce, encrypted, order))
+Show(AesGcm.Decrypt(key, nonce[0..<12], Bytes(), order))

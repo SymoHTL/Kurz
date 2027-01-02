@@ -1,0 +1,29 @@
+// expect: output
+// | fill 1
+// | 10
+// | 10
+// | fill 2
+// | 20
+// allow: keywords
+// rules: J16
+
+// the template of a keyword of the file reads a cache, and so does one that another template expands, in a loop here
+int Load(int id) {
+    print("fill {id}")
+    return id * 10
+}
+
+cache users<int, int> for 5min
+
+keyword show <int id> {
+    print(cached users[id] { Load(id) })
+}
+
+keyword both <int id> {
+    for n in 1..2 {
+        show id
+    }
+}
+
+both 1
+show 2

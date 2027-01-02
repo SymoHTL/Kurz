@@ -1,0 +1,24 @@
+// expect: output
+// | 6
+// | bc
+// | 12
+// rules: L4
+
+int Add(int a, int b) =>
+    a + b
+
+total = 1 +
+    2 +
+    3
+print(total)
+
+letters = "a-b-c"
+text = letters
+    .Replace("-", "")
+    .Substring(1, 2)
+print(text)
+
+print(Add(
+    total,
+    total
+))

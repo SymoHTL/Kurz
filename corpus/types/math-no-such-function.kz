@@ -1,0 +1,5 @@
+// expect: error unknown-name at 5
+// rules: T43
+
+// a `decimal` has the functions that are exact on it, and no root
+print(decimal.Sqrt(2m))

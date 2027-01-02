@@ -1,0 +1,34 @@
+// expect: output
+// | 3
+// | none
+// | flag
+// rules: C9
+
+// the cases no arm before `else v` took are a union of their own, which a `match` lists case by case without `else`
+int | string | bool Pick(int n) {
+    if n > 0 {
+        return n
+    }
+
+    if n < 0 {
+        return true
+    }
+
+    return "none"
+}
+
+void Show(int n) {
+    match Pick(n) {
+        bool => print("flag")
+        else v => {
+            match v {
+                int i => print(i)
+                string s => print(s)
+            }
+        }
+    }
+}
+
+Show(3)
+Show(0)
+Show(-1)

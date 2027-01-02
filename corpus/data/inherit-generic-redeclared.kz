@@ -1,0 +1,8 @@
+// expect: error redeclared at 6
+// rules: V9, D7
+
+data Plain(int N)
+
+data Sub<U>(U N) : Plain // the base's `N` is a field of `Sub` already
+
+print(Plain(1).N)

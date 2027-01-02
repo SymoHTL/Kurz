@@ -1,0 +1,20 @@
+// expect: throws call-timeout at 14
+// | waiting
+// rules: S32
+
+// a wait for a lock that another opening of the file holds ends at the deadline of the `within` block around it, with `call-timeout` at
+// its line
+void | IoError Run() {
+    held = File.OpenOrCreate("lock-within.txt")
+    held.Lock()
+    second = File.OpenOrCreate("lock-within.txt")
+    File.Delete("lock-within.txt")
+    print("waiting")
+    within 50ms {
+        second.Lock()
+    }
+}
+
+Run() else {
+    IoError e => print(e)
+}

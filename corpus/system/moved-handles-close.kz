@@ -1,0 +1,57 @@
+// expect: output
+// | more open 0
+// system: linux
+// threads: 1
+// rules: S5, S9
+
+// a handle of each kind goes into an actor with `move`, the two halves of one connection among them, and the actor ends without a
+// `Close`: each descriptor is closed with the heap that holds it and by nobody else, the second one that `Split()` takes among them, so
+// that the count of the descriptors of the process in `/proc/self/fd` after 20 rounds is the count before them
+actor Holder(TcpListener Door, TcpStream Whole, TcpReader Reads, TcpWriter Writes, File Log) {
+    pub int Port() => Door.Port
+}
+
+int | IoError Open() {
+    names = Directory.List("/proc/self/fd")
+    return names.Count
+}
+
+void | IoError Round() {
+    door = TcpListener.Bind("127.0.0.1:0")
+    first = TcpStream.Connect("127.0.0.1:{door.Port}")
+    whole = door.Accept()
+    second = TcpStream.Connect("127.0.0.1:{door.Port}")
+    split = door.Accept()
+    log = File.Create("moved-handles.txt")
+    halves = split.Split()
+    reads = halves.Reader
+    writes = halves.Writer
+    port = attempt {
+        holder = spawn Holder(move door, move whole, move reads, move writes, move log) on crash stop
+        return holder.Port()
+    } else {
+        Crashed c => -1
+    }
+
+    if port < 1 {
+        print("the holder gave {port}")
+    }
+
+    first.Close()
+    second.Close()
+}
+
+void | IoError Main() {
+    Round()
+    before = Open()
+    for _ in 0..<20 {
+        Round()
+    }
+
+    print("more open {Open() - before}")
+    File.Delete("moved-handles.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+}

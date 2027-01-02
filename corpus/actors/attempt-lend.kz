@@ -1,0 +1,66 @@
+// expect: output
+// | false
+// | page 3, 1 read
+// | page 4, 2 read
+// | gone
+// | false
+// | page 5, 1 read, after 1 crash
+// | false
+// | page 6, 1 read, after 1 crash
+// rules: U71
+
+class Pages(string path) {
+    mut List<int> read = []
+
+    pub string Read(int n) {
+        read.Add(n)
+        return "{path} {n}, {read.Count} read"
+    }
+}
+
+data Gone
+
+// the reader is opened once and stays with the actor; a crash of the code that runs on it takes the reader and nothing else
+actor Library {
+    mut Pages? pages = null
+    mut int crashes = 0
+
+    pub string | Gone Read(int n) {
+        return attempt lend pages {
+            open = pages ?? Pages("page")
+            pages = open
+            if n < 0 {
+                throw "no page {n}"
+            }
+
+            page = open.Read(n)
+            return crashes == 0 ? page : "{page}, after {crashes} crash" // `crashes` is a copy, as in any `attempt`
+        } else {
+            Crashed => {
+                crashes = crashes + 1
+                return Gone
+            }
+        }
+    }
+
+    pub void Close() {
+        pages = null
+    }
+
+    pub bool Holds() => pages != null
+}
+
+string Read(Library from, int n) => from.Read(n) else {
+    Gone => "gone"
+}
+
+library = spawn Library()
+print(library.Holds())
+print(Read(library, 3))
+print(Read(library, 4))
+print(Read(library, -1))
+print(library.Holds())
+print(Read(library, 5))
+library.Close()
+print(library.Holds())
+print(Read(library, 6))

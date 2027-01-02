@@ -1,0 +1,943 @@
+// The model: the same rows in a plain list, in the order of their keys.
+class Model {
+    pub mut List<Row> Rows = []
+
+    int At(Bytes key) {
+        mut i = 0
+        while i < Rows.Count && KeyOrder(Rows[i].Key, key) < 0 {
+            i = i + 1
+        }
+
+        return i
+    }
+
+    pub void Put(Bytes key, Bytes value) {
+        i = At(key)
+        if i < Rows.Count && Rows[i].Key == key {
+            Rows[i] = Row(key, value)
+        } else {
+            Rows.Insert(i, Row(key, value))
+        }
+    }
+
+    pub bool Delete(Bytes key) {
+        i = At(key)
+        if i < Rows.Count && Rows[i].Key == key {
+            Rows.RemoveAt(i)
+            return true
+        }
+
+        return false
+    }
+
+    pub List<Row> From(Bytes from, int count) {
+        i = At(from)
+        return Rows[i..<(i + count < Rows.Count ? i + count : Rows.Count)]
+    }
+
+    pub Bytes Get(Bytes key) {
+        i = At(key)
+        return i < Rows.Count && Rows[i].Key == key ? Rows[i].Value : Bytes()
+    }
+}
+
+// What is wrong with the shape of the tree under this page, or the empty text: every key stands within what its parent says, and every leaf at one depth,
+// which `leaves` takes. `count` is raised by the pages of the tree.
+string | IoError | Damaged Shape(Pages pages, PageRef r, Bytes low, Bytes high, bool top, int depth, mut int leaves, mut int count) {
+    if r.Page == 0L {
+        return top ? "" : "a child on no page"
+    }
+
+    count = count + 1
+    node = NodeOf(pages.Read(r), r.Page)
+    if node.Size > pages.PageBytes {
+        return "a node of {node.Size} bytes at depth {depth}"
+    }
+
+    // the last one of a level can be small, but not without a row
+    if !top && (node.Count == 0 || (high.Count > 0 && node.Size < pages.PageBytes / 4)) {
+        return "a page of {node.Size} bytes at depth {depth}"
+    }
+
+    if node.Leaf {
+        if leaves >= 0 && leaves != depth {
+            return "leaves at depth {leaves} and {depth}"
+        }
+
+        leaves = depth
+    }
+
+    if !node.Leaf && (node.Count < 2 || node.Key(0) != low) {
+        return "a branch of {node.Count} children that starts at another key than its parent names, at depth {depth}"
+    }
+
+    for i in 0..<node.Count {
+        if KeyOrder(node.Key(i), low) < 0 || (high.Count > 0 && KeyOrder(node.Key(i), high) >= 0) {
+            return "a key outside what its parent says, at depth {depth}"
+        }
+    }
+
+    for i in 0..<(node.Leaf ? 0 : node.Count) {
+        from = i == 0 ? low : node.Key(i)
+        to = i + 1 < node.Count ? node.Key(i + 1) : high
+        said = Shape(pages, node.ChildAt(i).Ref, from, to, false, depth + 1, mut leaves, mut count)
+        if said != "" {
+            return said
+        }
+    }
+
+    return ""
+}
+
+Bytes Filling(Draws draws, int most) {
+    mut b = Bytes()
+    first = draws.Below(256)
+    for i in 0..<draws.Below(most + 1) {
+        b.Add(byte((first + i) & 255))
+    }
+
+    return b
+}
+
+// a key of a small world, so that puts meet keys that are there; one in `often` is a long one
+Bytes KeyOf(Draws draws, int world, int often, int most) => KeyFor(draws.Below(world), often, most)
+
+Bytes KeyFor(int n, int often, int most) {
+    mut key = Bytes()
+    key.Add(byte(n / 256))
+    key.Add(byte(n & 255))
+    if n % often == 0 {
+        while key.Count < 10 + n * 31 % (most - 10) {
+            key.Add(byte(n % 7))
+        }
+    }
+
+    return key
+}
+
+// `Before` and `Written` count the ends of the program before a commit, with none of the transaction's pages written and with all of them.
+data TreeRun(string Wrong, int Changes, int Deepest, int Most, int Before = 0, int Written = 0)
+
+// `steps` transactions of the seed: some rows put and deleted in each, then committed, undone or lost with the program, and what the tree says held against
+// the model after each. In a world of 0 most keys that are put stand behind all before them, and with `inOrder` the keys of a transaction rise, one close to
+// the other, as those of a block of the store do.
+TreeRun | Stopped | IoError | Damaged Against(uint seed, int steps, int world, int often, int value, int pageBytes, int room, bool inOrder) {
+    longest = MostBytes(ContentIn(pageBytes, room))
+    mut draws = Draws(seed * 7919U + 77U)
+    disk = TestDisk(Bytes(), Recorded())
+    // memory for eight pages, so that a page is read from it, goes and comes again
+    mut pages = Pages(disk, pageBytes, 8L * MemoryOf(pageBytes), RoomIn(room))
+    OpenBy(pages, room)
+    mut tree = Tree(pages, pages.Current.Root)
+    model = Model()
+    mut changes = 0
+    mut deepest = 0
+    mut most = 0
+    mut next = 0
+    mut none = 0
+    mut written = 0
+    for step in 0..<steps {
+        name = "seed {seed}, transaction {step}"
+        before = model.Rows
+        // it grows in the first half and shrinks in the second
+        grows = step < steps / 2 ? 7 : 3
+        if inOrder {
+            next = draws.Below(world)
+        }
+
+        for i in 0..<1 + draws.Below(40) {
+            mut key = Bytes()
+            if inOrder {
+                next = next + draws.Below(3)
+                key = KeyFor(next, often, longest)
+            } else if world > 0 {
+                key = KeyOf(draws, world, often, longest)
+            } else {
+                next = next + (draws.Below(4) > 0 ? 1 : 0)
+                key = KeyFor(draws.Below(4) > 0 ? next : draws.Below(next + 1), often, longest)
+            }
+
+            if draws.Below(10) < grows {
+                v = Filling(draws, value)
+                tree.Put(key, v)
+                model.Put(key, v)
+            } else {
+                was = tree.Delete(key)
+                if was != model.Delete(key) {
+                    return TreeRun("{name}: Delete said {was}", changes, deepest, most)
+                }
+            }
+
+            changes = changes + 1
+        }
+
+        // what is not committed is read by the transaction itself
+        probe = KeyOf(draws, world > 0 ? world : next + 1, often, longest)
+        if tree.From(probe, 5) != model.From(probe, 5) {
+            return TreeRun("{name}: five rows from a key on differ before the commit", changes, deepest, most)
+        }
+
+        ends = draws.Below(8)
+        if ends == 0 {
+            // given up before it wrote a page, or after it wrote all but its head
+            if draws.Below(2) == 0 {
+                tree.Save()
+            }
+
+            pages.Undo()
+            tree = Tree(pages, pages.Current.Root)
+            model.Rows = before
+        } else if ends == 2 {
+            // the program ends before the commit, with none of the transaction's pages written or all of them
+            if draws.Below(2) == 0 {
+                tree.Save()
+                written = written + 1
+            } else {
+                none = none + 1
+            }
+
+            model.Rows = before
+        } else {
+            pages.Commit(tree.Save(), draws.Below(3) == 0)
+        }
+
+        if ends == 1 || ends == 2 {
+            // the program ended, and the file is opened again
+            pages = Pages(disk, UsualPage(), 8L * MemoryOf(pageBytes))
+            OpenBy(pages, room)
+            tree = Tree(pages, pages.Current.Root)
+        }
+
+        if tree.From(Bytes(), 1000000) != model.Rows {
+            return TreeRun("{name}: the rows differ", changes, deepest, most)
+        }
+
+        got = tree.Get(probe) else {
+            Missing => Bytes()
+        }
+
+        if got != model.Get(probe) {
+            return TreeRun("{name}: Get differs", changes, deepest, most)
+        }
+
+        mut leaves = -1
+        mut count = 0
+        said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+        if said != "" {
+            return TreeRun("{name}: {said}", changes, deepest, most)
+        }
+
+        if pages.InUse() != count + pages.Own() {
+            return TreeRun("{name}: {pages.InUse()} pages in use, {count} of the tree and {pages.Own()} of the store", changes, deepest, most)
+        }
+
+        deepest = leaves > deepest ? leaves : deepest
+        most = model.Rows.Count > most ? model.Rows.Count : most
+    }
+
+    return TreeRun("", changes, deepest, most, none, written)
+}
+
+TreeRun TreeBySeed(uint seed, int world, int often, int value, int pageBytes, int room = 0, bool inOrder = false) => Against(seed, 60, world, often, value, pageBytes, room, inOrder) else {
+    Stopped => TreeRun("stopped", 0, 0, 0)
+    IoError e => TreeRun("{e}", 0, 0, 0)
+    Damaged d => TreeRun("{d.Why} at page {d.Page}", 0, 0, 0)
+}
+
+test "a tree says what a sorted list says after every transaction" within 60s {
+    for seed in 1..3 {
+        // short rows, long values, long keys, and small pages for a tree of more levels
+        Held(TreeBySeed(uint(seed), 1500, 17, 300, UsualPage()), 2)
+        Held(TreeBySeed(uint(seed), 1500, 17, 1000, UsualPage()), 2)
+        Held(TreeBySeed(uint(seed), 1500, 2, 20, UsualPage()), 3)
+        Held(TreeBySeed(uint(seed), 1500, 5, 40, 256), 3)
+        // keys that rise
+        Held(TreeBySeed(uint(seed), 0, 17, 300, UsualPage()), 2, 200)
+        Held(TreeBySeed(uint(seed), 0, 5, 40, 256), 3, 200)
+        // keys of one leaf behind each other, one in three the same as the one before
+        Held(TreeBySeed(uint(seed), 400, 17, 300, UsualPage(), inOrder: true), 2, 100)
+        Held(TreeBySeed(uint(seed), 400, 17, 1000, UsualPage(), inOrder: true), 2, 100)
+        Held(TreeBySeed(uint(seed), 400, 5, 40, 256, inOrder: true), 3, 100)
+    }
+}
+
+// A run was right, and was one that shows something: with that many levels, rows and changes.
+void Held(TreeRun ran, int levels, int rows = 300) {
+    check(ran.Wrong == "")
+    check(ran.Deepest + 1 >= levels)
+    check(ran.Most >= rows)
+    check(ran.Changes >= 1000)
+    check(ran.Before >= 1)
+    check(ran.Written >= 1)
+}
+
+// How many pages hold `rows` rows of `value` bytes whose keys rise, put in transactions of 100.
+long | Stopped | IoError | Damaged PagesInOrder(int rows, int value, int pageBytes) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), pageBytes)
+    pages.Open()
+    for n in 0..<rows / 100 {
+        tree = Tree(pages, pages.Current.Root)
+        for i in 0..<100 {
+            tree.Put(KeyBytes(long(n * 100 + i)), LongOf(Draws(7U), value))
+        }
+
+        pages.Commit(tree.Save(), false)
+    }
+
+    pages.Force()
+    return pages.InUse() - pages.Own()
+}
+
+test "rows whose keys rise fill their pages" {
+    pages = PagesInOrder(7000, 100, UsualPage()) else {
+        else => throw "it met an error"
+    }
+    // 200 leaves of 35 rows, and the branches over them
+    check(pages >= 201L && pages <= 203L)
+    // and in small pages, whose branches are many
+    small = PagesInOrder(7000, 20, 256) else {
+        else => throw "it met an error"
+    }
+    // 1,000 leaves of 7 rows, and 111 branches of 10 children at most
+    check(small >= 1111L && small <= 1130L)
+}
+
+// Rows whose keys rise, in pages of 256 bytes, until the last branch under the root has two leaves. Then the rows of the first of these get short values, one
+// after another, so that the two become one leaf, and no branch may stay with that alone. "" where the tree is right after each of them.
+string | Stopped | IoError | Damaged TwoLast() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    mut n = 0L
+    mut first = List<Bytes>()
+    while first.Count == 0 && n < 1000L {
+        tree = Tree(pages, pages.Current.Root)
+        tree.Put(KeyBytes(n), Filled(Bytes(), 40))
+        pages.Commit(tree.Save(), false)
+        n = n + 1L
+        root = NodeOf(pages.Read(pages.Current.Root), pages.Current.Root.Page)
+        if !root.Leaf {
+            r = root.ChildAt(root.Count - 1).Ref
+            last = NodeOf(pages.Read(r), r.Page)
+            if !last.Leaf && last.Count == 2 {
+                leaf = last.ChildAt(0).Ref
+                first = KeysOf(NodeOf(pages.Read(leaf), leaf.Page))
+            }
+        }
+    }
+
+    for key in first {
+        tree = Tree(pages, pages.Current.Root)
+        tree.Put(key, Bytes())
+        pages.Commit(tree.Save(), false)
+        mut leaves = -1
+        mut count = 0
+        said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+        if said != "" {
+            return said
+        }
+
+        if tree.From(Bytes(), 1000).Count != int(n) {
+            return "{tree.From(Bytes(), 1000).Count} rows and not {n}"
+        }
+    }
+
+    return first.Count > 0 ? "" : "no such tree"
+}
+
+test "the last branch of a level keeps two children where the rows of its leaves get short" {
+    check((TwoLast() else {
+        else => "it met an error"
+    }) == "")
+}
+
+// Rows whose keys rise, in pages of 256 bytes, of which all from the row `first` on go in one transaction, one behind the other. "" where the tree is right then.
+string | Stopped | IoError | Damaged EndGone(int rows, int first) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    mut tree = Tree(pages, pages.Current.Root)
+    for n in 0..<rows {
+        tree.Put(KeyBytes(long(n)), Filled(Bytes(), 20))
+    }
+
+    pages.Commit(tree.Save(), false)
+    tree = Tree(pages, pages.Current.Root)
+    for n in first..<rows {
+        tree.Delete(KeyBytes(long(n)))
+    }
+
+    pages.Commit(tree.Save(), false)
+    left = tree.From(Bytes(), 1000).Count
+    mut leaves = -1
+    mut count = 0
+    return left == first ? Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count) : "{left} rows"
+}
+
+test "the last leaf of a level goes with the last of its rows" {
+    for first in 0..<40 {
+        said = EndGone(40, first) else {
+            else => "it met an error"
+        }
+        check(said == "")
+    }
+}
+
+// Rounds of the seed in which rows are put, some of them long, and then all from one key on and before another go, in calls that look at `most` nodes or so:
+// after each call the rows before the key that it gave are gone and all others are there, and after a commit the tree has its shape and no page is left over.
+string | Stopped | IoError | Damaged DroppedBy(uint seed, int pageBytes, int world, int often, mut int calls) {
+    draws = Draws(seed * 4177U + 5U)
+    pages = Pages(TestDisk(Bytes(), Recorded()), pageBytes)
+    pages.Open()
+    mut tree = Tree(pages, NoPage())
+    model = Model()
+    longest = MostBytes(pageBytes)
+    for round in 0..<30 {
+        for i in 0..<draws.Below(300) {
+            key = KeyOf(draws, world, often, longest)
+            value = LongOf(draws, draws.Below(20) == 0 ? draws.Below(4 * pageBytes) : draws.Below(30))
+            tree.Put(key, value)
+            model.Put(key, value)
+        }
+
+        one = KeyOf(draws, world, often, longest)
+        other = KeyOf(draws, world, often, longest)
+        turned = KeyOrder(one, other) > 0
+        mut from = turned ? other : one
+        mut to = turned ? one : other
+        // now and then from the first row on, and up to the last one
+        if draws.Below(4) == 0 {
+            from = Bytes()
+        }
+
+        if draws.Below(4) == 0 {
+            to = [byte(255)]
+        }
+
+        most = [1, 3, 20, 100000][draws.Below(4)]
+        mut at = from
+        mut more = true
+        while more {
+            // a walk that is under way goes on with the rows that are left
+            walk = Walk(tree, Bytes(), Bytes())
+            walk.Next() else {
+                Missing => Row(Bytes(), Bytes())
+            }
+            next = tree.DropRows(at, to, most)
+            calls = calls + 1
+            more = next.Count > 0
+            if more && KeyOrder(next, at) <= 0 {
+                return "seed {seed}, round {round}: a call came no further"
+            }
+
+            at = more ? next : to
+            first = model.Rows.Count > 0 ? model.Rows[0].Key : Bytes()
+            model.Rows = from r in model.Rows where KeyOrder(r.Key, from) < 0 || KeyOrder(r.Key, at) >= 0
+            second = walk.Next() else {
+                Missing => Row(Bytes(), Bytes())
+            }
+            rest = from r in model.Rows where KeyOrder(r.Key, first) > 0
+            if second != (rest.Count > 0 ? rest[0] : Row(Bytes(), Bytes())) {
+                return "seed {seed}, round {round}: a walk under way went on with another row"
+            }
+
+            if tree.From(Bytes(), 1000000) != model.Rows {
+                return "seed {seed}, round {round}: other rows than the list has"
+            }
+
+            if draws.Below(3) > 0 {
+                pages.Commit(tree.Save(), false)
+                tree = Tree(pages, pages.Current.Root)
+                wrong = WrongWith(pages)
+                if wrong != "" {
+                    return "seed {seed}, round {round}: {wrong}"
+                }
+            }
+        }
+    }
+
+    return ""
+}
+
+// "" where the tree that was committed has its shape and no other page is in use.
+string | IoError | Damaged WrongWith(Pages pages) {
+    mut leaves = -1
+    mut count = 0
+    said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+    own = OwnUnder(pages, pages.Current.Root)
+    right = said == "" && pages.InUse() == long(count + own) + pages.Own()
+    return right ? "" : "{said}, {pages.InUse()} pages in use, {count} of the tree, {own} of long values and {pages.Own()} of the store"
+}
+
+test "the rows between two keys go in calls that look at a bounded number of nodes, and no page is left of them" within 60s {
+    mut calls = 0
+    for seed in 1..6 {
+        for bytes in [256, 1024] {
+            // one key in 17 is a long one, or one in 3, which come into branches full of short ones as the names of their nodes
+            for often in [17, 3] {
+                check((DroppedBy(uint(seed), bytes, seed % 2 == 0 ? 400 : 3000, often, mut calls) else {
+                    Stopped => "stopped"
+                    IoError e => "{e}"
+                    Damaged d => "{d.Why} at page {d.Page}"
+                }) == "")
+            }
+        }
+    }
+
+    check(calls >= 2000)
+}
+
+Node | IoError | Damaged NodeAt(Pages pages, PageRef r) => NodeOf(pages.Read(r), r.Page)
+
+List<Bytes> KeysOf(Node node) {
+    mut keys = List<Bytes>()
+    for i in 0..<node.Count {
+        keys.Add(node.Key(i))
+    }
+
+    return keys
+}
+
+// A tree of two levels with ten leaves of 50 rows, the 34th row of each under a long key. Every second leaf loses its first 40 rows, and its last ten and the
+// rows of the leaf before it are shared out anew: the middle of them is that long key, which is the name of the second leaf from then on. The fourth one makes the
+// root too long for a page, and it gets one over it. "" where the tree is right after each call.
+string | Stopped | IoError | Damaged LongerNames() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    first = Tree(pages, NoPage())
+    mut rows = List<Row>()
+    for n in 0..<500 {
+        row = Row(n % 50 == 33 ? Filled(KeyAt(n), MostBytes(512)) : KeyAt(n), Bytes())
+        first.Put(row.Key, row.Value)
+        rows.Add(row)
+    }
+
+    pages.Commit(first.Save(), false)
+    for i in [50, 150, 250, 350, 450] {
+        tree = Tree(pages, pages.Current.Root)
+        tree.DropRows(KeyAt(i), KeyAt(i + 40), 100)
+        pages.Commit(tree.Save(), false)
+        rows = from r in rows where KeyOrder(r.Key, KeyAt(i)) < 0 || KeyOrder(r.Key, KeyAt(i + 40)) >= 0
+        wrong = WrongWith(pages)
+        if wrong != "" || Tree(pages, pages.Current.Root).From(Bytes(), 1000) != rows {
+            return "after the rows from {i} on: {wrong}, or other rows"
+        }
+
+        root = NodeAt(pages, pages.Current.Root)
+        if !NodeAt(pages, root.ChildAt(0).Ref).Leaf {
+            return i == 350 ? "" : "one level more after the rows from {i} on"
+        }
+    }
+
+    root = NodeAt(pages, pages.Current.Root)
+    return "a root of {root.Size} bytes with {root.Count} leaves"
+}
+
+test "a root that the longer names of its children made too long for a page is cut" {
+    check((LongerNames() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// A tree of three levels loses all rows before the second branch under its root, again and again until it has two levels. That branch is the first one then, whose
+// name is that of its parent. "" where the tree is right after each call.
+string | Stopped | IoError | Damaged FirstBranches() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    first = Tree(pages, NoPage())
+    for n in 0..<400 {
+        first.Put(KeyBytes(long(n)), Filled(Bytes(), 20))
+    }
+
+    pages.Commit(first.Save(), false)
+    for calls in 0..<100 {
+        root = NodeAt(pages, pages.Current.Root)
+        if root.Leaf || NodeAt(pages, root.ChildAt(0).Ref).Leaf {
+            return calls > 1 ? "" : "{calls} branches went"
+        }
+
+        tree = Tree(pages, pages.Current.Root)
+        tree.DropRows(Bytes(), root.Key(1), 100000)
+        pages.Commit(tree.Save(), false)
+        wrong = WrongWith(pages)
+        left = Tree(pages, pages.Current.Root).From(Bytes(), 1000)
+        if wrong != "" || left[0].Key != root.Key(1) || left[left.Count - 1].Key != KeyBytes(399L) {
+            return "after {calls} branches: {wrong}, or other rows"
+        }
+    }
+
+    return "no end"
+}
+
+test "the branch that stands first after a cut has the name of its parent, and its page is let go of" {
+    check((FirstBranches() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// Twenty rows in one leaf, each with a value on 8 pages of its own and one that lists them, go in calls that look at 10 nodes and pages or so: the rows that
+// are left after each call. The leaf and the nine pages of one value are ten, so a call that left the list out would take two rows.
+List<int> | Stopped | IoError | Damaged LeftOfLong() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open()
+    mut tree = Tree(pages, NoPage())
+    for i in 0..<20 {
+        tree.Put(KeyBytes(long(i)), Filled(Bytes(), 30000))
+    }
+
+    pages.Commit(tree.Save(), false)
+    mut left = List<int>()
+    mut at = Bytes()
+    mut more = true
+    while more {
+        tree = Tree(pages, pages.Current.Root)
+        at = tree.DropRows(at, [byte(255)], 10)
+        more = at.Count > 0
+        pages.Commit(tree.Save(), false)
+        left.Add(Tree(pages, pages.Current.Root).From(Bytes(), 100).Count)
+    }
+
+    return left
+}
+
+test "a call lets go of a bounded number of pages of long values, though one leaf has many" {
+    check((LeftOfLong() else {
+        else => List<int>()
+    }) == [19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+}
+
+// Rows put and then deleted, each in an order of its own, the tree looked at on the way: "" where it is right, and at the end no page of it is left.
+string | Stopped | IoError | Damaged Emptied(uint seed, int rows) {
+    draws = Draws(seed)
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    mut keys = List<Bytes>()
+    for n in 0..<rows {
+        mut key = Bytes()
+        PutShort(mut key, n * 7919 % 65536)
+        keys.Add(key)
+        tree.Put(key, key)
+    }
+
+    while keys.Count > 0 {
+        i = draws.Below(keys.Count)
+        if !tree.Delete(keys[i]) {
+            return "a key was not there"
+        }
+
+        keys[i] = keys[keys.Count - 1]
+        keys.RemoveAt(keys.Count - 1)
+        if keys.Count % 25 == 0 {
+            pages.Commit(tree.Save(), true)
+            mut deepest = -1
+            mut count = 0
+            said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut deepest, mut count)
+            if said != "" || pages.InUse() != long(count) + pages.Own() {
+                return "{keys.Count} rows left: {said}, {pages.InUse()} pages in use, {count} of the tree and {pages.Own()} of the store"
+            }
+        }
+    }
+
+    return pages.Current.Root.Page == 0L ? "" : "a root is left"
+}
+
+test "a tree gives back every page as its rows go" within 60s {
+    said = Emptied(1U, 1000) else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+
+    check(said == "")
+}
+
+// A disk that refuses one read, and one write, the one that `Reads` or `Writes` others come before; none where that is below 0.
+class HinderedDisk(TestDisk Under) : Disk {
+    pub mut int Reads = -1
+    pub mut int Writes = -1
+    pub mut int Forces = -1
+
+    pub Bytes | IoError Read(long at, int count) {
+        Reads = Reads - 1
+        return Reads == -1 ? IoError(IoKind.Other, 5, "") : Under.Read(at, count)
+    }
+
+    // each page of a write counts, and it ends at the one that is refused
+    pub void | IoError Write(long at, Bytes bytes) {
+        for w in Under.Each(at, bytes) {
+            Writes = Writes - 1
+            if Writes == -1 {
+                return IoError(IoKind.Other, 5, "")
+            }
+
+            Under.Write(w.At, w.Bytes)
+        }
+    }
+
+    pub void | IoError Force() {
+        Forces = Forces - 1
+        if Forces == -1 {
+            return IoError(IoKind.Other, 5, "")
+        }
+
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Writes = Writes - 1
+        if Writes != -1 {
+            Under.Cut(at)
+        }
+
+        if Writes == -1 {
+            return IoError(IoKind.Other, 5, "")
+        }
+    }
+}
+
+data Refusals(string Wrong, int Reads, int Writes)
+
+// Changes of which some meet a read that the disk refuses, and changes written of which some meet a refused write: the first changed nothing, the second
+// are written where they are asked for again, and what stands is committed. The tree is held against the model and its shape after each transaction.
+Refusals | Stopped | IoError | Damaged RefusedBy(uint seed, int pageBytes, int value) {
+    mut draws = Draws(seed)
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    // no memory for pages, so that each read is one of the disk
+    pages = Pages(disk, pageBytes, 0)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    model = Model()
+    mut reads = 0
+    mut writes = 0
+    for step in 0..<300 {
+        for i in 0..<5 {
+            key = KeyOf(draws, 300, 5, MostBytes(pageBytes))
+            v = Filling(draws, value)
+            gone = draws.Below(10) < (step < 150 ? 3 : 7)
+            mut done = true
+            disk.Reads = draws.Below(6)
+            if gone {
+                tree.Delete(key) else {
+                    IoError => {
+                        done = false
+                        false
+                    }
+                }
+            } else {
+                tree.Put(key, v) else {
+                    IoError => done = false
+                }
+            }
+
+            disk.Reads = -1
+            if !done {
+                reads = reads + 1
+            } else if gone {
+                model.Delete(key)
+            } else {
+                model.Put(key, v)
+            }
+
+            if tree.From(key, 2) != model.From(key, 2) {
+                return Refusals("transaction {step}: a change that {(done ? "was made" : "met an error")} left other rows", reads, writes)
+            }
+        }
+
+        disk.Writes = draws.Below(12)
+        tree.Save() else {
+            IoError => {
+                writes = writes + 1
+                NoPage()
+            }
+        }
+
+        disk.Writes = -1
+        pages.Commit(tree.Save(), true)
+        if tree.From(Bytes(), 1000000) != model.Rows {
+            return Refusals("transaction {step}: the rows differ", reads, writes)
+        }
+
+        mut leaves = -1
+        mut count = 0
+        said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+        if said != "" || pages.InUse() != long(count) + pages.Own() {
+            return Refusals("transaction {step}: {said}, {pages.InUse()} pages in use, {count} of the tree and {pages.Own()} of the store", reads, writes)
+        }
+    }
+
+    return Refusals("", reads, writes)
+}
+
+Refusals RefusedFor(uint seed, int pageBytes, int value) => RefusedBy(seed, pageBytes, value) else {
+    Stopped => Refusals("stopped", 0, 0)
+    IoError e => Refusals("{e}", 0, 0)
+    Damaged d => Refusals("{d.Why} at page {d.Page}", 0, 0)
+}
+
+test "a change that meets a refused read changes nothing, and one that meets a refused write is written when asked again" within 60s {
+    for seed in 1..3 {
+        // small pages for more levels, and rows of which two fill a page
+        for ran in [RefusedFor(uint(seed), 256, 30), RefusedFor(uint(seed), UsualPage(), 1000)] {
+            check(ran.Wrong == "")
+            check(ran.Reads >= 300)
+            check(ran.Writes >= 50)
+        }
+    }
+}
+
+// "fits", where a row of this size is put, or a page of this size written, into an empty store
+string TakenOut(int key, int value, int page) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open() else {
+        IoError => return "refused"
+        Damaged => return "damaged"
+    }
+
+    Tree(pages, NoPage()).Put(Filled(Bytes(), key), Filled(Bytes(), value)) else {
+        Stopped => return "stopped"
+        IoError => return "refused"
+        Damaged => return "damaged"
+    }
+
+    pages.Write(Filled(Bytes(), page)) else {
+        Stopped => return "stopped"
+        IoError => return "refused"
+    }
+
+    return "fits"
+}
+
+// a look-up finds the first row of the tree of `KnownNodes`
+bool | IoError | Damaged Finds(Pages pages, PageRef root) {
+    value = Tree(pages, root).Get(KeyBytes(0L)) else {
+        Missing => return false
+    }
+
+    return value.Count == 20
+}
+
+// What memory knows of the pages of a tree, while a second store reads them: "" where it holds each to the form of a node at the first read alone, and what this
+// store wrote at none.
+string | Stopped | IoError | Damaged KnownNodes() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 256)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    for n in 0..<40 {
+        tree.Put(KeyBytes(long(n)), Filled(Bytes(), 20))
+    }
+
+    pages.Commit(tree.Save(), true)
+    root = pages.Current.Root
+    leaf = NodeAt(pages, root).ChildAt(0).Ref
+    if !pages.Look(root).IsNode || !pages.Look(leaf).IsNode {
+        return "a node that was written is not known as one"
+    }
+
+    second = Pages(TestDisk(disk.Held, Recorded()), 256)
+    second.Open()
+    if second.Look(root).IsNode || second.Look(leaf).IsNode {
+        return "a page is known as a node before a tree had it"
+    }
+
+    if Tree(second, root).From(Bytes(), 1).Count != 1 {
+        return "no row"
+    }
+
+    // a look-up holds a page to the form of a node once it finds it in memory, and not the one that it reads for its row
+    third = Pages(TestDisk(disk.Held, Recorded()), 256)
+    third.Open()
+    if !Finds(third, root) || third.Look(leaf).IsNode {
+        return "a page is held to the form of a node for one look"
+    }
+
+    if !Finds(third, root) || !third.Look(root).IsNode || !third.Look(leaf).IsNode {
+        return "a page that a look-up found in memory is not known as a node"
+    }
+
+    return second.Look(root).IsNode && second.Look(leaf).IsNode ? "" : "a page that a tree read is not known as a node"
+}
+
+// What memory says of a page that was known as a node, where it made way for others there, and where another content took its number: "" where that is not
+// known as a node.
+string | Stopped | IoError | Damaged KnownNoMore() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 256, CacheBytes: 1024L)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    for n in 0..<40 {
+        tree.Put(KeyBytes(long(n)), Filled(Bytes(), 20))
+    }
+
+    pages.Commit(tree.Save(), true)
+    root = pages.Current.Root
+    top = NodeAt(pages, root)
+    leaf = top.ChildAt(0).Ref
+    if Tree(pages, root).From(Bytes(), 1).Count != 1 || !pages.Look(leaf).IsNode || top.Count < 6 {
+        return "a node that a tree read is not known as one"
+    }
+
+    for i in 1..<top.Count {
+        pages.Look(top.ChildAt(i).Ref)
+    }
+
+    if pages.Look(leaf).IsNode {
+        return "a page that is read again is known as a node before a tree had it"
+    }
+
+    if Tree(pages, root).From(Bytes(), 1).Count != 1 || !pages.Look(leaf).IsNode {
+        return "a node that a tree read again is not known as one"
+    }
+
+    // the leaf goes with the change of a row of it, and its number is free once the disk has a state without it
+    changed = Tree(pages, root)
+    changed.Put(KeyBytes(0L), Filled(Bytes(), 21))
+    pages.Commit(changed.Save(), true)
+    // read once more through the state before that, so that memory has it as a node when its number goes to another content
+    if Tree(pages, root).From(Bytes(), 1).Count != 1 || !pages.Look(leaf).IsNode {
+        return "the leaf of the state before is not known as one"
+    }
+
+    pages.Commit(pages.Current.Root, true)
+    for n in 0..<40 {
+        r = pages.Write([1, 2, 3])
+        if r.Page == leaf.Page {
+            return pages.Look(r).IsNode ? "a page with another content is known as a node" : ""
+        }
+    }
+
+    return "the number of the leaf is not taken again"
+}
+
+test "a page that made way in memory, or has another content, is not known as a node" {
+    check((KnownNoMore() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+test "a page is held to the form of a node once for as long as it is in memory" {
+    check((KnownNodes() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+test "a key or a page that is too long breaks the contract" {
+    check(TakenOut(1000, 1000, 4096) == "fits")
+    check(TakenOut(1000, 1001, 4096) == "fits")
+    for size in [[1001, 0, 0], [0, 0, 4097]] {
+        said = attempt { TakenOut(size[0], size[1], size[2]) } else {
+            Crashed => "crashed"
+        }
+
+        check(said == "crashed")
+    }
+}

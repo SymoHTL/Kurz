@@ -1,0 +1,20 @@
+// expect: output
+// | value
+// | pick
+// | [1, 7]
+// rules: M12
+
+int Pick() {
+    print("pick")
+    return 1
+}
+
+int Value() {
+    print("value")
+    return 5
+}
+
+// each runs once, the value first, as in `xs[Pick()] = Value()`
+mut xs = [1, 2]
+xs[Pick()] += Value()
+print(xs)

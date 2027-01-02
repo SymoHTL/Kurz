@@ -1,0 +1,34 @@
+// expect: output
+// | 1 2 true
+// | Sub { N = 1, X = 2 }
+// | [Sub { N = 1, X = 2 }, Sub { N = 1, X = 2 }, Plain { N = 1 }]
+// | int 2
+// | string of 2
+// | plain 1
+// | true false false
+// | 9 2
+// rules: D6, D7, T19, D15, C4
+
+data Plain(int N)
+
+data Sub<U>(U X) : Plain
+
+string Which(Plain p) => match p {
+    Sub<int> s => "int {s.X}"
+    Sub<string> s => "string of {s.X.Bytes.Count + 1}"
+    else => "plain {p.N}"
+}
+
+a = Sub<int>(1, 2)
+b = Sub<string>(1, "2")
+print("{a.N} {a.X} {a == Sub<int>(1, 2)}")
+print(a)
+List<Plain> all = [a, b, Plain(1)]
+print(all)
+for p in all {
+    print(Which(p))
+}
+
+print("{all[0] == all[0]} {all[0] == all[1]} {all[1] == all[2]}") // the fields and their texts are alike, the types are not
+moved = a with { N = 9 }
+print("{moved.N} {moved.X}")

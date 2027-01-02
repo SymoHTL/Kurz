@@ -1,0 +1,56 @@
+// expect: output
+// | [outer]
+// | [outer, true]
+// | [outer, true, outer, true]
+// | null
+// | [outer, true]
+// rules: U71, U17
+
+// a call of the same chain that comes back into the actor finds `null` in the lent field, and what it puts there goes when the block ends without a crash
+actor Notes {
+    mut List<string>? notes = null
+
+    pub string Write(Friend other, bool asks, bool drops) {
+        me = this
+        return attempt lend notes {
+            mut all = notes ?? List<string>()
+            all.Add("outer")
+            if asks {
+                all.Add("{other.Ask(me)}")
+            }
+
+            if drops {
+                notes = null
+                return "null"
+            }
+
+            notes = all
+            return "[{string.Join(", ", all)}]"
+        } else {
+            Crashed c => "{c.Reason}"
+        }
+    }
+
+    pub bool Inner() {
+        was = notes == null
+        return attempt lend notes {
+            notes = ["inner"]
+            return was
+        } else {
+            Crashed => false
+        }
+    }
+}
+
+actor Friend {
+    pub bool Ask(Notes from) => from.Inner()
+}
+
+friend = spawn Friend()
+first = spawn Notes()
+print(first.Write(friend, false, false))
+fresh = spawn Notes()
+print(fresh.Write(friend, true, false))
+print(fresh.Write(friend, true, false))
+print(fresh.Write(friend, false, true))
+print(fresh.Write(friend, true, false))

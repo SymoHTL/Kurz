@@ -1,0 +1,33 @@
+// expect: output
+// | flushed
+// | invalid input: flush-opened-to-read
+// system: linux
+// rules: S31
+
+// what Linux gives a flush of a file opened to read, a success, and one of a FIFO, which has no place on a disk
+void | IoError | ExitError Run() {
+    File.WriteAll("flush-opened-to-read.txt", "abc".Bytes)
+    f = File.Open("flush-opened-to-read.txt")
+    f.FlushToDisk()
+    print("flushed")
+    f.Close()
+    File.Delete("flush-opened-to-read.txt")
+
+    if File.Exists("flush-opened-to-read") {
+        File.Delete("flush-opened-to-read")
+    }
+
+    Command.New("mkfifo").Arg("flush-opened-to-read").Status()
+    g = File.OpenOrCreate("flush-opened-to-read")
+    g.FlushToDisk() else {
+        IoError e => print(e)
+    }
+
+    g.Close()
+    File.Delete("flush-opened-to-read")
+}
+
+Run() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

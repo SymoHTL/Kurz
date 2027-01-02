@@ -1,0 +1,7 @@
+// expect: error unknown-name at 6
+// rules: X15
+
+mut tb = TextBuilder()
+// `Append` hands back nothing, as Rust's `push_str`, so nothing follows it
+tb.Append("a").Append("b")
+print(tb.ToString())

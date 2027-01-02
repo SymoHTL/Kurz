@@ -1,0 +1,19 @@
+// expect: output
+// | 99999
+// | freed
+// rules: R1
+
+// 100000 links, which a release that calls itself for each link ends with `stack-overflow` on a stack of 8 MiB; a million links
+// through maps take more than 512 MiB
+data M(int Value, Map<int, M> Rest)
+
+mut M head = M(0, Map<int, M>())
+for i in 1..<100000 {
+    mut rest = Map<int, M>()
+    rest[i] = head
+    head = M(i, rest)
+}
+
+print(head.Value)
+head = M(-1, Map<int, M>())
+print("freed")

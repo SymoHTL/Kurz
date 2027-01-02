@@ -1,0 +1,19 @@
+// expect: throws actor-gone at 19
+// threads: 1
+// rules: U26
+
+actor Counter per node on crash restart after 1ms max 1 in 1min {
+    mut int count = 0
+
+    pub void Fail() {
+        throw "counter fails"
+    }
+
+    pub int Get() => count
+}
+
+send Counter.Fail()
+send Counter.Fail()
+// one sender's messages run in the order it sent them (U5): the call waits behind both, and the crash of the second one passes the limit,
+// which ends the actor with the calls queued in it
+print(Counter.Get())

@@ -1,0 +1,80 @@
+// expect: output
+// | echo one
+// | echo two
+// | echo three
+// rules: U12
+
+// a server gives each connection that it accepts to an actor of its own, with `move`, and waits for the next one while that actor
+// serves it: the connection and the listener are held apart, so that the `move` of one ends no name of the other
+actor Talk {
+    pub void Serve(TcpStream client) {
+        mut into = Bytes()
+        client.Read(mut into, 64) else {
+            IoError e => return
+        }
+
+        client.Write("echo {string.FromUtf8Lossy(into)}".Bytes) else {
+            IoError e => return
+        }
+
+        client.Close() else {
+            IoError e => return
+        }
+    }
+}
+
+actor Door {
+    mut TcpListener? held = null
+
+    pub int Open() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return -1
+        }
+
+        held = listener
+        return listener.Port
+    }
+
+    pub void Run(int count) {
+        listener = held
+        if listener == null {
+            return
+        }
+
+        for i in 0..<count {
+            client = listener.Accept() else {
+                IoError e => return
+            }
+
+            talk = spawn Talk()
+            send talk.Serve(move client)
+        }
+    }
+}
+
+string Ask(int port, string said) {
+    stream = TcpStream.Connect("127.0.0.1:{port}") else {
+        IoError e => return "connect {e.Kind}"
+    }
+
+    stream.Write(said.Bytes) else {
+        IoError e => return "write {e.Kind}"
+    }
+
+    mut into = Bytes()
+    mut n = 1
+    while n > 0 {
+        n = stream.Read(mut into, 64) else {
+            IoError e => return "read {e.Kind}"
+        }
+    }
+
+    return string.FromUtf8Lossy(into)
+}
+
+door = spawn Door()
+open = door.Open()
+send door.Run(3)
+print(Ask(open, "one"))
+print(Ask(open, "two"))
+print(Ask(open, "three"))

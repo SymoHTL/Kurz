@@ -1,0 +1,461 @@
+// ---- the parts of a test build's machine code (section 2) ----------------------------------------------------------------------
+
+// A test build's module as several texts, which clang compiles beside one another into an object each and the linker puts together, split as the C#
+// compiler's `IrParts` splits its module: each part holds a run of the functions in their order, the runs of about one length, and the text alone
+// decides them. What a part names and another holds is declared in it, its own `internal` or `private` written `hidden` where it stands, a name the
+// linker knows and the executable does not give out. A global stands in the first part that names it. A string's bytes, but for one whose line is longer
+// than `CopiedText` bytes, and a function LLVM puts into each caller (`alwaysinline`) stand in every part that names them. The assembly of the runtime's
+// `naked` functions stands in the first part, and with it each function that calls what it defines (R12). The line tables of a part hold the nodes its
+// functions name.
+
+// The bytes of functions a part holds at most, on average, as the C# compiler has them (IrParts.Size, whose measurement stands there).
+long PartSize() => 8000000
+
+// The bytes of the line of a string up to which every part that names it holds it; a longer one, as a page the program takes in (S43), stands in the
+// executable once, as the C# compiler has it (IrParts.CopiedText).
+int CopiedText() => 4096
+
+// The bytes of functions a part of a program holds at most where the runtime is `rt`: a release build, a program whose text reaches across the module
+// (`whole`) and a program for another machine (section 2, issue K1256) stay one, as the C# compiler has them (`InParts`).
+long LargestPart(Runtime rt, bool whole) => rt.Build == "release" || whole || IsAimed(rt) ? long.MaxValue : PartSize()
+
+// What a line outside of the functions, or a function, is: a line every part holds, a type, a flag of the module or a named list of nodes; a line of
+// the first part alone, assembly at the module's level; a function declared alone, whose line the parts that name it hold; a string's bytes, and the
+// name a function counts under, which LLVM reads where it counts (Y26, issue K1358); a global; a function.
+enum IrPieceKind { Every, First, Declared, Copied, Global, Function }
+
+// A line or a function: its bytes from `Start` to `End`, its line's end with it, the part that holds it, -1 for a global no part named, whether each
+// part that names it holds a copy, whether a part names it that does not hold it, and the part that named it last.
+class IrPiece(IrPieceKind Kind, int Start, int End, bool Inlined, mut int Home, mut bool Shared, mut int Met)
+
+// The module read: its pieces in their order, the piece of each name, where each node of the metadata starts and ends and the part that named it last,
+// and for each part its pieces and its nodes.
+class IrPieces(Bytes Ir, mut List<IrPiece> All, mut Map<string, int> Named, mut List<int> NodeStart, mut List<int> NodeEnd, mut List<int> NodeMet, mut List<List<int>> Held, mut List<List<int>> Nodes)
+
+// The module's pieces, each in its part, and the count of the parts: one where the module's functions fit into one, whose text is the module.
+IrPieces PiecesOf(Bytes ir, long size) {
+    all = IrPieces(ir, List<IrPiece>(), Map<string, int>(), List<int>(), List<int>(), List<int>(), List<List<int>>(), List<List<int>>())
+    if ir.Count <= size {
+        return all
+    }
+
+    ReadPieces(all)
+    count = PlacePieces(all, size)
+    if count < 2 {
+        return all
+    }
+
+    for part in 0..<count {
+        ReachPieces(all, part)
+    }
+
+    RestPieces(all)
+    return all
+}
+
+// The count of the parts, 1 for a module that stays whole.
+int PartCount(IrPieces all) => all.Held.Count > 1 ? all.Held.Count : 1
+
+// The module's pieces, in no part.
+IrPieces PiecesRead(Bytes ir) {
+    all = IrPieces(ir, List<IrPiece>(), Map<string, int>(), List<int>(), List<int>(), List<int>(), List<List<int>>(), List<List<int>>())
+    ReadPieces(all)
+    return all
+}
+
+// Reads each line outside of the functions and each function, and what each defines or declares.
+void ReadPieces(IrPieces all) {
+    ir = all.Ir
+    define = "define ".Bytes
+    declare = "declare ".Bytes
+    assembly = "module asm ".Bytes
+    version = "module asm \".symver ".Bytes
+    bytes = " = private unnamed_addr constant [".Bytes
+    literal = " x i8] c\"".Bytes
+    counted = "@__profn_".Bytes
+    inlined = " alwaysinline".Bytes
+    mut at = 0
+    while at < ir.Count {
+        start = at
+        first = ir[start]
+        line = LineAfter(ir, start)
+        at = line
+        if first == 100 && Starts(ir, start, define) {
+            // a function ends at the first line that is `}` alone: each line inside of it is a label or starts with two spaces
+            while at < ir.Count && ir[at] != 125 {
+                at = LineAfter(ir, at)
+            }
+
+            at = LineAfter(ir, at)
+            DefinePiece(all, IrPiece(IrPieceKind.Function, start, at, HoldsWithin(ir, start, line, inlined), -1, false, -1))
+        } else if first == 64 {
+            name = EndOfName(ir, start)
+            copied = Starts(ir, start, counted) || (line - start <= CopiedText() && Starts(ir, name, bytes) && HoldsWithin(ir, name, line, literal))
+            DefinePiece(all, IrPiece(copied ? IrPieceKind.Copied : IrPieceKind.Global, start, line, false, -1, false, -1))
+        } else if first == 100 && Starts(ir, start, declare) {
+            DefinePiece(all, IrPiece(IrPieceKind.Declared, start, line, false, -1, false, -1))
+        } else if first == 33 && start + 1 < ir.Count && IsDigit(ir[start + 1]) {
+            node = int(NumberAt(ir, start + 1))
+            while all.NodeStart.Count <= node {
+                all.NodeStart.Add(-1)
+                all.NodeEnd.Add(-1)
+                all.NodeMet.Add(-1)
+            }
+
+            all.NodeStart[node] = start
+            all.NodeEnd[node] = line
+        } else if first != 10 && first != 13 {
+            // the version of a C function that LLVM calls (T18) stands in every part, and an object without the call passes over it
+            alone = Starts(ir, start, assembly) && !Starts(ir, start, version)
+            all.All.Add(IrPiece(alone ? IrPieceKind.First : IrPieceKind.Every, start, line, false, -1, false, -1))
+        }
+    }
+}
+
+// Adds a piece under the first name of its text, the one a function, a global or a declaration gives.
+void DefinePiece(IrPieces all, IrPiece piece) {
+    mut at = piece.Start
+    while all.Ir[at] != 64 {
+        at = at + 1
+    }
+
+    all.Named[NameAt(all.Ir, at)] = all.All.Count
+    all.All.Add(piece)
+}
+
+// Gives each function its part and gives the count of the parts. A function that names a symbol the module's assembly defines, which the emitter
+// declares `dso_local` and nothing else so (R12), goes to the first part.
+int PlacePieces(IrPieces all, long size) {
+    ir = all.Ir
+    mut long total = 0
+    mut own = Map<int, int>()
+    for i in 0..<all.All.Count {
+        p = all.All[i]
+        if p.Kind == IrPieceKind.Function {
+            total = total + p.End - p.Start
+        } else if p.Kind == IrPieceKind.Declared && Starts(ir, p.Start, "declare dso_local ".Bytes) {
+            own[i] = 1
+        }
+    }
+
+    count = (total + size - 1) / size
+    mut long before = 0
+    for p in all.All {
+        if p.Kind == IrPieceKind.Function {
+            p.Home = int(before * count / total)
+            before = before + p.End - p.Start
+            if own.Count > 0 && p.Home > 0 && NamesOne(all, p, own) {
+                p.Home = 0
+            }
+        }
+    }
+
+    return int(count)
+}
+
+// Whether a function names one of these pieces.
+bool NamesOne(IrPieces all, IrPiece piece, Map<int, int> which) {
+    ir = all.Ir
+    mut at = NextMark(ir, piece.Start, piece.End)
+    while at < piece.End {
+        if ir[at] == 64 {
+            named = all.Named[NameAt(ir, at)] ?? -1
+            if which.ContainsKey(named) {
+                return true
+            }
+
+            at = EndOfName(ir, at) - 1
+        }
+
+        at = NextMark(ir, at + 1, piece.End)
+    }
+
+    return false
+}
+
+// Reads what the functions of a part name, and what the globals name that stand in it for that.
+void ReachPieces(IrPieces all, int part) {
+    mut held = List<int>()
+    mut nodes = List<int>()
+    for i in 0..<all.All.Count {
+        p = all.All[i]
+        if p.Kind == IrPieceKind.Function && p.Home == part && !p.Inlined {
+            TakePiece(all, i, part, mut held, mut nodes)
+        } else if p.Kind == IrPieceKind.Every && all.Ir[p.Start] == 33 {
+            // the compile unit, whose file stands with it, and the flags
+            NamesOf(all, p.Start, p.End, part, null, mut nodes)
+        }
+    }
+
+    all.Held.Add(held)
+    all.Nodes.Add(nodes)
+}
+
+// The globals no function names, LLVM's own lists and the maps of a coverage among them, stand in the first part.
+void RestPieces(IrPieces all) {
+    mut held = all.Held[0]
+    mut nodes = all.Nodes[0]
+    for i in held {
+        p = all.All[i]
+        p.Met = 0
+    }
+
+    for node in nodes {
+        all.NodeMet[node] = 0
+    }
+
+    for i in 0..<all.All.Count {
+        p = all.All[i]
+        if p.Kind == IrPieceKind.Global && p.Home < 0 {
+            p.Home = 0
+            TakePiece(all, i, 0, mut held, mut nodes)
+        }
+    }
+
+    all.Held[0] = held
+    all.Nodes[0] = nodes
+}
+
+// The pieces a piece's text names that wait to be read.
+class Waiting(mut List<int> Pieces)
+
+// A part names a piece: the first time, what the piece's own text names is read where the part holds that text.
+void TakePiece(IrPieces all, int piece, int part, mut List<int> held, mut List<int> nodes) {
+    waiting = Waiting([piece])
+    mut next = 0
+    while next < waiting.Pieces.Count {
+        i = waiting.Pieces[next]
+        next = next + 1
+        p = all.All[i]
+        if p.Met == part {
+            continue
+        }
+
+        p.Met = part
+        held.Add(i)
+        if p.Kind == IrPieceKind.Global && p.Home < 0 {
+            p.Home = part
+        }
+
+        if p.Kind == IrPieceKind.Declared || p.Kind == IrPieceKind.Copied {
+            continue
+        }
+
+        if p.Home != part && !p.Inlined {
+            p.Shared = true
+            continue
+        }
+
+        NamesOf(all, p.Start, p.End, part, waiting, mut nodes)
+    }
+}
+
+// Reads the names and the nodes a piece of the text holds: the pieces of the names onto `waiting`, the nodes with those they name into the part.
+void NamesOf(IrPieces all, int start, int end, int part, Waiting? waiting, mut List<int> nodes) {
+    ir = all.Ir
+    mut at = NextMark(ir, start, end)
+    while at < end {
+        if ir[at] == 64 {
+            if waiting != null {
+                named = all.Named[NameAt(ir, at)] ?? -1
+                if named >= 0 && all.All[named].Met != part {
+                    waiting.Pieces.Add(named)
+                }
+            }
+
+            at = EndOfName(ir, at) - 1
+        } else if at + 1 < end && IsDigit(ir[at + 1]) {
+            node = int(NumberAt(ir, at + 1))
+            if node < all.NodeStart.Count && all.NodeStart[node] >= 0 && all.NodeMet[node] != part {
+                all.NodeMet[node] = part
+                nodes.Add(node)
+                NamesOf(all, all.NodeStart[node], all.NodeEnd[node], part, null, mut nodes)
+            }
+        }
+
+        at = NextMark(ir, at + 1, end)
+    }
+}
+
+// The text of a part, in the order of the module.
+Bytes PartText(IrPieces all, int part) {
+    ir = all.Ir
+    for i in all.Held[part] {
+        p = all.All[i]
+        p.Met = part
+    }
+
+    mut text = Bytes()
+    for p in all.All {
+        held = p.Met == part
+        mine = p.Inlined ? held : p.Home == part
+        if p.Kind == IrPieceKind.Every || (p.Kind == IrPieceKind.First && part == 0) || (held && (p.Kind == IrPieceKind.Declared || p.Kind == IrPieceKind.Copied)) {
+            text.AddRange(ir[p.Start..<p.End])
+        } else if p.Kind == IrPieceKind.Global && mine {
+            PartLinked(mut text, ir, p, EndOfName(ir, p.Start) + 3)
+        } else if p.Kind == IrPieceKind.Function && mine {
+            PartLinked(mut text, ir, p, p.Start + 7)
+        } else if p.Kind == IrPieceKind.Global && held {
+            // a pointer to it is all a part reads, whatever its type. The declaration says `dso_local` and not `hidden`: LLVM writes a hidden name into the
+            // object where no code is left that reads it, with no type, which the linker refuses beside a thread's global. A thread's global is declared
+            // one, by the model its definition has
+            text.AddRange(ir[p.Start..<EndOfName(ir, p.Start)])
+            text.AddRange(" = external dso_local {ThreadWord(ir, p)}global i8\n".Bytes)
+        } else if p.Kind == IrPieceKind.Function && held {
+            own = OwnWord(ir, p.Start + 7)
+            text.AddRange((own > 0 ? "declare dso_local " : "declare ").Bytes)
+            text.AddRange(ir[p.Start + 7 + own..<SignatureEnd(ir, p.Start)])
+            text.Add(byte(10))
+        }
+    }
+
+    mut nodes = all.Nodes[part]
+    nodes.Sort()
+    for node in nodes {
+        text.AddRange(ir[all.NodeStart[node]..<all.NodeEnd[node]])
+    }
+
+    return text
+}
+
+// The text of a piece its part holds, its linkage word at `at`, `hidden` in its place where another part names it.
+void PartLinked(mut Bytes text, Bytes ir, IrPiece p, int at) {
+    own = p.Shared && !p.Inlined ? OwnWord(ir, at) : 0
+    if own == 0 {
+        text.AddRange(ir[p.Start..<p.End])
+        return
+    }
+
+    text.AddRange(ir[p.Start..<at])
+    text.AddRange("hidden ".Bytes)
+    text.AddRange(ir[at + own..<p.End])
+}
+
+// The length of the word at `at` that makes a symbol its object's own, with the space after it, 0 where none stands there.
+int OwnWord(Bytes ir, int at) {
+    if Starts(ir, at, "internal ".Bytes) {
+        return 9
+    }
+
+    return Starts(ir, at, "private ".Bytes) ? 8 : 0
+}
+
+// Where the parameters of the function at `start` end, their closing parenthesis with them.
+int SignatureEnd(Bytes ir, int start) {
+    mut at = start
+    while ir[at] != 64 {
+        at = at + 1
+    }
+
+    at = EndOfName(ir, at)
+    mut depth = 0
+    while at < ir.Count {
+        b = ir[at]
+        at = at + 1
+        if b == 34 {
+            while ir[at] != 34 {
+                at = at + 1
+            }
+
+            at = at + 1
+        } else if b == 40 {
+            depth = depth + 1
+        } else if b == 41 {
+            depth = depth - 1
+            if depth == 0 {
+                return at
+            }
+        }
+    }
+
+    return at
+}
+
+// Where the next `@` or `!` stands from `at` on that is no part of a text in quotes, in which a quote is written \22; `end` where none does.
+int NextMark(Bytes ir, int at, int end) {
+    mut i = at
+    while i < end {
+        b = ir[i]
+        if b == 64 || b == 33 {
+            return i
+        }
+
+        i = i + 1
+        if b == 34 {
+            while i < end && ir[i] != 34 {
+                i = i + 1
+            }
+
+            i = i + 1
+        }
+    }
+
+    return end
+}
+
+// The name behind the `@` at `at`, without the quotes it can stand in.
+string NameAt(Bytes ir, int at) {
+    end = EndOfName(ir, at)
+    quoted = at + 1 < ir.Count && ir[at + 1] == 34
+    return string.FromUtf8Lossy(quoted ? ir[at + 2..<end - 1] : ir[at + 1..<end])
+}
+
+// Where the name ends whose `@` stands at `at`.
+int EndOfName(Bytes ir, int at) {
+    mut end = at + 1
+    if end < ir.Count && ir[end] == 34 {
+        end = end + 1
+        while end < ir.Count && ir[end] != 34 {
+            end = end + 1
+        }
+
+        return end + 1
+    }
+
+    while end < ir.Count && InIrName(ir[end]) {
+        end = end + 1
+    }
+
+    return end
+}
+
+// The word that gives each thread a global of its own, with its model where one stands behind it, `thread_local(localexec)`, and the space after
+// it; "" for a global of the process. It stands before the word `global` or `constant`, so that a text's bytes are not read.
+string ThreadWord(Bytes ir, IrPiece p) {
+    mut at = EndOfName(ir, p.Start) + 3
+    while at < p.End && !Starts(ir, at, "global ".Bytes) && !Starts(ir, at, "constant ".Bytes) {
+        mut end = at
+        while end < p.End && ir[end] != 32 {
+            end = end + 1
+        }
+
+        if Starts(ir, at, "thread_local".Bytes) && end < p.End {
+            return string.FromUtf8Lossy(ir[at..end])
+        }
+
+        at = end + 1
+    }
+
+    return ""
+}
+
+// Where the line after the one of `at` starts.
+int LineAfter(Bytes ir, int at) {
+    mut end = at
+    while end < ir.Count && ir[end] != 10 {
+        end = end + 1
+    }
+
+    return end < ir.Count ? end + 1 : end
+}
+
+// Whether bytes stand between two places of a text.
+bool HoldsWithin(Bytes ir, int start, int end, Bytes what) {
+    for i in start..<end - what.Count + 1 {
+        if ir[i] == what[0] && Starts(ir, i, what) {
+            return true
+        }
+    }
+
+    return false
+}

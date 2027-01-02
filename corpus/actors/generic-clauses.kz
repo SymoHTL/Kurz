@@ -1,0 +1,41 @@
+// expect: output
+// | b
+// | 2
+// | CallTimeout
+// rules: T19, U1, U41, U46, U67
+
+actor Queue<T: Crosses>(mut List<T> Items) {
+    pub void Put(T item) {
+        Items.Add(item)
+    }
+
+    pub T Take() within 60s when Items.Count > 1 => Items[Items.Count - 1]
+    pub T Soon() within 50ms when Items.Count > 9 => Items[0]
+
+    pub int Count(int more = 0) => Items.Count + more
+}
+
+// while it sleeps, something is left to run that could make a condition `true`
+actor Sleeper {
+    pub void Nap() => Environment.Sleep(5s)
+}
+
+// the condition is `false` until the second statement's message is through: the first one's waits for it where it comes first
+words = spawn Queue(["a"])
+parallel {
+    taken = words.Take()
+    words.Put("b")
+}
+
+print(taken)
+print(words.Count())
+
+// no message makes this one's condition `true`, so that its bound ends the call
+sleeper = spawn Sleeper()
+send sleeper.Nap()
+late = attempt {
+    return words.Soon()
+} else {
+    Crashed c => "{c.Reason.Kind}"
+}
+print(late)

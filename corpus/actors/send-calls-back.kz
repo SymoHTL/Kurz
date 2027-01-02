@@ -1,0 +1,32 @@
+// expect: output
+// | 50
+// rules: U6, U17
+
+// a message that a `send` of another message brought works in a branch of the chain, and a call that comes back in that branch gets in
+actor A(B Other) {
+    mut int saved = 0
+
+    pub void Save(int n) {
+        saved = n
+        print(Other.Check(this))
+    }
+
+    pub int Load() => saved
+}
+
+actor B {
+    pub int Check(A x) => x.Load() * 10
+}
+
+actor Root(A To) {
+    pub void Start() {
+        send To.Save(5)
+    }
+}
+
+first = spawn A(spawn B())
+root = spawn Root(first)
+root.Start()
+
+// runs after `Save`, in a chain of its own
+first.Load()

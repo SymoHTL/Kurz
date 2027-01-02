@@ -1,0 +1,14 @@
+// expect: output
+// | -1
+// allow: raw native
+// system: linux
+// rules: R16
+
+// the runtime declares `close` with an `int`, which no program sees, and the program's own call passes the `long` it declares
+extern "C" {
+    int close(long fd)
+}
+
+raw {
+    print(close(-1))
+}

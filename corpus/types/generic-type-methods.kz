@@ -1,0 +1,38 @@
+// expect: output
+// | 1
+// | a
+// | a
+// | Pair { First = 7, Second = a }
+// | true
+// | 2
+// | x
+// | y
+// rules: T19
+
+data Pair<A, B>(A First, B Second) {
+    pub A Left() => First
+
+    pub Pair<B, A> Swap() => Pair(Second, First)
+
+    pub B Right() => Swap().Left()
+
+    pub mut void Set(A first) {
+        First = first
+    }
+
+    pub List<Pair<A, B>> Twice() => [this, this]
+}
+
+data Line(Pair<int, string> Of, List<Pair<string, bool>> More)
+
+mut line = Line(Pair(1, "a"), [Pair("x", true), Pair("y", false)])
+print(line.Of.Left())
+print(line.Of.Swap().Left())
+print(line.Of.Right())
+line.Of.Set(7)
+print(line.Of)
+print(line.More[0].Swap().Left())
+print(line.Of.Twice().Count)
+for p in line.More {
+    print(p.Left())
+}

@@ -1,0 +1,16 @@
+// expect: output
+// | test "adds" ... ok
+// | test "counts" ... ok
+// | 2 tests: 2 passed, 0 failed, 0 not run
+// command: test
+// rules: Y18, Y27
+
+// a test's tags and its own bound of time stand after its name in any order, each once, and a run that picks no tag runs every test
+test "adds" tags fast, unit {
+    check 1 + 1 == 2
+}
+
+test "counts" within 10s tags slow {
+    names = ["a", "b"]
+    check names.Count == 2
+}

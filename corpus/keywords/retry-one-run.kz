@@ -1,0 +1,21 @@
+// expect: output
+// | work 3
+// | 30
+// rules: J14
+
+// a count of 1 runs the body once, and where that run gives no `Crashed` its value stands
+int Work(int k) {
+    print("work {k}")
+    if k < 3 {
+        throw "fail {k}"
+    }
+
+    return k * 10
+}
+
+x = retry 1 {
+    Work(3)
+} else {
+    -1
+}
+print(x)

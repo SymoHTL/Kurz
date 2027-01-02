@@ -1,0 +1,34 @@
+// expect: output
+// | 7
+// | 9
+// | 2 1
+// | 2 3
+// rules: U12, T19
+
+// a loop in generic code hands the items of its own list on with `move`
+class Node(string Name, mut int Count)
+
+int Eat(move Node it) => it.Count
+
+int Sum<T>(T x, int n) {
+    all = [Node("a", n), Node("b", n + 1)]
+    mut sum = 0
+    for a in all {
+        sum = sum + Eat(move a)
+    }
+
+    return sum
+}
+
+int Size(move string s) => s.Bytes.Count
+
+void Each<T>(List<T> all) {
+    texts = ["a", "bcd"]
+    for t in texts {
+        print("{all.Count} {Size(move t)}")
+    }
+}
+
+print(Sum("x", 3))
+print(Sum(1, 4))
+Each(["x", "y"])

@@ -1,0 +1,729 @@
+// ---- what a lambda gives the type parameters of a call (T27, F7) --------------------------------------------------------------
+
+// T27: the type a lambda gives the type parameter `Of`, `Literal` where the body gives literals alone, which take the type another lambda gives.
+data LambdaGift(string Of, Type Type, bool Literal)
+
+// E1, M11: why the body of a lambda gives nothing, its first error or the `null` it gives alone, and the lambda's result as the parameter writes
+// it: the error of the call where nothing else gives that result a type.
+data BodyFault(string Result, Fail Error)
+
+// F11: a written type without the parentheses around it, which a function type has before a `?` and as a case of a union.
+string InnerWritten(string written) => written.StartsWith("(") && written.EndsWith(")") ? written.Substring(1, written.Bytes.Count - 2) : written
+
+// T27, F11: the parameters' types and after them the result's, as the function writes them, of the parameter of a call that the argument is
+// given to, where the argument is a lambda with as many parameters; none for any other argument.
+List<string> LambdaParts(Expr x, string written) {
+    mut parts = List<string>()
+    match x {
+        Lambda l => {
+            type = NotNullWritten(written)
+            if type.StartsWith("f(") && FunctionParts(type).Count == l.Params.Count + 1 {
+                parts = FunctionParts(type)
+            }
+        }
+        else => parts = List<string>()
+    }
+
+    return parts
+}
+
+// N1: a written type without its `?` and the brackets around it, and a union of several cases as it is.
+string NotNullWritten(string written) => Cases(written).Count == 1 ? InnerWritten(written.EndsWith("?") ? written.Substring(0, written.Bytes.Count - 1) : written) : written
+
+// J5, T27: whether a value is a lambda whose slot has no function type, `(int x) => 1` for `<K a>`, or a list that holds one at an item of no function
+// type. It gives the type slot nothing, as such an argument gives a type parameter of a call nothing (issue K1461).
+bool LambdaWithoutFunction(Expr x, string written) {
+    if IsLambda(x) {
+        return !NotNullWritten(written).StartsWith("f(")
+    }
+
+    if IsListLiteral(x) {
+        list = ListIn(written)
+        item = list == "" ? written : list.Substring(5, list.Bytes.Count - 6)
+        for i in ItemsOf(x) {
+            if LambdaWithoutFunction(Unmarked(i), item) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// T27, F11: how many of the parts are parameters' types, all but the last, and none where there are none.
+int Taken(List<string> parts) => parts.Count == 0 ? 0 : parts.Count - 1
+
+// T27: the type parameters of the function that nothing gave a type.
+List<string> OpenIn(Generic g, Map<string, string> bound) {
+    mut open = List<string>()
+    for t in g.Types {
+        if !bound.ContainsKey(t) {
+            open.Add(t)
+        }
+    }
+
+    return open
+}
+
+// T27: a written type with the types known for its type parameters in their places, a union among them in parentheses.
+string KnownIn(string written, Map<string, string> bound) {
+    mut out = ""
+    mut word = List<byte>()
+    for b in written.Bytes {
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || b == 95 || (b >= 97 && b <= 122) || b >= 128 {
+            word.Add(b)
+        } else {
+            out = "{out}{KnownWord(string.FromUtf8Lossy(word), bound)}{string.FromUtf8Lossy([b])}"
+            word = List<byte>()
+        }
+    }
+
+    return "{out}{KnownWord(string.FromUtf8Lossy(word), bound)}"
+}
+
+string KnownWord(string word, Map<string, string> bound) {
+    known = bound[word] ?? word
+    return Cases(known).Count > 1 ? "({known})" : known
+}
+
+// T27: a type parameter of the function that is called in a form of its own, by a sign that stands in no name. In a function that calls itself a
+// known type can name the type parameter of the function around the call, by the same word as the open one (issue 45).
+string OwnForm(string t) => "{t}′"
+
+List<string> OwnForms(List<string> open) {
+    mut apart = List<string>()
+    for t in open {
+        apart.Add(OwnForm(t))
+    }
+
+    return apart
+}
+
+// T27: a written type with the types known for its type parameters in their places, and each one that is open in its own form (`OwnForm`).
+string WithOpen(string written, Map<string, string> bound, List<string> open) {
+    mut known = Map<string, string>()
+    for t, type in bound {
+        known[t] = type
+    }
+
+    for t in open {
+        known[t] = OwnForm(t)
+    }
+
+    return KnownIn(written, known)
+}
+
+// T27, D6: binds each type parameter to the one type that what the lambdas gave it has, one that others derive from among them (AllAre), and that
+// of literals (LiteralBoth) where nothing else gave it one; two that differ are `cannot-infer`.
+void | Fail SettleGifts(Emit e, Call c, Generic g, mut Map<string, string> bound, List<LambdaGift> gifts) {
+    for t in OpenIn(g, bound) {
+        mut types = List<Type>()
+        mut literal = List<Type>()
+        mut fixed = NoType()
+        mut differ = false
+        for x in gifts {
+            if x.Of == t && x.Literal {
+                literal.Add(x.Type)
+                fixed = LiteralBoth(fixed, x.Type)
+                differ = differ || fixed == NoType()
+            } else if x.Of == t {
+                types.Add(x.Type)
+            }
+        }
+
+        if types.Count > 0 {
+            fixed = CommonOf(e, types)
+            differ = fixed == NoType()
+        }
+
+        if differ {
+            return types.Count > 0 ? GiftsDiffer(e, c, g, t, types, false) : GiftsDiffer(e, c, g, t, literal, true)
+        }
+
+        if fixed != NoType() {
+            bound[t] = Argument(e, fixed, c.Line)
+        }
+    }
+}
+
+// T27, F7: two lambdas that give one type parameter two types, by a text that names the first type and the first that differs from it.
+Fail GiftsDiffer(Emit e, Call c, Generic g, string t, List<Type> types, bool literal) {
+    if IsUse(g) {
+        return TwoTypes(c.Line)
+    }
+
+    mut other = NoType()
+    for x in types {
+        both = literal ? LiteralBoth(types[0], x) : CommonOf(e, [types[0], x])
+        if other == NoType() && both == NoType() {
+            other = x
+        }
+    }
+
+    if other == NoType() {
+        other = types[types.Count - 1]
+    }
+
+    return NotInferable(c.Line, ": the lambdas give `{t}` {Article(types[0])} and {Article(other)}; write the type arguments")
+}
+
+// T27, F7: a call that gives a type parameter nothing, by a text that names the lambda's parameter that waits for it, `Twice(x => x)`, where one
+// does, with the two ways out.
+Fail Ungiven(Emit e, Call c, Generic g, List<int> places, string t) {
+    for k in 0..<c.Args.Count {
+        parts = LambdaParts(Unmarked(c.Args[k]), TypeName(g.Of.Params[places[k]].Type))
+        match Unmarked(c.Args[k]) {
+            Lambda l => {
+                for i in 0..<Taken(parts) {
+                    if l.Params[i].Type == NoType() && NamesType(parts[i], t) {
+                        return NotInferable(c.Line, ": nothing gives `{t}`, which the lambda's parameter `{l.Params[i].Id}` takes its type from; write the parameter's type or the type arguments")
+                    }
+                }
+            }
+            else => {
+            }
+        }
+    }
+
+    failed = CannotInfer(e, c, g)
+    return failed.Id == "cannot-infer" ? GivenNothing(e, c, g, places, t, failed) : failed
+}
+
+// J5, T27, M11: the first argument that gives the type parameter `t` nothing, by a text that names both, `[]` in the place of a list by its own; that of
+// a use by a text that names the keyword and the slot (SlotUngiven); else `failed`, which names the function alone.
+Fail GivenNothing(Emit e, Call c, Generic g, List<int> places, string t, Fail failed) {
+    if IsUse(g) {
+        return SlotUngiven(e, c, g, places, t)
+    }
+
+    for k in 0..<c.Args.Count {
+        x = Unmarked(c.Args[k])
+        type = g.Of.Params[places[k]].Type
+        if IsLambda(x) || !NamesType(TypeName(type), t) {
+            continue
+        }
+
+        if IsListLiteral(x) && ItemsOf(x).Count == 0 {
+            return Fail(LineOf(x), "cannot-infer", "`[]` has no item type, and no list type stands where it does: `List<int> xs = []` (M11, T27)")
+        }
+
+        own = WeighedType(e, x)
+        if own != NoType() {
+            return NotInferable(c.Line, ": argument {k + 1} is {Article(own)} where {Article(type)} is required, and gives `{t}` nothing")
+        }
+    }
+
+    return failed
+}
+
+// J5, T27, M11: a use of a keyword whose values give its type slot `t` nothing, by the first value of a type that does not fit its slot's, else by a lambda
+// whose slot has no function type, else by what `[]` and `null` are, which have no type to give.
+Fail SlotUngiven(Emit e, Call c, Generic g, List<int> places, string t) {
+    word = UsedWord(g)
+    for k in 0..<c.Args.Count {
+        x = Unmarked(c.Args[k])
+        slot = g.Of.Params[places[k]]
+        if IsLambda(x) || !NamesType(TypeName(slot.Type), t) || NullAmong(x) {
+            continue
+        }
+
+        own = WeighedType(e, x)
+        if own != NoType() && own != NullType() {
+            return Fail(c.Line, "cannot-infer", "the value of the expression slot `{slot.Id}` of this use of `{word}` is {Article(own)} where {Article(slot.Type)} is required, and gives the type slot `{t}` nothing: give the slot a value of a type that fits (J5, T27)")
+        }
+    }
+
+    for k in 0..<c.Args.Count {
+        written = TypeName(g.Of.Params[places[k]].Type)
+        if NamesType(written, t) && LambdaWithoutFunction(Unmarked(c.Args[k]), written) {
+            return Fail(c.Line, "cannot-infer", "no expression slot of this use of `{word}` gives its type slot `{t}` a type, since a lambda gives none where the slot has no function type, and a use writes none: give a slot whose type names `{t}` a value of a type, a variable that holds the function among them (J5, T27)")
+        }
+    }
+
+    return Fail(c.Line, "cannot-infer", "no expression slot of this use of `{word}` gives its type slot `{t}` a type, since `[]` and `null` give none, alone or in a list, and a use writes none: give a slot whose type names `{t}` a value of a type, a list with an item of a type or a value that is not `null` (J5, T27, M11)")
+}
+
+// T27, D6: the first of the types that each of them is or derives from, `NoType()` with none.
+Type CommonOf(Emit e, List<Type> types) {
+    for one in types {
+        if AllAre(e, types, one) {
+            return one
+        }
+    }
+
+    return NoType()
+}
+
+// T27, F7: the types a lambda writes for its parameters, `(int x) => ...`, give the type parameters that no argument with a type of its own gives,
+// before the literals.
+void | Fail WrittenLambdas(Emit e, Call c, Generic g, List<int> places, mut Map<string, string> bound) {
+    mut gifts = List<LambdaGift>()
+    for k in 0..<c.Args.Count {
+        parts = LambdaParts(Unmarked(c.Args[k]), TypeName(g.Of.Params[places[k]].Type))
+        open = OpenIn(g, bound)
+        match Unmarked(c.Args[k]) {
+            Lambda l => {
+                for i in 0..<Taken(parts) {
+                    if l.Params[i].Type != NoType() && NamesAny(parts[i], open) {
+                        type = Resolve(e, l.Params[i].Type, l.Params[i].Line)
+                        gifts.AddRange(GiftsOf(e, open, WithOpen(PartType(parts[i]), bound, open), type, false))
+                    }
+                }
+            }
+            else => {
+            }
+        }
+    }
+
+    SettleGifts(e, c, g, mut bound, gifts)
+}
+
+// T27: what a value of the type in a position (WithOpen) gives the type parameters that are open; a position that contradicts itself gives nothing, and the
+// lambda's reading under its parameter's type says what does not fit.
+List<LambdaGift> GiftsOf(Emit e, List<string> open, string written, Type type, bool literal) {
+    mut gifts = List<LambdaGift>()
+    mut got = Map<string, string>()
+    if Unify(e, OwnForms(open), mut got, written, type) {
+        for t in open {
+            if got.ContainsKey(OwnForm(t)) {
+                gifts.Add(LambdaGift(t, KeyType(e, got[OwnForm(t)] ?? ""), literal))
+            }
+        }
+    }
+
+    return gifts
+}
+
+// T27, F7: the lambdas of a call, after its other arguments (section 4): each whose parameters' types are known is read with them, and the type
+// of what its body gives binds the type parameters of its result; what one gives can be the parameter of another, so they are read in rounds, in
+// whatever order they stand, as the C# checker's `InferResults`. What literals alone give waits until no type of a value completes another
+// lambda, and fixes first a type parameter that no lambda still unread gives: in `G(() => k, x => x, () => 5)` the `5` takes the type of `k`.
+// What their bodies' readings keep (LambdaBodies) is asked for again only while the call stands, so a call in no lambda starts with nothing kept.
+void | Fail LambdaResults(Emit e, Call c, Generic g, List<int> places, mut Map<string, string> bound, bool direct) {
+    if !e.Graph.Inside {
+        bodies = e.Bodies
+        bodies.Kept = Map<string, List<BodyRead>>()
+    }
+
+    mut read = List<int>()
+    mut faults = List<BodyFault>()
+    mut waiting = List<LambdaGift>()
+    mut more = true
+    while more {
+        more = false
+        mut gifts = List<LambdaGift>()
+        open = OpenIn(g, bound)
+        for k in 0..<c.Args.Count {
+            parts = LambdaParts(Unmarked(c.Args[k]), TypeName(g.Of.Params[places[k]].Type))
+            mut waits = parts.Count == 0 || HasNumber(read, k) || !NamesAny(parts[parts.Count - 1], open)
+            for i in 0..<Taken(parts) {
+                waits = waits || NamesAny(parts[i], open)
+            }
+
+            if !waits {
+                read.Add(k)
+                more = true
+                match Unmarked(c.Args[k]) {
+                    Lambda l => gifts.AddRange(BodyGifts(e, l, parts, bound, open, mut faults))
+                    else => {
+                    }
+                }
+            }
+        }
+
+        mut values = List<LambdaGift>()
+        for x in gifts {
+            if x.Literal {
+                waiting.Add(x)
+            } else {
+                values.Add(x)
+            }
+        }
+
+        SettleGifts(e, c, g, mut bound, values)
+        if !more {
+            literals = LiteralsLeft(c, g, places, read, waiting, OpenIn(g, bound))
+            SettleGifts(e, c, g, mut bound, literals)
+            more = literals.Count > 0
+        }
+    }
+
+    left = OwnForms(OpenIn(g, bound))
+    for x in faults {
+        if NamesAny(x.Result, left) {
+            // issue 45: a function that is weighed among others is left out for its own error, whichever it is
+            misfit = direct ? MisfitAmong(e, c.Args, PlacesWant(e, c, g, places, bound)) : Fail(0, "", "")
+            return misfit.Line > 0 ? misfit : x.Error
+        }
+    }
+}
+
+// T27: the type of each argument's place with the types known so far, `NoType()` for one that names a type parameter that is open.
+List<Type> PlacesWant(Emit e, Call c, Generic g, List<int> places, Map<string, string> bound) {
+    mut known = e.Bound
+    for t, type in bound {
+        known[t] = type
+    }
+
+    open = OpenIn(g, bound)
+    mut wanted = List<Type>()
+    for k in 0..<c.Args.Count {
+        written = TypeName(g.Of.Params[places[k]].Type)
+        mut type = NoType()
+        if !NamesAny(written, open) {
+            match KnownType(e, written, known, c.Line) {
+                Type found => type = found
+                Fail => type = NoType()
+            }
+        }
+
+        wanted.Add(type)
+    }
+
+    return wanted
+}
+
+// T27: what literals gave the type parameters that are open: of those that no lambda still unread can give a type, where there is one, else of all.
+List<LambdaGift> LiteralsLeft(Call c, Generic g, List<int> places, List<int> read, List<LambdaGift> waiting, List<string> open) {
+    mut left = List<LambdaGift>()
+    mut free = List<LambdaGift>()
+    for x in waiting {
+        mut given = false
+        for k in 0..<c.Args.Count {
+            parts = LambdaParts(Unmarked(c.Args[k]), TypeName(g.Of.Params[places[k]].Type))
+            given = given || (parts.Count > 0 && !HasNumber(read, k) && NamesAny(parts[parts.Count - 1], [x.Of]))
+        }
+
+        if Has(open, x.Of) {
+            left.Add(x)
+            if !given {
+                free.Add(x)
+            }
+        }
+    }
+
+    return free.Count > 0 ? free : left
+}
+
+// T27, L17, F7: whether a literal takes the type of a value: an integer takes that of every number, whose reading says where it does not fit, one
+// with a fraction that of every number but an integer, and any other literal the type it goes to; a type that may be `null` as the one under it (N1).
+bool LiteralTakes(Emit e, Type literal, Type type) {
+    held = IsNullable(e, type) ? NonNull(e, type) : type
+    return (IsNumberType(literal) && IsNumberType(held) && (IsInteger(literal) || !IsInteger(held))) || Assignable(e, literal, type)
+}
+
+// N1, D9: whether a result written so takes a `null`: a nullable type, or a union whose success is one.
+bool TakesNull(string written) {
+    cases = Cases(written)
+    return Has(cases, "null") || cases[0].EndsWith("?")
+}
+
+// F7, T27: what the body of a lambda gives the type parameters that are open, from a reading of it with its parameters' types (BodyReading): of
+// the values its `return`s give (Gave) the type they have together, that of the first where a later one differs, a literal's where it does not take
+// the type of the ones after it, which is the error of its line in the reading that stands. A body that gave nothing is one of the `faults`, by its
+// own error, or by its `null` where the result takes none (N6).
+List<LambdaGift> | Fail BodyGifts(Emit e, Lambda l, List<string> parts, Map<string, string> bound, List<string> open, mut List<BodyFault> faults) {
+    // T19: the type of the value may name a type parameter of the code around the call, from which the method's own stand apart (OwnBound)
+    mut known = e.Bound
+    for t, type in bound {
+        known[t] = type
+    }
+
+    mut taken = List<Type>()
+    for i in 0..<Taken(parts) {
+        taken.Add(KnownType(e, PartType(parts[i]), known, l.Line))
+    }
+
+    result = WithOpen(parts[parts.Count - 1], bound, open)
+    returns = OutcomesOf(e, result, OwnForms(open), l.Line)
+    read = BodyReading(e, Worded(l, parts), taken, returns)
+    mut gave = List<Value>()
+    for v in read.Gave {
+        gave.Add(v with { Type = MadeAgain(e, v.Type, l.Line) })
+    }
+
+    mut given = List<LambdaGift>()
+    for v in gave {
+        given.AddRange(GiftsOf(e, open, result, v.Type, v.Ir == "literal"))
+    }
+
+    mut gifts = List<LambdaGift>()
+    for t in open {
+        mut types = List<Type>()
+        mut fixed = NoType()
+        mut first = NoType()
+        mut differ = false
+        mut led = false
+        for x in given {
+            if x.Of == t && !x.Literal {
+                types.Add(x.Type)
+            } else if x.Of == t && !differ {
+                led = led || types.Count == 0
+                first = first == NoType() ? x.Type : first
+                fixed = LiteralBoth(fixed, x.Type)
+                differ = fixed == NoType()
+            }
+        }
+
+        common = types.Count > 0 ? CommonOf(e, types) : NoType()
+        own = common == NoType() && types.Count > 0 ? types[0] : common
+        if own != NoType() && (!led || LiteralTakes(e, first, own)) {
+            gifts.Add(LambdaGift(t, own, false))
+        } else if first != NoType() {
+            gifts.Add(LambdaGift(t, differ ? first : fixed, true))
+        }
+    }
+
+    if gifts.Count == 0 && read.Failed.Line > 0 {
+        faults.Add(BodyFault(result, read.Failed))
+    } else if gave.Count == 0 && read.NullAt > 0 && !TakesNull(result) {
+        faults.Add(BodyFault(result, Fail(read.NullAt, "type-mismatch", "`null` has no type of its own: a nullable type takes it, `string? name = null` (N6)")))
+    }
+
+    return gifts
+}
+
+// T27, F7: what the readings of lambdas' bodies for the types they give found (BodyGifts), kept for a second question of the same lambda. The
+// body of a lambda is read for what it gives and then under the type the lambda gets, and each of the two reads the calls in the body, so that
+// without what is kept each lambda inside another would double the readings (issue K1086). `Kept` holds them by what each was read with
+// (ReadWith), and `Made` how often the body of a lambda was read, for a test to hold to the depth of a nest. The emitter and every copy of its
+// state (Saved) have one instance, so that a reading whose state goes nowhere leaves what it found. `Queries` holds the types of the expressions that
+// were read so, a query's and an argument's among them (ReadsAs), and `Values` and `Others` what the reading of a conditional's sides notes: the type of each value
+// among them, and the cases beside the success of each call (SidesOf); `Apart` says that its values have no type in common. `Failed` holds the errors
+// of the expressions read so that have one, and `Met` every error of a block with more than one, under the first (BlockOnward). `Left` counts the
+// statements that were not read, since they name what is in doubt (Recovered), and `Plain` says that a block is read to its first error alone.
+// `Doubted` holds the names in doubt behind a declaration with an error (DoubtAtStart).
+class LambdaBodies(mut Map<string, List<BodyRead>> Kept, mut int Made, mut Map<string, Type> Queries, mut List<Type> Values, mut List<Type> Others, mut bool Apart, mut Map<string, Fail> Failed, mut Map<string, BlockErrors> Met, mut int Left = 0, mut bool Plain = false, mut Map<string, int>? Doubted = null)
+
+// A reading of a lambda's body: the lambda, the values its `return`s gave, the line of the first `null` among them, 0 for none, the body's error,
+// on line 0 where it has none, and the result the lambda has, `NoType()` where its body has an error.
+data BodyRead(Lambda Of, List<Value> Gave, int NullAt, Fail Failed, Type Result)
+
+LambdaBodies NoBodies() => LambdaBodies(Map<string, List<BodyRead>>(), 0, Map<string, Type>(), List<Type>(), List<Type>(), false, Map<string, Fail>(), Map<string, BlockErrors>())
+
+// F7, T27: a lambda's code is written, for the types it gives or as the code that stands (LambdaCode).
+void BodyMade(Emit e) {
+    bodies = e.Bodies
+    bodies.Made = bodies.Made + 1
+}
+
+// T27, F7: the reading of a lambda's body for what it gives, made here, its state and its text going nowhere, or the one kept that read the same
+// lambda with the same. Where nothing stands for its result, `NoType()`, it is read for a type of its own (ReadFunction) and lists no value.
+BodyRead | Fail BodyReading(Emit e, Lambda l, List<Type> taken, Type returns) {
+    bodies = e.Bodies
+    key = ReadWith(e, l, taken, returns)
+    mut kept = bodies.Kept[key] ?? List<BodyRead>()
+    for x in kept {
+        if x.Of == l {
+            return x
+        }
+    }
+
+    saved = Saved(e)
+    graph = Graphed(e.Graph)
+    e.Code = "" // (Drafted)
+    e.CountAt["0 gives"] = returns == NoType() ? 0 : 1
+    e.CountAt["0 null"] = 0
+    e.Gives = List<Value>()
+    mut failed = Fail(0, "", "")
+    mut result = NoType()
+    match ProbedLambda(e, l, taken, returns) {
+        Fail x => failed = x
+        Type type => result = type
+    }
+
+    read = BodyRead(l, e.Gives, e.CountAt["0 null"] ?? 0, failed, result)
+    Restored(e, saved)
+    Regraphed(e.Graph, graph)
+    kept.Add(read)
+    bodies.Kept[key] = kept
+    return read
+}
+
+// T27: what a lambda's body is read with, all that its types and its errors depend on beside its own code: its line and the code around it
+// (`Traced`), the types of its parameters and what stands for its result; the variables in sight with their types (F15), what is known of them
+// (N3, N9) and what a `move` ended (U12), as the lambda's code takes them over (Aside), by their names, since a variable of a lambda around has
+// another slot at each reading of it; what the type parameters of a copy and the fields of a loop over `T.Fields` stand for (T19, T33), the
+// template read, and the use whose names are made (J17).
+string ReadWith(Emit e, Lambda l, List<Type> taken, Type returns) {
+    mut parts = ["{l.Line}", TypeName(returns)]
+    for t in taken {
+        parts.Add(TypeName(t))
+    }
+
+    parts.Add(ReadAmong(e))
+    return string.Join("\n", parts)
+}
+
+// The part of it that is no lambda's own, which a query is read with too (QueryGives).
+string ReadAmong(Emit e) {
+    mut parts = [e.Traced, e.Drafting, "{e.Names.Now}"]
+    mut names = Map<string, string>()
+    for i in 0..<e.Vars.Count {
+        v = e.Vars[i]
+        if v.Live && v.Id != "" && Find(e, v.Id) == i {
+            names[v.Slot] = v.Id
+            parts.Add("{v.Id}: {TypeName(v.Type)}")
+        }
+    }
+
+    for k, kind in e.Known {
+        moved = k.StartsWith(">m ")
+        path = moved ? After(k, 3) : k
+        slot = path.Split(moved ? " " : ".")[0]
+        if names.ContainsKey(slot) && (moved || !CallEnds(kind)) {
+            word = moved ? "moved " : ""
+            parts.Add("{word}{names[slot] ?? ""}{After(path, slot.Bytes.Count)} {kind}")
+        }
+    }
+
+    for name, type in e.Bound {
+        parts.Add("{name} = {type}")
+    }
+
+    return string.Join("\n", parts)
+}
+
+// T27, T19, D9: a type that a body read for it gave, made again where that reading made it first: a union and a copy of a generic type, an
+// actor's among them, alone or as a part of another type, went with the state of the reading (Restored), and nothing but their name was left.
+Type | Fail MadeAgain(Emit e, Type type, int line) {
+    mut made = false
+    match type {
+        DataOf => made = true
+        UnionOf => made = true
+        ListOf => made = true
+        MapOf => made = true
+        FunOf => made = true
+        ActorOf => made = true
+        else => made = false
+    }
+
+    return made ? Resolve(e, WordType(TypeName(type)), line) : type
+}
+
+// T27: the type a written one is with the types known for the function's type parameters.
+Type | Fail KnownType(Emit e, string written, Map<string, string> bound, int line) {
+    outer = e.Bound
+    e.Bound = bound
+    type = Resolve(e, WordType(written), line) else {
+        Fail x => {
+            e.Bound = outer
+            return x
+        }
+    }
+    e.Bound = outer
+    return type
+}
+
+// O3: what stands for the result of a lambda while its body is read for its type: `void`, or a union with it for its success and the cases that
+// can leave the body, those the result writes after its first and that name no type parameter that is open.
+Type | Fail OutcomesOf(Emit e, string result, List<string> open, int line) {
+    mut cases = One(VoidType())
+    written = Cases(result)
+    for i in 1..<written.Count {
+        if !NamesAny(written[i], open) {
+            cases.Add(Resolve(e, WordType(written[i]), line))
+        }
+    }
+
+    return UnionType(e, cases)
+}
+
+// F7, T27: whether the code is the body of a lambda that is read for the type of what it gives (LambdaCode).
+bool Giving(Emit e) => e.InFunction && (e.CountAt["0 gives"] ?? 0) == 2
+
+// F7, T27: a value such a body gives, whose type is listed: of a call with cases its success (O4), as the C# checker's `Gives`; none of a
+// `null`, which has no type of its own (N6) and whose line is noted, and of a call without a value. One with an error gives the type it has in spite
+// of it, if any (TypeInSpite), so that the error is told where it stands and not as a call that fits no function.
+void | Fail Gave(Emit e, Expr x) {
+    if IsNull(x) {
+        if (e.CountAt["0 null"] ?? 0) == 0 {
+            e.CountAt["0 null"] = LineOf(x)
+        }
+
+        return
+    }
+
+    mut type = NoType()
+    if IsWholeCall(e, x) {
+        type = EmitCall(e, CallIn(x)).Type
+        if IsUnnamed(e, type) && !IsNullable(e, type) && !ReadsItem(CallIn(x)) {
+            type = CasesOf(e, type)[0]
+        }
+
+        type = ReadType(e, type)
+    } else {
+        type = (Evaluate(e, x, NoType()) else {
+            Fail f => {
+                if f.Id != "" {
+                    GaveOne(e, x, TypeInSpite(e, x))
+                }
+
+                return f
+            }
+        }).Type
+    }
+
+    GaveOne(e, x, type)
+}
+
+void GaveOne(Emit e, Expr x, Type type) {
+    if type != NoType() && type != VoidType() && type != NullType() {
+        mut gives = e.Gives
+        gives.Add(Value(type, OfLiterals(x) ? "literal" : "", false))
+        e.Gives = gives
+    }
+}
+
+// E1: the type of an expression with an error, where its form alone says it, as the C# checker reads on with it: a text with holes, a comparison, `&&` and
+// `||`, and a conditional by its two values. `NoType()` for any other.
+Type TypeInSpite(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Interp => type = StringType()
+        Infix b => type = IsComparison(b.Op) || b.Op == "&&" || b.Op == "||" ? BoolType() : NoType()
+        Either c => {
+            one = TypeOrNone(e, c.Then)
+            type = one == TypeOrNone(e, c.Else) ? one : NoType()
+        }
+        else => {
+        }
+    }
+
+    return type
+}
+
+Type TypeOrNone(Emit e, Expr x) {
+    match Evaluate(e, x, NoType()) {
+        Value v => return v.Type
+        Fail => return TypeInSpite(e, x)
+    }
+}
+
+// Whether an expression is a call as the source writes it, a function's, a method's or a constructor's, and none of the forms stage 1 reads as one.
+bool IsWholeCall(Emit e, Expr x) {
+    mut whole = false
+    match x {
+        Call c => whole = !Lowers(e, x) && c.Callee != "[" && c.Callee != "duration" && !c.Callee.StartsWith("copy ") && c.Callee != "moved "
+        else => whole = false
+    }
+
+    return whole
+}
+
+// F7, T27: the body of such a lambda that is an expression.
+void | Fail GivingBody(Emit e, int line, Expr x) {
+    if IsPrint(x) {
+        EmitStatement(e, CallStatement(CallIn(x)), "", "")
+    } else {
+        Enter(e)
+        At(e, line)
+        ArmMoves(e, x)
+        Gave(e, x)
+        Leaving(e, 0, 0)
+        Leave(e)
+    }
+
+    Returned(e, "")
+    Ended(e)
+}

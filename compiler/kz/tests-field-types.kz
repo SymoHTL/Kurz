@@ -1,0 +1,170 @@
+// The verdicts of the type of a marked field, `V.FieldType<A>`, of a `static` method of a generic `data` type and of the types a program writes with
+// one, `Table.Uses.Count(t => ...)` (T33, D16, D25). Each text was given to the C# compiler too, whose verdict stands beside it.
+
+// What the compiler says of a text beside the types of `std/` it reads: the line, the error's id and its text, the line and the text of a form that is not
+// supported, `ok` for a program it writes.
+string FieldsTold(string text) {
+    library = "pub data Attribute\npub data Crashed<R>(string Text)\n"
+    return match StrictIr([Source("t.kz", text.Bytes, ""), Source("std/std.kz", library.Bytes, Std())], Granted(), Unbuilt()) {
+        Bytes ir => "ok"
+        Fail f => f.Id == "" ? "{f.Line}: {f.Text}" : "{f.Line} {f.Id}: {f.Text}"
+    }
+}
+
+// Whether the module written for such a text holds `part`; nothing is told of a text with an error, which fails the test.
+bool FieldsWrite(string text, string part) {
+    library = "pub data Attribute\npub data Crashed<R>(string Text)\n"
+    return match CompileAll([Source("t.kz", text.Bytes, ""), Source("std/std.kz", library.Bytes, Std())], false, Granted(), Unbuilt()) {
+        Bytes ir => string.FromUtf8Lossy(ir).Contains(part)
+        Fail f => throw "{f.Line}: {f.Text}"
+    }
+}
+
+// The types of the tests; what a test adds starts at line 22.
+string Referred() => "data Ref<V>(V.FieldType<KeyAttribute> Key) \{\n    pub static Ref<V> To(V.FieldType<KeyAttribute> id) => Ref<V>(id)\n    pub static Ref<V> To(V row) \{\n        for f in V.Fields \{\n            match f.Has<KeyAttribute>() \{\n                true => return Ref<V>(f.Get(row))\n                false => \{ }\n            }\n        }\n        throw \"no key\"\n    }\n    pub static string Named() => \"ref\"\n}\ndata KeyAttribute : Attribute\ndata FirstKeyAttribute : KeyAttribute\ndata User([Key] int Id, string Name)\ndata Place([FirstKey] string Code)\ndata Note(string Text)\ndata Both([Key] int One, [Key] int Other)\nann = User(1, \"ann\")\nprint(ann)\n"
+
+// Four tables, two of whose rows hold a reference to a `User`; the condition stands at line 28 where `more` is one line.
+string CountingUses(string condition, string holds, string more) => "{Referred()}data Table<K, V>(string At)\ndata Order([Key] long Number, Ref<User> Buyer)\ndata Seat([Key] int Id, Ref<User>? Of)\ndata Shop(Table<int, User> Users, Table<long, Order> Orders, Table<int, Seat> Seats, Table<string, Place> Places)\n{more}\nvoid Held<V>(V row) \{\n    const assert({condition}, \"it does not hold\")\n}\nHeld({holds})\n"
+
+// `Noted` takes a `Note` alone, so that an arm read for a `User` is an error, at line 26.
+string Telling(string condition, string row) => "{Referred()}void Noted(Note n) => print(n)\nvoid Tell<V>(V row) \{\n    match {condition} \{\n        true => print(row)\n        false => Noted(row)\n    }\n}\nTell({row})\n"
+
+test "the type of the field with the attribute is that of the type argument, in a signature, in a body and in a type (T33, D25)" {
+    check(Tagging("{Referred()}int key = Ref.To(ann).Key\nprint(key)\n") == "ok true")
+    check(Tagging("{Referred()}int key = Ref.To<User>(2).Key\nprint(key)\n") == "ok true")
+    check(Tagging("{Referred()}string key = Ref.To<Place>(\"Graz\").Key\nprint(key)\n") == "ok true")
+    check(Tagging("{Referred()}Ref<User> ref = Ref<User>(3)\nprint(ref.Key + 1)\n") == "ok true")
+    check(Tagging("{Referred()}data Order(Ref<User> Buyer, Ref<Place>? At)\norder = Order(Ref.To(ann), null)\nprint(order.At?.Key ?? \"\")\nprint(order.Buyer.Key + 1)\n") == "ok true")
+    check(Tagging("{Referred()}List<Ref<User>> all = [Ref.To(ann)]\nprint(all[0].Key + 1)\n") == "ok true")
+    check(Tagging("{Referred()}V.FieldType<KeyAttribute> KeyOf<V>(Ref<V> ref) => ref.Key\nprint(KeyOf(Ref.To(ann)) + 1)\n") == "ok true")
+    check(Tagging("{Referred()}bool Same<V>(V.FieldType<KeyAttribute> a, Ref<V> b) => a == b.Key\nprint(Same(1, Ref.To(ann)))\n") == "ok true")
+    check(Tagging("{Referred()}data Pair<V>(Ref<V> One, V.FieldType<KeyAttribute> Two)\nprint(Pair<User>(Ref.To(ann), 2).Two + 1)\n") == "ok true")
+    check(Tagging("{Referred()}data Far<V>(V.FieldType<KeyAttribute> Key)\ndata Row([Key] Far<User> Id)\nint n = Far<Row>(Far<User>(4)).Key.Key\nprint(n)\n") == "ok true")
+    check(Tagging("{Referred()}data Trip([Key] Place To)\ndata Stay<V>(Ref<V.FieldType<KeyAttribute>> At)\nprint(Stay<Trip>(Ref.To<Place>(\"Graz\")))\n") == "ok true")
+    check(Tagging("{Referred()}data Trip([Key] Place To)\nV.FieldType<KeyAttribute> KeyOf<V>(Ref<V> ref) => ref.Key\nW.FieldType<KeyAttribute> Same<W>(W row, W.FieldType<KeyAttribute> key) => key\nstring Deep<W>(Ref<W.FieldType<KeyAttribute>> ref, W row) \{\n    f = () => KeyOf(ref)\n    return \"\{f()} \{[ref].Count}\"\n}\nprint(Deep(Ref.To<Place>(\"Graz\"), Trip(Place(\"Wien\"))))\nprint(Same(Trip(Place(\"Wien\")), Place(\"Graz\")).Code)\n") == "ok true")
+    check(Tagging("{Referred()}data Trip([Key] Place To)\ndata Stay<V>(Ref<V.FieldType<KeyAttribute>> At) \{\n    pub bool Is(Ref<V.FieldType<KeyAttribute>> other) => At.Key == other.Key\n}\nprint(Stay<Trip>(Ref.To<Place>(\"Graz\")).Is(Ref.To<Place>(\"Wien\")))\n") == "ok true")
+    check(FieldsTold("{Referred()}data Grown<V>(V.FieldType<KeyAttribute> Key, List<Grown<Held<V>>> One, List<Grown<Kept<V>>> Two)\ndata Held<V>([Key] V Id)\ndata Kept<V>([Key] V Id)\nint Never(Grown<User>? g) => 1\nprint(Never(null))\n") == "22: a generic `data` type whose fields name it with ever larger type arguments (T19, T34)")
+    check(Tagging("{Referred()}class Box \{\n    pub int N = 1\n}\ndata Crate([Key] int Id, Box Of)\nactor Reader \{\n    pub int KeyOf(Ref<Crate> at) => at.Key\n}\nr = spawn Reader()\nprint(r.KeyOf(Ref.To<Crate>(1)))\n") == "ok true")
+    check(Tagging("{Referred()}print(Ref.To(ann))\nprint(\"\{Ref.To<Place>(\"Graz\")}\")\n") == "ok true")
+    check(Tagging("{Referred()}class Box \{\n    pub int N = 1\n}\ndata Crate([Key] int Id, Box Of)\nprint(Ref.To<Crate>(1))\nmut at = Map<Ref<Crate>, string>()\nat[Ref.To<Crate>(1)] = \"Graz\"\nprint(at.Count)\n") == "ok true")
+    check(Tagging("{Referred()}data Loud([Key] int Id, () => int Of)\nprint(Ref.To<Loud>(1))\nprint(Ref.To<Loud>(1) == Ref.To<Loud>(2))\n") == "ok true")
+    check(Tagging("{Referred()}mut at = Map<Ref<User>, string>()\nat[Ref.To(ann)] = \"Graz\"\nprint(at.Count)\n") == "ok true")
+}
+
+test "a type without one such field is an error where the type is written or made (T33, D25)" {
+    check(FieldsTold("{Referred()}print(Ref.To<User>(\"ann\"))\n").StartsWith("22 argument-mismatch: "))
+    check(FieldsTold("{Referred()}print(Ref<User>.Of(1))\n").StartsWith("22 unknown-name: `Ref<User>` has no member `Of` (V10)"))
+    check(FieldsTold("{Referred()}data Far<V>(V.FieldType<KeyAttribute> Key) \{\n    pub static Far<V> To(V.FieldType<KeyAttribute> id) => Far<V>(id)\n}\nprint(Far.To<User>(\"ann\"))\n").StartsWith("25 type-mismatch: a `string` where an `int` is required (T1)"))
+    check(FieldsTold("{Referred()}string key = Ref.To(ann).Key\nprint(key)\n").StartsWith("22 type-mismatch: "))
+    check(FieldsTold("{Referred()}bool Same<V>(V a, V.FieldType<KeyAttribute> b) => true\nprint(Same(ann, \"1\"))\n").StartsWith("23 type-mismatch: "))
+    check(FieldsTold("{Referred()}data Order(Ref<Note> At)\n").StartsWith("22 type-mismatch: `Note` has no field with `[Key]`, whose type `Ref<Note>` takes (T33, D25)"))
+    check(FieldsTold("{Referred()}data Order(Ref<Both> At)\n").StartsWith("22 type-mismatch: `Both` has 2 fields with `[Key]`, and `Ref<Both>` takes the type of the one that has it (T33, D25)"))
+    check(FieldsTold("{Referred()}data Order(List<Ref<int>?> At)\n").StartsWith("22 kind-not-read: `int` has no fields, and `Ref<int>` takes the type of the field of a `data` type with `[Key]` (T33, D25)"))
+    check(FieldsTold("{Referred()}print(Ref<Note>(1))\n").StartsWith("22 type-mismatch: `Note` has no field with `[Key]`, whose type `Ref<Note>` takes (T33, D25)"))
+    check(FieldsTold("{Referred()}print(Ref.To(Note(\"a\")))\n").StartsWith("22 type-mismatch: `Ref<Note>.To`: `Note` has no field with `[Key]`, whose type `Ref<Note>` takes (T33, D25)"))
+    check(FieldsTold("{Referred()}print(Ref.To(5))\n").StartsWith("22 kind-not-read: `Ref<int>.To`: `int` has no fields, and `Ref<int>` takes the type of the field of a `data` type with `[Key]` (T33, D25)"))
+    check(FieldsTold("{Referred()}Ref<V>? None<V>(V row) => null\nprint(None(5) == null)\n").StartsWith("23 kind-not-read: `None<int>`: `int` has no fields, and `Ref<int>` takes the type of the field of a `data` type with `[Key]` (T33, D25)"))
+    check(FieldsTold("{Referred()}bool None<V>(V row) \{\n    Ref<V>? none = null\n    return none == null\n}\nprint(None(5))\n").StartsWith("26 kind-not-read: `None<int>`: `int` has no fields, and `Ref<int>` takes the type of the field of a `data` type with `[Key]` (T33, D25)"))
+    check(FieldsTold("{Referred()}bool None<V>(V row) \{\n    Ref<V>? none = null\n    return none == null\n}\nbool Over<W>(W row) => None(row)\nprint(Over(5))\n").StartsWith("27 kind-not-read: `Over<int>`: `int` has no fields, and `Ref<int>` takes the type of the field of a `data` type with `[Key]` (T33, D25)"))
+    check(FieldsTold("{Referred()}data Pair<V>(Ref<V> One)\ndata Order(Pair<Note> Two)\n").StartsWith("23 type-mismatch: `Note` has no field with `[Key]`, whose type `Ref<Note>` takes (T33, D25)"))
+    check(FieldsTold("{Referred()}data Far<V>(V.FieldType<User> Key)\n").StartsWith("22 type-mismatch: `User` is no attribute: one is a `data` type that derives from `Attribute` (D25, D6)"))
+    check(FieldsTold("{Referred()}data Far<V>(V.FieldType Key)\n").StartsWith("22 syntax: `V.FieldType` takes the type of one attribute, `V.FieldType<KeyAttribute>` (T33, D25)"))
+    check(FieldsTold("{Referred()}print(Ref.To<User, int>(1))\n").StartsWith("22 argument-mismatch: "))
+    check(FieldsTold("{Referred()}print(Ref.Named())\n").StartsWith("22 cannot-infer: "))
+    check(FieldsTold("{Referred()}print(User.FieldType<KeyAttribute>.Name)\n").StartsWith("22 syntax: expected an expression, found `.`"))
+    check(FieldsTold("{Referred()}data Three([Key] Two Id)\ndata Two([Key] Note Id)\ndata Chain<V>(V.FieldType<KeyAttribute> Key, List<Chain<V.FieldType<KeyAttribute>>> Rest)\ndata Held(Chain<Three> C)\n").StartsWith("25 type-mismatch: `Note` has no field with `[Key]`, whose type `Chain<Note>` takes (T33, D25)"))
+    check(FieldsTold("{Referred()}data Turned<A, B, C>(A.FieldType<KeyAttribute> Key, List<Turned<B, C, A>> Rest)\ndata Held(Turned<User, Place, Note> T)\n").StartsWith("23 type-mismatch: `Note` has no field with `[Key]`, whose type `Turned<Note, User, Place>` takes (T33, D25)"))
+    check(FieldsTold("{Referred()}data Outer<V>(Ref<V.FieldType<KeyAttribute>> R)\ndata Held(Outer<Note> O)\n").StartsWith("23 type-mismatch: `Note` has no field with `[Key]`, whose type `Outer<Note>` takes (T33, D25)"))
+}
+
+test "a key that holds a reference to its own row is an error, said once (T33, D25)" {
+    circle = "22 type-mismatch: the type of `Ref<Own>.Key` needs itself: it is the type of the field of `Own` with `[Key]`, which holds `Ref<Own>` (T33, D25)"
+    check(FieldsTold("{Referred()}data Own([Key] Ref<Own> Id)\n") == circle)
+    check(Tagging("{Referred()}data One([Key] Ref<Two> Id)\ndata Two([Key] int Id, string Name)\ndata Three([Key] Ref<One> Id)\n") == "ok true")
+    check(FieldsTold("{Referred()}data Held(Ref<Own>? Up)\ndata Own([Key] Held Id)\n") == circle)
+    two = FieldsTold("{Referred()}data One([Key] Ref<Two> Id)\ndata Two([Key] Ref<One> Id)\ndata Held(Ref<One> A, Ref<Two> B)\n")
+    check(two.StartsWith("22 type-mismatch: ") && two.Contains("needs itself"))
+    // a larger type each time, which the C# compiler says is a circle too
+    check(FieldsTold("{Referred()}data Node<T>([Key] Ref<Node<List<T>>> Id)\ndata Held(Ref<Node<int>> At)\n") == "22: a generic `data` type whose fields name it with ever larger type arguments (T19, T34)")
+}
+
+test "what the build does not read of the forms over a marked field is said so (T33, T19)" {
+    check(FieldsTold("{Referred()}class Box<V> \{\n    Ref<V>? held = null\n}\n") == "23: `Ref<...>` in the generic class `Box`, whose text is checked once for all its types (T33, T19)")
+    check(FieldsTold("{Referred()}actor Box<V: Crosses> \{\n    Ref<V>? held = null\n    pub bool None() => held == null\n}\n") == "23: `Ref<...>` in the generic actor `Box`, whose text is checked once for all its types (T33, T19)")
+    check(FieldsTold("{Referred()}print(Ref<User>.To(1))\n") == "22: `Ref<User>.To(...)`, a `static` method called with the type arguments of its type before the name: they stand behind it, `Ref.To<User>(...)` (D16, T19)")
+    check(FieldsTold("{Referred()}data Order([Key] int Id, Ref<User> Buyer)\nbool Never() => false\nint Falls<T>(T row) => Ref.Uses.Count(r => Never())\nprint(Falls(1))\n") == "24: a condition of `Ref.Uses.Count` that the build does not know while the program compiles (T33)")
+    check(FieldsTold("{Referred()}data Far<V>(int N) \{\n    pub static K Of<K>(K key) => key\n}\n") == "23: a `static` method with type parameters of its own, of a generic `data` type (D16, K7, T19)")
+    check(FieldsTold("{Referred()}User.FieldType<KeyAttribute> key = 1\nprint(key)\n") == "22: a dotted name as a type, `User.FieldType`, but `f.Type` of a loop over `T.Fields` or `T.Cases`, and `T.Item`, `T.Key`, `T.Value`, `T.Inner` and `T.FieldType<A>` of a type parameter (T33)")
+    check(Tagging("data Box<T>(T Item)\ndata Holder(Box<int> B)\nint Apply((int) => int g) => g(1)\nint Used<T>(T x) \{\n    return Box.Uses.Count(t => true) + Apply(t => t + Box.Uses.Count(t => true))\n}\nprint(Used(1))\n") == "5 redeclared")
+    check(FieldsTold("{Referred()}print(Ref.Uses.Count(t => true))\n") == "22: `Ref.Uses` outside of a function with type parameters (T33)")
+    check(FieldsTold("{Referred()}int Falls<T>(T row) => Crashed.Uses.Count(c => true)\nprint(Falls(1))\n") == "22: the uses of `Crashed`, a type of another package (T33)")
+}
+
+test "the uses of a generic type are counted with their type arguments (T33)" {
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => true) == 4", "ann", "")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => t.K.Kind == TypeKind.Int) == 2", "ann", "")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<Ref<V>>() || f.Is<Ref<V>?>()) > 0) == 2", "ann", "")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<Ref<V>>()) > 0) == 1", "ann", "")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<Ref<V>>() || f.Is<Ref<V>?>()) > 0) > 0", "Place(\"Graz\")", "")).StartsWith("30 const-assert-failed: `Held<Place>`: it does not hold"))
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<t.K>()) > 0) == 4", "ann", "")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => true) == 4", "ann", "data Other(Table<int, User> Users)")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => true) == 5", "ann", "data Other(Table<long, User> Users)")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => true) == 4", "ann", "data Shelf<V>(Table<long, V> Rows)")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => true) == 6", "ann", "data Shelf<V>(Table<long, V> Rows)\ndata Shelves(Shelf<User> One, Shelf<Place> Two)")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => true) == 4", "ann", "class Other \{\n    Table<long, User>? users = null\n    pub bool None => users == null\n}")) == "ok")
+    // a type that holds itself with a larger one each time, which the C# compiler counts
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => true) == 5", "ann", "data Node<T>(T Value, Node<List<T>>? Next)\ndata Deep(Node<Table<long, User>> First)")) == "26: a generic `data` type whose fields name it with ever larger type arguments (T19, T34)")
+}
+
+test "a match on a condition over the fields of a type reads its one arm (T33)" {
+    check(FieldsTold(Telling("V.Fields.Count(f => f.Has<KeyAttribute>()) > 0", "ann")) == "ok")
+    check(FieldsTold(Telling("V.Fields.Count(f => f.Has<KeyAttribute>()) > 0", "Note(\"a\")")) == "ok")
+    check(FieldsTold(Telling("V.Fields.Count(f => f.Has<KeyAttribute>()) > 1", "ann")).StartsWith("26 type-mismatch: "))
+    check(FieldsTold(Telling("V.Fields.Count(f => f.Has<KeyAttribute>()) > 1 || V.Fields.Count(f => f.Is<string>()) == 1", "ann")) == "ok")
+    check(FieldsTold(Telling("V.Kind == TypeKind.Data", "ann")).StartsWith("26 type-mismatch: ")) // a kind alone reads both arms: `match V.Kind` itself narrows
+}
+
+test "any other form of a count of the uses is an error, and a mistake in its condition is said once (T33)" {
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => t == t) == 4", "ann", "")) == "28 syntax: `t` is a type written with `Table`, and stands only before the name of a type parameter of it, `t.K`, `t.V` (T33)")
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => t.W.Kind == TypeKind.Int) == 4", "ann", "")) == "28 syntax: `t` is a type written with `Table`, and stands only before the name of a type parameter of it, `t.K`, `t.V` (T33)")
+    check(FieldsTold(CountingUses("Table.Uses.Count() == 4", "ann", "")) == "28 syntax: `Table.Uses` stands in `Table.Uses.Count(t => ...)` alone, with one lambda of one parameter with no type, whose body is a condition (T33)")
+    check(FieldsTold(CountingUses("Shelf.Uses.Count(t => 5) >= 0", "ann", "data Shelf<V>(V Of)")).StartsWith("28 type-mismatch: "))
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => 5) >= 0", "ann", "data Shelf<V>(V Of)")).StartsWith("28 type-mismatch: "))
+    check(FieldsTold(CountingUses("Shelf.Uses.Count(t => none > 5) >= 0", "ann", "data Shelf<V>(V Of)")).StartsWith("28 unknown-name: "))
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => none > 5) >= 0", "ann", "data Shelf<V>(V Of)")).StartsWith("28 unknown-name: "))
+    check(FieldsTold(CountingUses("Shelf.Uses.Count(t => t.V.Kind == TypeKind.Int || t.V.Fields.Count(f => f.Is<V>()) > 0) >= 0", "ann", "data Shelf<V>(V Of)")) == "ok")
+    check(FieldsTold(CountingUses("Shelf.Uses.Count(t => true) >= 0", "ann", "data Shelf<V>(V Of)")) == "ok")
+    check(FieldsTold(CountingUses("Table.Uses.Count(row => true) >= 0", "ann", "data Shelf<V>(V Of)")).StartsWith("28 redeclared: "))
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => Table.Uses.Count(t => t.K.Kind == TypeKind.Int) > 0) >= 0", "ann", "data Shelf<V>(V Of)")).StartsWith("28 redeclared: "))
+    check(FieldsTold(CountingUses("Table.Uses.Count(t => Ref.Uses.Count(r => r.V.Kind == TypeKind.Data) > 0 && t.K.Kind == TypeKind.Int) >= 0", "ann", "data Shelf<V>(V Of)")) == "ok")
+}
+
+test "a `static` method of a generic type and one of a value with the same parameters are two of one name (F12, D16)" {
+    check(FieldsTold("{Referred()}data Far<V>(V Of) \{\n    pub static int Count(V row) => 1\n    pub int Count(V row) => 2\n}\n").StartsWith("24 duplicate-function: "))
+    check(FieldsTold("{Referred()}data Far<V>(V Of) \{\n    pub int Count(V row) => 2\n    pub static int Count(V row) => 1\n}\n").StartsWith("24 duplicate-function: "))
+
+    // the instance a method runs on is no parameter that a call writes
+    for type in ["data Far<V>(V Of)", "data Far<V>(int Of)"] {
+        check(FieldsTold("{Referred()}{type} \{\n    pub static int Count(Far<V> of) => 1\n    pub int Count() => 2\n}\nprint(1)\n") == "ok")
+    }
+
+    for type in ["data", "class"] {
+        for own in ["Count(", "Count<T>("] {
+            check(FieldsTold("{type} Far(int Of) \{\n    pub int {own}int row) => 2\n    pub static int {own}Far of, int row) => 1\n}\nprint(1)\n") == "ok")
+            check(FieldsTold("{type} Far(int Of) \{\n    pub int {own}int row) => 2\n    pub static int {own}int row) => 1\n}\nprint(1)\n").StartsWith("3 duplicate-function: "))
+        }
+    }
+}
+
+test "a method whose signature takes the type of a field that the type arguments do not have is an error of its own call alone (T33, D16, D25)" {
+    shelf = "{Referred()}data Shelf<K, V>(string At) \{\n    pub V? Get(K key) => null\n    pub int Get(Ref<V> of) => 2\n    pub int One() => 1\n    pub int Two(Ref<V>? of = null) => 2\n}\n"
+    check(FieldsTold("{shelf}print(Shelf<int, User>(\"a\").Two())\n") == "ok")
+    check(FieldsTold("{shelf}print(Shelf<int, Note>(\"a\").One())\n") == "ok")
+    check(FieldsTold("{shelf}print(Shelf<int, Note>(\"a\").Get(1) == null)\n") == "ok")
+    check(FieldsTold("{shelf}print(Shelf<int, Note>(\"a\").Two())\n") == "28 type-mismatch: `Shelf<int, Note>.Two`: `Note` has no field with `[Key]`, whose type `Ref<Note>` takes (T33, D25)")
+    check(FieldsTold("{shelf}print(Shelf<int, int>(\"a\").Two())\n") == "28 kind-not-read: `Shelf<int, int>.Two`: `int` has no fields, and `Ref<int>` takes the type of the field of a `data` type with `[Key]` (T33, D25)")
+    // the type that is not read has no line of its own in the module, and one that its fields declared keeps its own
+    seen = "{Referred()}data Inner<V>(V Value)\ndata Seen<V>(Inner<V> First, Ref<V> Second)\ndata Shelf<V>(string At) \{\n    pub int Get(Seen<V> of) => 2\n    pub int Set(Seen<V> of) => 3\n    pub int One() => 1\n}\n"
+    check(FieldsWrite("{seen}print(Shelf<Note>(\"a\").One() + Inner<Note>(Note(\"b\")).Value.Text.Bytes.Count)\n", "%\"stage1.d.Inner<Note>\" = type "))
+    check(!FieldsWrite("{seen}print(Shelf<Note>(\"a\").One() + Inner<Note>(Note(\"b\")).Value.Text.Bytes.Count)\n", "%\"stage1.d.Seen<Note>\" = type "))
+}

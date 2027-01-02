@@ -1,0 +1,38 @@
+// expect: output
+// | 2
+// | 5
+// | 3
+// | 7
+// rules: L9, T19, D12
+
+// a type parameter, an enum and a flags type may start with a small letter, and the name of a type's parameter is free behind the type
+item Same<item>(item x) => x
+
+item Last<item>(List<item> xs) {
+    mut item last = xs[0]
+    for x in xs {
+        last = x
+    }
+
+    return last
+}
+
+data holder<value>(value Held) {
+    pub value Get() => Held
+}
+
+enum side { Left, Right }
+
+flags rights { Read, Write }
+
+int Of(side s) => match s {
+    side.Left => 3
+    side.Right => 4
+}
+
+rights all = rights.Read | rights.Write
+value = holder(all.Has(rights.Write) ? 7 : 0)
+print(Same(2))
+print(Last([1, 3, 5]))
+print(Of(side.Left))
+print(value.Get())

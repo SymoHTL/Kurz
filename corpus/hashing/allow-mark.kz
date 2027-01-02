@@ -1,0 +1,13 @@
+// expect: output
+// | 16
+// | 900150983cd24fb0d6963f7d28e17f72
+// | 16
+// rules: E5
+
+// `allow` and a lint's id before a statement silence the lint in that statement, and before a block in every statement inside it
+allow md5-insecure print(Md5.Hash("a".Bytes).Count)
+allow md5-insecure {
+    print(Hex.Encode(Md5.Hash("abc".Bytes)))
+    mut d = Md5.New()
+    print(d.Finish().Count)
+}

@@ -1,0 +1,88 @@
+// ---- tests of the numbered form, the library's code that reads the types of a program (H15) ------------------------------------------------
+
+// The library of these tests: an attribute of a number, and the form between two headings, which counts the fields of a value and no more.
+string FormLibrary() => "pub data Attribute\npub data DataIdAttribute(string? Name = null, int? Number = null) : Attribute\n\npub class Uri \{\n    pub int Port => 1\n}\n\nkeyword later\n\n// ---- the numbered form ----\n\npub class Binary \{\n    pub static int Write<T>(T value) => FieldsIn(value)\n}\n\npub data BinaryError(string Path)\n\nint FieldsIn<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => return 1\n        TypeKind.Enum => return value.Number\n        TypeKind.List => return FieldsIn(value[0])\n        TypeKind.Data => \{\n            const assert(T.Fields.Count(f => f.Attribute<DataIdAttribute>()?.Number == null) == 0, \"each field of `\{T}` needs a number\")\n            mut fields = 0\n            for f in T.Fields \{\n                fields = fields + FieldsIn(f.Get(value))\n            }\n\n            return fields\n        }\n    }\n}\n\n// ---- benchmarks ----\n\npub class Bench \{\n    pub static int Run(int n) => n\n}\n"
+
+string Formed(string text) => StdVerdict(text, FormLibrary(), "")
+
+// The line and the id of each error of a program beside the form, or `ok`.
+string AllFormed(string text) => AllOf([Source("a.kz", text.Bytes, ""), Source("std/std.kz", FormLibrary().Bytes, Std())], Granted())
+
+// The verdict up to its text: the file, the line and the id, or `ok`.
+string FormedAt(string text) => Formed(text).Split(":")[0]
+
+test "the form is read with a program that names one of its types, in a string's hole too, and is no part of another program (H15, W1)" {
+    numbered = "data Line([DataId(Number: 1)] int Count)\n"
+    check(FormedAt("{numbered}print(Binary.Write(Line(2)))\n") == "ok" && FormedAt("{numbered}print(\"\{Binary.Write(Line(2))}\")\n") == "ok")
+    check(FormedAt("print(BinaryError(\"$\").Path)\n") == "ok" && FormedAt("print(Binary.Write(2) + Bench.Run(3) + Uri().Port)\n") == "ok")
+    check(FormedAt("for i in 0..Binary.Write(2) \{\n    print(i)\n}\n") == "ok" && FormedAt("for i in 0..<Binary.Write(2) \{\n    print(i)\n}\n") == "ok")
+    check(StdVerdict("print(Uri().Port)\n", FormLibrary(), "FieldsIn") == "not in the module: FieldsIn")
+    check(FormedAt("print(FieldsIn(2))\n") == "a.kz 1 unknown-name" && FormedAt("print(Binary.Write(2))\nprint(FieldsIn(2))\n") == "a.kz 2 unknown-name")
+    // a function of the program with the name of one of the form's stands beside it
+    check(FormedAt("int FieldsIn(int n) => n\nprint(FieldsIn(3) + Binary.Write(2))\n") == "ok")
+    check(FormedAt("int FieldsIn<T>(T value) => 3\nprint(FieldsIn(3) + Binary.Write(2))\n") == "ok")
+}
+
+test "an error that the form gives for a type of the program stands at the call, which its text names first (H15, T33)" {
+    check(Formed("data Line(int Count)\nx = 1\nprint(Binary.Write(Line(x)))\n").StartsWith("a.kz 3 const-assert-failed: `Binary.Write<Line>`: each field of `Line` needs a number"))
+    check(Formed("print(1)\nprint(Binary.Write(\"a\"))\n").StartsWith("a.kz 2 kind-not-read: `Binary.Write<string>`: ")) // the library of these tests writes none
+    // one on a line of the form itself
+    plain = "enum Plan \{ Free, Pro }\ndata Order([DataId(Number: 1)] Plan Plan)\n"
+    check(Formed("{plain}print(1)\nprint(Binary.Write(Order(Plan.Pro)))\n").StartsWith("a.kz 4 enum-number: `Binary.Write<Order>`: `Plan` numbers none of its values"))
+    check(FormedAt("enum Plan \{ Free = 1, Pro = 2 }\ndata Order([DataId(Number: 1)] Plan Plan)\nprint(Binary.Write(Order(Plan.Pro)))\n") == "ok")
+}
+
+// What a program that writes a `House`, whose field has the type, draws: `door` declares a `Door` on the one line before the `House`, so that the
+// write stands at line 5.
+string Housed(string door, string type) => Formed("{door}\ndata House([DataId(Number: 1)] {type} Front)\nhouses = List<House>()\nif houses.Count > 0 \{\n    print(Binary.Write(houses[0]))\n}\n")
+
+test "a type that means nothing in another release has no numbered form, and the field that holds it is named (H15, H14)" {
+    for door in ["class Door(int Width)|Door|holds a `Door`, so that `House` has no numbered form (H15)",
+            "class Door \{ pub mut int Opened = 0 }|Door|holds an instance of `Door`",
+            "class Door(int Width)|weak Door?|holds ",
+            "actor Door \{ pub int Width() => 1 }|Door|holds a `Door`, whose actor lives in this process",
+            "interface Door \{ int Width() }|Door|holds a value of the interface `Door`",
+            "data Door|() => int|holds a function value, `() => int`, whose code lives in this process",
+            "data Door|byte*|holds a `byte*`, whose memory is this process's",
+            "data Door|List<instant>|holds an `instant`, which means nothing in another process",
+            "data Door|Secret<int>|holds a `Secret<int>`, which the bytes would show"] {
+        parts = door.Split("|")
+        said = Housed(parts[0], parts[1])
+        check(said.StartsWith("a.kz 5 no-bytes: `Binary.Write<House>`: `House.Front` {parts[2]}"))
+    }
+
+    check(Formed("print(Binary.Write(instant.Now))\n").StartsWith("a.kz 1 no-bytes: `Binary.Write<instant>`: the value is an `instant`"))
+    check(Formed("print(Binary.Write([instant.Now]))\n").StartsWith("a.kz 1 no-bytes: `Binary.Write<List<instant>>`: a part of the value is an `instant`"))
+    // in a generic function, at the call of that one
+    saved = "int Saved<T>(T value) => Binary.Write(value)\nprint(Saved(1))\n"
+    check(FormedAt(saved) == "ok" && Formed("{saved}print(Saved(instant.Now))\n").StartsWith("a.kz 3 no-bytes: `Saved<instant>`: the value is an `instant`"))
+    // each call of such a type is told, and one of another name is none of the library's
+    check(AllFormed("print(Binary.Write(instant.Now))\nprint(Binary.Write([instant.Now]))\n") == "1 no-bytes, 2 no-bytes")
+
+    // one error that two copies of the library's functions meet is told once
+    check(AllFormed("data Animal([DataId(Number: 1)] string Name)\ndata Dog([DataId(Number: 2)] int Age) : Animal\nprint(Binary.Write([Animal(\"Rex\")]))\n") == "3 const-assert-failed")
+}
+
+test "a field of a type's body has no numbered form (H15, D16)" {
+    held = "holds an `int` of the type's body, which a read could not give back (D16)"
+    check(Housed("data Door([DataId(Number: 1)] int Width) \{ int twice = 2 }", "Door").StartsWith("a.kz 5 no-bytes: `Binary.Write<House>`: `House.Front.twice` {held}"))
+    check(Housed("data Door([DataId(Number: 1)] int Width) \{ pub int Twice = Width * 2 }", "List<Door>").StartsWith("a.kz 5 no-bytes: `Binary.Write<House>`: `House.Front.Twice` {held}"))
+    // a method takes nothing from the form
+    check(Housed("data Door([DataId(Number: 1)] int Width) \{ pub int Twice() => Width * 2 }", "Door").Split(":")[0] == "ok")
+}
+
+test "a type that others derive from has no numbered form, and the one that derives has (H15, D6)" {
+    kin = "data Door([DataId(Number: 1)] int Width)\ndata Gate([DataId(Number: 2)] int Bars) : Door\n"
+    check(Formed("{kin}print(Binary.Write([Door(1)]))\n").StartsWith("a.kz 3 const-assert-failed: `Binary.Write<List<Door>>`: `Gate` derives from `Door`, and the bytes would hold the fields of `Door` alone"))
+    check(FormedAt("{kin}print(Binary.Write(Gate(1, 2)))\n") == "ok")
+    // whether code makes one or not, and where the type that derives is generic
+    check(FormedAt("data Door([DataId(Number: 1)] int Width)\ndata Gate<T>([DataId(Number: 2)] T Held) : Door\nprint(Binary.Write(Door(1)))\n") == "a.kz 3 const-assert-failed")
+}
+
+test "the runtime's text holds nothing of the form, and its other lines stay where they are (H15)" {
+    library = FormLibrary()
+    left = string.FromUtf8Lossy(WithoutForm(library.Bytes))
+    check(!left.Contains("Binary") && !left.Contains("FieldsIn") && left.Contains("pub class Uri") && left.Split("\n").Count == library.Split("\n").Count)
+    check((left.Split("// ---- benchmarks")[0].Split("\n").Count) == library.Split("// ---- benchmarks")[0].Split("\n").Count)
+    check(string.FromUtf8Lossy(WithoutForm("pub class Uri \{\n}\n".Bytes)) == "pub class Uri \{\n}\n")
+}

@@ -1,0 +1,12 @@
+// expect: error cannot-infer at 12
+// rules: T27
+
+// an error in the innermost of five lambdas stands once, at its line, though the body is read for what it gives and then under its type
+U Read<U>(() => U run) => run()
+
+U Either<U>(bool first, () => U a, () => U b) => first ? a() : b()
+
+int count = 4
+
+print(Read(() => Read(() => Read(() => Read(() =>
+    Either(count > 3, () => 5, () => "five"))))))

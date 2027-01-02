@@ -1,0 +1,17 @@
+// expect: error unlisted-case at 14
+// rules: C11
+
+// the `Crashed` of an `attempt` that a `break` of a `loop` used as a statement runs, with no `else` to take it, is a case that the
+// top-level code does not list
+void Boom() {
+    throw "boom"
+}
+
+mut i = 0
+loop {
+    i = i + 1
+    if i == 2 {
+        break attempt { Boom() }
+    }
+}
+print("after {i}")

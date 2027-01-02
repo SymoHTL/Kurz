@@ -1,0 +1,17 @@
+// expect: output
+// | [{ City = a, More = [5] }, { City = b, More = [] }]
+// | 2
+// rules: Q6
+
+data Order(string City, int Total)
+
+orders = [Order("a", 1), Order("a", 5), Order("b", 2)]
+
+// a word of the group is read outside the query over its rows, so a `let` gives its value a name for that query
+print(from o in orders
+      group by o.City
+      let least = min o.Total
+      select { City, More = from p in list o where p.Total > least select p.Total })
+
+// a word that ends the query reads the groups
+print(from o in orders group by o.City count)

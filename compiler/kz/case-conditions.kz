@@ -1,0 +1,409 @@
+// ---- a case that stands for some types alone (O12) ------------------------------------------------------------------------------------
+
+// O12: a condition behind a case of a function's result, `void | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(V row)`:
+// the line of its `when`; its key, which stands after the case in the name of the written result, `void|Taken when 7.31`, so that the condition
+// goes wherever the result goes; the case and the condition, each as it is written.
+data CaseWhen(int Line, string Key, string Case, Expr Condition, string Text)
+
+// O12: the length of `when (condition)` in tokens where it opens the condition of a case, else 0 (ConditionEnd).
+int ConditionLength(Cursor c, int ahead) => ConditionEnd(c.Tokens, c.Pos + ahead) - c.Pos - ahead
+
+// O12: the place behind `when (condition)` where it opens the condition of a case at a place, else the place itself: the token after the `)` that closes it
+// is a `|` or the name of the function, and after the parameters of a function named `when` it is neither, a word of the clauses of a declaration (I1,
+// U39) included.
+int ConditionEnd(List<Token> tokens, int from) {
+    if from + 1 >= tokens.Count || !IsWord(tokens[from], "when") || !IsSign(tokens[from + 1], "(") {
+        return from
+    }
+
+    mut depth = 1
+    mut at = from + 2
+    while depth > 0 && tokens[at].Kind != Tk.End {
+        if IsSign(tokens[at], "(") {
+            depth = depth + 1
+        } else if IsSign(tokens[at], ")") {
+            depth = depth - 1
+        }
+
+        at = at + 1
+    }
+
+    after = tokens[at]
+    return IsSign(after, "|") || (after.Kind == Tk.Word && !Has(["within", "when", "requires", "ensures"], after.Text)) ? at : from
+}
+
+// O12: the type a function's declaration starts with, whose cases after the first can have a condition each.
+Type | Fail ParseResult(Cursor c) {
+    from = c.Pos
+    type = CasesOfResult(c)
+    KeepSpread(c, from)
+    return type
+}
+
+// The cases of a result, joined by `|` into one name, each with its condition behind it.
+Type | Fail CasesOfResult(Cursor c) {
+    first = ParseOneType(c)
+    if ConditionLength(c, 0) > 0 {
+        return Fail(Peek(c).Line, "syntax", "the first case of a result takes no condition: it is what the call gives where nothing went wrong, and a call without it would give nothing (O12, O1)")
+    }
+
+    if !IsSign(Peek(c), "|") {
+        return first
+    }
+
+    mut key = TypeName(first)
+    while IsSign(Peek(c), "|") {
+        Take(c)
+        SkipNewlines(c)
+        part = TypeName(ParseOneType(c))
+        key = "{key}|{part}"
+        if ConditionLength(c, 0) > 0 {
+            key = "{key} when {ParseCondition(c, part)}"
+        }
+    }
+
+    return Named(key)
+}
+
+// O12: the condition of a case, kept beside the tree by its key (Asides), inside whose parentheses the end of a line ends nothing (L4).
+string | Fail ParseCondition(Cursor c, string held) {
+    word = Take(c)
+    Take(c)
+    headers = c.Headers
+    c.Headers = 0
+    SkipNewlines(c)
+    start = c.Pos
+    counts = CountsNow(c.Words, false) // the compiler answers it, and no program runs it (Y26)
+    condition = ParseExpr(c)
+    CountsNow(c.Words, counts)
+    text = Worded(c.Tokens, start, c.Pos)
+    SkipNewlines(c)
+    c.Headers = headers
+    close = Take(c)
+    if !IsSign(close, ")") {
+        return Unclosed(c, close, ")")
+    }
+
+    key = "{word.Line}.{start}"
+    mut kept = false
+    for w in c.Words.Whens {
+        kept = kept || w.Key == key
+    }
+
+    if !kept {
+        c.Words.Whens.Add(CaseWhen(word.Line, key, held, condition, text))
+    }
+
+    return key
+}
+
+// O12: a condition behind a case of a type that is no function's result, of a parameter, a field or a variable for one.
+void | Fail RefuseCondition(Cursor c) {
+    if ConditionLength(c, 0) > 0 {
+        return Fail(Peek(c).Line, "syntax", "a condition stands behind a case of the result of a function or a method alone, not of any other type (O12)")
+    }
+}
+
+// O12: whether the name of a written result has a case with a condition.
+bool HasCondition(string name) => name.Contains(" when ")
+
+// O12: the name of a written result without the conditions of its cases.
+string WithoutConditions(string name) {
+    mut cases = List<string>()
+    for part in Cases(name) {
+        cases.Add(part.Split(" when ")[0])
+    }
+
+    return string.Join("|", cases)
+}
+
+CaseWhen WhenOf(Emit e, string key) {
+    for w in e.Asides.Whens {
+        if w.Key == key {
+            return w
+        }
+    }
+
+    return CaseWhen(0, key, "", Truth(0, true), "")
+}
+
+// What the text of a condition names: its names but those of the parameters of a lambda in its body, which are in `Inner` while it is read, the
+// types its questions write, and the line of its first call that reads no type (IsQuestion, IsCounting), 0 for none.
+class ConditionRead(mut List<Name> Names, mut List<string> Types, mut List<string> Inner, mut int Call)
+
+void ReadCondition(Expr x, ConditionRead r) {
+    match x {
+        Name n => {
+            if !Has(r.Inner, n.Id) {
+                r.Names.Add(n)
+            }
+        }
+        Unary u => ReadCondition(u.Operand, r)
+        Infix b => {
+            ReadCondition(b.Left, r)
+            ReadCondition(b.Right, r)
+        }
+        Member m => ReadCondition(m.Target, r)
+        Either c => {
+            ReadCondition(c.Condition, r)
+            ReadCondition(c.Then, r)
+            ReadCondition(c.Else, r)
+        }
+        Lambda l => {
+            for p in l.Params {
+                r.Inner.Add(p.Id)
+            }
+
+            for s in l.Body {
+                match s {
+                    Return v => ReadCondition(v.Value, r)
+                    else => r.Call = r.Call == 0 ? l.Line : r.Call
+                }
+            }
+
+            for p in l.Params {
+                r.Inner.RemoveAt(r.Inner.Count - 1)
+            }
+        }
+        Call c => {
+            if r.Call == 0 && !IsQuestion(c) && !ReadsAttribute(c) && !IsCounting(c) {
+                r.Call = c.Line
+            }
+
+            if c.Callee.Contains("<") {
+                r.Types.AddRange(WrittenTypes(c.Callee))
+            }
+
+            for a in c.Args {
+                ReadCondition(a, r)
+            }
+        }
+        else => return
+    }
+}
+
+// O12: what the text of each condition shows before any call: the methods whose cases have none in the build, a condition that calls a function,
+// one that reads a parameter, and one that reads no type parameter.
+void | Fail CaseConditions(Emit e) {
+    if e.Asides.Whens.Count == 0 {
+        return
+    }
+
+    for f in e.Functions {
+        if f.Own == 0 && HasCondition(TypeName(f.Type)) {
+            ConditionsOf(e, f, List<string>(), false)
+        }
+    }
+
+    for g in e.Generics {
+        if HasCondition(TypeName(g.Of.Type)) {
+            ConditionsOf(e, g.Of, g.Types, false)
+        }
+
+        if IsClassTemplate(g) {
+            for m in g.Members {
+                if HasCondition(TypeName(m.Type)) {
+                    ConditionsOf(e, m, g.Types, true)
+                }
+            }
+        }
+    }
+}
+
+void | Fail ConditionsOf(Emit e, Function f, List<string> types, bool inClass) {
+    where = inClass ? "a method of a generic class, whose body is checked once for all its types (T19)" : ConditionLess(e, f)
+    for part in Cases(TypeName(f.Type)) {
+        halves = part.Split(" when ")
+        if halves.Count == 1 {
+            continue
+        }
+
+        w = WhenOf(e, halves[1])
+        if where != "" {
+            return Unsupported(w.Line, "a condition on a case of {where} (O12)")
+        }
+
+        r = ConditionRead(List<Name>(), List<string>(), List<string>(), 0)
+        ReadCondition(w.Condition, r)
+        if r.Call > 0 {
+            return Unsupported(r.Call, "a call in the condition of a case, which the build does not evaluate while the program compiles (O12, T37)")
+        }
+
+        mut reads = false
+        for n in r.Names {
+            for p in f.Params {
+                if p.Id == n.Id {
+                    return Fail(n.Line, "case-condition", "the value of the parameter `{n.Id}` is not known while the program compiles, in the condition of the case `{w.Case}` (O12)")
+                }
+            }
+
+            reads = reads || Has(types, n.Id)
+        }
+
+        for written in r.Types {
+            for t in types {
+                reads = reads || NamesType(written, t)
+            }
+        }
+
+        if !reads {
+            name = Unnumbered(f.Id)
+            return Fail(w.Line, "case-condition", types.Count > 0 ? "the condition of the case `{w.Case}` reads no type parameter of `{name}`, so the case stands for every call or for none (O12)" : "`{name}` has no type parameter that the condition of the case `{w.Case}` can read, so the case stands for every call or for none (O12)")
+        }
+    }
+}
+
+// The kind of a method whose cases have no conditions in the build, the empty string for every other function.
+string ConditionLess(Emit e, Function f) {
+    if !f.Id.Contains(".") || !e.RecordAt.ContainsKey(OwnerOf(f)) {
+        return ""
+    }
+
+    kin = TheRecord(e, OwnerOf(f)).Kin
+    if kin.Face {
+        return "a method of an interface, which every type that implements it gives the same cases"
+    }
+
+    for marked in [kin.Virtual, kin.Override] {
+        for key in marked {
+            if MethodWord(key) == MemberName(f) {
+                return "a `virtual` or an `override` method, which stands for others with the same cases"
+            }
+        }
+    }
+
+    return kin.Actor && f.Pub ? "a message of an actor" : ""
+}
+
+// O12, T33: notes the call whose signature is read, for a case with a condition in its result (CaseHolds) and for a type that these types do not
+// have (AtTheCall).
+void AskedAt(Emit e, int line) {
+    e.Asides.Line = LedFrom(e, line).Line
+}
+
+// O12: the written result of a function or a method with type parameters for the types `e.Bound` gives them, `id` its name with these: a case
+// whose condition does not hold for them is none of its cases there. For the type parameters of the generic code around, whose copies ask
+// again with their types, each case stands.
+Type | Fail HeldCases(Emit e, Generic g, string id) {
+    name = TypeName(g.Of.Type)
+    if e.Asides.Whens.Count == 0 || !HasCondition(name) {
+        return g.Of.Type
+    }
+
+    mut cases = List<string>()
+    for part in Cases(name) {
+        halves = part.Split(" when ")
+        mut holds = true
+        if halves.Count > 1 {
+            holds = CaseHolds(e, g, id, halves[1])
+        }
+
+        if holds {
+            cases.Add(halves[0])
+        } else {
+            absent = TypeName(Resolve(e, WordType(halves[0]), g.Of.Line))
+            e.Asides.Absent["{id} {absent}"] = WhenOf(e, halves[1]).Text
+        }
+    }
+
+    return WordType(string.Join("|", cases))
+}
+
+// O12, T37: whether the condition holds for the types, read once for each list of them, as the condition of a `const assert` in the copy they make
+// is: no variable is in sight, and what is wrong with a type is said at the call that leads to the copy.
+bool | Fail CaseHolds(Emit e, Generic g, string id, string key) {
+    mut read = key
+    for t in g.Types {
+        type = e.Bound[t] ?? ""
+        for name, one in e.Opaque {
+            if one > 0 && NamesType(type, name) {
+                return true
+            }
+        }
+
+        if ConstantNamed(g, t).Id != "" && IsUpper(type.Bytes[0]) && !type.Contains(".") {
+            return true // T35: a constant type parameter of the code around, which has no value on its text
+        }
+
+        read = "{read} {type}"
+    }
+
+    known = e.Asides.Read[read] ?? -1
+    if known >= 0 {
+        return known == 1
+    }
+
+    w = WhenOf(e, key)
+    line = e.Asides.Line
+    asked = Saved(e)
+    asked.Vars = List<Var>()
+    asked.VarAt = Map<string, int>()
+    asked.Class = ""
+    asked.Drafting = ""
+    asked.Bound["0 copy"] = id
+    asked.CopyAt[id] = asked.Copies.Count
+    asked.Copies.Add(Copy(g.Of with { Id = id }, e.Bound, line, -1, 0, true))
+    Condition(asked, w.Condition) else {
+        Fail x => {
+            // T33: what is wrong with the types is said once, at the first call that leads to the copy
+            told = e.Asides.Read["told {read}"] ?? line
+            if x.Id != "" && told != line {
+                return x with { Line = told }
+            }
+            e.Asides.Read["told {read}"] = line
+            return x
+        }
+    }
+    value = KnownOf(asked, w.Condition)
+    if value.Type != BoolType() {
+        return Unsupported(w.Line, "a condition of the case `{w.Case}` beyond what stage 1 evaluates while the program compiles (O12, T37)")
+    }
+
+    e.Asides.Line = line
+    e.Asides.Read[read] = value.Ir == "true" ? 1 : 0
+    return value.Ir == "true"
+}
+
+// O12, D16: the result of a method of an instance whose condition is wrong for the instance's types, with every case; its call gives the error.
+Type Faulty(Emit e, string id, Fail x, Type written) {
+    e.Asides.Faults[id] = x
+    return written
+}
+
+void | Fail Faultless(Emit e, string id, int line) {
+    match e.Asides.Faults[id] {
+        null => return
+        Fail x => return x with { Line = x.Id == "" ? x.Line : LedFrom(e, line).Line }
+    }
+}
+
+// O12: notes the function a call at the line ran, where one of a call so far left out a case (HeldCases).
+void CallsAbsent(Emit e, int line, string id) {
+    if e.Asides.Absent.Count > 0 {
+        e.Asides.Absent["at {line}"] = id
+    }
+}
+
+// O12: what the error of an arm adds where the call at the line it is an arm of would have the case for other types, empty for every other arm.
+string WhyAbsent(Emit e, int line, Type type) {
+    of = e.Asides.Absent["at {line}"] ?? ""
+    why = e.Asides.Absent["{of} {TypeName(type)}"] ?? ""
+    return why == "" ? "" : ": `{WrittenCopy(of)}` has it only where `{why}` (O12)"
+}
+
+// F3, O12: a returned value as the result's type, whose error says where the function has the value's type as a case for other types than those of
+// this copy; that of a body that is an expression, an `arrow`, does not (F2).
+Value | Fail AsResult(Emit e, Value v, int line, bool arrow) {
+    if arrow {
+        return CoerceAs(e, v, e.Returns, line, "the body is {Article(v.Type)} where the result is {Article(e.Returns)}", "F2")
+    }
+
+    of = e.Bound["0 copy"] ?? ""
+    why = e.Asides.Absent.Count == 0 ? "" : e.Asides.Absent["{of} {TypeName(v.Type)}"] ?? ""
+    said = "{Article(v.Type)} is returned where the result is {Article(e.Returns)}"
+    if why == "" {
+        return CoerceAs(e, v, e.Returns, line, said, "F3")
+    }
+
+    return CoerceAs(e, v, e.Returns, line, "{said}, and `{WrittenCopy(of)}` has `{Written(v.Type)}` only where `{why}`", "F3, O12")
+}

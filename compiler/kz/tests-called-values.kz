@@ -1,0 +1,105 @@
+// ---- a call of what a value is, an `allow` block, and conversions of folded constants ------------------------------------------------------
+
+test "a call takes the function that a lambda, a call, an item or a field in parentheses gives (F11, F6)" {
+    for used in ["(() => 5)()", "((int a) => a + 1)(4)", "(() => (() => 5))()()", "((int a, int b) => a * b)(2, 3)", "(() => 5)() + 1", "(() => [1, 2])()[1]"] {
+        check("{used}: {Verdict("print({used})\n")}" == "{used}: ok true")
+    }
+
+    check(Verdict("(() => print(1))()\n") == "ok true")
+    check(Verdict("List<() => int> fs = [() => 1, () => 2]\nprint(fs[1]())\n") == "ok true")
+    check(Verdict("data Holder(() => int Run)\nh = Holder(() => 3)\nprint(h.Run() + (h.Run)())\n") == "ok true")
+    add = "(int) => int Add(int n) => (int a) => a + n\n"
+    check(Verdict("{add}print(Add(2)(3))\n") == "ok true")
+    check(Verdict("{add}f = Add(2)\nprint((f)(3))\nprint(\"\{(f)(3)}\")\n") == "ok true")
+    // the cases of the function's result are the call's
+    gone = "data NotFound\n(int) => int | NotFound Look(int n) => (int a) => a > n ? a : NotFound\n"
+    check(Verdict("{gone}found = Look(2)(1) else \{ NotFound => 0 }\nprint(found)\n") == "ok true")
+    check(Verdict("{gone}found = Look(2)(1)\nprint(found)\n") == "3 unlisted-case")
+    check(Verdict("print((a => a + 1)(4))\n") == "1 cannot-infer")
+    check(Verdict("print((5)())\n") == "1 type-mismatch")
+    check(Verdict("print((() => 5)(1))\n") == "1 argument-mismatch")
+}
+
+test "an arm ends in a member or an item of what a call gives (C9, F6)" {
+    made = "data P(int X, string Name)\nP F(int x) => P(x, \"n\{x}\")\n"
+    check(Verdict("{made}int G(int k) => match k \{\n    1 => F(1).X\n    2 => F(2).Name.Bytes.Count\n    else => 0\n}\nprint(G(1))\n") == "ok true")
+    list = "List<int> F() => [4, 5]\nint k = 2\n"
+    check(Verdict("{list}v = match k \{\n    1 => F()[1]\n    else => 0\n}\nprint(v)\n") == "ok true")
+    // on a line of its own it is a statement that does nothing (E4), and the block of such an arm is one expression
+    check(Verdict("{list}F()[1]\nprint(k)\n") == "3 syntax")
+    check(Verdict("{list}v = match k \{\n    1 => 0\n    else => \{\n        F()[1]\n        3\n    }\n}\nprint(v)\n") == "5 syntax")
+}
+
+test "a call of a property calls the function it gives, read before the arguments (F11, K7)" {
+    held = "class H(int N) \{\n    pub (int) => int Run => (int a) => a + N\n    (int) => int Own => (int a) => a\n    pub int Size => N\n    pub int Go() => Run(1) + Own(2)\n}\nh = H(4)\n"
+    check(Verdict("{held}x = h.Run(3)\nprint(x + h.Go())\nprint(\"\{h.Run(5)}\")\n") == "ok true")
+    check(WritesWithin("{held}print(h.Run(3))\n", "@kz.main()", "@\"f.H.Run.2\"("))
+    check(Verdict("{held}print(h.Own(3))\n") == "8 not-visible")
+    check(Verdict("{held}print(h.Size(3))\n") == "8 type-mismatch")
+    check(Verdict("class H(int N) \{\n    pub (() => int)? Run => null\n}\nh = H(4)\nprint(h.Run())\n") == "5 nullable-unchecked")
+    check(Verdict("data E(int A)\nclass H(int N) \{\n    pub () => int | E Run => () => N\n}\nh = H(4)\nprint(h.Run())\n") == "6 unlisted-case")
+}
+
+test "a function value a call gives is let go of after its call (M1)" {
+    check(WritesWithin("(int) => int Add(int n) => (int a) => a + n\nprint(Add(2)(3))\n", "@kz.main()", "call void @\"stage1.release.f(int:int)\"("))
+}
+
+test "an `allow` mark before a block holds for its statements, which run in a scope of their own (E5)" {
+    check(Verdict("allow md5-insecure \{\n    x = 1\n    print(x)\n}\nprint(2)\n") == "ok true")
+    check(Verdict("mut x = 1\nallow md5-insecure \{\n    x = 5\n}\nprint(x)\n") == "ok true")
+    check(Verdict("allow md5-insecure \{\n    x = 1\n    print(x)\n}\nprint(x)\n") == "5 unknown-name")
+    check(Verdict("int F(int a) \{\n    allow md5-insecure \{\n        return a\n    }\n}\nprint(F(1))\n") == "ok true")
+    check(Verdict("int F(int a) \{\n    allow md5-insecure \{\n        print(a)\n    }\n}\nprint(F(1))\n") == "1 missing-return")
+    check(Verdict("allow nothing-known \{\n    print(1)\n}\n") == "1 unknown-lint")
+    check(Verdict("allow md5-insecure\n\{\n    print(1)\n}\n") == "1 syntax")
+    check(Verdict("allow md5-insecure \{\n    y = 1\n}\n") == "2 unused-variable")
+}
+
+test "a conversion of an operation on real constants is folded, each result of a float rounded to one (T6, T18, T23)" {
+    for made in ["int(1.5 + 2.75)|i32 4", "int(-7.0 / 2.0)|i32 -3", "int(7.5 % 2.0)|i32 1", "long(1e10 * 1.0)|i64 10000000000", "int(2 * 1.5)|i32 3", "int(-(-3.0))|i32 3", "int(1.5f + 1.5f)|i32 3", "uint(-0.5 - 0.4)|i32 0", "int(16777217f + 1.0f)|i32 16777216"] {
+        parts = made.Split("|")
+        check("{made}: {Writes("held = {parts[0]}\nprint(held)\n", "store {parts[1]}, ptr %")}" == "{made}: true")
+    }
+
+    check(Verdict("print(decimal(-(0.5 - 1.5)))\nprint(decimal(1.0 / 4.0))\nprint(byte(255.4 + 0.5))\nprint(duration.FromSeconds(1.0 / 4.0))\n") == "ok true")
+
+    for past in ["int(0.0 / 0.0)", "int(1.0 / 0.0)", "int(-1.0 / 0.0)", "int(1e10 * 1.0)", "int(7.5 % 0.0)", "byte(1.0 - 2.0)", "int(2147483647.0 + 1.0)", "long(float.MaxValue * 1.0f)", "decimal(0.0 / 0.0)", "decimal(1e30 * 1.0)", "duration.FromSeconds(1.0 / 0.0)", "duration.FromSeconds(9223372036.0 * 2.0)"] {
+        check("{past}: {Verdict("print({past})\n")}" == "{past}: 1 constant-overflow")
+    }
+
+    // an operation on integers alone beside a real one, and a `float` beside a `double`
+    check(Verdict("print(int(5 / 2 * 1.5))\n") == "ok true")
+    check(Verdict("print(int(1.5f + 1.5))\n") == "ok true")
+}
+
+// A program whose `raw` block holds the statement, with a `data` value two variables hold, whose fields are three of its header and two of its body.
+string Stored(string statement) => "data Inner(long A, int B)\ndata Point(long X, Inner In, string Name) \{\n    pub long Sum = X + 1\n    pub mut long Free = 1\n}\nmut Point p = Point(1, Inner(1, 2), \"n\")\nPoint q = p\nraw \{\n    {statement}\n}\nprint(p)\nprint(q)\n"
+
+test "an output of an `asm` writes a field of a `data` value a variable holds (R11, M4)" {
+    for place in ["p.X", "p.In.A", "p.Free"] {
+        check("{place}: {Verdict(Stored("asm(\"mov \{x}, 7\", x = out(reg) {place})"))}" == "{place}: ok true")
+        check("{place}: {Verdict(Stored("asm(\"add \{x}, 7\", x = inout(reg) {place})"))}" == "{place}: ok true")
+    }
+
+    check(Writes(Stored("asm(\"mov \{x}, 7\", x = out(reg) p.X)"), "\"mov $\{0:q}, 7\", \"=&r,~"))
+    check(Verdict(Stored("asm(\"mov \{x}, 7\", x = out(reg) p.Sum)")) == "9 assign-immutable")
+    check(Verdict(Stored("asm(\"mov \{x}, 7\", x = out(reg) p.Gone)")) == "9 asm-operand")
+    check(Verdict(Stored("asm(\"mov \{x}, 7\", x = out(reg) p.Name)")) == "9 asm-operand")
+    check(Verdict(Stored("asm(\"mov \{x}, 7\", x = out(reg) q.X)")) == "9 assign-immutable")
+    // a field of an item and of an instance
+    check(Verdict("data P(long X)\nmut xs = [P(1)]\nraw \{\n    asm(\"mov \{x}, 7\", x = out(reg) xs[0].X)\n}\nprint(xs)\n") == "4 not supported")
+    check(Verdict("class C(mut long X)\nmut C c = C(1)\nraw \{\n    asm(\"mov \{x}, 7\", x = out(reg) c.X)\n}\nprint(c.X)\n") == "4 asm-operand")
+}
+
+test "a property that gives a `weak` reference is read as a strong value that may be null (R3, K7)" {
+    page = "class Folder(string Name)\nclass Page(weak Folder? In) \{\n    pub weak Folder? Up => In\n}\nhome = Folder(\"home\")\np = Page(home)\n"
+    check(Verdict("{page}match p.Up \{\n    Folder f => print(f.Name)\n    null => print(\"none\")\n}\n") == "ok true")
+    check(Verdict("{page}print(p.Up?.Name ?? \"gone\")\nprint(p.Up == home)\n") == "ok true")
+    check(Verdict("{page}print(p.Up.Name)\n") == "7 nullable-unchecked")
+    check(Verdict("{page}if p.Up != null \{\n    print(p.Up.Name)\n}\n") == "8 nullable-unchecked")
+    check(Verdict("{page}print(p.Up)\n") == "7 no-text")
+    check(WritesWithin("{page}print(p.Up?.Name ?? \"gone\")\n", "@\"f.Page.Up.3\"", "ret "))
+    // F13: by its bare name as the argument of an overloaded function
+    tied = "class Node(int X) \{\n    mut weak Node? up = null\n    weak Node? Up => up\n    pub void Tie(Node n) \{\n        up = n\n    }\n    string Kind(Node? n) => n == null ? \"none\" : \"node \{n.X}\"\n    string Kind(int n) => \"int\"\n    pub string A() => Kind(Up)\n}\na = Node(1)\na.Tie(a)\nprint(a.A())\n"
+    check(Verdict(tied) == "ok true")
+}

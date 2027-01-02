@@ -1,0 +1,38 @@
+// expect: output
+// | 1
+// | user Cy
+// | admin 4
+// rules: C9
+
+// an arm of a class derived from a case takes the case in part, so `else v` still holds the case whole
+class User(string Name)
+
+class Admin(int Level) : User
+
+int | User Pick(int n) {
+    if n == 1 {
+        return 1
+    }
+
+    if n == 2 {
+        return User("Cy")
+    }
+
+    return Admin("Al", 4)
+}
+
+void Show(int n) {
+    match Pick(n) {
+        Admin a => print("admin {a.Level}")
+        else v => {
+            match v {
+                int i => print(i)
+                User u => print("user {u.Name}")
+            }
+        }
+    }
+}
+
+Show(1)
+Show(2)
+Show(3)

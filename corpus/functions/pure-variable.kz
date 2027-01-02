@@ -1,0 +1,5 @@
+// expect: error syntax at 4
+// rules: F19
+
+pure int x = 3
+print(x)

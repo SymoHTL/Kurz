@@ -1,0 +1,7 @@
+// expect: output
+// | Infinity
+// | -Infinity
+// rules: T2
+
+print(double.MaxValue * 2)
+print(double.MinValue * 2)

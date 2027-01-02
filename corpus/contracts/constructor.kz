@@ -1,0 +1,16 @@
+// expect: throws contract-failed at 8
+// | 5
+// rules: I4
+
+class Account {
+    pub mut int balance
+
+    pub Account(int start) requires start >= 0 ensures balance == start {
+        balance = start
+    }
+}
+
+a = Account(5)
+print(a.balance)
+b = Account(-1)
+print(b.balance)

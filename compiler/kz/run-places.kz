@@ -1,0 +1,138 @@
+// ---- the places of `run`, `exec` and `test` (issue 31) ---------------------------------------------------------------------
+
+// The file by which a command finds a place that another one left, and what it holds, as `Place` of the C# compiler writes both: a folder without that
+// file, with another text in it or with a lock on it is not removed.
+string PlaceLock() => "lock"
+
+string PlaceMark() => "kurz place 1\n"
+
+// A folder of this command's own under the one for all runs, which its programs are built into. Its lock is held as long as this value lives, and the system
+// lets it go however the command ends, so that the next command removes what this one left.
+class Place(string Folder, File Held)
+
+// A place under the folder given, or null with its failure written. This account alone opens it: a value for the run and a generated input can hold a secret.
+// `needs` is what wants it, a run or a build.
+Place? PlaceTaken(string root, bool windows, string needs = "run") {
+    match PlaceIn(root, windows) {
+        Place place => return place
+        IoError x => Failure("the place for the {needs} cannot be made", "{x}", "check that {root} can be written")
+    }
+    return null
+}
+
+Place | IoError PlaceIn(string root, bool windows) {
+    OwnFolder(root, windows)
+    folder = "{root}/place-{RandomHex(16)}"
+    OwnFolder(folder, windows)
+    match LockedIn(folder) {
+        File held => return Place(folder, held)
+        IoError x => {
+            PlaceRemoved(folder, windows)
+            return x
+        }
+    }
+}
+
+// The folder, for the account alone where this call makes it; one that is there stays as it is.
+void | IoError OwnFolder(string folder, bool windows) {
+    match File.Kind(folder) {
+        FileKind => return
+        IoError => Directory.Create(folder)
+    }
+    Opened(folder, windows)
+}
+
+File | IoError LockedIn(string folder) {
+    held = File.Create("{folder}/{PlaceLock()}")
+    held.Lock()
+    held.Write(PlaceMark().Bytes)
+    return held
+}
+
+string RandomHex(int count) {
+    bytes = SecureRandom.Bytes(count)
+    return string.Join("", from b in bytes select "{b:x2}")
+}
+
+// Lets the lock go and removes the place.
+void PlaceGone(Place place, bool windows) {
+    place.Held.Close() else {
+        IoError => {} // its end lets it go
+    }
+    PlaceRemoved(place.Folder, windows)
+}
+
+// Removes each place under the folder that a command left which was ended before it could: one whose lock nobody holds. What cannot be removed stays for the
+// command after this one, and nothing is said of it.
+void LeftPlacesGone(string root, bool windows) {
+    names = Directory.List(root) else {
+        IoError => return
+    }
+    for name in names {
+        folder = "{root}/{name}"
+        if name.StartsWith("place-") && IsFolderItself(folder) && IsLeft(folder) {
+            PlaceRemoved(folder, windows)
+        }
+    }
+}
+
+// The place that the folder stands in, where the command that made it ended and left it; "" for any other folder.
+string PlaceLeftAround(string folder) {
+    around = Path.GetDirectoryName(folder)
+    return Path.GetFileName(around).StartsWith("place-") && IsFolderItself(around) && IsLeft(around) ? around : ""
+}
+
+// Whether the place's lock can be taken and its file holds the mark. A lock file that is not there or cannot be opened is one of a command that is making the
+// place at this moment.
+bool IsLeft(string folder) => match Marked("{folder}/{PlaceLock()}") {
+    bool marked => marked
+    IoError => false
+}
+
+bool | IoError Marked(string path) {
+    file = File.Open(path)
+    file.TryLock()
+    mut text = Bytes()
+    file.Read(mut text, PlaceMark().Bytes.Count + 1)
+    return text == PlaceMark().Bytes
+}
+
+// Removes what stands in a place, its lock file last, since a command finds a place by it, and then the folder; where something stays, the lock file does too.
+void PlaceRemoved(string folder, bool windows) {
+    mut names = List<string>()
+    match Directory.List(folder) {
+        List<string> found => names = found
+        IoError e => {
+            if !HoldsOddName(e, windows) {
+                return
+            }
+
+            EndedByCommand("find", [folder, "-mindepth", "1", "-maxdepth", "1", "!", "-name", PlaceLock(), "-exec", "rm", "-rf", "--", "\{}", "+"])
+        }
+    }
+    for name in names {
+        if name != PlaceLock() {
+            path = "{folder}/{name}"
+            if IsFolderItself(path) {
+                FolderGone(path, windows)
+            } else {
+                Deleted(path, false, windows) else {
+                    IoError => {}
+                }
+            }
+        }
+    }
+
+    left = Directory.List(folder) else {
+        IoError => return
+    }
+    if left.Count == 0 || (left.Count == 1 && left[0] == PlaceLock()) {
+        Removed(folder, windows)
+    }
+}
+
+// Whether a folder stands there, and no link to one.
+bool IsFolderItself(string path) => match File.Kind(path) {
+    FileKind kind => kind == FileKind.Directory
+    IoError => false
+}

@@ -1,0 +1,6 @@
+// expect: error type-mismatch at 6
+// rules: Q8
+
+xs = [1, 2]
+// the function gives a value of the start value's type, and this one gives an `int` for a `string`
+print(from x in xs aggregate "", (text, n) => n)

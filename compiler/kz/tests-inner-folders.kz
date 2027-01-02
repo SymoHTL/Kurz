@@ -1,0 +1,554 @@
+// The folders inside a project (F9, F10): what their files see of each other, and what the names of several folders end as.
+
+// The files of a project, a path and a text each.
+List<Source> ProjectOf(List<string> given) {
+    mut sources = List<Source>()
+    mut at = 0
+    while at < given.Count {
+        parts = given[at].Split("/")
+        sources.Add(Source(given[at], given[at + 1].Bytes, "", string.Join("/", parts[0..<parts.Count - 1])))
+        at = at + 2
+    }
+
+    return sources
+}
+
+// The errors of a program of these files, by the file, the line and the id: `ok` for a program without one.
+string InFolders(List<string> given) => SeenWith(given, Unbuilt())
+
+// The same with a runtime whose text says which names every file sees, and with this text of `std/`.
+string SeenWith(List<string> given, Runtime rt, string std = "") {
+    mut sources = ProjectOf(given)
+    if std != "" {
+        sources.Add(Source("std/std.kz", std.Bytes, Std()))
+    }
+
+    places = Parts(sources)
+    errors = Errors(List<Fail>())
+    match Linkable(sources, false, Granted(), rt, null, null, errors) {
+        Module => return "ok"
+        Fail f => {
+            if errors.All.Count == 0 {
+                errors.All.Add(f)
+            }
+        }
+    }
+
+    mut said = List<string>()
+    for f in errors.All {
+        said.Add("{places[PartAt(places, f.Line)].Path} {OwnLine(places, f.Line)} {(f.Id == "" ? "not supported" : f.Id)}{(f.Id == "type-mismatch" ? ": {f.Text}" : f.Text.Contains(HelpMark()) ? ": {f.Text.Split(HelpMark())[1]}" : "")}")
+    }
+
+    return string.Join(", ", said)
+}
+
+// The text of the first error of a program of these files, as a person reads it.
+string TextInFolders(List<string> given) {
+    errors = Errors(List<Fail>())
+    match Linkable(ProjectOf(given), false, Granted(), Unbuilt(), null, null, errors) {
+        Module => return "ok"
+        Fail f => return errors.All.Count == 0 ? f.Text : errors.All[0].Text
+    }
+}
+
+string WordsFile() => "pub data Word(string Text)\n\nstring Mark() => \"!\"\n\npub string Trim(string s) => \"\{s.Trim()}\{Mark()}\"\n"
+
+string KeptFile() => "{WordsFile()}\ndata Kept(int N)\n\npub int Twice(int n) => n * 2\n"
+
+// What is said of a program whose folders are `text`, with the words and what it keeps to itself, and `a/text` with another `Word`.
+string SaidOf(string main) => InFolders(["main.kz", main, "a/text/words.kz", "pub data Word(int N)\n", "text/words.kz", KeptFile()])
+
+test "a file reaches the names of a folder by its `use` lines, and each folder means its own (F9, F10)" {
+    main = "use text\nuse a/util\nuse b/util as other\n\ndata Row(Word Of, int Count)\n\nstring Trim(string s) => \"own \{s}\"\n\nWord w = text.Word(\"one\")\nprint(Row(w, 2))\nprint(Trim(\"x\"))\nprint(\"\{util.Trim(\"x\")} \{other.Trim(\"x\")}\")\nprint(text.Word(\"a\") == Word(\"a\"))\n"
+    check(InFolders(["main.kz", main, "a/util/trim.kz", "use text\n\npub string Trim(string s) => \"a \{text.Trim(s)}\"\n", "b/util/more.kz", "string Mark() => \"b\"\n", "b/util/trim.kz", "pub string Trim(string s) => \"b \{Mark()}\"\n", "text/words.kz", WordsFile()]) == "ok")
+    check(SaidOf("use text\nprint(text.Twice(1))\n") == "ok")
+    check(SaidOf("print(1)\n") == "ok")
+}
+
+test "a `use` line names a folder with a file of its own, and gives the file a name that it does not have (F10, V9, V10)" {
+    check(SaidOf("use nowhere\nprint(1)\n") == "main.kz 1 unknown-name")
+    check(SaidOf("use text\nuse a/text\nprint(1)\n") == "main.kz 2 redeclared")
+    check(SaidOf("use text as t\nuse a/text as t\nprint(1)\n") == "main.kz 2 redeclared")
+    check(SaidOf("use text as Own\nint Own() => 1\nprint(Own())\n") == "main.kz 1 redeclared")
+    check(SaidOf("use text as t\nprint(text.Trim(\"\"))\n") == "main.kz 2 unknown-name")
+}
+
+test "a name alone is a type of a folder that the file uses, and none of its functions (F10, V10)" {
+    check(SaidOf("use text\nprint(Trim(\"\"))\n") == "main.kz 2 unknown-name")
+    check(SaidOf("print(Word(\"\"))\n") == "main.kz 1 unknown-name")
+    check(SaidOf("use text\nuse a/text as t\nprint(Word(\"\"))\n") == "main.kz 3 ambiguous-name")
+    check(SaidOf("use text\nprint(text.Nothing())\n") == "main.kz 2 unknown-name")
+}
+
+test "an error names the folder of a type whose name a second one has, and of no other (F10)" {
+    check(SaidOf("use text\nuse a/text as t\nt.Word w = text.Word(\"\")\nprint(w)\n").StartsWith("main.kz 3 type-mismatch: a `text.Word` where a `a/text.Word` is required"))
+    check(SaidOf("use text\nint n = text.Word(\"\")\nprint(n)\n").StartsWith("main.kz 2 type-mismatch: a `text.Word` where"))
+    check(InFolders(["main.kz", "use text\nint n = text.Word(\"\")\nprint(n)\n", "text/words.kz", WordsFile()]).StartsWith("main.kz 2 type-mismatch: a `Word` where"))
+}
+
+test "a declaration without `pub` is for the files of its folder alone (F9)" {
+    check(SaidOf("use text\nprint(text.Mark())\n") == "main.kz 2 not-visible")
+    check(SaidOf("use text\nprint(text.Kept(1))\n") == "main.kz 2 not-visible")
+    check(SaidOf("use text\nprint(Kept(1))\n") == "main.kz 2 not-visible")
+    check(SaidOf("use text\nprint(\"\{text.Mark()}\")\n") == "main.kz 2 not-visible")
+}
+
+test "a folder inside the project sees none of the project's own names, and starts no program (F5, F10)" {
+    check(InFolders(["main.kz", "use text\n\nint Own() => 1\n\nprint(text.Up())\n", "text/a.kz", "pub int Up() => Own()\n"]) == "text/a.kz 1 unknown-name")
+    check(InFolders(["main.kz", "print(1)\n", "text/c.kz", "print(1)\n"]) == "text/c.kz 1 second-top-level")
+}
+
+test "a variable takes no name of a folder that its file uses, and none that its own folder declares (F10, V9)" {
+    check(SaidOf("use text\ntext = 1\nprint(text)\n") == "main.kz 2 redeclared")
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "int Two() => 2\n\nint Three(int Two) => Two + 1\n"]) == "text/d.kz 3 redeclared")
+    // the name of a folder is free in every other file, and in this one for a member of a type
+    check(InFolders(["main.kz", "use text\n\ndata Row(int text, text.Word Word)\n\nprint(Row(1, text.Word(\"a\")).text)\n", "text/words.kz", "pub data Word(string Text)\n\npub int Of(string text) => 1\n"]) == "ok")
+}
+
+test "what the tokens of a program with folders inside it do not decide is not supported (F9, F10)" {
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "keyword twice <int id> \{\n    print(id)\n}\n"]) == "text/d.kz 1 not supported")
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "pub keyword twice <int id> \{\n    print(id)\n}\n"]) == "text/d.kz 1 not supported")
+    check(InFolders(["main.kz", "int Two() => 2\nprint(Two())\n", "text/d.kz", "pub int Of(int Two) => Two\n"]) == "text/d.kz 1 not supported")
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "pub actor A(int N) \{\n    internal int Two() => 2\n}\n"]) == "text/d.kz 2 not supported") // U9
+    // a member of a base, which hides the folder's function, and one beside a type of its name
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "int Two() => 2\n\nclass Four() \{\n    pub int Two() => 4\n}\n\nclass Five() : Four \{\n    pub int Six() => Two()\n}\n"]) == "ok")
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "data Two(int N)\n\nclass Four(int Two) \{\n    pub int Five() => Two\n}\n"]) == "ok")
+    // and a base that has no such member hides nothing, whatever type of the folder has one
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "data Two(int N)\n\ndata Three(Two Two)\n\ninterface Four \{\n    int Six()\n}\n\nclass Five() : Four \{\n    pub int Six() => Two(6).N\n}\n"]) == "ok")
+    // a declaration of the project's own folder is for no other folder, and so no name there means it, neither beside a member nor beside one of a base
+    mine = "data Two(int N)\n\nprint(Two(1).N)\n"
+    check(InFolders(["main.kz", mine, "text/d.kz", "class Four() \{\n    pub int Two() => 4\n\n    pub int Five() => Two()\n}\n\nclass Six() : Four() \{\n    pub int Seven() => Two()\n}\n"]) == "ok")
+    check(InFolders(["main.kz", mine, "text/d.kz", "class Four() \{\n    pub int Five() => Two(1).N\n}\n"]) == "text/d.kz 2 unknown-name")
+    // R9: a type of the folder is found in the text of one that only a copy settles
+    open = "pub class Button(mut () => int OnClick)\ndata Pair<T>(T A, int B)\n\npub int Hold<T>(T x) \{\n    p = Pair(x, 1)\n    f = () => p.B\n    return f()\n}\n"
+    check(InFolders(["main.kz", "use text\n\nprint(text.Button(() => 1).OnClick())\n", "text/d.kz", open]) == "text/d.kz 6 not supported")
+    // O12: the name of a function stands behind the condition of a case
+    cases = "data Taken\n\nvoid | Taken when (V.Fields.Count(f => f.Is<string>()) > 0) Put<V>(V row) \{\n    match V.Fields.Count(f => f.Is<string>()) > 0 \{\n        true => return Taken\n        false => print(1)\n    }\n}\n\npub void Puts(int n) \{\n    Put(Row(n))\n}\n\ndata Row(int N)\n"
+    check(InFolders(["main.kz", "use text\n\ntext.Puts(1)\n", "text/d.kz", cases]) == "ok")
+    // the cases of a result go on behind a `|` at the end of a line, in a member and in a function with `pub`
+    lines = "data Taken(int N)\n\ndata Gone\n\nclass Said(int? Twice) \{\n    pub int | Taken |\n        Gone Of() \{\n        twice = Twice\n        if twice != null \{\n            return Taken(twice)\n        }\n        return Gone\n    }\n}\n\npub int |\n    Gone Asked() \{\n    return Said(3).Of() else \{\n        Taken t => t.N\n        Gone => return Gone\n    }\n}\n"
+    check(InFolders(["main.kz", "use text\n\nn = text.Asked() else \{ else => -1 }\nprint(n)\n", "text/d.kz", lines]) == "ok")
+    // K7: before `=>` the tokens tell no type of an arm from a value
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "data Two(int N)\n\nclass Four(int Two) \{\n    pub int Five(int n) => match n \{\n        Two => 1\n        else => 2\n    }\n}\n"]) == "text/d.kz 5 not supported")
+    // and a member of a base that has the name is meant
+    check(InFolders(["main.kz", "use text\n\nclass Four(text.Two Two) \{\n}\n\nclass Five(text.Two Of) : Four(Of) \{\n    pub int Six() => Two.N\n}\n", "text/d.kz", "pub data Two(int N)\n"]) == "ok")
+}
+
+test "a field with the name of its type means the type of its own folder before a call and before a member of the type (F10, K7)" {
+    user = "pub data User(int Id) \{\n    pub static User Zero() => User(0)\n}\n\npub enum Mode \{ Plain, Sealed }\n\npub actor Counter \{\n    pub int One() => 1\n}\n\npub data Box<T>(T Held)\n\n"
+    shop = "{user}pub class Shop(User User, Mode Mode) \{\n    pub int Now() => User(4).Id + User.Zero().Id + User.Id\n\n    pub bool Is() => (Mode == Mode.Sealed) != (Mode.Plain == Mode)\n}\n"
+    check(InFolders(["main.kz", "use text\n\nprint(text.Shop(text.User(1), text.Mode.Plain).Now())\n", "text/d.kz", shop]) == "ok")
+    // before a `=` it is the field that is written to
+    sold = "{user}pub class Sold(mut User User) \{\n    pub void Turn() \{\n        User = User(User.Id + 1)\n    }\n\n    pub int Now() => User.Id\n}\n"
+    check(InFolders(["main.kz", "use text\n\ns = text.Sold(text.User(1))\ns.Turn()\nprint(s.Now())\n", "text/d.kz", sold]) == "ok")
+    // a type alone stands before the name of what is declared, as an argument of a type, in a function's type and behind the `:` of a heading
+    kept = "data Budget(int Pages)\n\ndata Missing\n\npub class Store \{\n    Budget? Budget = null\n\n    pub int Left() => Budget?.Pages ?? 0\n\n    Budget | Missing Now() \{\n        now = Budget\n        if now == null \{\n            return Missing\n        }\n        return now\n    }\n\n    pub bool Has() => Budget == null ? false : true\n}\n\npub Store Fresh() => Store()\n\nclass Many(List<Budget> Budget, Map<int, Budget> Named, List<List<Budget>> Each, (Budget, int) => int Of) \{\n    pub int One() => Of(Budget[0], Named.Count)\n}\n"
+    check(InFolders(["main.kz", "use text\n\nprint(text.Fresh().Left())\n", "text/d.kz", kept]) == "ok")
+    // the type of a folder that the file uses, where the member has that type, and the member alone where it has another one
+    used = "use text\n\nclass Four(Two Two) \{\n    pub int Five() => Two.N + Two(4).N + Two.Zero().N\n}\n\nprint(Four(Two(3)).Five())\n"
+    pair = "pub data Two(int N) \{\n    pub static Two Zero() => Two(0)\n}\n"
+    check(InFolders(["main.kz", used, "text/d.kz", pair]) == "ok")
+    check(InFolders(["main.kz", "use text\n\nclass Four(int Two) \{\n    pub int Five() => Two(4).N\n}\n", "text/d.kz", pair]) == "main.kz 4 type-mismatch: an `int` is no function and cannot be called (F11)")
+    // a conditional behind a member is none of a type, whatever its `?` stands before
+    due = "class Pages(int Most) \{\n    pub bool IsDue => Most > 2\n}\n\nint On(int n) => n\n\nclass Keeping(Pages On) \{\n    pub int Of() => On.IsDue ? Now() : 0\n\n    int Now() => 5\n}\n\npub int Asked() => On(Keeping(Pages(3)).Of())\n"
+    check(InFolders(["main.kz", "use text\n\nprint(text.Asked())\n", "text/d.kz", due]) == "ok")
+    based = "interface Disk \{\n    int Size()\n}\n\nclass Slow(Disk Disk, int By) : Disk \{\n    pub int Size() => Sizes(Disk, By)\n}\n\nint Sizes(Disk of, int times) => of.Size() * times\n"
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", based]) == "ok")
+    // a `|` at the end of a line and a `*` without a gap are those of a value, as on one line and with gaps
+    both = "pub flags Kind \{ One, Two }\n\ndata Of(Kind Kind, Kind Other, int User, int Times) \{\n    pub Kind Both() \{\n        both = Kind |\n            Other\n        return both\n    }\n\n    pub int All() => User*Times\n}\n"
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "{user}{both}"]) == "ok")
+    // a field of another type stays the field, and behind `spawn` and before type arguments no field has the name
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "{user}pub class Shop(int User) \{\n    pub int Now() => User(4).Id\n}\n"]) == "text/d.kz 14 type-mismatch: an `int` is no function and cannot be called (F11)")
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "{user}pub class Desk(int Counter, int Box) \{\n    pub int Now() \{\n        c = spawn Counter()\n        return c.One() + Box<int>(3).Held + Counter + (Box)\n    }\n}\n"]) == "ok")
+}
+
+test "a member that a type declares hides a function of its folder and one of the project's own in the type alone (F10, K7)" {
+    own = "int Two() => 2\n\nclass Four() \{\n    int Two() => 4\n\n    pub int Five() => Two()\n\n    pub string Told() => \"\{Two()}\"\n}\n"
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", own]) == "ok")
+    check(InFolders(["main.kz", "int Two() => 2\n\nprint(Two())\n", "text/d.kz", "class Four() \{\n    int Two() => 4\n\n    pub int Five() => Two()\n}\n"]) == "ok")
+    // the class after it has no such member, and means what the folder can reach
+    check(InFolders(["main.kz", "string Two() => \"\"\n\nprint(Two())\n", "text/d.kz", "class Four() \{\n    int Two() => 4\n}\n\nclass Six() \{\n    pub int Five() => Two()\n}\n"]) == "text/d.kz 6 unknown-name")
+    // and so with the name of a folder that the file uses
+    pair = "use text\n\npub data Pair(string text) \{\n    pub string Told() => text.Trim()\n}\n\npub data Row(int N) \{\n    pub string Told() => text.Trim(\"\")\n}\n"
+    check(InFolders(["main.kz", "print(1)\n", "a/d.kz", pair, "text/words.kz", WordsFile()]) == "ok")
+}
+
+// A folder `a` whose class `K` calls `F` by its name alone, which the folder declares too, with this type of its value, this base and this text before both.
+List<string> CallingF(string type, string base, string before) => ["main.kz", "use a\nprint(a.K().Call())\n", "a/x.kz", "{before}string F(int n) => \"\"\n\npub class K() : {base} \{\n    pub {type} Call() => F(1)\n}\n"]
+
+// The same with this file in the folder `c`.
+string CallingOver(string type, string base, string before, string file) {
+    mut given = CallingF(type, base, before)
+    given.AddRange(["c/x.kz", file])
+    return InFolders(given)
+}
+
+test "a name alone in a derived class is the member of a base that the class sees, in every folder, and the folder's function where it sees none (K7, F9, F10)" {
+    for classes in ["pub class A() \{\n    pub int F(int n) => n + 1\n    int F(string s) => 5\n}\n\n", "pub class B() \{\n    pub int F(int n) => n + 1\n}\n\npub class A() : B \{\n    int F(string s) => 5\n}\n\n",
+        "pub class A() \{\n    prot int F(int n) => n + 1\n}\n\n"] {
+        check(InFolders(CallingF("int", "A", classes)) == "ok")
+        check(CallingOver("int", "c.A", "use c\n\n", classes) == "ok")
+        check(CallingOver("int", "c.M", "use c\n\n{classes}", "use a\n\npub class M() : a.A \{\n}\n") == "ok")
+        check(CallingOver("int", "c.M", "use c\n\n", "{classes}pub class M() : A \{\n}\n") == "ok")
+    }
+
+    // one without `pub` hides it in the class's own folder, and is none that another folder knows
+    hidden = "pub class A() \{\n    int F(string s) => 5\n}\n\n"
+    check(InFolders(CallingF("int", "A", hidden)) == "a/x.kz 8 not-visible")
+    check(CallingOver("string", "c.A", "use c\n\n", hidden) == "ok")
+    check(CallingOver("int", "c.M", "use c\n\n{hidden}", "use a\n\npub class M() : a.A \{\n}\n") == "a/x.kz 10 not-visible")
+    check(CallingOver("string", "c.M", "use c\n\n", "{hidden}pub class M() : A \{\n}\n") == "ok")
+    inner = "pub class A() \{\n    internal int F(int n) => n + 1\n}\n\n"
+    check(InFolders(CallingF("int", "A", inner)) == "ok" && CallingOver("string", "c.A", "use c\n\n", inner) == "ok")
+    // a field in the head of a base, and a member that no base has
+    check(InFolders(CallingF("string", "A(1)", "pub class A(int F) \{\n}\n\n")) == "a/x.kz 7 type-mismatch: an `int` is no function and cannot be called (F11)")
+    check(InFolders(CallingF("string", "A", "pub class A() \{\n    int G() => 5\n}\n\npub class Z() \{\n    pub int F(int n) => n\n}\n\n")) == "ok")
+}
+
+test "each file of a program that is no text is told at the line of its first wrong byte, and nothing else (L1)" {
+    errors = Errors(List<Fail>())
+    sources = [Source("a.kz", "print(x)\n".Bytes, ""), Source("b.kz", [10, 255], ""), Source("c.kz", [255], "")]
+    match Linkable(sources, false, Granted(), Unbuilt(), null, null, errors) {
+        Module => check(false)
+        Fail f => check(f.Id == "invalid-source" && f.Text == "the file is not valid UTF-8")
+    }
+    places = Parts(sources)
+    check(string.Join(", ", from f in errors.All select "{places[PartAt(places, f.Line)].Path}:{OwnLine(places, f.Line)} {f.Id}") == "b.kz:2 invalid-source, c.kz:1 invalid-source")
+}
+
+test "a `use` line takes no name that every file sees, and a folder can have the name `as` (F10, V9)" {
+    match ReadRuntime(TestRuntime("List Bytes").Bytes) {
+        Runtime rt => {
+            check(SeenWith(["main.kz", "use text as List\nprint(1)\n", "text/d.kz", "pub int One() => 1\n"], rt) == "main.kz 1 redeclared")
+            check(SeenWith(["main.kz", "use Bytes\nprint(1)\n", "Bytes/d.kz", "pub int One() => 1\n"], rt) == "main.kz 1 redeclared")
+        }
+        Fail f => check(f.Text == "a runtime")
+    }
+
+    check(InFolders(["main.kz", "use as as other\nprint(other.One())\n", "as/d.kz", "pub int One() => 1\n"]) == "ok")
+}
+
+test "a declaration of a folder is found by each form of its type, and a parameter of a function's type binds its name (F7, N1, F10)" {
+    check(InFolders(["main.kz", "use text\nmatch text.Of(1) \{\n    int n => print(n)\n    string s => print(s)\n}\n", "text/d.kz", "pub int | (string) Of(int n) => n\n"]) == "ok")
+    check(InFolders(["main.kz", "use text\nf = text.Of()\nprint(f(3) ?? 0)\n", "text/d.kz", "pub (int) => (int?) Of() \{\n    return (int n) => n > 9 ? null : n\n}\n"]) == "ok")
+    check(InFolders(["main.kz", "use text\nint Of(((int) => int) text) => text(1)\nprint(Of((int n) => n + 1))\n", "text/d.kz", "pub int One() => 1\n"]) == "main.kz 2 redeclared")
+}
+
+test "a type of a folder stands behind `mut`, `weak`, `move` and `copy`, and the word there is a name where no name follows it (F10, V9)" {
+    library = "pub class Plain(int N)\n\npub data Pair(int A, int B)\n\npub class Box<T>(T One)\n\npub enum Kind \{ Big, Small }\n"
+    for written in ["mut Plain kept = Plain(1)\nkept = Plain(2)\nprint(kept.N)\n", "mut Plain? kept = null\nprint(kept == null)\n",
+        "mut Box<Plain>? kept = null\nprint(kept == null)\n", "mut Plain | Kind kept = Plain(1)\nkept = Kind.Big\nmatch kept \{\n    Plain p => print(p.N)\n    Kind => print(0)\n}\n", "mut Kind kept = Kind.Big\nkept = Kind.Small\nprint(kept == Kind.Big)\n",
+        "class Held \{\n    pub mut Plain? Up = null\n}\n\nprint(Held().Up == null)\n", "class Held \{\n    pub mut weak Plain? Up = null\n}\n\nprint(Held().Up == null)\n",
+        "class Held(weak Plain? Up, mut Box<int> B)\n\nprint(Held(null, Box(1)).B.One)\n",
+        "void Set(mut Plain p) \{\n    p = Plain(3)\n}\n\nmut kept = Plain(1)\nSet(mut kept)\nprint(kept.N)\n",
+        "class Held \{\n    pub mut weak Plain? Of = null\n}\n\nprint(Held().Of == null)\n", "int Long(move Plain of) => of.N\n\nprint(Long(move Plain(4)))\n",
+        "int Long(move Plain? of) => of == null ? 0 : 1\n\nprint(Long(move Plain(4)))\n", "int Long(move Pair of) => of.A\n\nprint(Long(move Pair(4, 5)) + Long(copy Pair(1, 2)))\n",
+        "f = (move Plain of) => of.N\nprint(f(move Plain(4)))\n",
+        "test \"kept\" \{\n    mut Plain? kept = null\n    check(kept == null)\n}\n"] {
+        check("{written}: {InFolders(["main.kz", "use lib\n\n{written}", "lib/box.kz", library])}" == "{written}: ok")
+    }
+
+    check(SaidOf("use text\nuse a/text as t\nmut Word? kept = null\nprint(kept == null)\n") == "main.kz 3 ambiguous-name")
+    check(SaidOf("use text\nmut Kept? kept = null\nprint(kept == null)\n") == "main.kz 2 not-visible")
+    // the word is the variable's own name
+    check(SaidOf("use text\nmut text = 1\nprint(text)\n") == "main.kz 2 redeclared")
+    check(SaidOf("use text\nmut Word = 1\nWord = 2\nprint(Word)\n") == "main.kz 2 redeclared, main.kz 3 redeclared")
+    check(SaidOf("use text\nmut int Word = 1\nWord = 2\nprint(Word)\n") == "main.kz 2 redeclared, main.kz 3 redeclared")
+    check(SaidOf("use text\nvoid Take(move Word Word) => print(1)\nTake(move Word(1))\n") == "main.kz 2 redeclared")
+}
+
+test "a folder's name before a type is the folder beside a member of that name (F10, K7)" {
+    check(InFolders(["main.kz", "use text\n\ndata Line(text.Word text)\n\nprint(Line(text.Word(\"a\")))\n", "text/d.kz", "pub data Word(string Text)\n"]) == "ok")
+}
+
+// What is said of a program whose folder `text` holds this file and `other` declares a type `Kept` too, with the grants of C functions and `raw`.
+string SaidBeside(string main, string text) => InFolders(["main.kz", "use text\n{main}", "other/d.kz", "use text\n\ndata Kept(int A)\n\npub int Own() => text.Same(Kept(1)).A\n", "text/d.kz", "{text}\npub T Same<T>(T x) => x\n"])
+
+test "an `internal` member is for the files of the folder that declares its class (F9, F10)" {
+    box = "pub class Box(int N) \{\n    internal int Seen = 1\n    internal static int Most = 2\n    internal static int One() => 1\n    internal int Half => N\n    internal int Two() => N * 2\n}\n\npub int Of(Box b) \{\n    f = (int n) => n + b.Two()\n    return f(Box.One()) + b.Seen + b.Half + Box.Most\n}\n"
+    check(SaidBeside("print(text.Of(Box(4)))\n", box) == "ok")
+    for used in ["print(b.Two())", "print(b.Half)", "print(b.Seen)", "print(Box.One())", "print(Box.Most)", "print(\"\{b.Two()}\")", "print(\"\{b.Half}\")", "f = (int n) => n + b.Two()", "print([b][0].Seen)", "print(1 + b.Two() * 2)", "print(b.Half())"] {
+        check("{used}: {SaidBeside("b = Box(4)\nprint(text.Of(b))\n{used}\n", box)}" == "{used}: main.kz 4 not-visible")
+    }
+
+    // a class of another folder that derives from it has none of them, and a class of its own takes the name
+    kin = "pub class Box(int N) \{\n    internal int Two() => N * 2\n\n    pub int Up() => Two()\n}\n\nclass Cup(int M) : Box(M) \{\n    pub int Four() => Two() * 2\n}\n"
+    check(SaidBeside("class Own(int M) : Box(M) \{\n    pub int Three() => Two()\n}\n\nprint(Own(1).Three())\n", kin) == "main.kz 3 not-visible")
+    check(SaidBeside("class Own(int M) : Box(M) \{\n    pub int Three() => this.Two()\n}\n\nprint(Own(1).Three())\n", kin) == "main.kz 3 not-visible")
+    check(SaidBeside("class Own(int M) : Box(M)\n\nprint(Own(1).Up())\n", kin) == "ok")
+    check(TextInFolders(["main.kz", "use text\nprint(Box(1).Half)\n", "text/d.kz", box]) == "`Half` of `Box` is `internal` to the folder that declares its class: a property is visible outside that folder with `pub` (F9)")
+}
+
+test "a folder declares a cache, an attribute and a function of C as the project's own does (J16, D25, R16, F10)" {
+    cached = "cache names<int, string> for 5min\n\npub string Name(int n) => cached names[n] \{\n    \"a\"\n}\n\npub void Forget() \{\n    names.Remove(1)\n    names.Clear()\n}\n"
+    check(SaidBeside("print(text.Name(1))\ntext.Forget()\n", cached) == "ok")
+    check(SaidBeside("cache names<int, string> for 5min\nprint(cached names[1] \{\n    \"b\"\n})\nprint(text.Name(1))\n", cached) == "ok")
+    check(SaidBeside("print(text.names)\n", cached) == "main.kz 2 not-visible")
+    check(SaidBeside("print(cached text.names[1] \{\n    \"b\"\n})\n", cached) == "main.kz 2 syntax")
+    marks = "pub data KeyAttribute : Attribute\n\ndata LowAttribute : Attribute\n\npub data Row([Key] [Low] int A, [Low, Key] int B)\n\npub int Of<T>() => T.Fields.Count(f => f.Has<KeyAttribute>())\n"
+    marked = (string main) => SeenWith(["main.kz", "use text\n{main}", "text/d.kz", marks], Unbuilt(), "pub data Attribute\n")
+    check(marked("data User([Key] int Id, [text.Key] int No)\n\nprint(text.Of<User>() + text.Of<Row>())\n") == "ok")
+    check(marked("data User([Low] int Id)\nprint(User(1))\n") == "main.kz 2 not-visible")
+    check(marked("data User(int Id,\n    [text.Low] int No)\nprint(User(1, 2))\n") == "main.kz 3 not-visible")
+    check(marked("data User([text.None] int Id)\nprint(User(1))\n") == "main.kz 2 unknown-name")
+    foreign = "extern \"C\" \{\n    int abs(int n)\n}\n\npub extern \"C\" int Half(int n) => n / 2\n\npub int Size(int n) \{\n    raw \{\n        return abs(n)\n    }\n}\n\npub naked long Seven() \{\n    asm(\"ret\")\n}\n"
+    check(SaidBeside("raw \{\n    print(abs(-4))\n}\nprint(text.Size(-3) + text.Half(4))\n", foreign) == "ok")
+    check(SaidBeside("print(text.abs(-4))\n", foreign) == "main.kz 2 unknown-name")
+    check(SaidBeside("extern \"C\" \{\n    int abs(int n)\n}\nprint(1)\n", foreign) == "text/d.kz 2 redeclared")
+    check(SaidBeside("int abs(int n) => n\nprint(abs(1))\n", foreign) == "text/d.kz 2 redeclared") // R16, whether or not the folder calls it
+    check(SaidBeside("data abs(int N)\nprint(abs(1))\n", foreign) == "text/d.kz 2 redeclared")
+    // `cache` is a type's name where no cache opens, that of a `data` type here (J14)
+    check(InFolders(["main.kz", "use text\n\nprint(text.Make().N)\n", "text/d.kz", "pub data cache(int N)\n\npub cache Make() => cache(3)\n"]) == "ok")
+}
+
+test "a value of a type without `pub` stands in no other folder, whatever gives it (F9, F10)" {
+    kept = "data Kept(int N) \{\n    pub int Up() => N\n\n    pub mut void Grow() \{\n        N = N + 1\n    }\n}\n\nclass Inner(mut int M)\n\npub class Box(mut Kept K, mut List<Kept> All, mut Inner In, int Size) \{\n    pub Kept Mine => K\n\n    pub Kept Give() => K\n}\n\npub Box Held() => Box(Kept(1), [Kept(2)], Inner(3), 1)\n\npub Kept Made(int n) => Kept(n)\n\npub int Out() => Made(3).N\n\npub Kept? Maybe() => null\n\npub Kept | string Either() => \"none\"\n\npub int Take(Kept k) => k.N\n\npub int Each((Kept) => int f) => f(Kept(5))\n\npub (int) => Kept Maker() => (int n) => Kept(n)\n\npub interface Gives \{\n    Kept Get()\n}\n\npub T Pass<T>(T x) => x\n\npub int Inside<T>(T x) => Made(4).N\n"
+    check(SaidBeside("data Mine(int A)\nprint(text.Out() + text.Pass(Mine(3)).A + text.Inside(Mine(3)) + text.Held().Size)\nmatch text.Either() \{\n    string s => print(s)\n    else => print(1)\n}\n", kept) == "ok")
+    for used in ["k = text.Made(3)", "print(text.Made(3).N)", "print(text.Made(3).Up())", "print(1 + text.Made(3).N * 2)", "print(\"\{text.Made(3).N}\")", "print(text.Made(3) == text.Made(3))",
+        "print(text.Maybe()?.N ?? 0)", "print(text.Take(text.Made(3)))", "x = text.Pass(text.Made(3))", "xs = [text.Made(3)]", "print(text.Each(k => 1))", "f = text.Maker()",
+        "print(b.K.N)", "print(b.Mine.N)", "print(b.Give().N)", "print(b.K.Up())", "print(b.In.M)", "print(b.All[0].N)", "print(b.All.Count)", "for k in b.All \{\n    print(1)\n}", "f = () => b.K.N",
+        "b.K.N = 4", "b.In.M = 4", "b.K.Grow()", "b.All[0].N = 4", "b.All.Clear()", "print(1 > 0 ? b.K.N : 3)", "print(text.Held().K.N)",
+        "match text.Maybe() \{\n    null => print(1)\n    else => print(2)\n}", "match text.Made(3) \{\n    else => print(2)\n}"] {
+        said = SaidBeside("b = text.Held()\nprint(b.Size)\n{used}\n", kept)
+        check("{used}: {said.Split(",")[0]}" == "{used}: main.kz 4 not-visible")
+    }
+
+    check(SaidBeside("int Of(Box b) => b.K.N\nprint(Of(text.Held()))\n", kept) == "main.kz 2 not-visible")
+    // a `null` is a value of no such type
+    check(SaidBeside("b = text.Held()\nb.Some = null\nprint(b.Size)\n", "data Kept(int N)\n\npub class Box(mut Kept? Some, int Size)\n\npub Box Held() => Box(Kept(1), 2)\n") == "ok")
+    check(TextInFolders(["main.kz", "use a/text\nprint(text.Made().N)\n", "a/text/d.kz", "data Kept(int N)\n\npub Kept Made() => Kept(1)\n"]) == "a `Kept` is for the files of the folder `a/text` alone, and `Made` gives one (F9, F10)")
+}
+
+test "a call of another folder's function weighs the ones with `pub` alone (F9, F13)" {
+    pair = "pub int Twice(int n) => n * 2\n\nstring Twice(string s) => \"\{s}\{s}\"\n\npub int Both() => Twice(1) + Twice(\"a\").Bytes.Count\n\nint Of<T>(T x) => 1\n\npub int Of(string s) => 2\n\npub int Some() => Of(1) + Of(\"\")\n"
+    check(SaidBeside("print(text.Twice(4) + text.Both() + text.Of(\"\") + text.Some())\n", pair) == "ok")
+    check(SaidBeside("print(text.Twice(\"a\"))\n", pair).StartsWith("main.kz 2 type-mismatch"))
+    check(SaidBeside("print(text.Of(1))\n", pair).StartsWith("main.kz 2 type-mismatch"))
+}
+
+test "a variable takes the name that another folder gives a function or a type that the file does not see (F10, V9)" {
+    given = "data Kept(int N)\n\npub int Total(int n) => Kept(n).N\n\ncache names<int, string> for 5min\n"
+    check(SaidBeside("Total = 3\nKept = 4\nnames = 5\nprint(Total + Kept + names + text.Total(Total))\n", given) == "ok")
+    check(SaidBeside("int Of(int Total) => Total\nprint(Of(2))\n", given) == "ok")
+    check(SaidBeside("Total = 3\nprint(Total(2))\n", given).StartsWith("main.kz 3 type-mismatch"))
+    check(SaidBeside("int Of(int Total) => Total\nprint(Total(2) + Of(1))\n", given) == "main.kz 3 unknown-name")
+}
+
+test "a folder inside the project has the names of the top-level code's variables for its own, and none of them to read (F10, F16)" {
+    main = "n = 1\nT = 2\nxs = [3]\nprint(n + T + xs.Count)\n"
+    check(SaidBeside(main, "pub int Of(int n) \{\n    mut xs = 0\n    for T in 1..3 \{\n        xs = xs + n * T\n    }\n    f = (int T) => T + xs\n    return f(1)\n}\n\npub T Sent<T>(T n) => n\n") == "ok")
+    check(SaidBeside(main, "pub int Of() => n\n") == "text/d.kz 1 unknown-name")
+    check(SaidBeside(main, "pub int Of() \{\n    n = 2\n    return n\n}\n") == "ok")
+    check(SaidBeside("n = 1\nprint(n)\n\nint Of(int n) => n\n", "pub int Of(int n) => n\n") == "ok")
+    check(SaidBeside("n = 1\nprint(n)\n\nint Of() \{\n    n = 2\n    return n\n}\n", "pub int Of(int n) => n\n") == "main.kz 6 redeclared")
+}
+
+test "a folder inside the project declares values for the run of its own (F10, Y15)" {
+    run = "data Desk(int N)\n\nper run Desk made = Desk(1)\n\ntest \"t\" \{\n    check made.N == 1\n}\n"
+    // a name of a test stands once in a program (Y1)
+    other = run.Replace("\"t\"", "\"u\"")
+    check(InFolders(["main.kz", "{run}\nprint(1)\n", "text/d.kz", other]) == "ok")
+    check(InFolders(["main.kz", "use text\nprint(text.made.N)\n", "text/d.kz", run]) == "main.kz 2 not-visible")
+    check(InFolders(["main.kz", "{run}\nprint(1)\n", "text/d.kz", "test \"u\" \{\n    check made.N == 1\n}\n"]) == "text/d.kz 2 unknown-name")
+    check(InFolders(["main.kz", "{run}\nprint(1)\n", "text/d.kz", "pub int Of(int made) => made\n"]) == "text/d.kz 1 not supported")
+    check(InFolders(["main.kz", "print(1)\n", "text/d.kz", "{run}\nper run Desk made = Desk(2)\n"]) == "text/d.kz 9 redeclared")
+    // the runner names each as its file writes it
+    match Linkable(ProjectOf(["main.kz", "{run}\nprint(1)\n", "text/d.kz", other]), false, Granted(), Unbuilt(), 7UL, null, Errors(List<Fail>())) {
+        Module m => check m.Runs == [RunEntry("made", "main.kz", 3), RunEntry("made", "text/d.kz", 3)]
+        Fail f => check f.Text == ""
+    }
+}
+
+test "a string over several lines has the names of folders in its holes (L13, F10)" {
+    lines = "s = \"\"\"\n    a \{text.Up(\"b\")} \\\{x}\n\n      \{text.Up(\"c\")}\n    \"\"\"\n"
+    check(SaidBeside("{lines}print(s)\n", "pub string Up(string s) => \"up \{s}\"\n") == "ok")
+    // each line behind it stays where it is
+    check(SaidBeside("{lines}print(s + nothing)\n", "pub string Up(string s) => \"up \{s}\"\n") == "main.kz 7 unknown-name")
+    check(SaidBeside("s = \"\"\"\n    \{text.Down(\"b\")}\n    \"\"\"\nprint(s)\n", "pub string Up(string s) => \"up \{s}\"\n") == "main.kz 3 unknown-name")
+}
+
+test "the text of a `const assert` keeps the character that stands before a folder's number (T37, F10)" {
+    asks = "use text\nvoid Kept<T>(T of) \{\n    const assert(1 == 2, \"\{T} a\\u00011_b\")\n}\nKept(text.Word(\"\"))\n"
+    check(TextInFolders(["main.kz", asks, "text/words.kz", WordsFile()]) == "`Kept<Word>`: Word a\\u00011_b (the `const assert` in `Kept`, T37)")
+    for mark in ["\\u0001", "\{\"\\u0001\"}", "\{'\\u0001'}"] {
+        check(TextInFolders(["main.kz", "use text\nconst assert(1 == 2, \"x{mark}1_b end\")\n", "text/words.kz", WordsFile()]) == "x\\u00011_b end (T37)")
+    }
+}
+
+test "the line tables name a function of a folder without the folder, as a trace on Windows does (F10)" {
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!12 = !\{}\n".Bytes) {
+        Runtime tables => {
+            match Linkable(ProjectOf(["main.kz", "use text\n\nprint(text.Two())\n", "text/d.kz", "pub int Two() => 2\n"]), false, Granted(), tables) {
+                Module m => check(string.FromUtf8Lossy(m.Ir).Contains("!DISubprogram(name: \"Two\", linkageName: \"f.u+00011u+0001Two."))
+                Fail f => check(f.Text == "")
+            }
+        }
+        Fail f => check(f.Text == "")
+    }
+}
+
+test "the name of a union's case that a folder declares has no folder in it (T33, F10)" {
+    main = "use text\nunion Part(text.Word, int)\nvoid Named<T>() \{\n    for c in T.Cases \{\n        const assert(c.Name == \"Word\" || c.Name == \"int\", \"\{c.Name}\")\n    }\n}\nNamed<Part>()\n"
+    check(InFolders(["main.kz", main, "text/words.kz", WordsFile()]) == "ok")
+    // what stands before such a case is found by the type, and no name of it
+    asked = main.Replace("text.Word,", "[Note] text.Word,").Replace("c.Name == \"Word\"", "c.Has<NoteAttribute>()")
+    marked = (string of) => SeenWith(["main.kz", "{of}data NoteAttribute : Attribute\n", "text/words.kz", WordsFile()], Unbuilt(), "pub data Attribute\n")
+    check(marked(asked) == "ok" && marked(asked.Replace("[Note] text.Word, int", "text.Word, [Note] int")) == "main.kz 8 const-assert-failed")
+    check(InFolders(["main.kz", main.Replace("\"Word\"", "\"Text\""), "text/words.kz", WordsFile()]) == "main.kz 8 const-assert-failed")
+}
+
+test "a value of an enum of another folder is a constant in a condition, as one of the project's own (F10, D18)" {
+    asks = "int F() \{\n    if Mode.Plain == Mode.Plain \{\n        return 1\n    }\n}\n\nprint(F())\n"
+    check(InFolders(["main.kz", "enum Mode \{ Plain, Sealed }\n\n{asks}"]) == "ok")
+    check(InFolders(["main.kz", "use kinds\n\n{asks}", "kinds/mode.kz", "pub enum Mode \{ Plain, Sealed }\n"]) == "ok")
+}
+
+test "a file of a folder says `pure`, and a function of another folder is followed (F19, F10)" {
+    loud = "pub int Loud(int x) \{\n    print(x)\n    return x\n}\n"
+    calls = "use text\n\npure int F(int x) => text"
+    check(InFolders(["main.kz", "{calls}.Twice(x)\n\nprint(F(1))\n", "text/t.kz", "pub pure int Twice(int x) => x * 2\n"]) == "ok")
+    check(InFolders(["main.kz", "{calls}.Loud(x)\n\nprint(F(1))\n", "text/t.kz", loud]) == "main.kz 3 not-pure")
+    check(InFolders(["main.kz", "use text\n\nprint(text.Twice(1))\n", "text/t.kz", "{loud}\npub pure int Twice(int x) => Loud(x)\n"]) == "text/t.kz 6 not-pure")
+    both = "{loud}\npub int Both(pure (int) => int f) => f(1) + f(2)\n"
+    check(InFolders(["main.kz", "use text\n\nprint(text.Both(x => text.Loud(x)))\n", "text/t.kz", both]) == "main.kz 3 not-pure")
+    check(InFolders(["main.kz", "use text\n\nprint(text.A())\n", "text/t.kz", "pub pure int A() => 1\n\npure class B \{\n}\n"]) == "text/t.kz 3 syntax")
+}
+
+// The code that the build of the tests swaps in, of each program with a `mock`, or the first error.
+string SwappedIn(List<string> given) {
+    match Linkable(ProjectOf(given), false, Granted(), Unbuilt(), 7UL) {
+        Module m => {
+            swapped = m.Swapped ?? List<SwappedModule>()
+            return swapped.Count == 1 ? string.FromUtf8Lossy(swapped[0].Ir) : "{swapped.Count} swapped"
+        }
+        Fail f => return "{f.Line} {f.Id}"
+    }
+}
+
+// The classes whose `Hour` the code calls, by their names in the IR.
+string HoursIn(string ir) {
+    parts = ir.Split("call i32 @\"f.")
+    mut called = List<string>()
+    for i in 1..<parts.Count {
+        name = parts[i].Split("\"")[0]
+        if name.Contains(".Hour.") {
+            called.Add(name.Split(".Hour.")[0])
+        }
+    }
+
+    return string.Join(" ", called)
+}
+
+test "a `mock` swaps a type of a folder in the folder's own code, by the folder's name and in the folder itself (F10, Y9)" {
+    clocks = "pub class Clock() \{\n    pub int Hour() => 230\n}\n\nclass Early() \{\n    pub int Hour() => 511\n}\n\npub int Now() => Clock().Hour()\n"
+    mine = "use util\n\nclass Mine() \{\n    pub int Hour() => 733\n}\n\nclass Wordy() \{\n    pub string Hour() => \"\"\n}\n\ntest \"t\" \{\n    mock "
+    asks = "\n    check(util.Now() == 733)\n}\n"
+    named = SwappedIn(["main.kz", "{mine}util.Clock with Mine{asks}", "util/clocks.kz", clocks])
+    check(HoursIn(named) == "Mine")
+    within = SwappedIn(["main.kz", "print(1)\n", "util/clocks.kz", "{clocks}\ntest \"t\" \{\n    mock Clock with Early\n    check(Now() == 511)\n}\n"])
+    check(HoursIn(within) == "u+00011u+0001Early")
+    check(SwappedIn(["main.kz", "{mine}util.Clock with Wordy{asks}", "util/clocks.kz", clocks]) == "12 mock-mismatch")
+    check(SwappedIn(["main.kz", "{mine}util.Early with Mine{asks}", "util/clocks.kz", clocks]) == "12 not-visible")
+}
+
+test "the word that stands for a name of a folder is no word of a file (F10)" {
+    check(InFolders(["main.kz", "\u00011_Word = 1\nprint(1)\n", "text/words.kz", WordsFile()]) == "main.kz 1 syntax")
+    check(FolderWord(0, "Word") == "Word" && OutOfFolder("a `{FolderWord(12, "Word")}<{FolderWord(3, "a_b")}>`") == "a `Word<a_b>`")
+    check(OutOfFolder("\u0001") == "\u0001" && OutOfFolder("\u00017") == "\u00017" && FolderInName("a\u0001b") == "a\u0001b")
+    check(FolderInName("List<{FolderWord(4, "Word")}>") == "List<u+00014u+0001Word>")
+    check(IsCapitalWord(FolderWord(2, "Word")) && !IsCapitalWord(FolderWord(2, "word")) && !IsCapitalWord("\u0001"))
+}
+
+test "a file's folder inside the project is the path between the project's and its name (F10)" {
+    here = ProgramPath("shop", true)
+    check(InnerFolder(here, "shop/main.kz", false) == "" && InnerFolder(here, "shop/a/util/trim.kz", false) == "a/util")
+}
+
+// The call that the help line names of `t.Items.Add(...)` in a test's branch, whose argument is `argument`, in a program beside the folder `util`.
+string BlamedIn(string argument) {
+    util = "pub class Tray(mut List<int>? Items)\n\npub int Empty(Tray given, int n = 0) \{\n    given.Items = null\n    return n\n}\n\npub int Add(Tray given, int n = 0) => Empty(given, n)\n"
+    return InFolders(["main.kz", "use util\n\nt = util.Tray([1])\nif t.Items != null \{\n    t.Items.Add({argument})\n}\n", "util/t.kz", util])
+}
+
+test "a help line writes a call of another folder's function without the folder, as an error does its names (N9, F9)" {
+    ends = "can set `t.Items` to `null`: run it into a variable before this line"
+    check(BlamedIn("util.Empty(t)") == "main.kz 5 nullable-unchecked: `Empty(t)` {ends}")
+    check(BlamedIn("util.Empty(t, 0x1F)") == "main.kz 5 nullable-unchecked: `Empty(t, 0x1F)` {ends}")
+    check(BlamedIn("util.Empty(t, util.Empty(t, (1)))") == "main.kz 5 nullable-unchecked: `Empty(t, Empty(t, (1)))` {ends}")
+    // a function with the name of a member: the list before the member stays, and with it the path
+    check(BlamedIn("util.Add(t)") == "main.kz 5 nullable-unchecked: `Add(t)` {ends}" && BlamedIn("util.Add(t, t.Items.Count)") == "main.kz 5 nullable-unchecked: `Add(t, t.Items.Count)` {ends}")
+}
+
+test "a help line writes the query over a list of another folder, and in a function of one, without the folder (V10, F9)" {
+    util = "pub List<int> Some(int n) => [n]\n\npub bool Even(int n) => n % 2 == 0\n"
+    asked = (string line) => InFolders(["main.kz", "use util\n\n{line}\n", "util/t.kz", util])
+    check(asked("print(util.Some(1).Where(x => util.Even(x)))") == "main.kz 3 unknown-name: write `from x in Some(1) where Even(x)`")
+    check(asked("print(util.Some(1).Where(x => util.Even(x)).Count)") == "main.kz 3 unknown-name: write `(from x in Some(1) where Even(x))`")
+    kept = "{util}\npub List<int> Kept(List<int> xs) => xs.Where(x => Even(x))\n"
+    check(InFolders(["main.kz", "use util\n\nprint(util.Kept([1]).Count)\n", "util/t.kz", kept]) == "util/t.kz 5 unknown-name: write `from x in xs where Even(x)`")
+}
+
+string TwiceFile() => "keyword twice <block body> \{\n    body\n    body\n}\n"
+
+test "a file uses the keywords that the other files of its program declare, before them and behind them (F10, J1, J2, J8, J12)" {
+    fills = "twice \{\n    print(1)\n}\n"
+    check(InFolders(["a.kz", fills, "b.kz", TwiceFile()]) == "ok" && InFolders(["a.kz", TwiceFile(), "b.kz", fills]) == "ok")
+    check(InFolders(["a.kz", fills, "b.kz", TwiceFile(), "c.kz", "keyword twice <block body> \{\n    body\n}\n"]) == "c.kz 1 keyword-redefined")
+    check(InFolders(["a.kz", fills, "b.kz", "keyword twice <block body> \{\n    body\n    gone\n}\n"]) == "b.kz 3 unknown-name")
+    // the slot of a part that the uses of one file write and those of another leave out, which each use's file and the template's own read
+    part = "keyword shown <int n> [plus <int other>] \{\n    print(n)\n    [plus(other)]\n}\n\nvoid plus(int n) \{\n    print(n)\n}\n"
+    check(InFolders(["a.kz", "shown 1\n", "b.kz", part, "c.kz", "void Late() \{\n    shown 1 plus 2\n}\n"]) == "ok")
+    outside = "keyword shown <int n> [plus <int other>] \{\n    print(n + other)\n}\n"
+    check(TextInFolders(["a.kz", "shown 1 plus 2\n", "b.kz", outside]).StartsWith("`other` is a slot of the optional part `plus`"))
+    // a set of the parts of a template that reads a name slot, which the use of the last file alone writes
+    read = "keyword shown <name n> [plus <name other>] \{\n    print(n)\n    [plus(other)]\n}\n\nvoid plus(int n) \{\n    print(n)\n}\n"
+    check(InFolders(["a.kz", "x = 1\nshown x\n", "b.kz", read, "c.kz", "void Late(int y) \{\n    shown y plus y\n}\n"]) == "ok")
+    check(InFolders(["a.kz", "x = 1\nshown x\n", "b.kz", read]) == "ok")
+}
+
+test "a name of a program's file is no keyword's word, whichever file declares it, and the error names the declaration (F10, J9)" {
+    check(TextInFolders(["a.kz", "int F(int twice) => 1\n", "b.kz", "\n{TwiceFile()}"]) == "`twice` is a keyword declared at line 2 of b.kz, and cannot be a name (J9)")
+    check(TextInFolders(["a.kz", "twice = 1\n", "b.kz", TwiceFile()]) == "`twice` is a keyword declared at line 1 of b.kz, and cannot be a variable's name (J9)")
+    check(TextInFolders(["a.kz", "keyword once <block body> \{\n    twice = 1\n    body\n}\n", "b.kz", TwiceFile()]) == "`twice` is a keyword declared at line 1 of b.kz, and cannot be a variable's name (J9)")
+    check(TextInFolders(["a.kz", "print(1)\n", "b.kz", "{TwiceFile()}int F(int twice) => 1\n"]) == "`twice` is a keyword this file declares, and cannot be a name (J9)")
+    check(InFolders(["b.kz", TwiceFile(), "low/x.kz", "pub int twice(int n) => n\n", "main.kz", "print(1)\n"]) == "low/x.kz 1 reserved-word")
+    check(InFolders(["b.kz", TwiceFile(), "low/x.kz", "pub int F(int twice) => 1\n", "main.kz", "print(1)\n"]) == "low/x.kz 1 reserved-word")
+    check(InFolders(["b.kz", TwiceFile(), "low/x.kz", "pub int twice(int n) => n\n", "a.kz", "use low\nprint(low.twice(1))\n"]) == "low/x.kz 1 reserved-word")
+}
+
+test "a list that keywords fill stands in any file and starts no program, and one that no file declares is told once (F5, J12)" {
+    into = "keyword one into xs \{\n    1\n}\n"
+    check(InFolders(["a.kz", "List<int> xs\n", "b.kz", into, "c.kz", "one\n", "d.kz", "print(xs)\none\n"]) == "ok")
+    check(InFolders(["b.kz", into, "c.kz", "one\n", "d.kz", "print(1)\none\n"]) == "b.kz 1 keyword-entry")
+    check(InFolders(["a.kz", "List<int> xs = [1]\nprint(xs)\n", "b.kz", into]) == "b.kz 1 keyword-entry")
+    check(InFolders(["a.kz", "List<int> xs\nprint(1)\n", "b.kz", into, "c.kz", "print(xs)\n"]) == "c.kz 1 second-top-level")
+}
+
+test "what a template reads is what its keyword's file sees, wherever the use stands (F10, J7)" {
+    shown = "keyword shown <int n> \{\n    print(Show(n))\n}\n"
+    main = "use low\n\nprint(low.Told())\n"
+    root = "string Show(int n) => \"root \{n}\"\n"
+    told = "pub int Told() \{\n    shown 3\n    return 2\n}\n"
+    check(InFolders(["b.kz", shown, "low/x.kz", told, "main.kz", "{main}{root}"]) == "ok")
+    check(InFolders(["b.kz", shown, "low/x.kz", "{told}\nstring Show(int n) => \"low \{n}\"\n", "main.kz", main]) == "b.kz 2 unknown-name")
+    // the folder of the use has the name too; a template that uses one that reads such a name, and one that reads none
+    check(InFolders(["b.kz", shown, "low/x.kz", "{told}\nint Show(int n, int m) => n + m\n", "main.kz", "{main}{root}"]) == "ok")
+    check(InFolders(["b.kz", "{shown}\nkeyword both <int n> \{\n    shown n\n}\n", "low/x.kz", "pub int Told() \{\n    both 3\n    return 2\n}\n", "main.kz", "{main}{root}"]) == "ok")
+    check(InFolders(["b.kz", "{shown}\nkeyword plain <int n> \{\n    print(n)\n}\n", "low/x.kz", "pub int Told() \{\n    plain 3\n    return 2\n}\n", "main.kz", "{main}{root}shown 1\n"]) == "ok")
+    // a value of a type without `pub` that a use names for its block (F9), and one of a type every folder has
+    having = "keyword having <name b> <int n> <block run> \{\n    b = Box(n)\n    run\n}\n"
+    uses = "pub int Told() \{\n    having x 3 \{\n        print(x.N)\n    }\n    return 2\n}\n"
+    check(InFolders(["b.kz", "data Box(int N)\n\n{having}", "low/x.kz", uses, "main.kz", main]) == "low/x.kz 2 not supported")
+    check(InFolders(["b.kz", "pub data Box(int N)\n\n{having}", "low/x.kz", uses, "main.kz", main]) == "ok")
+    check(InFolders(["b.kz", having.Replace("Box(n)", "n + 1"), "low/x.kz", uses.Replace("x.N", "x"), "main.kz", main]) == "ok")
+    // a member's name is no read of a function of that name; a use of another keyword is told as one
+    total = "{main}int Total(int n) => n\nprint(Total(1))\n"
+    summed = having.Replace("b = Box(n)", "p = Pair(n)\n    b = p.Total")
+    check(InFolders(["b.kz", "pub data Pair(int Total)\n\n{summed}", "low/x.kz", uses.Replace("x.N", "x"), "main.kz", total]) == "ok")
+    twice = "keyword twice <int n> \{\n    n * 2\n}\n\n"
+    texts = TextInFolders(["b.kz", "{twice}{having.Replace("Box(n)", "twice n")}", "low/x.kz", uses.Replace("x.N", "x"), "main.kz", main])
+    check(texts.Contains("which uses the keyword `twice`, for its block"))
+    // the name of a folder's declaration behind the name of that folder is the same in every file
+    other = "use low\n\nkeyword shown <int n> \{\n    print(low.Show(n))\n}\n"
+    check(InFolders(["b.kz", other, "low/x.kz", "{told}\npub int Show(int n) => n\n", "main.kz", main]) == "ok")
+}

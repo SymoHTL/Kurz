@@ -1,0 +1,41 @@
+// expect: throws thrown at 13
+// | Boss: order 7 lost [2, 3]
+// | main: order 7 lost [2, 3]
+// rules: U29, U30
+
+// the block of the supervisor's own policy reads the value the child threw too, once the first block read it and escalated
+
+data Lost(string Order, List<int> Parts)
+
+actor Child {
+    pub void Lose(int n) {
+        // `Lost` holds a string and a list, two values with blocks of their own
+        throw Lost("order {n}", [n - 5, n - 4])
+    }
+}
+
+actor Boss {
+    pub void Go(int n) {
+        c = spawn Child() on crash (x) {
+            match x.Reason {
+                Lost l => print("Boss: {l.Order} lost {l.Parts}")
+                RuntimeError e => print(e.Kind)
+            }
+
+            escalate
+        }
+        send c.Lose(n)
+    }
+}
+
+b = spawn Boss() on crash (x) {
+    match x.Reason {
+        Lost l => print("main: {l.Order} lost {l.Parts}")
+        RuntimeError e => print(e.Kind)
+    }
+
+    escalate
+}
+send b.Go(7)
+Environment.Sleep(5s)
+print("after")

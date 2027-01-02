@@ -1,0 +1,26 @@
+// expect: output
+// | 2026\bill.txt
+// | Link: true
+// system: windows
+// rules: S38
+
+void | IoError | ExitError Links() {
+    Directory.Create("2026")
+
+    // the system takes the text of a link as it stands, so that a `/` goes in as `\`
+    File.CreateSymbolicLink("bill", "2026/bill.txt")
+    print(File.LinkTarget("bill") ?? "no link")
+    File.Delete("bill")
+
+    // a junction leads to a directory by its whole path
+    Command.New("cmd").Args(["/c", "mklink", "/J", "current", "2026"]).Stdout(Stdio.Null).Status()
+    target = File.LinkTarget("current") ?? "no link"
+    print("{File.Kind("current")}: {target.EndsWith("\\2026") && !target.StartsWith("\\")}")
+    Directory.Delete("current")
+    Directory.Delete("2026")
+}
+
+Links() else {
+    IoError e => print(e)
+    ExitError e => print(e.Program)
+}

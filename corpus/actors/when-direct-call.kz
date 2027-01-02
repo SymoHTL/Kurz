@@ -1,0 +1,16 @@
+// expect: error when-direct-call at 14
+// rules: U67
+
+actor Shelf {
+    mut List<int> items = []
+
+    pub int Take() when items.Count > 0 {
+        first = items[0]
+        items.RemoveAt(0)
+        return first
+    }
+
+    pub int TakeTwo() {
+        return Take() + 1
+    }
+}

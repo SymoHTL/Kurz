@@ -1,0 +1,29 @@
+// expect: output
+// | source
+// | start value
+// | function
+// | 16
+// | source
+// | start value
+// | function
+// | 10
+// rules: Q8
+
+List<int> Rows() {
+    print("source")
+    return [1, 2, 3]
+}
+
+int Start() {
+    print("start value")
+    return 10
+}
+
+(int, int) => int Pick() {
+    print("function")
+    return (a, b) => a + b
+}
+
+// each is evaluated once, in the order it is written in, however many rows there are
+print(from x in Rows() aggregate Start(), Pick())
+print(from x in Rows() where x > 5 aggregate Start(), Pick())

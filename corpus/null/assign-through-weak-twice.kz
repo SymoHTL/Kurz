@@ -1,0 +1,23 @@
+// expect: error nullable-unchecked at 21
+// rules: N9, R3
+
+// each assignment ends what a test showed of a path with a `weak` reference, so that the second write behind one test is a write
+// through a reference nothing shows not null; one through a strong reference is not
+class Till {
+    pub mut int Count = 0
+    pub mut int Sum = 0
+}
+
+till = Till()
+weak Till? near = till
+if near != null {
+    strong = near
+    strong.Count = 1
+    strong.Sum = 2
+}
+
+if near != null {
+    near.Count = 1
+    near.Sum = 2
+}
+print(till.Sum)

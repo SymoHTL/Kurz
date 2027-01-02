@@ -1,0 +1,7 @@
+// expect: error argument-mismatch at 6
+// rules: D5, D11
+
+data P(int X)
+
+p = P(1) with { X = 1, X = 2 }
+print(p)

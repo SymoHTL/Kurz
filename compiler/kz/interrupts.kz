@@ -1,0 +1,78 @@
+// ---- an interrupt of a long run of the tests (Y21, Y22) ----------------------------------------------------------------------------------------
+//
+// `stage1 test` with `--mutate`, `--seeds` or `--explore` takes the first interrupt, hangup, quit or request to end over (S37), as the C# compiler's `Processes.Stops`
+// does: the processes of its tests end, no other one starts, what ended before counts and the rest is not run, what the run made is removed, and the exit code is
+// 128 and the number of the signal. A second one ends this command as it ends any.
+
+//
+// Every other run of the tests takes it over on Linux too, where the keys of a terminal and a signal to this command reach no test, since each has a group of its own
+// (Y16): the processes of its tests end, and this command ends by the signal, as one that takes none over does.
+
+// Knows the number of the signal that ended the run, 0 before one, and the processes of its tests, which end with it; one that begins after it ends at once. With
+// `Ends` this command ends with them.
+actor Stops(bool Windows, bool Ends = false) {
+    mut int signal = 0
+    mut List<int> living = List<int>()
+
+    pub int Number() within 87600h => signal
+
+    pub void Began(int id) within 87600h {
+        if signal == 0 {
+            living.Add(id)
+        } else {
+            TreeEnded("{id}", true, Windows)
+        }
+    }
+
+    pub void Gone(int id) within 87600h {
+        match living.IndexOf(id) {
+            int at => living.RemoveAt(at)
+            null => {}
+        }
+    }
+
+    pub void Came(int number) within 87600h {
+        signal = number
+        for id in living {
+            TreeEnded("{id}", true, Windows)
+        }
+
+        living = List<int>()
+        if Ends {
+            // the signal a second time, which nothing holds off, so that what started this command reads that it ended by one
+            EndedByCommand("sh", ["-c", "kill -{number} $PPID"])
+            Environment.Exit(128 + number)
+        }
+    }
+}
+
+actor StopsWait(Stops Into) {
+    pub void Listen() {
+        Into.Came(Environment.NextSignal().Number)
+    }
+}
+
+// Takes the signals over for a run, which ends by the first one with `ends`.
+Stops StopsTaken(bool windows, bool ends = false) {
+    stops = spawn Stops(windows, ends)
+    waits = spawn StopsWait(stops)
+    send waits.Listen()
+    return stops
+}
+
+int SignalOf(Stops? stops) {
+    match stops {
+        Stops s => return s.Number()
+        null => return 0
+    }
+}
+
+bool Stopped(Stops? stops) => SignalOf(stops) != 0
+
+// A key of the terminal ends the processes of a run beside this command: once this returns, the signal that ended one has come here too.
+void SignalDue() {
+    Environment.Sleep(100ms)
+}
+
+// Whether a process ended by one of the four signals, or by a key of the console on Windows.
+bool EndedByKey(int code) => code == 129 || code == 130 || code == 131 || code == 143 || code == -1073741510

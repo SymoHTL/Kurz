@@ -1,0 +1,32 @@
+// expect: output
+// | full [<a>, <b>] emptied
+// | 0
+// rules: A5
+
+// the text of a list is written from the list as it stood when the print read it, whatever a `Text()` it runs does to the variable
+class Bin(mut string Label, mut List<Tag> Kept) {
+    pub void Empty() {
+        Label = "emptied"
+        Kept = []
+    }
+
+    pub void Show() {
+        print("{Label} {Kept} {Label}")
+        print(Kept.Count)
+    }
+}
+
+class Tag(string Name, weak Bin? In) {
+    pub string Text() {
+        mut held = In
+        if held != null {
+            held.Empty()
+        }
+
+        return "<{Name}>"
+    }
+}
+
+mut bin = Bin("full", [])
+bin.Kept = [Tag("a", bin), Tag("b", bin)]
+bin.Show()

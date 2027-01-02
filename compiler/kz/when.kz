@@ -1,0 +1,325 @@
+// ---- the clause `when` of a message (U67 to U69) -----------------------------------------------------------------------------
+
+// U67: the clauses of a signature in their order, `when condition` and the contracts (ParseContracts), each a statement at the head of the
+// body, which the function's own emission reads (Waited, Undertaken) and its statements pass by.
+List<Stmt> | Fail ParseSignature(Cursor c) {
+    mut clauses = List<Stmt>()
+    if IsWord(Peek(c), "when") {
+        word = Take(c)
+        clauses.Add(Run(word.Line, Call(word.Line, "when ", [ClauseCondition(c)])))
+    }
+
+    waits = clauses.Count > 0
+    clauses.AddRange(ParseContracts(c))
+    after = Peek(c)
+    if IsWord(after, "when") || (waits && IsWord(after, "within")) {
+        return Expected(c, after, "the body: `within`, `when` and the contracts stand in this order, each of the first two once (U67)")
+    }
+
+    return clauses
+}
+
+// U67: the clause `when` of a function, a call with no callee where it has none.
+Call WhenOf(Function f) {
+    if f.Body.Items.Count > 0 {
+        match f.Body.Items[0] {
+            Run r => {
+                if r.Target.Callee == "when " {
+                    return r.Target
+                }
+            }
+            else => {
+            }
+        }
+    }
+
+    return Call(0, "", List<Expr>())
+}
+
+bool HasWhen(Function f) => WhenOf(f).Callee != ""
+
+// U67: whether a message of the actor waits for a condition, so that the end of each of its messages looks at the calls set aside.
+bool HoldsBack(Emit e, string owner) {
+    for f in FunctionsUnder(e, owner) {
+        if HasWhen(f) && f.Id.Contains(".") && OwnerOf(f) == owner {
+            return true
+        }
+    }
+
+    return false
+}
+
+// U68: the word of a message's table after its four functions: the bit of the method among those of its actor whose condition names no
+// parameter, in their order, so that one answer holds for every call of the method that waits (the runtime's `SetAside`); 0 where the
+// condition names one, for an instance of a message with type parameters of its own, whose condition can read its type, and past the 32nd;
+// "" for a method without `when`.
+string WhenWord(Emit e, Function f) {
+    if !HasWhen(f) {
+        return ""
+    }
+
+    mut long bit = 0
+    if !AsksParameter(f) && !IsOwnCopy(f) {
+        bit = 1
+        for g in FunctionsUnder(e, f.Id) {
+            if g.Line < f.Line && g.Id.Contains(".") && OwnerOf(g) == OwnerOf(f) && HasWhen(g) && !AsksParameter(g) && !IsOwnCopy(g) {
+                bit = bit >= 2147483648 ? 0 : bit * 2
+            }
+        }
+    }
+
+    return ", ptr inttoptr (i64 {bit} to ptr)"
+}
+
+bool AsksParameter(Function f) {
+    condition = WhenOf(f).Args[0]
+    for p in f.Params {
+        if p.Id != "this" && Mentions(condition, p.Id) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// U67: the clause `when condition` of a message, once its parameters are in their slots and before its contracts: where the condition does
+// not hold, the runtime's `NotYet`, and the method returns with no result that anyone reads, so that the function of the message
+// (MessageRun) leaves the message to the runtime. What the condition shows holds in the body, which runs in one turn with it, as after an
+// `if` (N3). Its code is a unit of its own that the method runs, so that what it reaches is read apart (WhenEffects).
+void | Fail Waited(Emit e, Function f) {
+    clause = WhenOf(f)
+    if clause.Callee == "" {
+        return
+    }
+
+    graph = e.Graph
+    unit = graph.At
+    origins = graph.Origins
+    if unit != "" {
+        Follow(e, "when {unit}", List<string>(), NoType(), true)
+        graph.At = "when {unit}"
+        graph.Origins = Map<string, string>()
+    }
+
+    read = PureAsks(e, unit == "" ? "" : "when {unit}")
+    here = e.Here
+    At(e, clause.Line)
+    around = e.Stated
+    e.Stated = clause.Args[0]
+    if MovesInside(clause.Args[0]) {
+        Does(e, "gives a value away by `move`")
+    }
+
+    Enter(e)
+    ran = e.Ran
+    condition = Condition(e, clause.Args[0])
+    Leave(e)
+    e.Known = Both(e.Known, Unweakened(e, Showing(e, condition, true), ran))
+    runs = Label(e)
+    waits = Label(e)
+    Line(e, "  br i1 {condition.Ir}, label %{runs}, label %{waits}")
+    Open(e, waits)
+    Line(e, "  call void {Fn(e, "rt.common.NotYet.")}()")
+    Line(e, f.Type == VoidType() ? "  ret void" : "  ret {Ir(f.Type)} zeroinitializer")
+    Open(e, runs)
+    e.Stated = around
+    At(e, here)
+    PureAsked(e, read)
+    graph.At = unit
+    graph.Origins = origins
+}
+
+// U67: the end of the turn of a message with a `when`, once its method returned: where the condition did not hold, the message stays the
+// runtime's, with its arguments and its reply.
+void SetAside(Emit e, Function f) {
+    if !HasWhen(f) {
+        return
+    }
+
+    aside = Label(e)
+    ran = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.SetAside.")}(ptr %a0, ptr %a1)")}, label %{aside}, label %{ran}")
+    Open(e, aside)
+    Line(e, "  ret void")
+    Open(e, ran)
+}
+
+// U67: a call inside the actor is no message, so that nothing holds it back, and the actor that waited would keep the condition from changing.
+void | Fail NotDirect(Emit e, Function f, int line) {
+    if HasWhen(f) && f.Pub && f.Id.Contains(".") && IsActor(e, OwnerOf(f)) {
+        return Fail(line, "when-direct-call", "`{MemberName(f)}` waits for its `when`, and a call inside the actor holds the actor, so that nothing could change what it waits for: `send {MemberName(f)}(...)`, or a method without `when` that both call (U67)")
+    }
+}
+
+// ---- what a condition does (U69) ---------------------------------------------------------------------------------------------
+
+// U69: what a unit of code does besides reading, at the line where it does.
+data Deed(string From, int Line, string What)
+
+// What a message, a `send` and a `spawn` do, as the text of `when-effect` says it.
+string HailSays(int kind, string owner) => "{(kind == 1 ? "sends to" : kind == 2 ? "spawns" : "calls")} the actor `{owner}`"
+
+// U69: the code read does what `what` names, noted in a program with a `when` alone, and for E9 in each (ReachesOut).
+void Does(Emit e, string what) {
+    ReachesOut(e)
+    graph = e.Graph
+    if !graph.Asks {
+        return
+    }
+
+    from = UnitRead(e)
+    key = "{from}\ndoes {what}"
+    if from != "" && !graph.Noted.ContainsKey(key) {
+        graph.Noted[key] = 1
+        graph.Deeds.Add(Deed(from, e.Here, what))
+    }
+}
+
+// U69: the code read writes a field of an instance of the class, which others hold too, by the place written, the field alone or after its
+// instance; a constructor's own instance is no one else's before it ends, and one of a class the library keeps to itself, as the states a
+// `Regex` makes while it reads are, is held by no program. `Root` names a bare name alone, so that a write through a field of that instance,
+// `this.tally.count`, whose instance others can hold, is no write of its own.
+void Changes(Emit e, string owner, Expr place, string field) {
+    line = TheRecord(e, owner).Line
+    if InStd(e.Files, line) && NamesNone(owner) {
+        if !Has(["Regex", "RegexThreads", "RegexDfa"], owner) {
+            ReachesOut(e) // E9: but for what a pattern was compiled into, a change of which no caller sees (F19)
+        }
+
+        return
+    }
+
+    mut own = false
+    match place {
+        Name => own = true
+        Member m => own = Root(m.Target) == "this"
+        else => own = false
+    }
+
+    if !own || !e.Graph.At.Contains(".new ") {
+        Does(e, "writes the field `{field}`")
+    }
+}
+
+// U69: what a call of a function of the library or the runtime does besides reading, by the function's key (Fn), "" for one that reads, or
+// that changes nothing but a value of the code's own. Every call of the system counts but the ones named here, so that a new one does.
+string Doing(string key) {
+    if key == "rt.sys.MonotonicNow." || key == "rt.sys.Now." {
+        return "reads the clock"
+    }
+
+    if key == "rt.sys.Arguments." || key == "rt.sys.CloseFile." {
+        return "" // the arguments never change; and a file that the code did not open closes with its last holder
+    }
+
+    if key.StartsWith("rt.sys.") || key.StartsWith("rt.common.Command") {
+        return "asks the system"
+    }
+
+    return match key {
+        "rt.common.LogEnabled." => "writes the log"
+        "rt.common.LogLine." => "writes the log"
+        "rt.common.Slept." => "sleeps"
+        "rt.common.SignalNext." => "waits for a signal"
+        "rt.common.ScreenClear." => "clears the screen"
+        "rt.common.CacheJoined." => "uses a cache, whose fill others wait for"
+        "rt.common.CacheDropped." => "drops an entry of a cache"
+        "rt.common.CacheEmptied." => "empties a cache"
+        "rt.common.AttemptNew." => "runs an `attempt`, which waits for its child"
+        "rt.common.LendNew." => "runs an `attempt`, which waits for its child"
+        "rt.common.ParallelNew." => "runs a `parallel` block, which waits for its statements"
+        "rt.common.ParallelNow." => "runs a `parallel` block, which waits for its statements"
+        "std.SecureBytes." => "asks for random bytes"
+        "std.FileReadAllLines." => "reads a file"
+        "enter.handle" => "asks the system"
+        "rt.common.StreamSplit." => "asks the system"
+        "close.handle" => "asks the system"
+        "lines.pull" => "asks the system"
+        "stdin.pull" => "asks the system"
+        "read.rest" => "asks the system"
+        else => ""
+    }
+}
+
+// U69: `when-effect` at the first condition whose code does more than read, in the condition or in any code it reaches, naming what stands
+// nearest to the condition: a deed (Does), or a call, a `send` or a `spawn` of an actor (Hail).
+void | Fail WhenEffects(Emit e) {
+    if !e.Graph.Asks {
+        return
+    }
+
+    mut hails = e.Graph.Hails
+    passages = Spelled(e, mut hails, true)
+    mut first = Fail(0, "", "")
+    mut asking = List<Function>()
+    mut units = List<string>()
+    for f in e.Functions {
+        if HasWhen(f) && !IsTemplate(f) && !OfInstance(f) {
+            asking.Add(f)
+            units.Add("when {UnitOf(f)}")
+        }
+    }
+
+    for g in e.Generics {
+        for m in g.Members {
+            if HasWhen(m) {
+                asking.Add(m) // T19: of a generic actor on its text, whose copies do the same
+                units.Add("text {g.Of.Id}/when {UnitOf(m)}")
+            }
+        }
+    }
+
+    for i in 0..<asking.Count {
+        f = asking[i]
+        if first.Id == "" || WhenOf(f).Line < first.Line {
+            deed = DeedOf(e, passages, hails, units[i])
+            if deed.What != "" {
+                unit = deed.From.StartsWith("text ") ? InText(deed.From) : deed.From
+                asked = unit.StartsWith("when ")
+                at = InStd(e.Files, deed.Line) ? "" : " at {Lined(e.Files, deed.Line)}"
+                words = asked ? "it {deed.What}" : "{UnitSaid(e, unit)}, which it reaches, {deed.What}{at}"
+                said = words.Replace("`{OwnerOf(f)}.", "`{Stem(OwnerOf(f))}.")
+                first = Fail(WhenOf(f).Line, "when-effect", "the condition of `{Stem(OwnerOf(f))}.{MemberName(f)}` is asked again and again and only reads (U69): {said}; do it in the body, or let a message set a field that the condition reads")
+            }
+        }
+    }
+
+    if first.Id != "" {
+        return first
+    }
+}
+
+// U69: what the unit's code or the code it runs does first, the nearest of them, "" for nothing but reading.
+Deed DeedOf(Emit e, List<Passage> passages, List<Hail> hails, string unit) {
+    mut met = Map<string, int>()
+    mut near = [unit]
+    met[unit] = 1
+    mut at = 0
+    while at < near.Count {
+        from = near[at]
+        at = at + 1
+        for d in e.Graph.Deeds {
+            if d.From == from {
+                return d
+            }
+        }
+
+        for h in hails {
+            if h.From == from && h.Kind != 4 {
+                return Deed(from, h.Line, HailSays(h.Kind, h.Actor))
+            }
+        }
+
+        for p in passages {
+            if p.From == from && p.Runs && !met.ContainsKey(p.To) {
+                met[p.To] = 1
+                near.Add(p.To)
+                if from.StartsWith("text ") && !p.To.StartsWith("text ") {
+                    near.Add("text {Stem(p.To)}/{p.To}") // T19: what the text of a generic type calls of its own is met there alone
+                }
+            }
+        }
+    }
+
+    return Deed(unit, 0, "")
+}

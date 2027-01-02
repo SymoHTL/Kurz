@@ -1,0 +1,27 @@
+// expect: output
+// | 2
+// | 1
+// | none
+// | 4
+// rules: T27, M11
+
+// a `[]` and a `null` in a body give no type, and take the one that another lambda of the call gives, whichever stands first
+int Grown<T>(() => List<T> start, () => T item) {
+    mut items = start()
+    items.Add(item())
+    items.Add(item())
+    return items.Count
+}
+
+int Filled<T>(() => T item, () => List<T> start) {
+    mut items = start()
+    items.Add(item())
+    return items.Count
+}
+
+string Shown<T>(() => T? first, () => T other) => first() == null ? "none" : "some"
+
+print(Grown(() => [], () => 5))
+print(Filled(() => "a", () => []))
+print(Shown(() => null, () => 5))
+print(Grown(() => [1, 2], () => 3))

@@ -1,0 +1,43 @@
+// expect: output
+// | 7 2.5 90s
+// | 9 [6, 2] 11
+// | 255 16 4
+// rules: M12
+
+data Point(int X, int Y)
+
+class Box(mut int N) {
+    pub mut Point At = Point(1, 2)
+}
+
+mut n = 4
+n += 5
+n -= 1
+n *= 6
+n /= 5
+n %= 100
+n -= 2
+mut d = 1.5
+d += 1
+mut t = 1min
+t += 30s
+print("{n} {d} {t.TotalSeconds}s")
+
+// a target is whatever `=` writes: a field, an item, a field of an instance
+box = Box(4)
+box.N += 5
+mut xs = [1, 2]
+xs[0] += 5
+box.At.Y += box.N
+print("{box.N} {xs} {box.At.Y}")
+
+mut bits = 15
+bits |= 240
+mut one = bits
+one &= 24
+one ^= 8
+mut wrapped = 2147483647
+wrapped +%= 1
+wrapped >>= 29
+wrapped <<= 1
+print("{bits} {one} {wrapped + 12}")

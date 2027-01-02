@@ -1,0 +1,15 @@
+// expect: output
+// | aéb-a-é-b
+// | 9 é
+// | [a, é, b, -, a, -, é, -, b]
+// rules: X15, T16
+
+mut tb = TextBuilder("aéb")
+
+// the loop walks the characters the text held where it started
+for c in tb.Chars {
+    tb.Append("-{c}")
+}
+print(tb)
+print("{tb.Chars.Count} {tb.Chars[1]}")
+print(tb.Chars)

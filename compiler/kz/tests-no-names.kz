@@ -1,0 +1,173 @@
+// Names that name nothing, library names where they mean nothing, and the error of a value beside a variable that nothing reads (V5, V10, F5).
+
+test "a name that names nothing is unknown-name, as a value, a call and a type (V10)" {
+    check(Verdict("print(gone)\n") == "1 unknown-name" && Verdict("print(Gone)\n") == "1 unknown-name")
+    check(Verdict("print(gone(1))\n") == "1 unknown-name" && Verdict("print(Gone(1))\n") == "1 unknown-name" && Verdict("gone(1)\n") == "1 unknown-name")
+    check(Verdict("Gone x = 1\nprint(x)\n") == "1 unknown-name" && Verdict("xs = List<Gone>()\nprint(xs)\n") == "1 unknown-name")
+    check(Verdict("int F(Gone x) => 1\nprint(1)\n") == "1 unknown-name" && Verdict("data P(Gone N = 1)\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("class C(int N) \{\n    pub static int Go() => Gone(1)\n}\nprint(C.Go())\n") == "2 unknown-name")
+    // a member of it
+    for text in ["print(Gone.X)", "print(gone.X)", "print(Gone.F())", "print(gone.F())", "print(gone?.F())", "gone.F()", "print(gone[0])"] {
+        check(Verdict("{text}\n") == "1 unknown-name")
+    }
+
+    // the same places with a name that names something
+    check(Verdict("int Gone(int n) => n\nprint(Gone(1))\n") == "ok true" && Verdict("data Gone(int N)\nxs = List<Gone>()\nprint(xs)\n") == "ok true")
+}
+
+test "a library name whose functions are called on it is no value, no call and no type (V10)" {
+    for name in ["Directory", "Environment", "Stdin", "Stdout", "Stderr", "Log", "Hint", "SameBuild"] {
+        check(Verdict("print({name})\n") == "1 unknown-name" && Verdict("{name}(1)\n") == "1 unknown-name" && Verdict("{name} x = 1\nprint(x)\n") == "1 unknown-name")
+    }
+
+    // a file and a socket are types too
+    for name in ["File", "TcpListener", "TcpStream"] {
+        check(Verdict("print({name})\n") == "1 unknown-name" && Verdict("{name}(1)\n") == "1 unknown-name" && Verdict("{name} x = 1\nprint(x)\n") == "1 type-mismatch")
+    }
+
+    // names a program declares or that mean something in one place alone
+    for name in ["main", "test", "base", "sys", "std", "rt", "Crosses"] {
+        check(Verdict("print({name}())\n") == "1 unknown-name")
+    }
+
+    check(Verdict("bool | IoError F(File f) => true\nprint(1)\n") == "ok true")
+}
+
+test "the name of a collection's type is no value, and a call of it takes type arguments (E4, M9, T17)" {
+    check(Verdict("print(List)\n") == "1 syntax" && Verdict("print(Map)\n") == "1 syntax" && Verdict("print(Bytes)\n") == "1 syntax")
+    check(Verdict("xs = List()\nprint(xs)\n") == "1 cannot-infer" && Verdict("m = Map(1)\nprint(m)\n") == "1 cannot-infer")
+    check(Verdict("print(print)\n") == "1 syntax" && Verdict("print(eprint)\n") == "1 syntax" && Verdict("print(Entry)\n") == "1 syntax")
+    // a type without fields, whose value is its name
+    check(Verdict("data Off\nprint(Off())\n") == "2 syntax" && Verdict("data Off\nprint(Off(1))\n") == "2 argument-mismatch" && Verdict("data Off\nprint(Off)\n") == "ok true")
+    check(Verdict("xs = List<int>()\nprint(xs)\nprint(Bytes())\n") == "ok true")
+}
+
+test "the error of the value alone is said of a variable that nothing reads, where the value has no type because of it (V5, V10, O10)" {
+    check(Verdict("x = gone\n") == "1 unknown-name" && Verdict("x = Gone(1)\n") == "1 unknown-name" && Verdict("x = [1, gone]\n") == "1 unknown-name")
+    check(Verdict("x = 1 + \"a\"\n") == "1 type-mismatch")
+    check(Verdict("void Say() \{\n    print(1)\n}\nx = Say()\n") == "4 syntax")
+    check(Verdict("void Say() \{\n    print(1)\n}\nint x = Say()\n") == "4 syntax" && Verdict("void Say() \{\n    print(1)\n}\nstring? x = Say()\n") == "4 syntax")
+    check(Verdict("List<Gone> x = [1]\n") == "1 unknown-name")
+    // the variable has a type here, and the C# compiler reports it as unread beside the error of its value
+    check(Verdict("x = 1 == \"a\"\n") == "1 type-mismatch" && Verdict("int x = gone\n") == "1 unknown-name")
+    check(Verdict("x = 1\n") == "1 unused-variable")
+    // F16, V9: a variable whose own name cannot be declared is none; one whose value holds the name declared twice is unread beside it
+    check(Verdict("eprint = 1\n") == "1 redeclared" && Verdict("int eprint = 1\n") == "1 redeclared")
+    check(Verdict("f = (int a, int a) => a\n") == "1 redeclared" && Verdict("f = (int a, int a) => a\nprint(f(1, 2))\n") == "1 redeclared")
+}
+
+test "a value that starts from a name nothing declares has no type, whatever it goes on with, and its error stands alone (V5, V10)" {
+    for value in ["gone.Name", "gone.Name.Other", "gone.Get()", "gone.Get(1).Name", "gone?.Name", "gone?.Get()", "gone[0]", "gone[0..1]", "gone?[0]"] {
+        check(Verdict("x = {value}\n") == "1 unknown-name")
+    }
+
+    for value in ["gone + 1", "1 + 2 * gone", "!gone", "-gone", "~gone", "gone ?? 1", "true ? gone : 1", "true ? 1 : gone", "[gone]", "[1, gone]", "int(gone)"] {
+        check(Verdict("x = {value}\n") == "1 unknown-name")
+    }
+
+    for value in ["() => gone", "(int a) => \{ return gone }", "loop \{ break gone }", "gone with \{ X = 1 }", "spawn Gone()", "vouch gone.Get()", "gone.Get() within 2s"] {
+        check(Verdict("x = {value}\n") == "1 unknown-name")
+    }
+
+    check(Attempting("x = attempt \{ gone }\n") == "a.kz 1 unknown-name")
+    // the variable has a type all the same, and the C# compiler reports it as unread beside the error
+    for value in ["gone == 1", "gone < 1", "gone && true", "gone ? 1 : 2", "\"a\{gone}\"", "[1].Contains(gone)"] {
+        check(Verdict("x = {value}\n") == "1 unknown-name" && Verdict("x = {value}\nprint(x)\n") == "1 unknown-name")
+    }
+}
+
+test "a name of the library's hashes is no value, and a call with type arguments of a name nothing declares names it (V10, T19)" {
+    for name in ["Sha256", "Md5", "Crc32", "Hmac"] {
+        check(Verdict("print({name})\n") == "1 unknown-name")
+    }
+
+    for called in ["Mark<'x'>()", "Buffer<64>()", "First<int>([1])", "Shift<-1>()", "Pick<int, true>(1)"] {
+        check(Verdict("print({called})\n") == "1 unknown-name" && ErrorText("print({called})\n").Contains("`{called.Split("<")[0]}`"))
+    }
+
+    check(Verdict("data Mode(int X)\nprint(Mode<int>(1))\n") == "2 syntax")
+}
+
+test "an argument of a generic function that nothing declares is the call's one error, where the others fit (T27, E1, V10)" {
+    first = "T First<T>(List<T> xs) => xs[0]\nT Pick<T>(T a, T b) => a\nT Named<T>(T a, string name) => a\n"
+    check(Verdict("{first}print(First(gone))\n") == "4 unknown-name" && Verdict("{first}print(Pick(1, gone))\n") == "4 unknown-name")
+    check(Verdict("{first}print(Named(gone, \"a\"))\n") == "4 unknown-name")
+    // an argument that does not fit is an error beside it, which the C# compiler gives too
+    check(Verdict("{first}print(Named(gone, 1))\n") == "4 unknown-name")
+}
+
+test "`print` takes one value (A1)" {
+    check(Verdict("print()\n") == "1 argument-mismatch" && Verdict("print(1, 2)\n") == "1 argument-mismatch" && Verdict("eprint(1, 2, 3)\n") == "1 argument-mismatch")
+    check(Verdict("print(1)\n") == "ok true")
+}
+
+test "a statement that starts from a name nothing declares names it (V10, U39, U58)" {
+    for said in ["gone.Get() within 2s", "vouch gone.Get()", "gone.Name = 1", "gone.Home.City = \"Wien\"", "Gone.Count = 2", "spawn Gone()"] {
+        check(Verdict("{said}\n") == "1 unknown-name")
+    }
+}
+
+test "a member that no value of the type has is unknown-name, read and called (V10)" {
+    for said in ["[1].Size", "[1].Length", "[1].Add", "\"a\".Count", "\"a\".Contains", "1.Name", "true.Name", "'a'.Name", "2.5.Name"] {
+        check(Verdict("print({said})\n") == "1 unknown-name")
+    }
+
+    for said in ["[1].Extend([2])", "[1].First()", "\"a\".Find(\"a\")", "\"a\".Upper()", "true.Name()", "'a'.Name()", "bool.Parse(\"true\")", "int.TryParse(\"1\")", "string.Concat(\"a\")"] {
+        check(Verdict("print({said})\n") == "1 unknown-name")
+    }
+
+    // a function that no method of a `data` type's body is, called on the type's name (D16)
+    money = "data Money(int Cents) \{\n    pub static Money Of(int units) => Money(units * 100)\n}\n"
+    check(Verdict("{money}print(Money.Off(3).Cents)\n") == "4 unknown-name" && Verdict("{money}print(Money.Of(3).Cents)\n") == "ok true")
+    check(Verdict("data P(int X)\nprint(P.Nope())\n") == "2 unknown-name")
+    mapped = "mut m = Map<string, int>()\nm[\"a\"] = 1\n"
+    check(Verdict("{mapped}print(m.Length)\n") == "3 unknown-name" && Verdict("{mapped}print(m.IndexOf(\"a\"))\n") == "3 unknown-name")
+    // what a list and a string have
+    check(Verdict("print([1].Count)\nprint(\"a\".Bytes.Count)\nprint(\"a\".Contains(\"a\"))\n") == "ok true" && Verdict("{mapped}print(m.Count)\n") == "ok true")
+}
+
+test "a `=` after a statement on its line is syntax (L2, F5)" {
+    check(Verdict("x = 1 = 2\nprint(x)\n") == "1 syntax" && Verdict("throw 1 = 2\n") == "1 syntax" && Verdict("int F() => 1\nF() = 2\n") == "2 syntax")
+    check(Verdict("data check(int N)\ncheck x = check(1)\nprint(x.N)\n") == "2 syntax")
+}
+
+test "a value on its own in an arm that gives none is no statement, after the errors of what stands before it (F5, O5, J14)" {
+    call = "void | int F() \{\n    return 3\n}\nxs = [1]\nF() else \{\n    int e => "
+    for value in ["5", "e", "\"a\{e}\"", "[e]", "xs[0]", "xs[0..<1]", "e + 1", "!true", "true ? 1 : 2"] {
+        check(Verdict("{call}{value}\n}\nprint(xs)\n") == "6 syntax")
+        check(Verdict("{call}\{\n        print(e)\n        {value}\n    }\n}\nprint(xs)\n") == "8 syntax")
+    }
+
+    check(Verdict("{call}\{\n        print(gone)\n        5\n    }\n}\nprint(xs)\n") == "7 unknown-name")
+    check(Retrying("retry 2 \{\n    print(1)\n} else \{\n    5\n}\n") == "a.kz 4 syntax")
+    held = "data P(int N)\np = P(1)\nvoid | int F() \{\n    return 3\n}\nF() else \{\n    int e => "
+    check(Verdict("{held}(p with \{ N = e })\n}\n") == "7 syntax" && Verdict("{held}print(p with \{ N = e })\n}\n") == "ok true")
+    // what is a call stays a statement
+    check(Verdict("mut ys = [1]\nvoid | int F() \{\n    return 3\n}\nF() else \{\n    int e => ys.Add(e)\n}\nprint(ys)\n") == "ok true")
+    shown = "void Show<V>(V v) \{\n    print(\"shown\")\n}\nclass Fan(int N) \{\n    pub void | int Up() \{\n        return N\n    }\n}\n"
+    for statement in ["Show<int>(e)", "(Show(e))", "[Fan(e)][0].Up() else \{\n            int n => print(n)\n        }"] {
+        check(Verdict("{shown}{call}\{\n        {statement}\n        print(e)\n    }\n}\nprint(xs)\n") == "ok true") // issue K1324
+    }
+
+    check(Verdict("{call}\{\n        List<int>()\n        print(e)\n    }\n}\nprint(xs)\n") == "ok true")
+    lent = "class C(int N) \{\n    pub void Go() \{\n        print(N)\n    }\n}\nvoid | int F() \{\n    return 3\n}\ncs = [C(1)]\nF() else \{\n    int => cs[0].Go()\n}\n"
+    check(Verdict(lent) == "ok true")
+}
+
+test "a `spawn` in an arm that gives no value is a statement with a call after it alone (F5, O5)" {
+    spawned = "actor A \{\n    pub void Go() \{\n        print(1)\n    }\n}\nvoid | int F() \{\n    return 3\n}\nF() else \{\n    int => spawn A()"
+    check(Verdict("{spawned}\n}\n") == "10 syntax")
+    check(Verdict("{spawned}.Go()\n}\n") == "ok true")
+}
+
+test "a function has no `==`, nor has a list of functions, and `Contains` and `IndexOf` find none in one (T18, D3, X9, X14)" {
+    held = "f = (int n) => n\nfs = [f]\n"
+    check(Verdict("{held}print(fs.Contains(f))\n") == "3 type-mismatch" && Verdict("{held}print(fs.IndexOf(f))\n") == "3 type-mismatch")
+    check(Verdict("f = (int n) => n\nprint(f == f)\n") == "2 type-mismatch" && Verdict("{held}print(fs != fs)\n") == "3 type-mismatch")
+    check(ErrorText("{held}print(fs == fs)\n").Contains("`List<(int) => int>`"))
+    head = "data Inner(() => int F)\ndata D(Inner I, int X)\ndata L(List<() => int> Fs)\n"
+    check(Verdict("{head}a = D(Inner(() => 1), 1)\nprint(a == a)\n") == "5 type-mismatch" && Verdict("{head}a = L([() => 1])\nprint(a != a)\n") == "5 type-mismatch")
+    check(Verdict("{head}xs = [Inner(() => 1)]\nprint(xs.Contains(xs[0]))\n") == "5 type-mismatch" && Verdict("{head}xs = [Inner(() => 1)]\nprint(xs.IndexOf(xs[0]))\n") == "5 type-mismatch")
+    check(Verdict("{head}Inner? a = Inner(() => 1)\nprint(a == null)\n") == "ok true" && Verdict("{head}Inner? a = Inner(() => 1)\nprint(a == a)\n") == "5 type-mismatch")
+    check(Verdict("{held}print(fs.Count)\n") == "ok true")
+}

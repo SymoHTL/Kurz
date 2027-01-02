@@ -1,0 +1,87 @@
+// The sessions of the command: how a file of them is read, and how what a command said is held to it.
+
+// Two sessions: a file of two lines whose second reads as a mark, and one without a new line at its end.
+string TwoSessions() => "//// one\n-- a.kz\nprint(1)\n\\| 2\n$ kurz run a.kz\n| 1\n//// two\n-- b.kz\nprint(2)\n\\\n$ A=1 @sub kurz build \"b c.kz\"\n! b\n? 1\n"
+
+test "a file of sessions is read by its marks, and the words of a command as a shell reads them" {
+    found = SessionsIn(TwoSessions())
+    check(found.Count == 2 && found[0].Name == "one" && found[1].Name == "two" && found[1].Line == 7)
+    check(found[0].Lines == ["-- a.kz", "print(1)", "\\| 2", "$ kurz run a.kz", "| 1"])
+    // no line stands behind the end of the last one
+    check(found[1].Lines == ["-- b.kz", "print(2)", "\\", "$ A=1 @sub kurz build \"b c.kz\"", "! b", "? 1"])
+    check(CommandWords("A=1 @sub kurz build \"b c.kz\" \"\" \"a\\n\\\"\\\\\"") == ["A=1", "@sub", "kurz", "build", "b c.kz", "", "a\n\"\\"])
+}
+
+test "the lines of a text stand behind their mark, its end without a new line and a long one's are told" {
+    check(MarkedLines("|", "a\n\nb\n") == ["| a", "|", "| b"])
+    check(MarkedLines("!", "a") == ["! a", "!\\"])
+    check(MarkedLines("", "| a\n\\\nb\n") == ["\\| a", "\\\\", "b"])
+    check(MarkedLines("|", "").Count == 0)
+    all = string.Join("\n", (from _ in 0..<LongText() select "x"))
+    check(MarkedLines("|", "{all}\n").Count == LongText() && MarkedLines("|", all)[LongText()] == "|\\")
+    for text in ["{all}\nx\n", "{all}\nx"] {
+        check(MarkedLines("|", text).Count == LongText() + 1 && MarkedLines("|", text)[LongText()] == "|\\ and 1 line more")
+    }
+
+    check(MarkedLines("|", "{all}\nx\n\nx\nx\nx\n")[LongText()] == "|\\ and 5 lines more")
+}
+
+test "what differs from one run to the next is told by a word, and nothing else is" {
+    check(SteadyText("at /w/1/a.kz, seed 123456789012345678, took 12 ms, 2027-01-01T10:11:12.345Z\n", "/w/1") == "at <root>/a.kz, seed <seed>, took <n> ms, <time>\n")
+    check(SteadyText("seed 7, 12 items\n", "/w/1") == "seed 7, 12 items\n")
+    // the name of a file that a page is written for holds the folder
+    check(SteadyText("pages/coverage/w/1/a.kz.html", "/w/1") == "pages/coverage<root>/a.kz.html")
+    check(SteadyText("clang version: 23.1.8\nerror: clang 23.1.8 knows none\n", "/w/1") == "clang version: <version>\nerror: clang <version> knows none\n")
+    check(SteadyText("clang: /usr/bin/clang-23\n  note: the clang found, /usr/bin/clang-23, finds no ld.lld\n", "/w/1") == "clang: <clang>\n  note: the clang found, <clang>, finds no ld.lld\n")
+    check(IsPage("pages/index.html") && !IsPage("pages.kz"))
+    // a text that holds one of them alone is read for it too
+    id = "0123456789abcdef"
+    check(SteadyText("library-{id}{id}/runtime.o\n", "/w/1") == "library-<id>/runtime.o\n" && SteadyText("place-{id}{id}/program\n", "/w/1") == "place-<id>/program\n")
+    check(SteadyText("{id}{id}{id}{id}.o\n", "/w/1") == "<hash>.o\n")
+    for name in ["chain", "branch", "parent"] {
+        check(SteadyText("{name}={id}\n", "/w/1") == "{name}=<id>\n")
+    }
+
+    check(SteadyText("2027-01-01T10:11:12.345Z", "/w/1") == "<time>" && SteadyText("\{\"ms\":12}", "/w/1") == "\{\"ms\":<n>}" && SteadyText("  emit 1.5 ms\n", "/w/1") == "  emit 1.5 ms\n")
+    check(SteadyText("emit 1.5 ms\n", "/w/1") == "emit <n> ms\n" && SteadyText("at input 12\n", "/w/1") == "at input <n>\n" && SteadyText("(12 inputs, ", "/w/1") == "(<n> inputs, ")
+    check(SteadyText("(LLVM 23, clang /usr/bin/clang-23)", "/w/1") == "(<clang>)" && SteadyText("seed: 123456789012345678\n", "/w/1") == "seed: <seed>\n")
+}
+
+// What replaying the one session of a file says, its exit code, and whether the file holds what it held: with a command that is not there.
+string | IoError Unstarted(string root, List<string> more) {
+    Directory.Create(root)
+    said = "//// one\n$ kurz --version\n| kurz\n"
+    File.WriteAll("{root}/01.txt", said.Bytes)
+    mut words = ["sessions", "--into", "{root}/into"]
+    words.AddRange(more)
+    words.AddRange(["{root}/01.txt", "--", "{root}/no-command"])
+    code = ReplaySessions(words)
+    return "{code}{(File.ReadAll("{root}/01.txt") == said.Bytes ? "" : ", written")}{(NamesIn(root).Contains("into") ? "" : ", none run")}"
+}
+
+string UnstartedIn(string root, List<string> more) => Unstarted(root, more) else {
+    IoError e => "{e}"
+}
+
+test "a session that did not run keeps its file as it is, and no folder of an earlier run is taken (issue K1436)" {
+    root = PlacesFolder("sessions")
+    check(UnstartedIn("{root}/a", ["--write"]) == "1")
+    check(UnstartedIn("{root}/a", List<string>()) == "2")
+    check(UnstartedIn("{root}/b", ["--part", "0/1"]) == "1")
+    Removed(root, HostIsWindows())
+}
+
+test "a part that is none, and a part or a pick of a file to write, are no command (issue K1436)" {
+    root = PlacesFolder("sessions")
+    for more in [["--part", "1/1"], ["--part", "2/2"], ["--part", "-1/2"], ["--part", "0/0"], ["--write", "--part", "0/2"], ["--write", "--only", "one"]] {
+        check("{more} {UnstartedIn(root, more)}" == "{more} 1, none run")
+    }
+
+    Removed(root, HostIsWindows())
+}
+
+test "the first line that differs is told, a line that is missing among them" {
+    check(FirstOther(["| a", "| b"], ["| a", "| b"]) == "")
+    check(FirstOther(["| a", "| b"], ["| a", "| c"]) == "said | b\n    seen | c")
+    check(FirstOther(["| a"], ["| a", "? 1"]) == "said (no line)\n    seen ? 1")
+}

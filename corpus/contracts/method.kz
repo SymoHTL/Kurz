@@ -1,0 +1,20 @@
+// expect: throws contract-failed at 12
+// | 3
+// rules: I4
+
+class Account {
+    mut int balance
+
+    pub Account(int start) requires start >= 0 {
+        balance = start
+    }
+
+    pub int Take(int amount) requires amount <= balance ensures balance >= 0 ensures result == amount {
+        balance = balance - amount
+        return amount
+    }
+}
+
+a = Account(5)
+print(a.Take(3))
+print(a.Take(3))

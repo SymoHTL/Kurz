@@ -1,0 +1,877 @@
+// ---- the helpers of the runtime's module ------------------------------------------------------------------------------------
+
+// The functions a program calls that no source of the runtime holds, as the C# emitter's helpers of these names write them: a string's
+// count (R1) and a part of one (T18); a file read whole (S6); a handle's count, its calls in flight, its close and the lock of its reader
+// (S3, S9, S24), and the move of a file's position back over the bytes read ahead (S30), under that lock and by a caller that holds it (S33);
+// the lines and the rest of a file (S16, S22); the end of a wait on a socket (S24); a number read with its slow path's digits on the stack
+// (X7); a child's reader and its end (S17 to S19); and the start of a program, which reads the processor's sets (SetsIr). A name of the runtime
+// stands without the line it carries, `std.Free.`, which Completed gives it, and a function without the attribute of the probe of its stack.
+// The text has one string for the line feed a line ends in, whose address stands for an empty string's too, which no code reads through.
+string HelperIr() => r"""
+    @"kz.newline" = private unnamed_addr constant [1 x i8] c"\0A", align 1
+    @kz.log.lowest = global i32 6
+
+    define internal void @"release.string"(%kz.str %a0) uwtable {
+    entry:
+      %t1 = extractvalue %kz.str %a0, 1
+      %t2 = icmp slt i64 %t1, 0
+      br i1 %t2, label %counted.1, label %done.2
+    counted.1:
+      %t3 = extractvalue %kz.str %a0, 0
+      %t4 = call i1 @"std.StringRelease."(ptr %t3)
+      br i1 %t4, label %free.3, label %done.2
+    free.3:
+      call void @"std.StringFree."(ptr %t3)
+      ret void
+    done.2:
+      ret void
+    }
+
+    define internal void @"retain.string"(%kz.str %a0) uwtable {
+    entry:
+      %t1 = extractvalue %kz.str %a0, 1
+      %t2 = icmp slt i64 %t1, 0
+      br i1 %t2, label %counted.1, label %done.2
+    counted.1:
+      %t3 = extractvalue %kz.str %a0, 0
+      call void @"std.StringRetain."(ptr %t3)
+      ret void
+    done.2:
+      ret void
+    }
+
+    define internal %kz.str @"piece.string"(%kz.str %a0, i64 %a1, i64 %a2) uwtable {
+    entry:
+      %v.asked.12 = alloca i64
+      %t1 = extractvalue %kz.str %a0, 1
+      %t2 = extractvalue %kz.str %a0, 0
+      %t3 = and i64 %t1, 9223372036854775807
+      %t4 = icmp slt i64 %t1, 0
+      %t5 = icmp eq i64 %a1, 0
+      %t6 = icmp eq i64 %a2, %t3
+      %t7 = and i1 %t5, %t6
+      br i1 %t7, label %whole.1, label %part.2
+    whole.1:
+      call void @"retain.string"(%kz.str %a0)
+      ret %kz.str %a0
+    part.2:
+      %t8 = getelementptr i8, ptr %t2, i64 %a1
+      %t9 = icmp eq i64 %a2, 0
+      br i1 %t9, label %empty.3, label %some.4
+    empty.3:
+      ret %kz.str { ptr @"kz.newline", i64 0 }
+    some.4:
+      br i1 %t4, label %copy.5, label %literal.6
+    literal.6:
+      %t10 = insertvalue %kz.str undef, ptr %t8, 0
+      %t11 = insertvalue %kz.str %t10, i64 %a2, 1
+      ret %kz.str %t11
+    copy.5:
+      store i64 0, ptr %v.asked.12
+      %t13 = call ptr @"std.StringOf."(ptr %t8, i64 %a2, ptr %v.asked.12)
+      %t14 = icmp eq ptr %t13, null
+      br i1 %t14, label %failed.7, label %allocated.8
+    failed.7:
+      %t15 = load i64, ptr %v.asked.12
+      call void @"rt.common.AllocationFailed."(i64 %t15)
+      unreachable
+    allocated.8:
+      %t16 = or i64 %a2, -9223372036854775808
+      %t17 = insertvalue %kz.str undef, ptr %t13, 0
+      %t18 = insertvalue %kz.str %t17, i64 %t16, 1
+      ret %kz.str %t18
+    }
+
+    define internal i64 @"file.read.all"(ptr %a0, ptr %a1) uwtable {
+    entry:
+      %v.result.7 = alloca i64
+      %v.probe.8 = alloca i8
+      %v.asked.12 = alloca i64
+      %v.asked.23 = alloca i64
+      %v.asked.29 = alloca i64
+      %t1 = call i64 @"rt.sys.OpenFile."(ptr %a0, i1 false)
+      %t2 = icmp slt i64 %t1, 0
+      br i1 %t2, label %failed.1, label %open.2
+    failed.1:
+      ret i64 %t1
+    open.2:
+      %t3 = trunc i64 %t1 to i32
+      %t4 = call ptr @"rt.common.Allocate."(i64 80)
+      %t5 = getelementptr i8, ptr %t4, i64 8
+      store i32 %t3, ptr %t5
+      %t6 = getelementptr i8, ptr %t4, i64 52
+      store i32 0, ptr %t6
+      call void @"rt.common.HandleListed."(ptr %t4)
+      %t9 = call i64 @"rt.sys.DescriptorSize."(i32 %t3)
+      %t10 = call i64 @"std.BytesHint."(i64 %t9)
+      %t11 = icmp sgt i64 %t10, 0
+      br i1 %t11, label %sized.3, label %read.4
+    sized.3:
+      store i64 0, ptr %v.asked.12
+      %t13 = load ptr, ptr %a1
+      %t14 = call ptr @"std.BytesReserve."(ptr %t13, i64 %t10, ptr %v.asked.12)
+      %t15 = load i64, ptr %v.asked.12
+      %t16 = icmp sgt i64 %t15, 0
+      br i1 %t16, label %failed.6, label %allocated.7
+    failed.6:
+      %t17 = load i64, ptr %v.asked.12
+      call void @"rt.common.AllocationFailed."(i64 %t17)
+      unreachable
+    allocated.7:
+      store ptr %t14, ptr %a1
+      br label %read.4
+    read.4:
+      %t18 = load ptr, ptr %a1
+      %t19 = call i64 @"std.BytesPiece."(ptr %t18, i64 8192, i64 %t10)
+      %t20 = icmp eq i64 %t19, 0
+      br i1 %t20, label %full.8, label %room.9
+    full.8:
+      %t21 = call i64 @"rt.sys.ReadFile."(i32 %t3, ptr %v.probe.8, i64 1)
+      store i64 %t21, ptr %v.result.7
+      %t22 = icmp sle i64 %t21, 0
+      br i1 %t22, label %end.5, label %past.10
+    past.10:
+      store i64 0, ptr %v.asked.23
+      %t24 = load ptr, ptr %a1
+      %t25 = call ptr @"std.BytesReserve."(ptr %t24, i64 1, ptr %v.asked.23)
+      %t26 = load i64, ptr %v.asked.23
+      %t27 = icmp sgt i64 %t26, 0
+      br i1 %t27, label %failed.11, label %allocated.12
+    failed.11:
+      %t28 = load i64, ptr %v.asked.23
+      call void @"rt.common.AllocationFailed."(i64 %t28)
+      unreachable
+    allocated.12:
+      store ptr %t25, ptr %a1
+      call void @"std.ListAppend."(ptr %t25, ptr %v.probe.8, i64 1, i64 1)
+      br label %read.4
+    room.9:
+      store i64 0, ptr %v.asked.29
+      %t30 = load ptr, ptr %a1
+      %t31 = call ptr @"std.BytesReserve."(ptr %t30, i64 %t19, ptr %v.asked.29)
+      %t32 = load i64, ptr %v.asked.29
+      %t33 = icmp sgt i64 %t32, 0
+      br i1 %t33, label %failed.13, label %allocated.14
+    failed.13:
+      %t34 = load i64, ptr %v.asked.29
+      call void @"rt.common.AllocationFailed."(i64 %t34)
+      unreachable
+    allocated.14:
+      store ptr %t31, ptr %a1
+      %t35 = call ptr @"std.BytesEnd."(ptr %t31)
+      %t36 = call i64 @"rt.sys.ReadFile."(i32 %t3, ptr %t35, i64 %t19)
+      store i64 %t36, ptr %v.result.7
+      %t37 = icmp sle i64 %t36, 0
+      br i1 %t37, label %end.5, label %added.15
+    added.15:
+      call void @"std.BytesAdded."(ptr %t31, i64 %t36)
+      br label %read.4
+    end.5:
+      call void @"std.HandleUnlisted."(ptr %t4, i64 80)
+      call void @"std.Free."(ptr %t4, i64 80)
+      %t38 = call i64 @"rt.sys.CloseFile."(i32 %t3)
+      %t39 = load i64, ptr %v.result.7
+      ret i64 %t39
+    }
+
+    define internal void @"retain.File"(ptr %a0) uwtable {
+    entry:
+      %t1 = load i64, ptr %a0
+      %t2 = add i64 %t1, 1
+      store i64 %t2, ptr %a0
+      ret void
+    }
+
+    define internal i1 @"enter.handle"(ptr %a0) uwtable {
+    entry:
+      %v.seen.2 = alloca i32
+      %t1 = getelementptr i8, ptr %a0, i64 52
+      %t3 = load atomic i32, ptr %t1 monotonic, align 4
+      store i32 %t3, ptr %v.seen.2
+      br label %look.1
+    look.1:
+      %t4 = load i32, ptr %v.seen.2
+      %t5 = and i32 %t4, 1
+      %t6 = icmp ne i32 %t5, 0
+      br i1 %t6, label %marked.3, label %swap.2
+    swap.2:
+      %t7 = add i32 %t4, 2
+      %t8 = cmpxchg ptr %t1, i32 %t4, i32 %t7 acquire monotonic
+      %t9 = extractvalue { i32, i1 } %t8, 0
+      store i32 %t9, ptr %v.seen.2
+      %t10 = extractvalue { i32, i1 } %t8, 1
+      br i1 %t10, label %entered.4, label %look.1
+    entered.4:
+      ret i1 true
+    marked.3:
+      ret i1 false
+    }
+
+    define internal i64 @"lock.reader"(ptr %a0) uwtable {
+    entry:
+      %t1 = cmpxchg ptr %a0, i32 0, i32 1 acquire monotonic
+      %t2 = extractvalue { i32, i1 } %t1, 1
+      br i1 %t2, label %locked.1, label %contended.2
+    contended.2:
+      %t3 = call i64 @"rt.common.ReaderAwaited."(ptr %a0)
+      ret i64 %t3
+    locked.1:
+      ret i64 0
+    }
+
+    define internal void @"unlock.reader"(ptr %a0) uwtable {
+    entry:
+      %t1 = atomicrmw xchg ptr %a0, i32 0 acq_rel
+      %t2 = icmp eq i32 %t1, 2
+      br i1 %t2, label %wake.1, label %unlocked.2
+    wake.1:
+      call void @"rt.common.ReaderWoken."(ptr %a0)
+      br label %unlocked.2
+    unlocked.2:
+      ret void
+    }
+
+    define internal void @"leave.handle"(ptr %a0) uwtable {
+    entry:
+      %t1 = getelementptr i8, ptr %a0, i64 52
+      %t2 = atomicrmw sub ptr %t1, i32 2 acq_rel
+      %t3 = icmp eq i32 %t2, 3
+      br i1 %t3, label %last.1, label %left.2
+    last.1:
+      %t4 = getelementptr i8, ptr %a0, i64 8
+      %t5 = load i32, ptr %t4
+      %t6 = call i64 @"rt.sys.CloseFile."(i32 %t5)
+      br label %left.2
+    left.2:
+      ret void
+    }
+
+    define internal i64 @"rewind.reader"(ptr %a0) uwtable {
+    entry:
+      %t1 = getelementptr i8, ptr %a0, i64 32
+      %t2 = getelementptr i8, ptr %t1, i64 16
+      %t3 = getelementptr i8, ptr %a0, i64 12
+      %t4 = load i32, ptr %t3
+      %t5 = and i32 %t4, 2
+      %t6 = icmp ne i32 %t5, 0
+      br i1 %t6, label %reads.and.writes.1, label %rewind.end.3
+    reads.and.writes.1:
+      %t7 = call i64 @"lock.reader"(ptr %t2)
+      %t8 = icmp slt i64 %t7, 0
+      br i1 %t8, label %rewind.failed.4, label %rewind.locked.2
+    rewind.failed.4:
+      ret i64 %t7
+    rewind.locked.2:
+      call void @"rewind.locked.reader"(ptr %a0)
+      call void @"unlock.reader"(ptr %t2)
+      br label %rewind.end.3
+    rewind.end.3:
+      ret i64 0
+    }
+
+    define internal void @"rewind.locked.reader"(ptr %a0) uwtable {
+    entry:
+      %t1 = getelementptr i8, ptr %a0, i64 32
+      %t3 = getelementptr i8, ptr %a0, i64 12
+      %t4 = load i32, ptr %t3
+      %t5 = and i32 %t4, 2
+      %t6 = icmp ne i32 %t5, 0
+      br i1 %t6, label %reads.and.writes.3, label %rewind.end.4
+    reads.and.writes.3:
+      %t7 = getelementptr i8, ptr %t1, i64 12
+      %t8 = load i32, ptr %t7
+      %t9 = getelementptr i8, ptr %t1, i64 8
+      %t10 = load i32, ptr %t9
+      %t11 = sub i32 %t8, %t10
+      %t12 = icmp sgt i32 %t11, 0
+      br i1 %t12, label %ahead.1, label %rewind.end.4
+    ahead.1:
+      %t13 = getelementptr i8, ptr %a0, i64 8
+      %t14 = load i32, ptr %t13
+      %t15 = sext i32 %t11 to i64
+      %t16 = call i64 @"rt.sys.SeekBack."(i32 %t14, i64 %t15)
+      %t17 = icmp slt i64 %t16, 0
+      br i1 %t17, label %rewind.end.4, label %moved.2
+    moved.2:
+      %t18 = getelementptr i8, ptr %t1, i64 8
+      store i32 0, ptr %t18
+      %t19 = getelementptr i8, ptr %t1, i64 12
+      store i32 0, ptr %t19
+      br label %rewind.end.4
+    rewind.end.4:
+      ret void
+    }
+
+    define internal void @"rewind.locked.reader"(ptr %a0) uwtable {
+    entry:
+      %t1 = getelementptr i8, ptr %a0, i64 32
+      %t2 = getelementptr i8, ptr %t1, i64 16
+      %t3 = getelementptr i8, ptr %a0, i64 12
+      %t4 = load i32, ptr %t3
+      %t5 = and i32 %t4, 2
+      %t6 = icmp ne i32 %t5, 0
+      br i1 %t6, label %reads.and.writes.4, label %rewind.end.5
+    reads.and.writes.4:
+      %t7 = getelementptr i8, ptr %t1, i64 12
+      %t8 = load i32, ptr %t7
+      %t9 = getelementptr i8, ptr %t1, i64 8
+      %t10 = load i32, ptr %t9
+      %t11 = sub i32 %t8, %t10
+      %t12 = icmp sgt i32 %t11, 0
+      br i1 %t12, label %ahead.1, label %rewound.3
+    ahead.1:
+      %t13 = getelementptr i8, ptr %a0, i64 8
+      %t14 = load i32, ptr %t13
+      %t15 = sext i32 %t11 to i64
+      %t16 = call i64 @"rt.sys.SeekBack."(i32 %t14, i64 %t15)
+      %t17 = icmp slt i64 %t16, 0
+      br i1 %t17, label %rewound.3, label %moved.2
+    moved.2:
+      %t18 = getelementptr i8, ptr %t1, i64 8
+      store i32 0, ptr %t18
+      %t19 = getelementptr i8, ptr %t1, i64 12
+      store i32 0, ptr %t19
+      br label %rewound.3
+    rewound.3:
+      br label %rewind.end.5
+    rewind.end.5:
+      ret void
+    }
+
+    define internal i64 @"lines.pull"(ptr %a0, ptr %a1, ptr %a2, ptr %a3) uwtable {
+    entry:
+      %v.gathered.6 = alloca ptr
+      %v.result.7 = alloca i64
+      %v.ended.8 = alloca i1
+      %v.asked.28 = alloca i64
+      %v.asked.35 = alloca i64
+      %t1 = getelementptr i8, ptr %a1, i64 16
+      %t66 = call i64 @"lock.reader"(ptr %t1)
+      %t67 = icmp slt i64 %t66, 0
+      br i1 %t67, label %lock.failed.23, label %lock.held.24
+    lock.failed.23:
+      ret i64 %t66
+    lock.held.24:
+      %t2 = load ptr, ptr %a1
+      %t3 = icmp eq ptr %t2, null
+      br i1 %t3, label %unbuffered.1, label %buffered.2
+    unbuffered.1:
+      %t4 = call ptr @"rt.common.Allocate."(i64 8192)
+      store ptr %t4, ptr %a1
+      br label %buffered.2
+    buffered.2:
+      %t5 = load ptr, ptr %a1
+      store ptr null, ptr %v.gathered.6
+      %t9 = getelementptr i8, ptr %a1, i64 8
+      %t10 = getelementptr i8, ptr %a1, i64 12
+      br label %look.3
+    look.3:
+      %t11 = load i32, ptr %t9
+      %t12 = load i32, ptr %t10
+      %t13 = icmp slt i32 %t11, %t12
+      br i1 %t13, label %search.4, label %refill.5
+    refill.5:
+      %t14 = load i32, ptr %a0
+      %t15 = call i64 @"rt.sys.ReadFile."(i32 %t14, ptr %t5, i64 8192)
+      %t16 = icmp slt i64 %t15, 0
+      br i1 %t16, label %read.failed.8, label %read.9
+    read.failed.8:
+      %t17 = load ptr, ptr %v.gathered.6
+      call void @"release.Bytes"(ptr %t17)
+      store i64 %t15, ptr %v.result.7
+      br label %unlock.7
+    read.9:
+      store i32 0, ptr %t9
+      %t18 = trunc i64 %t15 to i32
+      store i32 %t18, ptr %t10
+      %t19 = icmp eq i64 %t15, 0
+      br i1 %t19, label %end.10, label %look.3
+    end.10:
+      %t20 = load ptr, ptr %v.gathered.6
+      %t21 = icmp eq ptr %t20, null
+      br i1 %t21, label %nothing.12, label %last.11
+    nothing.12:
+      store i64 0, ptr %v.result.7
+      br label %unlock.7
+    last.11:
+      store i1 false, ptr %v.ended.8
+      br label %line.6
+    search.4:
+      %t22 = sext i32 %t11 to i64
+      %t23 = getelementptr i8, ptr %t5, i64 %t22
+      %t24 = sub i32 %t12, %t11
+      %t25 = sext i32 %t24 to i64
+      %t26 = call i64 @"std.Find."(ptr %t23, i64 %t25, ptr @"kz.newline", i64 1)
+      %t27 = icmp slt i64 %t26, 0
+      br i1 %t27, label %part.14, label %whole.13
+    part.14:
+      store i64 0, ptr %v.asked.28
+      %t29 = load ptr, ptr %v.gathered.6
+      %t30 = call ptr @"std.BytesReserve."(ptr %t29, i64 %t25, ptr %v.asked.28)
+      %t31 = load i64, ptr %v.asked.28
+      %t32 = icmp sgt i64 %t31, 0
+      br i1 %t32, label %failed.15, label %allocated.16
+    failed.15:
+      %t33 = load i64, ptr %v.asked.28
+      call void @"rt.common.AllocationFailed."(i64 %t33)
+      unreachable
+    allocated.16:
+      store ptr %t30, ptr %v.gathered.6
+      %t34 = call ptr @"std.BytesEnd."(ptr %t30)
+      call void @llvm.memcpy.p0.p0.i64(ptr %t34, ptr %t23, i64 %t25, i1 false)
+      call void @"std.BytesAdded."(ptr %t30, i64 %t25)
+      store i32 %t12, ptr %t9
+      br label %look.3
+    whole.13:
+      store i64 0, ptr %v.asked.35
+      %t36 = load ptr, ptr %v.gathered.6
+      %t37 = call ptr @"std.BytesReserve."(ptr %t36, i64 %t26, ptr %v.asked.35)
+      %t38 = load i64, ptr %v.asked.35
+      %t39 = icmp sgt i64 %t38, 0
+      br i1 %t39, label %failed.17, label %allocated.18
+    failed.17:
+      %t40 = load i64, ptr %v.asked.35
+      call void @"rt.common.AllocationFailed."(i64 %t40)
+      unreachable
+    allocated.18:
+      store ptr %t37, ptr %v.gathered.6
+      %t41 = call ptr @"std.BytesEnd."(ptr %t37)
+      call void @llvm.memcpy.p0.p0.i64(ptr %t41, ptr %t23, i64 %t26, i1 false)
+      call void @"std.BytesAdded."(ptr %t37, i64 %t26)
+      %t42 = trunc i64 %t26 to i32
+      %t43 = add i32 %t42, 1
+      %t44 = add i32 %t11, %t43
+      store i32 %t44, ptr %t9
+      store i1 true, ptr %v.ended.8
+      br label %line.6
+    line.6:
+      %t45 = load ptr, ptr %v.gathered.6
+      %t46 = icmp eq ptr %t45, null
+      br i1 %t46, label %empty.20, label %some.19
+    empty.20:
+      store i64 1, ptr %v.result.7
+      br label %unlock.7
+    some.19:
+      %t47 = call ptr @"std.ListItems."(ptr %t45)
+      %t48 = call i32 @"std.ListCount."(ptr %t45)
+      %t49 = zext i32 %t48 to i64
+      %t50 = sub i64 %t49, 1
+      %t51 = getelementptr i8, ptr %t47, i64 %t50
+      %t52 = load i8, ptr %t51
+      %t53 = load i1, ptr %v.ended.8
+      %t54 = icmp eq i8 %t52, 13
+      %t55 = and i1 %t53, %t54
+      %t56 = sub i64 %t49, 1
+      %t57 = select i1 %t55, i64 %t56, i64 %t49
+      %t58 = sub i64 %t57, %t49
+      call void @"std.BytesAdded."(ptr %t45, i64 %t58)
+      %t59 = call i64 @"rt.common.Utf8Invalid."(ptr %t47, i64 %t57)
+      %t60 = icmp slt i64 %t59, 0
+      br i1 %t60, label %utf8.21, label %not.utf8.22
+    utf8.21:
+      %t61 = insertvalue %kz.str undef, ptr %t47, 0
+      %t62 = or i64 %t57, -9223372036854775808
+      %t63 = insertvalue %kz.str %t61, i64 %t62, 1
+      store %kz.str %t63, ptr %a2
+      store i64 1, ptr %v.result.7
+      br label %unlock.7
+    not.utf8.22:
+      %t64 = trunc i64 %t59 to i32
+      store i32 %t64, ptr %a3
+      call void @"release.Bytes"(ptr %t45)
+      store i64 2, ptr %v.result.7
+      br label %unlock.7
+    unlock.7:
+      call void @"unlock.reader"(ptr %t1)
+      %t65 = load i64, ptr %v.result.7
+      ret i64 %t65
+    }
+
+    define internal void @"release.File"(ptr %a0) uwtable {
+    entry:
+      %t1 = load i64, ptr %a0
+      %t2 = sub i64 %t1, 1
+      store i64 %t2, ptr %a0
+      %t3 = icmp eq i64 %t2, 0
+      br i1 %t3, label %last.1, label %held.2
+    last.1:
+      call void @"std.HandleUnlisted."(ptr %a0, i64 80)
+      %t4 = getelementptr i8, ptr %a0, i64 52
+      %t5 = load i32, ptr %t4
+      %t6 = and i32 %t5, 1
+      %t7 = icmp eq i32 %t6, 0
+      br i1 %t7, label %open.3, label %closed.4
+    open.3:
+      %t8 = getelementptr i8, ptr %a0, i64 8
+      %t9 = load i32, ptr %t8
+      %t10 = call i64 @"rt.sys.CloseFile."(i32 %t9)
+      br label %closed.4
+    closed.4:
+      %t11 = getelementptr i8, ptr %a0, i64 16
+      %t12 = load %kz.str, ptr %t11
+      call void @"release.string"(%kz.str %t12)
+      %t13 = getelementptr i8, ptr %a0, i64 32
+      %t14 = load ptr, ptr %t13
+      %t15 = icmp ne ptr %t14, null
+      br i1 %t15, label %buffered.5, label %unbuffered.6
+    buffered.5:
+      %t16 = getelementptr i8, ptr %a0, i64 56
+      %t17 = load i64, ptr %t16
+      %t18 = icmp eq i64 %t17, 0
+      %t19 = select i1 %t18, i64 8192, i64 %t17
+      call void @"std.Free."(ptr %t14, i64 %t19)
+      br label %unbuffered.6
+    unbuffered.6:
+      call void @"std.Free."(ptr %a0, i64 80)
+      ret void
+    held.2:
+      ret void
+    }
+
+    define internal i64 @"close.handle"(ptr %a0, i1 %a1) uwtable {
+    entry:
+      %v.seen.2 = alloca i32
+      %t1 = getelementptr i8, ptr %a0, i64 52
+      %t3 = load atomic i32, ptr %t1 monotonic, align 4
+      store i32 %t3, ptr %v.seen.2
+      br label %look.1
+    look.1:
+      %t4 = load i32, ptr %v.seen.2
+      %t5 = and i32 %t4, 1
+      %t6 = icmp ne i32 %t5, 0
+      br i1 %t6, label %marked.2, label %swap.3
+    swap.3:
+      %t7 = icmp ne i32 %t4, 0
+      %t8 = and i1 %a1, %t7
+      %t9 = select i1 %t8, i32 3, i32 1
+      %t10 = add i32 %t4, %t9
+      %t11 = cmpxchg ptr %t1, i32 %t4, i32 %t10 acq_rel monotonic
+      %t12 = extractvalue { i32, i1 } %t11, 0
+      store i32 %t12, ptr %v.seen.2
+      %t13 = extractvalue { i32, i1 } %t11, 1
+      br i1 %t13, label %swapped.4, label %look.1
+    swapped.4:
+      %t14 = icmp eq i32 %t4, 0
+      br i1 %t14, label %idle.5, label %busy.6
+    idle.5:
+      %t15 = getelementptr i8, ptr %a0, i64 8
+      %t16 = load i32, ptr %t15
+      %t17 = call i64 @"rt.sys.CloseFile."(i32 %t16)
+      ret i64 %t17
+    busy.6:
+      br i1 %a1, label %shut.7, label %deferred.8
+    shut.7:
+      %t18 = getelementptr i8, ptr %a0, i64 8
+      %t19 = load i32, ptr %t18
+      %t20 = call i64 @"rt.sys.ShutdownSocket."(i32 %t19)
+      call void @"leave.handle"(ptr %a0)
+      br label %deferred.8
+    deferred.8:
+      ret i64 0
+    marked.2:
+      ret i64 -9
+    }
+
+    define internal i64 @"read.rest"(ptr %a0, ptr %a1) uwtable {
+    entry:
+      %v.asked.1 = alloca i64
+      br label %read.1
+    read.1:
+      store i64 0, ptr %v.asked.1
+      %t2 = load ptr, ptr %a1
+      %t3 = call ptr @"std.BytesReserve."(ptr %t2, i64 8192, ptr %v.asked.1)
+      %t4 = load i64, ptr %v.asked.1
+      %t5 = icmp sgt i64 %t4, 0
+      br i1 %t5, label %failed.2, label %allocated.3
+    failed.2:
+      %t6 = load i64, ptr %v.asked.1
+      call void @"rt.common.AllocationFailed."(i64 %t6)
+      unreachable
+    allocated.3:
+      store ptr %t3, ptr %a1
+      %t7 = getelementptr i8, ptr %a0, i64 32
+      %t8 = getelementptr i8, ptr %a0, i64 8
+      %t9 = load i32, ptr %t8
+      %t10 = call ptr @"std.BytesEnd."(ptr %t3)
+      call void @"rt.common.StdinWaits."(ptr %t7, ptr %a1)
+      %t11 = call i64 @"rt.sys.ReadFile."(i32 %t9, ptr %t10, i64 8192)
+      call void @"rt.common.StdinWaited."(i64 %t11)
+      %t12 = icmp sle i64 %t11, 0
+      br i1 %t12, label %end.4, label %added.5
+    added.5:
+      call void @"std.BytesAdded."(ptr %t3, i64 %t11)
+      br label %read.1
+    end.4:
+      ret i64 %t11
+    }
+
+    define internal i64 @"woken.socket"(ptr %a0, i64 %a1, i1 %a2) uwtable {
+    entry:
+      %t1 = icmp eq i64 %a1, 0
+      %t2 = and i1 %a2, %t1
+      %t3 = icmp slt i64 %a1, 0
+      %t4 = or i1 %t3, %t2
+      br i1 %t4, label %check.1, label %kept.2
+    check.1:
+      %t5 = getelementptr i8, ptr %a0, i64 52
+      %t6 = load atomic i32, ptr %t5 monotonic, align 4
+      %t7 = and i32 %t6, 1
+      %t8 = icmp ne i32 %t7, 0
+      %t9 = select i1 %t8, i64 -9, i64 %a1
+      ret i64 %t9
+    kept.2:
+      ret i64 %a1
+    }
+
+    define internal i32 @"parse.double"(ptr %a0, i64 %a1, ptr %a2) uwtable {
+    entry:
+      %v.digits.1 = alloca [768 x i8]
+      %t2 = call i32 @"std.ParseDouble."(ptr %a0, i64 %a1, ptr %v.digits.1, ptr @"parse.fives", ptr %a2)
+      ret i32 %t2
+    }
+
+    define internal i32 @"parse.float"(ptr %a0, i64 %a1, ptr %a2) uwtable {
+    entry:
+      %v.digits.1 = alloca [768 x i8]
+      %t2 = call i32 @"std.ParseFloat."(ptr %a0, i64 %a1, ptr %v.digits.1, ptr @"parse.fives", ptr %a2)
+      ret i32 %t2
+    }
+
+    define internal i64 @"try.reader"(ptr %a0, ptr %a1) uwtable {
+    entry:
+      %t1 = getelementptr i8, ptr %a0, i64 16
+      %t2 = cmpxchg ptr %t1, i32 0, i32 1 acquire monotonic
+      %t3 = extractvalue { i32, i1 } %t2, 1
+      br i1 %t3, label %locked.1, label %elsewhere.2
+    elsewhere.2:
+      ret i64 -1
+    locked.1:
+      %t4 = load ptr, ptr %a0
+      %t5 = icmp ne ptr %t4, null
+      br i1 %t5, label %buffered.3, label %empty.4
+    empty.4:
+      ret i64 0
+    buffered.3:
+      %t6 = getelementptr i8, ptr %a0, i64 8
+      %t7 = load i32, ptr %t6
+      %t8 = getelementptr i8, ptr %a0, i64 12
+      %t9 = load i32, ptr %t8
+      %t10 = sext i32 %t7 to i64
+      %t11 = getelementptr i8, ptr %t4, i64 %t10
+      store ptr %t11, ptr %a1
+      %t12 = sub i32 %t9, %t7
+      %t13 = sext i32 %t12 to i64
+      ret i64 %t13
+    }
+
+    define internal void @"release.ChildProcess"(ptr %a0) uwtable {
+    entry:
+      %t1 = load i64, ptr %a0
+      %t2 = sub i64 %t1, 1
+      store i64 %t2, ptr %a0
+      %t3 = icmp eq i64 %t2, 0
+      br i1 %t3, label %last.1, label %held.2
+    last.1:
+      %t4 = getelementptr i8, ptr %a0, i64 8
+      %t5 = load ptr, ptr %t4
+      %t6 = icmp ne ptr %t5, null
+      br i1 %t6, label %piped.3, label %next.4
+    piped.3:
+      call void @"release.File"(ptr %t5)
+      br label %next.4
+    next.4:
+      %t7 = getelementptr i8, ptr %a0, i64 16
+      %t8 = load ptr, ptr %t7
+      %t9 = icmp ne ptr %t8, null
+      br i1 %t9, label %piped.5, label %next.6
+    piped.5:
+      call void @"release.File"(ptr %t8)
+      br label %next.6
+    next.6:
+      %t10 = getelementptr i8, ptr %a0, i64 24
+      %t11 = load ptr, ptr %t10
+      %t12 = icmp ne ptr %t11, null
+      br i1 %t12, label %piped.7, label %next.8
+    piped.7:
+      call void @"release.File"(ptr %t11)
+      br label %next.8
+    next.8:
+      %t13 = getelementptr i8, ptr %a0, i64 32
+      %t14 = load %kz.str, ptr %t13
+      call void @"release.string"(%kz.str %t14)
+      call void @"std.Free."(ptr %a0, i64 72)
+      ret void
+    held.2:
+      ret void
+    }
+
+    define internal void @"release.Bytes"(ptr %a0) uwtable {
+    entry:
+      %t1 = call i1 @"std.ListRelease."(ptr %a0)
+      br i1 %t1, label %free.1, label %held.2
+    free.1:
+      %t2 = getelementptr i8, ptr null, i32 1
+      %t3 = ptrtoint ptr %t2 to i64
+      call void @"std.ListFree."(ptr %a0, i64 %t3)
+      ret void
+    held.2:
+      ret void
+    }
+
+    define i32 @main(i32 %argc, ptr %argv) uwtable {
+    entry:
+      call void @kz.cpu.read()
+      call void @"rt.common.Start."(i32 %argc, ptr %argv)
+      call void @kz.main()
+      call void @"rt.common.Finish."()
+      unreachable
+    }
+    """
+
+// R18: whether a variable of the environment is `0`, on Linux, as the C# emitter's `EnvironmentZero` reads it.
+string LinuxSettingIr() => r"""
+    define internal i1 @kz.cpu.setting(ptr %name) uwtable {
+    entry:
+      %t1 = call ptr @getenv(ptr %name)
+      %t2 = icmp eq ptr %t1, null
+      br i1 %t2, label %unset.1, label %set.2
+    set.2:
+      %t3 = load i8, ptr %t1
+      %t4 = icmp eq i8 %t3, 48
+      br i1 %t4, label %zero.3, label %unset.1
+    zero.3:
+      %t5 = getelementptr i8, ptr %t1, i64 1
+      %t6 = load i8, ptr %t5
+      %t7 = icmp eq i8 %t6, 0
+      ret i1 %t7
+    unset.1:
+      ret i1 false
+    }
+    """
+
+// The same on Windows, whose value of one character has the length 1.
+string WindowsSettingIr() => r"""
+    declare i32 @GetEnvironmentVariableA(ptr, ptr, i32)
+    define internal i1 @kz.cpu.setting(ptr %name) uwtable {
+    entry:
+      %v.value.1 = alloca [2 x i8]
+      %t2 = call i32 @GetEnvironmentVariableA(ptr %name, ptr %v.value.1, i32 2)
+      %t3 = icmp eq i32 %t2, 1
+      br i1 %t3, label %set.2, label %unset.1
+    set.2:
+      %t4 = load i8, ptr %v.value.1
+      %t5 = icmp eq i8 %t4, 48
+      ret i1 %t5
+    unset.1:
+      ret i1 false
+    }
+    """
+
+// R18: the same read on 64-bit Arm, whose sets the system names: Linux in two words of its auxiliary vector, AT_HWCAP in the low half of the
+// CPU's word and AT_HWCAP2 in the high one, and Windows feature by feature (ArmFeatures), as the C# emitter's `ArmWord` reads them.
+string ArmSetsIr(bool windows) {
+    mut lines = ["@kz.cpu = global i64 0"]
+    mut read = ["define internal void @kz.cpu.read() uwtable \{", "entry:"]
+    mut word = "%told"
+    if windows {
+        lines.Add("declare i32 @IsProcessorFeaturePresent(i32)")
+        word = "0"
+        for f in ArmFeatures() {
+            read.Add("  %asked{f.Number} = call i32 @IsProcessorFeaturePresent(i32 {f.Number})")
+            read.Add("  %has{f.Number} = icmp ne i32 %asked{f.Number}, 0")
+            read.Add("  %bits{f.Number} = select i1 %has{f.Number}, i64 {f.Bits}, i64 0")
+            read.Add("  %word{f.Number} = or i64 {word}, %bits{f.Number}")
+            word = "%word{f.Number}"
+        }
+    } else {
+        read.Add("  %first = call i64 @getauxval(i64 16)")
+        read.Add("  %low = and i64 %first, 4294967295")
+        read.Add("  %second = call i64 @getauxval(i64 26)")
+        read.Add("  %high = shl i64 %second, 32")
+        read.Add("  {word} = or i64 %low, %high")
+    }
+
+    mut variables = [EverySet()]
+    mut kept = [0L]
+    for k in IntrinsicClasses() {
+        if k.Name.StartsWith("Arm.") && k.Bit != 0 {
+            variables.Add("{EverySet()}_{After(k.Name, 4).ToUpper()}")
+            kept.Add(-1 - k.Bit)
+        }
+    }
+
+    for i in 0..<variables.Count {
+        name = variables[i]
+        lines.Add("@\"kz.set{i + 1}\" = private unnamed_addr constant [{name.Bytes.Count + 1} x i8] c\"{name}\\00\", align 1")
+        read.Add("  %off{i} = call i1 @kz.cpu.setting(ptr @\"kz.set{i + 1}\")")
+        read.Add("  %less{i} = and i64 {word}, {kept[i]}")
+        read.Add("  %kept{i} = select i1 %off{i}, i64 %less{i}, i64 {word}")
+        word = "%kept{i}"
+    }
+
+    read.Add("  store i64 {word}, ptr @kz.cpu")
+    read.Add("  ret void\n}")
+    lines.AddRange(read)
+    return string.Join("\n", lines)
+}
+
+// R18: a feature that `IsProcessorFeaturePresent` tests on a 64-bit Arm Windows, and the bits of the CPU's word it stands for: the crypto
+// extension, the CRC-32 instructions, the dot product, which the rounding products come with, SVE and SVE2.
+data ArmFeature(int Number, long Bits)
+
+List<ArmFeature> ArmFeatures() => [ArmFeature(30, 120), ArmFeature(31, 128), ArmFeature(43, 1052672), ArmFeature(46, 4194304), ArmFeature(47, 8589934592)]
+
+// R18: the read of the sets of instructions an x86-64 processor has, without those a variable of the environment turns off.
+string SetsIr() => r"""
+    @"kz.set1" = private unnamed_addr constant [16 x i8] c"KURZ_INTRINSICS\00", align 1
+    @"kz.set2" = private unnamed_addr constant [21 x i8] c"KURZ_INTRINSICS_SSE3\00", align 1
+    @"kz.set3" = private unnamed_addr constant [22 x i8] c"KURZ_INTRINSICS_SSSE3\00", align 1
+    @"kz.set4" = private unnamed_addr constant [22 x i8] c"KURZ_INTRINSICS_SSE41\00", align 1
+    @"kz.set5" = private unnamed_addr constant [22 x i8] c"KURZ_INTRINSICS_SSE42\00", align 1
+    @"kz.set6" = private unnamed_addr constant [20 x i8] c"KURZ_INTRINSICS_AES\00", align 1
+    @"kz.set7" = private unnamed_addr constant [26 x i8] c"KURZ_INTRINSICS_PCLMULQDQ\00", align 1
+    @"kz.set8" = private unnamed_addr constant [20 x i8] c"KURZ_INTRINSICS_SHA\00", align 1
+    @kz.cpu = global i64 0
+    define internal void @kz.cpu.read() uwtable {
+    entry:
+      %t1 = call { i32, i32, i32, i32 } asm "cpuid", "={ax},={bx},={cx},={dx},{ax},{cx}"(i32 0, i32 0)
+      %t2 = extractvalue { i32, i32, i32, i32 } %t1, 0
+      %t3 = icmp uge i32 %t2, 1
+      %t4 = call { i32, i32, i32, i32 } asm "cpuid", "={ax},={bx},={cx},={dx},{ax},{cx}"(i32 1, i32 0)
+      %t5 = extractvalue { i32, i32, i32, i32 } %t4, 2
+      %t6 = select i1 %t3, i32 %t5, i32 0
+      %t7 = zext i32 %t6 to i64
+      %t8 = icmp uge i32 %t2, 7
+      %t9 = call { i32, i32, i32, i32 } asm "cpuid", "={ax},={bx},={cx},={dx},{ax},{cx}"(i32 7, i32 0)
+      %t10 = extractvalue { i32, i32, i32, i32 } %t9, 1
+      %t11 = select i1 %t8, i32 %t10, i32 0
+      %t12 = zext i32 %t11 to i64
+      %t13 = shl i64 %t12, 32
+      %t14 = or i64 %t7, %t13
+      %t15 = call i1 @kz.cpu.setting(ptr @"kz.set1")
+      %t16 = select i1 %t15, i64 0, i64 %t14
+      %t17 = call i1 @kz.cpu.setting(ptr @"kz.set2")
+      %t18 = and i64 %t16, -2
+      %t19 = select i1 %t17, i64 %t18, i64 %t16
+      %t20 = call i1 @kz.cpu.setting(ptr @"kz.set3")
+      %t21 = and i64 %t19, -513
+      %t22 = select i1 %t20, i64 %t21, i64 %t19
+      %t23 = call i1 @kz.cpu.setting(ptr @"kz.set4")
+      %t24 = and i64 %t22, -524289
+      %t25 = select i1 %t23, i64 %t24, i64 %t22
+      %t26 = call i1 @kz.cpu.setting(ptr @"kz.set5")
+      %t27 = and i64 %t25, -1048577
+      %t28 = select i1 %t26, i64 %t27, i64 %t25
+      %t29 = call i1 @kz.cpu.setting(ptr @"kz.set6")
+      %t30 = and i64 %t28, -33554433
+      %t31 = select i1 %t29, i64 %t30, i64 %t28
+      %t32 = call i1 @kz.cpu.setting(ptr @"kz.set7")
+      %t33 = and i64 %t31, -3
+      %t34 = select i1 %t32, i64 %t33, i64 %t31
+      %t35 = call i1 @kz.cpu.setting(ptr @"kz.set8")
+      %t36 = and i64 %t34, -2305843009213693953
+      %t37 = select i1 %t35, i64 %t36, i64 %t34
+      store i64 %t37, ptr @kz.cpu
+      ret void
+    }
+    """

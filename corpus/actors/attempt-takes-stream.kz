@@ -1,0 +1,22 @@
+// expect: error capture-needs-word at 8
+// rules: U47
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    got = attempt {
+        client.Close() else {
+            IoError e => return -1
+        }
+
+        return 1
+    } else {
+        Crashed c => 0
+    }
+
+    print(got)
+}
+
+Main() else {
+    IoError e => print(e)
+}

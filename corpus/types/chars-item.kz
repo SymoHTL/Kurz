@@ -1,0 +1,20 @@
+// expect: output
+// | é 😀 b
+// | [a, é, 😀, b]
+// | [!, b, 😀, é, a]
+// | 4 0 7
+// rules: T16, X9, N5
+
+s = "aé😀b"
+last = s.Chars.Count - 1
+print("{s.Chars[1]} {s.Chars[2]} {s.Chars[last]}")
+print(s.Chars)
+
+// a list of its own, which a `mut` variable changes
+mut turned = s.Chars
+turned.Add('!')
+turned.Reverse()
+print(turned)
+
+string? nothing = null
+print("{s.Chars.Count} {"".Chars.Count} {nothing?.Chars.Count ?? 7}")

@@ -1,0 +1,1140 @@
+// Messages that blocks save with their rows: the numbers they get, when they go out, and a store whose power is cut meanwhile.
+
+string SaidOut(List<Message> messages) {
+    mut said = List<string>()
+    for m in messages {
+        content = TextOf(m.Content) else {
+            NoKey => "?"
+        }
+        said.Add("{m.Number} {m.To} {content}")
+    }
+
+    return string.Join(", ", said)
+}
+
+// all messages of the store
+string | Stopped | IoError | Damaged SaidIn(Outbox box) => SaidOut(box.Behind(0UL, 1000, 1000000))
+
+// a block that sends this and changes no row
+How | Stopped | IoError | Damaged SendsOne(Writers w, string to, string text) {
+    b = w.Begin()
+    b.Send(to, text.Bytes)
+    return HowItEnds(w, b)
+}
+
+// What a block sent goes in where the block does. One that changes no row makes a commit for its messages, and loses where a row it read is another one.
+string | Stopped | IoError | Damaged WithItsBlock() {
+    w = TwentyRows()
+    box = Outbox(w.On)
+    a = w.Begin()
+    Sets(a, 2, 7)
+    a.Send("x", "one".Bytes)
+    early = SaidIn(box)
+    first = HowItEnds(w, a)
+    commit = w.On.Current.Commit
+    alone = SendsOne(w, "y", "two")
+    commits = w.On.Current.Commit - commit
+    loses = w.Begin()
+    Saw(loses, 1)
+    loses.Send("x", "of a first run".Bytes)
+    dropped = w.Begin()
+    Sets(dropped, 3, 7)
+    dropped.Send("x", "of one that was given up".Bytes)
+    OneMore(w, 1)
+    t = TurnOf(w, loses)
+    w.Drop(dropped)
+    OneMore(w, 4)
+    without = SaidIn(box)
+    again = Started(w, t)
+    again.Send("x", "three".Bytes)
+    second = HowItEnds(w, again)
+    said = SaidIn(box)
+    z = w.Begin()
+    return Each([
+        Unless("a message is out before its block ended: {early}", early == ""),
+        Unless("the ends", first == How.Went && alone == How.Went && second == How.Went),
+        Unless("{commits} commits for a block that sends", commits == 1L),
+        Unless("beside two that did not go in: {without}", without == "1 x one, 2 y two"),
+        Unless("after the second run: {said}", said == "1 x one, 2 y two, 3 x three"),
+        Unless("the rows", Saw(z, 2) == 7 && Saw(z, 3) == 0)
+    ])
+}
+
+// Blocks that send do not lose or wait, in one commit and in two, beside a run that holds rows and sent something in the run before too. The numbers are in the
+// order in which they end, and in one block in that of its calls.
+string | Stopped | IoError | Damaged SideBySide() {
+    w = TwentyRows()
+    box = Outbox(w.On)
+    a = w.Begin()
+    b = w.Begin()
+    c = w.Begin()
+    a.Send("x", "a1".Bytes)
+    b.Send("y", "b1".Bytes)
+    c.Send("x", "c1".Bytes)
+    a.Send("x", "a2".Bytes)
+    b.Send("x", "b2".Bytes)
+    a.Send("w", "a3".Bytes)
+    both = from e in w.End([b, a], false) select e.How
+    after = HowItEnds(w, c)
+    d = w.Begin()
+    Saw(d, 1)
+    d.Send("x", "lost".Bytes)
+    OneMore(w, 1)
+    run = Started(w, TurnOf(w, d))
+    run.Send("x", "d1".Bytes)
+    beside = SendsOne(w, "x", "e1")
+    own = HowItEnds(w, run)
+    said = SaidIn(box)
+    return Each([
+        Unless("the ends in one commit", both == [How.Went, How.Went]),
+        Unless("the end in the commit after it", after == How.Went),
+        Unless("the ends beside a second run", beside == How.Went && own == How.Went && w.Waiting == 0),
+        Unless("the messages: {said}", said == "1 y b1, 2 x b2, 3 x a1, 4 x a2, 5 w a3, 6 x c1, 7 x e1, 8 x d1")
+    ])
+}
+
+// The numbers go on where no message is left, after another opening of the store, and in another program.
+string | Stopped | IoError | Damaged NumbersGoOn() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    w = Writers(pages, Summing())
+    box = Outbox(pages)
+    none = SaidIn(box)
+    SendsOne(w, "x", "one")
+    SendsOne(w, "x", "two")
+    box.Strike([2UL, 1UL])
+    struck = SaidIn(box)
+    SendsOne(w, "x", "three")
+    before = w.Begin()
+    before.Send("x", "of a store that was opened again".Bytes)
+    pages.Open()
+    lost = HowItEnds(w, before)
+    SendsOne(w, "x", "four")
+    said = SaidIn(box)
+    box.Strike([3UL, 4UL])
+    other = Pages(disk, 512)
+    other.Open()
+    SendsOne(Writers(other, Summing()), "x", "five")
+    last = SaidIn(Outbox(other))
+    return Each([
+        Unless("a new store says {none}", none == ""),
+        Unless("after all were struck off: {struck}", struck == ""),
+        Unless("a block of the opening before", lost == How.Lost),
+        Unless("after an opening: {said}", said == "3 x three, 4 x four"),
+        Unless("in another program: {last}", last == "5 x five")
+    ])
+}
+
+// Messages of any length for receivers of any name, on both sides of what a leaf and a page take, come out as they went in, and leave no page.
+string | Stopped | IoError | Damaged AsTheyWere() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    w = Writers(pages, Summing())
+    box = Outbox(pages)
+    SendsOne(w, "x", "one")
+    box.Strike([1UL])
+    empty = pages.InUse() - pages.Own()
+    zero = TextOf([97, 0, 98]) else {
+        NoKey => throw "a text"
+    }
+    mut name = "ü"
+    for i in 0..<10 {
+        name = "{name}{name}"
+    }
+
+    mut sent = List<Message>()
+    for to in ["", "x", "a receiver, wherever: 1/2 ü", zero, name] {
+        for size in [0, 1, MostBytes(512) - 5, MostBytes(512) - 4, 512, 513, 70000] {
+            mut content = Bytes()
+            for i in 0..<size {
+                content.Add(byte((i + size) & 255))
+            }
+
+            sent.Add(Message(ulong(sent.Count + 2), to, content))
+        }
+    }
+
+    b = w.Begin()
+    for m in sent {
+        b.Send(m.To, m.Content)
+    }
+
+    HowItEnds(w, b)
+    found = box.Behind(0UL, 1000, 2147483647)
+    box.Strike(from m in sent select m.Number)
+    left = box.Behind(0UL, 1000, 2147483647).Count
+    return Each([
+        Unless("{found.Count} came out, or others than went in", found == sent),
+        Unless("{left} are left", left == 0),
+        Unless("{pages.InUse() - pages.Own() - empty} pages are left", pages.InUse() - pages.Own() == empty)
+    ])
+}
+
+// What is asked for, and the numbers of what comes.
+data Batch(ulong Behind, int Most, int Bytes, List<ulong> Numbers)
+
+// Messages whose rows have 10, 20, 5 and 30 bytes.
+string | Stopped | IoError | Damaged Batches() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    w = Writers(pages, Summing())
+    box = Outbox(pages)
+    b = w.Begin()
+    for size in [5, 15, 0, 25] {
+        mut content = Bytes()
+        for i in 0..<size {
+            content.Add(1)
+        }
+
+        b.Send("x", content)
+    }
+
+    HowItEnds(w, b)
+    for round in 0..1 {
+        mut asks = [
+            Batch(0UL, 1, 1000, [1UL]), Batch(0UL, 2, 1000, [1UL, 2UL]), Batch(0UL, 4, 1000, [1UL, 2UL, 3UL, 4UL]), Batch(0UL, 5, 1000, [1UL, 2UL, 3UL, 4UL]),
+            Batch(0UL, 9, 29, [1UL]), Batch(0UL, 9, 30, [1UL, 2UL]), Batch(0UL, 9, 34, [1UL, 2UL]), Batch(0UL, 9, 35, [1UL, 2UL, 3UL]),
+            Batch(0UL, 9, 64, [1UL, 2UL, 3UL]), Batch(0UL, 9, 65, [1UL, 2UL, 3UL, 4UL]), Batch(0UL, 9, 0, [1UL]), Batch(1UL, 9, 19, [2UL]),
+            Batch(1UL, 9, 1000, [2UL, 3UL, 4UL]), Batch(3UL, 9, 1000, [4UL]), Batch(4UL, 9, 1000, []), Batch(5UL, 9, 1000, []),
+            Batch(18446744073709551615UL, 9, 1000, [])
+        ]
+        if round == 1 {
+            box.Strike([2UL])
+            asks = [Batch(0UL, 2, 1000, [1UL, 3UL]), Batch(1UL, 9, 1000, [3UL, 4UL]), Batch(2UL, 9, 1000, [3UL, 4UL]), Batch(0UL, 9, 15, [1UL, 3UL])]
+        }
+
+        for a in asks {
+            said = from m in box.Behind(a.Behind, a.Most, a.Bytes) select m.Number
+            if said != a.Numbers {
+                return "round {round}, behind {a.Behind}, {a.Most} of {a.Bytes} bytes: {said}"
+            }
+        }
+    }
+
+    return ""
+}
+
+int ForcesIn(Recorded log) => from a in log.All where IsForce(a) count
+
+// The forces that the disk was asked for in one call after another, and where a call has nothing to do, its requests of any kind.
+string | Stopped | IoError | Damaged WhenForced() {
+    disk = TestDisk(Bytes(), Recorded())
+    // the store forces nothing by itself, however long this takes
+    pages = Pages(disk, 512, MostWait: 1days)
+    pages.Open()
+    w = Writers(pages, Summing())
+    box = Outbox(pages)
+    mut said = List<int>()
+    // a row that the disk does not have, and no message
+    b = w.Begin()
+    Sets(b, 1, 1)
+    HowItEnds(w, b)
+    none = Tables(pages, pages.Current.Root).Of(MessagesTable()).From(Bytes(), 1).Count
+    mut at = ForcesIn(disk.Log)
+    box.Behind(0UL, 9, 1000)
+    said.Add(ForcesIn(disk.Log) - at)
+    // a message of a commit that did not wait, and once more
+    SendsOne(w, "x", "one")
+    for i in 0..1 {
+        at = ForcesIn(disk.Log)
+        box.Behind(0UL, 9, 1000)
+        said.Add(ForcesIn(disk.Log) - at)
+    }
+
+    // one of a commit that waited, with a commit after it that did not
+    c = w.Begin()
+    c.Send("x", "two".Bytes)
+    w.End([c], true)
+    d = w.Begin()
+    Sets(d, 2, 1)
+    HowItEnds(w, d)
+    at = ForcesIn(disk.Log)
+    box.Behind(1UL, 9, 1000)
+    said.Add(ForcesIn(disk.Log) - at)
+    // two that the disk has beside two that it does not, and then one of either
+    SendsOne(w, "x", "three")
+    SendsOne(w, "x", "four")
+    at = ForcesIn(disk.Log)
+    box.Behind(0UL, 2, 1000)
+    said.Add(ForcesIn(disk.Log) - at)
+    box.Behind(1UL, 2, 1000)
+    said.Add(ForcesIn(disk.Log) - at)
+    // that force gave the disk the fourth one too, whatever was struck off since
+    at = ForcesIn(disk.Log)
+    commit = pages.Current.Commit
+    box.Strike([1UL, 3UL, 2UL])
+    commits = pages.Current.Commit - commit
+    left = SaidOut(box.Behind(3UL, 9, 1000))
+    said.Add(ForcesIn(disk.Log) - at)
+    // nothing is struck off that is not there
+    at = disk.Log.All.Count
+    box.Strike([1UL, 3UL, 0UL, 77UL])
+    box.Strike([])
+    said.Add(disk.Log.All.Count - at)
+    // the disk does not have the last commit, and no message is left
+    box.Strike([4UL])
+    at = ForcesIn(disk.Log)
+    box.Behind(0UL, 9, 1000)
+    said.Add(ForcesIn(disk.Log) - at)
+    // the store was forced after the commit, and at the end opened
+    SendsOne(w, "x", "five")
+    pages.Force()
+    at = ForcesIn(disk.Log)
+    box.Behind(0UL, 9, 1000)
+    said.Add(ForcesIn(disk.Log) - at)
+    // and one behind the last that the disk is known to have
+    SendsOne(w, "x", "six")
+    at = ForcesIn(disk.Log)
+    box.Behind(0UL, 9, 1000)
+    said.Add(ForcesIn(disk.Log) - at)
+    SendsOne(w, "x", "seven")
+    other = Pages(disk, 512)
+    other.Open()
+    at = ForcesIn(disk.Log)
+    last = SaidIn(Outbox(other))
+    said.Add(ForcesIn(disk.Log) - at)
+    return Each([
+        Unless("a block that sends nothing left a row of messages", none == 0),
+        Unless("the forces: {said}", said == [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]),
+        Unless("{commits} commits for three that are struck off", commits == 1L),
+        Unless("behind the third: {left}", left == "4 x four"),
+        Unless("at the end: {last}", last == "5 x five, 6 x six, 7 x seven")
+    ])
+}
+
+// Messages go out and are struck off while a last run has the store alone and another block is under way, and neither loses by it. A block that sends waits for
+// that run, as all do that change something.
+string | Stopped | IoError | Damaged BesideTheLastRun() {
+    w = TwentyRows()
+    box = Outbox(w.On)
+    SendsOne(w, "x", "one")
+    SendsOne(w, "x", "two")
+    mut t = LostAtRow(w, 1, 5)
+    for n in 2..3 {
+        b = Started(w, t)
+        Saw(b, n)
+        Sets(b, 5, 80)
+        OneMore(w, n)
+        t = TurnOf(w, b)
+    }
+
+    under = w.Begin()
+    count = Given(under.In("t").Rows(KeyAt(6), KeyAt(20)), 100).Count
+    Sets(under, 4, 9)
+    last = Started(w, t)
+    Saw(last, 3)
+    given = SaidIn(box)
+    box.Strike([1UL])
+    sends = w.Begin()
+    sends.Send("x", "three".Bytes)
+    waits = HowItEnds(w, sends)
+    Sets(last, 5, 81)
+    went = HowItEnds(w, last)
+    after = from e in w.End([under, sends], false) select e.How
+    said = SaidIn(box)
+    return Each([
+        Unless("it is the run {t.Run}, and {count} rows", t.Run == 4 && count == 14),
+        Unless("beside the last run: {given}", given == "1 x one, 2 x two"),
+        Unless("a block that sends did not wait for the last run", waits == How.Waits),
+        Unless("the last run lost", went == How.Went),
+        Unless("the ends after it", after == [How.Went, How.Went]),
+        Unless("the messages: {said}", said == "2 x two, 3 x three")
+    ])
+}
+
+enum Errand { End, Behind, Strike }
+
+// A store with rows and messages, some of them long, and a block at its end.
+class Hindered(HinderedDisk Disk, Pages On, Writers Writers, Outbox Box, Block Block) {
+    pub List<List<Row>> | IoError | Damaged Rows() {
+        tables = Tables(On, On.Current.Root)
+        return [tables.Of("t").From(Bytes(), 1000000), tables.Of(MessagesTable()).From(Bytes(), 1000000)]
+    }
+
+    // the pages that the rows take
+    pub long Taken() => On.InUse() - On.Own()
+
+    // Makes the call, and says "" where it did what it has to.
+    pub string | Stopped | IoError | Damaged Does(Errand e) {
+        match e {
+            Errand.End => return Unless("the block did not go in", HowItEnds(Writers, Block) == How.Went)
+            Errand.Behind => return Unless("other messages", (from m in Box.Behind(3UL, 20, 1000000) select m.Number) == FromTo(4, 23))
+            Errand.Strike => {
+                Box.Strike(FromTo(2, 29))
+                return ""
+            }
+        }
+    }
+}
+
+List<ulong> FromTo(int first, int last) {
+    mut all = List<ulong>()
+    for n in first..last {
+        all.Add(ulong(n))
+    }
+
+    return all
+}
+
+Hindered | Stopped | IoError | Damaged HinderedStore() {
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 512, 0)
+    pages.Open()
+    w = Writers(pages, Summing())
+    for n in 0..<30 {
+        b = w.Begin()
+        Sets(b, n, 1)
+        b.Send("x", Filled([byte(n)], n % 7 == 0 ? 1200 : 40))
+        HowItEnds(w, b)
+    }
+
+    last = w.Begin()
+    Sets(last, 7, Saw(last, 7) + 1)
+    last.Send("x", Filled([1], 1200))
+    last.Send("y", [2])
+    return Hindered(disk, pages, w, Outbox(pages), last)
+}
+
+// Refuses each read or each write of the call, one in each store, up to a call that asks for fewer, and at least `least` of them. The call says so and the
+// store stays as it was; made again it does what it has to, after another opening where the head was refused.
+string | Stopped | IoError | Damaged EachRefused(Errand e, bool writes, int least) {
+    mut n = 0
+    while true {
+        s = HinderedStore()
+        mut disk = s.Disk
+        rows = s.Rows()
+        before = s.On.Current
+        used = s.Taken()
+        disk.Reads = writes ? -1 : n
+        disk.Writes = writes ? n : -1
+        mut refused = false
+        said = s.Does(e) else {
+            IoError => {
+                refused = true
+                ""
+            }
+        }
+
+        // a refusal can be no failure of the call, so the disk says whether there was one
+        met = (writes ? disk.Writes : disk.Reads) < 0
+        disk.Reads = -1
+        disk.Writes = -1
+        if refused && (s.On.Current != before || s.Taken() != used || s.Rows() != rows) {
+            return "{e}, writes: {writes}, {n}: a refused call left another state"
+        }
+
+        mut done = said
+        mut opened = false
+        if refused && s.On.IsStopped {
+            s.On.Open()
+            if s.Rows() != rows {
+                return "{e}, {n}: an opening after a refused head found another state"
+            }
+
+            // the block ended there
+            opened = true
+            done = e == Errand.End ? "" : s.Does(e)
+        } else if refused {
+            done = s.Does(e)
+        }
+
+        numbers = from m in s.Box.Behind(0UL, 100, 1000000) select m.Number
+        mut there = FromTo(1, e == Errand.End && !opened ? 32 : 30)
+        if e == Errand.Strike {
+            there = [1UL, 30UL]
+        }
+
+        if done != "" || numbers != there {
+            return "{e}, writes: {writes}, {n}: {done}, and {numbers} are there"
+        }
+
+        if !met {
+            return Unless("{e}, writes: {writes}: {n} requests were refused", n >= least)
+        }
+
+        n = n + 1
+    }
+}
+
+// Where the disk refuses the force no message goes out, up to an opening, which finds the commit and forces it.
+string | Stopped | IoError | Damaged RefusedForce() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(RefusingDisk(disk, 2, true, false), 512)
+    pages.Open()
+    w = Writers(pages, Summing())
+    box = Outbox(pages)
+    SendsOne(w, "x", "one")
+    mut said = ""
+    for i in 0..1 {
+        box.Behind(0UL, 9, 1000) else {
+            IoError => {
+                said = "{said}refused "
+                []
+            }
+            Stopped => {
+                said = "{said}stopped "
+                []
+            }
+        }
+    }
+
+    used = pages.InUse()
+    box.Strike([1UL]) else {
+        Stopped => said = "{said}stopped "
+    }
+    left = pages.InUse() - used
+    pages.Open()
+    at = ForcesIn(disk.Log)
+    return "{said}{left} {SaidIn(box)}, {ForcesIn(disk.Log) - at}"
+}
+
+// A message on a page that is damaged is not struck off, nor is one beside it in the same call, which goes alone.
+string | Stopped | IoError | Damaged BesideDamage() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512, 0)
+    pages.Open()
+    w = Writers(pages, Summing())
+    box = Outbox(pages)
+    SendsOne(w, "x", "one")
+    b = w.Begin()
+    b.Send("x", Filled([1], 5000))
+    HowItEnds(w, b)
+    whole = Tables(pages, pages.Current.Root).Of(MessagesTable()).Find(KeyBytes(2UL)) else {
+        Missing => throw "a message that was sent"
+    }
+    // its list of pages
+    disk.Write(RefAt(whole.Raw, 4).Page * 512L, [1, 2, 3])
+    used = pages.InUse()
+    mut said = ""
+    box.Strike([1UL, 2UL]) else {
+        Damaged => said = "damaged"
+    }
+    left = pages.InUse() - used
+    there = SaidOut(box.Behind(0UL, 1, 1000))
+    box.Strike([1UL])
+    box.Behind(0UL, 1, 1000) else {
+        Damaged d => return "{said} {left} {there}, {d.Why}"
+    }
+
+    return "the first one is still there"
+}
+
+// What a store says of a table of messages in which this row stands, first where they go out and then where a block sends one more. With `beside` the run of
+// another block holds rows meanwhile, so the numbers of that message are asked for before its block goes in too.
+string | Stopped | IoError | Damaged WithRow(Bytes key, Bytes value, bool beside) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 512)
+    pages.Open()
+    tables = Tables(pages, pages.Current.Root)
+    tables.Of(MessagesTable()).Put(key, value)
+    pages.Commit(tables.Save(), true)
+    mut said = ""
+    found = Outbox(pages).Behind(0UL, 9, 1000) else {
+        Damaged d => {
+            said = d.Why
+            []
+        }
+    }
+
+    w = Writers(pages, Summing())
+    if beside {
+        b = w.Begin()
+        Sets(b, 2, Saw(b, 1) + 2)
+        OneMore(w, 1)
+        Started(w, TurnOf(w, b))
+    }
+
+    before = pages.Current
+    SendsOne(w, "x", "one") else {
+        Damaged d => {
+            said = said == "" ? d.Why : "{said}; {d.Why}"
+            How.Lost
+        }
+    }
+
+    return "{said}{SaidOut(found)}{(pages.Current == before ? "" : ", sent")}"
+}
+
+string | Stopped | IoError | Damaged NobodyWrote() {
+    one = KeyBytes(1UL)
+    last = "the last number of a log, here or under this page: "
+    here = "a message, here or under this page: "
+    // no last number stands with these, or one before theirs, and the new message would be written over one of them
+    behind = "; {last}an entry stands behind it"
+    cases = [
+        Row(Bytes(), [1, 2, 3]), Row(Bytes(), [0, 0, 0, 0, 0, 0, 0, 1, 0]), Row(one, [0, 0, 0]), Row(one, [0, 0, 0, 3, 97, 98]),
+        Row(one, [255, 255, 255, 255, 97]), Row(one, [0, 0, 0, 1, 255]), Row([0, 0, 0, 0, 0, 0, 0, 1, 1], [0, 0, 0, 0]), Row([1], [0, 0, 0, 0]),
+        Row(Bytes(), [0, 0, 0, 0, 0, 0, 0, 9]), Row(Bytes(), KeyBytes(ulong.MaxValue)), Row(Bytes(), KeyBytes(ulong.MaxValue - 1UL))
+    ]
+    should = [
+        "{last}a number cut short", "{last}bytes behind the key", "{here}a number cut short{behind}", "{here}a receiver cut short{behind}",
+        "{here}a receiver cut short{behind}", "{here}a text that is no UTF-8{behind}", "{here}bytes behind the key{behind}", "{here}a number cut short{behind}",
+        ", sent", "{last}too few come after it", ", sent"
+    ]
+    for beside in [false, true] {
+        for i in 0..<cases.Count {
+            said = WithRow(cases[i].Key, cases[i].Value, beside)
+            if said != should[i] {
+                return "the row {i}, beside a run {beside}: {said}"
+            }
+        }
+    }
+
+    return ""
+}
+
+// what a program does wrong, by its number
+string | Stopped | IoError | Damaged WrongSend(int kind) {
+    w = TwentyRows()
+    b = w.Begin()
+    b.Send("x", [1])
+    HowItEnds(w, b)
+    if kind == 1 {
+        b.Send("x", [1])
+    }
+
+    Outbox(w.On).Behind(0UL, kind == 2 ? 0 : 1, kind == 3 ? -1 : 0)
+    return "fine"
+}
+
+// A block that went in: what it sent, its commit, how many requests the disk had when its end began and when it returned, and whether that waited for the
+// disk. One of a life before has -1 and 0 for the requests.
+data Arrived(int Block, List<Message> Sent, long Commit, int Began, int Ended, bool Force)
+
+// a message that went out, after so many requests of this life
+data Handed(int At, Message Message)
+
+// What a program did up to its end, and what the disk was asked for, of which the opening took the first `Opened`.
+data Life(List<Asked> Asked, int Opened, List<Arrived> Came, List<Handed> Out)
+
+class Sender(int Number, List<Message> Sent, Block Block)
+
+// What the lives of a run met: disks that were opened; blocks that went in, that lost, and that sent something and went with the power; messages that went
+// out, that went out again, and that did so though they had been struck off; calls that met a refused request, and stores opened again for that.
+class MailRun {
+    pub mut string Wrong = ""
+    pub mut int Blocks = 0
+    pub mut int Disks = 0
+    pub mut int Went = 0
+    pub mut int Lost = 0
+    pub mut int Taken = 0
+    pub mut int Out = 0
+    pub mut int Repeats = 0
+    pub mut int Back = 0
+    pub mut int Refused = 0
+    pub mut int Reopened = 0
+    pub mut List<ulong> Struck = []
+}
+
+// What this block sends, up to three messages, one in six of them longer than a page. Each starts with the number of the block and its place there.
+List<Message> SentBy(int block) {
+    draws = Draws(Mixed(uint(block), 5U) >> 2)
+    mut sent = List<Message>()
+    for k in 0..<draws.Below(4) {
+        mut content = Bytes()
+        PutUint(mut content, uint(block))
+        PutUint(mut content, uint(k))
+        sent.Add(Message(0UL, "r{draws.Below(3)}", Filled(content, draws.Below(6) == 0 ? 5000 : 9 + draws.Below(50))))
+    }
+
+    return sent
+}
+
+// where the row of this block stands, which it puts besides the one that many blocks want
+int RowOfBlock(int block) => 1000 + block
+
+void Hinder(HinderedDisk disk, Draws draws, bool errors) {
+    mut d = disk
+    kind = errors ? draws.Below(6) : 9
+    d.Reads = kind == 0 ? draws.Below(6) : -1
+    // the head stands behind the other pages of a commit, so half of these refusals come late
+    d.Writes = kind == 1 ? draws.Below(8) : kind == 2 ? 3 + draws.Below(4) : -1
+}
+
+// One life of a program on the disk that the ones before left.
+class Living(Draws Draws, MailRun Run, bool Errors, HinderedDisk Disk, Recorded Log, Pages On) {
+    Writers writers = Writers(On, Summing())
+    Outbox box = Outbox(On)
+    mut List<Sender> open = []
+    pub mut List<Arrived> Came = []
+    pub mut List<Handed> Out = []
+    // the last one that went out since the store was opened, and all that did in this life
+    mut ulong last = 0UL
+    mut List<ulong> given = []
+
+    // the store is opened again after a refused head, with nothing under way any more
+    void | IoError | Damaged Anew() {
+        On.Open()
+        Run.Reopened = Run.Reopened + 1
+        open.Clear()
+        last = 0UL
+    }
+
+    void Met() {
+        Hinder(Disk, Draws, false)
+        Run.Refused = Run.Refused + 1
+    }
+
+    void | IoError | Damaged Begins() {
+        Run.Blocks = Run.Blocks + 1
+        b = writers.Begin()
+        if Draws.Below(2) == 0 {
+            Sets(b, 0, (Saw(b, 0) + 1) % 100)
+        }
+
+        Sets(b, RowOfBlock(Run.Blocks), 1)
+        sent = SentBy(Run.Blocks)
+        for m in sent {
+            b.Send(m.To, m.Content)
+        }
+
+        open.Add(Sender(Run.Blocks, sent, b))
+    }
+
+    // One or two of the blocks end in one commit.
+    void | Stopped | IoError | Damaged Ends() {
+        mut ending = List<Sender>()
+        for n in 0..Draws.Below(2) {
+            if open.Count > 0 {
+                i = Draws.Below(open.Count)
+                ending.Add(open[i])
+                open.RemoveAt(i)
+            }
+        }
+
+        blocks = from s in ending select s.Block
+        began = Log.All.Count
+        force = Draws.Below(3) == 0
+        Hinder(Disk, Draws, Errors)
+        ends = EndsOf(writers, blocks, force) else {
+            IoError => {
+                Met()
+                if On.IsStopped {
+                    // the disk did not take the refused head, so none of them went in
+                    Anew()
+                }
+
+                // where none ended each is ended again
+                EndsOf(writers, (from b in blocks where !b.Ended), force)
+            }
+        }
+
+        Hinder(Disk, Draws, false)
+        for i in 0..<ends.Count {
+            if ends[i] {
+                Came.Add(Arrived(ending[i].Number, ending[i].Sent, On.Current.Commit, began, Log.All.Count, force))
+            }
+
+            Run.Went = Run.Went + (ends[i] ? 1 : 0)
+            Run.Lost = Run.Lost + (ends[i] ? 0 : 1)
+        }
+    }
+
+    // Some messages go out: those behind the last one, or from the first one on again.
+    void | Stopped | IoError | Damaged Delivers() {
+        from = Draws.Below(4) == 0 ? 0UL : last
+        most = 1 + Draws.Below(4)
+        bytes = Draws.Below(2) == 0 ? 100 : 6000
+        Hinder(Disk, Draws, Errors)
+        batch = box.Behind(from, most, bytes) else {
+            IoError => {
+                Met()
+                box.Behind(from, most, bytes)
+            }
+        }
+
+        Hinder(Disk, Draws, false)
+        for m in batch {
+            Out.Add(Handed(Log.All.Count, m))
+            given.Add(m.Number)
+            last = m.Number > last ? m.Number : last
+            Run.Back = Run.Back + (Run.Struck.Contains(m.Number) ? 1 : 0)
+        }
+    }
+
+    // Some of those that went out in this life are struck off, some of them for the second time, with one that is not there.
+    void | Stopped | IoError | Damaged Strikes() {
+        mut numbers = from n in given where Draws.Below(2) == 0
+        numbers.Add(1000000UL)
+        numbers.Reverse()
+        Hinder(Disk, Draws, Errors)
+        mut done = true
+        box.Strike(numbers) else {
+            IoError => {
+                Met()
+                box.Strike(numbers) else {
+                    Stopped => {
+                        Anew()
+                        done = false
+                    }
+                }
+            }
+        }
+
+        Hinder(Disk, Draws, false)
+        if done {
+            Run.Struck.AddRange(numbers)
+        }
+    }
+
+    pub void | Stopped | IoError | Damaged Goes(int steps) {
+        for step in 0..<steps {
+            what = Draws.Below(12)
+            if open.Count == 0 || (what < 4 && open.Count < 4) {
+                Begins()
+            } else if what < 8 {
+                Ends()
+            } else if what == 8 && Draws.Below(2) == 0 {
+                writers.Drop(open[0].Block)
+                open.RemoveAt(0)
+            } else if what < 11 {
+                Delivers()
+            } else {
+                Strikes()
+            }
+        }
+    }
+}
+
+Life | Stopped | IoError | Damaged LifeOn(Bytes start, List<Arrived> came, List<Handed> told, Draws draws, MailRun run, int steps, bool errors) {
+    log = Recorded()
+    disk = HinderedDisk(TestDisk(start, log))
+    pages = Pages(disk, UsualPage(), 0)
+    pages.Open()
+    opened = log.All.Count
+    living = Living(draws, run, errors, disk, log, pages)
+    living.Came = came
+    living.Out = told
+    living.Goes(steps)
+    return Life(log.All, opened, living.Came, living.Out)
+}
+
+// Whether the disk has this block for certain after so many requests, the last force being the one before `forced`: its end waited and returned, or a force
+// came after it.
+bool Sure(Arrived a, int count, int forced) => (a.Force && a.Ended <= count) || forced > a.Ended
+
+// The place of a message among all that the blocks sent, or -1 where it is none of them.
+int PlaceOfSent(Message m, Map<int, int> first, List<Message> sent) {
+    if m.Content.Count < 8 {
+        return -1
+    }
+
+    from = first[int(UintAt(m.Content, 0))]
+    if from == null {
+        return -1
+    }
+
+    at = from + int(UintAt(m.Content, 4))
+    return at < sent.Count && sent[at].To == m.To && sent[at].Content == m.Content ? at : -1
+}
+
+// how many blocks the store has
+int | IoError | Damaged BlocksIn(Pages pages) => Tables(pages, pages.Current.Root).Of("t").From(KeyAt(RowOfBlock(0)), 1000000).Count
+
+// What is wrong with the store that stands after so many requests of a life, against what the world outside of it knows: "" where nothing is.
+string | Stopped | IoError | Damaged WrongAfter(Pages pages, Life life, int count, int forced) {
+    rows = Tables(pages, pages.Current.Root).Of("t")
+    there = BlocksIn(pages)
+    if there > life.Came.Count {
+        return "{there} blocks, and {life.Came.Count} went in"
+    }
+
+    // it has the first ones that went in, in whole commits, and each that the disk had
+    mut sent = List<Message>()
+    mut first = Map<int, int>()
+    for i in 0..<life.Came.Count {
+        a = life.Came[i]
+        key = KeyAt(RowOfBlock(a.Block))
+        row = rows.From(key, 1)
+        has = row.Count > 0 && row[0].Key == key
+        if has != (i < there) || (has && a.Began >= count) {
+            return "of {there} blocks the {i}. is there: {has}"
+        }
+
+        if !has && Sure(a, count, forced) {
+            return "the disk had the {i}. block, and it is gone"
+        }
+
+        if i == there && i > 0 && a.Commit == life.Came[i - 1].Commit {
+            return "a part of a commit"
+        }
+
+        if has {
+            first[a.Block] = sent.Count
+            sent.AddRange(a.Sent)
+        }
+    }
+
+    // The numbers count the messages of these blocks, so none stands for two. Those that went out for the first time did it in this order, and so did those of
+    // each receiver.
+    mut told = from m in sent select false
+    mut newest = -1
+    for h in life.Out {
+        if h.At <= count {
+            at = PlaceOfSent(h.Message, first, sent)
+            if at < 0 {
+                return "the message {h.Message.Number} went out, and its block is not there"
+            }
+
+            if h.Message.Number != ulong(at + 1) {
+                return "the {at}. message went out as {h.Message.Number}"
+            }
+
+            if !told[at] && at < newest {
+                return "the {at}. message went out after the {newest}."
+            }
+
+            told[at] = true
+            newest = at > newest ? at : newest
+        }
+    }
+
+    // so a block that is there has each of its messages in the store, or the message went out
+    for m in Outbox(pages).Behind(0UL, 1000000, 2147483647) {
+        at = PlaceOfSent(m, first, sent)
+        if at < 0 || m.Number != ulong(at + 1) {
+            return "the message {m.Number} is in the store without its block, or as another one"
+        }
+
+        told[at] = true
+    }
+
+    for at in 0..<told.Count {
+        if !told[at] {
+            return "the {at}. message is not in the store and did not go out"
+        }
+    }
+
+    return ""
+}
+
+string | IoError WrongOn(Bytes disk, Life life, int count, int forced) {
+    pages = Pages(TestDisk(disk, Recorded()), UsualPage())
+    pages.Open() else {
+        Damaged d => return "{d.Why} at page {d.Page}"
+    }
+
+    return WrongAfter(pages, life, count, forced) else {
+        Stopped => "stopped"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+}
+
+// Lives of a program one after the other, each cut after every request of it. At each cut the power leaves the disk with all writes since the last force, and
+// with one of them or some lost, torn or lost with the 4 KiB they stand in, and each of these disks is opened and held against what went out. The next life
+// goes on from one of them. At the end all that is left goes out.
+MailRun | Stopped | IoError | Damaged LivesOf(uint seed, int lives, int steps, bool errors) {
+    draws = Draws(seed * 7907U + 3U)
+    run = MailRun()
+    mut start = Bytes()
+    mut came = List<Arrived>()
+    mut told = List<Handed>()
+    for n in 0..<lives {
+        life = LifeOn(start, came, told, draws, run, steps, errors)
+        cut = life.Opened + draws.Below(life.Asked.Count - life.Opened + 1)
+        mut left = start
+        mut kept = 0
+        mut base = start
+        mut forced = 0
+        for count in 0..life.Asked.Count {
+            if count > 0 && IsForce(life.Asked[count - 1]) {
+                base = Left(base, life.Asked, count, forced, -1, false, Draws(0U))
+                forced = count
+            }
+
+            mut disks = [Left(base, life.Asked, count, forced, -1, false, draws)]
+            if count > forced {
+                disks.AddRange(Lefts(base, life.Asked, count, forced, forced + draws.Below(count - forced + 1), draws))
+                // an opening that did not return can lose the state it found with the 4 KiB of a write
+                if count <= life.Opened {
+                    disks.RemoveAt(disks.Count - 1)
+                }
+            }
+
+            for k in 0..<disks.Count {
+                said = WrongOn(disks[k], life, count, forced)
+                run.Disks = run.Disks + 1
+                if said != "" {
+                    run.Wrong = "seed {seed}, life {n}, cut after {count} of {life.Asked.Count}, disk {k}: {said}"
+                    return run
+                }
+            }
+
+            if count == cut {
+                left = disks[draws.Below(disks.Count)]
+                kept = forced
+            }
+        }
+
+        pages = Pages(TestDisk(left, Recorded()), UsualPage())
+        pages.Open()
+        there = BlocksIn(pages)
+        run.Taken = run.Taken + (from a in life.Came[there..<life.Came.Count] where a.Began < cut && a.Sent.Count > 0 count)
+        came = from a in life.Came[0..<there] select a with { Began = -1, Ended = 0, Force = Sure(a, cut, kept) }
+        told = from h in life.Out where h.At <= cut select h with { At = 0 }
+        start = left
+    }
+
+    pages = Pages(TestDisk(start, Recorded()), UsualPage())
+    pages.Open()
+    box = Outbox(pages)
+    while true {
+        batch = box.Behind(0UL, 3, 4000)
+        if batch.Count == 0 {
+            break
+        }
+
+        for m in batch {
+            told.Add(Handed(0, m))
+        }
+
+        box.Strike(from m in batch select m.Number)
+    }
+
+    run.Wrong = WrongAfter(pages, Life([], 0, came, told), 0, 0)
+    mut seen = List<ulong>()
+    for h in told {
+        run.Repeats = run.Repeats + (seen.Contains(h.Message.Number) ? 1 : 0)
+        seen.Add(h.Message.Number)
+    }
+
+    run.Out = told.Count
+    return run
+}
+
+MailRun LivesFor(uint seed, int lives, int steps, bool errors) {
+    run = MailRun()
+    return LivesOf(seed, lives, steps, errors) else {
+        Stopped => {
+            run.Wrong = "seed {seed}: stopped"
+            run
+        }
+        IoError e => {
+            run.Wrong = "seed {seed}: {e}"
+            run
+        }
+        Damaged d => {
+            run.Wrong = "seed {seed}: {d.Why} at page {d.Page}"
+            run
+        }
+    }
+}
+
+enum Mailing { WithItsBlock, SideBySide, NumbersGoOn, AsTheyWere, Batches, WhenForced, BesideTheLastRun, RefusedForce, BesideDamage, NobodyWrote, Wrong }
+
+string | Stopped | IoError | Damaged Mailed(Mailing m, int n) => match m {
+    Mailing.WithItsBlock => WithItsBlock()
+    Mailing.SideBySide => SideBySide()
+    Mailing.NumbersGoOn => NumbersGoOn()
+    Mailing.AsTheyWere => AsTheyWere()
+    Mailing.Batches => Batches()
+    Mailing.WhenForced => WhenForced()
+    Mailing.BesideTheLastRun => BesideTheLastRun()
+    Mailing.RefusedForce => RefusedForce()
+    Mailing.BesideDamage => BesideDamage()
+    Mailing.NobodyWrote => NobodyWrote()
+    Mailing.Wrong => WrongSend(n)
+}
+
+string MailedOut(Mailing m, int n = 0) {
+    return Mailed(m, n) else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+}
+
+string RefusedOut(Errand errand, bool writes, int least) {
+    return EachRefused(errand, writes, least) else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+}
+
+test "what a block sends goes in with it, and nothing of one that lost or was given up" {
+    check(MailedOut(Mailing.WithItsBlock) == "")
+}
+
+test "blocks that send go in side by side, and their messages have numbers in that order" {
+    check(MailedOut(Mailing.SideBySide) == "")
+}
+
+test "the numbers go on over an opening and where no message is left" {
+    check(MailedOut(Mailing.NumbersGoOn) == "")
+}
+
+test "a message of any length goes out as it was sent and leaves no page behind" {
+    check(MailedOut(Mailing.AsTheyWere) == "")
+}
+
+test "a batch has at most so many messages and so many bytes, and one where there is one" {
+    check(MailedOut(Mailing.Batches) == "")
+}
+
+test "a message goes out once the disk has its commit, and nothing else asks for a force" {
+    check(MailedOut(Mailing.WhenForced) == "")
+    check(MailedOut(Mailing.RefusedForce) == "refused stopped stopped 0 1 x one, 0")
+}
+
+test "messages are struck off beside a last run, and no block loses by it" {
+    check(MailedOut(Mailing.BesideTheLastRun) == "")
+}
+
+test "a refused request leaves the messages as they were, and the call is made again" {
+    check(RefusedOut(Errand.End, false, 4) == "")
+    check(RefusedOut(Errand.End, true, 6) == "")
+    check(RefusedOut(Errand.Behind, false, 4) == "")
+    // the one write of a batch is the mark behind its force, and one that is refused is no failure
+    check(RefusedOut(Errand.Behind, true, 1) == "")
+    check(RefusedOut(Errand.Strike, false, 6) == "")
+    check(RefusedOut(Errand.Strike, true, 4) == "")
+}
+
+test "rows of messages that no block wrote are damage" {
+    check(MailedOut(Mailing.NobodyWrote) == "")
+    check(MailedOut(Mailing.BesideDamage) == "damaged 0 1 x one, not what was written")
+}
+
+test "a block that ended sends nothing, and a batch is asked for with room for a message" {
+    contracts = ["", "Block.Send", "Outbox.Behind", "Outbox.Behind"]
+    for kind in 0..<contracts.Count {
+        said = attempt {
+            MailedOut(Mailing.Wrong, kind)
+        } else {
+            Crashed c => "{c.Reason}"
+        }
+
+        check(kind == 0 ? said == "fine" : said.Contains(contracts[kind]))
+    }
+}
+
+test "whatever the power takes, each message goes out once or more under its number, and none of a commit that is gone" within 60s {
+    all = MailRun()
+    for seed in 1..3 {
+        for errors in [false, true] {
+            ran = LivesFor(uint(seed), 6, 24, errors)
+            check(ran.Wrong == "")
+            all.Disks = all.Disks + ran.Disks
+            all.Went = all.Went + ran.Went
+            all.Lost = all.Lost + ran.Lost
+            all.Taken = all.Taken + ran.Taken
+            all.Out = all.Out + ran.Out - ran.Repeats
+            all.Repeats = all.Repeats + ran.Repeats
+            all.Back = all.Back + ran.Back
+            all.Refused = all.Refused + ran.Refused
+            all.Reopened = all.Reopened + ran.Reopened
+        }
+    }
+
+    check(all.Disks >= 5500)
+    check(all.Went >= 200)
+    check(all.Lost >= 25)
+    // the power took blocks that sent something, and strikes that did not wait
+    check(all.Taken >= 15)
+    check(all.Back >= 30)
+    check(all.Out >= 90)
+    check(all.Repeats >= 60)
+    check(all.Refused >= 35)
+    check(all.Reopened >= 3)
+}

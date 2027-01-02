@@ -1,0 +1,8 @@
+// expect: error no-text at 7
+// rules: X15
+
+class Plain(int X)
+
+mut tb = TextBuilder()
+tb.Append(Plain(1))
+print(tb.ToString())

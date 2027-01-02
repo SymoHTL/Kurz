@@ -1,0 +1,8 @@
+// expect: error weak-key at 7
+// rules: J16
+
+// the key is refused as a map's key is: a `weak` reference compares by its target, which can go (R3)
+class Owner(string Name)
+
+cache seen<weak Owner?, int> for 5min
+print(1)

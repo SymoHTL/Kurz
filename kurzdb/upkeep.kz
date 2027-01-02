@@ -1,0 +1,276 @@
+// The upkeep of the indexes as a store is opened: one that the program's type has and the file has not is built from the rows, and one that the type does
+// not have any more goes. It is done in rounds, each a commit of its own that says how far it came, so an opening that is cut off is gone on with by the
+// one after it, and a table of any size takes the memory of one round.
+
+// How far an index is. The numbers stand in files. Its entries are sorted in parts, then these are joined in it, and then the parts go (`sorting.kz`).
+enum Stage { Building = 1, Whole = 2, Going = 3, Merging = 4, Emptying = 5 }
+
+// What the file says of an index of a table: whether its values stand alone, the layout of its field, the table whose rows a `Ref` in it names, or no text,
+// and where the next round goes on: at a key of the table while it is `Building`, and at a place in each part while it is `Merging`. One that is `Going` has
+// entries that say nothing any more.
+data IndexState(string Field, bool Unique, Bytes Kind, string Names, Stage Stage, Bytes Next)
+
+// no field of a program's type can have its name
+string IndexesTable() => "the indexes"
+
+// What the indexes of one table are, under the name of the table.
+Bytes StatesBytes(List<IndexState> all) {
+    mut b = Bytes()
+    AddNumber(mut b, ulong(all.Count), 2)
+    for s in all {
+        AddText(mut b, s.Field.Bytes)
+        AddKey(mut b, s.Unique)
+        AddNumber(mut b, ulong(s.Stage.Number), 1)
+        AddPartOf(mut b, s.Kind)
+        AddText(mut b, s.Names.Bytes)
+        AddPartOf(mut b, s.Next)
+    }
+
+    return b
+}
+
+void AddPartOf(mut Bytes b, Bytes part) {
+    AddNumber(mut b, ulong(part.Count), 4)
+    b.AddRange(part)
+}
+
+List<IndexState> | NoKey StatesFrom(Bytes bytes) {
+    r = KeyReader(bytes)
+    mut all = List<IndexState>()
+    for i in 0..<int(r.Number(2)) {
+        field = r.Text()
+        if from s in all any s.Field == field {
+            return NoKey("two states of the field {field}")
+        }
+
+        unique = NextKey<bool>(r)
+        stage = Stage.From(int(r.Number(1))) else {
+            Invalid => return NoKey("a stage that is none")
+        }
+        kind = PartOfState(r)
+        names = r.Text()
+        all.Add(IndexState(field, unique, kind, names, stage, PartOfState(r)))
+    }
+
+    return r.At == bytes.Count ? all : NoKey("bytes behind the last one")
+}
+
+Bytes | NoKey PartOfState(KeyReader r) {
+    count = r.Number(4)
+    if count > ulong(r.From.Count - r.At) {
+        return NoKey("a part cut short")
+    }
+
+    from = r.At
+    r.At = from + int(count)
+    return r.From[from..<r.At]
+}
+
+List<IndexState> | Stopped | IoError | Damaged StatesOf(TxRows states, string table) {
+    bytes = states.Get(table.Bytes) else {
+        Missing => return []
+    }
+    return StatesFrom(bytes) else {
+        NoKey n => return Damaged(states.Rows.Root, "the indexes of the table {table}, here or under this page: {n.Why}")
+    }
+}
+
+// How a round ended: whether another one has something to do, or why the rows do not fit the indexes of the type. The tables of `Empty` have to lose all of
+// their rows before the next one, which no block does, since nobody else reads them, and whole nodes go faster than rows.
+data UpkeepRound(bool More, Misfit? Wrong, List<string> Empty)
+
+// stands behind every key that a table can have
+Bytes BehindAllKeys() {
+    mut b = Bytes()
+    for i in 0..MostBytes(UsualPage()) {
+        b.Add(255)
+    }
+
+    return b
+}
+
+// Has the indexes made those of the type, a step after the other: a round, or a table that loses its rows.
+class Tending(Keeper Of, Single One, int Most) {
+    mut List<string> empty = []
+    pub mut bool Over = false
+    pub mut Misfit? Wrong = null
+
+    // `Waits` and `Unsure` where it is to be asked again
+    pub void | Waits | Unsure | StoreFailed Step() requires !Over {
+        if empty.Count > 0 {
+            CutAway(Of, empty[0], Bytes(), BehindAllKeys(), false) else {
+                Stopped => return OfStop()
+                IoError e => return OfDisk(e)
+                Damaged d => return OfDamage(d)
+            }
+            empty.RemoveAt(0)
+            return
+        }
+
+        round = One.Tend(Most) within (Patience())
+        empty = round.Empty
+        Wrong = round.Wrong
+        Over = !round.More
+    }
+}
+
+// How many bytes of entries a round writes or takes away. Each stands in memory up to the commit, and what a commit writes of an index are about as many
+// pages as it has entries where the index is much larger than the round, so a round of few would write a large one many times over.
+int MostInUpkeep() => 8 * 1024 * 1024
+
+// what an entry takes in memory beside its bytes, roughly
+int BesideAnEntry() => 100
+
+// One round for the indexes of all these tables.
+UpkeepRound | Stopped | IoError | Damaged Upkeep(Tx tx, Map<string, List<RowIndex>> all, int most) {
+    states = tx.In(IndexesTable())
+    mut left = most
+    mut more = false
+    mut empty = List<string>()
+    for e in all {
+        was = StatesOf(states, e.Key)
+        its = e.Value
+        mut now = Remaining(tx, e.Key, was, s => IsOf(s, its), mut empty)
+        for x in e.Value {
+            // one of another kind under this name goes first
+            if !(from s in now any s.Field == x.Field) {
+                now.Add(IndexState(x.Field, x.Unique, x.Kind, NamesOf(x), Stage.Building, Bytes()))
+            }
+        }
+
+        mut wrong = NoMisfit()
+        for x in e.Value {
+            if wrong != null || left <= 0 {
+                continue
+            }
+
+            at = AtField(now, x.Field)
+            step = Stepped(tx, x, now[at], mut left, mut empty)
+            wrong = step.Wrong
+            now[at] = step.State
+        }
+
+        if now != was {
+            KeepStates(states, e.Key, now)
+        }
+
+        if wrong != null {
+            return UpkeepRound(false, wrong, [])
+        }
+
+        more = more || (from s in now any s.Stage != Stage.Whole)
+    }
+
+    others = OthersLeft(tx, states, all, mut empty)
+    return UpkeepRound(more || others, null, empty)
+}
+
+// The indexes by a `Ref` of the tables that the type does not have. A program with this type deletes rows that they name and asks nobody, so they go, and a
+// type that has the table again builds them anew and looks for each row that is named. It says whether some are not gone yet, or one of any kind that an
+// opening before this one began to take away.
+bool | Stopped | IoError | Damaged OthersLeft(Tx tx, TxRows states, Map<string, List<RowIndex>> all, mut List<string> empty) {
+    mut others = List<string>()
+    walk = states.Walk(Bytes(), Bytes())
+    while true {
+        row = walk.Next() else {
+            Missing => break
+        }
+        table = TextOf(row.Key) else {
+            NoKey n => return Damaged(states.Rows.Root, "the name of a table with indexes, here or under this page: {n.Why}")
+        }
+        if !all.ContainsKey(table) {
+            others.Add(table)
+        }
+    }
+
+    mut left = false
+    for table in others {
+        was = StatesOf(states, table)
+        now = Remaining(tx, table, was, s => s.Names == "", mut empty)
+        if now != was {
+            KeepStates(states, table, now)
+        }
+        for s in now {
+            left = left || s.Names != "" || s.Stage == Stage.Going
+        }
+    }
+
+    return left
+}
+
+void | Stopped | IoError | Damaged KeepStates(TxRows states, string table, List<IndexState> now) {
+    if now.Count == 0 {
+        states.Delete(table.Bytes)
+    } else {
+        states.Put(table.Bytes, StatesBytes(now))
+    }
+}
+
+string NamesOf(RowIndex x) => x.Names ?? ""
+
+// whether the type has this index as the file has it
+bool IsOf(IndexState s, List<RowIndex> its) {
+    for x in its {
+        if x.Field == s.Field {
+            return x.Unique == s.Unique && x.Kind == s.Kind && NamesOf(x) == s.Names
+        }
+    }
+
+    return false
+}
+
+// What one round does for this index.
+IndexStep | Stopped | IoError | Damaged Stepped(Tx tx, RowIndex x, IndexState s, mut int left, mut List<string> empty) {
+    if s.Stage == Stage.Building {
+        return PartMade(tx, x, s, mut left)
+    }
+
+    if s.Stage == Stage.Merging {
+        return PartsJoined(tx, x, s, mut left)
+    }
+
+    if s.Stage == Stage.Emptying && IsEmpty(tx.In(SortingName(x.Name)), mut empty) {
+        return IndexStep(s with { Stage = Stage.Whole }, null)
+    }
+
+    return IndexStep(s, null)
+}
+
+Misfit? NoMisfit() => null
+
+int AtField(List<IndexState> all, string field) {
+    for i in 0..<all.Count {
+        if all[i].Field == field {
+            return i
+        }
+    }
+
+    throw "an index without a state"
+}
+
+// The states without those that do not stay, and whose entries are gone.
+List<IndexState> | Stopped | IoError | Damaged Remaining(Tx tx, string table, List<IndexState> was, (IndexState) => bool stays, mut List<string> empty) {
+    mut now = List<IndexState>()
+    for s in was {
+        if s.Stage != Stage.Going && stays(s) {
+            now.Add(s)
+        } else {
+            name = IndexName(table, s.Field)
+            parts = IsEmpty(tx.In(SortingName(name)), mut empty)
+            if !IsEmpty(tx.In(name), mut empty) || !parts {
+                now.Add(s with { Stage = Stage.Going, Next = Bytes() })
+            }
+        }
+    }
+
+    return now
+}
+
+// whether the table has no row, and where it has some its name goes among those that have to lose them
+bool | Stopped | IoError | Damaged IsEmpty(TxRows rows, mut List<string> empty) {
+    rows.Walk(Bytes(), Bytes()).Next() else {
+        Missing => return true
+    }
+    empty.Add(rows.Table)
+    return false
+}

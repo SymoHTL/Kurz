@@ -1,0 +1,17 @@
+// expect: error type-mismatch at 17
+// rules: T40
+
+interface Node {
+    int Kind()
+}
+
+class Name(int N) : Node {
+    pub int Kind() => N
+}
+
+int Kind(Node n) => n.Kind()
+
+named = 1 + 1 == 2
+
+// the side that does not fit the parameter's type is the error
+print(Kind(named ? Name(4) : "none"))

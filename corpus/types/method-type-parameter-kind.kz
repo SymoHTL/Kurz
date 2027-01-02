@@ -1,0 +1,51 @@
+// expect: output
+// | 1 number
+// | 1 other
+// | Id Age
+// | other number
+// | text of 3
+// rules: T33
+
+data User(string Id, int Age)
+
+class Codec(int version) {
+    pub string Kind<T>(T value) => "{version} {Name<T>()}"
+
+    pub string Columns<T>() {
+        mut line = ""
+        for f in T.Fields {
+            line = line == "" ? f.Name : "{line} {f.Name}"
+        }
+
+        return line
+    }
+
+    string Name<T>() => match T.Kind {
+        TypeKind.Int => "number"
+        else => "other"
+    }
+}
+
+data Key<K>(K Value) {
+    pub string Both<T>(T other) => "{Of<K>()} {Of<T>()}"
+
+    string Of<T>() => match T.Kind {
+        TypeKind.Int => "number"
+        else => "other"
+    }
+}
+
+data Note(int Size) {
+    pub static string Named<T>(T value) => match T.Kind {
+        TypeKind.String => "text"
+        else => "other"
+    }
+
+    pub string Line() => "{Named("a")} of {Size}"
+}
+
+print(Codec(1).Kind(2))
+print(Codec(1).Kind("a"))
+print(Codec(1).Columns<User>())
+print(Key("k").Both(3))
+print(Note(3).Line())

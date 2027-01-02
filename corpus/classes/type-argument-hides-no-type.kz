@@ -1,0 +1,29 @@
+// expect: output
+// | 3 4
+// | 2 1
+// | a 5 4
+// rules: K7
+
+// Before written type arguments a name is the type whatever field has it: `Box<int>(3)` beside a field `Box<int> Box`, `List<int>()` beside a field
+// `int List`. Without them it is the type beside a field of it, whatever type arguments the field's has: `Box("a")`, `Box.Of(5)`.
+data Box<T>(T Held) {
+    pub static Box<T> Of(T held) => Box<T>(held)
+}
+
+class Store(Box<int> Box, int List) {
+    pub string Told() => "{Box<int>(3).Held} {Box.Held}"
+
+    pub string Given() => "{Box("a").Held} {Box.Of(5).Held} {Box.Held}"
+
+    pub string Counted() {
+        mut all = List<int>()
+        all.Add(List)
+        all.Add(5)
+        return "{all.Count} {List}"
+    }
+}
+
+s = Store(Box(4), 1)
+print(s.Told())
+print(s.Counted())
+print(s.Given())

@@ -1,0 +1,71 @@
+// expect: output
+// | 8 3
+// | true
+// | 9
+// | 5
+// | true
+// | 7 true
+// allow: raw
+// rules: R10
+
+// `&` takes a field of an instance, by its name alone in a method, through `this` or through a variable that holds the instance, and a
+// field of an actor in the actor's own methods; the pointer takes no count of the instance, which ends as if there were none
+class Counter(mut long count, mut int? Last) {
+    pub long* Place() => &count
+
+    pub bool Same() => &count == &this.count
+
+    pub void Add(long n) {
+        raw {
+            *&count = *&count + n
+        }
+    }
+
+    pub long Count() => count
+}
+
+counter = Counter(3, 4)
+counter.Add(5)
+place = counter.Place()
+raw {
+    print("{*place} {place[0] - 5}")
+}
+
+print(counter.Same())
+raw {
+    *place = 9
+}
+
+print(counter.Count())
+if counter.Last != null {
+    last = &counter.Last
+    raw {
+        *last = *last + 1
+    }
+}
+
+print(counter.Last ?? 0)
+
+mut Counter? held = Counter(1, 2)
+weak Counter? seen = held
+if held != null {
+    kept = held.Place()
+    held = null
+    print(seen == null && kept != null)
+}
+
+actor Meter(mut long count) {
+    pub long Add(long n) {
+        mine = &count
+        raw {
+            *mine = *mine + n
+        }
+
+        return count
+    }
+
+    pub bool Same() => &count == &this.count
+}
+
+meter = spawn Meter(3)
+print("{meter.Add(4)} {meter.Same()}")

@@ -1,0 +1,7 @@
+// expect: error type-mismatch at 5
+// rules: D19
+
+// a name's number is an `int` of one bit, and no set of the type's own names
+flags Access { Read = 1, Write = 2, Both = Access.Read | Access.Write }
+
+print(Access.Read)

@@ -1,0 +1,51 @@
+// expect: output
+// | [1, 1] [a: 1]
+// | [x, x] [a: x]
+// | 4
+// rules: N9
+
+// a list or a map in a nullable field is changed by the field's name where a test showed it is not null
+class Both<T>(T first) {
+    mut List<T>? items = null
+    mut Map<string, T>? entries = null
+
+    pub void Fill() {
+        items = [first]
+        entries = Map<string, T>()
+        if items != null {
+            items.Add(first)
+        }
+
+        if entries != null {
+            entries["a"] = first
+        }
+    }
+
+    pub List<T>? Items() => items
+
+    pub Map<string, T>? Entries() => entries
+}
+
+class Node(mut int N)
+
+// a change that hands over no instance ends nothing a test showed of another field
+class Tree(mut List<Node?> nodes, mut List<Node | int> mixed, mut Node? top) {
+    pub int Fill() {
+        if top != null {
+            nodes.Add(null)
+            nodes.Insert(0, null)
+            mixed.Insert(0, 5)
+            return top.N
+        }
+
+        return 0
+    }
+}
+
+ones = Both(1)
+ones.Fill()
+print("{ones.Items()} {ones.Entries()}")
+words = Both("x")
+words.Fill()
+print("{words.Items()} {words.Entries()}")
+print(Tree([], [], Node(4)).Fill())

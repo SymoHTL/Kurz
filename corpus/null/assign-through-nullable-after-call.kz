@@ -1,0 +1,20 @@
+// expect: error nullable-unchecked at 18
+// rules: N9, M4
+
+// an assignment through a nullable field that a test knows not null runs its value first: a `mut` argument in the value that can
+// set the field to `null` is the field's read with that call on the line before it, where a call that reaches it by no way is none
+data Config(List<int> Items)
+data Box(Config? Cfg)
+
+List<int> Drop(mut Box x) {
+    x = Box(null)
+    return [9]
+}
+
+mut b = Box(Config([1]))
+mut other = Box(null)
+if b.Cfg != null {
+    b.Cfg.Items = Drop(mut other)
+    b.Cfg.Items = Drop(mut b)
+}
+print("{b} {other}")

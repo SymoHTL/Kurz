@@ -1,0 +1,24 @@
+// expect: output
+// | Graz
+// | Stay { At = Tag { Key = Graz } }
+// | true false
+// rules: T33
+
+data KeyAttribute : Attribute
+
+data Town([Key] string Name, int People)
+data Trip([Key] Town To, int Days)
+
+data Tag<V>(V.FieldType<KeyAttribute> Key)
+
+// the key of a `Trip` is a `Town`, so `At` holds what a `Town` has as its key, a `string`
+data Stay<V>(Tag<V.FieldType<KeyAttribute>> At)
+
+bool IsAt<V>(Tag<V.FieldType<KeyAttribute>> a, Tag<V.FieldType<KeyAttribute>> b, V row) => a.Key == b.Key
+
+stay = Stay<Trip>(Tag<Town>("Graz"))
+print(stay.At.Key)
+print(stay)
+
+trip = Trip(Town("Wien", 2), 3)
+print("{IsAt(stay.At, Tag<Town>("Graz"), trip)} {IsAt(stay.At, Tag<Town>("Wien"), trip)}")

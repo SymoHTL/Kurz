@@ -1,0 +1,61 @@
+// expect: output
+// | 65025 1
+// | -16256 -128
+// | 1073741824 0
+// rules: R18
+
+// The product of two numbers in twice their width, and the lower half of a number: the lanes of both widths have the same sign.
+ushort Product(byte a, byte b) {
+    if Arm.AdvSimd.IsSupported {
+        return Arm.AdvSimd.MultiplyWideningLower(Vector64.Create(a), Vector64.Create(b)).GetElement(0)
+    }
+
+    return ushort(int(a) * int(b))
+}
+
+short Product(sbyte a, sbyte b) {
+    if Arm.AdvSimd.IsSupported {
+        return Arm.AdvSimd.MultiplyWideningLower(Vector64.Create(a), Vector64.Create(b)).GetElement(0)
+    }
+
+    return short(int(a) * int(b))
+}
+
+int Product(short a, short b) {
+    if Arm.AdvSimd.IsSupported {
+        return Arm.AdvSimd.MultiplyWideningLower(Vector64.Create(a), Vector64.Create(b)).GetElement(0)
+    }
+
+    return int(a) * int(b)
+}
+
+byte Lower(ushort n) {
+    if Arm.AdvSimd.IsSupported {
+        return Arm.AdvSimd.ExtractNarrowingLower(Vector128.Create(n)).GetElement(0)
+    }
+
+    return byte(n & ushort(255))
+}
+
+sbyte Lower(short n) {
+    if Arm.AdvSimd.IsSupported {
+        return Arm.AdvSimd.ExtractNarrowingLower(Vector128.Create(n)).GetElement(0)
+    }
+
+    return sbyte((n +% short(128) & short(255)) - short(128))
+}
+
+short Lower(int n) {
+    if Arm.AdvSimd.IsSupported {
+        return Arm.AdvSimd.ExtractNarrowingLower(Vector128.Create(n)).GetElement(0)
+    }
+
+    return short(((n +% 32768) & 65535) - 32768)
+}
+
+bytes = Product(byte(255), byte(255))
+print("{bytes} {Lower(bytes)}")
+signed = Product(sbyte(-128), sbyte(127))
+print("{signed} {Lower(signed)}")
+shorts = Product(short(-32768), short(-32768))
+print("{shorts} {Lower(shorts)}")

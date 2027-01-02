@@ -1,0 +1,8 @@
+// expect: error snapshot-literal at 7
+// rules: Y20
+
+// the stored text is what a run wrote, so a text the program computes is none
+test "adds" {
+    total = 42
+    check snapshot(total, "{total}")
+}

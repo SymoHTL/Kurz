@@ -1,0 +1,14 @@
+// expect: error match-not-exhaustive at 9
+// rules: K21
+
+closed data Shape(int Id)
+
+data Dot(int X) : Shape
+data Many<T>(T Of) : Shape
+
+string Name(Shape s) => match s {
+    Dot d => "dot {d.X}"
+    Many<int> m => "many {m.Of}"
+}
+
+print(Name(Dot(1, 2)))

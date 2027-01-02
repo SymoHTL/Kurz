@@ -1,0 +1,6 @@
+// expect: error redeclared at 4
+// rules: H11
+
+data SecureRandom(int At)
+
+print(1)

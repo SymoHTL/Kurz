@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 7
+// rules: Q7
+
+data CityRow(int Id)
+
+// a row in braces is no value of a declared type with the same fields: `select CityRow(x)` makes one
+List<CityRow> Rows(List<int> xs) => from x in xs select { Id = x }
+
+print(Rows([1]))

@@ -1,0 +1,243 @@
+// `Add` on a field that a program marks: the sums, against `decimal`, and the calls.
+
+data InStockAttribute : Attribute
+data SoldAttribute : Attribute
+data MinusAttribute : Attribute
+
+// what comes of a number and its change, or `null` where a bound is passed
+decimal? Expected(decimal now, long amount, long? least, long? most, decimal lowest, decimal highest) {
+    sum = now + decimal(amount)
+    if sum < lowest || sum > highest || (least != null && sum < decimal(least ?? 0L)) || (most != null && sum > decimal(most ?? 0L)) {
+        return null
+    }
+
+    return sum
+}
+
+data Weighed<T>(string Before, T Number, string Behind)
+
+// How many sums went in, how many passed a bound, and the first one that was wrong, or no text.
+data SumsRun(int Went, int Passed, string Wrong)
+
+// more than the ends of 2 bytes reach
+string LargeText() {
+    mut b = Bytes()
+    AddZeros(mut b, 65600)
+    return TextOf(b) else {
+        NoKey n => throw n.Why
+    }
+}
+
+// Adds to drawn numbers of this type, near their ends as a rule, in rows of a few bytes and in large ones, and says how many sums passed a bound and how many
+// did not.
+SumsRun Sums<T>(uint seed, decimal lowest, decimal highest) {
+    draws = Draws(seed)
+    way = WayBetween<Weighed<T>, Weighed<T>>()
+    form = way.Inner[1].Is
+    large = LargeText()
+    mut went = 0
+    mut passed = 0
+    for i in 0..<400 {
+        now = Weighed<T>(DrawnText(draws), Drawn<T>(draws), draws.Below(40) == 0 ? large : DrawnText(draws))
+        number = decimal.Parse("{now.Number}") else {
+            ParseError => throw "no number"
+        }
+        amount = draws.Below(3) == 0 ? Drawn<long>(draws) : long(draws.Below(200)) - 100L
+        near = draws.Below(2) == 0 ? long(Drawn<sbyte>(draws)) : Drawn<long>(draws)
+        long? least = draws.Below(2) == 0 ? near : null
+        long? most = draws.Below(2) == 0 ? long(Drawn<sbyte>(draws)) + 100L : null
+        change = AddingBytes(Adding(3, 1, 0, form, amount, least, most))
+        so = Expected(number, amount, least, most, lowest, highest)
+        ways = [way, way, way, way]
+        next = FieldAdder().After(change, RowBytes(now, 3, way)) else {
+            TooFar => {
+                passed = passed + 1
+                if so != null {
+                    return SumsRun(went, passed, "{number} and {amount} from {least} to {most} was refused")
+                }
+
+                continue
+            }
+            else => return SumsRun(went, passed, "no answer")
+        }
+        went = went + 1
+        row = RowFrom<Weighed<T>>(next, ways) else {
+            NoRow n => return SumsRun(went, passed, n.Why)
+        }
+        if row.Before != now.Before || row.Behind != now.Behind || so == null || "{row.Number}" != "{so}" {
+            return SumsRun(went, passed, "{number} and {amount} from {least} to {most} gave {row.Number}")
+        }
+    }
+
+    return SumsRun(went, passed, "")
+}
+
+void Holds(SumsRun run) {
+    check(run.Wrong == "")
+    check(run.Went >= 40 && run.Passed >= 40)
+}
+
+test "a number goes on top of each whole number, and none leaves its bounds or its type" within 60s {
+    Holds(Sums<byte>(1U, 0m, 255m))
+    Holds(Sums<sbyte>(2U, -128m, 127m))
+    Holds(Sums<short>(3U, -32768m, 32767m))
+    Holds(Sums<ushort>(4U, 0m, 65535m))
+    Holds(Sums<int>(5U, -2147483648m, 2147483647m))
+    Holds(Sums<uint>(6U, 0m, 4294967295m))
+    Holds(Sums<long>(7U, -9223372036854775808m, 9223372036854775807m))
+    Holds(Sums<ulong>(8U, 0m, 18446744073709551615m))
+}
+
+test "a change that a row does not fit is told apart from one that it cannot take" {
+    change = AddingBytes(Adding(0, 0, 0, Form.Int, 1L, null, null))
+    check(OnRow(change, [0, 0, 128, 0, 0, 5]) == "6")
+    check(OnRow(change, [0, 1, 128, 0, 0, 5]) == "older")
+    check(OnRow(change, [0, 0, 128, 0, 0]) == "damaged")
+    check(OnRow(change, [0]) == "damaged")
+    check(OnRow(change, [0, 0, 255, 255, 255, 255]) == "too far")
+}
+
+string OnRow(Bytes change, Bytes row) {
+    next = FieldAdder().After(change, row) else {
+        TooFar => return "too far"
+        OlderRow => return "older"
+        Damaged => return "damaged"
+    }
+    return "{next[next.Count - 1]}"
+}
+
+data Item([Key] int Id, string Name, [InStock] int Stock, string Place, [Sold] ulong Sold, [Minus] sbyte Minus)
+data Stall(Table<int, Item> Items)
+data ItemOnce([Key] int Id, [InStock] short Stock, string Name, string Old)
+data StallOnce(Table<int, ItemOnce> Items)
+data ItemNow([Key] int Id, string Name, string? Place, [InStock] long Stock)
+data StallNow(Table<int, ItemNow> Items)
+
+Store<S> New<S>(string path) {
+    Gone(path)
+    return KurzDb.Open<S>(path, Plain) else {
+        StoreFailed f => throw ToldBy(f)
+        else => throw "it does not open"
+    }
+}
+
+test "`Add` changes the field that has the mark and says what came of it" within 60s {
+    Fine(() => OnItems(New<Stall>("adding-a.db")))
+    Gone("adding-a.db")
+}
+
+void | StoreFailed | Unsure OnItems(Store<Stall> store) {
+    items = store.Tables().Items
+    items.Put(Item(1, "nail", 3, "left", 7UL, -1))
+    check(items.Add<InStockAttribute>(1, -2, least: 0) == true)
+    check(items.Add<InStockAttribute>(1, -2, least: 0) == false)
+    check(items.Add<InStockAttribute>(2, -2, least: 0) == null)
+    check(items.Add<SoldAttribute>(1, 5, wait: false) == true)
+    check(items.Add<MinusAttribute>(1, -127) == true)
+    check(items.Add<MinusAttribute>(1, -1) == false)
+    check(items.Add<InStockAttribute>(1, 1, most: 2) == true)
+    check(items.Add<InStockAttribute>(1, 1, most: 2) == false)
+    check(items.Get(1) == Item(1, "nail", 2, "left", 12UL, -128))
+    // a block has its own answers, and gives up what it added
+    said = store.Begin().Write(tx => {
+        first = tx.Items.Add<InStockAttribute>(1, -2, least: 0)
+        again = tx.Items.Add<InStockAttribute>(1, -1, least: 0)
+        there = tx.Items.Get(1)?.Stock ?? -1
+        tx.Items.Put(Item(3, "screw", 1, "", 0UL, 0))
+        own = tx.Items.Add<InStockAttribute>(3, 4)
+        tx.Items.Delete(1)
+        return "{first} {again} {there} {own} {tx.Items.Get(3)?.Stock ?? -1} {tx.Items.Add<InStockAttribute>(1, 1) == null}"
+    }) else {
+        GivenUp => "given up"
+    }
+    check(said == "true false 0 true 5 true")
+    store.Begin().Write(tx => {
+        tx.Items.Add<InStockAttribute>(3, 100)
+        if tx.Items.Get(3)?.Stock == 105 {
+            return GivenUp
+        }
+
+        return 0
+    }) else {
+        GivenUp => 0
+    }
+    check(items.Get(3)?.Stock == 5)
+}
+
+test "`Add` finds the field in a row that an older type of the program wrote" within 60s {
+    Fine(() => OnOlder(New<StallOnce>("adding-b.db")))
+    Gone("adding-b.db")
+    Gone("adding-c.db")
+}
+
+void | StoreFailed | Unsure OnOlder(Store<StallOnce> store) {
+    for id in 1..4 {
+        store.Tables().Items.Put(ItemOnce(id, 32767, "nail", "gone"))
+    }
+
+    second = KurzDb.Open<StallNow>(Copied("adding-b.db", "adding-c.db"), Plain) else {
+        StoreFailed f => return f
+        else => throw "the second type does not fit"
+    }
+    items = second.Tables().Items
+    // a sum that the type of before has no number for
+    check(items.Add<InStockAttribute>(1, 1) == true)
+    check(items.Get(1) == ItemNow(1, "nail", null, 32768L))
+    check(items.Add<InStockAttribute>(2, 1, most: 32767) == false)
+    check(items.Get(2)?.Stock == 32767L)
+    check(items.Add<InStockAttribute>(9, 1) == null)
+    said = second.Begin().Write(tx => {
+        up = tx.Items.Add<InStockAttribute>(3, 1)
+        return "{up} {tx.Items.Add<InStockAttribute>(3, 1)} {tx.Items.Get(3)?.Stock ?? 0L}"
+    }) else {
+        GivenUp => "given up"
+    }
+    check(said == "true true 32769")
+    check((from i in items.Range(0, 9) select i.Stock) == [32768L, 32767L, 32769L, 32767L])
+}
+
+// Adds to an item from outside of a block, and counts how often it was asked.
+actor Seller(Store<Stall> Of) {
+    mut int asked = 0
+
+    pub bool Sells(int id, int amount) {
+        asked = asked + 1
+        done = Of.Tables().Items.Add<InStockAttribute>(id, -amount, least: 0) else {
+            else => false
+        }
+        return done == true
+    }
+
+    pub int Asked() => asked
+}
+
+vouch pure bool SoldBy(Seller other, int id, int amount) => other.Sells(id, amount)
+
+test "blocks that add to one row do not run again for each other, unless an answer changes" within 60s {
+    Fine(() => TwoSell(New<Stall>("adding-d.db")))
+    Gone("adding-d.db")
+}
+
+void | StoreFailed | Unsure TwoSell(Store<Stall> store) {
+    items = store.Tables().Items
+    items.Put(Item(1, "nail", 10, "", 0UL, 0))
+    calm = spawn Seller(store)
+    store.Begin().Write(tx => {
+        went = tx.Items.Add<InStockAttribute>(1, -3, least: 0)
+        return SoldBy(calm, 1, 2) && went == true
+    }) else {
+        GivenUp => false
+    }
+    check(calm.Asked() == 1 && items.Get(1)?.Stock == 5)
+
+    // the other one takes what this block was told it had
+    quick = spawn Seller(store)
+    last = store.Begin().Write(tx => {
+        went = tx.Items.Add<InStockAttribute>(1, -4, least: 0)
+        SoldBy(quick, 1, 3)
+        return "{went}"
+    }) else {
+        GivenUp => "given up"
+    }
+    check(last == "false" && quick.Asked() == 2 && items.Get(1)?.Stock == 2)
+}

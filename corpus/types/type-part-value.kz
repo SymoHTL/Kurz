@@ -1,0 +1,8 @@
+// expect: error syntax at 5
+// rules: T33
+
+void Show<T>() {
+    print(T.Item) // a type, and no value
+}
+
+Show<List<int>>()

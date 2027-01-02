@@ -1,0 +1,15 @@
+// expect: error type-mismatch at 11
+// rules: A10, T19
+
+interface Texty {
+    string Text()
+}
+
+data Box<T: Texty>(T Value)
+
+// an instance of a class has the text its class declares and no other, so `Node` does not meet the limit
+data Line(Box<Node> Of)
+
+class Node(int Id)
+
+print(1)

@@ -1,0 +1,708 @@
+// ---- generic classes and actors (T19, K1, U1) ----------------------------------------------------------------------------------------------------
+
+// T19, K1: a class with type parameters, `class Box<T: Shape>(T value) { ... }`, stands among the generic declarations as the function that makes
+// an instance of it (Generic), with the class on its text (`Whole`), named `Box<T>`, and its methods, `Box<T>.Get` (`Members`). A type
+// parameter that holds a constant, a base class (TemplateFaces), a constructor of the body, a `static` method, `override`, and a type parameter read
+// as a type (T33) are not read; no class derives from it, so that a `virtual` method is one like the others (K7). U1: an actor stands as a class does,
+// without the clause `per node` and the block of `on crash`.
+Generic | Fail ParseGenericClass(Cursor c, mut List<Static> statics) {
+    start = c.Pos
+    word = Take(c)
+    name = Take(c)
+    mut limits = List<Param>()
+    mut constants = List<ConstantParam>()
+    names = ParseTypeParameters(c, mut limits, mut constants)
+    if constants.Count > 0 {
+        return Unsupported(constants[0].Line, "a type parameter that holds a constant, of a class (T35)")
+    }
+
+    whole = "{name.Text}<{string.Join(", ", names)}>"
+    mut members = List<Function>()
+    mut r = ClassAfter(c, word, whole, mut members, mut statics)
+    if word.Text == "actor" {
+        mut bodied = false
+        for i in start..<c.Pos {
+            bodied = bodied || IsSign(c.Tokens[i], "\{")
+        }
+
+        if !bodied {
+            return Bodiless(r.Line, name.Text)
+        }
+
+        if HasClause(r.Kin.Clauses, "per node") {
+            return Unsupported(r.Line, "the clause `per node` of a generic actor (U51, T19)")
+        }
+
+        r = r with { Kin = r.Kin with { Actor = true } }
+    }
+
+    r = r with { Kin = r.Kin with { Virtual = List<string>() } }
+    for m in members {
+        if m.Params.Count == 0 || m.Params[0].Id != "this" {
+            return Unsupported(m.Line, "a `static` method of a generic class (K7, T19)")
+        }
+    }
+
+    TypedMethods(c, whole, names, limits)
+    for g in c.Owned {
+        if g.Reads {
+            return Unsupported(g.Of.Line, "a method of the generic {word.Text} `{name.Text}` that reads a type parameter of its own (section 4, T19, T33)")
+        }
+    }
+
+    mut words = List<string>()
+    for i in start..<c.Pos {
+        t = c.Tokens[i]
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+            if ReadsType(c.Tokens, i, names) || (Has(names, t.Text) && (IsSign(c.Tokens[i + 1], ".") || IsSign(c.Tokens[i + 1], "("))) {
+                return Unsupported(t.Line, "a type parameter read as a type in a generic class (T33)")
+            }
+        }
+
+        if t.Kind == Tk.Template {
+            held = HoleWords(t)
+            words.AddRange(held)
+            if HoleReads(t, names) > 0 {
+                return Unsupported(t.Line, "a type parameter read as a type in a generic class (T33)")
+            }
+        }
+    }
+
+    words.AddRange(CalledNames(c.Tokens, start, c.Pos))
+    words.AddRange(TypesWritten(c.Tokens, start, c.Pos, names))
+    mut parameters = List<Param>()
+    for f in r.Fields {
+        if !f.Body {
+            parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
+        }
+    }
+
+    of = Function(word.Line, Named(whole), name.Text, parameters, Block(List<Stmt>()), true, false)
+    return Generic(of, names, true, limits, false, words, constants, members, r)
+}
+
+// T19, K6: settles the interfaces a generic class or a generic actor names after its `:`, as those of any other (Resolved, Facing). A base class
+// and a type parameter there, which the C# checker does not read either, and an interface that extends another are not read.
+void | Fail TemplateFaces(Emit e) {
+    for i in 0..<e.Generics.Count {
+        g = e.Generics[i]
+        kin = g.Whole.Kin
+        if kin.Base == "" || !IsClassTemplate(g) {
+            continue
+        }
+
+        mut listed = [Upper(kin.Base, kin.Line, kin.Given)]
+        listed.AddRange(kin.Faces)
+        for u in listed {
+            id = kin.Actor ? u.Id : Stem(u.Id)
+            if Has(g.Types, id) {
+                return Unsupported(u.Line, "a type parameter after the `:` of a generic class (K6, T19)")
+            }
+
+            if id != u.Id && e.RecordAt.ContainsKey(id) && TheRecord(e, id).Class && !TheRecord(e, id).Kin.Face && !TheRecord(e, id).Kin.Actor {
+                return Unsupported(u.Line, "a base class of a generic class (K6, T19)") // whatever stands behind its name
+            }
+        }
+
+        mut whole = g.Whole
+        if kin.Actor {
+            whole = Facing(e, whole)
+        } else {
+            whole = Resolved(e, whole)
+        }
+
+        if whole.Kin.Base != "" {
+            return Unsupported(kin.Line, "a base class of a generic class (K6, T19)")
+        }
+
+        if kin.Actor {
+            e.CountAt["actor faces"] = 1 // as ActorBases notes those of another actor
+        }
+
+        e.Generics[i] = g with { Whole = whole }
+    }
+}
+
+// K18, T19: gives an instance of a generic class the `static` fields of the class, constants that name no type parameter, one for every instance; the
+// class's own name reads them too.
+void SharesStatics(Emit e, Generic g, string id) {
+    for i in 0..<e.Statics.Count {
+        if e.Statics[i].Owner == g.Whole.Id && !e.StaticAt.ContainsKey("{id}.{e.Statics[i].Id}") {
+            e.StaticAt["{id}.{e.Statics[i].Id}"] = i
+        }
+    }
+}
+// D3, K4, K5, T19: what `==` and a key's hash read of an instance of a generic class that implements the interface `face`, as the C# checker's
+// `ByImplementers` reads its fields as they are written: the types of those that count, added to `parts`, and whether one names a type
+// parameter, which neither takes, or is not read here. A generic actor's reference compares by the actor's number (U2, issue K1101).
+bool TemplateParts(Emit e, string face, mut List<Type> parts) {
+    for g in e.Generics {
+        r = g.Whole
+        if r.Kin.Actor || !Lists(r.Kin.Faces, face) {
+            continue
+        }
+
+        mut types = List<Type>()
+        mut identity = false
+        for f in r.Fields {
+            mut type = NoType()
+            if !NamesAny(TypeName(f.Type), g.Types) {
+                match Resolve(e, f.Type, r.Line) {
+                    Type read => type = read
+                    Fail => type = NoType()
+                }
+            }
+
+            identity = identity || f.Mut || IsWeak(f.Type) || (type != NoType() && HoldsWeak(e, type))
+            types.Add(type)
+        }
+
+        for i in PlacesThatCount(r, r.Clause.Count == 0 && identity) {
+            if types[i] == NoType() {
+                return true
+            }
+
+            parts.Add(types[i])
+        }
+    }
+
+    return false
+}
+
+// K6: whether other types stand below the type `id` (Extended), for the walk that asks whether a value of it can hold a function: that it
+// asked is noted of an interface, since an instance of a generic class that implements it can be made after the walk (AskedBefore).
+bool AskedBelow(Emit e, string id) {
+    if IsFace(e, id) {
+        e.CountAt["asked {id}"] = 1
+    }
+
+    return Extended(e, id)
+}
+
+// K6, T19: an instance of a generic class is made where the code first names it. One that holds a function, made after a walk asked whether a
+// value of its interface can hold one (AskedBelow), is not read. A ring through it is found where it is made (Cycles).
+void | Fail AskedBefore(Emit e, Record r, int line) {
+    for u in r.Kin.Faces {
+        if e.CountAt.ContainsKey("asked {u.Id}") && CanKeep(e, OfRecord(e, r.Id)) {
+            return Unsupported(line, "an instance of a generic class that implements `{u.Id}` and holds a function, named first after code that gives a value of `{u.Id}` a lambda (K6, T19)")
+        }
+    }
+}
+
+// The class of a template that is none.
+Record NoClass() => Record(0, "", List<Field>(), false, List<string>(), NoKin())
+
+// T19: whether a name is a generic class's or a generic actor's.
+bool NamesClassTemplate(Emit e, string name) => e.GenericAt.ContainsKey(name) && IsClassTemplate(e.Generics[e.GenericAt[name] ?? 0])
+
+// T19: whether a template is a class or an actor, whose uses are instances with methods (ClassInstance).
+bool IsClassTemplate(Generic g) => g.Whole.Class
+
+// F9, T19: whether the code read stands inside the type `owner`, a generic class for each of its instances.
+bool Inside(Emit e, string owner) => e.Class == owner || (e.Class.Contains("<") && Stem(e.Class) == Stem(owner))
+
+// T19: whether a function is a method of an instance of a generic class, `Box<int>.Get`, whose body stands for the type arguments of its
+// class and is emitted with the copies (CopiesOf).
+bool OfInstance(Function f) => f.Id.Contains("<") && f.Id.Contains(".")
+
+// R2, R8, E1, T19: the error of a ring that the instance `id` of the class `g` closes, one for the ring whichever class on it is read (issue K1381):
+// that of the generic class on the way, the first in the order of the file, whose declaration closes a ring, else that of a class without type
+// parameters, wherever it stands, else that of the instance on the way whose class is declared first.
+Fail RingOf(Emit e, Generic g, string id) {
+    way = RingWay(e, id) ?? ""
+    mut line = g.Of.Line
+    mut first = id
+    for h in e.Generics {
+        if h.Of.Id == g.Of.Id && id == g.Whole.Id {
+            return Fail(g.Of.Line, "reference-cycle", RingText(e, id, "R2"))
+        }
+
+        met = h.Of.Id == g.Of.Id ? id : InstanceOn(e, way, h.Of.Id)
+        if IsClassTemplate(h) && met != "" {
+            declared = RingAsDeclared(e, h)
+            if declared.Line > 0 {
+                return declared
+            }
+
+            if h.Of.Line < line {
+                line = h.Of.Line
+                first = met
+            }
+        }
+    }
+
+    // K6: through an interface the instance closes the ring of a class without type parameters
+    for r in e.Records {
+        if r.Class && !r.Id.Contains("<") && (RingWay(e, r.Id) ?? "").Contains("`{id}.") {
+            return Fail(r.Line, "reference-cycle", RingText(e, r.Id, "R2"))
+        }
+    }
+
+    return Fail(line, "reference-cycle", RingText(e, first, "R2"))
+}
+
+// The instance of a generic class that the fields of a ring name, `Left<int>` of "`Left<int>.Other` (mut)", and "" where they name none.
+string InstanceOn(Emit e, string way, string name) {
+    for r in e.Records {
+        if r.Class && r.Id.StartsWith("{name}<") && way.Contains("`{r.Id}.") {
+            return r.Id
+        }
+    }
+
+    return ""
+}
+
+// R2, T19: the error of a ring that the declaration of the generic class closes, whatever its type arguments are; of line 0 with none.
+Fail RingAsDeclared(Emit e, Generic g) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    draft = Saved(e)
+    draft.Forming = List<string>()
+    Limited(draft, g)
+    draft.Bound = bound
+    draft.Drafting = g.Of.Id
+    draft.RecordAt.Remove(g.Whole.Id) // where a class with a type parameter of the same name is read, `Left<T>` stands already
+    Instance(draft, g.Whole.Id, g.Of.Line) else {
+        Fail x => return x.Id == "reference-cycle" ? x : Fail(0, "", "")
+    }
+    return Fail(0, "", "")
+}
+
+// T19: the instance `id` of a generic class for the types in `bound`, a class of its own: its record, declared before its fields are
+// read, since a class may hold instances of itself, its methods with the types put in, each a copy that is emitted after the program's
+// own code. On the text of the class, and in that of a function, each type parameter stands for itself and nothing is emitted.
+Type | Fail ClassInstance(Emit e, Generic g, string id, Map<string, string> bound, int line) {
+    if e.Forming.Count > 32 {
+        return Unsupported(g.Of.Line, "a generic class whose members name it with ever larger type arguments (T19, T34)")
+    }
+
+    at = e.Records.Count
+    e.RecordAt[id] = at
+    e.Records.Add(g.Whole with { Id = id, Fields = List<Field>() })
+    SharesStatics(e, g, id)
+    e.Blocks[id] = 3 // K3: as HoldsItself gives a class of the file
+    TagOf(e, RecordType(id))
+    if e.WeakAt.ContainsKey(g.Of.Id) {
+        e.WeakAt[id] = 1 // R3: `weak` names the class, and which instance of it is not told apart
+    }
+
+    if e.CountAt.ContainsKey("typed") {
+        // D10: before a structure of the program's code names it, a lambda's among them; the block follows (TypeLines)
+        Global(e, "{Ir(RecordType(id))} = type ptr\n")
+    }
+
+    GrowsInClass(e, g, bound, line)
+    outer = e.Bound
+    mut inner = bound
+    if outer.ContainsKey("0 copy") {
+        inner["0 copy"] = outer["0 copy"] ?? "" // the copy whose code named the instance first (T34)
+    }
+
+    e.Bound = inner
+    e.Forming.Add(id)
+    made = Membered(e, g, id, bound, at, line) else {
+        Fail x => {
+            e.Bound = outer
+            e.Forming.RemoveAt(e.Forming.Count - 1)
+            return AtTheType(e, x, line)
+        }
+    }
+    e.Bound = outer
+    e.Forming.RemoveAt(e.Forming.Count - 1)
+    for f in e.Records[at].Fields {
+        if HoldsFunction(e, f.Type) {
+            e.CountAt[Fielding()] = 1
+        }
+
+        if e.Fielded {
+            HeldKeys(e, f.Type, f.Line) // of a class of the file with the declarations (Declarations)
+        }
+    }
+
+    if e.Fielded && Cycles(e, id) {
+        return RingOf(e, g, id)
+    }
+
+    Formed(e, at + 1)
+    AskedBefore(e, e.Records[at], line)
+    return made
+}
+
+// T34: in the text of a generic function or class, which of its type parameters reach those of the class it names, as CopyFor notes a call.
+void GrowsInClass(Emit e, Generic g, Map<string, string> bound, int line) {
+    if e.Drafting == "" {
+        return
+    }
+
+    for to in g.Types {
+        for from in e.Generics[e.GenericAt[e.Drafting] ?? 0].Types {
+            if NamesType(bound[to] ?? "", from) {
+                e.Passed.Add(Passes("{e.Drafting} {from}", "{g.Of.Id} {to}", Larger(bound[to] ?? "", from), line, bound[to] ?? ""))
+            }
+        }
+    }
+}
+
+// T34: whether a type parameter of a class stands on a way from the one `p` passes to back to the one it passes from.
+bool PassesClass(Emit e, Passes p) {
+    for q in e.Passed {
+        if (OfClass(e, q.To) || OfClass(e, q.From)) && (q == p || (Reaching(e, p.To, q.From) && Reaching(e, q.To, p.From))) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// T19, T34: whether a type parameter named by its declaration, `Box T`, is one of a generic class, which a method of one with type parameters of
+// its own has too, `Box.Go T` (Passes); one of the method's own is a function's, and grows as one does.
+bool OfClass(Emit e, string named) {
+    words = named.Split(" ")
+    g = e.Generics[e.GenericAt[words[0]] ?? 0]
+    if words.Count > 1 && g.Of.Own > 0 && Has(OwnTypes(g), words[1]) {
+        return false
+    }
+
+    owner = words[0].Split(".")[0]
+    return IsClassTemplate(g) || (words[0].Contains(".") && e.GenericAt.ContainsKey(owner) && IsClassTemplate(e.Generics[e.GenericAt[owner] ?? 0]))
+}
+
+Type | Fail Membered(Emit e, Generic g, string id, Map<string, string> bound, int at, int line) {
+    mut fields = List<Field>()
+    mut seen = Map<string, int>()
+    for f in g.Whole.Fields {
+        if seen.ContainsKey(f.Id) {
+            return Fail(f.Line, "redeclared", "the field `{f.Id}` is declared already (V9)")
+        }
+
+        seen[f.Id] = 1
+        fields.Add(f with { Type = Resolve(e, f.Type, f.Line) })
+    }
+
+    e.Records[at] = e.Records[at] with { Fields = fields }
+    for name in g.Whole.Clause {
+        if FieldIndex(e.Records[at], name) < 0 {
+            return Fail(g.Of.Line, "equal-by-unknown", "`{name}` is no field of `{id}`: `equal by` names fields of the class (K15)")
+        }
+    }
+
+    mut depth = 0
+    mut parent = -1
+    mut from = line
+    if e.Bound.ContainsKey("0 copy") {
+        from = ThisCopy(e).Line
+        parent = e.CopyAt[e.Bound["0 copy"] ?? ""] ?? -1
+        depth = ThisCopy(e).Depth + 1
+    }
+
+    if depth >= 64 {
+        return Unsupported(from, "a chain of more than 64 copies of generic functions and classes (T34)")
+    }
+
+    for m in g.Members {
+        read = SignatureIn(e, m)
+        mut parameters = List<Param>()
+        for p in m.Params {
+            mut type = RecordType(id) // U10: of an actor the instance of its state, where its name is a reference's type
+            if p.Id != "this" {
+                type = ParameterType(read, p.Type, p.Line)
+            }
+
+            parameters.Add(p with { Type = type })
+        }
+
+        result = Resolve(read, m.Type, m.Line)
+        if m.Property && IsUnnamed(e, result) && !IsNullable(e, result) {
+            return Unsupported(m.Line, "a property of a type that lists cases (K7, O2)")
+        }
+
+        f = m with { Id = "{id}.{After(m.Id, g.Whole.Id.Bytes.Count + 1)}", Type = result, Params = parameters }
+        if seen.ContainsKey(MemberName(f)) || e.StaticAt.ContainsKey("{g.Whole.Id}.{MemberName(f)}") {
+            return Fail(f.Line, "redeclared", "`{MemberName(f)}` is a field of `{Stem(id)}` already (V9)")
+        }
+
+        if MemberName(f) == "Equals" || MemberName(f) == "GetHashCode" {
+            return Fail(f.Line, "equals-method", "a method of a class is named `{MemberName(f)}`: `==` and the hash of an instance are K4's, or come from the fields an `equal by` clause names, `equal by Id` (K5, K8)")
+        }
+
+        first = FindFunction(e, f.Id)
+        if first >= 0 {
+            if StandsSecond(e, g, m, id) {
+                continue
+            }
+
+            SecondMember(e, f, e.Functions[first])
+            e.Overloaded[f.Id] = 1
+            if TakesPlace(f, e.Functions[first]) {
+                e.FunctionAt[f.Id] = e.Functions.Count
+            }
+        } else {
+            e.FunctionAt[f.Id] = e.Functions.Count
+        }
+
+        if g.Whole.Kin.Faces.Count > 0 && !e.FunctionAt.ContainsKey("{id}.{MethodKey(f)}") {
+            e.FunctionAt["{id}.{MethodKey(f)}"] = e.Functions.Count
+        }
+
+        e.Functions.Add(f)
+        if f.Own == 0 {
+            e.CopyAt[f.Id] = e.Copies.Count
+            e.Copies.Add(Copy(f, bound, from, parent, depth, false))
+        }
+    }
+
+    if g.Whole.Kin.Actor {
+        maker = ActorMaker(e.Records[at]) // U3
+        e.Functions.Add(maker)
+        e.CopyAt[maker.Id] = e.Copies.Count
+        e.Copies.Add(Copy(maker, bound, from, parent, depth, false))
+    }
+
+    return OfRecord(e, id)
+}
+
+// F12: a method of a generic type beside another of its name. Two whose parameters are of the same types in an instance alone, `One(V m)` and
+// `One(int m)` of a `Shop<int>`, are no error, and a call that fits both is `ambiguous-call` (F13); one in generic code, which the types as
+// written decide, is not read (AlikeMark).
+void | Fail SecondMember(Emit e, Function f, Function first) {
+    if f.Property || first.Property {
+        kind = first.Property ? "a property" : "a method"
+        return Fail(f.Line, "redeclared", "`{MemberName(f)}` is {kind} of `{OwnerOf(f).Split("<")[0]}` already (V9)")
+    }
+
+    mut alike = false
+    for g in FunctionsUnder(e, f.Id) {
+        alike = alike || (g.Id == f.Id && SameParameters(g, f))
+    }
+
+    if !alike {
+        return
+    }
+
+    owner = OwnerOf(f)
+    if IsAsWritten(e, owner) {
+        return Fail(f.Line, "duplicate-function", "`{f.Id}` is declared already with these parameter types (F12)")
+    }
+
+    kin = TheRecord(e, owner).Kin
+    if kin.Base != "" || kin.Faces.Count > 0 {
+        return Unsupported(f.Line, "a method of a generic type with a base or an interface whose type arguments make its parameters those of another of its name (F12, T19)")
+    }
+
+    e.CountAt[AlikeMark(f.Id)] = 1
+}
+
+// T19: whether the instance of a generic type is the type as its text writes it, with its own type parameters.
+bool IsAsWritten(Emit e, string id) => id == "{Stem(id)}<{string.Join(", ", e.Generics[e.GenericAt[Stem(id)] ?? 0].Types)}>"
+
+// F12: whether the method `m` of the generic class stands behind another of its name with the same parameters as written. That is the error of the class as
+// written (SecondMember), and an instance has the first alone, as in the C# checker, so that a call of it is no error of its own (E1).
+bool StandsSecond(Emit e, Generic g, Function m, string id) {
+    if m.Property || IsAsWritten(e, id) {
+        return false
+    }
+
+    for other in g.Members {
+        if other.Line >= m.Line {
+            return false
+        }
+
+        if other.Id == m.Id && !other.Property && SameParameters(other, m) {
+            return true
+        }
+    }
+
+    return false
+}
+
+string AlikeMark(string id) => "alike {id}"
+
+// U1, U12, T19: a message, a `pub` method of the actor, carries no value of a type parameter whose limits do not name `Crosses`, one of the actor's,
+// `names` with their `limits`, or of the message's own: the error of each that does, in the order the C# checker reads them: each parameter, then the
+// result, at its line.
+List<Fail> MessagesCross(Emit e, string owner, List<string> names, List<Param> limits) {
+    mut wrong = List<Fail>()
+    for f in FunctionsUnder(e, owner) {
+        if OwnerOf(f) != owner || !f.Pub || f.Property || IsConstructor(f) {
+            continue
+        }
+
+        mut types = names
+        mut limited = limits
+        if f.Own > 0 {
+            own = e.Generics[TemplateOf(e, f)]
+            types.AddRange(OwnTypes(own))
+            limited.AddRange(own.Limits)
+        }
+
+        said = "message `{Stem(owner)}.{MemberName(f)}`"
+        for p in f.Params {
+            name = Uncrossing(e, types, limited, p.Type)
+            if p.Id != "this" && name != "" {
+                wrong.Add(Fail(p.Line, "param-not-crossing", "`{p.Id}` of the {said} {HoldsNamed(p.Type, name)} a value of `{name}`, and `{name}` crosses into an actor only where its limits name `Crosses` (U1, U12, T19)"))
+            }
+        }
+
+        given = Uncrossing(e, types, limited, f.Type)
+        if given != "" {
+            wrong.Add(Fail(f.Line, "param-not-crossing", "the result of the {said} {HoldsNamed(f.Type, given)} a value of `{given}`, and `{given}` crosses back to the caller only where its limits name `Crosses` (U1, U12, T19)"))
+        }
+    }
+
+    return wrong
+}
+
+string HoldsNamed(Type type, string name) => TypeName(type) == name ? "is" : "is `{Written(type)}`, which holds"
+
+// U1: the first of the type parameters without the limit `Crosses` that a value of the type is or holds, or "".
+string Uncrossing(Emit e, List<string> names, List<Param> limits, Type type) {
+    for name in names {
+        mut crosses = false
+        for l in limits {
+            crosses = crosses || (l.Id == name && IsCrosses(l))
+        }
+
+        if !crosses && Carries(e, type, name, Map<string, bool>()) {
+            return name
+        }
+    }
+
+    return ""
+}
+
+// U1, U12: whether a value of the type is or holds one of the type parameter, which a function value does not: it crosses by what its lambda takes
+// from the code around it, whatever types it takes and gives. A union that holds itself is walked once: `met` holds those the walk is in.
+bool Carries(Emit e, Type type, string name, Map<string, bool> met) {
+    if IsFunction(type) {
+        return false
+    }
+
+    if IsUnion(type) {
+        if met.ContainsKey(TypeName(type)) {
+            return false
+        }
+
+        mut seen = met
+        seen[TypeName(type)] = true
+        for c in CasesOf(e, type) {
+            if Carries(e, c, name, seen) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    if IsList(type) {
+        return Carries(e, ItemType(e, type), name, met)
+    }
+
+    if IsMap(type) {
+        return Carries(e, KeyOfMap(e, type), name, met) || Carries(e, ValueOfMap(e, type), name, met)
+    }
+
+    return NamesType(TypeName(type), name)
+}
+
+// U2, T19: the actor a `spawn` names, of a generic one the instance its type arguments, written or given by its arguments, make.
+string | Fail SpawnedId(Emit e, Call c) {
+    id = After(c.Callee, 6)
+    if !IsGeneric(e, id) || Find(e, id) >= 0 {
+        return id
+    }
+
+    g = e.Generics[e.GenericAt[Stem(id)] ?? 0]
+    if !g.Whole.Kin.Actor {
+        return Fail(c.Line, "type-mismatch", "`{id}` is no actor, and `spawn` makes an actor (U2, U14)")
+    }
+
+    bound = BoundAtCall(e, Call(c.Line, id, c.Args), g)
+    WithinLimits(e, g, bound, c.Line)
+    return TypeName(Signature(e, g, bound).Type)
+}
+
+// T19: what the declarations of a method of another class are asked before its body: its clauses `within` and `when` (U41, U67) and the contracts it
+// takes from the interfaces of its class (I4). Its defaults are read with those of the program (ClassDefaults).
+void | Fail SignatureRead(Emit draft, Function f) {
+    DeclaredBound(draft, f)
+    AddsRequires(draft, f)
+    OneDemand(draft, f)
+}
+
+// K7, T19: the head of a method of a generic class on its text: with no class above it, one marked `override` overrides nothing.
+void | Fail MemberSigned(Emit e, Record r, Function f) {
+    // the parser notes the method by its name and line, which MethodPlaces makes a key for a type that is no template
+    if Has(r.Kin.Override, "{MemberName(f)}@{f.Line}") {
+        return Fail(f.Line, "override-without-virtual", "`{MemberName(f)}` overrides nothing: no base class of `{Stem(r.Id)}` has a method of this name and these parameter types that it sees (K7)")
+    }
+
+    SignatureRead(e, f)
+}
+
+// T19: the body of each method of a generic class is checked once, on its text, whether an instance of it is made or not.
+void | Fail DraftOfClass(Emit e, Generic g, Map<string, string> bound) {
+    if g.Reads {
+        return Unsupported(g.Of.Line, "a generic class whose methods read its type (T33)")
+    }
+
+    draft = Drafted(e)
+    Limited(draft, g)
+    draft.Bound = bound
+    draft.Drafting = g.Of.Id
+    Instance(draft, g.Whole.Id, g.Of.Line)
+    r = TheRecord(draft, g.Whole.Id)
+    for u in r.Kin.Faces {
+        for name in TheRecord(draft, u.Id).Kin.Virtual {
+            Fulfilled(draft, r, u.Id, draft.Functions[FindFunction(draft, "{u.Id}.{name}")])
+        }
+    }
+
+    if g.Whole.Kin.Actor {
+        FacesCross(draft, r)
+        ActorMember(draft, TheRecord(draft, g.Whole.Id))
+        uncrossed = MessagesCross(draft, g.Whole.Id, g.Types, g.Limits)
+        if uncrossed.Count > 0 {
+            if e.Recovers == 2 {
+                for f in uncrossed {
+                    Noted(e, f)
+                }
+            }
+
+            return uncrossed[0]
+        }
+    }
+
+    draft.Recovers = e.Recovers
+    for f in draft.Functions {
+        if OwnerOf(f) == g.Whole.Id && !IsPrimary(f) {
+            MemberSigned(draft, r, f) else {
+                Fail x => {
+                    if e.Recovers != 2 {
+                        return x
+                    }
+
+                    Noted(draft, x)
+                }
+            }
+        }
+    }
+
+    for f in draft.Functions {
+        if OwnerOf(f) == g.Whole.Id && f.Own == 0 {
+            draft.Bound = bound
+            if draft.Recovers >= 2 {
+                ErrorsOf(draft, f)
+            } else {
+                EmitFunction(draft, f)
+            }
+        }
+    }
+
+    Drafted(e, draft, g)
+    e.Passed = draft.Passed
+    e.Lints = draft.Lints
+}

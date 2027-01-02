@@ -1,0 +1,10 @@
+// expect: throws overflow at 10
+// | 2147483647
+// | -2147483648
+// build: test
+// rules: T43
+
+// the whole power counts, and one of an odd exponent may reach the smallest value
+print(int.Pow(2147483647, 1))
+print(int.Pow(-2, 31))
+print(int.Pow(2, 31))

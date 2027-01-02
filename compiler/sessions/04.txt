@@ -1,0 +1,706 @@
+//// A lint is written as an error is with warning before its id and the program runs (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec "print(Sha256.Hash(Bytes()).Count)\nprint(Md5.Hash(Bytes()).Count)"
+| 32
+| 16
+! exec:2: warning: md5-insecure: two messages with one MD5 digest are made in seconds: a checksum may take it, a signature or a tag takes `Sha256` or `Hmac` (H5)
+//// A nullable unchecked error says how to check on the line below and no other error does (CommandTests)
+-- refused.kz
+string? Name() => null
+
+print(Name().Bytes.Count)
+print(y)
+$ kurz build <root>/refused.kz
+! <root>/refused.kz:3: nullable-unchecked: `Bytes` is read from a `string?` without a check (N2)
+!   help: check it with `!= null`, or give a value for null with `??`
+! <root>/refused.kz:4: unknown-name: no `y` is visible here (V10)
+? 1
+//// A program run or exec refuses gets its lines named by the file or exec and exit 1 (CommandTests)
+-- hello.kz
+print(y)
+$ KURZ_TRACE=0 kurz run <root>/hello.kz
+! <root>/hello.kz:1: unknown-name: no `y` is visible here (V10)
+? 1
+$ KURZ_TRACE=0 kurz run <root>/missing.kz
+! error: the source cannot be read
+!   note: not found: <root>/missing.kz
+!   help: name a Kurz source file that can be read
+? 1
+//// A program run or exec refuses gets its lines named by the file or exec and exit 1 (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec "print(1)\nprint(x)"
+! exec:2: unknown-name: no `x` is visible here (V10)
+? 1
+//// A seed orders the actors ready at a turn the same on every run and KURZ THREADS 1 keeps their queue (CommandTests)
+-- orders.kz
+actor Speaker(string Name) {
+    pub void Say() {
+        print(Name)
+    }
+
+    pub int Said() => 1
+}
+
+test "speaks" {
+    a = spawn Speaker("a")
+    b = spawn Speaker("b")
+    c = spawn Speaker("c")
+    d = spawn Speaker("d")
+    send a.Say()
+    send b.Say()
+    send c.Say()
+    send d.Say()
+    check a.Said() + b.Said() + c.Said() + d.Said() == 4
+}
+$ KURZ_TRACE=0 kurz test --seed 1 <root>/orders.kz
+| test "speaks" ... ok
+|     c
+|     a
+|     b
+|     d
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 2 <root>/orders.kz
+| test "speaks" ... ok
+|     b
+|     d
+|     a
+|     c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 3 <root>/orders.kz
+| test "speaks" ... ok
+|     b
+|     a
+|     d
+|     c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 4 <root>/orders.kz
+| test "speaks" ... ok
+|     d
+|     b
+|     c
+|     a
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 5 <root>/orders.kz
+| test "speaks" ... ok
+|     a
+|     b
+|     c
+|     d
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 6 <root>/orders.kz
+| test "speaks" ... ok
+|     a
+|     b
+|     d
+|     c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz test --seed 3 <root>/orders.kz
+| test "speaks" ... ok
+|     b
+|     a
+|     d
+|     c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=1 KURZ_TRACE=0 kurz test --seed 1 <root>/orders.kz
+| test "speaks" ... ok
+|     a
+|     b
+|     c
+|     d
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_THREADS=4 KURZ_TRACE=0 kurz test --seed 1 <root>/orders.kz
+| test "speaks" ... ok
+|     c
+|     a
+|     b
+|     d
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A seed that is no ulong in digits ends the command before its build (CommandTests)
+$ kurz test --seed --release missing.kz
+! error: seed (--release)
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 2
+$ kurz test --seed "" missing.kz
+! error: seed ()
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 3
+$ kurz test --seed -1 missing.kz
+! error: seed (-1)
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 4
+$ kurz test --seed 18446744073709551616 missing.kz
+! error: seed (18446744073709551616)
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 5
+$ kurz test --seed +1 missing.kz
+! error: seed (+1)
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 6
+$ kurz test --seed 1.0 missing.kz
+! error: seed (1.0)
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 7
+$ kurz test --seed a.kz missing.kz
+! error: seed (a.kz)
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 8
+$ kurz test --seed x missing.kz
+! error: seed (x)
+? 1
+//// A seed that is no ulong in digits ends the command before its build (CommandTests) 9
+$ kurz test --seed " 1" missing.kz
+! error: seed ( 1)
+? 1
+//// A seed with leading zeros names its number (CommandTests)
+-- zeros.kz
+test "fails" {
+    n = 2
+    check n == 3
+}
+$ KURZ_TRACE=0 kurz test --seed 007 <root>/zeros.kz
+| test "fails" ... FAILED (seed 7)
+|     check-failed "n == 3 (2 == 3)" at <root>/zeros.kz:3
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A test that crashes fails alone and the run goes on with the test after it (CommandTests)
+-- crash.kz
+test "throws" {
+    throw "down"
+}
+
+test "passes" {
+    print("ran")
+}
+$ KURZ_TRACE=0 kurz test --seed 1 <root>/crash.kz
+| test "throws" ... FAILED (seed 1)
+|     thrown "down" at <root>/crash.kz:2
+| test "passes" ... ok
+|     ran
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+//// A test whose process an error ends or its bound ends fails alone and the lines stand in the order of the file (CommandTests)
+-- ends.kz
+test "grows past the limit" {
+    print("before")
+    mut s = "a"
+    mut i = 0
+    while i < 16 {
+        s = "{s}{s}"
+        i = i + 1
+    }
+
+    t = s.Replace("a", s)
+    print(t.Bytes.Count)
+}
+
+test "spins" within 2s {
+    print("spinning")
+    mut n = 0
+    while true {
+        n = n % 7 + 1
+    }
+}
+
+test "adds" {
+    print("in adds")
+    check 1 + 1 == 2
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --jobs 3 <root>/ends.kz
+| test "grows past the limit" ... FAILED (seed 1)
+|     callee-crashed "the test's process ended with exit code 1" at <root>/ends.kz:1
+|     before
+|     error: allocation-failed (4294967296 bytes)
+| test "spins" ... FAILED (seed 1)
+|     call-timeout "timed out after 2s" at <root>/ends.kz:14
+|     spinning
+| test "adds" ... ok
+|     in adds
+| 3 tests: 1 passed, 2 failed, 0 not run
+? 1
+$ KURZ_TRACE=0 kurz test --seed 1 --jobs 1 <root>/ends.kz
+| test "grows past the limit" ... FAILED (seed 1)
+|     callee-crashed "the test's process ended with exit code 1" at <root>/ends.kz:1
+|     before
+|     error: allocation-failed (4294967296 bytes)
+| test "spins" ... FAILED (seed 1)
+|     call-timeout "timed out after 2s" at <root>/ends.kz:14
+|     spinning
+| test "adds" ... ok
+|     in adds
+| 3 tests: 1 passed, 2 failed, 0 not run
+? 1
+//// A test whose wait nothing can end fails with deadlock at its line and the run goes on (CommandTests)
+-- deadlock.kz
+actor Worker {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+test "waits" {
+    w = spawn Worker() on crash (c) {
+        restart
+    }
+
+    send w.Fail()
+    print(w.Get())
+}
+
+test "after" {
+    print("after")
+}
+$ KURZ_TRACE=0 kurz test --seed 1 <root>/deadlock.kz
+| test "waits" ... FAILED (seed 1)
+|     deadlock "test#1 waits at <root>/deadlock.kz:15 on Worker#2 in chain afb81ebab0266815a4f24b1867c3cb00\nWorker#2 waits for the decision of test#1 on its crash in chain afb81ebab0266815a4f24b1867c3cb00 branch dca5698538a84e52" at <root>/deadlock.kz:15
+| test "after" ... ok
+|     after
+| 2 tests: 1 passed, 1 failed, 0 not run
+? 1
+//// A tests process numbers its actors afresh and the crash lines it writes stand under its line (CommandTests)
+-- numbers.kz
+actor Flaky {
+    pub void Fail() {
+        throw "flaky"
+    }
+
+    pub int Ping() => 1
+}
+
+test "first" {
+    f = spawn Flaky() on crash restart after 1ms
+    send f.Fail()
+    print(f.Ping())
+}
+
+test "second" {
+    f = spawn Flaky() on crash restart after 1ms
+    send f.Fail()
+    print(f.Ping())
+}
+$ KURZ_TRACE=0 kurz test <root>/numbers.kz
+| test "first" ... ok
+|     1
+|     <time> Error Flaky{chain=<id> branch=<id>}: Kurz.Actor: Flaky#2 crashed: thrown "flaky" at <root>/numbers.kz:3
+| test "second" ... ok
+|     1
+|     <time> Error Flaky{chain=<id> branch=<id>}: Kurz.Actor: Flaky#2 crashed: thrown "flaky" at <root>/numbers.kz:3
+| 2 tests: 2 passed, 0 failed, 0 not run
+//// An error names its file as UTF 8 whatever the locale (CommandTests)
+-- größe ✓.kz
+print(1 + true)
+$ LANG=en_US.ISO-8859-1 LC_ALL=en_US.ISO-8859-1 kurz build "<root>/größe ✓.kz" -o <root>/none
+! <root>/größe ✓.kz:1: type-mismatch: `+` takes no `int` and `bool` (T18, T13)
+? 1
+//// Build ends for a default that builds its own class and its run ends in stack overflow (CommandTests)
+-- self.kz
+class A(int N) {
+    int d = A(N - 1).d
+
+    pub int D() => d
+}
+
+print(A(1).D())
+$ kurz build <root>/self.kz -o <root>/self
++ self
+-- each-other.kz
+class A(int N) {
+    int d = B(N).e
+
+    pub int D() => d
+}
+
+class B(int M) {
+    pub int e = A(M).D()
+}
+
+print(A(1).D())
+$ kurz build <root>/each-other.kz -o <root>/each-other
++ each-other
+//// Build of a program the compiler refuses writes its lines and no executable and exits 1 (CommandTests)
+-- refused.kz
+string s = ""
+raw {
+    print(s.Pointer != null)
+}
+$ kurz build <root>/refused.kz
+! <root>/refused.kz:2: raw-not-allowed: a `raw` block needs the grant `allow raw`, a line of `project.kz` in a folder built as one program (R7)
+? 1
+//// Build of a program the compiler refuses writes its lines and no executable and exits 1 (CommandTests) 2
+-- refused.kz
+mut xs = [1]
+xs.SortBy((mut int x) => x)
+$ kurz build <root>/refused.kz
+! <root>/refused.kz:2: not supported: a `mut` parameter of a lambda (M7)
+? 1
+//// Build of a program the compiler refuses writes its lines and no executable and exits 1 (CommandTests) 3
+-- refused.kz
+extern "C" {
+    int abs(int n)
+}
+
+print(1)
+$ kurz build <root>/refused.kz
+! <root>/refused.kz:1: native-not-allowed: a block of C functions needs the grant `allow native`, a line of `project.kz` in a folder built as one program (R16)
+? 1
+//// Build of a program the compiler refuses writes its lines and no executable and exits 1 (CommandTests) 4
+-- refused.kz
+print(1)
+print(y)
+$ kurz build <root>/refused.kz
+! <root>/refused.kz:2: unknown-name: no `y` is visible here (V10)
+? 1
+//// Build of a program with tests writes an executable that runs its top level code and no test (CommandTests)
+-- built.kz
+print("top")
+
+test "t" {
+    print("in t")
+}
+
+print("after")
+$ kurz build <root>/built.kz -o <root>/built
++ built
+//// Build of a source that is not there is the commands own failure (CommandTests)
+$ kurz build <root>/missing.kz
+! error: the source cannot be read
+!   note: not found: <root>/missing.kz
+!   help: name a Kurz source file that can be read
+? 1
+//// Build refuses to write over its source or a directory (CommandTests)
+-- hello
+print(1)
+$ kurz build <root>/hello
+! error: the executable would be written over its source
+!   note: both are <root>/hello
+!   help: name another output with -o
+? 1
+$ kurz build <root>/hello -o <root>/hello
+! error: the executable would be written over its source
+!   note: both are <root>/hello
+!   help: name another output with -o
+? 1
+$ kurz build <root>/hello -o <root>/dir
++ dir
+$ kurz build <root>/hello -o <root>/missing/out
+! error: the output's directory does not exist
+!   note: <root>/missing is not there
+!   help: name a file in a directory that exists with -o
+? 1
+//// Build run and exec build for the cpu that cpu names native among them (CommandTests)
+-- lanes.kz
+v = Vector128.Create(1, 2, 3, 4)
+if X86.Sse41.IsSupported {
+    print(X86.Sse41.Extract(v, 2))
+} else {
+    print("plain")
+}
+$ kurz build --cpu native <root>/lanes.kz -o <root>/lanes
++ lanes
+$ kurz build --cpu x86-64 <root>/lanes.kz -o <root>/lanes
++ lanes
+$ kurz build --cpu x86-64-v2 <root>/lanes.kz -o <root>/lanes
++ lanes
+$ KURZ_TRACE=0 kurz run --cpu native <root>/lanes.kz
+| 3
+//// Build run and exec build for the cpu that cpu names native among them (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec --release --cpu x86-64-v2 "v = Vector128.Create(1, 2, 3, 4)\nif X86.Sse41.IsSupported {\n    print(X86.Sse41.Extract(v, 2))\n} else {\n    print(\"plain\")\n}\n"
+| 3
+//// Build with timings writes no time for a build that failed (CommandTests)
+-- failed.kz
+print(y)
+$ kurz build --timings <root>/failed.kz
+! <root>/failed.kz:1: unknown-name: no `y` is visible here (V10)
+? 1
+//// Build with timings writes the time of each of its seven phases and their total after the lines of report (CommandTests)
+-- timed.kz
+cache users<int, string> for 5min
+
+print(cached users[1] { "a" })
+$ kurz build --report <root>/timed.kz -o <root>/timed
+| cache users (line 1): key int, value string, bound 10000 entries; a hit copies the value
++ timed
+$ kurz build --timings --report <root>/timed.kz -o <root>/timed
+| cache users (line 1): key int, value string, bound 10000 entries; a hit copies the value
+| read <n> ms
+| lex <n> ms
+| parse <n> ms
+| check and emit <n> ms
+| compile <n> ms
+| link <n> ms
+| total <n> ms
+$ kurz build <root>/timed.kz -o <root>/timed --timings
+| read <n> ms
+| lex <n> ms
+| parse <n> ms
+| check and emit <n> ms
+| compile <n> ms
+| link <n> ms
+| total <n> ms
+//// Build writes the executable beside the source named after it and says nothing (CommandTests)
+-- hello.kz
+print("hello")
+$ kurz build <root>/hello.kz
++ hello
+//// Build writes the line tables into a test build and into a release build where lines says so (CommandTests)
+-- lines.kz
+print(1)
+$ kurz build <root>/lines.kz -o <root>/lines
++ lines
+$ kurz build --lines <root>/lines.kz -o <root>/lines
+$ kurz build --release <root>/lines.kz -o <root>/lines
++ lines
+$ kurz build --release --lines <root>/lines.kz -o <root>/lines
++ lines
+$ kurz build --lines --release <root>/lines.kz -o <root>/lines
+//// Build writes where o says over a file that is there the test build unless release says otherwise (CommandTests)
+-- add.kz
+int Next(int n) => n + 1
+
+print(Next(2147483647))
+-- out
+a file the build writes over
+\
+$ kurz build <root>/add.kz -o <root>/out
++ out
+$ kurz build --release -o <root>/out <root>/add.kz
++ out
+//// Each command that builds takes the counted allocator and its limit (CommandTests)
+-- held.kz
+mut xs = List<long>()
+for i in 0..<1000 {
+    xs.Add(1)
+}
+
+print(xs.Count)
+$ KURZ_TRACE=0 kurz run --allocator counted <root>/held.kz
+| 1000
+$ kurz build --allocator counted --limit 4000 <root>/held.kz -o <root>/held
++ held
+$ KURZ_TRACE=0 kurz run --release --allocator counted <root>/held.kz
+| 1000
+$ kurz build --release --allocator counted --limit 4000 <root>/held.kz -o <root>/held
++ held
+-- tests.kz
+int Fill(int n) {
+    mut xs = List<long>()
+    for i in 0..<n {
+        xs.Add(1)
+    }
+
+    return xs.Count
+}
+
+test "within" {
+    Fill(10)
+    before = Allocator.Held()
+    check Fill(1000) == 1000
+    check Allocator.Held() == before
+    mut xs = List<long>()
+    for i in 0..<1000 {
+        xs.Add(1)
+    }
+
+    check Allocator.Held() - before >= 8000
+    check xs.Count == 1000
+}
+
+test "past" {
+    check Fill(1000000) == 1000000
+}
+$ KURZ_TRACE=0 kurz test --seed 1 --allocator counted --limit 1000000 <root>/tests.kz
+| test "within" ... ok
+| test "past" ... FAILED (seed 1)
+|     callee-crashed "the test's process ended with exit code 1" at <root>/tests.kz:24
+|     error: allocation-failed (1048592 bytes)
+| 2 tests: 1 passed, 1 failed, 0 not run
+! <root>/tests.kz:11: warning: unused-value: nobody takes the value of this call, and it changes nothing else: use the value or take the call out (E9)
+? 1
+$ KURZ_TRACE=0 kurz test --seed 1 --allocator counted <root>/tests.kz
+| test "within" ... ok
+| test "past" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! <root>/tests.kz:11: warning: unused-value: nobody takes the value of this call, and it changes nothing else: use the value or take the call out (E9)
+$ KURZ_TRACE=0 kurz test --release --seed 1 --allocator counted --limit 1000000 <root>/tests.kz
+| test "within" ... ok
+| test "past" ... FAILED (seed 1)
+|     callee-crashed "the test's process ended with exit code 1" at <root>/tests.kz:24
+|     error: allocation-failed (1048592 bytes)
+| 2 tests: 1 passed, 1 failed, 0 not run
+! <root>/tests.kz:11: warning: unused-value: nobody takes the value of this call, and it changes nothing else: use the value or take the call out (E9)
+? 1
+$ KURZ_TRACE=0 kurz test --release --seed 1 --allocator counted <root>/tests.kz
+| test "within" ... ok
+| test "past" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! <root>/tests.kz:11: warning: unused-value: nobody takes the value of this call, and it changes nothing else: use the value or take the call out (E9)
+//// Each command that builds takes the counted allocator and its limit (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec --allocator counted --limit 18446744073709551615 "mut xs = List<long>()\nfor i in 0..<1000 {\n    xs.Add(1)\n}\n\nprint(xs.Count)\n"
+| 1000
+//// Each command that builds takes the counted allocator and its limit (CommandTests) 3
+$ KURZ_TRACE=0 kurz exec --limit 4000 --allocator counted "mut xs = List<long>()\nfor i in 0..<1000 {\n    xs.Add(1)\n}\n\nprint(xs.Count)\n"
+! error: allocation-failed (4112 bytes)
+? 1
+//// Each command that builds takes the counted allocator and its limit (CommandTests) 4
+$ KURZ_TRACE=0 kurz exec --release --allocator counted --limit 18446744073709551615 "mut xs = List<long>()\nfor i in 0..<1000 {\n    xs.Add(1)\n}\n\nprint(xs.Count)\n"
+| 1000
+//// Each command that builds takes the counted allocator and its limit (CommandTests) 5
+$ KURZ_TRACE=0 kurz exec --release --limit 4000 --allocator counted "mut xs = List<long>()\nfor i in 0..<1000 {\n    xs.Add(1)\n}\n\nprint(xs.Count)\n"
+! error: allocation-failed (4112 bytes)
+? 1
+//// Each command that builds takes the fenced allocator (CommandTests)
+-- guards-test.kz
+int Guards() {
+    bytes = File.ReadAll("/proc/self/maps") else {
+        IoError => List<byte>()
+    }
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+    return text.Split(" ---p ").Count - 1
+}
+test "fenced" {
+mut lists = List<List<int>>()
+for i in 0..<200 {
+    lists.Add([i])
+}
+
+print(Guards() >= 200)
+print(lists.Count)
+}
+-- guards.kz
+int Guards() {
+    bytes = File.ReadAll("/proc/self/maps") else {
+        IoError => List<byte>()
+    }
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+    return text.Split(" ---p ").Count - 1
+}
+mut lists = List<List<int>>()
+for i in 0..<200 {
+    lists.Add([i])
+}
+
+print(Guards() >= 200)
+print(lists.Count)
+$ KURZ_TRACE=0 kurz run --allocator fenced <root>/guards.kz
+| true
+| 200
+$ kurz build --allocator fenced <root>/guards.kz -o <root>/guards
++ guards
+$ KURZ_TRACE=0 kurz test --allocator fenced <root>/guards-test.kz
+| test "fenced" ... ok
+|     true
+|     200
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz run <root>/guards.kz
+| false
+| 200
+$ kurz build <root>/guards.kz -o <root>/guards
++ guards
+$ KURZ_TRACE=0 kurz test <root>/guards-test.kz
+| test "fenced" ... ok
+|     false
+|     200
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz run --release --allocator fenced <root>/guards.kz
+| true
+| 200
+$ kurz build --release --allocator fenced <root>/guards.kz -o <root>/guards
++ guards
+$ KURZ_TRACE=0 kurz test --release --allocator fenced <root>/guards-test.kz
+| test "fenced" ... ok
+|     true
+|     200
+| 1 test: 1 passed, 0 failed, 0 not run
+$ KURZ_TRACE=0 kurz run --release <root>/guards.kz
+| false
+| 200
+$ kurz build --release <root>/guards.kz -o <root>/guards
++ guards
+$ KURZ_TRACE=0 kurz test --release <root>/guards-test.kz
+| test "fenced" ... ok
+|     false
+|     200
+| 1 test: 1 passed, 0 failed, 0 not run
+//// Each command that builds takes the fenced allocator (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec --allocator fenced "int Guards() {\n    bytes = File.ReadAll(\"/proc/self/maps\") else {\n        IoError => List<byte>()\n    }\n    text = string.FromUtf8(bytes) else {\n        InvalidUtf8 => \"\"\n    }\n    return text.Split(\" ---p \").Count - 1\n}\nmut lists = List<List<int>>()\nfor i in 0..<200 {\n    lists.Add([i])\n}\n\nprint(Guards() >= 200)\nprint(lists.Count)\n"
+| true
+| 200
+//// Each command that builds takes the fenced allocator (CommandTests) 3
+$ KURZ_TRACE=0 kurz exec "int Guards() {\n    bytes = File.ReadAll(\"/proc/self/maps\") else {\n        IoError => List<byte>()\n    }\n    text = string.FromUtf8(bytes) else {\n        InvalidUtf8 => \"\"\n    }\n    return text.Split(\" ---p \").Count - 1\n}\nmut lists = List<List<int>>()\nfor i in 0..<200 {\n    lists.Add([i])\n}\n\nprint(Guards() >= 200)\nprint(lists.Count)\n"
+| false
+| 200
+//// Each command that builds takes the fenced allocator (CommandTests) 4
+$ KURZ_TRACE=0 kurz exec --release --allocator fenced "int Guards() {\n    bytes = File.ReadAll(\"/proc/self/maps\") else {\n        IoError => List<byte>()\n    }\n    text = string.FromUtf8(bytes) else {\n        InvalidUtf8 => \"\"\n    }\n    return text.Split(\" ---p \").Count - 1\n}\nmut lists = List<List<int>>()\nfor i in 0..<200 {\n    lists.Add([i])\n}\n\nprint(Guards() >= 200)\nprint(lists.Count)\n"
+| true
+| 200
+//// Each command that builds takes the fenced allocator (CommandTests) 5
+$ KURZ_TRACE=0 kurz exec --release "int Guards() {\n    bytes = File.ReadAll(\"/proc/self/maps\") else {\n        IoError => List<byte>()\n    }\n    text = string.FromUtf8(bytes) else {\n        InvalidUtf8 => \"\"\n    }\n    return text.Split(\" ---p \").Count - 1\n}\nmut lists = List<List<int>>()\nfor i in 0..<200 {\n    lists.Add([i])\n}\n\nprint(Guards() >= 200)\nprint(lists.Count)\n"
+| false
+| 200
+//// On linux a home directory that is not there holds the places as dirs takes it (CommandTests)
+$ HOME=<root>/home-not-there kurz exec print(1)
+| 1
+//// Only and exclude stand as often as given and each option of a test once before the file (CommandTests)
+$ kurz test --allow-skips --filter a --format text --only a --exclude a missing.kz
+! error: the source cannot be read
+!   note: not found: missing.kz
+!   help: name a Kurz source file that can be read
+? 1
+//// Only and exclude stand as often as given and each option of a test once before the file (CommandTests) 2
+$ kurz test --only a --only b missing.kz
+! error: the source cannot be read
+!   note: not found: missing.kz
+!   help: name a Kurz source file that can be read
+? 1
+//// Only and exclude stand as often as given and each option of a test once before the file (CommandTests) 3
+$ kurz test --exclude a --exclude b missing.kz
+! error: the source cannot be read
+!   note: not found: missing.kz
+!   help: name a Kurz source file that can be read
+? 1
+//// Run and exec build the program run it with the commands streams and end with its exit code (CommandTests)
+-- add.kz
+int Next(int n) => n + 1
+
+print("next")
+print(Next(2147483647))
+$ KURZ_TRACE=0 kurz run <root>/add.kz
+| next
+! error: overflow at <root>/add.kz:1
+? 1
+$ KURZ_TRACE=0 kurz run --release <root>/add.kz
+| next
+| -2147483648
+//// Run and exec build the program run it with the commands streams and end with its exit code (CommandTests) 2
+$ KURZ_TRACE=0 kurz exec print(1)
+| 1
+//// Run and exec build the program run it with the commands streams and end with its exit code (CommandTests) 3
+$ KURZ_TRACE=0 kurz exec "print(2)\nint Next(int n) => n + 1\nprint(Next(2147483647))"
+| 2
+! error: overflow at exec:2
+? 1
+//// Run and exec build the program run it with the commands streams and end with its exit code (CommandTests) 4
+$ KURZ_TRACE=0 kurz exec --release "int Next(int n) => n + 1\nprint(Next(2147483647))"
+| -2147483648
+//// Run and exec build the program run it with the commands streams and end with its exit code (CommandTests) 5
+$ KURZ_TRACE=0 kurz exec ""
+//// Run and exec give the program the words after the first dashes as they were given (CommandTests)
+-- words.kz
+print(args)
+print(Environment.Args().Count)
+$ KURZ_TRACE=0 kurz run <root>/words.kz -- a -- --release "b c"
+| [a, --, --release, b c]
+| 5
+$ KURZ_TRACE=0 kurz run --release <root>/words.kz --
+| []
+| 1
+$ KURZ_TRACE=0 kurz run <root>/words.kz
+| []
+| 1
+-- named.kz
+print(Environment.Args()[0])
+$ KURZ_TRACE=0 kurz run <root>/named.kz
+| <cache>/kurz/place-<id>/program

@@ -1,0 +1,39 @@
+// expect: output
+// | got 1
+// | got 2
+// | got 3
+// rules: U67
+
+// `Take` waits while the shelf is empty, and its caller with it, until a message put an item there
+actor Shelf {
+    mut List<int> items = []
+
+    pub int Take() when items.Count > 0 {
+        first = items[0]
+        items.RemoveAt(0)
+        return first
+    }
+
+    pub void Put(int item) {
+        items.Add(item)
+    }
+}
+
+actor Taker(Shelf shelf) {
+    pub void Run() {
+        for i in 0..<3 {
+            print("got {shelf.Take()}")
+        }
+    }
+
+    pub void Done() { }
+}
+
+shelf = spawn Shelf()
+taker = spawn Taker(shelf)
+send taker.Run()
+for item in 1..3 {
+    shelf.Put(item)
+}
+
+taker.Done()

@@ -1,0 +1,380 @@
+// The tables of a program's type. A `data` type lists them, `data Shop(Table<Uuid, User> Users)`, and one value of it is made for each run of a block and for
+// each call of `Tables`, whose calls are blocks of their own. So a function that takes the program's type works in both.
+
+// marks the field of a row that is its key
+pub data KeyAttribute : Attribute
+
+// What kept a store from an answer: the disk refused, what stands in the file is not what the store wrote, or somebody put another file in its place. `Gone` is no fault of the disk or the file: the row that a `Ref` names is not there.
+pub enum StoreFault { Disk, Damaged, OtherFile, Gone }
+
+pub data StoreFailed(StoreFault Fault, string Why)
+
+StoreFailed OfDisk(IoError e) => StoreFailed(StoreFault.Disk, "{e}")
+
+// the disk refused a change of the keys that open the file
+StoreFailed OfKeys(IoError e) => StoreFailed(StoreFault.Disk, "the keys of the file may be changed or not, so make this call again: {e}")
+
+// what is damaged and stands on no page that anybody could name is at the page -1
+StoreFailed OfDamage(Damaged d) => StoreFailed(StoreFault.Damaged, d.Page < 0L ? d.Why : "{d.Why} at page {d.Page}")
+
+// Where a worker opens the file at its first block, or a keeper that crashed does so again, and the store's own key does not open it. A store that the disk
+// stopped is no such case: the call after it opens the file again.
+StoreFailed OfStop() => StoreFailed(StoreFault.OtherFile, "the file at the path of this store is not its own any more: does another one stand in its place?")
+
+// Where rows are read and written, by their bytes.
+class Place {
+    // What the code of a query goes over in a block. Outside of one there is none, and `Asked` is the actor that runs the code, `tried` times before which one
+    // was at work for the same caller.
+    pub virtual Inside? Here() => null
+    pub virtual TableWays? Known() => null
+    pub virtual Single Asked(int tried) {
+        throw "no place"
+    }
+
+    pub virtual Bytes | Missing | StoreFailed Get(string table, Bytes key) {
+        throw "no place"
+    }
+
+    // Changes the rows that a query found in this block. Outside of one the actor that runs the query does it, `Single.Change`, and `Lasts` says whether what the
+    // answer stands on is on the disk. Where it is in no more, the query runs again.
+    pub virtual ManySaid | StoreFailed Change(string table, List<RowChange> them) {
+        throw "no block"
+    }
+
+    pub virtual bool | Unsure Lasts(Awaited? once) {
+        throw "no place"
+    }
+
+    // the rows from the key `from` on and before the key `to`, at most so many
+    pub virtual List<Bytes> | StoreFailed Range(string table, Bytes from, Bytes to, bool back, int most) {
+        throw "no place"
+    }
+
+    pub virtual void | Taken | NoSuchRow | StoreFailed | Unsure Put(string table, Bytes key, Bytes row, bool wait) {
+        throw "no place"
+    }
+
+    // whether there was no row with this key, and it is there now
+    pub virtual bool | Taken | NoSuchRow | StoreFailed | Unsure Insert(string table, Bytes key, Bytes row, bool wait) {
+        throw "no place"
+    }
+
+    // whether there was one
+    pub virtual bool | StillUsed | StoreFailed | Unsure Delete(string table, Bytes key, bool wait) {
+        throw "no place"
+    }
+
+    // makes a change of `FieldAdder`
+    pub virtual Reply | StoreFailed | Unsure Add(string table, Bytes key, Bytes change, bool wait) {
+        throw "no place"
+    }
+
+    // writes the row anew where it still is `was`
+    pub virtual void | StoreFailed | Unsure Renew(string table, Bytes key, Bytes was, Bytes row) {
+        throw "no place"
+    }
+
+    pub virtual void | StoreFailed | Unsure Append(string log, Bytes entry, bool wait) {
+        throw "no place"
+    }
+
+    // the entries from this number on, at most so many
+    pub virtual List<Logged> | StoreFailed Entries(string log, ulong from, int most) {
+        throw "no place"
+    }
+
+    pub virtual ulong | StoreFailed LastOf(string log) {
+        throw "no place"
+    }
+
+    pub virtual void | StoreFailed Cut(string log, ulong number, bool wait) {
+        throw "a cut is no part of a block"
+    }
+}
+
+// What the store has of one table: the layouts that its rows were written in, by their numbers, and which of them the program's type has.
+data TableLayouts(List<Bytes> Layouts, int Own)
+
+// The ways from each of these layouts to the program's type, and the number of that type's own one.
+data RowWays(List<Way> Ways, int Own)
+
+RowWays WaysOf(string table, TableLayouts s) {
+    own = LayoutFrom(s.Layouts[s.Own]) else {
+        NoKey n => throw n.Why
+    }
+    mut ways = List<Way>()
+    for bytes in s.Layouts {
+        layout = LayoutFrom(bytes) else {
+            NoKey n => throw n.Why
+        }
+        way = WayTo(layout, own, table, "") else {
+            Misfit m => throw m.Why
+        }
+        ways.Add(way)
+    }
+
+    return RowWays(ways, s.Own)
+}
+
+// The ways of all tables, for one actor, since none of them crosses to another one.
+class TableWays(Map<string, TableLayouts> Of) {
+    mut Map<string, RowWays> ways = Map<string, RowWays>()
+
+    pub RowWays For(string table) {
+        known = ways[table]
+        if known != null {
+            return known
+        }
+
+        // a table that the store has not seen, up to the time that it is opened
+        stored = Of[table]
+        made = stored == null ? RowWays([], 0) : WaysOf(table, stored)
+        ways[table] = made
+        return made
+    }
+}
+
+// Its methods send messages, to read a page or to run a block of their own, and change nothing but the store that the table is of. So each is vouched for: a
+// block calls them on what it was handed, and is refused the tables of outside, whose rows would go in though the block is given up.
+pub data Table<K, V>([Queried] Place On, string Name, RowWays Rows) {
+    // the row with this key
+    pub vouch pure V? | StoreFailed Get(K key) {
+        bytes = On.Get(Name, KeyBytes(key)) else {
+            Missing => return null
+        }
+
+        return Row(bytes)
+    }
+
+    // The row that another one names, which is there as long as that one is. Outside of a block both may be gone since that one was read, and a `Ref` that a
+    // program made of a key may name nobody: then it says `StoreFault.Gone`.
+    pub vouch pure V | StoreFailed Get(Ref<V> at) {
+        bytes = On.Get(Name, KeyBytes(at.Key)) else {
+            Missing => return StoreFailed(StoreFault.Gone, "no row of {Name} has the key that this Ref names: it went after the Ref was read or made, or was never there")
+        }
+
+        return Row(bytes)
+    }
+
+    // The rows whose keys come from `from` on and before `to`, in their order, at most so many: all of them as they stood at one moment.
+    pub vouch pure List<V> | StoreFailed Range(K from, K to, bool back = false, int most = int.MaxValue) {
+        mut rows = List<V>()
+        for bytes in On.Range(Name, KeyBytes(from), KeyBytes(to), back, most) {
+            rows.Add(Row(bytes))
+        }
+
+        return rows
+    }
+
+    V | StoreFailed Row(Bytes bytes) {
+        return RowFrom<V>(bytes, Rows.Ways) else {
+            NoRow n => return StoreFailed(StoreFault.Damaged, "a row of {Name}: {n.Why}")
+        }
+    }
+
+    Bytes Written(V row) => RowBytes(row, Rows.Own, Rows.Ways[Rows.Own])
+
+    // Writes the row, over the one with its key where there is one. In a block `wait` says nothing: the block's own does. It writes nothing where it says
+    // `Taken`, since another row has the value of a field with `[Unique]`, or `NoSuchRow`, since a `Ref` in it names a row that is not there. A table without
+    // such a field has no such case.
+    pub vouch pure void | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) |
+        NoSuchRow when (Table.Uses.Count(t => V.Fields.Count(f => f.Is<Ref<t.V>>() || f.Is<Ref<t.V>?>()) > 0) > 0) |
+        StoreFailed | Unsure Put(V row, bool wait = true) {
+        On.Put(Name, KeyBytes(KeyOf<K, V>(row)), Written(row), wait) else {
+            Taken t => Refused<V>(t)
+            NoSuchRow n => Unnamed<V>(n)
+        }
+    }
+
+    // Writes the row where none has its key, and says whether it did.
+    pub vouch pure bool | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) |
+        NoSuchRow when (Table.Uses.Count(t => V.Fields.Count(f => f.Is<Ref<t.V>>() || f.Is<Ref<t.V>?>()) > 0) > 0) |
+        StoreFailed | Unsure Insert(V row, bool wait = true) {
+        return On.Insert(Name, KeyBytes(KeyOf<K, V>(row)), Written(row), wait) else {
+            Taken t => {
+                Refused<V>(t)
+                return false
+            }
+            NoSuchRow n => {
+                Unnamed<V>(n)
+                return false
+            }
+        }
+    }
+
+    // Takes the row with this key away, and says whether there was one. It takes nothing away where it says `StillUsed`, since a row names it by a `Ref`. A
+    // table whose rows no `Ref` of the program can name has no such case.
+    pub vouch pure bool | StillUsed when (Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<Ref<V>>() || f.Is<Ref<V>?>()) > 0) > 0) |
+        StoreFailed | Unsure Delete(K key, bool wait = true) {
+        return On.Delete(Name, KeyBytes(key), wait) else {
+            StillUsed s => {
+                Stays<V>(s)
+                return false
+            }
+        }
+    }
+
+    // Adds `amount` to the field that has the attribute `A`, as `tx.Items.Add<InStockAttribute>(id, -1, least: 0)` for `[InStock] int Stock`. It says `false`, and
+    // changes nothing, where the sum would be less than `least`, more than `most` or no number of the field's type, and `null` where no row has this key. The
+    // sum is made from the row as it is when the block goes in, so blocks that add to one row do not run again for each other, unless the answer would be
+    // another one there.
+    pub vouch pure bool? | StoreFailed | Unsure Add<A>(K key, long amount, long? least = null, long? most = null, bool wait = true) {
+        at = KeyBytes(key)
+        change = AddingBytes(AddingIn<V, A>(Rows, amount, least, most))
+        while true {
+            answer = On.Add(Name, at, change, wait)
+            match answer {
+                Reply.Done => return true
+                Reply.TooFar => return false
+                Reply.NoRow => return null
+                Reply.OlderRow => { }
+            }
+
+            // An older type of the program wrote it, and the number may stand in another place there. It is written as the type of this program first.
+            was = On.Get(Name, at) else {
+                Missing => return null
+            }
+            On.Renew(Name, at, was, Written(Row(was)))
+        }
+    }
+}
+
+// Hands on that a value is taken, which only a row that has a field with `[Unique]` meets.
+void | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Refused<V>(Taken t) {
+    match V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0 {
+        true => return t
+        false => throw "a value is taken in a table without [Unique]"
+    }
+}
+
+// Hands on that a row is not there, which only a row that has a `Ref` meets.
+void | NoSuchRow when (Table.Uses.Count(t => V.Fields.Count(f => f.Is<Ref<t.V>>() || f.Is<Ref<t.V>?>()) > 0) > 0) Unnamed<V>(NoSuchRow n) {
+    match Table.Uses.Count(t => V.Fields.Count(f => f.Is<Ref<t.V>>() || f.Is<Ref<t.V>?>()) > 0) > 0 {
+        true => return n
+        false => throw "a row is named by one without a Ref"
+    }
+}
+
+// Hands on that a row is named, which only one meets whose type a `Ref` of another row can name.
+void | StillUsed when (Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<Ref<V>>() || f.Is<Ref<V>?>()) > 0) > 0) Stays<V>(StillUsed s) {
+    match Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<Ref<V>>() || f.Is<Ref<V>?>()) > 0) > 0 {
+        true => return s
+        false => throw "a row is named whose type no Ref names"
+    }
+}
+
+// The name of the one field of a row that has `[Key]`, which has the type of its table's keys.
+string KeyName<K, V>() {
+    // in an arm of its own, since an arm for another kind is not compiled: so the text about the type is the one error
+    match V.Kind {
+        TypeKind.Data => return KeyNameOf<K, V>()
+        else => const assert(false, "{V} is no row: a row is a data type")
+    }
+}
+
+string KeyNameOf<K, V>() {
+    const assert(V.Fields.Count(f => f.Has<KeyAttribute>()) > 0, "{V} has no key: write [Key] before the field that is its key")
+    const assert(V.Fields.Count(f => f.Has<KeyAttribute>()) < 2, "{V} has more than one [Key]: a key of several parts is one field of a data type")
+    const assert(V.Fields.Count(f => f.Has<KeyAttribute>()) != 1 || V.Fields.Count(f => f.Has<KeyAttribute>() && f.Is<K>()) == 1, "the key of {V} is no {K}, as its table says")
+    for f in V.Fields {
+        match f.Has<KeyAttribute>() {
+            true => return f.Name
+            false => { }
+        }
+    }
+
+    throw "a row without its key"
+}
+
+K KeyOf<K, V>(V row) {
+    for f in V.Fields {
+        match f.Has<KeyAttribute>() {
+            true => {
+                match f.Is<K>() {
+                    true => return f.Get(row)
+                    false => { }
+                }
+            }
+            false => { }
+        }
+    }
+
+    throw "a row without its key"
+}
+
+// One value of the program's type whose tables are at this place.
+S TablesOf<S>(Place on, TableWays known) {
+    match S.Kind {
+        TypeKind.Data => return S.Make(f => TableOf<f.Type>(on, f.Name, known.For(f.Name)))
+        else => const assert(false, "{S} lists no tables: a data type does, `data Shop(Table<int, User> Users)`")
+    }
+}
+
+T TableOf<T>(Place on, string name, RowWays rows) {
+    match T.Kind {
+        TypeKind.Data => {
+            const assert(T.Fields.Count(f => f.Has<QueriedAttribute>() || f.Has<OfJournalAttribute>()) == 1, "{T} is no table: a type that lists tables has fields of the types Table<K, V> and Journal<T> alone")
+            return T.Make(f => PartOf<f.Type>(on, name, rows))
+        }
+        else => const assert(false, "{T} is no table: a type that lists tables has fields of the types Table<K, V> and Journal<T> alone")
+    }
+}
+
+P PartOf<P>(Place on, string name, RowWays rows) {
+    match P.Kind {
+        TypeKind.String => return name
+        TypeKind.Class => return on
+        TypeKind.Data => return rows
+        // no part of a table; a type that is none has the text of `TableOf` as its one error
+        else => throw "a part of a table that is none"
+    }
+}
+
+// a table that the program's type lists: its name, what its key is, and the layout of its rows
+data TableWanted(string Table, Bytes Key, Bytes Own)
+
+List<TableWanted> WantedBy<S>() {
+    none = TablesOf<S>(Place(), TableWays(Map<string, TableLayouts>()))
+    mut all = List<TableWanted>()
+    // of another kind `TablesOf` says that it lists none
+    match S.Kind {
+        TypeKind.Data => {
+            for f in S.Fields {
+                WantedIn(f.Get(none), mut all)
+            }
+        }
+        else => { }
+    }
+
+    return all
+}
+
+void WantedIn<T>(T t, mut List<TableWanted> all) {
+    match T.Kind {
+        TypeKind.Data => AddWanted(t, mut all)
+        else => { }
+    }
+}
+
+// Adds the table or the journal, by its one marked field; of a type that is neither `TableOf` says so.
+void AddWanted<T>(T t, mut List<TableWanted> all) {
+    for f in T.Fields {
+        match f.Has<QueriedAttribute>() {
+            true => all.Add(WantedAt(t))
+            false => { }
+        }
+        match f.Has<OfJournalAttribute>() {
+            true => all.Add(WantedOf(t))
+            false => { }
+        }
+    }
+}
+
+TableWanted WantedAt<K, V>(Table<K, V> t) {
+    mut key = Bytes()
+    name = KeyName<K, V>().Bytes
+    AddNumber(mut key, ulong(name.Count), 2)
+    key.AddRange(name)
+    key.AddRange(LayoutBytes<K>())
+    return TableWanted(t.Name, key, LayoutBytes<V>())
+}

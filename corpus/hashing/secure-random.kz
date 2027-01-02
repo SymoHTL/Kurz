@@ -1,0 +1,17 @@
+// expect: output
+// | 32 24 0
+// | false
+// | false
+// | a text
+// rules: H11
+
+// a key is a secret, a nonce is plain
+Secret<Bytes> key = SecureRandom.Key(32)
+Bytes nonce = SecureRandom.Bytes(24)
+print("{key.Count} {nonce.Count} {SecureRandom.Bytes(0).Count}")
+print(FixedTime.Equal(key, SecureRandom.Key(32)))
+print(nonce == SecureRandom.Bytes(24))
+match XAesGcm.Decrypt(key, nonce, XAesGcm.Encrypt(key, nonce, "a text".Bytes, Bytes()), Bytes()) {
+    Bytes b => print(string.FromUtf8Lossy(b))
+    Tampered => print("tampered")
+}

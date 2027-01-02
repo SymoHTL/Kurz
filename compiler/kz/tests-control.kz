@@ -1,0 +1,313 @@
+// The conditional, the labels of loops and the value of a `loop` (T40, C11, C12).
+
+test "a conditional reads each side on its branch, and its type is the one a side widens to (T40, T23)" {
+    sides = "n = 3\nl = 4L\nprint(n > 2 ? n : l)\n"
+    check(Verdict(sides) == "ok true")
+    check(Writes(sides, "sext i32"))
+    check(Verdict("n = 3\nprint(n > 2 ? n : 0.5)\n") == "ok true")
+    check(Verdict("n = 3\nprint(n > 2 ? 0.5 : n)\n") == "ok true")
+    check(Verdict("n = 3\nint x = n > 2 ? n : 2.5\nprint(x)\n") == "2 type-mismatch")
+    check(Verdict("n = 3\nprint(n > 2 ?\n    n :\n    \"a\")\n") == "4 type-mismatch")
+    check(Verdict("n = 3\nprint(n ? 1 : 2)\n") == "2 type-mismatch")
+}
+
+test "a side of literals or of `null` takes the type of the other side, whichever stands first (T40, L17, N1, N6)" {
+    check(Verdict("byte b = 5\nprint(b > 2 ? 300 : b)\n") == "2 constant-overflow")
+    check(Verdict("byte b = 5\nprint(b > 2 ? b : 300)\n") == "2 constant-overflow")
+    nullable = "n = 3\ns = n > 2 ? null : \"a\{n}\"\nprint(s ?? \"none\")\n"
+    check(Verdict(nullable) == "ok true")
+    check(Verdict("n = 3\ns = n > 2 ? \"a\{n}\" : null\nprint(s ?? \"none\")\n") == "ok true")
+    check(Verdict("n = 3\ns = n > 2 ? null : null\nprint(s)\n") == "2 type-mismatch")
+}
+
+test "a conditional on the right of `??` is without `null` where both of its sides are, one inside the other too (T40, N4, issue K1108)" {
+    found = "string? Found(int m) => m > 1 ? \"a\" : null\nbyte? Small(int m) => m > 1 ? 4 : null\nn = 1\n"
+    for right in ["n > 0 ? \"b\" : \"c\"", "n > 0 ? (n > 2 ? \"b\" : \"c\") : n > 3 ? \"d\" : \"e\""] {
+        check(Verdict("{found}string x = Found(n) ?? ({right})\nprint(\"\{x}\{Small(n)}\")\n") == "ok true")
+        check(Verdict("{found}x = Found(n) ?? ({right})\nprint(\"\{x ?? \"f\"}\{Small(n)}\")\n") == "5 type-mismatch")
+    }
+
+    for right in ["n > 0 ? \"b\" : null", "n > 0 ? (n > 2 ? \"b\" : Found(2)) : \"c\""] {
+        check(Verdict("{found}x = Found(n) ?? ({right})\nprint(\"\{x ?? \"f\"}\{Small(n)}\")\n") == "ok true")
+        check(Verdict("{found}string x = Found(n) ?? ({right})\nprint(\"\{x}\{Small(n)}\")\n") == "4 nullable-unchecked")
+    }
+
+    check(Verdict("{found}byte x = Small(n) ?? (n > 0 ? 1 : 2)\nprint(\"\{x}\{Found(n)}\")\n") == "ok true")
+    check(Verdict("{found}x = Small(n) ?? (n > 0 ? 1 : 300)\nprint(\"\{x}\{Found(n)}\")\n") == "4 constant-overflow")
+    check(Verdict("{found}x = Found(n) ?? (n > 0 ? \"b\" : 5)\nprint(\"\{x}\{Small(n)}\")\n") == "4 type-mismatch")
+}
+
+test "a `match` on the right of `??` is without `null` where the value of each arm is, a conditional and a `match` in it too (C9, N4, issue K1200)" {
+    found = "string? Found(int m) => m > 1 ? \"a\" : null\nn = 1\n"
+    for right in ["match n \{\n1 => \"b\"\nelse => \"c\"\n}", "(match n \{\n1 => n > 2 ? \"b\" : \"c\"\nelse => match n > 2 \{\ntrue => \"d\"\nfalse => \"e\"\n}\n})", "(n > 2 ? \"b\" : match n \{\n1 => \"c\"\nelse => \"d\"\n})"] {
+        check(Verdict("{found}string x = Found(n) ?? {right}\nprint(x)\n") == "ok true")
+        check(Verdict("{found}x = Found(n) ?? {right}\ny = x ?? \"f\"\nprint(y)\n").EndsWith(" type-mismatch"))
+    }
+
+    for right in ["match n \{\n1 => \"b\"\nelse => null\n}", "(n > 2 ? \"b\" : match n \{\n1 => null\nelse => \"d\"\n})"] {
+        check(Verdict("{found}x = Found(n) ?? {right}\nprint(x ?? \"f\")\n") == "ok true")
+        check(Verdict("{found}string x = Found(n) ?? {right}\nprint(x)\n") == "3 nullable-unchecked")
+    }
+
+    check(Verdict("{found}x = Found(n) ?? match n \{\n1 => \"b\"\nelse => 5\n}\nprint(\"\{x}\")\n") == "5 type-mismatch")
+}
+
+test "a `loop` and a keyword's use on the right of `??` are without `null` where the value of each `break` and of the template is (C11, J11, N4, issue K1200)" {
+    found = "string? Found(int m) => m > 1 ? \"a\" : null\nkeyword pick <int k> \{\n    held = k\n    held > 1 ? \"b\" : \"c\"\n}\nkeyword miss <int k> \{\n    held = k\n    held > 1 ? \"b\" : null\n}\nn = 1\n"
+    for right in ["loop \{\nif n > 2 \{\nbreak \"b\"\n}\nbreak n > 1 ? \"c\" : \"d\"\n}", "loop \{\nbreak loop \{\nbreak \"b\"\n}\n}", "pick n", "(n > 2 ? \"b\" : loop \{\nbreak \"c\"\n})"] {
+        check(Verdict("{found}string x = Found(n) ?? {right}\nprint(x)\n") == "ok true")
+        check(Verdict("{found}x = Found(n) ?? {right}\ny = x ?? \"f\"\nprint(y)\n").EndsWith(" type-mismatch"))
+    }
+
+    // the first `break` that can give `null` decides, whatever those after it give
+    for right in ["loop \{\nif n > 2 \{\nbreak n > 3 ? \"b\" : null\n}\nbreak \"c\"\n}", "loop \{\nif n > 2 \{\nbreak \"b\"\n}\nbreak null\n}", "miss n"] {
+        check(Verdict("{found}x = Found(n) ?? {right}\nprint(x ?? \"f\")\n") == "ok true")
+        check(Verdict("{found}string x = Found(n) ?? {right}\nprint(x)\n").EndsWith(" nullable-unchecked"))
+    }
+}
+
+test "a conditional picks a function of more than one by the type its sides widen to, a real literal beside an integer among them (T40, F13)" {
+    two = "void F(int a) \{\n    print(a)\n}\nvoid F(double a) \{\n    print(a)\n}\nc = args.Count == 0\ni = 3\n"
+    for call in ["F(c ? i : 0.5)", "F(c ? 0.5 : i)"] {
+        check(Writes("{two}{call}\n", "call void @\"f.F.4\"(double "))
+    }
+
+    check(Writes("{two}F(c ? i : 1)\n", "call void @\"f.F.1\"(i32 "))
+}
+
+test "the sides of an argument and the arms of one fit the parameter, picked and inferred by the other arguments (T40, F13, T27, issue K1184)" {
+    nodes = "interface Node \{\nint Kind()\n}\nclass Name(int N) : Node \{\npub int Kind() => N\n}\nclass Truth(bool B) : Node \{\npub int Kind() => 0\n}\n"
+    calls = "int One(Node n) => n.Kind()\nint F(Node n, int m) => m\nint F(Node n, long m) => 1\nint F(Node n) => 2\nint F(Name n) => 3\nT Pick<T>(T a, T b) => b\nint Of<T>(List<T> a, T b) => a.Count\nc = args.Count == 0\nNode node = Name(1)\nprint(node.Kind())\n"
+    for sides in ["c ? Name(1) : Truth(c)", "match c \{\ntrue => Name(1)\nfalse => Truth(c)\n}", "c ? Name(1) : c ? Truth(c) : Name(2)"] {
+        for call in ["One({sides})", "F({sides}, 1)", "F({sides}, 1L)", "Pick(node, {sides}).Kind()", "Pick({sides}, node).Kind()", "Of([{sides}, node], node)", "[node, {sides}].Count"] {
+            check(Verdict("{nodes}{calls}print({call})\n") == "ok true")
+        }
+    }
+
+    // where no other argument decides, or gives the type, the values have none in common
+    for call in ["F(c ? Name(1) : Truth(c))", "Pick(c ? Name(1) : Truth(c), c ? Name(1) : Truth(c))", "[c ? Name(1) : Truth(c)].Count"] {
+        check(Verdict("{nodes}{calls}print({call})\n") == "20 type-mismatch")
+    }
+
+    // a side that does not fit the parameter
+    for call in ["One(c ? Name(1) : 5)", "F(c ? Name(1) : 5, 1)", "Pick(node, c ? Name(1) : 5).Kind()", "[node, c ? Name(1) : 5].Count"] {
+        check(Verdict("{nodes}{calls}print({call})\n") == "20 type-mismatch")
+    }
+
+    // C11, J11: a `loop` and a keyword's use as the argument of the one function of a name and as an item where a list type stands, and a `loop` where the
+    // call picks a function or infers a type and beside other items
+    ways = "loop \{\nif c \{\nbreak Name(1)\n}\nbreak Truth(c)\n}"
+    check(Verdict("{nodes}{calls}print(One({ways}))\n") == "ok true")
+    check(Verdict("{nodes}{calls}List<Node> all = [{ways}]\nprint(all.Count)\n") == "ok true")
+    for call in ["F({ways}, 1)", "Pick(node, {ways}).Kind()", "Pick({ways}, node).Kind()", "[node, {ways}].Count"] {
+        check(Verdict("{nodes}{calls}print({call})\n") == "ok true")
+    }
+
+    // J11: the declaration reads its template with no type around it
+    check(Verdict("{nodes}{calls}keyword either <bool on> \{\non ? Name(1) : Truth(false)\n}\nprint(One(either c))\n") == "21 type-mismatch")
+    small = "keyword pick <bool on> \{\nm = on\nm ? 1 : 2\n}\nbyte Low(byte b) => b\nint Two(byte b, int m) => m\nstring Two(byte b, string m) => m\nc = args.Count == 0\n"
+    check(Verdict("{small}print(Low(pick c))\n") == "ok true")
+    check(Verdict("{small}List<byte> all = [pick c]\nprint(all.Count)\n") == "ok true")
+    check(Verdict("{small}print(Two(pick c, 1))\n") == "ok true")
+
+    check(Verdict("{nodes}{calls}print(F(c ? Name(1) : Truth(c), \"a\"))\n") == "20 type-mismatch")
+    check(Verdict("{nodes}{calls}print([c ? Name(1) : Truth(c), 5, \"a\"].Count)\n") == "20 type-mismatch")
+}
+
+test "two sides whose own type no function takes leave the pick to the other arguments (T40, F13, issue K1184)" {
+    of = "byte Of(byte b, int m) => b\nstring Of(string s, string m) => s\nc = args.Count == 0\n"
+    check(Verdict("{of}print(Of(c ? 1 : 2, 1))\n") == "ok true")
+    check(Verdict("{of}print(Of(match c \{\ntrue => 1\nfalse => 2\n}, 1))\n") == "ok true")
+    check(Verdict("{of}print(Of(c ? 1 : 2, \"a\"))\n") == "4 type-mismatch")
+    check(Verdict("{of}print(Of(c ? 1 : 2, 1.5))\n") == "4 argument-mismatch")
+    both = "byte Of(byte b, int m) => b\nstring Of(string s, int m) => s\nc = args.Count == 0\n"
+    check(Verdict("{both}print(Of(c ? 1 : 2, 1))\n") == "4 argument-mismatch")
+
+    // of two such arguments the one whose own type fits a function beside the others keeps it, on either side; F13 picks among what is left
+    two = "int Of(byte b, int m) => m\nstring Of(byte b, string m) => m\nint Turned(int m, byte b) => m\nstring Turned(string m, byte b) => m\nint Plain(byte b, int m) => m\nstring Plain<P>(byte b, P m) => \"\"\nc = args.Count == 0\n"
+    check(Writes("{two}print(Of(c ? 1 : 2, c ? \"a\" : \"b\"))\n", "call %kz.str @\"f.Of.2\"("))
+    check(Writes("{two}print(Turned(c ? \"a\" : \"b\", c ? 1 : 2))\n", "call %kz.str @\"f.Turned.4\"("))
+    check(Writes("{two}print(Plain(c ? 1 : 2, 5))\n", "call i32 @\"f.Plain.5\"("))
+    check(Verdict("{two}print(Of(c ? 1 : 2, c ? 1.5 : 2.5))\n") == "8 argument-mismatch")
+    nodes = "interface Node \{\nint Kind()\n}\nclass Name(int N) : Node \{\npub int Kind() => N\n}\nclass Truth(bool B) : Node \{\npub int Kind() => 0\n}\n"
+    three = "int Three(Node n, byte b, int m) => m\nstring Three(Node n, byte b, string m) => m\nc = args.Count == 0\n"
+    check(Writes("{nodes}{three}print(Three(c ? Name(1) : Truth(c), c ? 1 : 2, 5))\n", "call i32 @\"f.Three.10\"("))
+
+    // two numbers with no type in common are two such sides, and a literal beside a number is of its type
+    wide = "long Wide(long a, int m) => a\nstring Wide(string a, string m) => a\nc = args.Count == 0\nint i = 3\nuint u = 4\n"
+    check(Verdict("{wide}print(Wide(c ? i : u, 1))\n") == "ok true")
+    check(Verdict("{wide}print(Wide(c ? i : u, \"a\"))\n") == "6 type-mismatch")
+    beside = "long Wide(long a, int m) => a\nstring Wide(string a, string m) => a\nc = args.Count == 0\nint i = 3\n"
+    check(Writes("{beside}print(Wide(c ? i : 1, 1))\n", "call i64 @\"f.Wide.1\"("))
+    check(Verdict("{beside}print(Wide(c ? i : 1, \"a\"))\n") == "5 type-mismatch")
+}
+
+test "each side holds what the condition shows on its branch, and after it holds what both keep (T40, N3)" {
+    find = "string? Find(int n) => n > 0 ? \"a\{n}\" : null\nv = Find(1)\n"
+    check(Verdict("{find}print(v != null ? v.Bytes.Count : 0)\n") == "ok true")
+    check(Verdict("{find}print(v == null ? v.Bytes.Count : 0)\n") == "3 nullable-unchecked")
+    check(Verdict("{find}k = v != null ? 1 : 0\nprint(v.Bytes.Count + k)\n") == "4 nullable-unchecked")
+}
+
+test "a `?` before a `[` on its line starts no conditional, and in a hole the first `:` starts the format (T40, N5, L6)" {
+    check(Verdict("n = 3\nprint((n > 2 ? ([1]) : ([2, 3])).Count)\n") == "ok true")
+    check(Verdict("n = 3\nprint(\"\{n > 2 ? 1 : 2}\")\n") == "2 syntax")
+    check(Verdict("n = 3\nprint(\"\{(n > 2 ? 1 : 2)}\")\n") == "ok true")
+}
+
+test "a conditional is no statement, and a `:` after a statement on its line is `syntax` (T40, L2)" {
+    check(Verdict("n = 7\nn > 5 ? n : 0\n") == "2 syntax")
+    check(Verdict("n = 7\nxs = n > 5 : [2, 3]\nprint(xs.Count)\n") == "2 syntax")
+    check(Verdict("n = 7\nif n > 5 \{\n    n > 5 ? n : 0\n}\n") == "3 syntax")
+    check(Verdict("n = 7\nn > 5\n") == "2 syntax")
+}
+
+test "a `?` before a `[` starts a conditional's list literal where a `:` is left for it, else it is an index (T40, N5)" {
+    n = "n = 7\nList<int>? xs = [4, 5]\n"
+    check(Verdict("n = 7\nxs = n > 5 ? [1] : [2, 3]\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("n = 7\nxs = n > 5 ?[1] : [2, 3]\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("n = 7\nprint(n < 5 ? [1] : n < 8 ? [3] : [2, 3])\n") == "ok true")
+    check(Verdict("n = 7\nprint(n > 5 ? n > 9 ? [1] : [2] : [3])\n") == "ok true")
+    check(Verdict("{n}int x = n > 5 ? xs?[1] ?? 0 : 0\nprint(x)\n") == "ok true")
+    check(Verdict("{n}print(n > 5 ? n > 6 ? xs?[0] : 1 : 2)\n") == "ok true")
+    check(Verdict("List<int>? xs = [4, 5]\nprint(xs?[0] == 4 ? [1] : [2])\n") == "ok true")
+    check(Verdict("n = 7\nxs = n > 5 ? [1] :\n    n > 9 ? [2] :\n    [3]\nprint(xs)\n") == "ok true")
+    check(Verdict("n = 7\nx = n > 5 ? [1]\nprint(x)\n") == "2 type-mismatch")
+    check(Verdict("n = 7\nx = n > 5 ? [1]\ny = n > 5 ? 2 : 3\nprint(x)\nprint(y)\n") == "2 type-mismatch")
+}
+
+test "the collection of a loop is any expression, a `??` and a conditional among them, and none of the two stands at an end of a range (C6, C8, N4, T40)" {
+    m = "List<int>? Maybe(bool b) => b ? [1, 2] : null\n"
+    check(Verdict("{m}for x in Maybe(true) ?? List<int>() \{\n    print(x)\n}\n") == "ok true")
+    check(Verdict("{m}for x in Maybe(false) ??\n    Maybe(true) ?? [4] \{\n    print(x)\n}\n") == "ok true")
+    check(Verdict("xs = [1, 2]\nfor x in xs.Count > 1 ? xs : [3] \{\n    print(x)\n}\n") == "ok true")
+    check(Verdict("Map<int, int>? Maybe(bool b) => b ? Map<int, int>() : null\nfor k, v in Maybe(false) ?? Map<int, int>() \{\n    print(k + v)\n}\n") == "ok true")
+    check(Verdict("n = 3\nfor i in 0..<n + 1 \{\n    print(i)\n}\n") == "ok true")
+    check(Verdict("{m}for x in Maybe(true) \{\n    print(x)\n}\n") == "2 nullable-unchecked")
+    check(Verdict("{m}for x in Maybe(true) ?? 1 \{\n    print(x)\n}\n") == "2 type-mismatch")
+    check(Verdict("a = 1\nfor x in a < 2 \{\n    print(x)\n}\n") == "2 type-mismatch")
+    check(Verdict("n = 3\nfor i in 0..<n ?? 4 \{\n    print(i)\n}\n") == "2 syntax")
+    // a `??`, a conditional and a comparison at the start of a range too
+    check(Verdict("int? a = 1\nfor i in a ?? 0..5 \{\n    print(i)\n}\n") == "2 syntax")
+    check(Verdict("int? a = 1\nfor i in a ?? 0..<5 \{\n    print(i)\n}\n") == "2 syntax")
+    check(Verdict("for i in true ? 1 : 2..3 \{\n    print(i)\n}\n") == "1 syntax")
+    check(Verdict("for i in 1 < 2..3 \{\n    print(i)\n}\n") == "1 syntax")
+}
+
+test "a jump by a label leaves or goes on with the loop that carries it (C12)" {
+    check(Verdict("a: for i in 1..3 \{\n    for k in 1..3 \{\n        if k == i \{\n            continue a\n        }\n        print(k)\n    }\n}\n") == "ok true")
+    check(Verdict("a: for i in 1..3 \{\n    a: while i > 5 \{\n        break\n    }\n}\n") == "2 duplicate-label")
+    check(Verdict("a: for i in 1..2 \{\n    print(i)\n}\na: for i in 1..2 \{\n    print(i)\n}\n") == "ok true")
+    check(Verdict("n = 1\nn: loop \{\n    break\n}\nprint(n)\n") == "2 label-shares-name")
+    check(Verdict("int F() => 1\nF: loop \{\n    break\n}\nprint(F())\n") == "2 label-shares-name")
+    // a variable declared inside a loop whose label has its name: by its value, by its type, a loop's and a pattern's
+    check(Verdict("a: for i in 1..2 \{\n    a = i\n    print(a)\n}\n") == "2 label-shares-name")
+    check(Verdict("a: for i in 1..2 \{\n    int a = i\n    print(a)\n}\n") == "2 label-shares-name")
+    check(Verdict("a: for i in 1..2 \{\n    for a in 1..2 \{\n        print(a + i)\n    }\n}\n") == "2 label-shares-name")
+    check(Verdict("int | string v = 1\na: for i in 1..2 \{\n    match v \{\n        int a => print(a + i)\n        string s => print(s)\n    }\n}\n") == "4 label-shares-name")
+    // the loop's own variable, one after the loop and a lambda's parameter share it with no label around them
+    check(Verdict("a: for a in 1..2 \{\n    print(a)\n}\n") == "ok true")
+    check(Verdict("a: for i in 1..2 \{\n    print(i)\n}\na = 1\nprint(a)\n") == "ok true")
+    check(Verdict("a: for i in 1..2 \{\n    f = (int a) => a + i\n    print(f(1))\n}\n") == "ok true")
+    // from an arm of a postfix `else`
+    of = "data Big\nint | Big Of(int n) \{\n    if n > 1 \{\n        return Big\n    }\n    return n\n}\n"
+    check(Verdict("{of}a: for i in 0..3 \{\n    for k in 0..3 \{\n        print(Of(i + k) else \{ Big => break a })\n    }\n}\n") == "ok true")
+    check(Verdict("{of}a: for i in 0..3 \{\n    for k in 0..3 \{\n        n = Of(i + k) else \{ Big => continue a }\n        print(n)\n    }\n}\n") == "ok true")
+    check(Verdict("loop \{\n    continue up\n}\n") == "2 unknown-label")
+    check(Verdict("a: print(1)\n") == "1 label-not-loop")
+    check(Verdict("x = a: loop \{\n    break a 1\n} + 1\nprint(x)\n") == "1 label-not-loop")
+    check(Verdict("a: for i in 1..3 \{\n    print(i)\n    continue a 5\n}\n") == "3 syntax")
+}
+
+test "the header of a `for` is one expression, in which a range binds less than a shift and more than a comparison (C6, C8, T40, N4)" {
+    lists = "bool on = [1].Count == 1\nxs = [1, 2]\nys = [3]\n"
+    walk = " \{\n    print(x)\n}\n"
+    check(Verdict("{lists}for x in on ? xs : ys{walk}") == "ok true")
+    check(Verdict("xs = [1, 2]\nys = [3]\nfor x in xs.Count > 1 ? xs : ys{walk}") == "ok true")
+    check(Verdict("List<int>? xs = [1]\nfor x in xs ?? [2]{walk}") == "ok true")
+    check(Verdict("for x in 0..<1 << 2{walk}") == "ok true")
+    check(Verdict("for x in 1 << 1..8 >> 1{walk}") == "ok true")
+    check(Verdict("for x in 0..<([1].Count > 0 ? 3 : 5){walk}") == "ok true")
+    // a range under an operator that binds less, whichever end stands beside it
+    check(Verdict("int? n = 1\nfor x in n ?? 1..<4{walk}") == "2 syntax")
+    check(Verdict("{lists}for x in on ? 1 : 2..<4{walk}") == "4 syntax")
+    check(Verdict("for x in 1 | 2..<6{walk}") == "1 syntax")
+    check(Verdict("for x in 0..<3 == 3{walk}") == "1 syntax")
+    check(Verdict("int? n = 1\nfor x in 0..<n ?? 4{walk}") == "2 syntax")
+    // a value that is no list, no range and no map
+    check(Verdict("for x in 1 < 2{walk}") == "1 type-mismatch")
+}
+
+test "a lambda in a loop reaches no loop around it, by a label neither (C7, C12)" {
+    check(Verdict("a: for i in 1..3 \{\n    f = () => \{\n        break a\n    }\n    f()\n}\n") == "3 break-outside-loop")
+}
+
+test "a `while true` ends through a `break` by its label in a loop inside it alone (F3, C12)" {
+    check(Verdict("int F() \{\n    a: while true \{\n        loop \{\n            break a\n        }\n    }\n}\nprint(F())\n") == "1 missing-return")
+    check(Verdict("int F() \{\n    while true \{\n        loop \{\n            break\n        }\n    }\n}\nprint(F())\n") == "ok true")
+}
+
+test "the breaks of a `loop` give its value, of the type around it or of the first of them (C11)" {
+    check(Verdict("mut n = 0\nx = loop \{\n    n = n + 1\n    if n > 3 \{\n        break \"a\{n}\"\n    }\n}\nprint(x)\n") == "ok true")
+    check(Verdict("mut n = 0\ndouble x = loop \{\n    n = n + 1\n    if n > 3 \{\n        break 2.5\n    }\n    break 1\n}\nprint(x)\n") == "ok true")
+    check(Verdict("mut n = 0\nx = loop \{\n    n = n + 1\n    if n > 3 \{\n        break 2.5\n    }\n    break 1\n}\nprint(x)\n") == "7 type-mismatch")
+    check(Verdict("x = loop \{\n    break null\n}\nprint(x)\n") == "2 type-mismatch")
+    check(Verdict("x = loop \{\n    break\n}\nprint(x)\n") == "1 syntax")
+    check(Verdict("mut n = 0\nloop \{\n    n = n + 1\n    if n > 3 \{\n        break 4\n    }\n    break\n}\n") == "7 break-value")
+    check(Verdict("while true \{\n    break 4\n}\n") == "2 break-value")
+}
+
+test "`loop` is a name but before a `\{` outside a header (L12, C11)" {
+    check(Verdict("loop = true\nif loop \{\n    print(1)\n}\nwhile loop \{\n    break\n}\n") == "ok true")
+}
+
+test "a `loop` inside a larger expression gives its value there, and a change in its body of what stands before it is changed-while-held (C11, M7)" {
+    check(Verdict("x = 1 + loop \{\n    break 2\n}\nprint(x)\n") == "ok true")
+    check(Verdict("data Point(int X, string Name)\np = Point(X: loop \{\n    break 4\n}, Name: \"p\")\nprint(p)\nxs = [1, loop \{\n    break 2\n}, 3]\nprint(xs)\n") == "ok true")
+    check(Verdict("outer: for i in 1..3 \{\n    x = i + loop \{\n        if i == 2 \{\n            continue outer\n        }\n\n        break 100\n    }\n    print(x)\n}\n") == "ok true")
+    check(Verdict("x = 1 + loop \{\n    break \"a\"\n}\nprint(x)\n") == "1 type-mismatch")
+    // the count of a list is read before the body runs, and a list a call takes is held
+    grows = "    xs.Add(4)\n    if xs.Count > 5 \{\n        break xs.Count\n    }\n"
+    check(Verdict("mut xs = [3, 1, 2]\nn = xs.Count + loop \{\n{grows}}\nprint(n)\n") == "ok true")
+    check(Verdict("int Size(List<int> a, int b) => a.Count + b\nmut xs = [3, 1, 2]\nn = Size(xs, loop \{\n{grows}})\nprint(n)\n") == "4 changed-while-held")
+}
+
+test "a range of a loop and a call that is a statement stand in parentheses, and a block of C functions on one line (C8, F5, R16)" {
+    check(Verdict("n = 4\nfor i in ((n - 1)..<(n + 2)) \{\n    print(i)\n}\nfor j in (n)..(n + 1) \{\n    print(j)\n}\nfor k in (1..3) \{\n    print(k)\n}\n") == "ok true")
+    check(Verdict("void F() \{\n}\n\n((F()))\n") == "ok true")
+    // M4: so does the place of an assignment
+    place = "data In(int A, int B)\ndata Out(int N, In I)\nmut a = Out(1, In(2, 3))\n"
+    check(Verdict("{place}(a).N = 5\n(a.I).B = 4\n(a).I = In(9, a.I.B)\nprint(a)\n") == "ok true")
+    check(Verdict("{place}(a).N = \"x\"\nprint(a)\n") == "4 type-mismatch")
+    check(Verdict("{place.Replace("mut ", "")}(a).N = 5\nprint(a)\n") == "4 assign-immutable")
+    // but the whole place in parentheses is none (E4)
+    for whole in ["(a) = Out(2, In(2, 3))", "(a.N) = 5", "((a).I.B) = 4"] {
+        check(Verdict("{place}{whole}\nprint(a)\n") == "4 syntax")
+    }
+    check(VerdictWith("extern \"C\" \{ int abs(int n) }\nprint(1)\n", ["native"]) == "ok true")
+    check(VerdictWith("extern \"C\" \{ int abs(int n) }\nprint(abs(-3))\n", ["native"]) == "2 raw-required")
+}
+
+test "a `\{` where a statement starts opens a block of its own, a scope that gives no value (C13)" {
+    check(Verdict("mut n = 1\n\{\n    more = n + 1\n    n = more\n}\n\{\n    more = \"text\"\n    print(more)\n}\n\{ }\nprint(n)\n") == "ok true")
+    check(Verdict("\{\n    more = 1\n    print(more)\n}\nprint(more)\n") == "5 unknown-name")
+    check(Verdict("n = 1\n\{\n    int n = 2\n    print(n)\n}\nprint(n)\n") == "3 redeclared")
+    check(Verdict("int Of(int? n) \{\n    \{\n        if n == null \{\n            return 0\n        }\n    }\n    return n + 1\n}\n\nprint(Of(2))\n") == "ok true")
+    check(Verdict("int Of(int n) \{\n    \{\n        return n\n    }\n}\n\nprint(Of(2))\n") == "ok true")
+    check(Verdict("int Of(int n) \{\n    \{\n        print(n)\n    }\n}\n\nprint(Of(2))\n") == "1 missing-return")
+    check(Verdict("\{\n    break\n}\n") == "2 break-outside-loop")
+    check(Verdict("loop \{\n    \{\n        break\n    }\n}\n") == "ok true")
+    check(Verdict("class Box(int N)\nb = Box(4)\n\{\n    c = Box(5)\n    print(c.N)\n}\nprint(b.N)\n") == "ok true")
+    check(Verdict("x = \{\n    1\n}\nprint(x)\n") == "1 syntax")
+    check(Verdict("outer: \{\n    print(1)\n}\n") == "1 label-not-loop")
+    check(Verdict("\{\n    print(1)\n} else \{\n    print(2)\n}\n") == "3 syntax")
+    check(Verdict("\{ print(1) } print(2)\n") == "1 syntax")
+    // it is no value of an arm either, and ends a template as it ends a block
+    check(Verdict("int | string Of(int n) \{\n    if n > 1 \{\n        return \"big\"\n    }\n    return n\n}\nx = Of(5) else \{\n    string s => \{\n        \{\n            s.Bytes.Count\n        }\n    }\n}\nprint(x)\n") == "10 syntax")
+    check(VerdictWith("keyword twice <block b> \{\n    \{\n        b\n    }\n    \{\n        b\n    }\n}\ntwice \{\n    \{ print(1) }\n}\n", ["keywords"]) == "ok true")
+    // a `\{` on the line behind a header is the header's all the same (C1)
+    check(Verdict("if 1 == 1\n\{\n    print(1)\n}\n") == "1 braces-required")
+    check(Verdict("loop\n\n\{\n    break\n}\n") == "1 braces-required")
+    check(Verdict("x = 1\nparallel\n\{\n    a = 1\n}\nprint(x)\n") == "2 braces-required")
+    check(Verdict("loop = 1\nloop\nprint(loop)\n") == "2 syntax")
+}

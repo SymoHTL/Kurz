@@ -1,0 +1,15 @@
+// expect: output
+// | 210 4 9
+// rules: M12
+
+mut byte b = 200
+b += 10
+
+mut byte wrapped = 250
+wrapped +%= 10
+
+mut byte shifted = 201
+shifted <<= 1
+shifted >>= 4
+
+print("{b} {wrapped} {shifted}")

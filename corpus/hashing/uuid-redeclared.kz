@@ -1,0 +1,6 @@
+// expect: error redeclared at 4
+// rules: H12
+
+data Uuid(ulong Value)
+
+print(1)

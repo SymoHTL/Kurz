@@ -1,0 +1,13 @@
+// expect: error static-mismatch at 6
+// rules: F20
+
+class Counter(mut int Count) {
+    pub int Up() {
+        int More() => Count + 1
+
+        Count = More()
+        return Count
+    }
+}
+
+print(Counter(11).Up())

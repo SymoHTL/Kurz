@@ -1,0 +1,13 @@
+// expect: output
+// | false
+// | true
+// | true
+// rules: D3
+
+// `==` on two values of a union compares their case, then the value of that case (D3)
+int | string a = 1
+int | string b = "1"
+int | string c = 1
+print(a == b)
+print(a == c)
+print(a != b)

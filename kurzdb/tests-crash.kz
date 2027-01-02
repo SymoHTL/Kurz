@@ -1,0 +1,299 @@
+// A commit of the run: how many requests the disk had when it began and when it returned, whether it was forced, and what it holds.
+data Done(int Began, int Ended, bool Force, List<long> Values)
+
+// a force that is under way beside the commits: of the commit whose place is `Of` in the list, begun after so many requests
+data BesideThem(long Commit, int Of, int Began)
+
+// The commits of a run after those `before` it: the first is what the opening found, forced by it. Forces begin after some of them and end after others.
+List<Done> | Stopped | IoError | Damaged Ran(Pages pages, Recorded log, Draws draws, int commits, List<Done> before, int began) {
+    mut done = before
+    done.Add(Done(began, log.All.Count, true, Values(pages)))
+    mut under = List<BesideThem>()
+    for n in 0..<commits {
+        from = log.All.Count
+        force = draws.Below(3) == 0
+        root = Rewritten(pages, draws, pages.Current.Commit + 1L + long(draws.Below(1000)) * 1000L)
+        // a force of its own while the state is being made, which gives the disk the one before it
+        if draws.Below(3) == 0 {
+            ForcedNow(pages, log, mut done)
+        }
+
+        pages.Commit(root, force)
+        done.Add(Done(from, log.All.Count, force, Values(pages)))
+        // and one after it, where the disk has it too
+        if draws.Below(4) == 0 {
+            ForcedNow(pages, log, mut done)
+        }
+
+        // the one that is under way ends here, or goes on beside the next commit, or another one begins, and nobody hears of the first
+        if under.Count > 0 && draws.Below(2) == 0 {
+            EndBeside(pages, log, mut done, under[0])
+            under.Clear()
+        }
+
+        if draws.Below(4) > 0 {
+            commit = pages.BeginForce()
+            if commit >= 0L {
+                under = [BesideThem(commit, done.Count - 1, log.All.Count)]
+            }
+        }
+    }
+
+    return done
+}
+
+void | Stopped | IoError EndBeside(Pages pages, Recorded log, mut List<Done> done, BesideThem b) {
+    log.All.Add(Asked(0L, Bytes(), Since: b.Began))
+    pages.EndForce(b.Commit)
+    of = done[b.Of]
+    done[b.Of] = of.Force ? of : Done(of.Began, log.All.Count, true, of.Values)
+    // where nobody heard of one before it, the store asked for all itself
+    if pages.IsForced(pages.Current.Commit) {
+        ForcedNow(pages, log, mut done)
+    }
+}
+
+// Forces the last commit, whether it was forced or not.
+void | Stopped | IoError ForcedNow(Pages pages, Recorded log, mut List<Done> done) {
+    pages.Force()
+    last = done[done.Count - 1]
+    done[done.Count - 1] = last.Force ? last : Done(last.Began, log.All.Count, true, last.Values)
+}
+
+// Whether what an opening found after `count` requests is a state it may find: no older than the last forced commit that returned, and no
+// younger than the one under way.
+bool Allowed(List<Done> done, int count, List<long> found) {
+    mut oldest = 0
+    for i in 0..<done.Count {
+        if done[i].Force && done[i].Ended <= count {
+            oldest = i
+        }
+    }
+
+    for i in oldest..<done.Count {
+        if done[i].Began <= count && done[i].Values == found {
+            return true
+        }
+    }
+
+    return false
+}
+
+// What an opening of `disk` says against the commits of the run: the empty text where it found a state it may find.
+string | IoError Opened(Bytes disk, List<Done> done, int count, int room) {
+    after = Pages(TestDisk(disk, Recorded()), UsualPage())
+    OpenBy(after, room) else {
+        Damaged d => return "{d.Why} at page {d.Page}"
+        IoError e => return e
+    }
+
+    found = Values(after) else {
+        Damaged d => return "a state with a damaged page {d.Page}"
+        IoError e => return e
+    }
+
+    return Allowed(done, count, found) ? "" : "found {found}"
+}
+
+// What an opening of `disk` says that finds the commit before the last one, whose head is gone here: the state an opening that is cut may leave where the
+// disk did not have the last one for certain. The empty text where there is none before it, or the disk had the last one.
+string | IoError | Damaged BeforeLast(Bytes disk, int room) {
+    last = Pages(TestDisk(disk, Recorded()), UsualPage())
+    OpenBy(last, room)
+    for page in 1..Heads() {
+        mut without = disk
+        Put(mut without, long(page) * long(UsualPage()), Filled(Bytes(), HeadBytes()), 0, HeadBytes())
+        older = Pages(TestDisk(without, Recorded()), UsualPage())
+        OpenBy(older, room) else {
+            IoError e => return e
+            Damaged => continue
+        }
+
+        if older.Current.Commit < last.Current.Commit {
+            return "found {Values(older)}"
+        }
+    }
+
+    return ""
+}
+
+// How much a store puts beside its heads that a seed makes: nothing, so that each commit writes a page of the map and one of the list; as much as takes a few of
+// the pages that a commit turns, or none, so that its commits do now the one and now the other; and as much as a page has room for.
+int BesideBy(uint seed) => seed % 3U == 0U ? 0 : seed % 3U == 1U ? 64 : 2048
+
+// How many disks were opened, how many runs went on from a cut, and the first disk that opened at a state it may not, or the empty text. Then how many forces
+// of the run ended after a write that came behind their begin.
+data Cuts(int Disks, int Again, string Wrong, int Beside = 0)
+
+// Cuts a run of commits after each request, and opens what the power can leave of it: every write since the last force there; each one of them
+// alone lost, alone torn, and every third one lost with the 4 KiB it stands in, but in the making of a file, which loses nothing with them; some of them by a
+// draw; and all of them lost with their 4 KiB.
+// Then it goes on from some of the cuts with a run more, once after the power went, on
+// what it left, and once after the program alone ended, with the writes that no force followed still to lose.
+Cuts | Stopped | IoError | Damaged Cut(uint seed, int commits, int depth, Bytes start, List<Asked> asked, List<Done> before, int room) {
+    log = Recorded()
+    mut held = start
+    for w in asked {
+        log.All.Add(w)
+        Put(mut held, w.At, w.Bytes, 0, w.Bytes.Count)
+    }
+
+    pages = Pages(TestDisk(held, log), UsualPage(), NewRoom: RoomIn(room), MostBeside: BesideBy(seed))
+    OpenBy(pages, room)
+    // the state that this opening may lose, where the disk did not have the one it found for certain
+    older = held.Count == 0 ? "" : BeforeLast(held, room)
+    made = pages.Current.Commit == 0L ? log.All.Count : 0
+    opened = log.All.Count
+    done = Ran(pages, log, Draws(seed), commits, before, asked.Count)
+    mut disks = 0
+    mut again = 0
+    // the place after the last force, and the disk as it was there
+    mut forced = 0
+    mut base = start
+    mut looked = 0
+    for count in asked.Count..log.All.Count {
+        name = "seed {seed}, cut after {count} of {log.All.Count}"
+        while looked < count {
+            if IsForce(log.All[looked]) {
+                since = log.All[looked].Since
+                upto = since < 0 ? looked : since
+                if upto >= forced {
+                    base = Left(base, log.All, upto, forced, -1, false, Draws(0U))
+                    forced = since < 0 ? looked + 1 : since
+                }
+            }
+
+            looked = looked + 1
+        }
+
+        draws = Draws(seed * 1000U + uint(count))
+        // -1 loses none, and `count` some by a draw
+        for lost in forced - 1..count {
+            for torn in [false, true] {
+                disk = Left(base, log.All, count, forced, lost, torn, draws)
+                said = Opened(disk, done, count, room)
+                disks = disks + 1
+                if said != "" {
+                    return Cuts(disks, again, "{name}, {(torn ? "torn" : "lost")} {lost}: {said}")
+                }
+            }
+
+            // every third one, for the test's time, and all of them
+            if count > made && lost >= forced && (lost == count || (count + lost) % 3 == 0) {
+                said = Opened(Wiped(base, log.All, count, forced, lost), done, count, room)
+                disks = disks + 1
+                // an opening that had not returned may lose the state it found, and the one before it stands
+                if said != "" && !(count <= opened && said == older) {
+                    return Cuts(disks, again, "{name}, wiped {lost}: {said}")
+                }
+            }
+        }
+
+        if depth > 0 && draws.Below(6) == 0 {
+            // a force that had not returned where the program ended is none
+            ran = from d in done where d.Began <= count select Done(d.Began, d.Ended, d.Force && d.Ended <= count, d.Values)
+            left = count > made && count % 2 == 0 ? Wiped(base, log.All, count, forced, count) : Left(base, log.All, count, forced, count, true, draws)
+            power = Cut(seed + uint(count), 4, depth - 1, left, [], [], room)
+            ended = Cut(seed + uint(count), 4, depth - 1, start, log.All[0..<count], ran, room)
+            disks = disks + power.Disks + ended.Disks
+            again = again + 2
+            if power.Wrong != "" {
+                return Cuts(disks, again, "{power.Wrong}, on what the power left of {name}")
+            }
+
+            if ended.Wrong != "" {
+                return Cuts(disks, again, "{ended.Wrong}, after the program ended at {name}")
+            }
+        }
+    }
+
+    mut beside = 0
+    for i in asked.Count..<log.All.Count {
+        since = log.All[i].Since
+        beside = beside + (since >= 0 && since < i ? 1 : 0)
+    }
+
+    return Cuts(disks, again, "", beside)
+}
+
+// what the crash runs of a seed say
+Cuts CutBySeed(uint seed, int commits, int depth, int room = 0) => Cut(seed, commits, depth, Bytes(), [], [], room) else {
+    Stopped => Cuts(0, 0, "stopped")
+    Damaged d => Cuts(0, 0, "damaged: page {d.Page}, {d.Why}")
+    IoError e => Cuts(0, 0, "{e}")
+}
+
+// The value of the row 1 that an opening of this disk finds, or -1 where it finds no state.
+int RowIn(Bytes disk) {
+    pages = Pages(TestDisk(disk, Recorded()), UsualPage())
+    pages.Open() else {
+        else => return -1
+    }
+    return OneOf(pages, pages.Hold()) else {
+        else => -1
+    }
+}
+
+// What an opening leaves that is cut after each of its requests, where the power takes the sectors of each write since the last force: the row 1 each time. The
+// disk has one state that is whole, with 2 in that row, and the pages of the other heads are gone, with the note that it has this one.
+List<int> | Stopped | IoError | Damaged OpeningsCut() {
+    made = TestDisk(Bytes(), Recorded())
+    pages = Pages(made, UsualPage(), MostBeside: 0)
+    pages.Open()
+    One(pages, 1, true)
+    One(pages, 2, true)
+    mut base = made.Held
+    for page in 1..Heads() {
+        at = long(page) * long(UsualPage())
+        if at != pages.HeadAt {
+            Put(mut base, at, Filled(Bytes(), UsualPage()), 0, UsualPage())
+        }
+    }
+
+    log = Recorded()
+    opened = Pages(TestDisk(base, log), UsualPage())
+    opened.Open()
+    mut found = List<int>()
+    mut forced = 0
+    for count in 0..log.All.Count {
+        if count > 0 && IsForce(log.All[count - 1]) {
+            base = Left(base, log.All, count - 1, forced, -1, false, Draws(0U))
+            forced = count
+        }
+
+        found.Add(RowIn(Wiped(base, log.All, count, forced, count)))
+    }
+
+    return found
+}
+
+test "an opening that is cut leaves the one state that the disk has" {
+    found = OpeningsCut() else {
+        else => []
+    }
+    check(found.Count >= 3)
+    for value in found {
+        check(value == 2)
+    }
+}
+
+test "a disk cut after any request opens at the last commit that was forced, or at one after it" within 240s { // as the file made shorter in tests-compact.kz
+    mut beside = 0
+    for seed in 1..6 {
+        cuts = CutBySeed(uint(seed), 8, 0)
+        check(cuts.Wrong == "")
+        check(cuts.Disks >= 600)
+        beside = beside + cuts.Beside
+    }
+
+    // forces that others wrote beside
+    check(beside >= 8)
+}
+
+test "a disk that was cut goes on, and is cut again" within 240s { // as the file made shorter in tests-compact.kz
+    cuts = CutBySeed(4U, 2, 1)
+    check(cuts.Wrong == "")
+    check(cuts.Disks >= 7000)
+    // half of them after the power went, and half after the program alone ended
+    check(cuts.Again >= 10)
+}

@@ -1,0 +1,27 @@
+// expect: output
+// | A: int 4
+// | B: 2 items
+// | C: bool true
+// | A: int 5
+// | B: 0 items
+// | C: bool false
+// rules: F13
+
+data Row(int A, List<string> B, bool C)
+
+string Told<V>(V of, int item) => "int {item}"
+string Told<V>(V of, bool item) => "bool {item}"
+string Told<V, I>(V of, List<I> items) => "{items.Count} items"
+
+// in a loop over the fields each pass has a field of its own type, and picks by it
+string All<V, P>(V of, P row) {
+    mut s = ""
+    for f in P.Fields {
+        s = "{s}{f.Name}: {Told(of, f.Get(row))}\n"
+    }
+
+    return s.Trim()
+}
+
+print(All(1, Row(4, ["a", "b"], true)))
+print(All("x", Row(5, [], false)))

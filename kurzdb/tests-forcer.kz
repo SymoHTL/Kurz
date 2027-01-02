@@ -1,0 +1,710 @@
+// The actor that asks the disk for what the keeper wrote: whoever waits for no force goes on beside it.
+
+data Aside(Platter Disk, Keeper Keeper, Forcer Forcer, List<Worker> Workers)
+
+// A handle of a disk that tells another one of each force.
+class ToldDisk(FarDisk On, Platter Told) : Disk {
+    pub Bytes | IoError Read(long at, int count) => On.Read(at, count)
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        On.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        Told.Force()
+        On.Force()
+    }
+
+    pub long | IoError Size() => On.Size()
+
+    pub void | IoError Cut(long at) {
+        On.Cut(at)
+    }
+}
+
+Disk HandleOn(Platter disk, Platter? told) {
+    if told == null {
+        return FarDisk(disk)
+    }
+
+    return ToldDisk(FarDisk(disk), told)
+}
+
+// a store with a forcer, which asks `far` where it is another disk than the keeper's, and whose forces `told` hears of
+Aside AsideOf(int count, Platter? far = null, Platter? told = null) {
+    disk = spawn Platter()
+    keeper = spawn Keeper(() => {
+        disk.Opens()
+        pages = Pages(FarDisk(disk), 512, 0, MostWait: 1h)
+        pages.Open()
+        return pages
+    }, () => Summing())
+    keeper.Open() else {
+        else => throw "the store does not open"
+    }
+    asked = far ?? disk
+    forcer = spawn Forcer(keeper, () => HandleOn(asked, told))
+    mut workers = List<Worker>()
+    for who in 0..<count {
+        workers.Add(spawn Worker(keeper, who, () => {
+            pages = Pages(FarDisk(disk), 512, 65536L)
+            pages.OpenToRead(Plain)
+            return pages
+        }, () => Summing(), forcer))
+    }
+
+    return Aside(disk, keeper, forcer, workers)
+}
+
+// This worker puts 2 in the row 1 and waits for the disk, up to the end of its caller's time: the commit is in the file, and nobody asks for it any more.
+void LeftIn(Aside of, Worker w) {
+    of.Disk.Hold(true)
+    mut ended = "in time"
+    within 200ms {
+        ended = attempt { PutOnDisk(w) } else {
+            Crashed => "crashed"
+        }
+    }
+    check(ended == "crashed")
+    of.Disk.Hold(false)
+}
+
+// Runs one block that waits for the disk, and tells `To` how it ended: a call of this one is answered behind that.
+actor Awaiting(Worker By, Hears To) {
+    // with `disk` once a force more has begun there than `begun`
+    pub void Put(int key, long number, Platter? disk = null, int begun = 0) {
+        while disk != null && disk.Begun() == begun {
+            Environment.Sleep(1ms)
+        }
+
+        said = Said(By, key, number)
+        To.Add(said == "" ? "in" : said)
+    }
+
+    // reads the row, and changes nothing
+    pub void Look(int key) {
+        To.Add("{NumberIn(By, key)}")
+    }
+}
+
+// this worker puts the number in the row and waits for the disk, and what its caller hears comes here
+Hears PutBy(Worker w, int key, long number) {
+    to = spawn Hears()
+    a = spawn Awaiting(w, to)
+    send a.Put(key, number)
+    return to
+}
+
+bool Silent(Hears h) => h.All().Count == 0
+
+string HeardOf(Hears h) {
+    while Silent(h) {
+        Environment.Sleep(1ms)
+    }
+
+    return h.All()[0]
+}
+
+// This worker puts the number in the row and waits for the disk, which is held: gives that back once the disk is at the force.
+Hears HeldPut(Aside of, Worker w, int key, long number) {
+    begun = of.Disk.Begun()
+    of.Disk.Hold(true)
+    to = PutBy(w, key, number)
+    while of.Disk.Begun() == begun {
+        Environment.Sleep(1ms)
+    }
+
+    return to
+}
+
+test "beside a force others read, and what waits for none goes in" within 60s {
+    of = AsideOf(3)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(a, 1, 1L, true)
+    check(Reads(a, 1) == 1L)
+    waits = HeldPut(of, a, 1, 2L)
+
+    // the first block of this worker, which has no state up to then, and one more
+    check(Reads(b, 1) == 1L && Reads(b, 1) == 1L)
+    // a change that does not wait stands on the one that does, and who heard of it sees both
+    Writes(b, 2, 5L)
+    check(Reads(b, 2) == 5L && Reads(b, 1) == 2L && Reads(of.Workers[2], 1) == 2L)
+    check(Silent(waits) && of.Disk.Holds())
+
+    of.Disk.Hold(false)
+    check(HeardOf(waits) == "in")
+    check(Reads(b, 1) == 2L && Reads(b, 2) == 5L)
+}
+
+test "a read sees what the disk has where another change waits for the force after that" within 60s {
+    of = AsideOf(4)
+    Writes(of.Workers[0], 1, 1L, true)
+    first = HeldPut(of, of.Workers[0], 1, 2L)
+    // it goes in beside the force, and waits for one of its own
+    before = ChangesIn()
+    second = PutBy(of.Workers[1], 1, 3L)
+    while NumberSeen(of) < 3L {
+        Environment.Sleep(1ms)
+    }
+
+    check(Reads(of.Workers[2], 1) == 1L && ChangesIn() == before)
+
+    // the second force stays under way: the first one ends in between
+    begun = of.Disk.Begun()
+    of.Disk.HoldAfter(0)
+    of.Disk.Hold(false)
+    check(HeardOf(first) == "in")
+    while of.Disk.Begun() == begun {
+        Environment.Sleep(1ms)
+    }
+
+    check(Reads(of.Workers[2], 1) == 2L && Reads(of.Workers[3], 1) == 2L && Silent(second))
+    of.Disk.Hold(false)
+    check(HeardOf(second) == "in")
+    check(Reads(of.Workers[2], 1) == 3L)
+}
+
+// the number in the row 1 in the newest state, which a block that may change something begins on, and 0 where there is none
+long NumberSeen(Aside of) {
+    begun = of.Keeper.Begin(Seat(98, 0L), null, 0L) else {
+        else => throw "the keeper gives no state"
+    }
+    n = NumberIn(of, begun.Job) else {
+        else => throw "it does not read"
+    }
+    of.Keeper.Free(98) else {
+        Waits => throw "it is busy"
+    }
+    return n
+}
+
+long | IoError | Damaged NumberIn(Aside of, Job job) {
+    pages = Pages(FarDisk(of.Disk), 512, 65536L)
+    pages.OpenToRead(Plain) else {
+        else => throw "it does not open"
+    }
+    b = Reader(pages, Summing()).Begin(job)
+    n = b.In("n").Get(KeyAt(1)) else {
+        Missing => KeyBytes(0L)
+    }
+    b.Drop()
+    return NumberOf(n)
+}
+
+test "those that come while a force is under way share the one after it" within 60s {
+    of = AsideOf(8)
+    Writes(of.Workers[0], 0, 1L, true)
+    forces = of.Disk.Asked().Forces
+    first = HeldPut(of, of.Workers[0], 0, 2L)
+    mut others = List<Hears>()
+    for i in 1..<8 {
+        others.Add(PutBy(of.Workers[i], 1, long(i)))
+        while NumberSeen(of) != long(i) {
+            Environment.Sleep(1ms)
+        }
+    }
+
+    for h in others {
+        check(Silent(h))
+    }
+
+    of.Disk.Hold(false)
+    check(HeardOf(first) == "in")
+    for h in others {
+        check(HeardOf(h) == "in")
+    }
+
+    check(of.Disk.Asked().Forces == forces + 2)
+    check(Reads(of.Workers[0], 1) == 7L)
+}
+
+// what the disk has to have for all that is in by now
+Awaited DueOf(Aside of) {
+    a = of.Keeper.Tick(2h) else {
+        Waits => throw "the keeper is at work"
+    }
+    if a == null {
+        throw "nothing waits"
+    }
+
+    return a
+}
+
+test "who waits for a commit that the disk has hears that while the keeper is at work" within 60s {
+    of = AsideOf(1)
+    Writes(of.Workers[0], 1, 1L)
+    a = DueOf(of)
+    of.Forcer.Force(a) else {
+        else => throw "the disk does not take it"
+    }
+
+    Writes(of.Workers[0], 1, 2L)
+    b = DueOf(of)
+    begun = of.Disk.Begun()
+    of.Disk.Hold(true)
+    asks = spawn AsksKeeper(of.Keeper)
+    send asks.Force(b)
+    while of.Disk.Begun() == begun {
+        Environment.Sleep(1ms)
+    }
+
+    mut said = ""
+    within 5s {
+        said = attempt { ForceBy(of.Forcer, a) } else {
+            Crashed => "crashed"
+        }
+    }
+    check(of.Disk.Holds() && said == "in")
+    of.Disk.Hold(false)
+}
+
+// has the keeper itself ask the disk
+actor AsksKeeper(Keeper Of) {
+    pub void Force(Awaited a) {
+        Of.Force(a, true) else {
+            else => throw "the disk does not take it"
+        }
+    }
+}
+
+string ForceBy(Forcer f, Awaited a) {
+    f.Force(a) else {
+        else => return "not in"
+    }
+
+    return "in"
+}
+
+test "a caller whose time is over in a force takes nobody along" within 60s {
+    of = AsideOf(3)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(a, 1, 1L, true)
+    of.Disk.Hold(true)
+    // another one asks for the disk while the forcer is at the force of this caller
+    other = spawn Hears()
+    waits = spawn Awaiting(of.Workers[2], other)
+    send waits.Put(4, 7L, of.Disk, of.Disk.Begun())
+    mut ended = "in time"
+    within 200ms {
+        ended = attempt { PutOnDisk(a) } else {
+            Crashed => "crashed"
+        }
+    }
+    check(ended == "crashed")
+    // the keeper is the one from the start, and has the change
+    check(Reads(b, 1) == 1L)
+    Writes(b, 2, 5L)
+    check(Reads(b, 1) == 2L && Reads(b, 2) == 5L)
+    check(of.Disk.Asked().Opened == 1)
+
+    // and who asked for the disk in a chain of its own hears of it
+    check(Silent(other))
+    of.Disk.Hold(false)
+    check(HeardOf(other) == "in")
+    Writes(b, 3, 6L, true)
+    check(Reads(a, 1) == 2L && Reads(a, 3) == 6L)
+    check(of.Disk.Asked().Opened == 1)
+}
+
+test "a block that read what another one waits for, and changes nothing, waits for it too" within 60s {
+    of = AsideOf(3)
+    Writes(of.Workers[0], 1, 1L, true)
+    waits = HeldPut(of, of.Workers[0], 1, 2L)
+    heard = spawn Hears()
+    looks = spawn Awaiting(of.Workers[1], heard)
+    send looks.Look(1)
+    // the control: a block that only reads sees what the disk has, and waits for nothing
+    for i in 0..<20 {
+        check(Reads(of.Workers[2], 1) == 1L)
+        Environment.Sleep(1ms)
+    }
+
+    check(Silent(heard))
+    of.Disk.Hold(false)
+    check(HeardOf(heard) == "2" && HeardOf(waits) == "in")
+}
+
+test "a force that the disk refuses leaves the caller in doubt, and all workers with one state" within 60s {
+    mut refused = 0
+    mut after = 0
+    while true {
+        of = AsideOf(2)
+        a = of.Workers[0]
+        b = of.Workers[1]
+        Writes(b, 1, 1L, true)
+        Writes(b, 1, 2L)
+        check(Reads(a, 1) == 2L)
+        of.Disk.Refuse(after, true)
+        said = Said(b, 1, 3L)
+        if !of.Disk.Refused() {
+            check(said == "")
+            break
+        }
+
+        n = Reads(a, 1)
+        check(n == Reads(b, 1) && n >= 1L)
+        // whoever heard that it is in finds it
+        check(said != "" || n == 3L)
+        refused = refused + (said == "unsure" ? 1 : 0)
+        // and the store goes on, by the same actors
+        Writes(b, 1, 4L, true)
+        check(Reads(a, 1) == 4L && Reads(b, 1) == 4L && of.Disk.Asked().Opened == 1)
+        after = after + 1
+    }
+
+    check(after > 2 && refused > 0)
+}
+
+test "where another file has the name of the store, the keeper asks for its own" within 60s {
+    other = spawn Platter()
+    pages = Pages(FarDisk(other), 512, 0)
+    pages.Open() else {
+        else => throw "it does not open"
+    }
+    of = AsideOf(1, other)
+    forces = of.Disk.Asked().Forces
+    asked = other.Asked().Forces
+    for n in 1..3 {
+        Writes(of.Workers[0], 1, long(n), true)
+    }
+
+    check(of.Disk.Asked().Forces == forces + 3 && other.Asked().Forces == asked)
+    // the control: with a handle on the store's own file the disk is asked by that one
+    told = spawn Platter()
+    own = AsideOf(1, told: told)
+    begun = own.Disk.Asked().Forces
+    Writes(own.Workers[0], 1, 1L, true)
+    check(told.Asked().Forces == 1 && own.Disk.Asked().Forces == begun + 1 && Reads(own.Workers[0], 1) == 1L)
+}
+
+// What two keepers one after the other on one disk say of a commit that the first one made, where the second one opened the store before it or after it, and what
+// the same one says once it opened the store again.
+string | Stopped | IoError | Damaged OfOthers() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    anew = Pages(disk, 512)
+    anew.Open()
+    before = KeepingOf(anew, Summing())
+    o = SettledOf(k, RunAt(k, reader, null, 0, "n", 1, 1L, false))
+    once = WaitsFor(o)
+    mut said = "{InAt(before, once)}"
+    after = Pages(disk, 512)
+    after.Open()
+    said = "{said}, {InAt(KeepingOf(after, Summing()), once)}, {InAt(k, once)}"
+
+    // the disk refused a force, and what the store finds again is in
+    last = WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 1, 2L, false)))
+    k.FailForce(last)
+    k.OpenAgain()
+    said = "{said}, {InAt(k, last)}"
+    // a second time after that nobody can say it of the older one
+    k.FailForce(WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 1, 3L, false))))
+    k.OpenAgain()
+    return "{said}, {InAt(k, last)}, {InAt(k, Awaited(last.Life, last.Opening, 99L))}"
+}
+
+Outcome SettledOf(Keeping k, AtKeeper r) => k.Settle(r.Me, r.Commit) else {
+    else => throw "no end"
+}
+
+// what the disk has to have before the caller of this run hears of it
+Awaited WaitsFor(Outcome o) {
+    once = o.Once
+    if once == null {
+        throw "nobody waits"
+    }
+
+    return once
+}
+
+string InAt(Keeping k, Awaited a) {
+    k.Force(a) else {
+        Unsure => return "unsure"
+        NotIn => return "not in"
+        Stopped => return "stopped"
+        IoError e => return "{e}"
+    }
+    return "in"
+}
+
+test "whether a commit is in that waited while the store was opened again" {
+    said = OfOthers() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "not in, unsure, in, in, unsure, not in")
+}
+
+// the commit of the state on which a block begins that changes nothing
+long SeenBy(Keeping k) {
+    begun = k.Begin(Seat(9, 0L), null, 0L, true) else {
+        else => throw "the keeper gives no state"
+    }
+    k.Free(9)
+    return begun.Job.On.View.At.Commit
+}
+
+// Three commits that somebody waits for, a force that begins after the first one, and one that begins after the second one before anybody said how the first
+// one ended: what a reading block sees after each, and what is held at the end. As the second one ends the keeper asks the disk for all.
+string | Stopped | IoError | Damaged TwoUnderWay() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    from = pages.Current.Commit
+    a = WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 1, 1L, false)))
+    first = ForcingOf(k, a)
+    b = WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 2, 2L, false)))
+    second = ForcingOf(k, b)
+    c = WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 3, 3L, false)))
+    mut said = "{SeenBy(k) - from}"
+    said = "{said}, {k.EndForce(first.State)} {SeenBy(k) - from}"
+    said = "{said}, {k.EndForce(second.State)} {SeenBy(k) - from}"
+    said = "{said}, {InAt(k, b)} {SeenBy(k) - from}, {InAt(k, c)} {SeenBy(k) - from}"
+    return "{said}, {pages.Held}"
+}
+
+Forcing ForcingOf(Keeping k, Awaited a) => k.BeginForce(a, true) else {
+    else => throw "no force"
+}
+
+test "a force that begins before the one under way ended takes its place" {
+    said = TwoUnderWay() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "0, false 0, true 3, in 3, in 3, 0")
+}
+
+string EndSaid(Keeping k, Awaited a) {
+    k.EndForce(a) else {
+        Stopped => return "stopped"
+        IoError e => return "refused {e.Code}"
+    }
+    return "in"
+}
+
+// What the keeper says as a force ends beside which its own handle hears that the disk refused one: with one before it of which nobody said how it ended, and
+// without that; then whether it has the commit once it opened the store again.
+string | Stopped | IoError | Damaged HeardLate(bool twice) {
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 512)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    a = WaitsFor(SettledOf(k, RunAt(k, ReaderOn(disk), null, 0, "n", 1, 1L, false)))
+    mut f = ForcingOf(k, a)
+    if twice {
+        f = ForcingOf(k, a)
+    }
+
+    disk.Forces = 0
+    // a mark of the state that the disk has goes there without a force
+    said = "{EndSaid(k, f.State)} {disk.Forces} {pages.IsStopped}"
+    disk.Forces = -1
+    if pages.IsStopped {
+        k.OpenAgain()
+    }
+
+    return "{said}, {InAt(k, a)}"
+}
+
+test "after a force of which nobody said how it ended the keeper hears by its own handle what the disk refused" {
+    for twice in [true, false] {
+        said = HeardLate(twice) else {
+            Stopped => "stopped"
+            IoError e => "{e}"
+            Damaged d => d.Why
+        }
+        check(said == (twice ? "refused 5 -1 true, in" : "in 0 false, in"))
+    }
+}
+
+test "a force that the disk refused after its caller's time was over is told to the next block" within 60s {
+    of = AsideOf(1)
+    w = of.Workers[0]
+    Writes(w, 1, 1L, true)
+    LeftIn(of, w)
+    TickOnce(of.Keeper, 1ms, of.Forcer)
+    // the handle that asks anew has all, and the keeper's hears of the refusal
+    of.Disk.Refuse(1, false)
+    TickOnce(of.Keeper, 1ms, of.Forcer)
+    check(of.Disk.Refused())
+    check(Said(w, 1, 3L) == "refused 5")
+    check(Said(w, 1, 4L) == "" && Reads(w, 1) == 4L)
+}
+
+// what a block hears that reads this row, may change something and does not
+string ReadBy(Worker w, int key) {
+    given = w.Write(tx => {
+        n = tx.In("n").Get(KeyAt(key)) else {
+            Missing => return KeyBytes(-1L)
+        }
+
+        return n
+    }, true) else {
+        IoError e => return "refused {e.Code}"
+        else => return "no reading"
+    }
+    return "{NumberOf(given)}"
+}
+
+test "a force that the disk refuses for a block that changed nothing is told to the next run" within 60s {
+    of = AsideOf(1)
+    w = of.Workers[0]
+    Writes(w, 1, 1L, true)
+    LeftIn(of, w)
+    of.Disk.Refuse(0, false)
+    check(ReadBy(w, 1) == "refused 5" && of.Disk.Refused())
+    // the state that the store found as it was opened again
+    said = ReadBy(w, 1)
+    check(said == "1" || said == "2")
+}
+
+test "what waited for the disk is seen once a change of the keys took it there" within 60s {
+    for adds in [true, false] {
+        disk = spawn Platter()
+        keeper = Locked(disk)
+        if !adds {
+            check(Changed(keeper, true) == "done")
+        }
+
+        forcer = spawn Forcer(keeper, () => FarDisk(disk))
+        w = spawn Worker(keeper, 0, () => {
+            pages = Pages(FarDisk(disk), UsualPage(), 65536L)
+            pages.OpenToRead(KeyOfTests(1))
+            return pages
+        }, () => Summing(), forcer)
+        Writes(w, 1, 1L, true)
+        LeftIn(Aside(disk, keeper, forcer, [w]), w)
+        check(Reads(w, 1) == 1L)
+        check(Changed(keeper, adds) == "done")
+        check(Reads(w, 1) == 2L)
+    }
+}
+
+// What the clock has the disk asked for, call by call, where nobody asks it for a commit that a caller waits for, and what a reading block sees; then the same
+// where each such commit is forced by the call after that, and where it is not and another one came behind it.
+string | Stopped | IoError | Damaged LeftBehind() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512, MostWait: 1h)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    reader = ReaderOn(disk)
+    from = pages.Current.Commit
+    a = WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 1, 1L, false)))
+    mut said = "{k.Tick(1ms) == null} {SeenBy(k) - from}"
+    due = k.Tick(1ms)
+    if due == null {
+        return "{said}, nothing"
+    }
+
+    said = "{said}, {due == a} {InAt(k, due)} {SeenBy(k) - from}"
+    b = WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 2, 2L, false)))
+    said = "{said}, {k.Tick(1ms) == null} {InAt(k, b)} {k.Tick(1ms) == null}"
+    WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 3, 3L, false)))
+    said = "{said}, {k.Tick(1ms) == null}"
+    WaitsFor(SettledOf(k, RunAt(k, reader, null, 0, "n", 4, 4L, false)))
+    return "{said} {k.Tick(1ms) == null} {k.Tick(1ms) == null}"
+}
+
+test "a commit whose caller went is forced by the clock, at its second call" {
+    said = LeftBehind() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "true 0, true in 1, true in true, true false false")
+}
+
+test "what a caller waited for whose time was over is seen once the clock called twice" within 60s {
+    of = AsideOf(2)
+    a = of.Workers[0]
+    b = of.Workers[1]
+    Writes(a, 1, 1L, true)
+    LeftIn(of, a)
+    TickOnce(of.Keeper, 1ms, of.Forcer)
+    check(Reads(b, 1) == 1L)
+    TickOnce(of.Keeper, 1ms, of.Forcer)
+    check(Reads(b, 1) == 2L && Reads(a, 1) == 2L)
+    check(of.Disk.Asked().Opened == 1)
+}
+
+// What a force gives that begins as the head cannot be read, and what it says of the commit then.
+string | Stopped | IoError | Damaged HeadUnread() {
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    pages = Pages(disk, 512)
+    pages.Open()
+    k = KeepingOf(pages, Summing())
+    a = WaitsFor(SettledOf(k, RunAt(k, ReaderOn(disk), null, 0, "n", 1, 1L, false)))
+    // the control: the head is there
+    first = k.BeginForce(a, false) else {
+        else => return "no force"
+    }
+    disk.Reads = 0
+    f = k.BeginForce(a, false) else {
+        else => return "one force"
+    }
+    return "{first.Head == null}, {disk.Reads} {f.State == a} {f.Head == null}, {InAt(k, a)}"
+}
+
+test "a force begins where the head cannot be read, for the handle of the keeper" {
+    said = HeadUnread() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+    }
+    check(said == "false, -1 true true, in")
+}
+
+test "a force of the clock that the disk refuses is told to the block that begins after it, by the forcer too" within 60s {
+    of = AsideOf(1)
+    w = of.Workers[0]
+    Writes(w, 1, 1L, true)
+    Writes(w, 1, 2L)
+    forces = of.Disk.Asked().Forces
+    of.Disk.Refuse(0, false)
+    TickOnce(of.Keeper, 1h, of.Forcer)
+    check(of.Disk.Refused() && of.Disk.Asked().Forces > forces)
+    check(Said(w, 1, 3L) == "refused 5")
+    check(Said(w, 1, 4L) == "" && Reads(w, 1) == 4L)
+    // and one whose callers were told nothing up to then is told to them alone
+    waits = HeldPut(of, w, 1, 5L)
+    of.Disk.Refuse(0, false)
+    of.Disk.Hold(false)
+    check(HeardOf(waits) == "unsure" && of.Disk.Refused())
+    check(Said(w, 1, 6L) == "")
+}
+
+test "a store whose file another name has by now forces that file, and makes none in its place" within 60s {
+    store = HallBy("forced-a.db", 0)
+    Gone("forced-b.db")
+    File.Rename("forced-a.db", "forced-b.db") else {
+        IoError e => throw "{e}"
+    }
+    Fine(() => {
+        store.Tables().People.Put(Person(3, "Cid", 30))
+    })
+    check(!IsFile("forced-a.db") && PeopleOf(store) == "Ann10 Ben20 Cid30")
+
+    // and one that asks for its handle after that, as an actor that began anew
+    check(HandleOn("forced-a.db") == "NotFound" && !IsFile("forced-a.db") && HandleOn("forced-b.db") == "a handle")
+    Gone("forced-b.db")
+}
+
+string HandleOn(string path) {
+    disk = FileToForce(path) else {
+        IoError e => return "{e.Kind}"
+    }
+    disk.Handle.Close() else {
+        IoError e => return "closed: {e}"
+    }
+    return "a handle"
+}

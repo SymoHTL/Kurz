@@ -1,0 +1,79 @@
+// expect: output
+// | 2
+// | 1
+// | 42
+// | true
+// | Order { Number = 5, By = ann }
+// | [number 5]
+// rules: T19, T33
+
+data User(string Id, int Age)
+
+data Order(int Number, string By)
+
+string KeyText<K>(K key) {
+    kind = match K.Kind {
+        TypeKind.String => "text"
+        TypeKind.Int => "number"
+        else => "other"
+    }
+
+    return "{kind} {key}"
+}
+
+data Table<K, T>(string Name, List<string> Keys, List<T> Rows) {
+    pub mut void Put(K key, T row) {
+        mut keys = Keys
+        mut rows = Rows
+        at = IndexOf(key)
+        if at < 0 {
+            keys.Add(KeyText(key))
+            rows.Add(row)
+        } else {
+            rows[at] = row
+        }
+
+        Keys = keys
+        Rows = rows
+    }
+
+    pub T? Get(K key) {
+        at = IndexOf(key)
+        if at < 0 {
+            return null
+        }
+
+        return Rows[at]
+    }
+
+    pub int Count() => Rows.Count
+
+    int IndexOf(K key) {
+        text = KeyText(key)
+        for i in 0..<Keys.Count {
+            if Keys[i] == text {
+                return i
+            }
+        }
+
+        return -1
+    }
+}
+
+data Shop(Table<string, User> Users, Table<int, Order> Orders)
+
+mut shop = Shop(Table<string, User>("users", [], []), Table<int, Order>("orders", [], []))
+shop.Users.Put("ann", User("ann", 41))
+shop.Users.Put("bob", User("bob", 7))
+shop.Users.Put("ann", User("ann", 42))
+shop.Orders.Put(5, Order(5, "ann"))
+print(shop.Users.Count())
+print(shop.Orders.Count())
+found = shop.Users.Get("ann")
+if found != null {
+    print(found.Age)
+}
+
+print(shop.Users.Get("eve") == null)
+print(shop.Orders.Get(5))
+print(shop.Orders.Keys)

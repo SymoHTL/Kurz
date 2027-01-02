@@ -1,0 +1,40 @@
+// expect: output
+// | load 1
+// | not found
+// | load 1
+// | user 1
+// | user 1
+// rules: J16
+
+// a case the body propagates leaves the use as the body's own would, and the cache stores nothing, and a read after it fills the key
+data NotFound
+
+cache users<int, string> for 5min
+
+string | NotFound Load(int id, bool found) {
+    print("load {id}")
+    if !found {
+        return NotFound
+    }
+
+    return "user {id}"
+}
+
+string | NotFound Name(int id, bool found) {
+    return cached users[id] { Load(id, found) }
+}
+
+match Name(1, false) {
+    string n => print(n)
+    NotFound => print("not found")
+}
+
+match Name(1, true) {
+    string n => print(n)
+    NotFound => print("not found")
+}
+
+match Name(1, false) {
+    string n => print(n)
+    NotFound => print("not found")
+}

@@ -1,0 +1,19 @@
+// expect: output
+// | none
+// | hello
+// rules: C9
+
+// after the arm of `null`, the name of `else v` is not null, as every arm after it knows
+void Say(string t) {
+    print(t)
+}
+
+void Show(string? s) {
+    match s {
+        null => print("none")
+        else v => Say(v)
+    }
+}
+
+Show(null)
+Show("hello")

@@ -1,0 +1,20 @@
+// expect: output
+// | true
+// | true
+// rules: S36
+
+// the folder differs from run to run, so that the case prints what holds for each
+Directory.Create("current-directory") else { IoError e => print(e) }
+match Environment.CurrentDirectory {
+    string found => print(File.Exists(Path.Combine(found, "current-directory")) else { IoError => false })
+    IoError e => print(e)
+}
+
+string | IoError Within(string path) {
+    return Path.Combine(Environment.CurrentDirectory, path) // a failure of the read leaves the function, as one of a call does
+}
+
+here = Environment.CurrentDirectory else { IoError => "" }
+logs = Within("logs") else { IoError => "" }
+print(logs == Path.Combine(here, "logs"))
+Directory.Delete("current-directory") else { IoError e => print(e) }

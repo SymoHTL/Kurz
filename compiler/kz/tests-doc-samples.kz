@@ -1,0 +1,162 @@
+// The tests of the samples of documentation (doc-samples.kz), Y19: which blocks of a program's comments are samples, what each is called, what its mark asks,
+// and the program that is built of it.
+
+// The samples of a file, a line each: the line of the fence, the name, and the id or the error of the mark.
+string SampledIn(string text) => SampledOf([Source("a.kz", text.Bytes, "")], false)
+
+string SampledOf(List<Source> sources, bool files) {
+    mut lines = List<string>()
+    for t in SamplesOf(sources, files) {
+        match t.Sample {
+            DocSample s => lines.Add("{s.Line} {t.Written}{(s.Id == "" ? "" : " error {s.Id}")}{(s.Problem == "" ? "" : ": {s.Problem}")}")
+            null => lines.Add("no sample")
+        }
+    }
+
+    return string.Join("\n", lines)
+}
+
+// The names of the samples of a file, without their lines.
+string NamedIn(string text) {
+    mut names = List<string>()
+    for t in SamplesOf([Source("a.kz", text.Bytes, "")], false) {
+        names.Add(t.Name.Substring(0, t.Name.IndexOf(" (line") ?? t.Name.Bytes.Count))
+    }
+
+    return string.Join(", ", names)
+}
+
+string Fenced(string code) => "/// ```\n/// {code.Replace("\n", "\n/// ")}\n/// ```\n"
+
+// The blocks of a comment, a line each: its line, its mark, its text with `|` for a line feed, and whether a line closes it.
+string BlocksIn(string text) {
+    mut lines = List<string>()
+    for comment in DocComments(DocLines(text.Bytes)) {
+        for b in DocBlocks(comment) {
+            lines.Add("{b.Line} [{b.Mark}] {b.Text.Replace("\n", "|")}{(b.Closed ? "" : " open")}")
+        }
+    }
+
+    return string.Join("\n", lines)
+}
+
+test "a line of documentation starts with three slashes, no fourth, and stands in no string (Y19)" {
+    check(BlocksIn("/// ```\n/// a\n/// ```\n") == "1 [] a")
+    check(BlocksIn("//// ```\n//// a\n//// ```\n") == "" && BlocksIn("// ```\n// a\n// ```\n") == "")
+    check(BlocksIn("x = 1 /// ```\n/// a\n/// ```\n") == "3 []  open") // the comment behind code is none, so the last line opens a block
+    check(BlocksIn("t = \"\"\"\n    /// ```\n    /// a\n    /// ```\n    \"\"\"\n") == "")
+    check(BlocksIn("t = \"\"\"\n    /// ```\n    \"\"\"\n/// ```\n/// a\n/// ```\n") == "4 [] a")
+    check(BlocksIn("/// ```\r\n/// a\r\n/// ```\r\n") == "1 [] a")
+    check(BlocksIn("    /// ```\n    ///a\n    ///   b\n    /// ```\n") == "1 [] a|  b") // one space goes, with none there or more
+    check(BlocksIn("/// ```\n/// a\n\n/// b\n/// ```\n") == "1 [] a open\n5 []  open") // a line without `///` cuts a block in two
+}
+
+test "a fence is three or more of one sign, at any depth, up to as many alone on a line (Y19)" {
+    check(BlocksIn("/// ``\n/// a\n/// ``\n") == "" && BlocksIn("/// ~~~ sh\n/// a\n/// ~~~\n") == "1 [sh] a")
+    check(BlocksIn("/// ````\n/// ```\n/// ~~~~\n/// ````\n") == "1 [] ```|~~~~")
+    check(BlocksIn("/// ```\n/// a\n/// ```` \n") == "1 [] a")
+    check(BlocksIn("/// ```\n/// ``` b\n/// ```\n") == "1 [] ``` b") // words behind it close none
+    check(BlocksIn("/// ``` a`b\n/// ```\n/// c\n/// ```\n") == "2 [] c" && BlocksIn("/// ~~~ a`b\n/// c\n/// ~~~\n") == "1 [a`b] c")
+    check(BlocksIn("/// - x\n///\n///     ```\n///     a\n///       b\n///     ```\n") == "3 [] a|  b")
+    check(BlocksIn("/// ```\n///     ```\n///    ```\n") == "1 []     ```") // the end stands at most three deeper
+    check(BlocksIn("/// > ```\n/// > a\n/// > ```\n") == "")
+}
+
+test "the mark of a block names what it asks, and a misspelt `kurz` fails it (Y19)" {
+    f = "/// ```\nint One() => 1\n"
+    check(SampledIn("/// ```\n{f}") == "1 \"One (line 1)\"" && SampledIn("/// ```kurz\n{f}") == "1 \"One (line 1)\"")
+    check(SampledIn("/// ```error unknown-name\n{f}") == "1 \"One (line 1)\" error unknown-name")
+    check(SampledIn("/// ``` kurz,error\tunknown-name \n{f}") == "1 \"One (line 1)\" error unknown-name")
+    check(SampledIn("/// ```text\n{f}") == "" && SampledIn("/// ```sh kurz\n{f}") == "")
+    shape = "is not `kurz`, `error <id>` or `kurz error <id>`"
+    check(SampledIn("/// ```error\n{f}") == "1 \"One (line 1)\": the mark `error` {shape}")
+    check(SampledIn("/// ```kurz ignore\n{f}") == "1 \"One (line 1)\": the mark `kurz ignore` {shape}")
+    check(SampledIn("/// ```error a b\n{f}") == "1 \"One (line 1)\": the mark `error a b` {shape}")
+    check(SampledIn("/// ```kz error syntax\n{f}") == "1 \"One (line 1)\": the mark `kz` is a misspelt `kurz`: write `kurz`, or no mark at all")
+    check(SampledIn("/// ```\nint One() => 1\n").Contains("no line of the comment closes the fence of this sample"))
+    for word in ["Kurz", "KURZ", "kz", "KZ", "kurs", "Kutz", "krz", "urz", "kur", "kurzz", "ckurz", "kuurz", "ukrz", "kruz", "kuzr", "kürz", "KURŽ", "kurzé", "кurz"] {
+        check(IsMisspeltKurz(word))
+    }
+
+    for word in ["", "kurz", "text", "sh", "rust", "kotlin", "kt", "sql", "kql", "krl", "k", "z", "ku", "kuzu", "zurk", "short", "kü", "日本", "kürž"] {
+        check(!IsMisspeltKurz(word))
+    }
+}
+
+test "a sample is named after what its comment documents, and its line (Y19)" {
+    s = Fenced("check true")
+    check(NamedIn("{s}int One() => 1\n") == "One" && NamedIn("{s}// more\n\npub T Same<T>(T a) => a\n") == "Same")
+    check(NamedIn("{s}void | IoError Gone() \{\n}\n") == "Gone" && NamedIn("{s}List<int?> Many() => List<int?>()\n") == "Many")
+    check(NamedIn("{s}data Point(\n    {s.Replace("\n/", "\n    /")}    int X)\n") == "Point, line 5") // a parameter is no member
+    check(NamedIn("{s}enum Color \{\n{s}    Red,\n{s}    Green, Blue\n}\n") == "Color, Color.Red, Color.Green")
+    check(NamedIn("{s}cache squares<int, int> for 5min max 10\n") == "squares" && NamedIn("{s}union Figure(Circle, Square)\n") == "Figure")
+    check(NamedIn("{s}print(1)\n") == "line 1" && NamedIn("{s}x = 1\n") == "line 1" && NamedIn("{s}test \"a\" \{\n}\n") == "line 1" && NamedIn(s) == "line 1")
+    members = "class User \{\n{s}    pub string Name\n{s}    pub User(string name) \{\n        Name = name\n    }\n{s}    mut int count = 0\n{s}    pub T Of<T>(T x) => x\n{s}    pub int Half => count / 2\n"
+    check(NamedIn("{members}{s}    pub int Count() \{\n{s}        return count\n    }\n}\n") == "User.Name, User.User, User.count, User.Of, User.Half, User.Count, line 28")
+    check(NamedIn("class Disc \{\n}\n\n{s}impl Shape for Disc \{\n{s}    pub int Area() => 1\n}\n") == "Disc, Disc.Area")
+    check(NamedIn("int Two() \{\n{s}    return 2\n}\n") == "line 2")
+}
+
+test "the samples come in the order of the files, each after its file where several can hold one (Y19)" {
+    a = Source("lib.kz", "{Fenced("check true")}int One() => 1\n".Bytes, "")
+    b = Source("main.kz", "print(1)\n\n{Fenced("check true")}int Two() => 2\n".Bytes, "")
+    library = Source("std/std.kz", "{Fenced("check true")}int Three() => 3\n".Bytes, Std())
+    check(SampledOf([a, b, library], true) == "1 lib.kz: \"One (line 1)\"\n3 main.kz: \"Two (line 3)\"") // no sample of the library runs
+    check(SampledOf([a, b, library], false) == "1 \"One (line 1)\"\n3 \"Two (line 3)\"")
+}
+
+// The files of a sample's program, each behind the place of the file whose `use` lines it sees, `~` for a space, and what is refused.
+string ProgramOf(string text) {
+    sources = [Source("a.kz", text.Bytes, ""), Source("b/b.kz", "pub int Three() => 3\n".Bytes, "", "b")]
+    match SamplesOf(sources, false)[0].Sample {
+        DocSample s => {
+            built = SampledProgram(SampleWorkOf(sources, List<RunEntry>(), Granted(), Unbuilt(), false, 1u), s)
+            mut lines = List<string>()
+            for source in built.Sources {
+                lines.Add("== {source.Uses} {string.FromUtf8Lossy(source.Text).Replace(" ", "~")}")
+            }
+
+            for r in built.Refused {
+                lines.Add(r.Line)
+            }
+
+            return string.Join("\n", lines)
+        }
+        null => return "no sample"
+    }
+}
+
+test "a sample is built with the files of its program without their tests, its lines where the file has them (Y19)" {
+    file = "{Fenced("x = One()\ncheck x == 1")}int One() => 1\n\ntest \"t\" \{\n    check One() == 1\n}\n"
+    check(ProgramOf(file) == "== -1 ///~```\n///~x~=~One()\n///~check~x~==~1\n///~```\nint~One()~=>~1\n\n~~~~~~~~~~\n~~~~~~~~~~~~~~~~~~~~\n~\n\n== -1 pub~int~Three()~=>~3\n\n== 0 \ntest~\"One~(line~1)\"~\{~x~=~One()\ncheck~x~==~1\n}\n")
+    split = ProgramOf(Fenced("x = Two(1)\nuse b\nint Two(int n) \{\n    return n\n}\ncheck x == 1"))
+    declared = "== 0 \n~~~~~~~~~~\nuse~b\nint~Two(int~n)~\{\n~~~~return~n\n}\n~~~~~~~~~~~~\n" // what it declares and its `use` lines, behind those of its file
+    check(split.EndsWith("{declared}== 2 \ntest~\"line~1\"~\{~x~=~Two(1)\n~~~~~\n~~~~~~~~~~~~~~~~\n~~~~~~~~~~~~\n~\ncheck~x~==~1\n}\n"))
+    check(ProgramOf(Fenced("int Two() => 2")).EndsWith("test~\"line~1\"~\{~\n}\n")) // no statement: a test that does nothing
+    check(ProgramOf(Fenced("if \{")).EndsWith("== 0 \nif~\{")) // what cannot be read is built as it stands, for its error
+}
+
+test "a test, a value for the run, a `mock` and a snapshot in a sample are refused at their lines (Y9, Y15, Y19, Y20)" {
+    check(ProgramOf(Fenced("test \"t\" \{\n}")).EndsWith("a.kz:2: syntax: a sample of documentation is a test itself: write the statements of the `test` without it (Y19)"))
+    check(ProgramOf(Fenced("check true\nper run int n = 1")).EndsWith("a.kz:3: syntax: a sample of documentation is a test itself: `per run` stands at the top level of a file (Y19)"))
+    check(ProgramOf(Fenced("mock A with B\ncheck true")).EndsWith("a.kz:2: syntax: `mock X with Y` stands in a `test` block, and in no sample of documentation (Y9, Y19)"))
+    check(!ProgramOf(Fenced("check true\nmock A with B")).Contains("in no sample of documentation")) // behind a statement it is what it is in a test
+    sample = DocSample("a.kz", 1, "line 1", "", "", "")
+    wrong = Refusal(3, "unknown-name", "a.kz:3: unknown-name: no `x` is visible here (V10)")
+    program = SampleProgram(List<Source>(), 1, [SampleRefusal(sample, 2, "syntax", "two")], [4, 5], null)
+    mut seen = List<string>()
+    for r in SampleRefusals(sample, program, [wrong, wrong, Refusal(5, "snapshot-outside", "a.kz:5: snapshot-outside: there")]) {
+        seen.Add("{r.Own} {r.Id}")
+    }
+
+    check(string.Join(", ", seen) == "2 syntax, 3 unknown-name, 4 snapshot-outside, 5 snapshot-outside")
+}
+
+test "a sample whose errors come of the rules of samples is told what to change (Y15, Y19)" {
+    name = Refusal(3, "unknown-name", "a.kz:3: unknown-name: no `config` is visible here (V10)")
+    text = Refusal(4, "syntax", "a.kz:4: syntax: expected an expression")
+    value = "help: `config` is a value for the run (`per run`), which the tests read and a sample does not"
+    language = "help: a block that is no Kurz carries the name of its language after the fence, as in ```text"
+    check(string.Join("\n", SampleHelp(["config", "other"], [name, name])) == value && SampleHelp(["conf"], [name]).Count == 0)
+    check(string.Join("\n", SampleHelp(["config"], [text, name, text])) == "{value}\n{language}")
+}

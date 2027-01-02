@@ -1,0 +1,114 @@
+// ---- the build of `test --fuzz` (chapter 20, Y26) --------------------------------------------------------------------------
+//
+// As the C# compiler's `Emitter.Fuzz.cs` has it: clang puts a counter of eight bits at each edge of the program's functions, which the search of the runtime
+// reads after each input, and the literals of the source are among the values it tries. The runtime and the library stand in an object that was compiled
+// without counters, so that the code of the program alone counts here, where the C# compiler counts that of `std/` too, and takes its literals too.
+
+// What the source of the program holds as literals, each once, in their order: the numbers, as an `i64` of the IR is written, characters among them, and the texts.
+data Fuzzing(List<string> Numbers, List<string> Texts)
+
+Fuzzing NothingFuzzed() => Fuzzing(List<string>(), List<string>())
+
+// The literals of the tokens: a value is compared with one that practically no draw meets, and no count says how near it is. 0, 1 and the empty text, which the
+// first inputs hold, are left out, a number with a fraction, and the name of a test; one with a `-` before it stands there with both signs.
+Fuzzing LiteralsOf(List<Token> tokens) {
+    mut numbers = List<string>()
+    mut texts = List<string>()
+    mut met = Map<string, int>()
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        mut given = List<string>()
+        if t.Kind == Tk.Char {
+            given.Add(t.Text)
+        } else if t.Kind == Tk.Number {
+            n = NumberOf(t, false)
+            if n.Digits == "" {
+                past = ulong.Parse(n.Past) else {
+                    ParseError => ulong(n.Value)
+                }
+                given.Add(SignedText(past))
+                if n.Past == "" && i > 0 && IsSign(tokens[i - 1], "-") {
+                    given.Add("{0 - n.Value}")
+                }
+            }
+        } else if t.Kind == Tk.Text && t.Text != "" && !(i > 0 && IsWord(tokens[i - 1], "test")) && !met.ContainsKey("text {t.Text}") {
+            met["text {t.Text}"] = 1
+            texts.Add(t.Text)
+        }
+
+        for number in given {
+            if number != "0" && number != "1" && !met.ContainsKey(number) {
+                met[number] = 1
+                numbers.Add(number)
+            }
+        }
+    }
+
+    return Fuzzing(numbers, texts)
+}
+
+// The attribute of a function of the program that counts: LLVM keeps each condition of the source a branch in an optimised build too (`optforfuzzing`, which
+// clang gives a function under `-fsanitize=fuzzer`), so that an input that meets the first of two is new code. "" in any other build.
+string Searched(Emit e) => e.Rt.Fuzz == null || e.Files[PartAt(e.Files, e.Here)].Std ? "" : " optforfuzzing"
+
+// The start of a definition, which says that clang gives the function no counter where it is none of the source's (Searched): what the emitter writes of its
+// own, and the loops of the search, would count as new code.
+string Uncounted(Emit e, string header) {
+    if e.Rt.Fuzz == null || header.Contains(" optforfuzzing") {
+        return header
+    }
+
+    at = header.IndexOf(" !dbg ") ?? header.Bytes.Count - 2
+    return "{header.Substring(0, at)} nosanitize_coverage{After(header, at)}"
+}
+
+// The runtime's text where it is joined to the program's module and not linked as an object: none of its functions counts.
+Bytes UncountedText(Bytes ir) => string.FromUtf8Lossy(ir).Replace(" uwtable", " nosanitize_coverage uwtable").Bytes
+
+// The words clang takes for the counters, for each edge one of eight bits, without the call at each comparison (`trace-cmp`), as cargo-fuzz has rustc put them in.
+List<string> CounterWords() => ["-fsanitize-coverage=inline-8bit-counters"]
+
+// The word that keeps those out of the link, where they add the runtime of a sanitizer with its handlers of signals.
+string UnlinkedWord() => "-fno-sanitize-link-runtime"
+
+// Before the search starts, it is told where the counters and the literals stand. What clang leaves to the program is the function the start gives the counters
+// to (its documentation, "SanitizerCoverage"); on Windows also the two symbols around them, in sections of the names before and after theirs, as compiler-rt's
+// `sanitizer_coverage_win_sections.cpp` has them, the first eight bytes long, where the linker of Linux makes them itself.
+void CountersSaid(Emit e, Fuzzing literals) {
+    Global(e, "@kz.fuzz.counters = internal global [2 x ptr] zeroinitializer, align 8\n")
+    if e.Rt.Windows {
+        for line in [".section .SCOV$CA,\"dw\"", ".globl __start___sancov_cntrs", ".p2align 3", "__start___sancov_cntrs:", ".quad 0", ".section .SCOV$CZ,\"dw\"", ".globl __stop___sancov_cntrs", "__stop___sancov_cntrs:", ".byte 0", ".text"] {
+            Global(e, "module asm \"{Escaped(line)}\"\n")
+        }
+    }
+
+    e.CountAt[CountersKey()] = e.Others.Count
+    e.Others.Add(CountersKey())
+    mut numbers = List<string>()
+    for number in literals.Numbers {
+        numbers.Add("i64 {number}")
+    }
+
+    mut texts = List<string>()
+    for text in literals.Texts {
+        texts.Add("%kz.str {Constant(e, text)}")
+    }
+
+    Global(e, "@kz.fuzz.numbers = internal constant [{numbers.Count} x i64] [{string.Join(", ", numbers)}], align 8\n")
+    Global(e, "@kz.fuzz.texts = internal constant [{texts.Count} x %kz.str] [{string.Join(", ", texts)}], align 8\n")
+    // the count of the program's own and that of all, which are the same here
+    Global(e, "@kz.fuzz.constants = internal constant \{ i64, i64, ptr, i64, i64, ptr } \{ i64 {numbers.Count}, i64 {numbers.Count}, ptr @kz.fuzz.numbers, i64 {texts.Count}, i64 {texts.Count}, ptr @kz.fuzz.texts }, align 8\n")
+    first = Got(e, "load ptr, ptr @kz.fuzz.counters")
+    end = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr @kz.fuzz.counters, i64 8")}")
+    Line(e, "  call void {Fn(e, "rt.common.FuzzCounted.")}(ptr {InputState()}, ptr {first}, ptr {end}, ptr @kz.fuzz.constants)")
+}
+
+string CountersKey() => "input.counters"
+
+// The function the start of the program gives the first counter and the end of them.
+void CountersBody(Emit e) {
+    Line(e, "  store ptr %a0, ptr @kz.fuzz.counters")
+    Line(e, "  store ptr %a1, ptr {Got(e, "getelementptr i8, ptr @kz.fuzz.counters, i64 8")}")
+    Line(e, "  ret void")
+    Close(e, "define void @__sanitizer_cov_8bit_counters_init(ptr %a0, ptr %a1) \{")
+}

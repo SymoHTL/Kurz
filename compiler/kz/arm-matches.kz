@@ -1,0 +1,197 @@
+// ---- a `match` that opens an arm of a postfix `else` (O5, C9) ------------------------------------------------------------------
+
+// O5, C9: a `match` that opens an arm of a postfix `else`, or an arm of such a `match`. Where an arm of it gives a value, an expression or a
+// call, one of `print` among them, it is a `match` used as a value, else a statement, as the C# parser's `GivesValue` tells them apart; an
+// arm that is a block or another statement gives none, whatever it holds.
+Stmt | Fail ParseOpening(Cursor c) {
+    word = Take(c)
+    subject = ParseHeader(c)
+    arms = ParseArms(c, word.Line, 3)
+    mut gives = false
+    mut valued = List<MatchArm>()
+    for arm in arms {
+        made = AsValue(arm)
+        gives = gives || (!made.Braced && made.Body.Items.Count == 0 && !UseExits(made.Result))
+        valued.Add(made)
+    }
+
+    if gives {
+        return Gives(word.Line, MatchExpr(word.Line, subject, valued), false)
+    }
+
+    return AsStatement(MatchExpr(word.Line, subject, arms))
+}
+
+// S23, J11: whether a value is the use of a keyword whose statements end in a call of `Environment.Exit`, after which no path goes on, so that
+// the arm it stands in gives no value.
+bool UseExits(Expr x) {
+    mut last = x
+    mut uses = 0
+    mut exits = false
+    mut inside = true
+    while inside {
+        inside = false
+        match last {
+            KeywordValue k => {
+                last = k.Last
+                uses = uses + 1
+                inside = true
+            }
+            Call c => exits = uses > 0 && IsExit(c)
+            else => exits = false
+        }
+    }
+
+    return exits
+}
+
+// O5: an arm whose body is a call alone, written with no braces, as one whose value is the call's.
+MatchArm AsValue(MatchArm arm) {
+    if arm.Braced || arm.Body.Items.Count != 1 {
+        return arm
+    }
+
+    mut Expr given = arm.Result
+    mut gives = false
+    match arm.Body.Items[0] {
+        Run r => {
+            gives = r.Target.Callee != "check" && !IsSignatureWord(r.Target.Callee) && r.Target.Callee != "advance " && r.Target.Callee != SnapshotWord() && r.Target.Callee != MockWord() && r.Target.Callee != "const assert"
+            given = r.Target
+        }
+        Print p => {
+            gives = true
+            given = Call(p.Line, p.Fd == 2 ? "eprint" : "print", [p.Value])
+        }
+        Handle h => {
+            gives = true
+            given = h.Value
+        }
+        else => gives = false
+    }
+
+    if !gives {
+        return arm
+    }
+
+    return arm with { Body = Block(List<Stmt>()), Result = given, Gives = StatementNumber(arm.Body.Items[0]) }
+}
+
+// O5, O10: the `match` of an arm after a call with a `void` success, which is a statement whatever its arms give (AsValue, the other way
+// round); a value alone, which is no statement, is not read.
+MatchStmt | Fail AsStatement(MatchExpr m) {
+    mut arms = List<MatchArm>()
+    for arm in m.Arms {
+        if arm.Braced || arm.Body.Items.Count > 0 {
+            arms.Add(arm)
+        } else {
+            done = Stood(arm.Result, arm.Line)
+            arms.Add(arm with { Body = Block([WithNumber(done, arm.Gives)]) })
+        }
+    }
+
+    return MatchStmt(m.Line, m.Subject, arms)
+}
+
+// The statement a call, a call with its postfix `else` or a `match` is where it stands alone; another value is none, `syntax` where it is
+// emitted (F5, EmitGives).
+Stmt | Fail Stood(Expr x, int line) {
+    match x {
+        MatchExpr m => return AsStatement(m)
+        Rescue r => return Handle(r.Line, r)
+        Endless l => return While(l.Line, Truth(l.Line, true), Block(l.Body, Counted: l.Counted), l.Label, 1)
+        KeywordValue k => return StoodUse(k, line)
+        Call c => {
+            if c.Callee == "print" || c.Callee == "eprint" {
+                return Print(c.Line, c.Args[0], c.Callee == "eprint" ? 2 : 1)
+            }
+
+            if MakesValue(c.Callee) {
+                return Gives(line, x, true)
+            }
+
+            return Run(c.Line, c)
+        }
+        else => return Gives(line, x, true)
+    }
+}
+
+// J11, J8: a use whose value nothing takes, the statements of its template. The value of one is the use its template ends in, to 64 inside
+// one another, so they are read in a loop and not each in a frame of its own, which a small stack does not hold.
+Stmt | Fail StoodUse(KeywordValue outer, int line) {
+    mut uses = [outer.Use]
+    mut counted = [outer.Counted]
+    mut last = outer.Last
+    mut nested = true
+    while nested {
+        nested = false
+        match last {
+            KeywordValue inner => {
+                uses.Add(inner.Use)
+                counted.Add(inner.Counted)
+                last = inner.Last
+                nested = true
+            }
+            else => nested = false
+        }
+    }
+
+    mut done = Stood(last, line)
+    for i in 0..<uses.Count {
+        at = uses.Count - 1 - i
+        held = uses[at]
+        mut items = List<Stmt>()
+        items.AddRange(held.Body.Items)
+        items.Add(WithNumber(done, counted[at]))
+        done = held with { Body = Block(items) }
+    }
+
+    return done
+}
+
+// F5: whether the name is one of those under which the tree holds a value that is no call: a list of items, an item, a part, a changed copy, a
+// conversion, and the reference a `spawn` gives.
+bool MakesValue(string callee) => callee.StartsWith("[") || IsWith(callee) || callee.StartsWith("as ") || callee.StartsWith("spawn ")
+
+// F5, J14: the statements of an arm that gives no value, where the value on its own the parser took as the one the arm gives is no statement.
+Block | Fail Standing(Block b) {
+    mut items = List<Stmt>()
+    for s in b.Items {
+        match s {
+            Gives g => {
+                done = Stood(g.Value, g.Line)
+                items.Add(WithNumber(done, g.Counted))
+            }
+            else => items.Add(s)
+        }
+    }
+
+    return Block(items, Counted: b.Counted)
+}
+
+// C9: every arm of a `match` that opens an arm of `else` and gives a value is a value or a `throw` with one; one arm that is a block or a
+// statement is `syntax` at its line, and of more of them this compiler names the first.
+void | Fail ArmsGive(Expr x) {
+    mut arms = List<MatchArm>()
+    match x {
+        MatchExpr m => arms = m.Arms
+        else => return
+    }
+
+    for arm in arms {
+        if (arm.Braced || arm.Body.Items.Count > 0) && (arm.Braced || !Throws(arm.Body.Items[0])) {
+            return Fail(arm.Line, "syntax", "an arm of a `match` used as a value is an expression (C9)")
+        }
+    }
+
+    for arm in arms {
+        if arm.Body.Items.Count == 0 {
+            ArmsGive(arm.Result)
+        }
+    }
+}
+
+// O6, O7: whether the statement is a `throw` with a value.
+bool Throws(Stmt s) => match s {
+    Throw t => t.Valued
+    else => false
+}

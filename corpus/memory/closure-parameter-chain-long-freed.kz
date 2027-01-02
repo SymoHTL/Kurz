@@ -1,0 +1,19 @@
+// expect: output
+// | built
+// | freed
+// rules: R1
+
+// `memory/closure-parameter-chain-freed.kz` with a million links: a release that calls itself for each link ends with
+// `stack-overflow` at this length, and not at the 100000 links of that case, which the fenced allocator holds alive at once
+() => int Link<T>(T held) => () => Size(held)
+
+int Size<T>(T value) => 1
+
+mut () => int f = () => 0
+for i in 0..<1000000 {
+    f = Link(f)
+}
+
+print("built")
+f = () => 0
+print("freed")

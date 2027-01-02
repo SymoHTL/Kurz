@@ -1,0 +1,349 @@
+// Tests of `type-reads.kz`: `T.Kind` and a loop over `T.Fields` in the copies of a generic function (T33).
+
+string Shows(string body) => "data P(int A, string B)\nvoid Show<T>(T value) \{\n{body}}\nShow(P(1, \"b\"))\n"
+
+string InFields(string body) => Shows("    for f in T.Fields \{\n        {body}\n    }\n")
+
+test "the kind of a type parameter is a value of `TypeKind`, and a match on it is written for the copy's kind alone (T33)" {
+    check(Verdict("void K<T>() \{\n    print(T.Kind)\n}\nK<int>()\nK<string>()\n") == "ok true")
+    taken = "void K<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => print(value + 1)\n        TypeKind.String => print(value.Bytes.Count)\n        else => print(\"other\")\n    }\n}\n"
+    check(Verdict("{taken}K(1)\nK(\"a\")\nK(true)\n") == "ok true")
+    check(Writes("{taken}K(true)\n", "c\"other\"") && !Writes("{taken}K(1)\n", "c\"other\""))
+    check(Verdict("void K<T>(T value) \{\n    print(\"\{T.Kind}\")\n}\nK(1)\n") == "ok true")
+}
+
+test "a kind that no arm of the match takes, and the fields of a type that is no `data` type, are errors at the call that made the copy (T33)" {
+    one = "void K<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => print(1)\n    }\n}\n"
+    check(Verdict("{one}K(1)\n") == "ok true")
+    check(Verdict("{one}K(1)\nK(\"a\")\n") == "7 kind-not-read")
+    check(Verdict("{one}void Outer<U>(U value) \{\n    K(value)\n}\nOuter(\"a\")\n") == "9 kind-not-read")
+    check(Verdict("void F<T>(T value) \{\n    for f in T.Fields \{\n        print(f.Name)\n    }\n}\nF(3)\n") == "6 kind-not-read")
+}
+
+test "the value of a field gives a type parameter its type in the call it stands in (T27, T33; issue K1171)" {
+    shown = "string Shown<T>(T x) \{\n    match T.Kind \{\n        TypeKind.Int => return \"whole\"\n        TypeKind.String => return \"text\"\n        else => return \"other\"\n    }\n}\n"
+    check(Verdict("{shown}{InFields("print(Shown(f.Get(value)))")}") == "ok true")
+    check(Writes("{shown}{InFields("print(Shown(f.Get(value)))")}", "c\"whole\"") && !Writes("{shown}{InFields("print(Shown(f.Get(value)))")}", "c\"other\""))
+    same = "T Same<T>(T x) => x\ndata Pair<A, B>(A First, B Second)\n"
+    check(Verdict("{same}{InFields("print(Same(Same(f.Get(value))))")}") == "ok true")
+    check(Verdict("{same}{InFields("print(Pair(f.Get(value), 1).Second)")}") == "ok true")
+    check(Verdict("int Count<T>(List<T> xs) => xs.Count\n{InFields("print(Count([f.Get(value)]))")}") == "ok true")
+    may = "data M(int? A, string B)\n{shown}void Show<T>(T value) \{\n    for f in T.Fields \{\n        print(Shown(f.Get(value)))\n    }\n}\nShow(M(null, \"b\"))\n"
+    check(Verdict(may) == "ok true")
+}
+
+test "a loop over the fields of a type is written once for each field, with its name, its type and its value (T33)" {
+    check(Verdict(InFields("print(\"\{f.Name} \{f.Get(value)}\")")) == "ok true")
+    check(Verdict(InFields("f.Type x = f.Get(value)\n        List<f.Type> xs = [x]\n        print(xs.Count)")) == "ok true")
+    named = InFields("print(f.Name)")
+    check(Writes(named, "c\"A\"") && Writes(named, "c\"B\""))
+    body = "data P(int A) \{\n    int Hidden = 2\n    pub int Shown = 3\n}\nvoid Show<T>(T value) \{\n    for f in T.Fields \{\n        print(f.Name)\n    }\n}\nShow(P(1))\n"
+    check(Writes(body, "c\"Shown\"") && !Writes(body, "c\"Hidden\""))
+}
+
+test "the body of a loop over the fields may end the function (T33, F3)" {
+    check(Verdict(InFields("return")) == "ok true")
+    first = "data P(int A, string B)\ndata None\nstring First<T>() \{\n    for f in T.Fields \{\n        return f.Name\n    }\n\n    return \"none\"\n}\n"
+    check(Verdict("{first}print(First<P>())\nprint(First<None>())\n") == "ok true")
+    check(Verdict("data P(int A, string B)\nint Show<T>(T value) \{\n    for f in T.Fields \{\n        if f.Name == \"B\" \{\n            return 5\n        }\n    }\n\n    return 1\n}\nprint(Show(P(1, \"b\")))\n") == "ok true")
+}
+
+// A type whose constructor takes a field without a default value and one with, and whose body computes a third; the body stands at line 6.
+string OfFacts(string body) => "data R(int W, int H = 2) \{\n    pub int Area = W * H\n}\nvoid Show<T>(bool on) \{\n    for f in T.Fields \{\n        {body}\n    }\n\n    print(on)\n}\nShow<R>(true)\n"
+
+test "a value moved in a pass of a loop over the fields is gone in the pass after it and behind the loop (T33, U12)" {
+    moving = "void Take(move string s) => print(s)\nvoid Each<T>(T x) \{\n    s = \"a\{1}\"\n    for f in T.Fields \{\n        Take(move s)\n    }\n"
+    check(Verdict("data P(string A, string B)\n{moving}}\nEach(P(\"a\", \"b\"))\n") == "6 used-after-move")
+    check(Verdict("data P(string A)\n{moving}\n    print(s)\n}\nEach(P(\"a\"))\n") == "9 used-after-move")
+    check(Verdict("data P(string A)\n{moving}}\nEach(P(\"a\"))\n") == "ok true")
+}
+
+test "a pass knows whether its field has a default value and whether the constructor takes it, and reads the default (T33, D11, D16)" {
+    check(Verdict(OfFacts("print(\"\{f.HasDefault} \{f.InConstructor}\")")) == "ok true")
+    check(Verdict(OfFacts("int x = f.HasDefault\n        print(x)")) == "6 type-mismatch")
+    check(Verdict(OfFacts("const assert(f.HasDefault == (f.Name == \"H\") && f.InConstructor == (f.Name != \"Area\"), \"x\")")) == "ok true")
+    check(Verdict(OfFacts("const assert(f.InConstructor, \"x\")")) == "11 const-assert-failed")
+    // V5: a variable that a pass reads in a branch another pass leaves out, behind a loop over fields inside the pass too
+    check(Verdict(OfFacts("n = 3\n        for g in T.Fields \{\n            print(g.Name)\n        }\n        if f.HasDefault \{\n            print(n)\n        }")) == "ok true")
+    check(Verdict(OfFacts("if f.HasDefault \{ const assert(f.Default > 1, \"x\") }")) == "6 not supported")
+    check(Verdict(OfFacts("print(f.Default)")) == "6 unknown-name")
+    check(ErrorText(OfFacts("print(f.Default)")).Contains("the field `W` of `R` has no default value"))
+    check(Verdict(OfFacts("if f.HasDefault \{\n            f.Type x = f.Default\n            print(x + 1)\n        }")) == "ok true")
+    check(Verdict(OfFacts("if f.HasDefault \{\n            string x = f.Default\n            print(x)\n        }")) == "7 type-mismatch")
+    make = "T Fresh<T>() => T.Make(f => f.HasDefault ? f.Default : 0)\nprint(Fresh<P>())\n"
+    check(Verdict("data P(int A, string B = \"b\")\n{make}") == "ok true" && Verdict("data P(int A, string B)\n{make}") == "2 type-mismatch")
+    check(Verdict("data P(int A, string B = \"b\")\n{make.Replace("f.HasDefault ? f.Default : 0", "f.Default")}") == "2 unknown-name")
+}
+
+test "a pass does not read what its field's constants exclude, and no other condition excludes code (T33)" {
+    for body in ["if f.HasDefault \{ print(f.Default) }", "if !f.HasDefault \{ print(1) } else if on \{ print(f.Default) }", "print(f.HasDefault ? f.Default : 0)",
+        "print(!f.HasDefault ? \"none\" : \"\{f.Default}\")", "print(f.HasDefault && f.Default == 2)", "print(!f.HasDefault || f.Default == 2)",
+        "if f.InConstructor && f.HasDefault \{ print(f.Default) }", "if f.HasDefault && on \{ print(f.Default) }", "if on \{ if f.HasDefault \{ print(f.Default) } }",
+        "for g in T.Fields \{ if g.InConstructor && f.HasDefault \{ print(f.Default) } }"] {
+        check(Verdict(OfFacts(body)) == "ok true")
+    }
+
+    for body in ["if on && f.HasDefault \{ print(f.Default) }", "if f.HasDefault || on \{ print(f.Default) }", "if f.InConstructor \{ print(f.Default) }",
+        "if f.Name == \"H\" \{ print(f.Default) }", "if f.HasDefault == true \{ print(f.Default) }", "while f.HasDefault \{ print(f.Default) }"] {
+        check(Verdict(OfFacts(body)) == "6 unknown-name")
+    }
+
+    after = "data P(int A, string B = \"b\")\nvoid Show<T>(string? given, string? other) \{\n    for f in T.Fields \{\n        string x = given ?? (f.HasDefault ? \"yes\" : \"no\")\n        print(\"\{x} \{other}\")\n    }\n}\nShow<P>(null, null)\n"
+    check(Verdict(after) == "ok true" && Verdict(after.Replace("\"yes\"", "other")) == "4 nullable-unchecked")
+    said = InFields("print(f.HasDefault ? \"taken\" : \"left\")")
+    check(Writes(said, "c\"left\"") && !Writes(said, "c\"taken\""))
+    blocks = InFields("if f.InConstructor \{ print(\"taken\") } else \{ print(\"left\") }")
+    check(Writes(blocks, "c\"taken\"") && !Writes(blocks, "c\"left\""))
+}
+
+test "what a pass reads of a field is no place (T33, M4, M7)" {
+    for body in ["f.Name = \"x\"", "f.HasDefault = true", "f.InConstructor = false", "if f.HasDefault \{ f.Default = 3 }"] {
+        check(Verdict(OfFacts(body)) == "6 assign-immutable")
+    }
+
+    up = "void Up(mut int n) \{\n    n = n + 1\n}\n"
+    check(Verdict("{OfFacts("if f.HasDefault \{ Up(mut f.Default) }")}{up}") == "6 mut-at-call")
+    check(Verdict("{OfFacts("mut n = f.HasDefault ? f.Default : 0\n        Up(mut n)\n        print(n)")}{up}") == "ok true")
+}
+
+test "the name of a loop over the fields stands in its forms alone, and `Get` takes a value of the type walked (T33)" {
+    check(Verdict(InFields("print(f)")) == "4 syntax")
+    check(Verdict(InFields("print(f.Get(3))")) == "4 type-mismatch")
+    check(Verdict(InFields("mut f = 3\n        print(f)")) == "4 redeclared")
+    check(Verdict(Shows("    for a, b in T.Fields \{\n        print(a)\n    }\n")) == "3 type-mismatch")
+    check(Verdict("void K<T>(T value) \{\n    T = 3\n    print(T.Kind)\n}\nK(1)\n") == "2 redeclared")
+}
+
+test "a function that reads its type is checked in its copies, and one that no call makes a copy of has no error (T33)" {
+    wrong = "void K<T>(T value) \{\n    x = 1 + value\n    print(\"\{T.Kind} \{x}\")\n}\n"
+    check(Verdict("{wrong}K(2)\n") == "ok true")
+    check(Verdict("{wrong}K(true)\n") == "2 type-mismatch")
+    check(Verdict("{wrong}print(1)\n") == "ok true")
+}
+
+// A chain of `n` copies, each called by the one before.
+string Copied64(int n) {
+    mut text = "void G0<T>(T x) \{\n    print(T.Kind)\n}\n"
+    for i in 1..<n {
+        text = "{text}void G{i}<T>(T x) \{\n    print(T.Kind)\n    G{i - 1}(x)\n}\n"
+    }
+
+    return "{text}G{n - 1}(1)\n"
+}
+
+test "a chain of more than 64 copies is not read, one whose type grows is growing-type-argument, and a function that reads its type may have a limit or call one that has (T19, T33, T34)" {
+    check(Verdict(Copied64(64)) == "ok true" && Verdict(Copied64(65)).EndsWith(" not supported"))
+    // a type whose name starts another's holds nothing of it
+    named = "data ABCDEF(int V)\ndata ABCDE(ABCDEF V)\ndata ABCD(ABCDE V)\ndata ABC(ABCD V)\ndata AB(ABC V)\ndata A(AB V)\n"
+    walk = "void Walk<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Data => \{\n            for f in T.Fields \{\n                v = f.Get(value)\n                Walk(v)\n            }\n        }\n        else => print(value)\n    }\n}\n"
+    check(Verdict("{named}{walk}Walk(A(AB(ABC(ABCD(ABCDE(ABCDEF(1)))))))\n") == "ok true")
+    check(!HoldsName("AA", "A") && !HoldsName("B<AA>", "A") && !HoldsName("AAA", "A") && HoldsName("A", "A") && HoldsName("B<A>", "A") && HoldsName("Pair<AA, A>", "A"))
+    grows = "data P(int X, int Y)\ndata Pair<A, B>(A First, B Second)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        if n > 0 \{\n            Deep(Pair<f.Type, T>(f.Get(x), x), n - 1)\n        }\n    }\n}\n"
+    check(Verdict("{grows}Deep(P(1, 2), 3)\n") == "6 growing-type-argument")
+    fills = "data P(int X, int Y = 2)\ndata Pair<A, B>(A First, B Second)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        if f.HasDefault \{\n            Deep(Pair(f.Default, x), n - 1)\n        }\n    }\n}\n"
+    check(Verdict("{fills}Deep(P(1), 3)\n") == "6 growing-type-argument")
+    limited = "interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n    pub int M() => 2\n}\nvoid K<T : I>(T value) \{\n    print(T.Kind)\n}\n"
+    check(Verdict("{limited}K(C())\n") == "ok true")
+    calls = "interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nint L<T : I>(T value) => value.N()\nvoid K<T>(T value) \{\n    print(\"\{T.Kind} \{L(value)}\")\n}\n"
+    check(Verdict("{calls}K(C())\n") == "9 type-mismatch")
+    passes = "void R<T>(T value) \{\n    print(T.Kind)\n}\ninterface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nvoid K<T : I>(T value) \{\n    R(value)\n}\n"
+    check(Verdict("{passes}K(C())\n") == "ok true")
+}
+
+test "what stage 1 does not read of a type in generic code is said so (T33, T34)" {
+    check(Verdict(InFields("if f.Name == \"A\" \{\n            continue\n        }\n\n        print(1)")) == "5 not supported")
+    check(Verdict(InFields("if f.Name == \"A\" \{\n            break\n        }\n\n        print(1)")) == "5 not supported")
+    check(Verdict("interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nvoid K<T>(T value) \{\n    print(T.Kind)\n}\nI i = C()\nK(i)\n") == "8 not supported")
+    check(Verdict("data Box<T>(T Item)\nvoid Deep<T>(T x, int n) \{\n    print(T.Kind)\n    if n > 0 \{\n        Deep(Box(x), n - 1)\n    }\n}\nDeep(1, 2)\n") == "8 not supported")
+}
+
+string WithShapes(string rest) => "interface Shape \{\n    int Area()\n}\nclass Square(int Side) : Shape \{\n    pub int Area() => Side * Side\n    pub int Edge() => Side\n}\nint AreaOf<T: Shape>(T item) => item.Area()\n{rest}"
+
+test "a function that reads its type meets a limit by its own limits, and reaches the members they declare alone (T19, T33)" {
+    call = "print(K(Square(3)))\n"
+    check(Verdict(WithShapes("int K<T: Shape>(T item) \{\n    print(T.Kind)\n    return AreaOf(item) + item.Area()\n}\n{call}")) == "ok true")
+    check(Verdict(WithShapes("int K<T>(T item) \{\n    print(T.Kind)\n    return AreaOf(item)\n}\n{call}")) == "11 type-mismatch")
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    return AreaOf(items[0])\n}\nprint(K([Square(3)]))\n")) == "11 type-mismatch")
+    check(Verdict(WithShapes("int K<T: Shape>(T item) \{\n    print(T.Kind)\n    return item.Edge()\n}\n{call}")) == "11 unknown-name")
+    check(Verdict(WithShapes("int K<T>(T item) \{\n    print(T.Kind)\n    return AreaOf(item)\n}\nprint(AreaOf(Square(3)))\n")) == "ok true")
+    passes = "int R<T>(T item) \{\n    print(T.Kind)\n    return 1\n}\n"
+    check(Verdict(WithShapes("{passes}int K<T: Shape>(T item) => R(item) + AreaOf(item)\n{call}")) == "ok true")
+    check(Verdict(WithShapes("{passes}int K<T>(T item) => R(item) + AreaOf(item)\n{call}")) == "13 type-mismatch")
+}
+
+test "the limit `Crosses` declares no member and hides none of the type a function reads (U12, T33)" {
+    kinds = "enum Size \{ Small = 1, Big = 2 }\nint F<K: Crosses>(K key, K other) \{\n    match K.Kind \{\n        TypeKind.Enum => return key.Number\n        TypeKind.String => return key.Bytes.Count\n        else => return key == other ? 1 : 0\n    }\n}\n"
+    check(Verdict("{kinds}print(F(Size.Big, Size.Big))\nprint(F(\"abc\", \"\"))\nprint(F(4, 4))\n") == "ok true")
+    // where the function reads no type, its text alone counts
+    check(Verdict("enum Size \{ Small = 1, Big = 2 }\nint F<K: Crosses>(K key) => key.Number\nprint(F(Size.Big))\n") == "2 unknown-name")
+    // a type parameter without the limit does not meet it, whatever type the copy has
+    passes = "int G<U: Crosses>(U u) => 1\n"
+    check(Verdict("{passes}int F<T>(T a) \{\n    print(T.Kind)\n    return G(a)\n}\nprint(F(1))\n") == "4 type-mismatch")
+    check(Verdict("{passes}int F<T: Crosses>(T a) \{\n    print(T.Kind)\n    return G(a)\n}\nprint(F(1))\n") == "ok true")
+    check(Verdict("{passes}int F<T: Crosses, V>(T a, V b) \{\n    print(T.Kind)\n    return G(b)\n}\nprint(F(1, 2))\n") == "4 type-mismatch")
+}
+
+test "a match on the kind is checked against a limit in the arm a copy takes, and in no other (T19, T33)" {
+    kinds = WithShapes("int K<T>(T item) => match T.Kind \{\n    TypeKind.Class => AreaOf(item)\n    else => 0\n}\n")
+    check(Verdict("{kinds}print(K(3))\n") == "ok true")
+    check(Verdict("{kinds}print(K(3))\nprint(K(Square(3)))\n") == "10 type-mismatch")
+    check(Verdict(WithShapes("int K<T: Shape>(T item) => match T.Kind \{\n    TypeKind.Int => 1\n}\nprint(K(Square(3)))\n")) == "12 kind-not-read")
+}
+
+test "a limit counts after a query's list, a part of a list of the type parameter, a member's result and a lambda's parameter, and the fields of a type with a limit are read (T19, T33)" {
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    kept = from x in items\n    return AreaOf(kept[0])\n}\nprint(K([Square(3)]))\n")) == "12 type-mismatch")
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    kept = items[0..<1]\n    return AreaOf(kept[0])\n}\nprint(K([Square(3)]))\n")) == "12 type-mismatch")
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    mut kept = items\n    kept.SortBy(x => AreaOf(x))\n    return kept.Count\n}\nprint(K([Square(3)]))\n")) == "12 type-mismatch")
+    passes = "int G<U: Crosses>(U u) => 1\n"
+    check(Verdict("{passes}int F<T>(Map<int, T> m, T item) \{\n    print(T.Kind)\n    mut kept = m\n    return G(kept.Remove(1) ?? item)\n}\nprint(F(Map<int, int>(), 1))\n") == "5 type-mismatch")
+    check(Verdict("{passes}enum Size \{ Small = 1, Big = 2 }\nint F<T>(int n) \{\n    print(T.Kind)\n    size = T.From(n) else \{\n        Invalid => return 0\n    }\n    return G(size)\n}\nprint(F<Size>(1))\n") == "8 type-mismatch")
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    return from x in items where AreaOf(x) > 1 count\n}\nprint(K([Square(3)]))\n")) == "11 type-mismatch")
+    named = "interface Named \{\n    string Text()\n}\ndata P(int X)\n"
+    check(Verdict("{named}void K<T: Named>(T item) \{\n    print(item.Text())\n    for f in T.Fields \{\n        print(f.Name)\n    }\n}\nK(P(1))\n") == "ok true")
+    check(Verdict("{named}T K<T: Named>(T item) \{\n    print(item.Text())\n    return T.Make(f => f.Get(item))\n}\nprint(K(P(1)))\n") == "ok true")
+}
+
+test "what an operator gives from values of a type parameter meets a limit by the copy's type, in a function that reads its type (T19, T33)" {
+    head = "int G<U: Crosses>(U u) => 1\nint F<T>(T a, List<T> xs) \{\n    print(T.Kind)\n"
+    tail = "\n}\nprint(F(1, [1]))\n"
+    for given in ["a + a", "a * a", "a + 1", "-a", "~a", "a & a", "a << 1", "a < a", "from x in xs sum x + x"] {
+        check(Verdict("{head}    return G({given}){tail}") == "ok true" && Verdict("{head}    r = {given}\n    return G(r){tail}") == "ok true")
+    }
+
+    // a place that writes the type parameter, and a query over its values, has the type that the text writes
+    check(Verdict("{head}    T r = a + a\n    return G(r){tail}") == "5 type-mismatch" && Verdict("{head}    mut r = a\n    r += a\n    return G(r){tail}") == "6 type-mismatch")
+    for given in ["from x in xs sum", "(from x in xs max) ?? a", "(from x in xs distinct)[0]", "(from x in xs order by x)[0]"] {
+        check(Verdict("{head}    return G({given}){tail}") == "4 type-mismatch")
+    }
+
+    check(Verdict("{head}    return (from x in xs group by K = x select G(K)).Count{tail}") == "4 type-mismatch")
+    check(Verdict("{head}    return (from x in xs join y in xs on x == y select G(y)).Count{tail}") == "4 type-mismatch")
+    check(Verdict("{head}    return (from x in xs order by x).Count + (from x in xs distinct).Count{tail}") == "ok true")
+}
+
+test "`T.Make` makes a value of the type of the copy, its lambda read once for each field of the constructor (T33)" {
+    pair = "data P(int A, string B)\nint Next(int n) => n + 1\n"
+    copies = "{pair}T Copy<T>(T x) => T.Make(f => f.Get(x))\n"
+    check(Verdict("{copies}print(Copy(P(1, \"b\")))\n") == "ok true")
+    check(Verdict("data P(int A, int B)\nT Zero<T>() => T.Make(f => 0)\nprint(Zero<P>())\n") == "ok true")
+    check(Verdict("{pair}T Zero<T>() => T.Make(f => 0)\nprint(Zero<P>())\n") == "3 type-mismatch")
+    check(Verdict("data E\nT Zero<T>() => T.Make(f => 0)\nprint(Zero<E>())\n") == "ok true")
+    check(Verdict("class C(int A)\nT Zero<T>() => T.Make(f => 0)\nprint(Zero<C>().A)\n") == "3 kind-not-read")
+    // K21: a `closed` type has values of the types that name it alone
+    tag = "data Tag(int Id)\ndata Mark(int M) : Tag\nT Blank<T>() => T.Make(f => 0)\nprint(Blank<Tag>())\n"
+    check(Verdict("closed {tag}") == "3 closed-made" && Verdict(tag) == "ok true")
+    for form in ["0", "", "(f, g) => 0", "(int f) => 0"] {
+        check(Verdict("data P(int A)\nT Zero<T>() => T.Make({form})\nprint(Zero<P>())\n") == "2 syntax")
+    }
+
+    check(Verdict("data P(int A)\nT Zero<T>(int f) => T.Make(f => f)\nprint(Zero<P>(1))\n") == "2 redeclared")
+    check(Verdict("data P(int A)\nT Zero<T>() => T.Make(f => \{\n    return 0\n})\nprint(Zero<P>())\n") == "2 not supported")
+    check(Verdict("data P(int A)\nT Zero<T>() => T.Make(0)\nprint(1)\n") == "ok true")
+    // M7: a `mut` argument in the lambda, whose value stands in a statement
+    added = "data P(int A, string B)\nV Added<V>(mut List<int> b, V part) \{\n    b.Add(1)\n    return part\n}\nint Count<K>(K key) \{\n    mut b = List<int>()\n"
+    check(Verdict("{added}    return K.Make(f => Added(mut b, f.Get(key))) == key ? b.Count : 0\n}\nprint(Count(P(1, \"a\")))\n") == "ok true")
+    check(Verdict("{added}    return b.Count + (K.Make(f => Added(mut b, f.Get(key))) == key ? 4 : 5)\n}\nprint(Count(P(1, \"a\")))\n") == "ok true")
+}
+
+test "`T.From(n)` is the value of an `enum` or a set of flags by its number, the call its type has by its own name (T33, D18, D19)" {
+    types = "enum Size \{ Small = 1, Big = 2 }\nenum Plan \{ Free, Pro }\nflags Access \{ Read, Write }\n"
+    of = "T | Invalid Of<T>(int n) \{\n    match T.Kind \{\n        TypeKind.Enum => return T.From(n)\n        else => return Invalid\n    }\n}\n"
+    call = "match Of<Size>(1) \{\n    Size s => print(s)\n    Invalid => print(3)\n}\n"
+    check(Verdict("{types}{of}{call}") == "ok true")
+    check(Verdict("{types}{of}match Of<Access>(3) \{\n    Access a => print(a.Number)\n    Invalid => print(3)\n}\n") == "ok true")
+    check(Verdict("{types}{of}match Of<Plan>(1) \{\n    Plan p => print(p)\n    Invalid => print(3)\n}\n") == "6 enum-number")
+    check(Verdict("{types}{of.Replace("From(n)", "From(\"a\")")}{call}") == "6 type-mismatch")
+    check(Verdict("{types}{of.Replace("From(n)", "From()")}{call}") == "6 argument-mismatch")
+    check(Verdict("{types}{of.Replace("return T.From(n)", "\{\n            x = T.From\n            return Invalid\n        }")}{call}") == "7 syntax")
+    for limit in ["Key", "Crosses"] {
+        // checked on its text too, where the type parameter stands for a type no copy has
+        check(Verdict("{types}{of.Replace("<T>", "<T: {limit}>")}{call}") == "ok true")
+    }
+
+    passes = "string KindOf<T>() => \"\{T.Kind}\"\nT | Invalid Of<T>(int n) \{\n    print(KindOf<T>())\n    return T.From(n)\n}\n"
+    check(Verdict("{types}{passes}{call}") == "ok true")
+    check(Verdict("{types}{passes}{call.Replace("Size", "int")}") == "9 kind-not-read")
+    unread = "T | Invalid Of<T>(int n) => T.From(n)\n"
+    check(Verdict("{types}{unread}{call}") == "4 unknown-name" && Verdict("{types}{unread}print(1)\n") == "4 unknown-name")
+}
+
+test "a member of a value whose limits give it none is one of the copy's type where the text is checked too (T33, T19)" {
+    head = "enum Size \{ Small = 1, Big = 2 }\ninterface Shown \{\n    string Text()\n}\nstring Show<T: Shown>(T x) => x.Text()\n"
+    of = "int Of<K: Key>(K key) \{\n    match K.Kind \{\n        TypeKind.Enum => return key.Number\n        TypeKind.String => return key.Bytes.Count\n        else => return 0\n    }\n}\n"
+    for limits in ["K: Key", "K: Crosses", "K: Crosses + Key", "K"] {
+        check(Verdict("{head}{of.Replace("K: Key", limits)}print(Of(Size.Big))\nprint(Of(\"abc\"))\nprint(Of(1))\n") == "ok true")
+        // one that the copy's type does not have is the error it is without a limit
+        check(Verdict("{head}{of.Replace("K: Key", limits).Replace("key.Number", "key.Numbers")}print(Of(Size.Big))\n") == "8 unknown-name")
+    }
+
+    // a value of the type parameter goes on to its limits alone, after such a member too
+    given = of.Replace("return key.Number", "\{\n            print(key.Number)\n            print(Show(key))\n            return 1\n        }")
+    check(Verdict("{head}{given}print(Of(Size.Big))\n") == "10 type-mismatch")
+    // an interface among the limits says which members it has
+    boxed = "class Box(int N) : Shown \{\n    pub string Text() => \"box\"\n}\nint In<K: Shown>(K key) \{\n    match K.Kind \{\n        TypeKind.Class => return key.N\n        else => return 0\n    }\n}\nprint(In(Box(1)))\n"
+    check(Verdict("{head}{boxed}") == "11 unknown-name")
+}
+
+test "`null` gives no type parameter a type, and the other arguments of the call and then a lambda's body do (T27, N6, F7)" {
+    two = "int K<T>(T? item, T other) \{\n    print(T.Kind)\n    return 1\n}\n"
+    check(Verdict("{two}print(K(null, 5))\n") == "ok true")
+    check(Verdict("int K<T>(T? item) => 1\nprint(K(null))\n") == "2 type-mismatch")
+    map = "V Map2<U, V>(U v, (U) => V f) => f(v)\n"
+    check(Verdict("{map}print(Map2<int, string>(4, x => \"\{x}\"))\n") == "ok true")
+    check(Verdict("{map}print(Map2(4, x => \"\{x}\"))\n") == "ok true")
+    check(Verdict("int Apply<U>(U v, (U) => int f) => f(v)\nprint(Apply(4, x => x + 1))\n") == "ok true")
+}
+
+test "an argument gives a type parameter the type of a `??`, a `with`, an entry of a map, a field after `?.`, a value of an enum and of flags (T27)" {
+    same = "T Same<T>(T a) => a\ndata P(int X, int Y)\n"
+    check(Verdict("{same}int F(int? a, int b) => Same(a ?? b)\nprint(F(null, 4))\n") == "ok true")
+    check(Verdict("{same}string F(int? a, int b) => Same(a ?? b)\nprint(F(null, 4))\n") == "3 type-mismatch")
+    check(Verdict("{same}p = P(1, 2)\nprint(Same(p with \{ X = 9 }))\n") == "ok true")
+    check(Verdict("{same}int? F(Map<string, int> m) => Same(m[\"a\"])\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{same}int? F(P? p) => Same(p?.X)\nprint(F(null))\n") == "ok true")
+    check(Verdict("{same}enum C \{ Red, Green }\nprint(Same(C.Red))\n") == "ok true")
+    check(Verdict("{same}flags A \{ Read, Write }\nprint(Same(A.Read | A.Write))\n") == "ok true")
+}
+
+test "a value that `T.Make` makes meets a limit by the limits of the function's own type parameter (T19, T33)" {
+    made = "data Point(int X, int Y)\nint Count<U: Crosses>(U item) => 1\nint Made<T>() => match T.Kind \{\n    TypeKind.Data => Count(T.Make(f => 0))\n    else => 0\n}\nprint(Made<Point>())\n"
+    check(Verdict(made) == "4 type-mismatch")
+    check(Verdict(made.Replace("Made<T>", "Made<T: Crosses>")) == "ok true")
+}
+
+test "the value a field gives in generic code has the type of its pass, for a call with a limit and in a list among them (T33, T19)" {
+    fields = "int Small<J: Crosses>(J v) => 1\ndata Two(int A, string B)\nint M<T>(T item) \{\n    mut total = 0\n    for f in T.Fields \{\n        BODY\n    }\n    return total\n}\nprint(M(Two(1, \"b\")))\n"
+    check(Verdict(fields.Replace("BODY", "total = total + Small(f.Get(item))")) == "ok true")
+    check(Verdict(fields.Replace("BODY", "xs = [f.Get(item)]\n        total = total + Small(xs[0])")) == "ok true")
+    check(Verdict(fields.Replace("BODY", "xs = [f.Get(item)]\n        for x in xs \{\n            total = total + Small(x)\n        }")) == "ok true")
+}
+
+test "a copy of generic code that reads its type compares what its type holds, a `Key` among them, and code that reads none does not (T33, T18)" {
+    check(Verdict("bool Has<T: Key>(List<T> xs, T x) \{\n    print(T.Kind)\n    return xs.Contains(x) && xs == xs && x == xs[0]\n}\nprint(Has([\"b\"], \"b\"))\n") == "ok true")
+    check(Verdict("bool Has<T>(List<T> xs, T x) => xs.Contains(x)\nprint(Has([1], 1))\n") == "1 not supported")
+    check(Verdict("bool Is<T: Key>(T a, int n) \{\n    print(T.Kind)\n    return a == n\n}\nprint(Is(1, 1))\n") == "ok true")
+    check(Verdict("bool Is<T: Key>(T a, int n) \{\n    print(T.Kind)\n    return a == n\n}\nprint(Is(\"b\", 1))\n") == "3 type-mismatch")
+    check(Verdict("bool Less<T: Key>(T a, T b) \{\n    print(T.Kind)\n    return a < b\n}\nprint(Less(1, 2))\nprint(Less(true, false))\n") == "3 type-mismatch")
+}
+
+test "a body of a parallel view in generic code takes what crosses, judged in each copy where the code reads its type (Z12, T33)" {
+    head = "class Box(mut int V)\nint Small<J>(J v) => 1\n"
+    read = "int M<T>(T item, List<T> xs) \{\n    print(T.Kind)\n    xs.Parallel().ForEach(x => print(Small(x) + Small(item)))\n    return 0\n}\n"
+    check(Verdict("{head}{read}print(M(5, [5]))\nprint(Box(1).V)\n") == "ok true")
+    check(Verdict("{head}{read}print(M(Box(5), [Box(6)]))\n") == "5 capture-needs-word")
+    plain = "int M<T: Crosses>(T item, List<T> xs) => from x in xs.Parallel() sum Small(x)\n"
+    check(Verdict("{head}{plain}print(M(5, [5, 6]))\nprint(Box(1).V)\n") == "ok true")
+    check(Verdict("{head}{plain.Replace("sum Small(x)", "sum Small(item)")}print(M(5, [5, 6]))\nprint(Box(1).V)\n") == "ok true")
+    check(Verdict("{head}{plain.Replace("sum Small(x)", "sum Small(item)").Replace(": Crosses", "")}print(M(5, [5, 6]))\nprint(Box(1).V)\n") == "3 not supported")
+    check(Verdict("int M<T>(T item, List<int> xs) \{\n    n = 2\n    return from x in xs.Parallel() where x > n sum x * n\n}\nprint(M(5, [5, 6]))\n") == "ok true")
+    check(Verdict("{head}int M<T>(T item, List<T> xs, Box b) \{\n    xs.Parallel().ForEach(x => print(b.V))\n    return 0\n}\nprint(M(5, [5], Box(1)))\n") == "4 capture-needs-word")
+}
+
+test "a default value reads no type of the function's copies (T33, F12)" {
+    for value in ["TypeKind k = T.Kind", "string k = \"\{T.Kind}\"", "int k = T.Fields"] {
+        check("{value}: {Verdict("int Of<T>(T value, {value}) => 1\nprint(1)\n")}" == "{value}: 1 not supported")
+    }
+
+    check(Verdict("int Of<T>(T value, string k = T.Name) => 1\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("int Of<T>(T value, TypeKind n = TypeKind.Data) => T.Kind == n ? 1 : 2\nprint(Of(1))\n") == "ok true")
+}

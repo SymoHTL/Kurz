@@ -1,0 +1,39 @@
+// expect: output
+// | 23 bytes, the same as before: true
+// | Order { Id = OrderId { Value = 7 }, Tags = [Tag { Text = new }, Tag { Text = paid }], Next = null }
+// | OldOrder { Id = 7, Tags = [new, paid], Next = 8 }
+// | [OrderId { Value = 7 }: 2]
+// | wrong width: $.Id at 2
+// | Root { Under = [Root { Under = [] }] }
+// rules: D27, H15
+
+// one release stored the numbers and the texts themselves, and the next one gives each a type of its own
+data OldOrder([DataId(Number: 1)] long Id, [DataId(Number: 2)] List<string> Tags, [DataId(Number: 3)] long? Next)
+
+data OrderId([DataValue] long Value)
+
+data Tag([DataValue] string Text)
+
+data Order([DataId(Number: 1)] OrderId Id, [DataId(Number: 2)] List<Tag> Tags, [DataId(Number: 3)] OrderId? Next)
+
+data Small([DataValue] int Value)
+
+data SmallOrder([DataId(Number: 1)] Small Id)
+
+data Root([DataValue] List<Root> Under)
+
+string Shown<T>(Bytes bytes) => match Binary.Read<T>(bytes) {
+    BinaryError e => e.Text()
+    Invalid => "invalid"
+    T read => "{read}"
+}
+
+old = Binary.Write(OldOrder(7, ["new", "paid"], null))
+print("{old.Count} bytes, the same as before: {Binary.Write(Order(OrderId(7), [Tag("new"), Tag("paid")], null)) == old}")
+print(Shown<Order>(old))
+print(Shown<OldOrder>(Binary.Write(Order(OrderId(7), [Tag("new"), Tag("paid")], OrderId(8)))))
+mut counts = Map<long, int>()
+counts[7] = 2
+print(Shown<Map<OrderId, int>>(Binary.Write(counts)))
+print(Shown<SmallOrder>(old))
+print(Shown<Root>(Binary.Write(Root([Root([])]))))

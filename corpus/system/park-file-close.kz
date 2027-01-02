@@ -1,0 +1,98 @@
+// expect: output
+// | read x
+// | read 0
+// | shut 1
+// | done
+// system: linux
+// threads: 1
+// rules: S10, U17
+
+// `Shut`, a call that a `send` of `Run` brings, is not let in while `Run`'s reads of a FIFO run on the pool of threads for blocking
+// calls (S10, U17): the first read gets the byte the top-level code writes, the second the end of the input once that code closed its
+// end, and the `Close` through the copy `held` comes after both. `Result` waits in `Helper`'s inbox behind `Poke`
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Helper {
+    mut string result = "none"
+
+    pub void Poke(Holder h) {
+        result = "shut {h.Shut()}"
+    }
+
+    pub string Result() => result
+}
+
+actor Holder {
+    mut File? held = null
+    mut string first = ""
+    mut string second = ""
+
+    pub void Run(Helper helper) {
+        f = File.Open("park-file-close") else {
+            IoError e => {
+                first = "open {e.Kind}"
+                return
+            }
+        }
+
+        held = f
+        send helper.Poke(this)
+        mut buffer = Bytes()
+        match f.Read(mut buffer, 1) {
+            int n => first = "read {Text(buffer)}"
+            IoError e => first = "{e.Kind} {e.Code}"
+        }
+
+        match f.Read(mut buffer, 1) {
+            int n => second = "read {n}"
+            IoError e => second = "{e.Kind} {e.Code}"
+        }
+    }
+
+    pub int Shut() {
+        s = held
+        if s == null {
+            return 0
+        }
+
+        s.Close() else {
+            IoError e => return -e.Code
+        }
+
+        return 1
+    }
+
+    pub string First() => first
+
+    pub string Second() => second
+}
+
+void | IoError | ExitError Main() {
+    if File.Exists("park-file-close") {
+        File.Delete("park-file-close")
+    }
+
+    Command.New("mkfifo").Arg("park-file-close").Status()
+    helper = spawn Helper()
+    h = spawn Holder()
+    send h.Run(helper)
+    w = File.Create("park-file-close")
+    w.Write("x".Bytes)
+    w.Close()
+    print(h.First())
+    print(h.Second())
+    print(helper.Result())
+    print("done")
+    File.Delete("park-file-close")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

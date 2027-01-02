@@ -1,0 +1,26 @@
+// expect: error unreachable-arm at 23
+// rules: K21
+
+interface Voice {
+    int Loud()
+}
+
+closed class Shape : Voice {
+    pub int Loud() => 1
+}
+
+class Circle : Shape
+class Square : Shape
+
+class Bell : Voice {
+    pub int Loud() => 2
+}
+
+int Level(Shape | Bell v) => match v {
+    Circle c => c.Loud()
+    Square s => s.Loud()
+    Bell b => b.Loud()
+    Voice x => x.Loud()
+}
+
+print(Level(Bell()))

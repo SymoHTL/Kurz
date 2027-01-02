@@ -1,0 +1,32 @@
+// expect: output
+// | Low High
+// | true
+// | 1 5
+// | High false true
+// rules: K7
+
+// A property and a `static` field that have the name of their type are read as a field is: `Level` alone is the member's value, which a `match`
+// takes too, and `Level.High` is a value of the enum.
+enum Level { Low, High }
+
+class Sensor(int n) {
+    pub Level Level => n > 10 ? Level.High : Level.Low
+
+    pub bool IsHigh() => Level == Level.High
+
+    pub int Weight() => match Level {
+        Level.Low => 1
+        Level.High => 5
+    }
+}
+
+class Alarm {
+    pub static Level Level = Level.High
+
+    pub static bool RingsFor(Sensor s) => s.Level == Level
+}
+
+print("{Sensor(3).Level} {Sensor(30).Level}")
+print(Sensor(11).IsHigh())
+print("{Sensor(3).Weight()} {Sensor(30).Weight()}")
+print("{Alarm.Level} {Alarm.RingsFor(Sensor(3))} {Alarm.RingsFor(Sensor(30))}")

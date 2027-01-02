@@ -1,0 +1,19 @@
+// expect: output
+// | 1
+// | [4, 9]
+// | 2
+// rules: Q9
+
+// an actor's method reads and changes a list of its state by queries as by every other statement
+actor Desk(mut List<int> Jobs) {
+    pub int Done(int id) => from j in Jobs where j == id delete
+
+    pub List<int> Open() => from j in Jobs order by j
+
+    pub int Count() => from j in Jobs count
+}
+
+desk = spawn Desk([9, 2, 4])
+print(desk.Done(2))
+print(desk.Open())
+print(desk.Count())

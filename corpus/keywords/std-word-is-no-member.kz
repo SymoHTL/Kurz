@@ -1,0 +1,5 @@
+// expect: error reserved-word at 5
+// rules: J9
+
+string s = "a"
+print(s.retry)

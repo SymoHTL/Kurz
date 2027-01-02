@@ -1,0 +1,14 @@
+// expect: error move-at-call at 11
+// rules: U12, U47
+
+class Cart(mut int Items)
+
+int Count(Cart c) => c.Items
+
+// the control of `attempt-move-reachable.kz`: outside the block of an `attempt` the same `move`, before an argument of a parameter
+// not written `move`, is the error of the call
+int Use(Cart p) {
+    return Count(move p)
+}
+
+print(Use(Cart(1)))

@@ -1,0 +1,160 @@
+// ---- the parts of a type in generic code, `T.Item`, `T.Key`, `T.Value` and `T.Inner`, and the cases of a union, `T.Cases` (T33) -----------------
+
+// T33: `T.Item` is the type of a list's items, `T.Key` and `T.Value` are those of a map, and `T.Inner` is a nullable type without its `null`, each a type
+// where a type stands in the body of a function; a copy whose type is of another kind is `kind-not-read` (NotRead). A function that names one is checked
+// in its copies alone, as any that reads its type (ReadsType). A signature, a field and a generic class are read once for every type (PartsPlaced).
+bool IsPart(string id) => id == "Item" || id == "Key" || id == "Value" || id == "Inner"
+
+// T33: whether such a type stands at the token, `T.Item`.
+bool IsTypePart(Cursor c, int ahead) => IsCapital(PeekAt(c, ahead)) && IsSign(PeekAt(c, ahead + 1), ".") && IsPart(PeekAt(c, ahead + 2).Text)
+
+// T33, C9: whether an arm starts with a type of generic code and a name for the value, `c.Type held =>` or `T.Inner inner =>`, which the name tells
+// from a value's path.
+bool ArmOfPart(Cursor c) => (IsTypePart(c, 0) || IsFieldType(c, 0)) && PeekAt(c, 3).Kind == Tk.Word && IsSign(PeekAt(c, 4), "=>")
+
+// T33: whether a written name is such a type of a type parameter that the code around gives a type.
+bool NamesPart(Emit e, string name) {
+    halves = Stem(name).Split(".")
+    return halves.Count == 2 && IsPart(halves[1]) && e.Bound.ContainsKey(halves[0]) && ConstantType(e, halves[0]) == ""
+}
+
+// T33: the type `T.Item`, `T.Key`, `T.Value` or `T.Inner` names, in a copy and on the text that is checked for one (TypeOfCopy).
+Type | Fail PartNamed(Emit e, string name, int line) {
+    halves = Stem(name).Split(".")
+    of = halves[0]
+    if name != Stem(name) {
+        return Fail(line, "syntax", "`{Stem(name)}` takes no type arguments (T33, T17)")
+    }
+
+    bound = TypeOfCopy(e, of)
+    if bound == "" {
+        return Unsupported(line, PartOutside(name))
+    }
+
+    if NoKind(e, bound) != "" {
+        return Unsupported(line, "`{name}` where `{of}` is {NoKind(e, bound)} (T33)")
+    }
+
+    type = KeyType(e, bound)
+    NoSecretFields(e, type, of, halves[1])
+    kind = KindName(e, type)
+    return match halves[1] {
+        "Item" => kind == "List" && TypeName(type) != "TextBuilder" ? ItemType(e, type) : NotRead(e, of, "and `{name}` in `{CopiedName(e)}` is the type of an item of a `List<V>` alone")
+        "Key" => kind == "Map" ? KeyOfMap(e, type) : NotRead(e, of, "and `{name}` in `{CopiedName(e)}` is the type of a key of a `Map<K, V>` alone")
+        "Value" => kind == "Map" ? ValueOfMap(e, type) : NotRead(e, of, "and `{name}` in `{CopiedName(e)}` is the type of a value of a `Map<K, V>` alone")
+        else => kind == "Nullable" ? NonNull(e, type) : NotRead(e, of, "and `{name}` in `{CopiedName(e)}` is a nullable type without its `null` alone")
+    }
+}
+
+string PartOutside(string name) => "`{name}` outside the body of a function: in a signature, a field or a limit (T33)"
+
+// T33: a part of a type parameter that a written type names, `T.Item` of `Map<string, T.Item>`, or the empty string.
+string PartWritten(string written, List<string> types) {
+    bytes = written.Bytes
+    mut start = 0
+    for i in 0..bytes.Count {
+        if i < bytes.Count && (IsLetter(bytes[i]) || IsDigit(bytes[i]) || bytes[i] >= 128 || bytes[i] == 46) {
+            continue
+        }
+
+        halves = written.Substring(start, i - start).Split(".")
+        if halves.Count == 2 && IsPart(halves[1]) && Has(types, halves[0]) {
+            return "{halves[0]}.{halves[1]}"
+        }
+
+        start = i + 1
+    }
+
+    return ""
+}
+
+// T33: no signature, no field and no limit names a part of a type, whose text is read once for every type.
+void | Fail PartsPlaced(Emit e) {
+    for g in e.Generics {
+        mut written = [g.Of]
+        written.AddRange(g.Members)
+        for f in written {
+            NoPart(g, f.Type, f.Line)
+            for p in f.Params {
+                NoPart(g, p.Type, p.Line)
+            }
+        }
+
+        for l in g.Limits {
+            NoPart(g, l.Type, l.Line)
+        }
+
+        for f in g.Whole.Fields {
+            NoPart(g, f.Type, f.Line)
+        }
+    }
+}
+
+void | Fail NoPart(Generic g, Type type, int line) {
+    part = PartWritten(TypeName(type), g.Types)
+    if part != "" {
+        return Unsupported(line, PartOutside(part))
+    }
+}
+
+// ---- the passes of a loop and of a count -------------------------------------------------------------------------------------------------------
+
+// T33: what a loop or a count over a type parameter walks, `Fields` or `Cases`, and the empty string for any other expression.
+string WalkedMember(Expr x) => match x {
+    Member m => m.Id == "Fields" || m.Id == "Cases" ? m.Id : ""
+    else => ""
+}
+
+// T33: the fields that `T.Fields` walks, the primary constructor's (D14), then each `pub` field of the body (D16), or the cases of `T.Cases`, each as a field
+// of the name of its type: those of a named union in the order of its declaration (D22), those of one written with `|` the first and then the others by
+// their names, since the order of these is no part of the type (D9).
+List<Field> | Fail Walked(Emit e, string name, string member, int line) {
+    bound = TypeOfCopy(e, name)
+    type = KeyType(e, bound)
+    if NoKind(e, bound) != "" {
+        return Unsupported(line, "`{name}.{member}` where `{name}` is {NoKind(e, bound)} (T33)")
+    }
+
+    cases = member == "Cases"
+    if !IsSecret(type) && KindName(e, type) != (cases ? "Union" : "Data") {
+        return NotRead(e, name, "and `{name}.{member}` in `{CopiedName(e)}` walks the {(cases ? "cases of a union" : "fields of a `data` type")} alone")
+    }
+
+    NoSecretFields(e, type, name, member)
+    mut walked = List<Field>()
+    if !cases {
+        for field in TheRecord(e, bound).Fields {
+            if !field.Body || field.Pub {
+                walked.Add(field)
+            }
+        }
+
+        return walked
+    }
+
+    mut among = ShapeOf(e, type).Cases
+    if ShapeOf(e, type).Name == "" {
+        first = among[0]
+        among.RemoveAt(0)
+        among.SortBy(c => TypeName(c))
+        among.Insert(0, first)
+    }
+
+    for c in among {
+        walked.Add(Field(line, c, Written(c), false, false, true))
+    }
+
+    return walked
+}
+
+// T33: whether a name is the variable of a pass over the cases of a union, which has no value and no default (BindField).
+bool IsCaseName(Emit e, string id) => e.Bound.ContainsKey("{id}.Case")
+
+// T33: whether a name is the variable of a pass over the fields of a `data` type.
+bool IsDataField(Emit e, string id) => IsFieldName(e, id) && !IsCaseName(e, id)
+
+// D6: the base of a `data` type, whose fields have their attributes there; none for a union.
+string BaseAbove(Emit e, string id) => e.RecordAt.ContainsKey(id) ? TheRecord(e, id).Kin.Base : ""
+
+// D25, D26: what an attribute stands before, by the word a message takes.
+string MemberWord(Emit e, string owner) => e.UnionAt.ContainsKey(owner) ? "case" : "field"

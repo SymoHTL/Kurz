@@ -1,0 +1,7 @@
+// expect: error syntax at 6
+// rules: Q9
+
+mut xs = [1, 2]
+// after a `join` a row is no longer one row of the list
+from x in xs join y in [1] on x == y update y + 1
+print(xs)

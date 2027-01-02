@@ -1,0 +1,172 @@
+// The call that makes the file of a store as short as what stands in it. A file only grows by itself: a commit writes to pages that are free, and what was
+// deleted leaves free ones behind. Here what stands at the end moves to free pages nearer to the start, in rounds, each a commit as any other, so that a crash
+// or the power leaves the state before a round or the one after it, and blocks go in between two rounds. Then the file is cut behind the last page in use.
+// No row changes, but a block that read a long value which moved runs once more, and again for each round that moved a part of it meanwhile.
+
+// Where a round goes on: the bytes of a table's name, a key in it, and behind how many pages of the long value at that key.
+data Reached(Bytes Table, Bytes Key, int Behind = 0)
+
+// all tables are
+data Through
+
+// What a round takes: what stands on the page `Goal` or behind it, and after it looked at and wrote about `Most` pages it says in `Next` the key to go on from,
+// and in `Behind` how many pages of the long value there it is through with.
+class Moving(long Goal, int Most) {
+    pub mut int Left = Most
+    pub mut Bytes? Next = null
+    pub mut int Behind = 0
+
+    // Behind which page of a content, whose first `from` a round before this one took, the part ends that this round moves: as many as are left to it, but no
+    // fewer than its list has, which each part writes anew, and one in any case, so that each round comes further.
+    pub int PartOf(Listed was, int from) {
+        least = was.Pages.Count > 1 ? was.Pages.Count : 1
+        mut left = Left > least ? Left : least
+        for i in from..<was.Names.Count {
+            if was.Names[i].Page >= Goal {
+                if left == 0 {
+                    return i
+                }
+
+                left = left - 1
+            }
+        }
+
+        return was.Names.Count
+    }
+}
+
+// How long the file was and is, in bytes.
+pub data Shrunk(long From, long To)
+
+// There is more to do, and a round is asked for again.
+data More
+
+// the pages that a round needs beside those it moves: each branch over them, which others use up to the commit, and those of the store itself
+long Spare(Pages on) => on.Own() + 24L
+
+// By how many pages the file can end behind the goal without one more pass over all tables. How many pages stand there says nothing of that: the last of few
+// keeps all that is free before it in the file.
+long Few() => 8L
+
+class Compacting(Pages On, int Most) {
+    mut long goal = 0L
+    mut Reached? at = null
+    // how many pages stood behind the goal where this pass over all tables began
+    mut long behind = 0L
+    // how many passes of this call left no fewer there
+    mut int idle = 0
+    // how long the file was where the call began, or -1 where none is under way
+    mut long from = -1L
+
+    // `anew` where a call begins: what is left of one that ended in an error, or whose caller went away, does not count for it.
+    pub Shrunk | More | Stopped | IoError | Damaged Round(bool anew = false) {
+        if anew || from < 0L {
+            // no call is under way where the disk refuses the force of its first pass
+            from = -1L
+            was = On.Length()
+            Pass()
+            idle = 0
+            from = was
+        }
+
+        place = at
+        if place != null {
+            mut through = false
+            next = Moved(place) else {
+                Through => {
+                    through = true
+                    place
+                }
+                Stopped => {
+                    On.Undo()
+                    return Stopped
+                }
+                IoError e => {
+                    On.Undo()
+                    return e
+                }
+                Damaged d => {
+                    On.Undo()
+                    return d
+                }
+            }
+
+            if !through {
+                at = next
+                return More
+            }
+
+            // One more pass takes what this one had to write behind the goal, since no page before it was free then, as long as that gets less. Once it
+            // may get more: a page near the start of a long value has most of its list written anew, whose last pages move alone in the pass behind that.
+            was = behind
+            Pass()
+            idle = idle + (behind < was ? 0 : 1)
+            if On.UsedFrom(goal + Few()) > 0L && idle < 2 {
+                return More
+            }
+        }
+
+        at = null
+        On.Trim()
+        to = On.Length()
+        shrunk = Shrunk(from, to)
+        from = -1L
+        return shrunk
+    }
+
+    // What the states that are held use counts for the goal, so that there is a free page before it for each one that moves, and the file grows by none.
+    long Least() => On.InUse() + long(On.Waiting) + Spare(On)
+
+    // Begins a pass, where anything stands behind the goal.
+    void | Stopped | IoError Pass() {
+        On.Force()
+        goal = Least()
+        behind = On.UsedFrom(goal)
+        at = behind > 0L ? Reached(Bytes(), Bytes()) : null
+    }
+
+    Reached | Through | Stopped | IoError | Damaged Moved(Reached place) {
+        // what blocks wrote since the pass began needs its room before the goal too
+        least = Least()
+        goal = least > goal ? least : goal
+        tables = Tables(On, On.Current.Root)
+        mut through = false
+        next = tables.Move(Moving(goal, Most), place) else {
+            Through => {
+                through = true
+                place
+            }
+        }
+        root = tables.Save()
+        own = On.Away(goal)
+        if own || root != On.Current.Root {
+            // what it left is free for the next round only once the disk has this one
+            On.Commit(root, true)
+        }
+
+        return through ? Through : next
+    }
+}
+
+// How many pages a round looks at and writes, about; the list of a long value that moves comes to it. No block goes in during one. Where one in ten of
+// 100,000 rows was left, the middle one took 3 ms and the longest 8, and with 1,000 pages both 14; the whole call took 27 ms and 25.
+int MostInRound() => 250
+
+// Makes the file of the store as short as what stands in it. Blocks run meanwhile, and what they write and what is held can keep it longer. The keeper has one
+// such call under way: where two are made at the same time the file is made shorter once, and one of them can say of a shorter file that it was no longer.
+Shrunk | Stopped | IoError | Damaged AllCompacted(Keeper of) {
+    pause = Pause()
+    mut begins = true
+    while true {
+        return of.Round(begins) within (Patience()) else {
+            More => {
+                begins = false
+                continue
+            }
+            Waits => {
+                pause.Once()
+                continue
+            }
+        }
+    }
+}

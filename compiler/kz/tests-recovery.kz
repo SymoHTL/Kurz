@@ -1,0 +1,424 @@
+// Every error `stage1 check` gives for the files, and every variable that nothing reads (WithUnread), `LINE ID` each with the lines of all files counted on, `LINE not supported` where it has no
+// id, `LINE ID alone` where the one failure of the reading is the whole answer (Errors), and "ok" for a program without one.
+string AllOf(List<Source> sources, List<string> allow) => AllWith(sources, allow, Unbuilt())
+
+string AllWith(List<Source> sources, List<string> allow, Runtime rt) {
+    errors = Errors(List<Fail>())
+    mut all = List<Fail>()
+    match Linkable(sources, false, allow, rt, null, null, errors) {
+        Module m => all = WithUnread(all, m.Lints)
+        Fail f => {
+            if errors.All.Count == 0 {
+                return "{AsTold(f)} alone"
+            }
+
+            all = WithUnread(errors.All, errors.Unread)
+        }
+    }
+
+    return all.Count == 0 ? "ok" : string.Join(", ", from f in all select AsTold(f))
+}
+
+string AsTold(Fail f) => "{f.Line} {(f.Id == "" ? "not supported" : f.Id)}"
+
+string AllErrors(string text) => AllOf([Source("a.kz", text.Bytes, "")], Granted())
+
+test "each statement with an error is told, in the order of the lines, and a program without one is read once (E1)" {
+    check(AllErrors("x = 1\nprint(x)\n") == "ok")
+    check(AllErrors("x = nope\ny = nada\nprint(\"a\")\n") == "1 unknown-name, 2 unknown-name")
+    check(AllErrors("x = 1\nx = 2\ny = 3\ny = 4\nprint(x + y)\n") == "2 assign-immutable, 4 assign-immutable")
+    check(AllErrors("int F() \{\n    return nope\n}\nint G() \{\n    return \"a\"\n}\nprint(F() + G())\n") == "2 unknown-name, 5 type-mismatch")
+    check(AllErrors("void F(bool a) \{\n    if a \{\n        x = nope\n    } else \{\n        y = nada\n    }\n    print(gone)\n}\nF(true)\n") == "3 unknown-name, 5 unknown-name, 7 unknown-name")
+    check(AllErrors("for i in 0..<3 \{\n    print(nope)\n    print(nada)\n}\nwhile true \{\n    print(gone)\n    break\n}\n") == "2 unknown-name, 3 unknown-name, 6 unknown-name")
+    check(AllErrors("break\ncontinue\nreturn 5\nprint(nope)\n") == "1 break-outside-loop, 2 break-outside-loop, 4 unknown-name")
+    // one at the call that two functions make of the same copy, at the first of the two
+    check(AllErrors("void Show<T>(T v) \{\n    match T.Kind \{\n        TypeKind.String => print(\"s\")\n    }\n}\nvoid One<T>(T v) \{\n    Show(1)\n}\nvoid Two<T>(T v) \{\n    Show(2)\n}\nprint(1)\n") == "7 kind-not-read")
+    check(AllErrors("int F(int a, int b) => a + b\nprint(F(1))\nprint(F(1, \"a\"))\nprint(F(\"a\", \"b\"))\nprint(F(nope, nada))\n") == "2 argument-mismatch, 3 type-mismatch, 4 type-mismatch, 5 unknown-name, 5 unknown-name")
+}
+
+test "a name whose declaration failed is read by its written type, and no error rests on one without a type (E1, V5, V8)" {
+    check(AllErrors("x = nope\nprint(x)\ny = nada\nprint(y)\n") == "1 unknown-name, 3 unknown-name")
+    check(AllErrors("x = nope\nprint(x + 1)\nprint(x.Name)\nx.Go()\n") == "1 unknown-name")
+    check(AllErrors("int x = nope\nprint(x + 1)\nstring y = x\nprint(y)\n") == "1 unknown-name, 3 type-mismatch")
+    check(AllErrors("string x = nope\nint y = x\nprint(y)\n") == "1 unknown-name, 2 type-mismatch")
+    // an assignment in a block, which is not read either, leaves the name in doubt behind the block too
+    check(AllErrors("mut x = nope\nif true \{\n    x = 1\n}\nprint(x)\nprint(nada)\n") == "1 unknown-name, 6 unknown-name")
+    check(AllErrors("int Sum() \{\n    mut x = nope\n    for i in 0..<2 \{\n        while true \{\n            x = i\n        }\n    }\n    return x\n}\nprint(Sum())\n") == "2 unknown-name")
+    // one with a written type that nothing reads is told beside the error of its value, and one without a type is not (V5)
+    check(AllErrors("int x = nope\nprint(1)\n") == "1 unknown-name, 1 unused-variable")
+    check(AllErrors("x = nope\nprint(1)\n") == "1 unknown-name")
+    check(AllErrors("void F() \{\n    int n = \"a\"\n    string s = n\n    int k = nope\n    print(k)\n}\nF()\n") == "2 type-mismatch, 3 type-mismatch, 3 unused-variable, 4 unknown-name")
+    // a function reads no name of the top-level code, with an error or not (F16); the variable nothing else reads stands beside it (V5)
+    check(AllErrors("void F() \{\n    print(n)\n}\nn = 1\nF()\n") == "2 unknown-name, 4 unused-variable")
+    check(AllErrors("x = nope\nint F() => x + 1\nprint(F())\nprint(nada)\n") == "1 unknown-name, 2 unknown-name, 4 unknown-name")
+    check(AllErrors("x = 1\nx = 2\nint F() => x + nope\nprint(F())\n") == "1 unused-variable, 2 assign-immutable, 3 unknown-name, 3 unknown-name")
+}
+
+test "a variable marked with a word that means nothing there is declared all the same, where its type or `mut` is written (V2, V4, E1)" {
+    check(AllErrors("static long total = 0\nprint(total)\nprint(nope)\n") == "1 syntax, 3 unknown-name")
+    check(AllErrors("pub mut x = 1\nprint(x)\nprint(nope)\n") == "1 syntax, 3 unknown-name")
+    // with neither a type nor `mut` it is an error of the form, which stands alone
+    check(AllErrors("pub x = 1\nprint(x)\nprint(nope)\n") == "1 syntax")
+}
+
+test "a variable with the name of a file's state is told once, and its uses are not (V9, R13)" {
+    held = "thread static mut long left = 7\nclass C(long V) \{\n    pub long Get() \{\n        long left = 3\n        print(nope)\n        return left\n    }\n}\nprint(C(1).Get())\nprint(nada)\n"
+    check(AllErrors(held) == "4 redeclared, 5 unknown-name, 10 unknown-name")
+}
+
+test "a function whose last statement holds a use of a keyword that ends has no missing-return, and one whose use may end has it (F3, J11)" {
+    ended = "keyword orZero <block body> \{\n    body\n    0\n}\nint F(int a) \{\n    if a > 1 \{\n        return a\n    }\n    print(orZero \{\n        return a + 10\n    } + 1)\n}\nprint(F(5))\n"
+    check(AllErrors(ended) == "ok")
+    check(AllErrors("keyword orZero <block body> \{\n    body\n    0\n}\nint F(int a) \{\n    print(orZero \{\n        if a > 1 \{\n            return a + 10\n        }\n    } + 1)\n}\nprint(F(5))\n") == "5 missing-return")
+}
+
+test "each variable of a scope that nothing reads is told, and the end of a function beside the errors in it (V5, F3)" {
+    check(AllErrors("a = 1\nb = 2\nc = 3\n") == "1 unused-variable, 2 unused-variable, 3 unused-variable")
+    check(AllErrors("void F() \{\n    if true \{\n        a = 1\n        b = 2\n    }\n    c = 3\n}\nF()\n") == "3 unused-variable, 4 unused-variable, 6 unused-variable")
+    check(AllErrors("int F(int x) \{\n    if x > 1 \{\n        return nope\n    }\n}\nint G(int x) \{\n}\nprint(F(1) + G(1))\n") == "1 missing-return, 3 unknown-name, 6 missing-return")
+    check(AllErrors("void F() \{\n    x = 1\n    x = 2\n    return 5\n}\nint G() \{\n    return\n}\nF()\nprint(G())\n") == "2 unused-variable, 3 assign-immutable, 4 type-mismatch, 7 missing-return")
+    check(AllErrors("int F(bool b) \{\n    if b \{\n        return 1\n    } else \{\n        print(nope)\n    }\n}\nprint(F(true))\n") == "1 missing-return, 5 unknown-name")
+}
+
+test "a type, a method and a generic body each give their own errors (K1, D1, F11, T34)" {
+    check(AllErrors("data P(int X)\np = P(\"a\")\nq = P(1)\nprint(q.Y)\nprint(p.X)\nr = P(1, 2)\n") == "2 type-mismatch, 4 unknown-name, 6 argument-mismatch")
+    check(AllErrors("data P(int X) \{\n    pub int Twice() => X * nope\n    pub int Thrice() => Y * 3\n}\nprint(P(1).Twice() + P(2).Thrice() + P(3).Gone())\n") == "2 unknown-name, 3 unknown-name, 5 unknown-name")
+    check(AllErrors("class C(mut int N) \{\n    pub void Add() \{\n        N = \"a\"\n        M = 2\n    }\n    pub int Get() \{\n        return nope\n    }\n}\nc = C(1)\nc.Add()\nprint(c.Get())\nc.Gone()\n") == "3 type-mismatch, 4 unused-variable, 7 unknown-name, 13 unknown-name")
+    check(AllErrors("interface Shape \{\n    int Area()\n}\nclass Sq(int S) : Shape \{\n    pub int Area() => nope\n}\nclass Ci(int R) : Shape \{\n    pub int Area() => \"a\"\n}\nprint(Sq(1).Area() + Ci(2).Area())\n") == "5 unknown-name, 8 type-mismatch")
+    check(AllErrors("class Box<T>(mut T V) \{\n    pub T Get() => nope\n    pub void Put(T v) \{\n        V = v\n        x = 1\n    }\n}\nb = Box<int>(1)\nprint(b.Get())\nb.Put(\"a\")\n") == "2 unknown-name, 5 unused-variable, 10 type-mismatch")
+    check(AllErrors("T Id<T>(T x) \{\n    print(nope)\n    return x\n}\nU Other<U>(U x) \{\n    y = 1\n    return nada\n}\nprint(Id(1))\nprint(Other(2))\n") == "2 unknown-name, 6 unused-variable, 7 unknown-name")
+    check(AllErrors("T Id<T>(T x) => x\nvoid F() \{\n    print(nope)\n}\nprint(Id(1))\nF()\nId(1, 2)\n") == "3 unknown-name, 7 argument-mismatch")
+    check(AllErrors("actor A(mut int N) \{\n    pub void Add(int more) \{\n        N = N + nope\n        M = 1\n    }\n    pub int Get() => nada\n}\na = spawn A(0)\na.Add(1)\nprint(a.Get())\na.Gone()\n") == "3 unknown-name, 4 unused-variable, 6 unknown-name, 11 unknown-name")
+}
+
+test "a call of a member that a value has not names what is wrong with it (V10, F11, D9)" {
+    head = "data P(int X)\np = P(3)\n"
+    check(AllErrors("{head}print(P(3).Gone())\nprint(p.Gone(1))\nprint(p.X())\np.Text()\nq = p.Text()\nprint(p.X)\n") == "3 unknown-name, 4 unknown-name, 5 type-mismatch, 6 unknown-name, 7 unknown-name")
+    check(AllErrors("data B(int N) \{\n    pub int Twice() => N * 2\n    int Hidden() => 3\n}\ndata D(int M) : B\nd = D(1, 2)\nprint(d.Twice())\nprint(d.Gone())\nprint(d.Hidden())\n") == "8 unknown-name, 9 not-visible")
+    check(AllErrors("{head}(P | int) v = p\nprint(v.Gone())\nt = 5s\nprint(t.Gone())\ni = instant.Now\nprint(i.Gone())\n") == "4 type-mismatch, 6 unknown-name, 8 unknown-name")
+    check(AllErrors("int | string u = 3\nprint(u.Gone)\nprint(u.gone)\nprint(u.Gone())\n") == "2 type-mismatch, 3 type-mismatch, 4 type-mismatch")
+    check(AllErrors("enum E \{ A, B }\ne = E.A\nprint(e.Gone())\nflags F \{ X, Y }\nf = F.X\nprint(f.Gone())\nprint(f.Number())\n") == "3 unknown-name, 6 unknown-name, 7 type-mismatch")
+    check(AllErrors("data P(int X)\nP? p = P(1)\nvoid F(P? q) \{\n    print(q.Gone())\n    print(q?.Gone())\n}\nF(p)\nprint(p?.Gone())\n") == "4 nullable-unchecked, 5 unknown-name, 8 unknown-name")
+    check(AllErrors("data P(int X)\nclass C(P Q) \{\n    pub int Get() => Q.Gone()\n    pub int Far() => Q.X()\n}\nprint(C(P(1)).Get())\nfor x in [P(1)] \{\n    print(x.Gone())\n}\nprint([P(1)][0].Gone())\n") == "3 unknown-name, 4 type-mismatch, 8 unknown-name, 10 unknown-name")
+    check(AllErrors("data P(int X)\nP(3).Gone()\nP(3).Go().Far()\nP(3).X.Far()\ns = \"a\"\ns.Far()\n[1].Far()\n") == "2 unknown-name, 3 unknown-name, 4 unknown-name, 6 unknown-name, 7 unknown-name")
+}
+
+test "a statement of a constructor with an error gives a field its value where it assigns the field itself (E1, K14)" {
+    head = "class A \{\n    pub string Name\n    pub A() \{\n        Name = \"z\"\n    }\n    pub A(A other) \{\n"
+    tail = "        Name = \"a\"\n    }\n}\nprint(A(A()).Name)\n"
+    check(AllErrors("{head}{tail}") == "ok")
+    check(AllErrors("{head}        print(nope)\n{tail}") == "7 unknown-name")
+    // a read of the field of another instance
+    check(AllErrors("{head}        if other.Name == nope \{\n            print(\"x\")\n        }\n{tail}") == "7 unknown-name")
+    check(AllErrors("{head}        Name = nope\n{tail}") == "7 unknown-name, 8 assign-immutable")
+    check(AllErrors("{head}        if nope \{\n            Name = \"b\"\n        }\n{tail}") == "7 unknown-name, 10 assign-immutable")
+}
+
+test "each test of a file gives its own errors, beside those of the top-level code (Y2)" {
+    check(AllErrors("test \"a\" \{\n    check nope == 1\n}\ntest \"b\" \{\n    x = 1\n    check nada == 2\n}\nprint(1)\n") == "2 unknown-name, 5 unused-variable, 6 unknown-name")
+    check(AllErrors("test \"a\" \{\n    check 1 == 1\n}\nprint(nope)\nprint(nada)\n") == "4 unknown-name, 5 unknown-name")
+}
+
+test "what an error leaves known differently is in doubt, and what stands known around it is not (N3)" {
+    check(AllErrors("string? name = \"a\"\nif name != null \{\n    print(nope)\n    print(name.Bytes.Count)\n}\nprint(name.Bytes.Count)\n") == "3 unknown-name")
+    check(AllErrors("void F(string? s) \{\n    if s == null \{\n        print(nope)\n        return\n    }\n    print(s.Bytes.Count)\n    print(nada)\n}\nF(null)\n") == "3 unknown-name, 7 unknown-name")
+    check(AllErrors("void F(string? s) \{\n    if s == null \{\n        return nope\n    }\n    print(s.Bytes.Count)\n}\nF(null)\n") == "3 unknown-name")
+    check(AllErrors("mut string? s = \"a\"\nwhile s != null \{\n    print(s.Bytes.Count)\n    s = nope\n    print(nada)\n}\n") == "4 unknown-name, 5 unknown-name")
+    // `name` is assigned a value that is an error, after which the C# compiler gives `nullable-unchecked` at line 4 too
+    check(AllErrors("mut string? name = \"a\"\nif name != null \{\n    name = nope\n    print(name.Bytes.Count)\n}\nprint(gone)\n") == "3 unknown-name, 6 unknown-name")
+}
+
+test "a call before the error of its statement ends what it can change, as one of a statement without an error does (E1, N9)" {
+    head = "class Bag(mut List<int>? Items)\nint Drop(Bag b) \{\n    b.Items = null\n    return 1\n}\nc = Bag([1])\nd = Bag([2])\nDrop(c)\nif d.Items != null \{\n"
+    tail = "    print(d.Items.Count)\n}\n"
+    check(AllErrors("{head}{tail}") == "ok")
+    check(AllErrors("{head}    print(Drop(c))\n{tail}") == "11 nullable-unchecked")
+    check(AllErrors("{head}    print(Drop(c) + nope)\n{tail}") == "10 unknown-name, 11 nullable-unchecked")
+    check(AllErrors("{head}    int x = Drop(c) + \"a\"\n    print(x)\n{tail}") == "10 type-mismatch, 12 nullable-unchecked")
+    // a call after the error, which the C# compiler counts too, and an error with no call of the program before it
+    check(AllErrors("{head}    print(nope + Drop(c))\n{tail}") == "10 unknown-name")
+    check(AllErrors("{head}    print(1 + \"a\")\n{tail}") == "10 type-mismatch")
+    // a statement with a block ends nothing: its calls can stand on a way that leaves it
+    check(AllErrors("{head}    if Drop(c) > nope \{\n        print(1)\n    }\n{tail}") == "10 unknown-name")
+}
+
+test "a value a move ended is told once, and not where a statement with an error gives the variable another (U12, E1)" {
+    take = "void Take(move List<int> xs) \{\n    print(xs.Count)\n}\n"
+    check(AllErrors("{take}ys = [1]\nTake(move ys)\nprint(ys.Count)\nprint(nope)\nprint(ys.Count)\n") == "6 used-after-move, 7 unknown-name")
+    check(AllErrors("{take}mut ys = [1]\nTake(move ys)\nys = nope\nprint(ys.Count)\n") == "6 unknown-name")
+}
+
+test "each name of a statement with an error that nothing declares is told, in the blocks behind a wrong header too (E1, V10)" {
+    check(AllErrors("print(a + b)\nprint(1)\n") == "1 unknown-name, 1 unknown-name")
+    check(AllErrors("int F(int a) => a\nprint(F(q) + Gone(r))\n") == "2 unknown-name, 2 unknown-name, 2 unknown-name")
+    check(AllErrors("s = \"\{missing} \{q.X}\"\nprint(s)\n") == "1 unknown-name, 1 unknown-name")
+    check(AllErrors("xs = [missing, q]\nprint(xs[r])\n") == "1 unknown-name, 1 unknown-name, 2 unknown-name")
+    check(AllErrors("missing.X = q\nprint(c ? 1 : p)\n") == "1 unknown-name, 1 unknown-name, 2 unknown-name, 2 unknown-name")
+    check(AllErrors("if p \{\n    print(q)\n} else if r \{\n    print(s)\n} else \{\n    print(t)\n}\n") == "1 unknown-name, 2 unknown-name, 3 unknown-name, 4 unknown-name, 6 unknown-name")
+    check(AllErrors("for a in missing \{\n    for b in other \{\n        print(c)\n        print(a + b)\n    }\n}\n") == "1 unknown-name, 2 unknown-name, 3 unknown-name")
+    // the right side of a `??`, behind a value that is not asked whole too, and not behind one that is never `null` (N4)
+    maybe = "int? G(int m) => m > 2 ? m : null\nint F(int a, int b) => a + b\n"
+    check(AllErrors("{maybe}x = F(nada, (match 3 \{\n    3 => G(1)\n    else => G(4)\n}) ?? nope)\nprint(x)\n") == "3 unknown-name, 6 unknown-name")
+    check(AllErrors("{maybe}k = 3\nx = F(1, k ?? nope)\nprint(x)\n") == "4 type-mismatch")
+    // nor behind one whose value fails, by an arm, by a `break`, by an argument, or by two arms of two types (C9)
+    gives = "{maybe}n = args.Count\n"
+    check(AllErrors("{gives}x = (match n \{\n    0 => 1 + \"a\"\n    else => G(n)\n}) ?? nope\nprint(x)\n") == "5 type-mismatch")
+    check(AllErrors("{gives}x = (loop \{\n    if n > 1 \{\n        break 1 + \"a\"\n    }\n    break G(n)\n}) ?? nope\nprint(x)\n") == "6 type-mismatch")
+    check(AllErrors("{gives}x = G(match n \{\n    0 => 1 + \"a\"\n    else => 2\n}) ?? nope\nprint(x)\n") == "5 type-mismatch")
+    check(AllErrors("{gives}x = (n > 0 ? (match n \{\n    0 => 1 + \"a\"\n    else => G(n)\n}) : null) ?? nope\nprint(x)\n") == "5 type-mismatch")
+    check(AllErrors("{gives}x = (match n \{\n    0 => 1\n    else => G(n)\n}) ?? nope\nprint(x)\n") == "6 type-mismatch")
+    // a statement of the block, a condition and a subject that fail leave the value its type
+    check(AllErrors("{gives}x = (loop \{\n    print(1 + \"a\")\n    break G(n)\n}) ?? nope\nprint(x)\n") == "5 type-mismatch, 7 unknown-name")
+    check(AllErrors("{gives}x = (match 1 + \"a\" \{\n    0 => G(1)\n    else => G(n)\n}) ?? nope\nprint(x)\n") == "4 type-mismatch, 7 unknown-name")
+    // the type of an arm is told, at the arm's line, only where the subject has no error
+    check(AllErrors("match missing \{\n    int n => print(n + q)\n    Nada x => print(x)\n    else => print(r)\n}\n") == "1 unknown-name, 2 unknown-name, 4 unknown-name")
+    pick = "int | string Pick(int n) => n > 0 ? 1 : \"a\"\n"
+    check(AllErrors("{pick}match Pick(1) \{\n    Nada x => print(x)\n    int n => print(q)\n    else => print(r)\n}\n") == "3 unknown-name, 4 unknown-name, 5 unknown-name")
+    check(AllErrors("x = int.Parse(\"1\") else \{\n    Nada n => q\n    ParseError => r\n}\nprint(string.Join(\", \", [x]) + s)\n") == "2 unknown-name, 2 unknown-name, 3 unknown-name, 5 unknown-name")
+    check(AllErrors("x = Find(2) else \{\n    NotFound => q\n}\nprint(1)\n") == "1 unknown-name, 2 unknown-name, 2 unknown-name")
+    // beside another error of the statement, and in one that names what an error before it left in doubt
+    check(AllErrors("bool b = 1 + \"a\" == p\nprint(b)\n") == "1 type-mismatch, 1 unknown-name")
+    check(AllErrors("x = nope\nprint(x + q)\n") == "1 unknown-name, 2 unknown-name")
+}
+
+test "what the C# compiler does not read behind an error is not told: a lambda of a call that fails, the right side of a `??` and the write of an item (E1)" {
+    check(AllErrors("Missing(x => q)\n") == "1 unknown-name")
+    check(AllErrors("print(missing ?? q)\n") == "1 unknown-name")
+    check(AllErrors("missing[q] = r\n") == "1 unknown-name")
+    // N2: nor where the list or the map that the item is written into may be `null`, but where a test shows it is not
+    maybe = "class Bag(mut List<int>? Items, mut Map<string, int>? M)\nc = Bag([1], null)\n"
+    check(AllErrors("{maybe}c.Items[q] = r\n") == "3 nullable-unchecked" && AllErrors("{maybe}c.M[\"a\"] = r\n") == "3 nullable-unchecked")
+    check(AllErrors("mut List<int>? xs = args.Count == 0 ? [1] : null\nxs[q] = r\n") == "2 nullable-unchecked")
+    check(AllErrors("{maybe}if c.Items != null \{\n    c.Items[q] = r\n}\n") == "4 unknown-name, 4 unknown-name")
+    // S36: `Environment` before the directory that nothing assigns is named rightly, and the value is asked
+    check(AllErrors("Environment.CurrentDirectory = \"a\"\n") == "1 syntax" && AllErrors("Environment.CurrentDirectory = q\n") == "1 syntax, 1 unknown-name")
+    check(AllErrors("Environment.Other = q\n") == "1 unknown-name, 1 unknown-name")
+    // a type and the names of the library's functions are no values, and a name that a statement declares is one in it
+    check(AllErrors("print(Directory.Gone() + Path.Gone())\n") == "1 unknown-name, 1 unknown-name")
+    // a clause of a query is asked where the query stands, what the query names among them
+    check(AllErrors("xs = [1, 2]\nprint(from x in xs all x > nope)\nprint(from x in xs any nada)\n") == "2 unknown-name, 3 unknown-name")
+    // each clause of one, a condition and what stands behind it in the query's loops among them, and the rest of its statement
+    check(AllErrors("xs = [1, 2]\nys = from x in xs\n    where x > nope\n    order by nada\n    select x + nil\nprint(\"\{ys} \{none}\")\n") == "3 unknown-name, 4 unknown-name, 5 unknown-name, 6 unknown-name")
+    check(AllErrors("xs = [1, 2]\nn = (from x in xs count) + nope\nprint(n + (from x in xs where nada count))\n") == "2 unknown-name, 3 unknown-name")
+    check(AllErrors("enum Color \{ Red }\nprint(Color.Blue == Color.Red && q)\n") == "2 unknown-name, 2 unknown-name")
+    // the names of a keyword's code are none of the file's
+    check(AllErrors("keyword k <int n> \{\n    m = n\n    m + 1\n}\nprint(nope + k 2)\nprint(nada)\n") == "5 unknown-name, 6 unknown-name")
+}
+
+test "a statement with a block in its header is one, and in a block behind a wrong header only the names that nothing declares are told (E1)" {
+    check(AllErrors("void F(bool a) \{\n    if nope \{\n        x = nada\n    }\n    print(gone)\n}\nF(true)\n") == "2 unknown-name, 3 unknown-name, 5 unknown-name")
+    check(AllErrors("mut total = 0\nfor i in 0..<nope \{\n    total = total + i\n}\nfor i in 0..<3 \{\n    total = total + nada\n}\nprint(total)\n") == "2 unknown-name, 6 unknown-name")
+}
+
+test "the statements in the block of a lambda, of an `attempt` and of `on crash` each give their error and their unread variables (E1, V5, issue K1431)" {
+    check(AllErrors("void Run(() => void f) \{\n    f()\n}\nRun(() => \{\n    x = 1\n    print(nope)\n})\nRun(() => \{\n    print(nada)\n})\n") == "5 unused-variable, 6 unknown-name, 9 unknown-name")
+    check(AllErrors("n = attempt \{\n    left = 2\n    print(length)\n    print(nope)\n    return 5\n} else \{\n    Crashed => 0\n}\nprint(n)\n") == "2 unused-variable, 3 unknown-name, 4 unknown-name")
+    library = Source("std/std.kz", CrashLibrary().Bytes, Std())
+    crashing = "actor W(int N) \{\n    pub int Get() => N\n}\nw = spawn W(1) on crash (c) \{\n    left = 1\n    print(nope)\n    print(nada)\n    stop\n}\nprint(1)\n"
+    check(AllOf([Source("a.kz", crashing.Bytes, ""), library], Granted()) == "5 unused-variable, 6 unknown-name, 7 unknown-name")
+    // a statement that names what an `attempt` in the block gives is judged all the same, where the block has no other error
+    moved = "class Cart(mut int Items)\nint Grow(move Cart c) => c.Items\ncart = Cart(2)\nv = attempt \{\n    w = retry 2 \{ Grow(move cart) } else \{ 0 }\n    print(cart.Items)\n    return w\n} else \{\n    Crashed c => 0\n}\nprint(v)\n"
+    check(AllOf([Source("a.kz", moved.Bytes, ""), Source("std/std.kz", RetryLibrary().Bytes, Std())], Granted()) == "6 used-after-move")
+    // the block of a lambda that is read once more, where a statement reads what an `attempt` in it gives: its parameters are there again
+    load = "int Load(int x) => x + 1\n"
+    given = "r = attempt \{ Load(x) } else \{\n        Crashed c => 0\n    }\n"
+    check(AllErrors("{load}f = (int x) => \{\n    {given}    return r + 1\n}\nprint(f(1))\nprint(nope)\n") == "9 unknown-name")
+    check(AllErrors("{load}f = (int x) => \{\n    {given}    if r > x \{\n        return r\n    }\n    g = (int y) => y + x\n    return g(r)\n}\nprint(f(1))\nprint(nope)\n") == "13 unknown-name")
+    check(AllErrors("{load}f = (int x) => \{\n    {given}    return r + nada\n}\nprint(f(1))\nprint(nope)\n") == "6 unknown-name, 9 unknown-name")
+    // one block in another, and the variable around them that only the blocks read
+    check(AllErrors("seen = 1\ng = () => \{\n    a = 1\n    print(nope)\n    h = () => \{\n        b = 2\n        print(nada + seen)\n        int c = \"x\"\n        return 3\n    }\n    return h()\n}\nprint(g())\n") == "3 unused-variable, 4 unknown-name, 6 unused-variable, 7 unknown-name, 8 type-mismatch, 8 unused-variable")
+    // a call with more than one function of its name, and a generic one, which read the block more than once
+    check(AllErrors("void F((int) => void f) \{\n    f(1)\n}\nvoid F((string) => void f) \{\n    f(\"a\")\n}\nF((int x) => \{\n    left = 1\n    print(nope)\n    print(nada)\n})\n") == "8 unused-variable, 9 unknown-name, 10 unknown-name")
+    check(AllErrors("T Twice<T>(T v, (T) => T f) => f(f(v))\nprint(Twice(1, x => \{\n    left = 1\n    print(nope)\n    print(nada)\n    return x + 1\n}))\n") == "3 unused-variable, 4 unknown-name, 5 unknown-name")
+}
+
+test "the first `return` of a lambda gives its result, and where that one fails no other is held to it, and its end is told beside an error (F3, F7, E1)" {
+    check(AllErrors("f = (int x) => \{\n    if x > 1 \{\n        return nope\n    }\n    if x > 2 \{\n        return \"a\"\n    }\n    return 1\n}\nprint(f(1))\n") == "3 unknown-name")
+    check(AllErrors("f = (int x) => \{\n    print(nope)\n    if x > 2 \{\n        return \"a\"\n    }\n    return 1\n}\nprint(f(1))\n") == "2 unknown-name, 6 type-mismatch")
+    check(AllErrors("f = (int x) => \{\n    print(nope)\n    if x > 2 \{\n        return 1\n    }\n}\nprint(f(1))\n") == "1 missing-return, 2 unknown-name")
+}
+
+test "a raw block without its grant is read all the same (R7, E1)" {
+    bare = "void F() \{\n    raw \{\n        print(nope)\n    }\n    print(nada)\n}\nF()\n"
+    check(AllOf([Source("a.kz", bare.Bytes, "")], List<string>()) == "2 raw-not-allowed, 3 unknown-name, 5 unknown-name")
+    check(AllErrors(bare) == "3 unknown-name, 5 unknown-name")
+}
+
+test "a keyword without its grant and a second file with top-level code stand beside every other error (J10, F5)" {
+    k = "print(1)\nkeyword k <int n> \{\n    print(n)\n}\n"
+    check(AllOf([Source("a.kz", "{k}keyword m <int n> \{\n    print(n)\n}\nprint(nope)\n".Bytes, "")], List<string>()) == "2 keyword-grant, 5 keyword-grant, 8 unknown-name")
+    // the lines of the files are counted on, the empty one after a last line end among them
+    check(AllOf(Several(["print(1)\n", "print(2)\n", "print(3)\n"]), Granted()) == "3 second-top-level, 5 second-top-level")
+    check(AllOf(Several(["print(missing)\n", "int F() \{\n    x = 1\n    return 2\n}\n"]), Granted()) == "1 unknown-name, 4 unused-variable")
+    check(AllOf(Several(["print(missing)\n", "print(2)\n"]), Granted()) == "1 unknown-name, 3 second-top-level")
+}
+
+test "what is not supported stands beside the errors, and an error of the form of a file stands alone (Q10, E1)" {
+    check(AllErrors("x = 1\nprint(x[0])\nprint(nope)\n") == "2 type-mismatch, 3 unknown-name")
+    // `==` on pointers, which the C# compiler does not read either
+    check(AllErrors("print(nope)\nmut n = 1\nps = [&n]\nprint(ps.Contains(&n))\nn = 2\nprint(nada)\n") == "1 unknown-name, 4 not supported, 6 unknown-name")
+    check(AllErrors("int Area(int side) => side * sied\nprint(Area(\"3\"))\ntotal = 1\n") == "1 unknown-name, 2 type-mismatch, 3 unused-variable")
+    check(AllErrors("print(nope)\nx = (1\nprint(nada)\n") == "3 syntax")
+}
+
+// ---- behind an error in a declaration (broken.kz) ------------------------------------------------------------------------------------------
+
+test "behind the second of two declarations of one name the program is read on with the first (E1, V9, F12, issue K1435)" {
+    // two functions alike; a function with the name of a type, and the other way round; a field, a type, a method, a property and a value of an enum twice
+    check(AllErrors("int Half(int n) => n / 2\n\nint Half(int k) => k / 2\n\nvoid Show() \{\n    string s = Half(4)\n    print(s)\n}\n\nprint(lenght)\nShow()\n") == "3 duplicate-function, 6 type-mismatch, 10 unknown-name")
+    check(AllErrors("int F(int a) => a\nstring F(int b) => \"x\"\nstring s = F(1)\nint t = F(2)\nprint(s)\nprint(t)\n") == "2 duplicate-function, 3 type-mismatch")
+    check(AllErrors("data P(int X, string X)\np = P(1, \"a\")\nint n = p.X\nstring s = p.X\nprint(n)\nprint(s)\nq = P(1, 2)\nprint(q)\n") == "1 redeclared, 4 type-mismatch, 7 type-mismatch")
+    check(AllErrors("data P(int X)\ndata P(string Y)\nvoid Show(P p) \{\n    print(p.X)\n    print(p.Y)\n}\nShow(P(1))\nShow(P(\"a\"))\n") == "2 redeclared, 5 unknown-name, 8 type-mismatch")
+    check(AllErrors("int Dot(int a) => a\ndata Dot(int X)\nd = Dot(1)\nprint(d.X)\nprint(d.Z)\nint e = Dot(2)\nprint(e)\n") == "2 redeclared, 4 unknown-name, 5 unknown-name")
+    check(AllErrors("data Point(int X, int Y)\nint Point(int x) => x\nvoid Show() \{\n    print(Point(1, 2).Z)\n    print(nope)\n}\nShow()\n") == "2 redeclared, 5 unknown-name")
+    check(AllErrors("class C \{\n    pub int N(int a) => a\n    pub int N(int b) \{\n        return nope\n    }\n    pub int M => N(1)\n    pub int M => 3\n}\nc = C()\nprint(c.N(1) + c.M)\nstring s = c.M\nprint(s)\n") == "3 duplicate-function, 4 unknown-name, 7 redeclared, 11 type-mismatch")
+    check(AllErrors("data A(int X) \{\n    pub int One() => X\n}\ndata A(string Y) \{\n    pub int One() => Y\n    pub int Two() => nope\n}\na = A(1)\nprint(a.One())\nprint(a.Two())\nprint(a.Y)\n") == "4 redeclared, 10 unknown-name, 11 unknown-name")
+    check(AllErrors("enum Color \{ Red, Green, Red }\nvoid Show(Color c) \{\n    match c \{\n        Color.Red => print(1)\n    }\n    print(c == Color.Blue)\n}\nShow(Color.Red)\n") == "1 redeclared, 3 match-not-exhaustive, 6 unknown-name")
+}
+
+test "a generic type and a generic function that are declared again leave the errors behind them (E1, V9, F12, T19, issue 84)" {
+    check(AllErrors("data Shelf<V>(List<V> Rows)\ndata Shelf<V>(List<V> Rows)\nprint(nothing)\n") == "2 redeclared, 3 unknown-name")
+    check(AllErrors("data Shelf<V>(V A)\ndata Shelf<V>(V A)\ndata Shelf<V>(V A)\nint F() => \"a\"\nprint(nothing)\nprint(F())\n") == "2 redeclared, 3 redeclared, 4 type-mismatch, 5 unknown-name")
+    // beside a type without type parameters that is declared two times, and with one of its name, whichever of the two stands first
+    check(AllErrors("data Half(int A)\ndata Half(int B)\ndata Shelf<V>(List<V> Rows)\ndata Shelf<V>(List<V> Rows)\nprint(nothing)\n") == "2 redeclared, 4 redeclared, 5 unknown-name")
+    check(AllErrors("data Shelf(int A)\ndata Shelf<V>(V A)\nprint(nothing)\nprint(Shelf(1).A)\n") == "2 redeclared, 3 unknown-name")
+    check(AllErrors("actor Box<T>(T A) \{\n}\nactor Box<T>(T B) \{\n}\nprint(nothing)\n") == "3 redeclared, 5 unknown-name")
+    // the first is what the uses mean, and the methods of the second are read as little as the second
+    check(AllErrors("data Shelf<V>(V A) \{\n    pub int One() => 1\n}\ndata Shelf<V>(V A) \{\n    pub int Two() => nope\n}\nprint(Shelf<int>(1).One())\nprint(Shelf<int>(1).Two())\nprint(nothing)\n") == "4 redeclared, 8 unknown-name, 9 unknown-name")
+    check(AllErrors("data Half(int A) \{\n    pub T One<T>(T a) => a\n}\ndata Half(int A) \{\n    pub T One<T>(T a) => a\n}\nprint(Half(1).One(2))\nprint(nothing)\n") == "4 redeclared, 8 unknown-name")
+    // a function: its code is judged under a name of its own, and one with the name of a type is in doubt
+    check(AllErrors("int Of<V>(V a) => 1\nint x = \"a\"\nint Of<V>(V a) => nope\nprint(Of(\"a\") + \"b\")\n") == "2 type-mismatch, 2 unused-variable, 3 duplicate-function, 3 unknown-name, 4 type-mismatch")
+    check(AllErrors("data Shelf(int A)\nint Shelf<V>(V a) => 1\nprint(Shelf(1))\nprint(nothing)\n") == "2 redeclared, 4 unknown-name")
+    check(AllErrors("int Shelf<V>(V a) => 1\ndata Shelf<V>(V A)\nprint(Shelf(1))\nprint(nothing)\n") == "2 redeclared, 4 unknown-name")
+}
+
+test "a second test of a name is one error beside the others, in its own code too (E1, Y1)" {
+    check(AllErrors("int x = \"a\"\n\ntest \"one\" \{\n    check true\n}\n\ntest \"one\" \{\n    check true\n}\n") == "1 type-mismatch, 1 unused-variable, 7 syntax")
+    check(AllErrors("test \"one\" \{\n    check true\n}\n\ntest \"one\" \{\n    check nope\n}\n\nprint(nothing)\n") == "5 syntax, 6 unknown-name, 9 unknown-name")
+    // a third, and two of them with rows, each of which is its test's one error
+    check(AllErrors("test \"a\" (int n) rows (1) \{\n    check n == nope\n}\n\ntest \"a\" (int n) rows (1), (2) \{\n    check n == 1\n}\n\ntest \"a\" \{\n    check 1\n}\n") == "2 unknown-name, 5 syntax, 9 syntax, 10 type-mismatch")
+    check(AllErrors("data Half(int A)\ndata Half(int B)\n\ntest \"a\" \{\n    check true\n}\n\ntest \"a\" \{\n    check nope\n}\n") == "2 redeclared, 8 syntax, 9 unknown-name")
+    // in two files of one program, whose lines go on behind those of the first; an error of the parser is told without it, as by the C# compiler
+    check(AllOf([Source("a.kz", "test \"a\" \{\n    check true\n}\n".Bytes, ""), Source("b.kz", "test \"a\" \{\n    check nope\n}\n".Bytes, "")], Granted()) == "5 syntax, 6 unknown-name")
+    check(AllErrors("test \"a\" \{\n    check 1 +\n}\n\ntest \"a\" \{\n    check true\n}\n") == "3 syntax")
+}
+
+test "an argument of a wrong type stands alone, whatever error the body of a lambda beside it has (F13, T1, E1, issue 45)" {
+    of = "U Of<U>(int n, (int) => U run) => run(n)\nlong l = 4\n"
+    check(AllErrors("{of}print(Of(l, v => v.Nope))\nprint(Of(\"a\", v => v.Nope))\n") == "3 narrowing-conversion, 4 type-mismatch")
+    check(AllErrors("{of}print(Of(nope, v => v.Nope))\n(string) => int f = s => 1\nprint(Of(f, v => v.Nope))\n") == "2 unused-variable, 3 unknown-name, 3 unknown-name, 5 type-mismatch")
+    // the lambda first, an argument whose type another gives, and a type parameter that only the lambda with the error gives
+    check(AllErrors("U Of<T, U>((T) => U run, T t, int n) => run(t)\nprint(Of(v => v.Nope, \"a\", 5L))\nprint(Of(v => v.Nope, \"a\", 5))\n") == "2 narrowing-conversion, 3 unknown-name")
+    check(AllErrors("U At<U>((int) => U run, (int) => int other, int n) => run(other(n))\nprint(At(v => v.Nope, w => w, \"a\"))\nprint(At(v => 1, w => w.Bad, \"a\"))\n") == "2 type-mismatch, 3 type-mismatch")
+    check(AllErrors("class Box<T>(T Item) \{\n    pub U Of<U>(T n, (T) => U run) => run(n)\n}\nprint(Box(1).Of(\"a\", v => v.Nope))\nprint(Box(\"a\").Of(\"b\", v => v.Nope))\n") == "4 type-mismatch, 5 unknown-name")
+    check(AllErrors("U Of<T, U>(T t, int n, (T) => U run) => run(t)\nU By<U, T>(U u, T t) => Of(u, t, v => v.Nope)\nprint(By(1, \"a\"))\n") == "2 type-mismatch")
+    // a union, a literal that its place takes, and a name that stands for a place
+    check(AllErrors("data Gone\nU Of<U>(string | Gone n, (int) => U run) => run(1)\nprint(Of(5, v => v.Nope))\nprint(Of(\"a\", v => v.Nope))\n") == "3 type-mismatch, 4 unknown-name")
+    check(AllErrors("U Of<U>(byte n, (int) => U run) => run(1)\nprint(Of(3, v => v.Nope))\nU By<U>((int) => U run, int n = 1, int m = 2) => run(n + m)\nlong l = 4\nprint(By(v => v.Nope, m: l))\n") == "2 unknown-name, 5 narrowing-conversion")
+    check(AllErrors("U Of<U>(mut int n, (int) => U run) => run(n)\nmut long l = 4\nl = 5\nprint(Of(mut l, v => v.Nope))\n") == "4 narrowing-conversion")
+}
+
+test "so it is for a call that infers no type: a function's, a method's, a constructor's and a function value's (F13, T1, E1, issue 45)" {
+    check(AllErrors("int At((int) => int f, int n) => f(n)\nlong l = 4\nprint(At(w => w.Bad, \"a\"))\nprint(At(w => w.Bad, l))\nprint(At(w => \"a\", l))\nprint(At(w => w.Bad, 4))\n") == "3 type-mismatch, 4 narrowing-conversion, 5 narrowing-conversion, 6 unknown-name")
+    check(AllErrors("class Box((int) => int F, int N) \{\n    pub int At((int) => int f, int n) => f(n + N)\n}\nbox = Box(w => w.Bad, \"a\")\nprint(Box(w => w, 1).At(w => w.Bad, \"a\"))\n") == "4 type-mismatch, 5 type-mismatch")
+    check(AllErrors("data Has((int) => int F, int N)\nhas = Has(w => w.Bad, \"a\")\n((int) => int, int) => int g = (f, n) => f(n)\nprint(g(w => w.Bad, \"a\"))\n") == "2 type-mismatch, 4 type-mismatch")
+    // a number with a suffix, or beside a variable, has its own type, and one without takes that of its place, where it can: each side of a conditional for itself
+    at = "int At((int) => int f, int n) => f(n)\nint By((int) => int f, int? n) => f(1)\nint In((int) => int f, float n) => f(1)\nlong l = args.Count\n"
+    check(AllErrors("{at}print(At(w => w.Bad, 5L))\nprint(At(w => w.Bad, 2 + 3L))\nprint(At(w => w.Bad, 3.5))\nprint(At(w => w.Bad, l + 1))\nprint(At(w => w.Bad, 2 + 3))\n") == "5 narrowing-conversion, 6 narrowing-conversion, 7 type-mismatch, 8 narrowing-conversion, 9 unknown-name")
+    check(AllErrors("{at}print(By(w => w.Bad, 5))\nprint(By(w => w.Bad, 5L))\nprint(By(w => w.Bad, l == 1 ? 1 : 2))\nprint(In(w => w.Bad, 3.5))\nprint(In(w => w.Bad, 3))\nprint(In(w => w.Bad, 2.5d))\n") == "5 unknown-name, 6 type-mismatch, 7 unknown-name, 8 unknown-name, 9 unknown-name, 10 type-mismatch")
+    // a lambda that is itself of a wrong type comes first where it stands first
+    check(AllErrors("int On((int) => int f, int n) => f(n)\nprint(On((a, b) => 1, \"a\"))\nint At(int n, (int) => int f) => f(n)\nprint(At((int a) => 1, w => w.Bad))\n") == "2 type-mismatch, 4 type-mismatch")
+}
+
+test "behind a type that is not known nothing is told that rests on it, and every other error is (E1, V10, issue K1435)" {
+    check(AllErrors("int Least<T>(T a, Lenght b) => 1\nprint(Least(1, 2))\nprint(nope)\n") == "1 unknown-name, 3 unknown-name")
+    check(AllErrors("int Size(Lenght n) => 3\nclass Box(int N) \{\n    int kept = Size(1)\n    pub int Get() => Size(N) + kept\n}\nvoid Show() \{\n    x = Size(3)\n    string s = Size(4)\n    print(x.Nope)\n    print(s)\n    f = () => Size(5)\n    print(f())\n    if Size(6) > 2 \{\n        print(nope)\n    }\n}\nprint(Box(1).Get())\nShow()\nprint(Size(7) + nada)\n") == "1 unknown-name, 14 unknown-name, 19 unknown-name")
+    check(AllErrors("data Row(int Id, Lenght Size)\ndata Wide(int More) : Row\nRow Make() => Row(1, 2)\nvoid Show(Row r) \{\n    print(r.Size + 1)\n    print(r.Id.Nope)\n    w = Wide(1, 2, 3)\n    print(w.More)\n    string s = w.Id\n    print(s)\n    m = match r \{\n        Wide x => x.Size\n        else => r.Size\n    }\n    print(m)\n    n = r with \{ Size = 4 }\n    print(n.Id)\n}\nShow(Make())\nfor r in [Make()] \{\n    print(r.Size)\n    print(nope)\n}\n") == "1 unknown-name, 6 unknown-name, 22 unknown-name")
+    check(AllErrors("Lenght Find(int id) \{\n    if id > 1 \{\n        return 3\n    }\n    print(nope)\n}\nx = Find(1)\nprint(x.Nope)\nint y = Find(2)\nprint(y)\nprint(Find(\"a\"))\nprint(nada)\n") == "1 unknown-name, 5 unknown-name, 12 unknown-name")
+    check(AllErrors("interface Shape \{\n    int Area(Lenght a)\n}\nclass Square(int S) : Shape \{\n    pub int Area(Lenght a) => S\n}\nvoid Show(Shape s) \{\n    print(s.Area(1))\n    print(nope)\n}\nShow(Square(1))\n") == "2 unknown-name, 5 unknown-name, 9 unknown-name")
+    check(AllErrors("int Size(Lenght n) \{\n    string s = 3\n    print(s)\n    string t = n\n    print(t.Nope)\n    return \"a\"\n}\nx = Size(3)\nstring y = Size(4)\nz = Size()\nprint(x)\nprint(y)\nprint(z)\n") == "1 unknown-name, 2 type-mismatch, 5 unknown-name, 6 type-mismatch")
+    check(AllErrors("Lenght Size(int n) \{\n    string s = 3\n    print(s)\n    return 4\n}\nx = Size(3)\nprint(x + 1)\nprint(x.Nope)\n") == "1 unknown-name, 2 type-mismatch")
+    check(AllErrors("data P(int X, Lenght Y = 3) \{\n    pub int Two() => Y + nope\n}\nprint(P(1).Two())\nprint(P(1) == P(2))\nprint(\"\{P(1)}\")\n") == "1 unknown-name, 2 unknown-name")
+    check(AllErrors("class C \{\n    Lenght a = Make()\n    pub int N() => a + nope\n    pub Lenght M => 3\n}\nint Make() => 3\nc = C()\nprint(c.N())\nprint(c.M + 1)\nprint(nada)\n") == "2 unknown-name, 3 unknown-name, 4 unknown-name, 10 unknown-name")
+    check(AllErrors("int F(int a, Lenght b, Size c) => a + b + c\nprint(F(1, 2, 3))\nprint(F(1))\nprint(nada)\n") == "1 unknown-name, 1 unknown-name, 4 unknown-name")
+    check(AllErrors("int Sum(int n) => n\nint Max(List<Lenght> n, int b) => b\nprint(Max([1], \"a\"))\nprint(nada)\n") == "2 unknown-name, 4 unknown-name")
+    check(AllErrors("class Kept \{\n    pub static Lenght Most = 3\n    pub static int Least = 1\n}\nvoid Show() \{\n    print(Kept.Most + 1)\n    string s = Kept.Least\n    print(s)\n}\nShow()\nprint(Kept.Most.Nope)\nprint(nope)\n") == "2 unknown-name, 7 type-mismatch, 12 unknown-name")
+    // the types that derive from one with such a field, a generic one among them, take its fields
+    check(AllErrors("data Shape(Lenght Name)\ndata Marked<T>(T Mark) : Shape\ndata Round(double Radius) : Shape\nprint(Marked(\"a\", 1L))\nm = Marked(\"b\", 2)\nprint(m.Mark.Nope)\nstring s = Round(\"c\", 1.5).Radius\nprint(s)\nprint(nope)\n") == "1 unknown-name, 9 unknown-name")
+}
+
+test "a variable in doubt stays so behind a block that changes it (E1, issue K1443)" {
+    check(AllErrors("mut cuts = nope\nif args.Count > 2 \{\n    cuts = cuts + 1\n}\nprint(\"cut \{cuts} times\")\n") == "1 unknown-name")
+    check(AllErrors("mut cuts = nope\nfor i in 0..<4 \{\n    cuts = i\n}\nprint(\"cut \{cuts} times\")\n") == "1 unknown-name")
+    // in a function, in two blocks, and in an arm: `_` is a case that no type has
+    check(AllErrors("void Show(int n) \{\n    mut total = nope\n    for i in 0..<n \{\n        if i > 2 \{\n            total = i\n        }\n        total = total + 1\n    }\n    print(total)\n    match n \{\n        1 => total = 2\n        _ => total = 3\n    }\n    print(total)\n    string s = n\n    print(s)\n}\nShow(1)\n") == "2 unknown-name, 12 unknown-name, 15 type-mismatch")
+}
+
+test "the names a query in a text declares are its own, where its source is in doubt (E1, Q1, issue K1443)" {
+    check(AllErrors("data Order(int Id, int? Buyer)\norders = [Order(1, nope)]\nprint(\"\{from o in orders where o.Id > 2 count}\")\nprint(\"\{from o in orders sum o.Id}\")\n") == "2 unknown-name")
+    check(AllErrors("data Order(int Id, int? Buyer)\norders = [Order(1, nope)]\nprint(\"\{from n in 0..<10 join o in orders on o.Buyer == n count}\")\n") == "2 unknown-name")
+    check(AllErrors("data Order(int Id, int? Buyer)\norders = [Order(1, nope)]\nprint(\"\{from n in 0..<10 from o in orders where o.Id == n count} \{from o in orders sum o.Id + nada}\")\nprint(\"\{orders.Count} \{from o in orders where lost(o) count}\")\n") == "2 unknown-name, 3 unknown-name, 4 unknown-name")
+}
+
+test "a second method of a generic type with the parameters of the first is one error, whatever calls it (E1, F12, issue K1443)" {
+    check(AllErrors("class Keep<T>(T Item) \{\n    pub int Size() => 1\n    pub int Size() => 2\n}\nk = Keep(3)\nprint(k.Size())\nprint(nope)\n") == "3 duplicate-function, 7 unknown-name")
+    check(AllErrors("interface Sized \{ int Size() }\nclass Keep<T>(T Item) : Sized \{\n    pub int Size() => 1\n    pub int Size() => 2\n}\nk = Keep(3)\nprint(k.Size())\nprint(nope)\n") == "4 duplicate-function, 8 unknown-name")
+    check(AllErrors("class Keep<T>(T Item) \{\n    pub T First() => Item\n    pub T First() => Item\n}\nV Either<V>(Keep<V>? s, V other) => s == null ? other : s.First()\nprint(Either(Keep(3), 4))\n") == "3 duplicate-function")
+    // the second one of a generic `data` type is read under a name of its own
+    check(AllErrors("data Keep<T>(T Item) \{\n    pub int Size() => 1\n    pub int Size() => 2\n}\nk = Keep(3)\nstring s = k.Size()\nprint(s)\nprint(nope)\n") == "3 duplicate-function, 6 type-mismatch, 8 unknown-name")
+    // two that the type arguments alone make alike stay `ambiguous-call` at the call (F13)
+    check(AllErrors("class Keep<T>(T Item) \{\n    pub int Size(T a) => 1\n    pub int Size(T b) => 2\n    pub int Size(int c) => 3\n}\nk = Keep(\"a\")\nprint(k.Size(\"b\"))\nprint(k.Size(1))\nj = Keep(3)\nprint(j.Size(1))\n") == "3 duplicate-function, 10 ambiguous-call")
+}
+
+test "a name that is declared again as something of another kind says nothing where it is used (E1, V9, issue K1435)" {
+    // a function with the name of an enum; a field with the name of one of its base, of a `static` one and of a method
+    check(AllErrors("enum Dot \{ A, B }\nint Dot(int a) => a\nprint(Dot(1))\nprint(Dot(\"a\"))\nprint(Dot.C)\nprint(Dot(nope))\nf = Dot\nprint(f.X)\nx = Dot(1)\nprint(x.Y)\nstring s = Dot.A\nprint(s)\n") == "2 redeclared, 6 unknown-name")
+    check(AllErrors("data User(int Id)\ndata Admin(int Id, int Rank) : User\na = Admin(1, 2, 3)\nprint(a.Id)\nprint(a.Rank)\nprint(a.Nope)\nstring s = a.Rank\nprint(s)\nint Of(Admin x) => x.Nope\nprint(Of(a))\nprint(Of(User(1)))\nu = User(\"a\")\nprint(u)\nprint(nada)\n") == "2 redeclared, 12 type-mismatch, 14 unknown-name")
+    check(AllErrors("class C(int V, int W) \{\n    pub static int V = 1\n    pub int Get() => V + nope\n    pub string Text2() => V\n}\nprint(C.V)\nprint(C(1, 2).V)\nc = C(3, 4)\nstring s = c.V\nprint(s)\nstring t = C.V\nprint(t)\nprint(c.Nope)\nprint(nada)\n") == "2 redeclared, 3 unknown-name, 13 unknown-name, 14 unknown-name")
+    check(AllErrors("class C(int V) \{\n    pub int V() => 3\n    pub int W() => V + nope\n    pub int W => 4\n}\nc = C(3)\nprint(c.V)\nprint(c.V())\nstring s = c.W\nstring t = c.W()\nprint(s)\nprint(t)\nprint(nada)\n") == "2 redeclared, 3 unknown-name, 4 redeclared, 13 unknown-name")
+    check(AllErrors("data User(int Id)\ndata Admin(int Rank, int Id) : User\ndata Boss(int Size) : Admin\nb = Boss(1, 2, 3, 4)\nprint(b.Size + nada)\nprint(b.Rank)\nprint(nope)\nvoid Show(Boss x) \{\n    string s = x.Size\n    print(s)\n    print(Admin(1))\n    string t = 4\n    print(t)\n}\nShow(b)\n") == "2 redeclared, 5 unknown-name, 7 unknown-name, 9 type-mismatch, 12 type-mismatch")
+    // a call of a function without a known result in the `attempt` of a generic function and of a method
+    check(AllErrors("class Shelf(string name) \{\n    pub Lenght Add(string row) \{\n        return \"\{row}\"\n    }\n}\nstring Wa<S>(S n) \{\n    return attempt \{\n        return Shelf(\"a\").Add(\"b\")\n    } else \{\n        Crashed => \"a\"\n    }\n}\nclass Plain(int mark) \{\n    pub string Wb() \{\n        return attempt \{\n            return Shelf(\"a\").Add(\"b\")\n        } else \{\n            Crashed => \"a\"\n        }\n    }\n}\nprint(Wa(1))\nprint(Plain(1).Wb())\n") == "2 unknown-name")
+}
+
+test "a `static` variable that may not stand has its error, and its uses say nothing (E1, R13, K18, issue K1435)" {
+    check(AllErrors("class C \{\n    pub static mut int Most = 1\n    pub static mut int Least = nada\n    pub int Get() => Most + nope\n}\nprint(C.Most)\nC.Most = 4\nprint(C().Get())\nprint(C.Nope)\n") == "2 static-state, 3 static-state, 4 unknown-name, 9 unknown-name")
+    // one outside a type, where `raw` is not granted
+    check(AllOf([Source("a.kz", "static mut int most = 1\nstatic mut int least = 2\nint mid = 3\nvoid Show() \{\n    most = most + 1\n    print(least)\n    string s = mid\n    print(s)\n    print(nope)\n}\nShow()\nstring t = most\nprint(t)\n".Bytes, "")], List<string>()) == "1 static-state, 2 static-state, 3 unused-variable, 7 unknown-name, 9 unknown-name")
+    check(AllOf([Source("a.kz", "static mut int most = 1\nstatic mut int least = 2\nvoid Show() \{\n    most = most + 1\n    print(least)\n    print(nope)\n}\nShow()\nstring t = 3\nprint(t)\n".Bytes, "")], List<string>()) == "1 static-state, 2 static-state, 6 unknown-name, 9 type-mismatch")
+    // behind the first such field of an actor the C# compiler reads no other field of it
+    check(AllErrors("actor A(int N) \{\n    static mut int Most = 1\n    pub static int Least = 2\n    pub int Get() => N + nope\n}\na = spawn A(1)\nprint(a.Get())\nprint(A.Least + nada)\n") == "2 static-state")
+}
+
+test "no case is told of a function whose result type is not known (E1, O9, issue K1435)" {
+    check(AllErrors("data Gone\ndata Lost\nint | Gone Find(int id) => id > 1 ? 1 : Gone\nLenght | Gone Get(int id) \{\n    x = Find(id)\n    print(nope)\n    return x\n}\nint | Lenght Two(int id) \{\n    x = Find(id)\n    return x\n}\nprint(nada)\n") == "4 unknown-name, 6 unknown-name, 9 unknown-name, 13 unknown-name")
+}
+
+test "a variable in doubt around a lambda or an `attempt` stays so behind it (E1, issue K1443)" {
+    check(AllErrors("office = nope\nattempt \{\n    print(1)\n} else \{\n    Crashed c => print(2)\n}\nprint(office)\n") == "1 unknown-name")
+    check(AllErrors("office = nope\nf = () => \{\n    if args.Count > 1 \{\n        print(1)\n    }\n}\nf()\nprint(office)\n") == "1 unknown-name")
+    check(AllErrors("office = nope\nattempt \{\n    within 2ms \{ print(1) }\n} else \{\n    Crashed c => print(2)\n}\nattempt \{\n    within 2ms \{ office.Sends() }\n} else \{\n    Crashed c => print(2)\n}\nprint(office)\n") == "1 unknown-name")
+    check(AllErrors("void Show() \{\n    mut kept = nope\n    for n in 0..2 \{\n        p = attempt \{ n } else \{\n            Crashed => null\n        }\n        if p != null \{\n            kept.Add(p)\n        }\n    }\n    for p in kept \{\n        print(p)\n    }\n}\nShow()\n") == "2 unknown-name")
+}
+
+test "an error in a lambda is told once and where it stands, whatever number of functions the call has (E1, F13, T27, issue K1443)" {
+    // the function that is not picked says nothing of the block
+    check(AllErrors("void Do(int n, () => void f) => f()\nvoid Do(int n, () => int f) => print(f())\nDo(1, () => \{\n    print(nope)\n    return 1\n})\nDo(1, () => \{\n    print(nope)\n    return nope\n})\nDo(1, () => \{\n    if args.Count > 1 \{\n        return nope\n    }\n})\n") == "4 unknown-name, 8 unknown-name, 9 unknown-name, 13 unknown-name")
+    // a text with a hole, a comparison and a conditional have their type in spite of an error in them, so that the call finds its function
+    check(AllErrors("U Two<U>(string label, (int) => U read) => read(1)\nU Two<U>(int times, (int) => U read) => read(1)\nprint(Two(1, x => nope > x))\nprint(Two(1, x => x == nope))\nprint(Two(1, x => nope == 2))\nprint(Two(1, x => nope && x > 0))\nprint(Two(1, x => nope || x > 0))\nprint(Two(1, x => (x > nope)))\nprint(Two(1, x => (\"\{nope}\")))\nprint(Two(1, x => [nope]))\nprint(Two(1, x => x > 1 ? nope : 2))\nprint(Two(1, x => x > nope ? 1 : 2))\nprint(Two(1, x => \"a\" + nope))\nprint(Two(1, x => nope + 1))\nprint(Two(1, x => -nope))\nprint(Two(1, x => [1, nope]))\nprint(Two(1, x => \{ return \"\{nope}\" }))\nprint(Two(1, x => \{ return x > nope }))\nprint(Two(1, x => \"\{x.Nope}\"))\nprint(Two(1, x => \"\{x + 2.5}\"))\nprint(Two(1, x => x > \"a\"))\nprint(Two(1, x => x && true))\nprint(Two(1, x => 3.ToString(nope)))\n") == "3 unknown-name, 4 unknown-name, 5 unknown-name, 6 unknown-name, 7 unknown-name, 8 unknown-name, 9 unknown-name, 10 argument-mismatch, 11 argument-mismatch, 12 unknown-name, 13 argument-mismatch, 14 argument-mismatch, 15 argument-mismatch, 16 argument-mismatch, 17 unknown-name, 18 unknown-name, 19 unknown-name, 21 type-mismatch, 22 type-mismatch, 23 argument-mismatch")
+    check(AllErrors("class Box(mut int N)\nU Of<U>(string label, Box b, (Box) => U read) => read(b)\nU Of<U>(int times, Box b, (move Box) => U change) => change(copy b)\nbox = Box(4)\nprint(Of(1, box, x => \"\{Grow(move x, 5)}!\"))\nprint(Of(1, box, x => Grow(move x, 5)))\nprint(Of(1, box, x => \"\{Grow(x, 5)}!\"))\n") == "5 unknown-name, 6 argument-mismatch, 7 unknown-name")
+    check(AllErrors("U Two<U>(string label, (int) => U read) => read(1)\nU Two<U>(int times, (int) => U read) => read(1)\nprint(Two(1, x => \{\n    if x > 2 \{\n        return \"\{nope}\"\n    }\n    return 2\n}))\nprint(Two(1, x => \{\n    if x > 2 \{\n        return nope\n    }\n    return 2\n}))\nprint([1, 2].Map(x => \"\{nope}\").Count)\nprint([1, 2].Map(x => nope).Count)\nprint([1, 2].Filter(x => x > nope).Count)\nList<string> all = [1, 2].Map(x => x > nope)\nprint(all.Count)\n") == "5 unknown-name, 7 type-mismatch, 11 unknown-name, 15 unknown-name, 16 unknown-name, 17 unknown-name, 18 unknown-name")
+}
+
+test "a declaration without a stand-in has its error alone (E1, issue K1435)" {
+    check(AllErrors("union Shape(Dot, Bra)\ndata Dot(int X)\nvoid Show(Shape s) \{\n    match s \{\n        Dot d => print(d.X)\n    }\n    print(nope)\n}\nShow(Dot(1))\n") == "1 unknown-name")
+}
+
+test "behind a call whose case nothing lists its value has the type of the success (E1, O9, issue K1440)" {
+    check(AllErrors("data Gone\ndata Box(int N)\nBox | Gone Find(int id) => id > 1 ? Box(1) : Gone\nvoid Show() \{\n    b = Find(1)\n    string s = b.N\n    print(s)\n    print(b.Nope)\n    c = Find(2)\n    print(c)\n}\nShow()\n") == "5 unlisted-case, 6 type-mismatch, 8 unknown-name, 9 unlisted-case")
+    check(AllErrors("data Gone\nint | Gone Find(int id) => id > 1 ? 1 : Gone\nx = Find(1)\nstring s = x\nprint(s)\nprint(x.Nope)\ny = Find(Find(2))\nprint(y)\n") == "3 unlisted-case, 4 type-mismatch, 6 unknown-name, 7 unlisted-case")
+    check(AllErrors("data Gone\nint | Gone Find(int id) => id > 1 ? 1 : Gone\nint Twice(int n) => n * 2\nvoid Show() \{\n    x = Twice(Find(1))\n    string s = x\n    print(s)\n    y = Find(1) + Find(2)\n    string t = y\n    print(t)\n    z = [Find(1)]\n    string u = z\n    print(u)\n}\nShow()\n") == "5 unlisted-case, 6 type-mismatch, 8 unlisted-case, 9 type-mismatch, 11 unlisted-case, 12 type-mismatch")
+    check(AllErrors("data Gone\ndata Lost\nint | Gone | Lost Find(int id) => id > 1 ? 1 : Gone\nint | Gone Show() \{\n    x = Find(1)\n    y = Find(1) else \{\n        Gone => 2\n    }\n    string s = y\n    print(s)\n    string t = x\n    print(t)\n    mut z = 1\n    z = Find(3)\n    print(z.Nope)\n    return x\n}\nprint(Show() else \{ Gone => 0 })\n") == "5 unlisted-case, 6 unlisted-case, 9 type-mismatch, 11 type-mismatch, 14 unlisted-case, 15 unknown-name")
+    check(AllErrors("data Gone\nint? | Gone Find(int id) => id > 1 ? 1 : Gone\nvoid Show() \{\n    x = Find(1)\n    print(x + 1)\n    string s = x\n    print(s)\n}\nShow()\n") == "4 unlisted-case, 5 nullable-unchecked, 6 type-mismatch")
+    check(AllErrors("data Gone\nint | Gone Find(int id) => id > 1 ? 1 : Gone\nint Twice(int n) => n * 2\nint Sum(int a, int b) => a + b\nvoid Show() \{\n    a = Find(1) + \"a\"\n    b = Twice(Find(1)).Nope\n    c = Sum(Find(1), Twice(\"a\"))\n    d = Sum(Find(1), \"a\")\n    string m = Find(2)\n    print(Find(1) + Find(2) + 1L)\n}\nShow()\n") == "6 unlisted-case, 6 type-mismatch, 7 unlisted-case, 7 unknown-name, 8 unlisted-case, 8 type-mismatch, 9 type-mismatch, 10 unlisted-case, 10 type-mismatch, 10 unused-variable, 11 unlisted-case")
+}

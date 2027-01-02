@@ -1,0 +1,954 @@
+// The compiler written in Kurz, stage 1 (compiler/README.md, "The compiler written in Kurz"). It reads the files of a program
+// of a subset of Kurz, whose constructs and errors that section lists, gives each error at the line the C# compiler names, and says
+// `not supported`, in the C# compiler's form, to every other construct and to every other error.
+// `stage1 build` joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the
+// clang and the options that IR names, or where that IR names the object `kurz runtime-ir --object` compiled it into, builds
+// its own module and links the object to it, once the object's SHA-256 is the one the IR names; `stage1 check` reads files and
+// builds nothing. `stage1 run` and `stage1 exec` build a program and start it (run.kz), and `stage1 test` builds one of its tests and runs
+// each in a process of its own (test-runner.kz). `stage1 runtime-ir` writes such an object and its
+// IR itself, from the sources of the runtime and of `std/`.
+
+return (spawn CompilerRun()).Of(args)
+
+// ---- the command ----------------------------------------------------------------------------------------------------------
+
+// The command runs on a stack of its own size (U1), as `rustc` runs its work on a thread whose stack it sizes itself: this compiler reads, checks and writes
+// code that nests by recursion, and the main stack has 1 MiB on Windows (issue K958). A system gives such a stack memory page by page, as it is touched. A
+// crash of this compiler ends the command with its own line and the trace of the code that crashed, as one of the top-level code does (U25).
+actor CompilerRun stack 64mb on crash escalate {
+    pub int Of(List<string> words) within 87600h => Main(words)
+}
+
+// `corpus` is where `test` runs the cases of the reference, each with the grants its header names (`OfCorpus`).
+int Main(List<string> words, bool corpus = false) {
+    if words.Count > 0 && words[0] == "runtime-ir" {
+        return RuntimeIr(words)
+    }
+
+    // S13: the first word alone, since one after `--` is an argument of the program `run` starts
+    if words.Count > 0 && (words[0] == "--version" || words[0] == "--verbose") {
+        return WriteVersion(words)
+    }
+
+    if words.Count > 0 && words[0] == "sessions" {
+        return ReplaySessions(words)
+    }
+
+    if words.Count > 0 && words[0] == "runs" {
+        return RunRecorded(words)
+    }
+
+    if words.Count > 0 && words[0] == "corpus" {
+        return RunCorpus(words)
+    }
+
+    if words.Count == 0 || !Has(["build", "check", "ir", "run", "exec", "test"], words[0]) {
+        return Usage()
+    }
+
+    // `ir` takes the words of `build`, and writes the IR of the module where `build` hands it to clang; `run`, `exec` and `test` start what they build
+    building = words[0] != "check"
+    testing = words[0] == "test"
+    starting = words[0] == "run" || words[0] == "exec" || testing
+    mut own = words
+    mut given = List<string>()
+    if starting && !testing && words.Contains("--") {
+        // S13: the words before the first `--` are the command's own, and every word after it is the program's, a further `--` among them
+        dashes = words.IndexOf("--") ?? 0
+        own = words[0..<dashes]
+        given = words[dashes + 1..<words.Count]
+    }
+
+    mut text = ""
+    if words[0] == "exec" {
+        // the text of the program is the last word before `--`, and no option
+        text = own[own.Count - 1]
+        if own.Count < 2 || Has(["--release", "--lines", "--cpu", "--allocator", "--limit", "--allow", "--std", "--runtime", "--warnings-as-errors"], text) {
+            return Usage()
+        }
+
+        own = own[0..<own.Count - 1]
+    }
+
+    mut asked = TestAsked(TestChoice(null, List<string>(), List<string>(), false, false), null, null, List<string>())
+    if testing {
+        asked = TestAsking(own) else {
+            Fail f => {
+                if f.Text == "" {
+                    return Usage()
+                }
+
+                eprint(f.Text)
+                return 1
+            }
+        }
+        own = asked.Rest
+        asked = asked with { OfCorpus = corpus }
+    }
+
+    mut release = false
+    mut tables = false
+    mut fatal = false
+    mut report = false
+    mut copies = false
+    mut timed = false
+    mut fine = false
+    mut valued = Map<string, string>()
+    mut files = List<string>()
+    mut runtimePath = ""
+    mut string? target = null // the name given, the empty one too, which is no machine's
+    mut output = ""
+    mut allow = List<string>()
+    mut folders = List<string>()
+    mut library = ""
+    mut at = 1
+    while at < own.Count {
+        word = own[at]
+        if word == "--release" && building && !release {
+            release = true
+        } else if word == "--warnings-as-errors" && building && words[0] != "ir" && !fatal {
+            fatal = true // E8
+        } else if word == "--lines" && building && !tables {
+            tables = true
+        } else if word == "--report" && words[0] == "build" && !copies && at + 1 < own.Count && own[at + 1] == "copies" {
+            at = at + 1
+            copies = true // section 3: the word names the report, and `./copies` a folder of that name
+        } else if word == "--report" && words[0] == "build" && !report && !(at + 1 < own.Count && own[at + 1] == "copies") {
+            report = true // J16
+        } else if word == "--timings" && words[0] == "build" && !timed {
+            timed = true // section 2
+        } else if word == "--fine-timers" && (words[0] == "build" || words[0] == "ir") && !fine {
+            fine = true // section 6
+        } else if Has(["--cpu", "--allocator", "--limit"], word) && building && !valued.ContainsKey(word) && at + 1 < own.Count {
+            at = at + 1
+            valued[word] = own[at] // section 2, Y14, Y12
+        } else if word == "--target" && (words[0] == "build" || words[0] == "ir") && target == null && at + 1 < own.Count {
+            at = at + 1
+            target = own[at] // section 2, issue K1256
+        } else if word == "--runtime" && runtimePath == "" && at + 1 < own.Count {
+            at = at + 1
+            runtimePath = own[at]
+        } else if word == "--allow" && at + 1 < own.Count && IsGrant(own[at + 1]) && !Has(allow, own[at + 1]) {
+            // R7: a grant of the package the file stands in, which the caller reads (section 8), so that no source grants itself one
+            at = at + 1
+            allow.Add(own[at])
+        } else if word == "--folder" && (words[0] == "ir" || !building) && at + 1 < own.Count && own[at + 1].Split("=").Count == 2 && !own[at + 1].StartsWith("=") {
+            // F10: a file of a folder the program uses, `sys=linux.kz`, whose functions are another module's, so that `build` takes none
+            at = at + 1
+            folders.Add(own[at])
+        } else if word == "--std" && library == "" && at + 1 < own.Count && !own[at + 1].Contains("=") && own[at + 1] != "" {
+            // W1: the standard library's source, whose types of the prelude the program sees
+            at = at + 1
+            library = own[at]
+        } else if word == "--library" && !building && !Has(allow, Library()) {
+            // W1: the files are the standard library's, checked by themselves as the C# compiler's checker of `std/` does
+            allow.Add(Library())
+        } else if word == "-o" && building && !starting && output == "" && at + 1 < own.Count && own[at + 1] != "" {
+            at = at + 1
+            output = own[at]
+        } else if word != "" && !word.StartsWith("-") && words[0] != "exec" && !(starting && files.Count > 0) {
+            files.Add(word)
+        } else {
+            return Usage()
+        }
+
+        at = at + 1
+    }
+
+    // the library and the runtime are both the compiler's own, or the runtime's text is given, with a source of the library or with none (W1)
+    if (runtimePath == "" && library != "") || (runtimePath != "" && target != null) || (words[0] == "ir" && output == "") {
+        return Usage()
+    }
+
+    if library != "" {
+        if Has(allow, Library()) {
+            return Usage()
+        }
+
+        // the last of the sources, so that the lines of the program's files are counted as without it
+        folders.Add("{Std()}={library}")
+    } else if runtimePath == "" && !Has(allow, Library()) {
+        folders.Add("{Std()}=") // the one the compiler holds
+    }
+
+    if files.Count == 0 && words[0] != "exec" {
+        // F10: the current folder, where it is a program
+        if !IsPlainFile(ProjectFile()) {
+            return Usage()
+        }
+
+        files.Add("")
+    }
+
+    allocator = AllocatorAsked(valued["--allocator"], valued["--limit"]) else {
+        Fail f => {
+            if f.Text == "" {
+                return Usage()
+            }
+
+            eprint(f.Text)
+            return 1
+        }
+    }
+
+    if asked.Changed && !HasGit(HostIsWindows()) {
+        return 1 // Y23: before the library is built, which asks for a clang
+    }
+
+    if runtimePath == "" {
+        runtimePath = OwnLibrary(release, allocator, target)
+        if runtimePath == "" {
+            return 1
+        }
+    }
+
+    times = timed ? Timed() : null
+    mut runtime = Unbuilt()
+    mut loaded = false
+    match LoadRuntime(runtimePath) {
+        Runtime r => {
+            runtime = r
+            loaded = true
+        }
+        Fail => loaded = false
+    }
+
+    if !loaded {
+        return 1
+    }
+
+    if !building {
+        mut failed = 0
+        for file in files {
+            if !CheckFile(file, folders, allow, runtime) {
+                failed = failed + 1
+            }
+        }
+
+        if failed > 0 {
+            return 1
+        }
+
+        return 0
+    }
+
+    return BuiltAs(BuildAsked(words[0], files, folders, allow, runtimePath, output, allocator, valued["--cpu"], release, tables, fine, fatal, report, copies, text, given), asked, runtime, times)
+}
+
+// What the words of a command that builds ask for (Main); `Text` and `Given` are the program of `exec` and the words after `--`.
+data BuildAsked(string Word, List<string> Files, List<string> Folders, List<string> Allow, string RuntimePath, string Output, string Allocator, string? Cpu, bool Release, bool Tables, bool Fine, bool Fatal, bool Report, bool Copies, string Text, List<string> Given)
+
+// Builds what the words ask for, `tests` those of `test`, and starts it where the command does: a function of its own, so that `check`, whose program can
+// nest deep, does not hold its frame (issue K958).
+int BuiltAs(BuildAsked asked, TestAsked tests, Runtime given, Times? times) {
+    word = asked.Word
+    files = asked.Files
+    folders = asked.Folders
+    allow = asked.Allow
+    allocator = asked.Allocator
+    mut runtime = given
+    mut want = "test"
+    if asked.Release {
+        want = "release"
+    }
+
+    if runtime.Build != want || runtime.Allocator != allocator {
+        help = allocator == "" ? "write it with kurz runtime-ir, with --release for a release build" : "write it with stage1 runtime-ir and the same words"
+        Failure("the runtime's IR is of another build", "it is of a {BuildNamed(runtime.Build, runtime.Allocator)}, and this is a {BuildNamed(want, allocator)}", help)
+        return 1
+    }
+
+    // section 2, issue K1256: what starts the program it builds takes no runtime for another machine
+    machine = MachineOf(RuntimeFor(runtime.Windows, runtime.Arm))
+    if IsAimed(runtime) && word != "build" && word != "ir" {
+        Failure("the runtime's IR is for another machine", "it is for {machine.Name}, and `{word}` starts what it builds on this one", "write it with kurz runtime-ir, without --target")
+        return 1
+    }
+
+    // a test build has line tables without the word
+    runtime = runtime with { Lines = asked.Tables || !asked.Release, FineTimers = asked.Fine }
+    cpu = asked.Cpu
+    if cpu != null {
+        runtime = runtime with { Cpu = CpuNamed(runtime.Clang, cpu, runtime.Arm, AimOf(runtime)) }
+    }
+
+    if word == "exec" {
+        return RunProgram([Source("exec", asked.Text.Bytes, "")], files, folders, allow, runtime, asked.Given, asked.Fatal)
+    }
+
+    if word == "run" {
+        return RunProgram(List<Source>(), files, folders, allow, runtime, asked.Given, asked.Fatal)
+    }
+
+    if word == "test" {
+        mut built = tests.Fuzz == null ? runtime : runtime with { Fuzz = NothingFuzzed() }
+        built = built with { Counts = tests.Coverage != null, Apart = true }
+        return TestProgram(files, folders, allow, built, tests, asked.Fatal, cpu)
+    }
+
+    mut output = asked.Output
+    if output == "" {
+        if files.Count > 1 {
+            return Usage()
+        }
+
+        output = ExecutableFor(ProgramNamed(files[0], HasWindowsPaths(runtime)), HasWindowsPaths(runtime), runtime.Windows)
+    }
+
+    if !IsWritable(files, folders, asked.RuntimePath, output, word == "ir", HasWindowsPaths(runtime)) {
+        return 1
+    }
+
+    if word == "ir" {
+        return WriteIr(files, folders, allow, runtime, output, asked.Release)
+    }
+
+    if IsAimed(runtime) && !LinksFor(runtime.Clang, machine) {
+        return 1
+    }
+    return Build(files, folders, allow, runtime, output, asked.Release, asked.Fatal, asked.Report, asked.Copies, times)
+}
+
+// Whether the command may write its output there, its failure written where not: over no source, those of the folders the program uses and the
+// library's among them, nor over the runtime's IR, and an executable neither over a directory nor into one that is not there, as the C# compiler
+// refuses them before it reads the program.
+bool IsWritable(List<string> files, List<string> folders, string runtimePath, string output, bool ir, bool windows) {
+    made = ir ? "IR" : "executable"
+    mut read = HoldsPath(files, output, windows)
+    for folder in folders {
+        path = folder.Split("=")[1]
+        read = read || (path != "" && IsSamePath(path, output, windows))
+    }
+
+    if read {
+        Failure("the {made} would be written over its source", "both are {output}", "name another output with -o")
+        return false
+    }
+
+    if IsSamePath(runtimePath, output, windows) {
+        Failure("the {made} would be written over the runtime's IR", "both are {output}", "name another output with -o")
+        return false
+    }
+
+    if ir {
+        return true
+    }
+
+    if IsFolderPath(output) {
+        Failure("the output is a directory", "{output} is a directory", "name a file with -o")
+        return false
+    }
+
+    folder = Untrailed(output.Substring(0, LastPart(output, windows)), windows)
+    if folder != "" && !IsFolderPath(folder) {
+        Failure("the output's directory does not exist", "{WholePath(folder, windows)} is not there", "name a file in a directory that exists with -o")
+        return false
+    }
+
+    return true
+}
+
+// Y14, Y12: the allocator a command names with `--allocator` and `--limit`, as the first line of the runtime's IR says it: "" for the one of
+// every other build, `fenced`, `counted`, and `counted 1000000` with the most bytes it gives. A limit takes `--allocator counted` beside it: one
+// without it is an error whose text is "", for which the command writes its usage; any other error's text is the line of the failure.
+string | Fail AllocatorAsked(string? allocator, string? limit) {
+    if allocator != null && allocator != "fenced" && allocator != "counted" {
+        return Fail(0, "", "error: allocator ({allocator})")
+    }
+
+    if limit == null {
+        return allocator ?? ""
+    }
+
+    if allocator != "counted" {
+        return Fail(0, "", "")
+    }
+
+    most = AskedNumber(limit) else {
+        Fail => 0UL
+    }
+    if most == 0 {
+        return Fail(0, "", "error: limit ({limit})")
+    }
+
+    return "counted {most}"
+}
+
+// The build a failure names: `test build with --allocator counted --limit 1000000`.
+string BuildNamed(string build, string allocator) => allocator == "" ? "{build} build" : "{build} build with{AllocatorWords(allocator)}"
+
+// The words of a command that ask for the allocator, with a space before them, "" for the one of a build without them.
+string AllocatorWords(string allocator) {
+    parts = allocator.Split(" ")
+    if allocator == "" {
+        return ""
+    }
+
+    return parts.Count > 1 ? " --allocator {parts[0]} --limit {parts[1]}" : " --allocator {parts[0]}"
+}
+
+// What a command line it cannot read gets, word for word the usage of the C# compiler, `Command.Usage`, which the command tests compare. It names neither
+// `check` and `ir` nor `--std`, `--runtime`, `--allow`, `--folder`, `--library` and `--sources`: those are the words of this repository's tests and builds *(assumed)*.
+int Usage() {
+    eprint("usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]\n       kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]\n       kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n       kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]\n       kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]\n       run and exec pass the words after -- to the program\n       a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named\n       test reads any other folder as case files, and the header of a file that starts with // expect:")
+    return 1
+}
+
+// The lines of a failure the command writes, as the C# compiler writes its own: `error:`, then `note:` and `help:` indented.
+void Failure(string what, string note, string help) {
+    StillWhereOver()
+    eprint(FailureText(what, note, help))
+}
+
+string FailureText(string what, string note, string help) => "error: {what}\n  note: {note}\n  help: {help}"
+
+// The runtime's IR the file holds, or its failure, written.
+Runtime | Fail LoadRuntime(string path) {
+    mut text = Bytes()
+    mut read = true
+    match File.ReadAll(path) {
+        Bytes bytes => text = bytes
+        IoError x => {
+            Failure("the runtime's IR cannot be read", "{x}", "write it with kurz runtime-ir")
+            read = false
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    mut runtime = Unbuilt()
+    match ReadRuntime(text) {
+        Runtime r => runtime = r
+        Fail f => {
+            Failure("the runtime's IR is not what kurz runtime-ir writes", f.Text, "write it with kurz runtime-ir")
+            read = false
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    return runtime
+}
+
+// A file of a program: its path as the command names it, and its bytes.
+// `Folder` is the folder it is a file of where it is no file of the program itself, `Inner` its folder inside the project, "" for a file
+// of the project's own (F10), and `From` the path it was read from where a run names the file by another, that of a file in a folder of
+// case files; "" where it is `Path`. `Uses` is the place of the file whose `use` lines hold in it too, behind its own, for a sample of documentation (Y19).
+// `Outside` are the folders that the program's `project.kz` gives a name (S43).
+data Source(string Path, Bytes Text, string Folder, string Inner = "", string From = "", int Uses = -1, List<OutsideFolder>? Outside = null)
+
+// F10: where a file stands in the program's lines: the lines of a program's files are counted on, the first line of a file after the
+// last one of the file before it, as the C# compiler's `SourceText.FromFiles` counts them, so that a line names its file too.
+// `Std` marks the standard library's source (W1), whose lines are none of the program's. `Uses` holds the tokens of the templates of
+// the file's keywords as they were read (KeepTokens), once the file is parsed. `From` and `Outside` are those of the file's Source. `Taken` holds, in the first
+// file's, the files the program takes in (S43), once every file is parsed.
+data FilePart(string Path, int First, bool Std, Bytes? Text = null, List<List<Token>>? Uses = null, string From = "", TakenFiles? Taken = null, List<OutsideFolder>? Outside = null)
+
+// The files the command names, read, in their order, and after them the files of the folders the program uses, `name=file`, or the
+// failure of the first that cannot be read, written.
+List<Source> | Fail Sources(List<string> files, List<string> folders) {
+    mut sources = List<Source>()
+    mut read = true
+    mut all = List<string>()
+    all.AddRange(files)
+    all.AddRange(folders)
+    for i in 0..<all.Count {
+        mut file = all[i]
+        mut folder = ""
+        if i >= files.Count {
+            folder = file.Split("=")[0]
+            file = file.Split("=")[1]
+        }
+
+        if folder == Std() && file == "" {
+            sources.Add(Source(SourceName(file, folder), StdHeld(), folder))
+        } else if read {
+            match File.ReadAll(file) {
+                Bytes text => sources.Add(Source(SourceName(file, folder), text, folder))
+                IoError x => {
+                    Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
+                    read = false
+                }
+            }
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    return sources
+}
+
+// The path a source is named by in a trace: the one the command names, and the C# compiler's own for the standard library's (W1).
+string SourceName(string file, string folder) {
+    if folder == Std() {
+        return "std/std.kz"
+    }
+
+    return file
+}
+
+// Where each file stands in the program's lines.
+List<FilePart> Parts(List<Source> sources) {
+    mut parts = List<FilePart>()
+    mut first = 1
+    for s in sources {
+        parts.Add(FilePart(s.Path, first, s.Folder == Std(), s.Text, From: s.From, Outside: s.Outside))
+        if s.Folder == Std() {
+            break // the last source, whose lines no file follows
+        }
+
+        for b in s.Text {
+            if b == 10 {
+                first = first + 1
+            }
+        }
+
+        first = first + 1
+    }
+
+    return parts
+}
+
+// The place among the files of the one that holds a line of the program.
+int PartAt(List<FilePart> parts, int line) {
+    mut low = 0
+    mut high = parts.Count - 1
+    while low < high {
+        middle = (low + high + 1) / 2
+        if parts[middle].First <= line {
+            low = middle
+        } else {
+            high = middle - 1
+        }
+    }
+
+    return low
+}
+
+// A line of the program as its file counts it.
+int OwnLine(List<FilePart> parts, int line) => line - parts[PartAt(parts, line)].First + 1
+
+// A line as the text of a message names it, with its file in a program of several, as the C# compiler's `SourceText.Lined` does.
+string Lined(List<FilePart> parts, int line) {
+    if OneFile(parts) {
+        return "line {line}"
+    }
+
+    return "line {OwnLine(parts, line)} of {parts[PartAt(parts, line)].Path}"
+}
+
+bool CheckFile(string file, List<string> folders, List<string> allow, Runtime runtime) {
+    mut ok = false
+    mut granted = allow
+    match ReadProgram([file], folders, HasWindowsPaths(runtime), mut granted) {
+        List<Source> sources => {
+            errors = Errors(List<Fail>())
+            match Linkable(sources, false, granted, runtime, null, null, errors) {
+                Module made => ok = Warned(made.Lints, Parts(sources), false)
+                Fail f => ReportAll(Parts(sources), errors, f)
+            }
+        }
+        Fail => ok = false
+    }
+
+    return ok
+}
+
+void Report(List<FilePart> parts, Fail f) {
+    eprint(ReportLine(parts, f))
+}
+
+string ReportLine(List<FilePart> parts, Fail f) {
+    place = "{parts[PartAt(parts, f.Line)].Path}:{OwnLine(parts, f.Line)}"
+    return f.Id == "" ? "{place}: not supported: {OutOfFolder(f.Text)}" : "{place}: {f.Id}: {OutOfFolder(Helped(f))}"
+}
+
+// `stage1 ir`: the IR of the module stage 1 makes of the files, one program, nothing joined or linked to it, written to the output,
+// which a build of the compiler written in Kurz by itself compares with stage 1's (section 2, issue 31; the command and its spelling
+// assumed); 0, or 1 with the failure written.
+int WriteIr(List<string> files, List<string> folders, List<string> allow, Runtime runtime, string output, bool release) {
+    mut code = 1
+    mut granted = allow
+    match ReadProgram(files, folders, HasWindowsPaths(runtime), mut granted) {
+        List<Source> sources => {
+            errors = Errors(List<Fail>())
+            match Targeted(sources, release, granted, runtime, null, null, errors) {
+                Module made => {
+                    if HasStart(made, files, HasWindowsPaths(runtime)) && CpuKnown(runtime, true) {
+                        code = Written(output, made.Ir)
+                    }
+                }
+                Fail f => ReportAll(Parts(sources), errors, f)
+            }
+        }
+        Fail => code = 1
+    }
+
+    return code
+}
+
+// The IR written to the output, as `kurz runtime-ir` writes its text: 0, or 1 with the failure written.
+int Written(string output, Bytes ir) {
+    mut code = 0
+    match File.WriteAll(output, ir) {
+        IoError x => {
+            Failure("the IR cannot be written", "{x}", "name a file that can be written with -o")
+            code = 1
+        }
+        else => code = 0
+    }
+
+    return code
+}
+
+// `stage1 build`: 0, or 1 with the failure written; after a program that was built, the lines of `--report`, those of `--report copies` and then
+// those of `--timings` on standard output (J16, sections 3 and 2).
+int Build(List<string> files, List<string> folders, List<string> allow, Runtime runtime, string output, bool release, bool fatal, bool report, bool copies, Times? times) {
+    mut sources = List<Source>()
+    mut granted = allow
+    match ReadProgram(files, folders, HasWindowsPaths(runtime), mut granted) {
+        List<Source> read => sources = read
+        Fail => sources = List<Source>()
+    }
+
+    if sources.Count == 0 {
+        return 1
+    }
+
+    mut code = 1
+    errors = Errors(List<Fail>())
+    match Targeted(sources, release, granted, runtime with { Sites = copies }, null, times, errors) {
+        Module made => {
+            known = CpuKnown(runtime, !LacksStart(made, files, HasWindowsPaths(runtime)))
+            built = Warned(made.Lints, Parts(sources), fatal)
+            if HasStart(made, files, HasWindowsPaths(runtime)) && built && known {
+                code = Linking(made, runtime, output, times)
+            }
+
+            if code == 0 && report {
+                for line in made.Reported {
+                    print(line)
+                }
+            }
+
+            if code == 0 && copies {
+                for line in SiteLines(Parts(sources), made.Sites) {
+                    print(line)
+                }
+            }
+
+            if code == 0 && times != null {
+                PhaseFrom(times, "read")
+                lines = string.Join("\n", TimeLines(times.Spent))
+                // a write of the times that fails is ignored (section 2, assumed there)
+                attempt { print(lines) } else {
+                    Crashed => {}
+                }
+            }
+        }
+        Fail f => ReportAll(Parts(sources), errors, f, fatal)
+    }
+
+    return code
+}
+
+// The executable of a module, written to the output: joined to the text of the runtime, or linked to the object its IR names; 0, or the
+// exit code of a failure, written.
+int Linking(Module made, Runtime runtime, string output, Times? times) =>
+    Executables([ToLink(made.Ir, made.Libraries, made.Whole, output, made.Files)], runtime, "", Environment.ProcessorCount, times)
+
+// The IR that clang gets on its standard input: the module alone where the runtime has an object, and behind the text of the runtime where it has none.
+Bytes LinkedText(Runtime runtime, Bytes ir) {
+    if runtime.Object != "" {
+        return ir
+    }
+
+    mut whole = Bytes()
+    whole.AddRange(runtime.Fuzz == null ? runtime.Ir : UncountedText(runtime.Ir))
+    whole.Add(byte(10))
+    whole.AddRange(ir)
+    return whole
+}
+
+// A failure of the build outside the program, in the words Failure writes: a link that runs beside others hands it back, so that one is written. One
+// written before, that of a folder that cannot be made, has none.
+data LinkFailed(string What, string Note, string Help)
+
+// The failure written, and its exit code.
+int Written(LinkFailed failed) {
+    if failed.What != "" {
+        Failure(failed.What, failed.Note, failed.Help)
+    }
+
+    return 1
+}
+
+// A program that clang makes: its module's IR, the libraries its C functions come from, whether it stays one part whatever its size, the executable, and
+// the files it was read from, whose lines an error of its `asm`s names (Unlinked).
+data ToLink(Bytes Ir, List<string> Libraries, bool Whole, string Path, List<FilePart>? Files = null)
+
+// Runs the calls of clang it is sent, one after another, up to one that fails.
+actor ClangCaller(string Clang) {
+    mut LinkFailed? failed = null
+
+    pub void Call(List<string> words, Bytes ir) {
+        if failed == null {
+            failed = ClangFailed(Clang, words, ir)
+        }
+    }
+
+    // answered once the calls sent before ended, which takes as long as clang does
+    pub LinkFailed? Failed() within 87600h => failed
+}
+
+// The executables of the programs, `jobs` clangs at one moment, whatever they compile; 0, or the exit code of a failure, written, one of the calls that
+// each fail alike among them. clang gets a module in one call that links too. A test build of a module larger than LargestPart goes in parts, a call for
+// each part, and one more links their objects (section 2), as the C# compiler's `Builder` has it; and so does a build that is timed, whatever its size, so
+// that the compile and the link each have their time. The objects stand in `folder`, or where that is "" in one of the build's own, whose failure to be
+// written ends the build (assumed, question 7).
+int Executables(List<ToLink> programs, Runtime runtime, string folder, int jobs, Times? times) {
+    PhaseFrom(times, "read")
+    failed = ObjectFailed(runtime) ?? ProgramsFailed(programs, runtime, folder, jobs, times)
+    return failed == null ? 0 : Unlinked(programs, runtime, failed)
+}
+
+// As Executables, with the runtime's object read before and the failure unwritten, null where each was made.
+LinkFailed? ProgramsFailed(List<ToLink> programs, Runtime runtime, string folder, int jobs, Times? times) {
+    mut place = folder
+    mut Place? own = null
+    mut callers = List<ClangCaller>()
+    mut sent = 0
+    mut links = List<List<string>>()
+    for program in programs {
+        PhaseFrom(times, "check and emit")
+        ir = LinkedText(runtime, program.Ir)
+        pieces = PiecesOf(ir, LargestPart(runtime, program.Whole))
+        count = PartCount(pieces)
+        PhaseFrom(times, "compile")
+        if count == 1 && times == null {
+            words = LinkWords(runtime, ["-x", "ir", "-"], program.Path, program.Libraries)
+            if programs.Count == 1 {
+                return ClangFailed(runtime.Clang, words, ir)
+            }
+
+            send CallerAt(mut callers, sent, jobs, runtime.Clang).Call(words, ir)
+            sent = sent + 1
+            continue
+        }
+
+        if place == "" {
+            root = CacheFolder(HasWindowsPaths(runtime))
+            own = root == "" ? null : PlaceTaken(root, HasWindowsPaths(runtime), "build")
+            place = own?.Folder ?? ""
+            if place == "" {
+                return LinkFailed("", "", "")
+            }
+        }
+
+        mut objects = List<string>()
+        for part in 0..<count {
+            object = "{place}/object{sent}.o"
+            mut words = ["-c", "-x", "ir", "-", "-o", object]
+            words.AddRange(OptionsOf(runtime))
+            send CallerAt(mut callers, sent, jobs, runtime.Clang).Call(words, count == 1 ? ir : PartText(pieces, part))
+            sent = sent + 1
+            objects.Add(object)
+        }
+
+        links.Add(LinkWords(runtime, objects, program.Path, program.Libraries))
+    }
+
+    mut failed = FirstFailed(callers)
+    if failed == null {
+        PhaseFrom(times, "link")
+        for words in links {
+            send CallerAt(mut callers, sent, jobs, runtime.Clang).Call(words, Bytes())
+            sent = sent + 1
+        }
+
+        failed = FirstFailed(callers)
+    }
+
+    PhaseFrom(times, "read")
+    made = own
+    if made != null {
+        PlaceGone(made, HasWindowsPaths(runtime))
+    }
+
+    return failed
+}
+
+// The actor that runs the call of this number: `jobs` of them take the calls in turn, each started at its first.
+ClangCaller CallerAt(mut List<ClangCaller> callers, int call, int jobs, string clang) {
+    if callers.Count < jobs {
+        callers.Add(spawn ClangCaller(clang))
+    }
+
+    return callers[call % callers.Count]
+}
+
+// The failure of one of them once their calls ended, null where none failed.
+LinkFailed? FirstFailed(List<ClangCaller> callers) {
+    mut LinkFailed? first = null
+    for caller in callers {
+        failed = caller.Failed()
+        if first == null {
+            first = failed
+        }
+    }
+
+    return first
+}
+
+// The failure of a runtime's object that is not the one its IR names, null where it is: the SHA-256 of the object's bytes is the one its
+// line `; object:` names, so that no object other than the one the text names is linked, one another build, target or release wrote to
+// that path among them, as rustc refuses a crate another release of it built (E0514), a text and its object written together by another
+// release passing it (assumed: the digest and its check; issue
+// 39).
+LinkFailed? ObjectFailed(Runtime runtime) {
+    if runtime.Object == "" {
+        return null
+    }
+
+    mut fault = ""
+    match File.ReadAll(runtime.Object) {
+        Bytes bytes => {
+            if Hex.Encode(Sha256.Hash(bytes)) != runtime.Digest {
+                fault = "{runtime.Object} is not the object whose SHA-256 the IR names"
+            }
+        }
+        IoError x => fault = "{runtime.Object} cannot be read: {x}"
+    }
+
+    if fault == "" {
+        return null
+    }
+
+    return LinkFailed("the runtime's object is not the one its IR names", fault, LibraryFolderOf(runtime.Object) == "" ? "write the runtime's IR and its object again with kurz runtime-ir --object"
+        : "remove the folder {LibraryFolderOf(runtime.Object)}, which the next build makes anew")
+}
+
+// The options the runtime's IR names, with `-g` where the module has line tables and only there: on Windows it has the linker write them into
+// the PDB; and the build's CPU.
+List<string> OptionsOf(Runtime runtime) {
+    mut words = List<string>()
+    for option in Words(runtime.Options) {
+        if option != "-g" {
+            words.Add(option)
+        }
+    }
+
+    if runtime.Lines {
+        words.Add("-g")
+    }
+
+    if runtime.Cpu != null {
+        words.Add(CpuFlag(CpuOf(runtime).Name, runtime.Arm))
+    }
+
+    if runtime.Fuzz != null {
+        words.AddRange(CounterWords())
+    }
+
+    if runtime.Counts {
+        words.AddRange(InstrumentedWords())
+        if runtime.Build == "release" {
+            words.Add(ExactWord())
+        }
+    }
+
+    return words
+}
+
+// The words of a call of clang that links: what it links first, the runtime's object, the executable, the options and the libraries. Where the
+// runtime's IR names its object, the IR is the program's module alone, and clang links the object to it, which `-x none` has it read as the file
+// its name says. The linker leaves out the functions and the constants of the object that the program does not reach, each a section of its own there
+// (issue K1051), as rustc has it do.
+List<string> LinkWords(Runtime runtime, List<string> first, string output, List<string> libraries) {
+    mut words = first
+    if runtime.Object != "" {
+        words.Add("-x")
+        words.Add("none")
+        words.Add(runtime.Object)
+        words.Add(runtime.Windows ? "-Wl,/opt:ref" : "-Wl,--gc-sections")
+        if IsAimed(runtime) && !runtime.Windows {
+            words.AddRange(NamesBeside(runtime.Object))
+        }
+    }
+
+    words.Add("-o")
+    words.Add(output)
+    words.AddRange(OptionsOf(runtime))
+    if runtime.Fuzz != null {
+        words.Add(UnlinkedWord())
+    }
+
+    for library in libraries {
+        // R16: the library a block of C functions names
+        words.Add("-l{library}")
+    }
+
+    return words
+}
+
+// Runs clang with the words given and the IR on its standard input: 0, or its failure, written.
+int ClangRun(string clang, List<string> words, Bytes ir) {
+    failed = ClangFailed(clang, words, ir)
+    if failed != null {
+        return Written(failed)
+    }
+
+    return 0
+}
+
+// As ClangRun, its failure unwritten, null where clang ended with 0.
+LinkFailed? ClangFailed(string clang, List<string> words, Bytes ir) {
+    match Command.New(clang).Args(words).Input(ir).Output() {
+        ProcessOutput => return null
+        IoError x => return LinkFailed("clang cannot be started", "{x}", "check that {clang} runs, or write the runtime's IR again where another clang is found")
+        ExitError x => {
+            said = string.FromUtf8Lossy(x.Output.Stderr)
+            // the exit code of a process that `SIGKILL` ended, or what clang writes of the one it compiles in, which it starts for a call that links too
+            if x.Output.Status.Code == 137 || said.Contains("unable to execute command: Killed") {
+                return LinkFailed("clang did not build the program", "{clang} was killed, as the system ends a process where memory runs out", "give the build more memory, or fewer processors, or a lower `--jobs` where it takes one, since it runs at most one clang for each")
+            }
+
+            mut help = "check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect"
+            if RefusesAsm(said) {
+                help = "correct the `asm` its lines show: clang's assembler reads its text, which this compiler does not (R11)"
+            }
+
+            return LinkFailed("clang did not build the program", Indented(said), help)
+        }
+    }
+}
+
+// The words of a line, split at its spaces.
+List<string> Words(string text) {
+    mut words = List<string>()
+    for word in text.Split(" ") {
+        if word != "" {
+            words.Add(word)
+        }
+    }
+
+    return words
+}
+
+string Indented(string text) {
+    mut out = Bytes()
+    for b in text.Bytes {
+        out.Add(b)
+        if b == 10 {
+            out.AddRange("    ".Bytes)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}

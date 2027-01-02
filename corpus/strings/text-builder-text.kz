@@ -1,0 +1,16 @@
+// expect: output
+// | ab1
+// | <ab1>
+// | ab1ab1
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("ab")
+tb.Append(1)
+// the text it holds, as `ToString()` gives it
+print(tb)
+print("<{tb}>")
+mut twice = TextBuilder()
+twice.Append(tb)
+twice.Append(tb)
+print(twice)

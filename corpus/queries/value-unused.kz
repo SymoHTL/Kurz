@@ -1,0 +1,7 @@
+// expect: error syntax at 6
+// rules: Q1
+
+xs = [1, 2]
+// a query that changes nothing is no statement, since nothing takes its value
+from x in xs select x
+print(xs)

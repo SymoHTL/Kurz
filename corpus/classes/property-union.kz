@@ -1,0 +1,39 @@
+// expect: output
+// | 1
+// | 4
+// | none
+// | a bar of 7
+// rules: K7
+
+data Dot(int X)
+data Bar(int N)
+union Shape(Dot, Bar)
+
+class Board(int N) {
+    pub Shape First => N > 0 ? Bar(N) : Dot(1)
+    pub Shape? Last => N > 5 ? Bar(N) : null
+
+    pub int Size() => match First {
+        Dot d => d.X
+        Bar b => b.N
+    }
+}
+
+string Told(Shape s) => match s {
+    Dot d => "a dot at {d.X}"
+    Bar b => "a bar of {b.N}"
+}
+
+match Board(0).First {
+    Dot d => print(d.X)
+    Bar b => print(-b.N)
+}
+print(Board(4).Size())
+if Board(4).Last == null {
+    print("none")
+}
+
+last = Board(7).Last
+if last != null {
+    print(Told(last))
+}

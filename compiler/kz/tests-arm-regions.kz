@@ -1,0 +1,76 @@
+// ---- the tests of `move` of what an arm or a `break` gives (U12, O5, C4, C11) ------------------------------------------------
+
+// The verdict of a program of classes, an actor, functions and three variables on lines 1 to 30, whose body starts on line 31.
+string Arming(string body) => Verdict("class Cart(mut int Items)\n\nclass Item(mut int N)\n\nactor Shop \{\n    pub void Add(Cart c) \{\n        print(c.Items)\n    }\n}\n\nvoid Show(Cart c) \{\n    print(c.Items)\n}\n\nCart Same(Cart c) => c\n\nCart Fresh(Cart c) => Cart(c.Items + 1)\n\nCart | Item Find(Cart c) \{\n    if c.Items > 1 \{\n        return Item(c.Items)\n    }\n\n    return c\n}\n\nshop = spawn Shop()\nkept = Cart(5)\nother = Cart(1)\nprint(kept.Items + other.Items)\n{body}")
+
+test "`move` of a variable that takes the value of an arm or of a `break` ends what that value reaches, and nothing else (U12, O5, C4, C11)" {
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        made = kept\n        made\n    }\n}\nshop.Add(move got)\n") == "ok true")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        made = kept\n        made\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "38 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        made = kept\n        made\n    }\n}\nshop.Add(move got)\nShow(other)\n") == "ok true")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => kept\n}\nshop.Add(move kept)\nShow(other)\n") == "31 unused-variable")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => kept\n}\nshop.Add(move kept)\nShow(got)\n") == "35 used-after-move")
+    check(Arming("got = Find(other) else \{\n    Item i => Cart(i.N)\n}\nshop.Add(move got)\nShow(other)\n") == "35 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        print(i.N)\n        return\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "ok true")
+    check(Arming("got = loop \{\n    break kept\n}\nshop.Add(move got)\n") == "ok true")
+    check(Arming("got = loop \{\n    break kept\n}\nshop.Add(move got)\nShow(kept)\n") == "35 used-after-move")
+    check(Arming("mut n = 0\ngot = loop \{\n    made = Cart(n)\n    n = n + 1\n    if n == 3 \{\n        break made\n    }\n\n    if n > 10 \{\n        break other\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "ok true")
+    check(Arming("mut n = 0\ngot = loop \{\n    made = Cart(n)\n    n = n + 1\n    if n == 3 \{\n        break made\n    }\n\n    if n > 10 \{\n        break other\n    }\n}\nshop.Add(move got)\nShow(other)\n") == "44 used-after-move")
+    check(Arming("got = match kept.Items \{\n    1 => kept\n    5 => other\n    else => Cart(9)\n}\nshop.Add(move got)\nShow(kept)\n") == "37 used-after-move")
+    check(Arming("got = match kept.Items \{\n    1 => Cart(1)\n    5 => Fresh(other)\n    else => Cart(9)\n}\nshop.Add(move got)\nShow(kept)\n") == "ok true")
+    check(Arming("mut got = Cart(1)\ngot = Find(Cart(3)) else \{\n    Item i => kept\n}\nshop.Add(move got)\nShow(kept)\n") == "36 used-after-move")
+    check(Arming("mut got = Cart(1)\ngot = Find(Cart(3)) else \{\n    Item i => \{\n        x = other\n        y = [x, Cart(4)]\n        y[1]\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "ok true")
+    check(Arming("mut got = Cart(1)\ngot = Find(Cart(3)) else \{\n    Item i => \{\n        x = other\n        y = [x, Cart(4)]\n        y[1]\n    }\n}\nshop.Add(move got)\nShow(other)\n") == "40 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => Find(Cart(1)) else \{\n        Item j => kept\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "37 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        f = () => kept\n        f()\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "38 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        f = () => Cart(3)\n        f()\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "ok true")
+    check(Arming("class Holder(mut Cart C)\nh = Holder(Cart(1))\nh.C = Find(Cart(3)) else \{\n    Item i => kept\n}\nshop.Add(move kept)\nShow(h.C)\n") == "37 used-after-move")
+    check(Arming("class Holder(mut Cart C)\nh = Holder(Cart(1))\nh.C = Find(Cart(3)) else \{\n    Item i => Cart(8)\n}\nshop.Add(move kept)\nShow(h.C)\n") == "ok true")
+    check(Arming("void Do(Shop s, Cart mine, move Cart own) \{\n    got = Find(Cart(3)) else \{\n        Item i => mine\n    }\n    s.Add(move got)\n    Show(own)\n}\nDo(shop, kept, Cart(4))\n") == "35 move-reachable")
+    check(Arming("got = attempt \{ Cart(4) } else \{\n    Crashed c => Cart(3)\n}\nshop.Add(move kept)\nShow(got)\n") == "34 not supported")
+}
+
+test "the value of an arm inside another value, of a loop inside a loop and of a round before joins the regions it reaches (U12, C4, C11, C12)" {
+    check(Arming("got = loop \{\n    inner = loop \{\n        break kept\n    }\n    break Cart(inner.Items)\n}\nshop.Add(move got)\nShow(kept)\n") == "ok true")
+    check(Arming("got = loop \{\n    inner = loop \{\n        break kept\n    }\n    break inner\n}\nshop.Add(move got)\nShow(kept)\n") == "38 used-after-move")
+    check(Arming("xs = [Cart(1), Find(Cart(3)) else \{\n    Item i => kept\n}]\nshop.Add(move xs[0])\nShow(kept)\n") == "35 used-after-move")
+    check(Arming("xs = [Cart(1), Find(Cart(3)) else \{\n    Item i => kept\n}]\nys = xs\nshop.Add(move kept)\nprint(ys.Count)\n") == "36 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => match i.N \{\n        1 => kept\n        else => Cart(2)\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "38 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => match i.N \{\n        1 => other\n        else => Cart(2)\n    }\n}\nshop.Add(move got)\nShow(kept)\n") == "ok true")
+    check(Arming("got = kept.Items == 5 ? (Find(Cart(3)) else \{\n    Item i => kept\n}) : Cart(1)\nshop.Add(move got)\nShow(kept)\n") == "35 used-after-move")
+    check(Arming("for i in 0..2 \{\n    got = Find(Cart(3)) else \{\n        Item e => i == 1 ? other : Cart(i)\n    }\n    shop.Add(move got)\n}\n") == "33 used-after-move")
+    check(Arming("mut n = 0\nwhile n < 2 \{\n    got = loop \{\n        made = Cart(n)\n        break made\n    }\n    n = n + 1\n    shop.Add(move got)\n}\nShow(kept)\n") == "ok true")
+    check(Arming("mut keep = kept\ngot = Find(Cart(3)) else \{\n    Item i => \{\n        keep = Cart(4)\n        keep\n    }\n}\nshop.Add(move got)\nShow(keep)\n") == "39 used-after-move")
+    check(Arming("mut keep = kept\ngot = Find(Cart(3)) else \{\n    Item i => \{\n        keep = Cart(4)\n        kept\n    }\n}\nshop.Add(move got)\nShow(keep)\n") == "39 used-after-move")
+    check(Arming("mut last = Cart(0)\ngot = Find(Cart(3)) else \{\n    Item i => \{\n        made = Cart(i.N)\n        last = made\n        made\n    }\n}\nshop.Add(move got)\nShow(last)\n") == "40 used-after-move")
+    check(Arming("mut last = Cart(0)\ngot = Find(Cart(3)) else \{\n    Item i => \{\n        made = Cart(i.N)\n        last = made\n        Cart(2)\n    }\n}\nshop.Add(move got)\nShow(last)\n") == "ok true")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        made = kept\n        shop.Add(move made)\n        Cart(1)\n    }\n}\nShow(got)\nShow(kept)\n") == "39 used-after-move")
+    check(Arming("got = Find(Cart(3)) else \{\n    Item i => \{\n        made = Cart(9)\n        shop.Add(move made)\n        Cart(1)\n    }\n}\nShow(got)\nShow(kept)\n") == "ok true")
+}
+
+test "the value of a `match` joins its subject's region through the name of an arm alone, and a number read of that name joins none (U12, C4)" {
+    got = "got = match Find(other) \{\n    Item i => Cart(i.N)\n    ARM\n}\nshop.Add(move got)\nShow(other)\n"
+    check(Arming(got.Replace("ARM", "Cart c => Cart(c.Items)")) == "ok true")
+    check(Arming(got.Replace("ARM", "Cart c => Cart(Count(c) + 1)").Replace("got = match", "int Count(Cart c) => c.Items\n\ngot = match")) == "ok true")
+    check(Arming(got.Replace("ARM", "Cart c => match c.Items \{\n        3 => c\n        else n => Cart(c.Items + n)\n    }")) == "39 used-after-move")
+    check(Arming(got.Replace("ARM", "Cart c => match c.Items \{\n        3 => Cart(c.Items)\n        else n => Cart(c.Items + n)\n    }")) == "ok true")
+    check(Arming(got.Replace("ARM", "Cart c => c")) == "36 used-after-move")
+    check(Arming(got.Replace("ARM", "Cart c => Same(c)")) == "36 used-after-move")
+    check(Arming(got.Replace("ARM", "else c => c")) == "36 used-after-move")
+    check(Arming(got.Replace("ARM", "else => Cart(2)")) == "ok true")
+    // the target of a postfix `else` is its value where the call ends well
+    check(Arming("got = Find(other) else \{\n    Item i => Cart(i.N)\n}\nshop.Add(move got)\nShow(other)\n") == "35 used-after-move")
+}
+
+test "the value of a `match` in an arm of another one joins the regions both reach, what an outer arm's name holds among them (U12, C4)" {
+    head = "class Node(mut int N) \{\n}\ndata Two(Node A, Node B)\nactor Keeper \{\n    pub int Take(Node n) => n.N\n}\n"
+    got = "int Got(int which, int other) \{\n    int | string b = other\n    Two | string held = which > 0 ? Two(Node(4), Node(6)) : \"x\"\n    x = match held \{\n        Two two => match b \{\n            int i => MADE\n            string s => Node(2)\n        }\n        string t => Node(5)\n    }\n    k = spawn Keeper()\n    got = k.Take(move x)\n    return AFTER\n}\nprint(Got(3, 4))\n"
+    after = "match held \{\n        Two two => got + two.A.N\n        string t => got\n    }"
+    check(Verdict("{head}{got.Replace("MADE", "two.A").Replace("AFTER", "got")}") == "ok true")
+    check(Verdict("{head}{got.Replace("MADE", "two.A").Replace("AFTER", after)}") == "19 used-after-move")
+    check(Verdict("{head}{got.Replace("MADE", "Node(two.A.N)").Replace("AFTER", after)}") == "ok true")
+    // what the caller of the function holds
+    check(Verdict("{head}int Got(Two | string held, int other) \{\n    int | string b = other\n    x = match held \{\n        Two two => match b \{\n            int i => two.A\n            string s => Node(2)\n        }\n        string t => Node(5)\n    }\n    k = spawn Keeper()\n    return k.Take(move x)\n}\nprint(Got(Two(Node(4), Node(6)), 4))\n") == "17 move-reachable")
+    // two of them side by side, and three deep
+    check(Verdict("{head}int Got(int which, int other) \{\n    int | string a = which\n    int | string b = other\n    x = match a \{\n        int n => match b \{\n            int n2 => Node(n + n2)\n            string s => Node(n)\n        }\n        string t => Node(5)\n    }\n    y = match b \{\n        int n => match a \{\n            int i => Node(n * i)\n            string s => Node(n)\n        }\n        string t => Node(6)\n    }\n    k = spawn Keeper()\n    return k.Take(move x) + k.Take(move y)\n}\nprint(Got(3, 4))\n") == "ok true")
+    check(Verdict("{head}int Got(int which, int other, int third) \{\n    int | string a = which\n    int | string b = other\n    int | string c = third\n    x = match a \{\n        int n => match b \{\n            int i => match c \{\n                int j => Node(n + i + j)\n                string u => Node(1)\n            }\n            string s => Node(n)\n        }\n        string t => Node(5)\n    }\n    k = spawn Keeper()\n    return k.Take(move x)\n}\nprint(Got(3, 4, 5))\n") == "ok true")
+}

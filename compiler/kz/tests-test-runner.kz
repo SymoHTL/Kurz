@@ -1,0 +1,222 @@
+// ---- tests of the command `test` -----------------------------------------------------------------------------------------------
+
+// A test of the program as the parser reads it, its name as written the name between quotes.
+TestEntry Tested(string name, List<string> tags) => TestEntry(4, "\"{name}\"", name, tags, null, 0, WholeTest, List<SnapshotEntry>(), 2000000000, "a.kz", 4)
+
+TestChoice Chosen(string? filter, List<string> only, List<string> exclude) => TestChoice(filter, only, exclude, false, false)
+
+// The words of `stage1 test` read, or the text of their failure, `usage` where that has none.
+string AskedShown(List<string> words) {
+    asked = TestAsking(words) else {
+        Fail f => return f.Text == "" ? "usage" : f.Text
+    }
+    c = asked.Choice
+    return "{c.Filter ?? "-"} {c.Only} {c.Exclude} {c.AllowSkips} {c.Json} {asked.Seed ?? 0UL} {asked.Jobs ?? 0} {asked.Rest}"
+}
+
+test "the words of test are read in any order beside those of every command, and each but a tag's is given once (Y18, Y11, Y12)" {
+    check(AskedShown(["a.kz"]) == "- [] [] false false 0 0 [a.kz]")
+    check(AskedShown(["--release", "--seed", "7", "--jobs", "3", "--only", "x", "--only", "y", "--exclude", "z", "--filter", "p q", "--allow-skips", "--format", "json", "a.kz"]) == "p q [x, y] [z] true true 7 3 [--release, a.kz]")
+    check(AskedShown(["--format", "text", "--filter", ""]) == " [] [] false false 0 0 []")
+    for twice in [["--seed", "1", "--seed", "1"], ["--jobs", "1", "--jobs", "1"], ["--filter", "a", "--filter", "a"], ["--format", "text", "--format", "text"], ["--allow-skips", "--allow-skips"], ["--seed"], ["--only"]] {
+        check(AskedShown(twice) == "usage")
+    }
+
+    // the program is the last word of a person, and the value of an option is no program
+    for behind in [["--seed", "1"], ["--jobs", "1"], ["--filter", "a"], ["--only", "a"], ["--exclude", "a"], ["--format", "json"], ["--allow-skips"], ["--accept"], ["--release"], ["--lines"], ["--cpu", "native"]] {
+        check(AskedShown(from w in [["test", "a.kz"], behind] from x in w select x) == "usage")
+        check(AskedShown(from w in [["test"], behind, ["a.kz"]] from x in w select x) != "usage")
+    }
+    check(AskedShown(["test", "--cpu", "native", "--allow", "raw", "--seed", "1", "a.kz", "--std", "std.kz"]) == "- [] [] false false 1 0 [test, --cpu, native, --allow, raw, a.kz, --std, std.kz]")
+}
+
+test "a seed is a number of 64 bits, a count of jobs one from 1 to 2147483647, and a format text or json (Y11, Y12, Y18)" {
+    check(AskedShown(["--seed", "18446744073709551615"]).Contains(" 18446744073709551615 "))
+    for seed in ["18446744073709551616", "-1", "+1", "", "x", "1 "] {
+        check(AskedShown(["--seed", seed]) == "error: seed ({seed})")
+    }
+
+    check(AskedShown(["--jobs", "2147483647"]).Contains(" 2147483647 "))
+    for jobs in ["0", "2147483648", "-1", "x", ""] {
+        check(AskedShown(["--jobs", jobs]) == "error: jobs ({jobs})")
+    }
+
+    check(AskedShown(["--format", "xml"]) == "error: format (xml)")
+}
+
+test "the hash of a test's name, which its seed holds, and a constant of the IR that is signed (Y11)" {
+    // the 64-bit FNV-1a hashes of "" and of "a"
+    check(NameHash("") == 14695981039346656037UL && NameHash("a") == 12638187200555641996UL)
+    check(SignedText(9223372036854775807UL) == "9223372036854775807" && SignedText(9223372036854775808UL) == "-9223372036854775808" && SignedText(18446744073709551615UL) == "-1")
+}
+
+test "a filter picks by a part of the name, a tag by the tags, and what is left out by neither wins (Y18)" {
+    both = Tested("adds two", ["net", "slow"])
+    check(Picks(Chosen(null, [], []), both) && Picks(Chosen("s t", [], []), both) && !Picks(Chosen("Adds", [], []), both))
+    check(Picks(Chosen(null, ["x", "slow"], []), both) && !Picks(Chosen(null, ["x"], []), both) && !Picks(Chosen(null, ["net"], ["slow"]), both))
+    check(!Picks(Chosen(null, ["net"], []), Tested("a", [])) && Picks(Chosen(null, [], ["net"]), Tested("a", [])))
+}
+
+test "a run whose options pick no test, or name a tag no test has, says which (Y18)" {
+    tests = [Tested("one", ["net"]), Tested("two", [])]
+    check(Unmatched(tests, Chosen(null, [], [])) == "" && Unmatched(tests, Chosen("t", [], ["net"])) == "")
+    check(Unmatched(tests, Chosen("zz", [], [])) == "error: no test matches the filter (zz)")
+    check(Unmatched(tests, Chosen(null, ["net"], ["db"])) == "error: no test matches the tags (--only net --exclude db)")
+    check(Unmatched(tests, Chosen("two", ["net"], [])) == "error: no test matches the filter (two) and the tags (--only net)")
+}
+
+// A result as its block, its times left out.
+string Resulted(TestChild run) => TestBlock(Tested("t", []), TestResultOf(run, Tested("t", []), 7, 3), 7)
+
+test "a test's result line and the words under it are taken off the end of its output, wherever it starts (Y3, Y12)" {
+    check(Resulted(TestChild(0, false, "a\n\nb\ntest \"t\" ... ok\n", "e\n")) == "test \"t\" ... ok\n    a\n\n    b\n    e")
+    // output with no line feed at its end stands before the line
+    check(Resulted(TestChild(0, false, "atest \"t\" ... ok\n", "")) == "test \"t\" ... ok\n    a")
+    check(Resulted(TestChild(1, false, "a\ntest \"t\" ... FAILED (seed 7)\n    one\n    two\n", "e")) == "test \"t\" ... FAILED (seed 7)\n    one\n    two\n    a\n    e")
+    // the last such line is the test's, one before it its output
+    twice = "test \"t\" ... FAILED (seed 7)\n    said\ntest \"t\" ... FAILED (seed 7)\n    one\n"
+    check(Resulted(TestChild(1, false, twice, "")) == "test \"t\" ... FAILED (seed 7)\n    one\n    test \"t\" ... FAILED (seed 7)\n        said")
+}
+
+test "a process with another end than its result line's fails its test, and one past its bound too (Y12, Y16)" {
+    said = "test \"t\" ... FAILED (seed 7)\n    callee-crashed \"the test's process ended with exit code"
+    check(Resulted(TestChild(3, false, "a\n", "")) == "{said} 3\" at a.kz:4\n    a")
+    check(Resulted(TestChild(0, false, "", "")) == "{said} 0\" at a.kz:4")
+    check(Resulted(TestChild(1, false, "test \"t\" ... ok\n", "")) == "{said} 1\" at a.kz:4")
+    // a line of the output that looks like the result, with lines after it that no words are
+    check(Resulted(TestChild(1, false, "test \"t\" ... FAILED (seed 7)\nmore\n", "")) == "{said} 1\" at a.kz:4\n    test \"t\" ... FAILED (seed 7)\n    more")
+    check(Resulted(TestChild(1, true, "a\n", "b\n")) == "test \"t\" ... FAILED (seed 7)\n    call-timeout \"timed out after 2s\" at a.kz:4\n    a\n    b")
+}
+
+test "a test that is skipped has its reason, and the counts are of every test (Y3, Y18)" {
+    skipped = TestRan(false, [], "", "", 0, "no net")
+    check(TestBlock(Tested("t", []), skipped, 7) == "test \"t\" ... skipped (no net)")
+    check(TestEventOf(Tested("t", []), skipped, 7) == "\{\"type\":\"test\",\"name\":\"t\",\"result\":\"skipped\",\"ms\":0,\"seed\":\"7\",\"output\":\"no net\"}")
+    check(TestCounts(1, 1, 0) == "1 test: 1 passed, 0 failed, 0 not run" && TestCounts(5, 1, 2) == "5 tests: 1 passed, 2 failed, 2 not run")
+}
+
+// The turn a board handed out, its place and its seed's.
+string TurnShown(TestTurn? turn) => turn == null ? "none" : "{turn.At} {turn.Under}"
+
+test "a run with a test no lane brought back is no run that passed (Y12)" {
+    tests = [Tested("a", []), Tested("b", [])]
+    choice = Chosen(null, [], [])
+    board = spawn TestBoard(tests, [0, 1], choice, 7UL)
+    check(TurnShown(board.Take()) == "0 0" && TurnShown(board.Take()) == "1 0" && TurnShown(board.Take()) == "none")
+    board.Put(1, 0, TestRan(true, [], "", ""))
+    check(board.End("t.kz", 1, false) == 1)
+    whole = spawn TestBoard(tests, [1], choice, 7UL)
+    check(TurnShown(whole.Take()) == "0 0")
+    whole.Put(0, 0, TestRan(true, [], "", ""))
+    check(whole.End("t.kz", 1, false) == 0 && whole.End("t.kz", 1, true) == 1)
+}
+
+test "an event is one line of JSON, its control characters escaped (Y18)" {
+    failed = TestRan(false, ["w \"q\""], "a\nb", "e\n", 12)
+    check(TestEventOf(Tested("t", []), failed, 18446744073709551615UL) == "\{\"type\":\"test\",\"name\":\"t\",\"result\":\"failed\",\"ms\":12,\"seed\":\"18446744073709551615\",\"output\":\"w \\\"q\\\"\\na\\nb\\ne\\n\"}")
+    check(JsonText("\\ \t\r\n") == "\"\\\\ \\t\\r\\n\"")
+    mut told = Bytes()
+    // U+0001, U+0008, U+000C, U+001F, U+007F, U+0080, U+009F, U+00A0, U+00C2, U+00E9
+    told.AddRange([1, 8, 12, 31, 127, 194, 128, 194, 159, 194, 160, 195, 130, 195, 169])
+    text = string.FromUtf8Lossy(told)
+    check(JsonText(text) == "\"\\u0001\\b\\f\\u001F\\u007F\\u0080\\u009F{text.Substring(9, 6)}\"")
+}
+
+test "a run that names no seed draws one of its own (Y11)" {
+    check(DrawnSeed() != DrawnSeed())
+}
+
+// The IR of a program in the build of `stage1 test` under a seed, or in the one of its statements where none is given.
+string TestedModule(string program, ulong? seed) {
+    match Linkable([Source("t.kz", program.Bytes, "")], false, Granted(), Unbuilt(), seed) {
+        Module m => return string.FromUtf8Lossy(m.Ir)
+        Fail f => return "{f.Line} {f.Id} {f.Text}"
+    }
+}
+
+test "the build of test runs its table of tests in place of the program, and a check, a clock and a move of it stand in a test (Y5, Y10, Y11)" {
+    program = "print(\"start\")\ntest \"a\" \{\n    start = instant.Now\n    advance 2s\n    check instant.Now - start >= 2s\n}\n"
+    made = TestedModule(program, 1UL)
+    table = "@kz.tests = internal constant [1 x \{ ptr, %kz.str, i64, i64, %kz.str, i64, i64 }] [\{ ptr, %kz.str, i64, i64, %kz.str, i64, i64 } \{ ptr @\"f.test."
+    check(made.Contains(table) && made.Contains(", i64 2, i64 {SignedText(NameHash("a"))}, %kz.str ") && made.Contains(", i64 0, i64 -1 }]"))
+    check(made.Contains("call i64 @\"rt.common.SeedRead.\"(i32 ") && made.Contains(", i64 1)\n") && made.Contains("call void @\"rt.common.RunTests.\"(ptr @kz.tests, i64 1, i64 %") && made.Contains(", ptr null)\n  ret void\n"))
+    check(made.Contains("call i1 @\"rt.common.Advance.\"(i64 2000000000)") && made.Contains("call void @\"rt.common.CheckFailed.\"("))
+    check(made.Split("call i64 @\"rt.common.Ahead.\"()").Count == 3)
+    // an exit in a build of the tests writes the lines of the held crashes first (Y25), and one in a build of the program does not
+    exits = "Environment.Exit(3)"
+    check(TestedModule("test \"a\" \{\n    {exits}\n}\n", 1UL).Contains("  call void @\"rt.common.HeldShown.\"()\n  call void @\"rt.sys.Exit.\"(i32 3)\n"))
+    check(!TestedModule("{exits}\n", null).Contains("  call void @\"rt.common.HeldShown.\"()\n  call void @\"rt.sys.Exit.\"(i32 3)\n"))
+    // a build of the program reads the system's clock alone and holds no test
+    plain = TestedModule(program, null)
+    check(!plain.Contains("rt.common.Ahead.\"()") && !plain.Contains("@kz.tests") && !plain.Contains("rt.common.CheckFailed.\"("))
+}
+
+// ---- the seeds of `--seeds` (Y22) ----
+
+// The words after `test` read, as the count of the seeds, or the text of the refusal.
+string SeedsAskedFor(List<string> words) {
+    match TestAsking(words) {
+        TestAsked asked => return "{asked.Seeds}"
+        Fail f => return f.Text == "" ? "usage" : f.Text
+    }
+}
+
+test "--seeds takes a count from 1 on, once, and a run without it has none (Y22)" {
+    check(SeedsAskedFor([]) == "0" && SeedsAskedFor(["--seeds", "1"]) == "1" && SeedsAskedFor(["--seeds", "2147483647"]) == "2147483647")
+    for value in ["0", "-1", "+1", "2147483648", "18446744073709551616", "ten", ""] {
+        check(SeedsAskedFor(["--seeds", value]) == "error: seeds ({value})")
+    }
+
+    check(SeedsAskedFor(["--seeds"]) == "usage" && SeedsAskedFor(["--seeds", "2", "--seeds", "2"]) == "usage")
+}
+
+// The plan of a sweep over the seeds from `first` on.
+TestPlan Swept(int seeds, ulong first) => TestPlan("run", "place", "a.kz", "--release ", false, Chosen(null, [], []), 100, first, SnapshotRun([], false, null, first), Seeds: seeds)
+
+test "the lowest failing seed decides a test though a higher one failed before it, and no seed after a failure starts (Y22)" {
+    tests = [Tested("a", []), Tested("b", [])]
+    board = spawn TestBoard(tests, [0, 1], Chosen(null, [], []), 5UL, true, Swept(9, 5))
+    for under in 0..<4 {
+        check(TurnShown(board.Take()) == "0 {under}")
+    }
+
+    check(board.Far() == "")
+    board.Put(0, 2, TestRan(false, ["third"], "", "", 10))
+    check(board.Far() == "test \"a\": 1 of 9 seeds")
+    // the seeds of the test after it are next, since 3 is the greatest seed of the first that a lane took
+    check(TurnShown(board.Take()) == "1 0")
+    board.Put(0, 0, TestRan(true, [], "first", "", 1))
+    board.Put(0, 3, TestRan(false, ["fourth"], "", "", 100))
+    check(board.Held().Rans.Count == 0) // the seed of the second run is on its way
+    board.Put(0, 1, TestRan(false, ["second"], "", "", 1000))
+    held = board.Held().Rans
+    check(held.Count == 1 && !held[0].Passed && held[0].Words[0] == "second" && held[0].Ms == 1111)
+    check(board.Far() == "") // of the second test no run ended
+}
+
+test "a test that passes under every seed shows the first one's output, and one no process runs is asked once (Y22)" {
+    tests = [Tested("a", []), Tested("b", []) with { Skip = "no net" }, Tested("c", [])]
+    board = spawn TestBoard(tests, [0, 1, 2], Chosen(null, [], []), 5UL, true, Swept(2, 5))
+    check(TurnShown(board.Take()) == "0 0" && TurnShown(board.Take()) == "0 1" && TurnShown(board.Take()) == "2 0")
+    board.Put(0, 1, TestRan(true, [], "other", ""))
+    check(board.Held().Rans.Count == 0)
+    board.Put(0, 0, TestRan(true, [], "first", ""))
+    held = board.Held().Rans
+    check(held.Count == 2 && held[0].Output == "first" && held[1].Skip == "no net")
+}
+
+test "the line of a swept test names its seeds or the one that failed, with the command that repeats that run (Y22, Y18)" {
+    one = Tested("a b", [])
+    plan = Swept(100, 18446744073709551615UL)
+    passed = SweptRan(plan, one, TestRan(true, [], "", "", 3), -1)
+    check(TestBlock(one, passed, 7) == "test \"a b\" ... ok (100 seeds)")
+    check(TestBlock(one, SweptRan(Swept(1, 0), one, TestRan(true, [], "", "") with { Inputs = 20 }, -1), 7) == "test \"a b\" ... ok (1 seed of 20 inputs)")
+    // past the greatest seed from 0 on
+    failed = SweptRan(plan, one, TestRan(false, ["w"], "", "", 3), 2)
+    check(TestBlock(one, failed, 7) == "test \"a b\" ... FAILED (seed 1)\n    w\n    help: `kurz test --seed 1 --filter \"a b\" --release a.kz` repeats this run")
+    check(TestEventOf(one, passed, 7).EndsWith("\"ms\":3,\"seed\":\"18446744073709551615\",\"output\":\"\",\"runs\":100}"))
+    check(TestEventOf(one, failed, 7).Contains("\"seed\":\"1\",") && TestEventOf(one, failed, 7).EndsWith(",\"runs\":3}"))
+    skipped = TestRan(false, [], "", "", 0, "no net")
+    check(TestBlock(one, SweptRan(plan, one, skipped, 0), 7) == "test \"a b\" ... skipped (no net)" && TestEventOf(one, SweptRan(plan, one, skipped, 0), 7).EndsWith("\"seed\":\"7\",\"output\":\"no net\"}"))
+    check(TestBlock(one, SweptRan(null, one, TestRan(true, [], "", ""), -1), 7) == "test \"a b\" ... ok")
+}

@@ -1,0 +1,160 @@
+// ---- a number read from a string (X7) ------------------------------------------------------------------------------------------
+
+// D18, D19: `Plan.From(n)` of an enum, the value whose number is `n`, an `int`, or the case `Invalid`, and of a flags type the set whose
+// number is `n`, or `Invalid` where `n` has a bit that no name has, as the C# checker's `CheckEnumFrom` and `CheckFlagsFrom` read them; on
+// an enum that numbers none of its values it is `enum-number` (D20), and another name `unknown-name` (V10). A value's number is what it is
+// stored as (Stored), so that a number of the declaration is the value.
+Value | Fail NumberFrom(Emit e, Call m, string id) {
+    if m.Callee != ".From" {
+        return Fail(m.Line, "unknown-name", "`{id}` has no function `{After(m.Callee, 1)}`: an enum's one is `From` (D18, V10)")
+    }
+
+    x = TheEnum(e, id)
+    if !x.Flags && (x.Values.Count == 0 || !x.Values[0].Numbered) {
+        return Fail(m.Line, "enum-number", "`{id}` numbers none of its values, so no number gives one (D20)")
+    }
+
+    number = OnlyGiven(e, m, IntType(), "number")
+    type = EnumType(id)
+    invalid = RecordType("Invalid")
+    mut cases = List<Type>()
+    cases.Add(type)
+    cases.Add(invalid)
+    result = UnionType(e, cases)
+    slot = NewSlot(e, Ir(result))
+    known = Label(e)
+    failed = Label(e)
+    done = Label(e)
+    if x.Flags {
+        rest = Got(e, "and i32 {number.Ir}, {-AllBits(x) - 1}")
+        Line(e, "  br i1 {Got(e, "icmp eq i32 {rest}, 0")}, label %{known}, label %{failed}")
+    } else {
+        mut numbers = List<string>()
+        for v in x.Values {
+            numbers.Add("i32 {v.Number}, label %{known}")
+        }
+
+        Line(e, "  switch i32 {number.Ir}, label %{failed} [ {string.Join(" ", numbers)} ]")
+    }
+
+    Open(e, known)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, type, number.Ir)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, failed)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, invalid, "zeroinitializer")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false)
+}
+
+// X7: `long.Parse(s)`, and the same call on each integer type, `double`, `float` and `decimal`, the number the string's bytes give or the case
+// `ParseError` of the kind the standard library gives, as the C# checker's `CheckParse` reads it and its emitter's `EmitParse` writes
+// it: an integer from `ParseInteger`, held to the type's limits, whose magnitude the result -2 negates; the bits of a `double` and a
+// `float` from the runtime text's `parse.double` and `parse.float`, which keep the room of their slow path on their own stack; and the two
+// words of a `decimal` from `ParseDecimal`. A result
+// below 0 is a number, any other the index of the kind. The string is borrowed for the call; a `string?` is `nullable-unchecked` (N2).
+// An argument that gives nothing is `syntax` (E4), and `null` or a value of another union is not read.
+Value | Fail ParseCall(Emit e, Call m, Type number) {
+    x = OnlyArgument(m, "s")
+    line = LineOf(x)
+    text = Evaluate(e, x, StringType())
+    if IsNullable(e, text.Type) && NonNull(e, text.Type) == StringType() {
+        return Fail(line, "nullable-unchecked", "a `string?` where a `string` is required (N2)")
+    }
+
+    if text.Type == VoidType() {
+        return Unvalued(x, line)
+    }
+
+    if text.Type == NullType() || IsUnion(text.Type) {
+        return Unsupported(line, "`{TypeName(number)}.Parse` given `null` or a union")
+    }
+
+    if text.Type != StringType() {
+        return Fail(line, "type-mismatch", "{Article(text.Type)} where a `string` is required (T1)")
+    }
+
+    error = RecordType("ParseError")
+    mut cases = List<Type>()
+    cases.Add(number)
+    cases.Add(error)
+    result = UnionType(e, cases)
+    bytes = TextBytes(e, text)
+    count = TextCount(e, text)
+    whole = IsInteger(number)
+    mut bits = "i64"
+    mut call = ""
+    if !whole && TypeName(number) == "float" {
+        bits = "i32"
+    }
+
+    place = NewSlot(e, bits)
+    mut above = ""
+    if IsDecimal(number) {
+        above = NewSlot(e, "i64")
+        call = "call i32 {Fn(e, "std.ParseDecimal.")}(ptr {bytes}, i64 {count}, ptr {place}, ptr {above})"
+    } else if whole {
+        mut least = "0"
+        if IsSigned(number) {
+            least = After(Limit(number, false), 1)
+        }
+
+        call = "call i32 {Fn(e, "std.ParseInteger.")}(ptr {bytes}, i64 {count}, i64 {Limit(number, true)}, i64 {least}, ptr {place})"
+    } else {
+        call = "call i32 {Fn(e, "parse.{TypeName(number)}")}(ptr {bytes}, i64 {count}, ptr {place})"
+    }
+
+    kind = Got(e, call)
+    slot = NewSlot(e, Ir(result))
+    read = Label(e)
+    failed = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i32 {kind}, 0")}, label %{read}, label %{failed}")
+    Open(e, read)
+    mut value = Got(e, "load {bits}, ptr {place}")
+    if IsDecimal(number) {
+        held = DecimalOfWords(e, value, Got(e, "load i64, ptr {above}"))
+        value = held.Ir
+    } else if whole {
+        value = Got(e, "select i1 {Got(e, "icmp eq i32 {kind}, -2")}, i64 {Got(e, "sub i64 0, {value}")}, i64 {value}")
+        if Ir(number) != "i64" {
+            value = Got(e, "trunc i64 {value} to {Ir(number)}")
+        }
+    } else {
+        value = Got(e, "bitcast {bits} {value} to {Ir(number)}")
+    }
+
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, number, value)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, failed)
+    // `ParseKind` numbers none of its values, so that each is stored as its index, the one the standard library gives (D18)
+    refused = Got(e, "insertvalue {Ir(error)} undef, i32 {kind}, 0")
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, error, refused)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false)
+}
+
+// X7: the text of the `ParseError` in `%a0`, as the C# emitter's `ParseErrorText` writes it: the words of its kind in lower case,
+// `too large`, since it holds none of the input.
+void ParseErrorText(Emit e) {
+    x = TheEnum(e, "ParseKind")
+    value = Got(e, "extractvalue {Ir(RecordType("ParseError"))} %a0, 0")
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for i in 0..<x.Values.Count {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {Stored(x, i)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {value}, label %{other} [{arms} ]")
+    for i in 0..<x.Values.Count {
+        Open(e, labels[i])
+        Line(e, "  ret %kz.str {Constant(e, KindWords(x.Values[i].Id))}")
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}

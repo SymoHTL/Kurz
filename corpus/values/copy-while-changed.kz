@@ -1,0 +1,159 @@
+// expect: output
+// | 6 1
+// | 6 1 1
+// | 6 1
+// | 6 1
+// | 6 1 0
+// | 1 2 6
+// | 6 1
+// | 6 1
+// | 6 1
+// rules: M3, M7, D16
+
+// Each method keeps a copy of the list, the map or the value that its own item stands in, and changes the item after that; `Longer` makes the
+// list longer in place of it.
+data Leaf(int N) {
+    pub mut void Add(Keep k) {
+        k.Old = k.Items
+        N = N + 5
+    }
+
+    pub mut void Grow(Woods w) {
+        w.Old = w.Tree
+        w.Inner = w.Tree?.In
+        N = N + 5
+    }
+
+    pub mut void Count(Named m) {
+        m.Old = m.Items
+        N = N + 5
+    }
+
+    pub mut void Fill(Table t) {
+        t.Old = t.Rows
+        N = N + 5
+    }
+
+    pub mut void Longer(Table t) {
+        t.Rows.Add(null)
+        N = N + 5
+        t.Last = N
+    }
+}
+
+class Keep(mut List<Leaf?> Items, mut List<Leaf?> Old)
+
+keep = Keep([Leaf(1)], [])
+keep.Items[0]?.Add(keep)
+print("{keep.Items[0]?.N} {keep.Old[0]?.N}")
+
+// a path of fields, in a type of which a value holds another
+data Tree(Leaf In, Tree? Rest) {
+    pub mut void Go(Woods w) {
+        In.Grow(w)
+    }
+
+    pub mut void Give(Woods w) {
+        Set(mut In.N, w)
+    }
+}
+
+class Woods(mut Tree? Tree, mut Tree? Old = null, mut Leaf? Inner = null)
+
+woods = Woods(Tree(Leaf(1), null))
+woods.Tree?.Go(woods)
+print("{woods.Tree?.In.N} {woods.Old?.In.N} {woods.Inner?.N}")
+
+// a `mut` parameter
+void Set(mut int n, Woods w) {
+    w.Old = w.Tree
+    n = 6
+}
+
+given = Woods(Tree(Leaf(1), null))
+given.Tree?.Give(given)
+print("{given.Tree?.In.N} {given.Old?.In.N}")
+
+// an entry of a map
+class Named(mut Map<string, Leaf> Items, mut Map<string, Leaf> Old)
+
+mut entries = Map<string, Leaf>()
+entries["a"] = Leaf(1)
+named = Named(entries, Map<string, Leaf>())
+named.Items["a"]?.Count(named)
+print("{named.Items["a"]?.N} {named.Old["a"]?.N}")
+
+// a list inside an item of a list: both are copied
+data Row(List<Leaf?> Cells) {
+    pub mut void Go(Table t) {
+        Cells[0]?.Fill(t)
+        Cells.Add(null)
+    }
+
+    pub mut void Longer(Table t) {
+        Cells[0]?.Longer(t)
+    }
+
+    pub int First() => Cells[0]?.N ?? -1
+}
+
+class Table(mut List<Row?> Rows, mut List<Row?> Old, mut int Last = 0)
+
+table = Table([Row([Leaf(1)])], [])
+table.Rows[0]?.Go(table)
+print("{table.Rows[0]?.First()} {table.Old[0]?.First()} {(table.Old[0]?.Cells.Count ?? 9) - 1}")
+
+// a list that grows meanwhile is a new one with its own items, and the method goes on in the one it was called on
+longer = Table([Row([Leaf(1)])], [])
+longer.Rows[0]?.Longer(longer)
+print("{longer.Rows[0]?.First()} {longer.Rows.Count} {longer.Last}")
+
+// a copy read through a place that `mut` passed keeps its value too: a `mut` parameter, a field of a `data` value by its name, and by `this`
+data Mark(int N) {
+    pub mut void Go(Shelf s, int way) {
+        s.Keep(way)
+        N = N + 5
+    }
+}
+
+data Box(List<Mark?> Marks) {
+    pub mut void Go(Shelf s, int way) {
+        Marks[0]?.Go(s, way)
+    }
+
+    pub mut void Passed(Shelf s) {
+        Held(mut Marks, s)
+    }
+
+    pub mut void ByName(Shelf s) {
+        s.Old = Marks
+    }
+
+    pub mut void ByThis(Shelf s) {
+        s.Old = this.Marks
+    }
+
+    pub int First() => Marks[0]?.N ?? -1
+}
+
+class Shelf(mut List<Box?> Boxes, mut List<Mark?> Old) {
+    pub void Keep(int way) {
+        if way == 0 {
+            Boxes[0]?.Passed(this)
+        } else if way == 1 {
+            Boxes[0]?.ByName(this)
+        } else {
+            Boxes[0]?.ByThis(this)
+        }
+    }
+}
+
+void Held(mut List<Mark?> marks, Shelf s) {
+    s.Old = marks
+}
+
+for way in 0..2 {
+    shelf = Shelf([Box([Mark(1)])], [])
+    shelf.Boxes[0]?.Go(shelf, way)
+    print("{shelf.Boxes[0]?.First()} {shelf.Old[0]?.N}")
+}

@@ -1,0 +1,136 @@
+// ---- the `asm`s of the code a program reaches (R11, R12) ----------------------------------------------------------------------------------------
+
+// R11, R12: the text of a module that holds an `asm`, and the line of the first `asm` a function of it holds, 0 where none does.
+data AsmText(Bytes Ir, int Line)
+
+// R11, R12: a module that holds an `asm`, without the functions that nothing it runs names, so that an instruction in one of them, for a processor the build
+// is not for among them, is none the assembler meets; and with the `asm`s of the others in the order LLVM is to meet them, that of the first uses of their
+// functions, as the C# emitter writes the functions it reaches: the assembly of the `naked` ones, and the functions that hold a statement, a guarded
+// block's before the one it stands in. Every other line stays where it is.
+AsmText ReachedAsms(Bytes ir) {
+    all = PiecesRead(ir)
+    order = ReachedOrder(all, true)
+    mut holders = List<int>()
+    mut bare = List<string>()
+    mut line = 0
+    for i in order {
+        p = all.All[i]
+        if p.Kind == IrPieceKind.Function {
+            at = AsmLineIn(ir, p)
+            if at > 0 {
+                holders.Add(i)
+                line = line == 0 ? at : line
+            }
+        } else if p.Kind == IrPieceKind.Declared {
+            bare.Add(NameAt(ir, NextMark(ir, p.Start, p.End)))
+        }
+    }
+
+    mut assembled = Map<string, Bytes>()
+    mut symbol = ""
+    for p in all.All {
+        if p.Kind == IrPieceKind.First {
+            symbol = NakedSymbol(ir, p, symbol)
+            mut held = assembled[symbol] ?? Bytes()
+            held.AddRange(ir[p.Start..<p.End])
+            assembled[symbol] = held
+        }
+    }
+
+    mut text = Bytes()
+    mut from = 0
+    mut met = 0
+    mut placed = false
+    for p in all.All {
+        // what stands between two pieces, an empty line or a node of the metadata
+        text.AddRange(ir[from..<p.Start])
+        from = p.End
+        if p.Kind == IrPieceKind.First {
+            if !placed {
+                placed = true
+                text.AddRange(assembled[""] ?? Bytes())
+                for name in bare {
+                    text.AddRange(assembled[name] ?? Bytes())
+                }
+            }
+        } else if p.Kind != IrPieceKind.Function {
+            text.AddRange(ir[p.Start..<p.End])
+        } else if p.Met == 0 {
+            mut written = p
+            if AsmLineIn(ir, p) > 0 {
+                written = all.All[holders[met]]
+                met = met + 1
+            }
+
+            text.AddRange(ir[written.Start..<written.End])
+        }
+    }
+
+    text.AddRange(ir[from..<ir.Count])
+    return AsmText(text, line)
+}
+
+// The pieces of a module that code of it reaches, in the order of their first uses: from the functions other code calls, `kz.main` among them, which the
+// text of a runtime with no object calls in the module itself, then, where `beside` asks for it, from what every global names, which code that is linked beside
+// it can read. Each has 0 in `Met`.
+List<int> ReachedOrder(IrPieces all, bool beside) {
+    waiting = Waiting(List<int>())
+    mut order = List<int>()
+    mut next = 0
+    rounds = beside ? [false, true] : [false]
+    for globals in rounds {
+        for i in 0..<all.All.Count {
+            p = all.All[i]
+            if (p.Kind == IrPieceKind.Global && globals) || (p.Kind == IrPieceKind.Function && (OwnWord(all.Ir, p.Start + 7) == 0 || NameAt(all.Ir, NextMark(all.Ir, p.Start, p.End)) == "kz.main")) {
+                waiting.Pieces.Add(i)
+            }
+        }
+
+        while next < waiting.Pieces.Count {
+            ReachOne(all, waiting.Pieces[next], waiting, mut order)
+            next = next + 1
+        }
+    }
+
+    return order
+}
+
+// Reads what a piece names onto `waiting`, and puts it into `order` behind the guarded blocks that stand in it (R18).
+void ReachOne(IrPieces all, int piece, Waiting waiting, mut List<int> order) {
+    p = all.All[piece]
+    if p.Met == 0 {
+        return
+    }
+
+    p.Met = 0
+    from = waiting.Pieces.Count
+    mut nodes = List<int>()
+    NamesOf(all, p.Start, p.End, 0, waiting, mut nodes)
+    for i in from..<waiting.Pieces.Count {
+        named = all.All[waiting.Pieces[i]]
+        if named.Kind == IrPieceKind.Function && NameAt(all.Ir, NextMark(all.Ir, named.Start, named.End)).Contains(".guarded.") {
+            ReachOne(all, waiting.Pieces[i], waiting, mut order)
+        }
+    }
+
+    order.Add(piece)
+}
+
+// R11: the line of the first `asm` of the program that a function holds, by the mark on its call; 0 where it holds none.
+int AsmLineIn(Bytes ir, IrPiece p) {
+    mark = ", !srcloc !\{i64 ".Bytes
+    for i in p.Start..<p.End - mark.Count {
+        if ir[i] == 44 && Starts(ir, i, mark) {
+            return int(NumberAt(ir, i + mark.Count))
+        }
+    }
+
+    return 0
+}
+
+// R12: the `naked` function a line of assembly at the module's level belongs to: the one its mark names, else the one of the line before it.
+string NakedSymbol(Bytes ir, IrPiece p, string before) {
+    line = string.FromUtf8Lossy(ir[p.Start..<p.End]).Trim()
+    at = NakedAt(line)
+    return at > 0 ? After(line.Split(NakedMark())[1], "{at} ".Bytes.Count) : before
+}

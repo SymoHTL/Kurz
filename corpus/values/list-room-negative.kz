@@ -1,0 +1,10 @@
+// expect: throws index-out-of-range at 9
+// | 0
+// rules: M9
+
+n = 0
+xs = List<int>(n)
+print(xs.Count)
+// the line under the error line names the capacity: `capacity -1 is negative`
+less = List<int>(n - 1)
+print(less.Count)

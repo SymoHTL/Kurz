@@ -1,0 +1,78 @@
+// expect: output
+// | true
+// | Character a
+// | Character a
+// | Character é
+// | Character 😀
+// | Enter null
+// | Escape null
+// | Up null
+// | F12 null
+// | Other null
+// | CallTimeout
+// allow: raw native
+// system: windows
+// rules: S41, S42, U46
+
+// The program leaves the console it shares with the one that started it and takes one of its own as its input, whose events of keys it
+// writes itself, and keeps the output it was started with
+extern "C" {
+    int FreeConsole()
+    int AllocConsole()
+    void* GetStdHandle(uint which)
+    int SetStdHandle(uint which, void* handle)
+    void* CreateFileA(byte* name, uint access, uint share, byte* security, uint way, uint kind, byte* template)
+    int WriteConsoleInputW(void* console, ushort* events, uint count, uint* written)
+}
+
+raw {
+    void* output = GetStdHandle(4294967285)
+    void* error = GetStdHandle(4294967284)
+    FreeConsole()
+    AllocConsole()
+    SetStdHandle(4294967285, output)
+    SetStdHandle(4294967284, error)
+    mut name = "CONIN$".Bytes
+    name.Add(0)
+    SetStdHandle(4294967286, CreateFileA(name.Pointer, 3221225472, 3, null, 3, 0, null))
+}
+
+// the event of a key: its number, the unit of UTF-16 it types, how often, whether it goes down and what is held with it; the number of its
+// place on the keyboard is the key's own, since a console makes one event of two that follow each other with the same place and the same unit
+void Press(int code, int unit, int times = 1, bool down = true, int beside = 0) {
+    mut event = [ushort(1), ushort(0), ushort(down ? 1 : 0), ushort(0), ushort(times), ushort(code), ushort(code), ushort(unit), ushort(beside), ushort(0)]
+    raw {
+        mut uint written = 0
+        WriteConsoleInputW(GetStdHandle(4294967286), event.Pointer, 1, &written)
+    }
+}
+
+print(Stdin.IsTerminal)
+Press(16, 0) // Shift alone is no key
+Press(65, 97, times: 2)
+Press(65, 97, down: false)
+Press(222, 233)
+Press(0, 55357)
+Press(0, 56832)
+Press(13, 13)
+Press(27, 27)
+Press(38, 0)
+Press(123, 0)
+Press(68, 4, beside: 8) // Ctrl+D
+for i in 1..9 {
+    match Stdin.ReadKey() {
+        KeyPress key => print("{key.Kind} {key.Char}")
+        IoError e => print(e)
+    }
+}
+
+attempt {
+    within 20ms {
+        match Stdin.ReadKey() {
+            KeyPress key => print(key.Kind)
+            IoError e => print(e)
+        }
+    }
+} else {
+    Crashed c => print(c.Reason.Kind)
+}

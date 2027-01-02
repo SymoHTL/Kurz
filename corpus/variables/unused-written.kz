@@ -1,0 +1,6 @@
+// expect: error unused-variable at 5
+// build: release
+// rules: V6
+
+mut x = 1
+x = 2

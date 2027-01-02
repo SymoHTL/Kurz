@@ -1,0 +1,268 @@
+// ---- generic classes and actors, and the limit `Crosses` (T19, K1, U1, U12) ------------------------------------------------------------
+
+// A generic class on the first seven lines, whose program goes on with `body` on the eighth.
+string Boxed(string body) => "class Box<T>(mut T Value) \{\n    pub T Get() => Value\n\n    pub void Set(T now) \{\n        Value = now\n    }\n}\n{body}"
+
+// A generic actor on the first five lines, whose program goes on with `body` on the sixth.
+string Celled(string body) => "actor Cell<T: Crosses>(T start) \{\n    pub T Get() => start\n\n    T Own() => start\n}\n{body}"
+
+test "a generic class is a class of its own for each list of type arguments (T19, K1, GA2)" {
+    program = Boxed("a = Box(1)\nb = Box<string>(\"x\")\na.Set(2)\nprint(a.Get())\nprint(b.Get())\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.Box<int>.Get.2\"(") && Writes(program, "define internal %kz.str @\"f.Box<string>.Get.2\"("))
+    check(!Writes(program, "Box<T>"))
+    // an instance no code names is not made, and neither is the class on its text
+    check(Verdict(Boxed("print(1)\n")) == "ok true" && !Writes(Boxed("print(1)\n"), "Box<"))
+    check(Verdict(Boxed("Box<int> a = Box(\"x\")\nprint(a.Get())\n")) == "8 type-mismatch")
+    check(Verdict(Boxed("Box a = Box(1)\nprint(a.Get())\n")) == "8 cannot-infer")
+    check(Verdict(Boxed("a = Box<int, int>(1)\nprint(a.Get())\n")) == "8 syntax")
+}
+
+test "the methods of a generic class are checked on its text, called or not (T19, Q1)" {
+    check(Verdict("class Box<T>(T Value) \{\n    pub int Get() => Value\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class Box<T>(T Value) \{\n    pub int Get() => missing\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("class Box<T>(T Value) \{\n    pub bool Same(T other) => other == Value\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class Box<T>(T Value) \{\n    pub string Show() => \"\{Value}\"\n}\nprint(1)\n") == "2 no-text")
+    check(Verdict("class Box<T>(T Value) \{\n    pub void Set(T now) \{\n        Value = now\n    }\n}\nprint(1)\n") == "3 assign-immutable")
+    // F4: a parameter of `void`, of a method with type parameters of its own too
+    check(Verdict("class Box<T>(T Value) \{\n    pub int Of(void x) => 1\n}\nprint(1)\n") == "2 syntax" && Verdict("class Box<T>(T Value) \{\n    pub int Of<U>(void x, U y) => 1\n}\nprint(1)\n") == "2 syntax")
+}
+
+test "code outside a generic class reaches no private member, and an instance reaches those of another (F9, T19)" {
+    held = "class Box<T>(T Value) \{\n    T Own() => Value\n\n    pub T Of(Box<T> other) => other.Own()\n}\n"
+    check(Verdict("{held}b = Box(1)\nprint(b.Of(b))\n") == "ok true")
+    check(Verdict("{held}b = Box(1)\nprint(b.Own())\n") == "7 not-visible")
+}
+
+test "a type argument of a generic class meets the limits of its type parameter (T19)" {
+    named = "interface Named \{\n    string Name()\n}\nclass Dog(string N) : Named \{\n    pub string Name() => N\n}\nclass Tag<T: Named>(T Of) \{\n    pub string Text() => Of.Name()\n}\n"
+    check(Verdict("{named}t = Tag(Dog(\"rex\"))\nprint(t.Text())\n") == "ok true")
+    check(Verdict("{named}t = Tag(4)\nprint(t.Text())\n") == "10 type-mismatch")
+}
+
+test "what stage 1 does not read of a generic class is said so (K6, K7, K14, K18, T33, T34, T35)" {
+    check(Verdict("class Box<T>(T Value) \{\n    pub static int One() => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class Box<T>(T Value) \{\n    pub override int One => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class Box<T, const int N>(T Value)\nprint(1)\n") == "1 not supported")
+    check(Verdict("class Box<T>(T Value, int N) \{\n    pub Box(T only) : this(only, 1) \{ }\n}\nprint(1)\n") == "2 not supported")
+}
+
+test "a method of a generic class has contracts, and takes those of the interface it implements (I2, I4, T19)" {
+    one = "class Box<T>(T Value) \{\n    pub int One(int n) requires n > 0 ensures result == n => n\n}\n"
+    check(Verdict("{one}print(Box(1).One(2))\n") == "ok true")
+    check(Writes("{one}print(Box(1).One(2))\n", "c\"requires of Box<int>.One: n > 0"))
+    check(Verdict("class Box<T>(T Value) \{\n    pub int One(int n) requires m > 0 => n\n}\nprint(1)\n") == "2 unknown-name")
+    face = "interface Of \{\n    int F(int n) requires n > 0\n}\n"
+    taken = "{face}class Box<T>(T Value) : Of \{\n    pub int F(int n) => n\n}\n"
+    check(Verdict("{taken}Of o = Box(1)\nprint(o.F(2))\n") == "ok true")
+    check(Writes("{taken}print(Box(\"a\").F(2))\n", "c\"requires of Of.F: n > 0"))
+    check(Verdict("{face}class Box<T>(T Value) : Of \{\n    pub int F(int n) requires n > 1 => n\n}\nprint(1)\n") == "5 added-requires")
+    check(Verdict("{face}interface Plain \{\n    int F(int n)\n}\nclass Box<T>(T Value) : Of, Plain \{\n    pub int F(int n) => n\n}\nprint(1)\n") == "8 several-requires")
+}
+
+test "a `static` field of a generic class is one constant for all instances, read by the class's name and by its own alone (K18, T19)" {
+    made = "class Box<T>(T Value) \{\n    pub static int Made = 3\n    static string Name = \"box\"\n    pub string Say() => \"\{Made}\{Name}\{Box.Name}\"\n}\n"
+    check(Verdict("{made}print(\"\{Box(1).Say()} \{Box(\"a\").Say()} \{Box.Made + 1}\")\n") == "ok true")
+    check(Verdict("{made}print(Box.Name)\n") == "6 not-visible")
+    check(Verdict("{made}Box.Made = 4\n") == "6 assign-immutable" && Verdict("{made}Box.Name = \"a\"\n") == "6 not-visible")
+    check(Verdict("class Box<T>(T Value) \{\n    pub static int Made = true\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class Box<T>(T Value) \{\n    pub static mut int Made = 1\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class Box<T>(T Value) \{\n    pub static int Value = 1\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("class Box<T>(T Value) \{\n    pub static int Made = 1\n    pub int Made() => 1\n}\nprint(1)\n") == "3 redeclared")
+    check(Verdict("class Box<T>(T Value) \{\n    pub static int Made = 1\n    pub static int Twice = Made * 2\n}\nint Two(int n) => n\nprint(Two(Box.Twice))\n") == "ok true")
+}
+
+test "a generic class has `virtual` methods, which nothing overrides, and a `closed` interface, no arms of whose `match` cover it (K7, K21, O8)" {
+    check(Verdict("class Box<T>(T Value) \{\n    pub virtual int One(T x) => 1\n    pub virtual int One(string x) => 2\n    pub int Two() => One(\"a\")\n}\nprint(Box(1).Two())\n") == "ok true")
+    shape = "closed interface Shape \{\n    int Area()\n}\nclass Box<T>(T Value, int N) : Shape \{\n    pub int Area() => N\n}\nclass Dot(int M) : Shape \{\n    pub int Area() => 0\n}\n"
+    check(Verdict("{shape}int Of(Shape s) => match s \{\n    Box<int> b => b.N\n    Dot d => d.M\n    else => 9\n}\nprint(Of(Box(\"a\", 1)) + Of(Box(1, 2)))\n") == "ok true")
+    check(Verdict("{shape}int Of(Shape s) => match s \{\n    Box<int> b => b.N\n    Dot d => d.M\n}\nprint(Of(Box(1, 2)))\n") == "10 match-not-exhaustive")
+}
+
+test "a parameter of a generic class whose type names a type parameter has a default, read on the text of the class (F12, T19)" {
+    shelf = "class Shelf<T>(T First, int Room = 4, List<T>? More = null, T? Other = null) \{\n    pub int Size() => More == null ? Room : More.Count\n}\n"
+    check(Verdict("{shelf}print(Shelf(1).Size() + Shelf(\"a\", 2, [\"b\"]).Size() + Shelf(1, Other: 3).Size())\n") == "ok true")
+    check(Verdict("class Shelf<T>(T First, T Other = null)\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("class Shelf<T>(T First, List<T> More = [])\nprint(1)\n") == "1 default-not-constant")
+}
+
+test "a generic class is `closed`, which no call makes, and an `override` in it overrides nothing (K7, K21, T19)" {
+    shut = "closed class Box<T>(T Value) \{\n    pub T Get() => Value\n}\n"
+    check(Verdict("{shut}int Of(Box<int> b) => b.Get()\nprint(1)\n") == "ok true")
+    check(Verdict("{shut}print(Box(3).Get())\n") == "4 closed-made")
+    check(Verdict("class Box<T>(T Value) \{\n    pub override T Get() => Value\n}\nprint(1)\n") == "2 override-without-virtual")
+    check(Verdict("interface Named \{\n    string Name()\n}\nclass Box<T>(T Value) : Named \{\n    pub override string Name() => \"box\"\n}\nprint(1)\n") == "5 override-without-virtual")
+}
+
+test "a message of a generic actor has a bound and a condition, checked on the text of the actor (U41, U67, U69, T19)" {
+    cell = "actor Cell<T: Crosses>(mut int N, T Kept) \{\n    pub void Up() \{\n        N = N + 1\n    }\n    pub T Take() within 5s when N > 0 => Kept\n}\n"
+    check(Verdict("{cell}c = spawn Cell(0, \"a\")\nc.Up()\nprint(c.Take())\n") == "ok true")
+    check(Verdict("actor Cell<T>(int N) \{\n    pub int F() within 0ms => N\n}\nprint(1)\n") == "2 bound-not-positive")
+    check(Verdict("class Box<T>(int N) \{\n    int F() within 1s => N\n}\nprint(1)\n") == "2 syntax")
+    check(Verdict("class Box<T>(int N) \{\n    pub int F() when N > 0 => N\n}\nprint(1)\n") == "2 syntax")
+    check(Verdict("actor Cell<T>(mut int N) \{\n    pub int F() when M > 0 => N\n}\nprint(1)\n") == "2 unknown-name")
+    effect = "actor Cell<T>(mut int N) \{\n    pub int F() when Up() > 0 => N\n    int Up() \{\n        N = N + 1\n        return N\n    }\n}\n"
+    check(Verdict("{effect}print(1)\n") == "2 when-effect" && Verdict("{effect}c = spawn Cell<int>(1)\nprint(c.F())\n") == "2 when-effect")
+}
+
+// An interface on the first three lines, and on the next three a generic class that implements it with what stands in its parentheses.
+string NamedBox(string fields, string body) => "interface Named \{\n    string Name()\n}\nclass Box<T>({fields} \{\n    pub string Name() => \"box\"\n}\n{body}"
+
+test "a generic class implements the interfaces after its name, each instance with a table of its own (K6, K7, T19)" {
+    program = NamedBox("T Value) : Named", "Named one = Box(1)\nNamed two = Box(\"s\")\nprint(one.Name())\nmatch two \{\n    Box<int> k => print(k.Value)\n    else => print(\"other\")\n}\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"stage1.face.Named.Box<int>\"") && Writes(program, "@\"stage1.face.Named.Box<string>\"") && !Writes(program, "Named.Box<T>"))
+    check(Verdict("interface Named \{\n    string Name()\n}\nclass Box<T>(T Value) : Named \{\n}\nprint(1)\n") == "4 missing-member")
+    check(Verdict("interface Named \{\n    string Name()\n}\nclass Box<T>(T Value) : Named \{\n    pub int Name() => 1\n}\nprint(1)\n") == "4 missing-member")
+    check(Verdict("interface Named \{\n    string Name()\n}\nactor Cell<T: Crosses>(T start) : Named \{\n    pub string Name() => \"cell\"\n    pub T Get() => start\n}\nbool Same(Named a, Named b) => a == b\nc = spawn Cell(1)\nprint(Same(c, c))\n") == "ok true")
+}
+
+test "`==` on an interface reads the fields that count of a generic class as they are written (D3, M9, K8)" {
+    same = "bool Same(Named a, Named b) => a == b\nprint(Same(Box(1, 2), Box(\"a\", 2)))\n"
+    check(Verdict(NamedBox("T Value, int Id) : Named equal by Id", same)) == "ok true")
+    check(Verdict(NamedBox("T Value, mut int Id) : Named", same)) == "ok true")
+    check(Verdict(NamedBox("T Value, int Id) : Named", same)) == "7 not supported")
+}
+
+test "what stage 1 does not read after the `:` of a generic class is said so (K6, K21, C4)" {
+    check(Verdict("class Box<T>(T Value) : T \{\n}\nprint(1)\n") == "1 not supported")
+    check(Verdict("class Named(int N)\nclass Box<T>(T Value) : Named(3) \{\n}\nprint(1)\n") == "2 not supported")
+    open = NamedBox("T Value) : Named", "Named n = Box(1)\nprint(n.Name())\n")
+    check(Verdict(open) == "ok true" && Verdict("closed {open}") == "ok true")
+    check(Verdict("closed interface Up \{\n    int A()\n}\ninterface Named : Up \{\n    int B()\n}\nclass Box<T>(T Value) : Named, Up \{\n    pub int A() => 1\n    pub int B() => 2\n}\nprint(1)\n") == "ok true")
+    sized = "interface Sized \{\n    int Size()\n}\ninterface Named \{\n    string Name()\n}\nclass Box<T>(T Value) : Named, Sized \{\n    pub string Name() => \"box\"\n    pub int Size() => 4\n}\nNamed one = Box(1)\n"
+    check(Verdict("{sized}print(one.Name())\n") == "ok true")
+    check(Verdict("{sized}match one \{\n    Sized s => print(s.Size())\n    else => print(1)\n}\n") == "13 not supported")
+}
+
+test "a generic function that makes its type argument larger is growing-type-argument beside a generic class it does not name (T34)" {
+    grow = "class Box<T>(T Item)\nint Grow<T>(T x, int n) => n == 0 ? 0 : Grow([x], n - 1)\n"
+    check(Verdict("{grow}print(Grow(1, 2))\n") == "2 growing-type-argument")
+}
+
+test "a generic actor is an actor of its own for each list of type arguments (U1, U2, T19)" {
+    program = Celled("a = spawn Cell(1)\nb = spawn Cell<string>(\"x\")\nprint(a.Get())\nprint(b.Get())\nprint(a == a)\nprint(a)\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"f.Cell<int>.Get.2\"(") && Writes(program, "@\"f.Cell<string>.Get.2\"(") && !Writes(program, "Cell<T>"))
+    // a program that names no instance has no actor to run, and the settings of the runtime all the same
+    check(Verdict(Celled("print(1)\n")) == "ok true" && !Writes(Celled("print(1)\n"), "f.Cell<"))
+    // the type of a reference: of a parameter, a field, an item, a result and in generic code
+    check(Verdict(Celled("int Read(Cell<int> of) => of.Get()\nT Any<T: Crosses>(Cell<T> of) => of.Get()\ndata Held(Cell<int> C)\nc = spawn Cell(4)\nprint(Read(c))\nprint(Any(c))\nprint(Held(c).C.Get())\nprint([c, c].Count)\n")) == "ok true")
+    check(Verdict("actor Cell<T: Crosses>(T start) \{\n    pub Cell<T> Me() => this\n\n    pub T Get() => start\n}\nc = spawn Cell(1)\nprint(c.Me().Get())\n") == "ok true")
+}
+
+test "a generic actor keeps the rules of an actor (U1, U2, U8, U56)" {
+    check(Verdict(Celled("c = Cell(1)\nprint(c.Get())\n")) == "6 spawn-required")
+    check(Verdict(Celled("c = spawn Cell(1)\nprint(c.Own())\n")) == "7 not-visible" && Verdict(Celled("c = spawn Cell(1)\nprint(c.start)\n")) == "7 not-visible")
+    check(Verdict(Celled("c = spawn Cell(1, 2)\nprint(c.Get())\n")) == "6 argument-mismatch")
+    check(Verdict("actor Cell<T: Crosses>(T start) \{\n    pub int Size => 1\n}\nprint(1)\n") == "2 actor-field-public")
+    check(Verdict("actor Cell<T: Crosses>(T start) \{\n    pub T open = start\n}\nprint(1)\n") == "2 actor-field-public")
+    check(Verdict("actor Cell<T: Crosses>(T start)\nprint(1)\n") == "1 braces-required")
+    check(Verdict("actor Loop<T: Crosses>(T start) \{\n    pub int Ask(Loop<T> other) => other.Ask(this)\n}\na = spawn Loop(1)\nprint(a.Ask(a))\n") == "2 call-loop")
+    check(Verdict("class Cell<T>(T start)\nprint(spawn Cell(1))\n") == "2 type-mismatch")
+    check(Verdict("actor Cell<T: Crosses>(T start) per node \{\n    pub int One() => 1\n}\nprint(1)\n") == "1 not supported")
+}
+
+test "a message of a generic actor carries a type parameter only where its limits name `Crosses` (U1, U12, T19)" {
+    check(Verdict("actor Cell<T>(T start) \{\n    pub T Get() => start\n}\nprint(1)\n") == "2 param-not-crossing")
+    check(Verdict("actor Cell<T>(T start) \{\n    pub int Many(List<T> items) => items.Count\n}\nprint(1)\n") == "2 param-not-crossing")
+    // the result stands on an earlier line than the parameter, and the parameter that crosses is passed over
+    both = "actor Cell<K: Crosses, V>(int n) \{\n    pub V? Put(\n        K key,\n        V value\n    ) => value\n}\nprint(1)\n"
+    check(Verdict(both) == "2 param-not-crossing" && AllErrors(both) == "2 param-not-crossing, 4 param-not-crossing")
+    // a method that is no message, and the first arguments of the actor, whose types the `spawn` knows
+    inner = "actor Cell<T>(T start) \{\n    int Many(List<T> items) => items.Count\n\n    pub int One() => Many([start])\n}\n"
+    check(Verdict("{inner}print((spawn Cell(2)).One())\n") == "ok true")
+    word = "class Bag(mut int N)\nactor Keep<T>(T start) \{\n    pub int One() => 1\n}\nb = Bag(1)\n"
+    check(Verdict("{word}print((spawn Keep(copy b)).One())\n") == "ok true" && Verdict("{word}print((spawn Keep(b)).One())\n") == "6 send-needs-word")
+}
+
+test "a type meets `Crosses` where every value of it crosses with no word (U1, U12, T19)" {
+    id = "T Id<T: Crosses>(T x) => x\n"
+    check(Verdict("{id}print(Id(3))\nprint(Id([\"a\"]))\n") == "ok true")
+    check(Verdict("class Fixed(int N)\n{id}print(Id(Fixed(3)).N)\n") == "ok true")
+    check(Verdict("class Bag(mut int N)\n{id}print(Id(Bag(3)).N)\n") == "3 type-mismatch")
+    check(Verdict("data At(int* Place)\n{id}mut n = 1\nprint(Id(At(Ptr<int>(&n))).Place == null)\n") == "4 type-mismatch")
+    check(Verdict("{id}mut n = 1\np = Ptr<int>(&n)\nprint(Id(p) == null)\n") == "4 not supported")
+    check(Verdict(Celled("class Bag(mut int N)\nprint(spawn Cell(Bag(1)))\n")) == "7 type-mismatch")
+    check(Verdict(Celled("class Bag(mut int N)\nint Use(Cell<Bag> of) => 1\nprint(1)\n")) == "7 type-mismatch")
+    // a type parameter of the code around it meets it by its own limits alone
+    check(Verdict(Celled("void Hand<T: Crosses>(T x) \{\n    c = spawn Cell(x)\n    c.Get()\n}\nHand(1)\n")) == "ok true")
+    check(Verdict(Celled("void Hand<T>(T x) \{\n    c = spawn Cell(x)\n    c.Get()\n}\nHand(1)\n")) == "7 type-mismatch")
+}
+
+test "`Crosses` stands among other limits, once, and beside no type of its name (U1, T19)" {
+    named = "interface Named \{\n    string Name()\n}\nclass Dog(string N) : Named \{\n    pub string Name() => N\n}\nstring Of<T: Named + Crosses>(T who) => who.Name()\n"
+    check(Verdict("{named}print(Of(Dog(\"rex\")))\n") == "ok true")
+    check(Verdict("{named}print(Of(4))\n") == "8 type-mismatch")
+    loose = "interface Named \{\n    string Name()\n}\nclass Dog(mut string N) : Named \{\n    pub string Name() => N\n}\n"
+    check(Verdict("{loose}string Of<T: Named>(T who) => who.Name()\nprint(Of(Dog(\"rex\")))\n") == "ok true")
+    check(Verdict("{loose}string Of<T: Named + Crosses>(T who) => who.Name()\nprint(Of(Dog(\"rex\")))\n") == "8 type-mismatch")
+    check(Verdict("T Id<T: Crosses + Crosses>(T x) => x\nprint(Id(3))\n") == "1 syntax")
+    check(Verdict("class Crosses(int N)\nT Id<T: Crosses>(T x) => x\nprint(1)\n") == "2 not supported")
+}
+
+// Every error stage 1 gives for a program, each its line and its text, "ok" for a program without one.
+string TextsSaid(string text) {
+    errors = Errors(List<Fail>())
+    match Linkable([Source("a.kz", text.Bytes, "")], false, Granted(), Unbuilt(), null, null, errors) {
+        Module => return "ok"
+        Fail f => {
+            if errors.All.Count == 0 {
+                return "{f.Line}: {f.Text} alone"
+            }
+        }
+    }
+
+    return string.Join("\n", from f in errors.All select "{f.Line}: {f.Text}")
+}
+
+// The text of a ring at a line, of the class `name`, whose fields on the way are `way`.
+string RingAt(int line, string name, string way, string rules) => "{line}: `{name}` can reach itself through strong fields, {way}, one of them `mut`, and nothing would free such a ring ({rules})"
+
+// The programs of `A_ring_of_a_generic_class_is_one_error_that_names_what_closes_it` of the C# compiler's tests, with the same texts, but for the rings that
+// generic code alone makes, which this compiler does not read.
+test "a ring of a generic class is one error, which names the declaration or the use that closes it (R2, R8, R9, E1, T19)" {
+    shape = "interface Shape \{\n    int Side()\n}\n"
+    box = "class Box<T>(mut T? Held) : Shape \{\n    pub int Side() => 1\n}\n"
+    // the declaration closes the ring: its error alone, however many lists of type arguments name it, and with none
+    check(TextsSaid("class Node<T>(mut Node<T>? Peer, T Value)\nprint(Node<int>(null, 1).Value)\nprint(Node<bool>(null, true).Value)\n") == RingAt(1, "Node", "`Node.Peer` (mut)", "R2"))
+    alone = "{RingAt(1, "Node", "`Node.Peer` (mut)", "R2")}\n{RingAt(2, "Alone", "`Alone.Peer` (mut)", "R2")}"
+    check(TextsSaid("class Node<T>(mut Node<T>? Peer, T Value)\nclass Alone<T>(mut Alone<T>? Peer)\nprint(Node<int>(null, 1).Value)\n") == alone)
+    // and where a use closes another one beside it
+    both = "class Box<T>(mut Box<T>? Peer, mut T? Held) : Shape \{\n    pub int Side() => 1\n}\nprint(Box<Shape>(null, null).Side())\n"
+    check(TextsSaid("{shape}{both}") == RingAt(4, "Box", "`Box.Peer` (mut)", "R2"))
+    // a ring of two classes is one error, at the one declared first
+    pair = "class Left<T>(mut Right<T>? Other)\nclass Right<U>(mut Left<U>? Other)\nprint(Right<int>(null).Other == null)\nprint(Left<bool>(null).Other == null)\n"
+    check(TextsSaid(pair) == RingAt(1, "Left", "`Left.Other` (mut), `Right<T>.Other` (mut)", "R2"))
+    // and one of three, whichever of them the program names; one that no declaration closes stands at the instance whose class is declared first
+    three = "class A<T>(mut B<T>? Next)\nclass B<U>(mut C<U>? Next)\nclass C<V>(mut A<V>? Next)\nprint(C<int>(null).Next == null)\nprint(B<int>(null).Next == null)\n"
+    check(TextsSaid(three) == RingAt(1, "A", "`A.Next` (mut), `B<T>.Next` (mut), `C<T>.Next` (mut)", "R2"))
+    written = "class Left<T>(mut Right<int>? Other)\nclass Right<U>(mut Left<U>? Other)\nprint(Right<int>(null).Other == null)\n"
+    check(TextsSaid(written) == RingAt(1, "Left<int>", "`Left<int>.Other` (mut), `Right<int>.Other` (mut)", "R2"))
+    inner = "class Left<T>(mut T? Held)\nclass Right<U>(mut Left<Right<U>>? Other)\nprint(Right<int>(null).Other == null)\n"
+    check(TextsSaid(inner) == RingAt(2, "Right", "`Right.Other` (mut), `Left<Right<U>>.Held` (mut)", "R2")) // no declaration of `Left` closes it
+    // a use closes the ring: one error for each list of type arguments, however often the program writes it, and none for a list that closes none
+    held = RingAt(4, "Box<Shape>", "`Box<Shape>.Held` (mut)", "R8")
+    check(TextsSaid("{shape}{box}print(Box<Shape>(null).Side())\nprint(Box<Shape>(null).Side())\nprint(Box<int>(3).Side())\n") == held)
+    named = "interface Named \{\n    int Name()\n}\nclass Box<T>(mut T? Held) : Shape, Named \{\n    pub int Side() => 1\n    pub int Name() => 2\n}\n"
+    two = "{RingAt(7, "Box<Shape>", "`Box<Shape>.Held` (mut)", "R8")}\n{RingAt(7, "Box<Named>", "`Box<Named>.Held` (mut)", "R8")}"
+    check(TextsSaid("{shape}{named}print(Box<Shape>(null).Side())\nprint(Box<Named>(null).Side())\n") == two)
+    check(TextsSaid("{shape}{box}print(Box<int>(3).Side())\n") == "ok")
+    // the type that a call gives a function's own parameter makes such a use
+    check(TextsSaid("{shape}{box}Box<T> Keep<T>(T x) => Box<T>(x)\nprint(Keep<Shape>(Box<int>(1)).Side())\n") == held)
+    // generic code alone makes such a use, which is not read, and one that no call gives a list that closes the ring has none
+    kept = "int Keep<T>((Shape) => T made) \{\n    b = Box<T>(null)\n    b.Held = made(b)\n    return b.Side()\n}\n"
+    outer = "class Outer<U>((Shape) => U As) \{\n    pub int Go() \{\n        b = Box<U>(null)\n        b.Held = As(b)\n        return b.Side()\n    }\n}\n"
+    for made in ["{kept}print(Keep<Shape>(s => s))\n", "{outer}print(Outer<Shape>(s => s).Go())\n", "{kept}int Pass<V>((Shape) => V with_) => Keep<V>(with_)\nprint(Pass<Shape>(s => s))\n"] {
+        check(Verdict("{shape}{box}{made}").EndsWith(" not supported"))
+    }
+    check(TextsSaid("{shape}{box}{kept}print(Keep<int>(s => s.Side()))\n") == "ok")
+    // the ring stands at a class without type parameters where one is on the way, before the generic class or behind it
+    own = "`Own.Shelf`, `Box<Own>.Held` (mut)"
+    check(TextsSaid("class Own(Box<Own>? Shelf)\nclass Box<T>(mut T? Held)\nprint(Own(null).Shelf == null)\n") == RingAt(1, "Own", own, "R2"))
+    check(TextsSaid("class Box<T>(mut T? Held)\nclass Own(Box<Own>? Shelf)\nprint(Own(null).Shelf == null)\n") == RingAt(2, "Own", own, "R2"))
+    holder = "class Holder(Shape? Inner) : Shape \{\n    pub int Side() => 2\n}\nprint(Box<Shape>(null).Side())\n"
+    check(TextsSaid("{shape}{box}{holder}") == RingAt(7, "Holder", "`Holder.Inner`, `Box<Shape>.Held` (mut)", "R8"))
+    // a lambda closes it: at the class's line, as that of a class without a type parameter
+    check(TextsSaid("class Node<T>(mut (() => T)? Make)\nn = Node<int>(null)\nn.Make = () => n.Make == null ? 1 : 2\nprint(n.Make == null)\n") == RingAt(1, "Node<int>", "`Node<int>.Make` (mut)", "R2, R9"))
+}

@@ -1,0 +1,216 @@
+// ---- the generated inputs of a test in the run of the tests (Y17) ----------------------------------------------------------------------------
+//
+// What `stage1 test` asks of the process that searches the inputs of a test, and what it reads of the record that process leaves, as the C# compiler's
+// `GeneratedInputs` does: the search runs every input in one process, and the input that failed runs again in a process of its own, whose output is shown.
+
+// What the lanes of a run share: the executable, the folder it stands in, the name of the program and the options of the build as a command repeats
+// them, whether the system is Windows, what the run picks, the count of `--inputs` and the seed; the snapshots of the tests (Y20); and the file of the values
+// for the run, "" for none (Y15); the count of `--seeds`, whose first is `Seed`, 0 where the run has none (Y22); and the time of `--fuzz`, null without (Y26); and of `--mutate` (Y21), under
+// which a search makes no input smaller, `Plain`, and shows none, `First`, of a program with a change made, whose first failing test ends its run; and what knows of an interrupt of a long run, null for a run that one ends as it ends any command.
+data TestPlan(string Executable, string Folder, string File, string Built, bool Windows, TestChoice Choice, long Inputs, ulong Seed, SnapshotRun Snapshots, string Values = "", CaseRoom? Place = null, int Seeds = 0, FuzzTime? Fuzz = null, int Explore = -1, int Most = 0, string Counts = "", bool Uncounted = false, string Watched = "", bool Plain = false, bool First = false, Stops? Stops = null, bool Tells = false)
+
+// Y13: where the process of a case with a header runs, the case's own directory, on one thread where the header says so, without the variables of the
+// command's environment that change what a program writes, `KURZ_TRACE` and `KURZ_LOG`, or how many threads it has; Y21: with them, `Kept`, in the copy of the
+// folder that a program of `--mutate` runs in.
+data CaseRoom(string Folder, bool One, bool Kept = false)
+
+// What the process of a search left in the file it was given: its kind, the letter `b` while the values of the input are made, `i` while the test
+// runs on them, `f` for an input that failed and `e` for the end of a search in which none did; the number of the input, or how many ran; its draws,
+// its text, the words of its failure, and how many inputs were begun, those whose values crashed while they were made among them.
+data InputRecord(int Kind, long Number, Bytes Draws, string Text, string Words, long Drawn = 0)
+
+// The record a file holds: five words of 8 bytes, the first of which ends the record too, so that one cut off is told from a whole one: the kind in the
+// low byte, the number, the count of the draws, the bytes of the text and those of the words; then the text, the draws and the words.
+InputRecord? RecordRead(Bytes file) {
+    if file.Count < 48 {
+        return null
+    }
+
+    room = long(file.Count) - 48
+    draws = WordIn(file, 16)
+    text = WordIn(file, 24)
+    words = WordIn(file, 32)
+    if draws < 0 || text < 0 || words < 0 || draws > room || text > room || words > room || draws * 8 + text + words > room {
+        return null
+    }
+
+    drawn = 40 + int(text)
+    said = drawn + int(draws) * 8
+    end = said + int(words)
+    if WordIn(file, end) != WordIn(file, 0) {
+        return null
+    }
+
+    return InputRecord(int(file[0]), WordIn(file, 8), file[drawn..<said], string.FromUtf8Lossy(file[40..<drawn]), string.FromUtf8Lossy(file[said..<end]), WordIn(file, 0) / 1048576)
+}
+
+// The number of 8 bytes, the lowest first; -1 for one no record holds.
+long WordIn(Bytes file, int at) {
+    mut word = 0UL
+    for i in 0..<8 {
+        word = word * 256UL + ulong(file[at + 7 - i])
+    }
+
+    return word > 9223372036854775807UL ? -1 : long(word)
+}
+
+InputRecord? RecordOf(string path) {
+    file = File.ReadAll(path) else {
+        IoError => return null
+    }
+    return RecordRead(file)
+}
+
+// Whether the entry is of a test with parameters: a row, its inputs, or the line in place of them.
+bool HasParameters(TestEntry test) => match test.Part {
+    WholeTest => false
+    else => true
+}
+
+// Whether the entry runs the inputs of its test.
+bool MakesInputs(TestEntry test) {
+    mut makes = false
+    match test.Part {
+        Inputs => makes = true
+        else => makes = false
+    }
+
+    return makes
+}
+
+// What the line of an entry without inputs says in place of a result, `no inputs (`Cart` has no generator)`; "" for another entry.
+string IdleLine(TestEntry test) {
+    mut line = ""
+    match test.Part {
+        NoInputs none => line = "no inputs (`{none.Type}` has no generator)"
+        else => line = ""
+    }
+
+    return line
+}
+
+// Whether a file of the run stopped the process, whose end says nothing of the test then (InputsFailed of the runtime).
+bool StoppedByFile(TestChild run) {
+    lines = LinesOf(run.Error)
+    return run.Code == 1 && lines.Count > 0 && (lines[lines.Count - 1].StartsWith("error: test-inputs (") || lines[lines.Count - 1].StartsWith("error: test-values (") || lines[lines.Count - 1].StartsWith("error: test-snapshots (") ||
+        lines[lines.Count - 1].StartsWith("error: test-choices ("))
+}
+
+// The result of a search before its input runs alone: `read` what its process ended with, and `count` the inputs asked, 0 where a time ended the search (Y26),
+// whose end says in its first draw how many inputs reached new code.
+TestRan SearchRan(TestRan read, InputRecord found, long count) {
+    if found.Kind == 101 {
+        if found.Number > 0 {
+            return TestRan(true, List<string>(), "", "") with { Inputs = found.Number, Reached = count == 0 && found.Draws.Count >= 8 ? WordIn(found.Draws, 0) : -1 }
+        }
+
+        return TestRan(false, ["no input was made for the test: each of {(count == 0 ? found.Drawn : 10 * count)} crashed while its values were made, the last with", found.Words], "", "") with { Inputs = 0 }
+    }
+
+    if found.Kind == 98 {
+        mut words = read.Words
+        words.Add("the values of input {found.Number}{OfCount(count)} were being made")
+        return read with { Words = words, Inputs = found.Number }
+    }
+
+    input = "({found.Text})"
+    if found.Kind == 102 {
+        return TestRan(false, [found.Words], "", "") with { Inputs = found.Number, Input = input }
+    }
+
+    return read with { Inputs = found.Number, Input = input }
+}
+
+// What stands after the number of an input: how many the search was asked for, nothing where a time ends it.
+string OfCount(long count) => count == 0 ? "" : " of {count}"
+
+// The line that names the input that failed, on one line; the smallest found is said of one the search made smaller, which it does not make of a deadlock's.
+string InputLine(InputRecord found, long count, bool plain = false) {
+    smallest = !plain && found.Kind == 102 && !found.Words.StartsWith("deadlock ") ? "the smallest found, " : ""
+    return "input: ({found.Text.Replace("\n", " ")}), {smallest}at input {found.Number}{OfCount(count)}"
+}
+
+// The lines that say where the input goes to be a row of the test; a text of more than one line, a list's or a map's, goes on in lines of its own.
+List<string> RowHelp(TestEntry test, string input) => (PlaceOf(test) == 0 ? "help: add `rows {input}` to the test" : "help: add `{input}` to the rows of the test").Split("\n")
+
+// The command that runs the failure of a test's inputs again, after the lines of its result.
+string RepeatHelp(TestPlan plan, TestEntry test) {
+    again = "--seed {plan.Seed} {PickedBy(plan, test.Name)}{RunAgain(plan)}`"
+    match plan.Fuzz {
+        FuzzTime time => return "help: `kurz test --fuzz {(time.Written.Contains(" ") ? "\"{time.Written}\"" : time.Written)} {again} searches again with this seed"
+        null => {
+            orders = plan.Explore < 0 ? "" : plan.Explore == PreemptionsPlain() ? "--explore " : "--explore {plan.Explore} "
+            return "help: `kurz test {orders}{again} repeats this run"
+        }
+    }
+}
+
+// The options that pick the test: its name, or what the run picked by where a name holds a character that a shell reads.
+string PickedBy(TestPlan plan, string name) {
+    mut read = false
+    for b in name.Bytes {
+        read = read || b < 32 || b == 127 || b == 34 || b == 36 || b == 96 || b == 92 || b == 33 || b == 37
+    }
+
+    if !read {
+        return "--filter \"{name}\" "
+    }
+
+    return PickWords(plan)
+}
+
+// The options that picked the tests of the run.
+string PickWords(TestPlan plan) {
+    mut words = plan.Choice.Filter == null ? "" : "--filter {QuotedWord(plan.Choice.Filter ?? "", plan.Windows)} "
+    for tag in plan.Choice.Only {
+        words = "{words}--only {tag} "
+    }
+
+    for tag in plan.Choice.Exclude {
+        words = "{words}--exclude {tag} "
+    }
+
+    return plan.Choice.AllowSkips ? "{words}--allow-skips " : words
+}
+
+// The rest of that command: the options of the build, the count of the inputs where the run was given one, and the program.
+string RunAgain(TestPlan plan) {
+    mut plain = true
+    for b in plan.File.Bytes {
+        plain = plain && (IsDigit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 45 && b <= 47) || b == 95 || b == 58 || (b == 92 && plan.Windows))
+    }
+
+    inputs = plan.Inputs == InputsPlain() ? "" : "--inputs {plan.Inputs} "
+    return "{plan.Built}{inputs}{(plain ? plan.File : QuotedWord(plan.File, plan.Windows))}"
+}
+
+// The count of the inputs of a test where the command names none.
+long InputsPlain() => 100
+
+// A word between quotes as the shell of the system reads it whole: in double quotes, and elsewhere than on Windows in single ones where it holds a
+// character that double quotes leave a meaning; on Windows a backslash stands for itself but before a quote, where it is written twice.
+string QuotedWord(string word, bool windows) {
+    if !windows {
+        if word.Contains("\"") || word.Contains("$") || word.Contains("`") || word.Contains("\\") || word.Contains("!") {
+            return "'{word.Replace("'", "'\\''")}'"
+        }
+
+        return "\"{word}\""
+    }
+
+    mut out = ""
+    mut held = ""
+    for c in word.Chars {
+        if c == '\\' {
+            held = "{held}\\"
+        } else if c == '"' {
+            out = "{out}{held}{held}\\\""
+            held = ""
+        } else {
+            out = "{out}{held}{c}"
+            held = ""
+        }
+    }
+
+    return "\"{out}{held}{held}\""
+}

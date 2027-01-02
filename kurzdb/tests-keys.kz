@@ -1,0 +1,325 @@
+// Keys of each type in the order of their bytes, and bytes that are no key.
+data Parcel(string Country, long Number)
+data Visit(Parcel At, bool First, sbyte Score, string Note, timestamp Then, duration For)
+
+// types whose bodies make fields of the others, one of them no key by itself and one that code gives another value
+data Halved(int N, byte Last) {
+    pub int Half = N / 2
+    pub double Share = double(N) / 3.0
+    pub mut int Seen = 0
+}
+
+// one whose body fails for a number
+data Hundredth(int N) {
+    pub int Of = 100 / N
+}
+
+data Nothing
+
+data Pair(Halved One, Halved Other) {
+    pub int Halves = One.Half / 2 + Other.Half / 2
+}
+
+// a type derived from another, and one with the other as a part
+data Animal(int Id)
+data Dog(string Name) : Animal
+data Stay(Animal Of, int Days)
+
+// one derived from a type whose body makes a field
+data Crate(int Weight) {
+    pub int Half = Weight / 2
+}
+
+data Box(string Label) : Crate
+
+// Below 0 where `a` comes before `b`, 0 where they are the same: by `<`, and a `data` type by its first field that differs.
+int Compared<K>(K a, K b) {
+    match K.Kind {
+        TypeKind.Bool => return a == b ? 0 : (b ? -1 : 1)
+        TypeKind.Data => {
+            for f in K.Fields {
+                way = Compared(f.Get(a), f.Get(b))
+                if way != 0 {
+                    return way
+                }
+            }
+
+            return 0
+        }
+        else => return a < b ? -1 : (a == b ? 0 : 1)
+    }
+}
+
+// A number from `least` to `most`, often one at an edge: of its type, of a byte, or 0.
+long DrawnNumber(Draws draws, long least, long most) {
+    edges = [least, least + 1L, -65536L, -257L, -256L, -255L, -129L, -128L, -1L, 0L, 1L, 127L, 128L, 255L, 256L, 65535L, 65536L, most - 1L, most]
+    mut n = edges[draws.Below(edges.Count)]
+    if draws.Below(2) == 0 {
+        n = 0L
+        for i in 0..<8 {
+            n = (n << 8) | long(draws.Below(256))
+        }
+
+        n = n >> draws.Below(64)
+    }
+
+    return n < least ? least : (n > most ? most : n)
+}
+
+string DrawnText(Draws draws) {
+    // zeros and what stands for them, characters of one byte to four, and the first and the last of some lengths
+    parts = ["\0", "\u0001", "a", "b", "\u007F", "\u0080", "é", "\uFFFF", "😀"]
+    mut text = ""
+    for i in 0..<draws.Below(4) {
+        text = "{text}{parts[draws.Below(parts.Count)]}"
+    }
+
+    return text
+}
+
+K Drawn<K>(Draws draws) {
+    match K.Kind {
+        TypeKind.SByte => return sbyte(DrawnNumber(draws, -128L, 127L))
+        TypeKind.Short => return short(DrawnNumber(draws, -32768L, 32767L))
+        TypeKind.Int => return int(DrawnNumber(draws, -2147483648L, 2147483647L))
+        TypeKind.Long => return DrawnNumber(draws, long.MinValue, long.MaxValue)
+        TypeKind.Byte => return byte(DrawnNumber(draws, 0L, 255L))
+        TypeKind.UShort => return ushort(DrawnNumber(draws, 0L, 65535L))
+        TypeKind.UInt => return uint(DrawnNumber(draws, 0L, 4294967295L))
+        // both halves of what it holds
+        TypeKind.ULong => return ulong(DrawnNumber(draws, 0L, long.MaxValue)) + (draws.Below(2) == 0 ? 0UL : 9223372036854775808UL)
+        TypeKind.Bool => return draws.Below(2) == 0
+        TypeKind.String => return DrawnText(draws)
+        TypeKind.Duration => return duration.FromNanoseconds(DrawnNumber(draws, long.MinValue, long.MaxValue))
+        TypeKind.Timestamp => return Epoch() + duration.FromNanoseconds(DrawnNumber(draws, long.MinValue, long.MaxValue))
+        TypeKind.Data => return K.Make(f => Drawn<f.Type>(draws))
+    }
+}
+
+// The same key or, for a `data` type, one with some of its parts drawn again, so that each of its fields decides an order now and then.
+K Near<K>(Draws draws, K key) {
+    match K.Kind {
+        TypeKind.Data => return K.Make(f => draws.Below(4) == 0 ? Drawn<f.Type>(draws) : Near(draws, f.Get(key)))
+        else => return key
+    }
+}
+
+// What is wrong with the bytes of keys of this type, each held against each, or the empty text.
+string Unordered<K>(uint seed) {
+    draws = Draws(seed)
+    mut keys = List<K>()
+    mut all = List<Bytes>()
+    for i in 0..<200 {
+        key = i > 0 && draws.Below(2) == 0 ? Near(draws, keys[draws.Below(i)]) : Drawn<K>(draws)
+        b = KeyBytes(key)
+        back = KeyFrom<K>(b) else {
+            NoKey n => return "{key} is no key: {n.Why}"
+        }
+
+        if back != key {
+            return "{key} comes back as {back}"
+        }
+
+        keys.Add(key)
+        all.Add(b)
+    }
+
+    mut before = 0
+    mut same = 0
+    for i in 0..<keys.Count {
+        for j in 0..<keys.Count {
+            way = Compared(keys[i], keys[j])
+            bytes = KeyOrder(all[i], all[j])
+            if (way < 0) != (bytes < 0) || (way == 0) != (bytes == 0) {
+                return "{keys[i]} and {keys[j]} stand the wrong way"
+            }
+
+            before = before + (way < 0 ? 1 : 0)
+            same = same + (way == 0 && i != j ? 1 : 0)
+        }
+    }
+
+    return before > 1000 && same > 20 ? "" : "{before} pairs in an order and {same} of the same key show nothing"
+}
+
+test "the bytes of keys stand in the order of the keys, and give them back" within 60s {
+    for seed in 1U..3U {
+        check(Unordered<sbyte>(seed) == "")
+        check(Unordered<short>(seed) == "")
+        check(Unordered<int>(seed) == "")
+        check(Unordered<long>(seed) == "")
+        check(Unordered<byte>(seed) == "")
+        check(Unordered<ushort>(seed) == "")
+        check(Unordered<uint>(seed) == "")
+        check(Unordered<ulong>(seed) == "")
+        check(Unordered<bool>(seed) == "")
+        check(Unordered<string>(seed) == "")
+        check(Unordered<duration>(seed) == "")
+        check(Unordered<timestamp>(seed) == "")
+        check(Unordered<Parcel>(seed) == "")
+        check(Unordered<Visit>(seed) == "")
+        check(Unordered<Halved>(seed) == "")
+        check(Unordered<Pair>(seed) == "")
+        check(Unordered<Dog>(seed) == "")
+        check(Unordered<Box>(seed) == "")
+        check(Unordered<Uuid>(seed) == "")
+    }
+}
+
+// The number of bytes of a key: an animal, a dog, a dog that stands as an animal, alone and in a key, and one whose field of the body has its value or another.
+int BytesOf(int kind) {
+    Animal rex = Dog(1, "Rex")
+    if kind == 0 {
+        return KeyBytes(Animal(1)).Count
+    }
+
+    if kind == 1 {
+        return KeyBytes(Dog(1, "Rex")).Count
+    }
+
+    if kind >= 5 {
+        mut halved = Halved(7, 1)
+        halved.Seen = kind - 5
+        return KeyBytes(halved).Count
+    }
+
+    return kind == 2 ? KeyBytes(rex).Count : KeyBytes(Stay(kind == 3 ? rex : Animal(1), 5)).Count
+}
+
+test "a value that its type does not make of its parts is no key, since its bytes would not say all of it" {
+    counts = [4, 9, -1, -1, 8, 5, -1]
+    for kind in 0..6 {
+        count = attempt { BytesOf(kind) } else {
+            Crashed => -1
+        }
+
+        check(count == counts[kind])
+    }
+}
+
+int HundredthFrom(Bytes bytes) {
+    key = KeyFrom<Hundredth>(bytes) else {
+        NoKey => return -2
+    }
+
+    return key.Of
+}
+
+test "bytes whose parts the body of the key's type fails on fall there" {
+    said = from b in [[byte(128), 0, 0, 4], [byte(128), 0, 0, 0], [byte(128), 0, 0]] select attempt { HundredthFrom(b) } else {
+        Crashed => -1
+    }
+    check(said == [25, -1, -2])
+}
+
+bool Has<K>(K key, Bytes bytes) => KeyBytes(key) == bytes
+
+// Bytes in a file outlive the program that wrote them.
+test "a key has the bytes that files hold" {
+    check(Has(sbyte(-1), [127]))
+    check(Has(short(1), [128, 1]))
+    check(Has(-2, [127, 255, 255, 254]))
+    check(Has(258L, [128, 0, 0, 0, 0, 0, 1, 2]))
+    check(Has(byte(200), [200]))
+    check(Has(ushort(258), [1, 2]))
+    check(Has(258U, [0, 0, 1, 2]))
+    check(Has(ulong.MaxValue - 1UL, [255, 255, 255, 255, 255, 255, 255, 254]))
+    check(Has(false, [0]))
+    check(Has(true, [1]))
+    check(Has("a\0é", [97, 0, 195, 169]))
+    check(Has(1us, [128, 0, 0, 0, 0, 0, 3, 232]))
+    check(Has(timestamp.FromUnixSeconds(-1), [127, 255, 255, 255, 196, 101, 54, 0]))
+    check(Has(Parcel("a\0é", 3L), [97, 0, 1, 195, 169, 0, 0, 128, 0, 0, 0, 0, 0, 0, 3]))
+    check(Has(Halved(5, 9), [128, 0, 0, 5, 9]))
+    check(Has(Box(5, "a"), [128, 0, 0, 5, 97, 0, 0]))
+    check(Has(Nothing, []))
+    check(Has(Uuid(1UL, 258UL), [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 2]))
+}
+
+// What is wrong with a key read from bytes that one was changed into, and the ways in which such bytes are no key; those that are one are its own bytes.
+string Changed<K>(uint seed, mut List<string> ways, mut int keys) {
+    draws = Draws(seed)
+    for i in 0..<3000 {
+        mut b = KeyBytes(Drawn<K>(draws))
+        what = draws.Below(3)
+        if what == 0 || b.Count == 0 {
+            b.Add(byte(draws.Below(3)))
+        } else if what == 1 {
+            b = b[0..<draws.Below(b.Count)]
+        } else {
+            b[draws.Below(b.Count)] = byte(draws.Below(2) == 0 ? draws.Below(3) : draws.Below(256))
+        }
+
+        key = KeyFrom<K>(b) else {
+            NoKey n => {
+                if !ways.Contains(n.Why) {
+                    ways.Add(n.Why)
+                }
+
+                continue
+            }
+        }
+
+        keys = keys + 1
+        if KeyBytes(key) != b {
+            return "{key} is read from {b}"
+        }
+    }
+
+    return ""
+}
+
+test "bytes that no key has are none, and a key is read from its own bytes alone" within 60s {
+    mut ways = List<string>()
+    mut keys = 0
+    for seed in 1U..3U {
+        check(Changed<bool>(seed, mut ways, mut keys) == "")
+        check(Changed<long>(seed, mut ways, mut keys) == "")
+        check(Changed<string>(seed, mut ways, mut keys) == "")
+        check(Changed<Parcel>(seed, mut ways, mut keys) == "")
+        check(Changed<Visit>(seed, mut ways, mut keys) == "")
+        check(Changed<Pair>(seed, mut ways, mut keys) == "")
+    }
+
+    // each of the ways there are
+    check(ways.Count == 6)
+    check(keys >= 1000)
+}
+
+// The rows of one country, by a walk from its first number up to 100, in the middle of its rows, in a tree with the parcels of others.
+string | Stopped | IoError | Damaged | NoKey InOneCountry() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    for n in -50..49 {
+        for country in ["A", "AT", "AT\0", "ATA", "B"] {
+            tree.Put(KeyBytes(Parcel(country, long(n * 7))), KeyBytes(country))
+        }
+    }
+
+    walk = Walk(tree, KeyBytes(Parcel("AT", long.MinValue)), KeyBytes(Parcel("AT", 100L)))
+    mut n = -350L
+    while true {
+        row = walk.Next() else {
+            Missing => return "up to {n}"
+        }
+
+        parcel = KeyFrom<Parcel>(row.Key)
+        if parcel != Parcel("AT", n) {
+            return "{parcel} in place of {n}"
+        }
+
+        n = n + 7L
+    }
+}
+
+test "a walk over keys of a type gives a part of them in their order" {
+    said = InOneCountry() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => d.Why
+        NoKey n => n.Why
+    }
+
+    check(said == "up to 105")
+}

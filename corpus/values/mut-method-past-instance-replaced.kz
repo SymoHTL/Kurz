@@ -1,0 +1,44 @@
+// expect: output
+// | [1, 5] [1]
+// | [1, 5] [1]
+// | [1, 5] [1]
+// rules: D16
+
+// the value of a `mut` method stands past a field of an instance, in a `data` value or in an item of a list there: an argument that gives the
+// variable or the item another instance leaves the call its place in the old one, as it does for a method on the instance's own field
+data P(List<int> Ns) {
+    pub mut void Up(int n) {
+        Ns.Add(n)
+    }
+}
+
+data Pair(P Left, int N)
+
+class Cell {
+    pub mut Pair D = Pair(P([1]), 2)
+    pub mut List<P> Ps = [P([1])]
+}
+
+int Reset(mut Cell c) {
+    c = Cell()
+    return 5
+}
+
+int ResetAll(mut List<Cell> cells) {
+    cells = [Cell()]
+    return 5
+}
+
+mut one = Cell()
+mut old = one
+one.D.Left.Up(Reset(mut one))
+print("{old.D.Left.Ns} {one.D.Left.Ns}")
+
+old = one
+one.Ps[0].Up(Reset(mut one))
+print("{old.Ps[0].Ns} {one.Ps[0].Ns}")
+
+mut all = [Cell()]
+old = all[0]
+all[0].D.Left.Up(ResetAll(mut all))
+print("{old.D.Left.Ns} {all[0].D.Left.Ns}")

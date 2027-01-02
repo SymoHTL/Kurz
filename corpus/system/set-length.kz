@@ -1,0 +1,52 @@
+// expect: output
+// | whole one|whole two|
+// | longer: [97, 98, 99, 0, 0]
+// | 3
+// | abc
+// | empty: 0
+// | ab
+// | the longest: no crash
+// rules: S33
+
+// the half line that a crash left at the end of a log cut off, the line after it written where the log now ends, since the position
+// stood behind that end; a file made longer holds bytes of 0; a position inside the file stays; a length of 0 empties it; and the
+// longest a `long` can say is set where the file system holds such a file, and its error where not
+void | IoError Run() {
+    path = "set-length.txt"
+    File.WriteAll(path, "whole one\nhalf".Bytes)
+    f = File.OpenOrCreate(path)
+    mut read = Bytes()
+    f.Read(mut read, 100)
+    f.SetLength(10)
+    f.Write("whole two\n".Bytes)
+    print(string.FromUtf8Lossy(File.ReadAll(path)).Replace("\n", "|"))
+
+    File.WriteAll(path, "abc".Bytes)
+    f.SetLength(5)
+    print("longer: {File.ReadAll(path)}")
+    f.SetLength(3)
+    print(File.Size(path))
+    print(string.FromUtf8Lossy(File.ReadAll(path)))
+
+    f.Seek(1)
+    f.SetLength(0)
+    print("empty: {File.Size(path)}")
+    f.Write("a".Bytes)
+    f.SetLength(100)
+    f.Write("b".Bytes)
+    f.SetLength(2)
+    print(string.FromUtf8Lossy(File.ReadAll(path)))
+    f.SetLength(long.MaxValue) else {
+        IoError => print("the longest: no crash")
+    }
+    if File.Size(path) == long.MaxValue {
+        print("the longest: no crash")
+    }
+
+    f.Close()
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+}

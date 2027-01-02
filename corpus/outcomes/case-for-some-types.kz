@@ -1,0 +1,37 @@
+// expect: output
+// | Ann is in
+// | taken: Email
+// | the chair is in
+// rules: O12
+
+// `Put` can say `Taken` for a type with a `[Unique]` field alone, so a call for any other type has no such case to handle
+data UniqueAttribute : Attribute
+data User(int Id, [Unique] string Email)
+data Product(int Id, string Name)
+data Taken(string Field)
+
+void | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Put<V>(mut List<string> values, V row) {
+    for f in V.Fields {
+        match f.Has<UniqueAttribute>() {
+            true => {
+                text = "{f.Get(row)}"
+                if values.Contains(text) {
+                    return Taken(f.Name)
+                }
+                values.Add(text)
+            }
+            false => {}
+        }
+    }
+}
+
+mut emails = List<string>()
+Put(mut emails, User(1, "ann@example.com")) else {
+    Taken t => print("taken: {t.Field}")
+}
+print("Ann is in")
+Put(mut emails, User(2, "ann@example.com")) else {
+    Taken t => print("taken: {t.Field}")
+}
+Put(mut emails, Product(1, "chair"))
+print("the chair is in")

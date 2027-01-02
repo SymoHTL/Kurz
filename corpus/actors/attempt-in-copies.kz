@@ -1,0 +1,49 @@
+// expect: output
+// | Int: threw 1
+// | String: threw a
+// | A 7
+// | B 7
+// rules: U46, T33
+
+data Two(int A, string B)
+
+T Thrown<T>(T x, bool on) {
+    if on {
+        throw x
+    }
+
+    return x
+}
+
+int Work(int n) {
+    if n < 3 {
+        throw "small {n}"
+    }
+
+    return n * 10
+}
+
+// each copy of a function that reads its type has a `Reason` of its own: the block throws the copy's `T`
+string Tried<T>(T x) => attempt { "{T.Kind}: {Thrown(x, true)}" } else {
+    Crashed c => match c.Reason {
+        T t => "{T.Kind}: threw {t}"
+        RuntimeError r => r.Detail
+    }
+}
+
+// and so has each pass of a loop over the fields of a type
+void Each<T>(T x) {
+    for f in T.Fields {
+        n = attempt { Work(1) } else {
+            Crashed c => match c.Reason {
+                string s => s.Bytes.Count
+                RuntimeError r => 0
+            }
+        }
+        print("{f.Name} {n}")
+    }
+}
+
+print(Tried(1))
+print(Tried("a"))
+Each(Two(1, "b"))

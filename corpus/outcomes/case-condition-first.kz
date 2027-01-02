@@ -1,0 +1,7 @@
+// expect: error syntax at 5
+// rules: O12
+
+// the first case is what a call gives where nothing went wrong, so it stands for every type
+int when (T.Kind == TypeKind.Int) | string Read<T>(T value) => 1
+
+print("not run")

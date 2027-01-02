@@ -1,0 +1,21 @@
+// expect: output
+// | invalid data: odd
+// | Link
+// system: linux
+// rules: S1, S38
+
+void | IoError | ExitError Odd() {
+    // the byte 0xFF stands in no UTF-8
+    Command.New("sh").Args(["-c", "ln -s \"$(printf 'a\\377')\" odd"]).Status()
+    target = File.LinkTarget("odd") else {
+        IoError e => "{e}"
+    }
+    print(target ?? "no link")
+    print(File.Kind("odd"))
+    File.Delete("odd")
+}
+
+Odd() else {
+    IoError e => print(e)
+    ExitError e => print(e.Program)
+}

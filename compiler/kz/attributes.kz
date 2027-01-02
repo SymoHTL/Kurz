@@ -1,0 +1,620 @@
+// ---- attributes before a field, and the questions to one (D25, T33) ------------------------------------------------------------------
+
+// D25: an attribute before the field `Field` of the `data` type `Owner`, or before the case `Field` of the named union `Owner`, `[Id]`, its line and
+// the place of its token, and whether parentheses are `Given` after its name, with the values in them.
+data FieldTag(int Line, int At, string Owner, string Field, string Id, bool Given, List<Expr> Args)
+
+// What declarations say beside the tree, which no value of the tree carries: the attributes before fields (D25) and the conditions of cases (O12)
+// as the files write them; the names of the attributes of each field, by its type and its name, `User.Email` (Attributes); whether a condition
+// holds, by its key and the types it was read for (CaseHolds); the text for a case a call or a copy does not have, by the call's line or the
+// copy's name and the case (HeldCases), and the function each call called, by `at` and its line (CallsAbsent); and the line of the call outside
+// every copy that led to the one whose signature is read (AskedAt), and the error of a condition of each method of an instance that has one for its
+// types, by the method's name, which a call of the method gives (Faultless). `Queries` holds the clauses of each query, whose place
+// `QueryAt` gives (KeptAt), `Numbers` the number of each query over a table (PlanNumber), and `Typed` the types of the values that the conditions of the
+// query being planned compare (TypeAt). `Tables` says whether a field is marked `[Queried]`, without which no query reads a table, `Wanted` is the type
+// that the place of a query wants (AskedRead), `Asked` holds the indexes asked (Q16), `Stores` what the loops over tables around the code know of their
+// stores (KnownAround), `Planned` the queries over tables (TablePlanned), and `Counts` the numbers that conditions
+// counted (KeptCount).
+class Asides(mut List<FieldTag> Tags, List<CaseWhen> Whens, List<SpreadName> Spread, mut Map<string, List<string>> Fields, mut Map<string, int> Read, mut Map<string, string> Absent, mut Map<string, Fail> Faults, mut int Line, mut List<TextAsk> Texts, mut Map<string, List<CountKept>> Counts, List<KeptQuery> Queries, Map<string, int> QueryAt, mut Map<string, int> Numbers, mut List<Type> Typed, mut bool Tables, mut Type Wanted, mut Map<string, int> Asked, mut List<KnownStore> Stores, mut List<TableQuery> Planned)
+
+// T33: what a call of `T.Fields.Count(...)` or `Table.Uses.Count(...)` gave.
+data CountKept(Call Of, int Count)
+
+// T33: under what a count is kept: its line and every name the code around binds, but for the number of the pass, which each pass over a field has anew.
+string CountKey(Emit e, Call c) {
+    mut key = "{c.Line} {e.Drafting}"
+    for name, given in e.Bound {
+        if name != "0 pass" {
+            key = "{key} {name}={given}"
+        }
+    }
+
+    return key
+}
+
+// T33: the number such a call gave where these names were bound before. The code asks for it once for its errors and once or more for its value, each question
+// inside another one doubles both, and each reads the condition once for every field or every use.
+int? KeptCount(Emit e, Call c, string key) {
+    for kept in e.Asides.Counts[key] ?? List<CountKept>() {
+        if kept.Of == c {
+            return kept.Count
+        }
+    }
+
+    return null
+}
+
+int KeepCount(Emit e, Call c, string key, int count) {
+    mut all = e.Asides.Counts[key] ?? List<CountKept>()
+    all.Add(CountKept(c, count))
+    e.Asides.Counts[key] = all
+    return count
+}
+
+// D25: the end of the name of each attribute's type, and the name of the type of `std/` each derives from.
+string AttributeBase() => "Attribute"
+
+// D25: the attributes before a field, `[Key] Uuid Id`, `[Key, Unique] int Id` or `[Key] [Unique] int Id`, as C# writes them, each without the
+// field, whose name stands after them. No type starts with a `[`, so the bracket there opens an attribute alone.
+List<FieldTag> | Fail ParseAttributes(Cursor c) {
+    mut tags = List<FieldTag>()
+    while IsSign(Peek(c), "[") {
+        Take(c)
+        mut more = true
+        while more {
+            SkipNewlines(c)
+            at = c.Pos
+            name = Take(c)
+            if !IsName(name) {
+                return NoName(c, name, "the name of an attribute")
+            }
+
+            given = IsSign(Peek(c), "(")
+            args = given ? ParseArguments(c) : List<Expr>()
+            tags.Add(FieldTag(name.Line, at, "", "", name.Text, given, args))
+            SkipNewlines(c)
+            close = Take(c)
+            more = IsSign(close, ",")
+            if !more && !IsSign(close, "]") {
+                return Expected(c, close, "`]`")
+            }
+        }
+
+        SkipNewlines(c)
+    }
+
+    return tags
+}
+
+// D25: the attributes kept for the field they stand before, each once where the parser reads its tokens again.
+void KeepAttributes(Cursor c, List<FieldTag> tags, string owner, string field) {
+    for t in tags {
+        mut kept = false
+        for k in c.Words.Tags {
+            kept = kept || k.At == t.At
+        }
+
+        if !kept {
+            c.Words.Tags.Add(t with { Owner = owner, Field = field })
+        }
+    }
+}
+
+// D25: the attributes before the fields of `data` types and the cases of unions, once every type has its fields. `[Key]` names the `data` type `KeyAttribute`, which
+// derives from `Attribute`, as C# reads the name. What its parentheses give is checked with the default values of the fields (AttributeValues).
+void | Fail Attributes(Emit e) {
+    asides = e.Asides
+    mut fields = Map<string, List<string>>()
+    for t in asides.Tags {
+        name = TagType(t)
+        if !e.RecordAt.ContainsKey(name) && !e.GenericAt.ContainsKey(name) {
+            whole = t.Id != AttributeBase() && t.Id.EndsWith(AttributeBase()) && e.RecordAt.ContainsKey(t.Id)
+            bare = whole ? t.Id.Substring(0, t.Id.Bytes.Count - AttributeBase().Bytes.Count) : ""
+            meant = whole ? "the brackets take the type's name without its end, `[{bare}]`" : "it names a type `data {name} : {AttributeBase()}`"
+            return Fail(t.Line, "unknown-name", "no attribute `[{t.Id}]` is visible here: {meant} (D25, V10)")
+        }
+
+        type = Resolve(e, WordType(name), t.Line)
+        OfAttribute(e, type, t.Line)
+        key = "{t.Owner}.{t.Field}"
+        mut held = fields[key] ?? List<string>()
+        if Has(held, name) {
+            return Fail(t.Line, "redeclared", "the {MemberWord(e, t.Owner)} `{t.Field}` has the attribute `[{t.Id}]` already (D25, V9)")
+        }
+
+        held.Add(name)
+        fields[key] = held
+        asides.Tables = asides.Tables || DerivesFrom(e, name, "QueriedAttribute")
+    }
+
+    asides.Fields = fields
+}
+
+// D25: the name of the type of an attribute.
+string TagType(FieldTag t) => "{t.Id}{AttributeBase()}"
+
+// D25, D8: the value of an attribute, at the line of its name or at that of a read of it: the construction that its parentheses write, one of no
+// arguments for a type with fields and no parentheses, and the bare name of a type without fields.
+Expr TagValue(Emit e, FieldTag t, int line) => t.Given || TheRecord(e, TagType(t)).Fields.Count > 0 ? Call(line, TagType(t), t.Args) : Name(line, TagType(t))
+
+// D25, F12: the values of the attributes, each a constant as a default value is (ConstantDefault), and D26, what each `DataId` of a type says.
+void | Fail AttributeValues(Emit e) {
+    for t in e.Asides.Tags {
+        if t.Given && TheRecord(e, TagType(t)).Fields.Count == 0 {
+            if t.Args.Count > 0 {
+                return Fail(t.Line, "argument-mismatch", "`{TagType(t)}` has no fields and takes no argument: its value is the bare name (D8, D11)")
+            }
+
+            return Fail(t.Line, "syntax", "the value of `{TagType(t)}` is the bare name, with no `()` (D8)")
+        }
+
+        match TagValue(e, t, t.Line) {
+            Call c => ConstantDefault(e, c, RecordType(c.Callee), t.Line) else {
+                Fail x => {
+                    return x.Id == "default-not-constant" ? NoConstantIn(t) : x
+                }
+            }
+            else => { }
+        }
+    }
+
+    DataIds(e)
+}
+
+Fail NoConstantIn(FieldTag t) => Fail(t.Line, "default-not-constant", "what `[{t.Id}(...)]` holds is constant, as a default value is: a literal, a value of an `enum`, a `data` value of constants, or literals that T6 folds (D25, F12)")
+
+// D26: what an attribute of `std/`'s `DataId` gives the field or the case it stands before, its name and its number, each of no type where stage 1
+// does not know it and `null` where the attribute leaves it out.
+data DataIdHeld(FieldTag Tag, Value Name, Value Number)
+
+string DataIdType() => "DataIdAttribute"
+
+// D26: the largest number of a field, 29 bits, the most that Protocol Buffers has for one.
+int LargestDataId() => 536870911
+
+// D26: each `DataId` gives a name, a number in its range or both, and no two fields of a type, those of its base among them (D7), and no two cases of a
+// union the same name or the same number (section 4), as the C# checker's `CheckDataIds` reads them.
+void | Fail DataIds(Emit e) {
+    mut ids = List<DataIdHeld>()
+    mut taken = Map<string, string>()
+    for t in e.Asides.Tags {
+        if DerivesFrom(e, TagType(t), DataIdType()) {
+            value = TagValue(e, t, t.Line)
+            held = DataIdHeld(t, KnownPart(e, PartOf(e, value, "Name")), KnownPart(e, PartOf(e, value, "Number")))
+            ids.Add(held)
+            for key in DataIdKeys(held) {
+                if !taken.ContainsKey("{t.Owner} {key}") {
+                    taken["{t.Owner} {key}"] = t.Field
+                }
+            }
+        }
+    }
+
+    for held in ids {
+        t = held.Tag
+        if held.Name.Type == NullType() && held.Number.Type == NullType() {
+            return Fail(t.Line, "data-id", "`[{t.Id}]` before `{t.Field}` says nothing: it gives the {MemberWord(e, t.Owner)} a name, a number or both, `[{t.Id}(\"{t.Field}\", 1)]` (D26)")
+        }
+
+        if IsInteger(held.Number.Type) && (WideCompare(ConstantOf(held.Number), WideOf("1")) < 0 || WideCompare(ConstantOf(held.Number), WideOf("{LargestDataId()}")) > 0) {
+            return Fail(t.Line, "data-id", "the number {held.Number.Ir} of `{t.Field}` is none of a {MemberWord(e, t.Owner)}'s, which are 1 to {LargestDataId()} (D26)")
+        }
+
+        mut owner = t.Owner
+        while owner != "" {
+            for key in DataIdKeys(held) {
+                other = taken["{owner} {key}"] ?? t.Field
+                if other != t.Field {
+                    return Fail(t.Line, "data-id", "`{t.Field}` has the {key} that `{other}` of `{t.Owner}` has (D26)")
+                }
+            }
+
+            owner = BaseNamed(e, owner)
+        }
+    }
+}
+
+// D6: the name of the base of a `data` type that a declaration names, of a generic one among them, or the empty string.
+string BaseNamed(Emit e, string id) => e.RecordAt.ContainsKey(id) ? Stem(TheRecord(e, id).Kin.Base) : (e.GenericAt.ContainsKey(id) ? Stem(e.Generics[e.GenericAt[id] ?? 0].Whole.Kin.Base) : "")
+
+// D26: what no other field of the type has, as the text of `data-id` names it: the name in quotes and the number, each where the attribute gives one.
+List<string> DataIdKeys(DataIdHeld held) {
+    mut keys = List<string>()
+    if held.Name.Type == StringType() {
+        keys.Add("name \"{held.Name.Ir}\"")
+    }
+
+    if IsInteger(held.Number.Type) {
+        keys.Add("number {held.Number.Ir}")
+    }
+
+    return keys
+}
+
+// D25: whether a `data` type is the one named or derives from it (D6).
+bool DerivesFrom(Emit e, string id, string from) {
+    mut at = id
+    while at != "" && at != from {
+        r = TheRecord(e, at)
+        at = r.Class ? "" : r.Kin.Base
+    }
+
+    return at == from
+}
+
+// D25: a type named as an attribute's is a `data` type that is `Attribute` or derives from it.
+void | Fail OfAttribute(Emit e, Type type, int line) {
+    name = TypeName(type)
+    if !IsData(type) || TheRecord(e, name).Class || !DerivesFrom(e, name, AttributeBase()) {
+        return Fail(line, "type-mismatch", "`{Written(type)}` is no attribute: one is a `data` type that derives from `{AttributeBase()}` (D25, D6)")
+    }
+}
+
+// T33, D25: whether a call asks a pass's field, `f.Has<KeyAttribute>()` or `f.Is<int>()`.
+bool IsFieldQuestion(Emit e, Call c) => IsQuestion(c) && IsFieldName(e, Root(c.Args[0]))
+
+// The same by the form alone, `Has` or `Is` of a name.
+bool IsQuestion(Call c) => (c.Callee.StartsWith(".Has") || c.Callee.StartsWith(".Is")) && (Stem(c.Callee) == ".Has" || Stem(c.Callee) == ".Is") && c.Args.Count > 0 && Root(c.Args[0]) != ""
+
+// T33, D25: the answer of a question to a pass's field, known while the program compiles: for `Has` whether an attribute before the field is of the
+// type named or of one derived from it, as C#'s `IsDefined` reads it, for `Is` whether the field's type is the one named.
+bool | Fail FieldAnswer(Emit e, Call c) {
+    f = Root(c.Args[0])
+    has = Stem(c.Callee) == ".Has"
+    written = c.Callee.Contains("<") ? WrittenTypes(c.Callee) : List<string>()
+    if written.Count != 1 || c.Args.Count > 1 {
+        return Fail(c.Line, "syntax", has ? "`{f}.Has` takes the type of one attribute and no value, `{f}.Has<KeyAttribute>()` (T33, D25)" : "`{f}.Is` takes one type and no value, `{f}.Is<int>()` (T33)")
+    }
+
+    type = Resolve(e, WordType(written[0]), c.Line)
+    field = PassField(e, f)
+    if !has {
+        return type == field.Type
+    }
+
+    OfAttribute(e, type, c.Line)
+    mut at = e.Bound["{f}.Of"] ?? ""
+    while at != "" {
+        // a field that a base gives has its attributes there (D6); an instance of a generic type those of its declaration
+        held = e.Asides.Fields["{Stem(at)}.{field.Id}"] ?? List<string>()
+        for id in held {
+            if DerivesFrom(e, id, TypeName(type)) {
+                return true
+            }
+        }
+
+        at = BaseAbove(e, at)
+    }
+
+    return false
+}
+
+// T33, D25: whether a call reads an attribute of a pass's field, `f.Attribute<ColumnAttribute>()`.
+bool IsAttributeRead(Emit e, Call c) => ReadsAttribute(c) && IsFieldName(e, Root(c.Args[0]))
+
+// The same by the form alone.
+bool ReadsAttribute(Call c) => c.Callee.StartsWith(".Attribute") && Stem(c.Callee) == ".Attribute" && c.Args.Count > 0 && Root(c.Args[0]) != ""
+
+// T33, D25: the type that `f.Attribute<A>()` asks for, and the value it gives: the one that the brackets before the field write (TagValue), or `null`.
+data AttributeFound(Type Asked, Expr Value)
+
+// T33, D25: the attribute before a pass's field that is of the type asked for or of one derived from it, as `f.Has<A>()` reads them; two of them are
+// `type-mismatch`, as C#'s `GetCustomAttribute` throws for two.
+AttributeFound | Fail AttributeHeld(Emit e, Call c) {
+    f = Root(c.Args[0])
+    written = c.Callee.Contains("<") ? WrittenTypes(c.Callee) : List<string>()
+    if written.Count != 1 || c.Args.Count > 1 {
+        return Fail(c.Line, "syntax", "`{f}.Attribute` takes the type of one attribute and no value, `{f}.Attribute<KeyAttribute>()` (T33, D25)")
+    }
+
+    type = Resolve(e, WordType(written[0]), c.Line)
+    OfAttribute(e, type, c.Line)
+    field = PassField(e, f)
+    mut found = List<string>()
+    mut Expr value = Name(c.Line, "null")
+    mut at = e.Bound["{f}.Of"] ?? ""
+    while at != "" {
+        for t in e.Asides.Tags {
+            if t.Field == field.Id && t.Owner == Stem(at) && DerivesFrom(e, TagType(t), TypeName(type)) {
+                found.Add("`[{t.Id}]`")
+                value = TagValue(e, t, c.Line)
+            }
+        }
+
+        at = BaseAbove(e, at)
+    }
+
+    if found.Count > 1 {
+        return Fail(c.Line, "type-mismatch", "the {(IsCaseName(e, f) ? "case" : "field")} `{field.Id}` has {string.Join(" and ", found)}, each a `{Written(type)}`, and `{f}.Attribute` gives one: name the type of one of them (T33, D25)")
+    }
+
+    return AttributeFound(type, value)
+}
+
+// T33, D25: the type of `f.Attribute<A>()`, `A?`; none where the call is an error, which its own reading says.
+Type AttributeType(Emit e, Call c) => match AttributeHeld(e, c) {
+    AttributeFound found => Nullable(e, found.Asked)
+    Fail => NoType()
+}
+
+// T33, D25: the value of `f.Attribute<A>()`, made anew at each read, as `f.Default` is (FieldDefault).
+Value | Fail AttributeValue(Emit e, Call c) {
+    found = AttributeHeld(e, c)
+    return ConstantMade(e, found.Value, Nullable(e, found.Asked), c.Line)
+}
+
+// T33, D25: what the build knows an expression of a pass to read from an attribute of its field, by `f.Attribute<A>()` and the members after it: a
+// constant of the attribute, or `null` where the field has none; none for any other expression.
+Expr? AttributePart(Emit e, Expr x) {
+    match x {
+        Call c => {
+            if c.Callee == "( " {
+                return AttributePart(e, c.Args[0])
+            }
+
+            if !IsAttributeRead(e, c) {
+                return null
+            }
+
+            match AttributeHeld(e, c) {
+                AttributeFound found => return found.Value
+                Fail => return null
+            }
+        }
+        Member m => {
+            from = AttributePart(e, m.Target)
+            return from == null || IsNullName(from) ? from : PartOf(e, from, Bare(m.Id))
+        }
+        else => return null
+    }
+}
+
+// D11: what a construction of constants gives a field of the primary constructor, its argument or its default; none for any other value.
+Expr? PartOf(Emit e, Expr value, string id) {
+    match value {
+        Call c => {
+            if !IsPlainData(e, c.Callee) {
+                return null
+            }
+
+            slots = SlotsOf(TheRecord(e, c.Callee))
+            match Matched(c.Line, c.Args, slots, 0) {
+                Placing placed => {
+                    for k in 0..<placed.Args.Count {
+                        if slots[placed.Places[k]].Id == id {
+                            return placed.Args[k]
+                        }
+                    }
+
+                    return null
+                }
+                Fail => return null
+            }
+        }
+        else => return null
+    }
+}
+
+// T33: the value of a constant that an attribute holds, as KnownOf gives one: `null`, one of its type and no text for a `data` value, which only
+// `null` is compared with, and of no type where stage 1 does not know it.
+Value | Fail KnownPart(Emit e, Expr? part) {
+    if part == null {
+        return Value(NoType(), "", false)
+    }
+
+    if IsNullName(part) {
+        return Value(NullType(), "null", true)
+    }
+
+    return match part {
+        Call c => IsPlainData(e, c.Callee) ? Value(RecordType(c.Callee), "", true) : KnownOf(e, part)
+        Name n => IsPlainData(e, n.Id) ? Value(RecordType(n.Id), "", true) : KnownOf(e, part)
+        else => KnownOf(e, part)
+    }
+}
+
+// T33: the type parameter whose fields `T.Fields` names, or whose cases `T.Cases` does, or the empty string.
+string FieldsNamed(Emit e, Expr x) => match x {
+    Member m => WalkedMember(m) != "" && TypeOfCopy(e, Root(m.Target)) != "" ? Root(m.Target) : ""
+    else => ""
+}
+
+// T33: whether a call is `T.Fields.Count(f => ...)` or `T.Cases.Count(c => ...)` of a type parameter whose type the copy being written binds.
+bool IsFieldsCount(Emit e, Call c) => IsCounting(c) && FieldsNamed(e, c.Args[0]) != ""
+
+// The same by the form alone, `Count` of the `Fields` or the `Cases` of a name, or of its `Uses` (UsesNamed), or of `t.V.Fields` in a condition of such uses.
+bool IsCounting(Call c) {
+    if !c.Callee.StartsWith(".Count") || Stem(c.Callee) != ".Count" || c.Args.Count == 0 {
+        return false
+    }
+
+    return match c.Args[0] {
+        Member m => (m.Id == "Fields" && (Root(m.Target) != "" || OfAUse(m.Target))) || ((m.Id == "Uses" || m.Id == "Cases") && Root(m.Target) != "")
+        else => false
+    }
+}
+
+// Whether an expression has the form of `t.V`, a type argument of a use (UsesCounted).
+bool OfAUse(Expr x) => match x {
+    Member m => Root(m.Target) != "" && IsUpper(m.Id.Bytes[0])
+    else => false
+}
+
+// T33: how many of the fields a loop over `T.Fields` walks the condition of `T.Fields.Count(f => ...)` holds for, which each field's pass knows
+// while the program compiles.
+int | Fail FieldsCounted(Emit e, Call c) {
+    CountsNone(e, c)
+    key = CountKey(e, c)
+    kept = KeptCount(e, c, key) ?? -1
+    if kept < 0 {
+        return KeepCount(e, c, key, CountFields(e, c))
+    }
+
+    Fresh(e, CountsOver(c), c.Line) // V9: a name of the code around the call is not in the key
+    return kept
+}
+
+// The condition of a count is no text that runs (AnswersByItself). It is said at each reading, since the first one can be a draft that holds no counts.
+void CountsNone(Emit e, Call c) {
+    for a in c.Args {
+        match a {
+            Lambda l => AnswersByItself(e, l.Counted)
+            else => { }
+        }
+    }
+}
+
+// T33: the name that the lambda of a count gives a field or a use; "" for a call without such a lambda.
+string CountsOver(Call c) {
+    if c.Args.Count < 2 {
+        return ""
+    }
+
+    return match c.Args[1] {
+        Lambda l => l.Params.Count == 1 ? l.Params[0].Id : ""
+        else => ""
+    }
+}
+
+int | Fail CountFields(Emit e, Call c) {
+    name = FieldsNamed(e, c.Args[0])
+    member = WalkedMember(c.Args[0])
+    mut lambda = Lambda(c.Line, List<Param>(), true, List<Stmt>())
+    if c.Callee == ".Count" && c.Args.Count == 2 {
+        match c.Args[1] {
+            Lambda l => lambda = l
+            else => lambda = lambda
+        }
+    }
+
+    mut Expr body = Truth(c.Line, false)
+    mut formed = !lambda.Braced && lambda.Params.Count == 1 && !lambda.Params[0].Mut && lambda.Params[0].Type == NoType()
+    if formed {
+        match lambda.Body[0] {
+            Return s => body = s.Value
+            else => formed = false
+        }
+    }
+
+    if !formed {
+        return Fail(c.Line, "syntax", "`{name}.{member}.Count` takes one lambda of one parameter with no type, whose body is a condition, `{name}.{member}.Count({(member == "Fields" ? "f" : "c")} => ...)` (T33)")
+    }
+
+    walked = Walked(e, name, member, c.Line)
+    f = lambda.Params[0].Id
+    Fresh(e, f, lambda.Line)
+    mut count = 0
+    for field in walked {
+        pass = Saved(e)
+        OfCount(pass, f, TypeOfCopy(e, name), field)
+        Condition(pass, body)
+        known = KnownOf(pass, body)
+        if known.Type != BoolType() {
+            return Unsupported(LineOf(body), "a condition of `{name}.{member}.Count` that stage 1 does not know while the program compiles (T33)")
+        }
+
+        if known.Ir == "true" {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// C9: the error of an arm whose literal is no value of the type a `match` known while the program compiles is on, and `form` for an arm of another form.
+Fail NoValueOf(Emit e, MatchArm arm, string type, string form) {
+    if arm.Kind == 0 && TypeName(arm.Type) != type && !NamesNull(arm) {
+        named = Resolve(e, arm.Type, arm.Line) else {
+            Fail f => return f
+        }
+
+        return Fail(arm.Line, "type-mismatch", "`{Written(named)}` is no case of `{type}` and derived from none (C4, T1)")
+    }
+
+    mut given = ""
+    if arm.Kind == 1 {
+        match arm.Value {
+            Num n => {
+                if n.Digits == "" {
+                    alone = LoneValue(n, NoType()) else {
+                        Fail f => return f
+                    }
+
+                    given = Article(alone.Type)
+                } else {
+                    given = Article(OwnRealType(n))
+                }
+            }
+            Str => given = "a `string`"
+            Truth => given = "a `bool`"
+            Letter => given = "a `char`"
+            Member m => given = e.EnumAt.ContainsKey(Root(m.Target)) ? Article(EnumType(Root(m.Target))) : ""
+            else => {}
+        }
+    }
+
+    return given == "" ? Unsupported(arm.Line, form) : Fail(arm.Line, "type-mismatch", "{given} is no value of `{type}` (C9, T1)")
+}
+
+// N1: whether an arm names `null`.
+bool NamesNull(MatchArm arm) => arm.Kind == 0 && TypeName(arm.Type) == "null"
+
+// T33, D25: the arm of a `match` on a question to a pass's field, or on a condition of such (AnswerKnown), that its answer takes. The other arms are read in the passes that take them, as
+// those of a `match` on `T.Kind` are in the copies that do (KindArm); a pass whose answer no arm takes is `match-not-exhaustive`.
+MatchArm | Fail AnswerArm(Emit e, bool answer, int line, List<MatchArm> arms) {
+    mut seen = List<string>()
+    mut taken = -1
+    for i in 0..<arms.Count {
+        arm = arms[i]
+        mut value = ""
+        if arm.Kind == 2 {
+            if seen.Count == 2 {
+                return Fail(arm.Line, "unreachable-arm", "`else` after arms that cover every case (C4, C9)")
+            }
+
+            if i < arms.Count - 1 {
+                return Unsupported(arm.Line, "an `else` before another arm in a `match` on a question to a field (T33)")
+            }
+
+            value = "{answer}"
+        } else {
+            match arm.Value {
+                Truth t => value = arm.Kind == 1 ? "{t.Value}" : ""
+                else => value = ""
+            }
+
+            if value == "" {
+                return NoValueOf(e, arm, "bool", "an arm that is none of `true`, `false` and `else` in a `match` on a question to a field (T33)")
+            }
+
+            if Has(seen, value) {
+                return Fail(arm.Line, "unreachable-arm", "an earlier arm names the same literal (C4)")
+            }
+
+            seen.Add(value)
+        }
+
+        if taken < 0 && value == "{answer}" {
+            taken = i
+        }
+    }
+
+    if taken < 0 {
+        mut left = List<string>()
+        for word in ["true", "false"] {
+            if !Has(seen, word) {
+                left.Add(word)
+            }
+        }
+
+        return MissingArms(line, left, List<string>())
+    }
+
+    for i in 0..<arms.Count {
+        if i != taken {
+            CountNamed(e, arms[i].Body)
+        }
+    }
+
+    return arms[taken] with { Kind = 2 }
+}

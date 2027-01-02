@@ -1,0 +1,43 @@
+// expect: output
+// | Order: Id=text, Parts=other
+// | Count: Of=whole, Seen=other
+// | Count: 2 of it
+// rules: T33
+
+data Order(string Id, List<int> Parts)
+
+data Count(int Of, int? Seen)
+
+string Shown<T>(T value) {
+    match T.Kind {
+        TypeKind.Int => return "whole"
+        TypeKind.String => return "text"
+        else => return "other"
+    }
+}
+
+T Same<T>(T value) => value
+
+string Fields<T>(T value) {
+    mut text = ""
+    for f in T.Fields {
+        // the value of the field gives `Shown` its type, and so it does through `Same`
+        shown = "{f.Name}={Shown(Same(f.Get(value)))}"
+        text = text == "" ? shown : "{text}, {shown}"
+    }
+
+    return text
+}
+
+int Twice<T>(T value) {
+    mut count = 0
+    for f in T.Fields {
+        count = count + [f.Get(value)].Count
+    }
+
+    return count
+}
+
+print("Order: {Fields(Order("a1", [1, 2]))}")
+print("Count: {Fields(Count(3, null))}")
+print("Count: {Twice(Count(3, null))} of it")

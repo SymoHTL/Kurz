@@ -1,0 +1,300 @@
+test "a call's postfix else takes its cases, recovers, returns or goes on, and passes the others on" {
+    find = "data NotFound\nint | NotFound Find(int id) \{\n    if id == 1 \{\n        return 10\n    }\n\n    return NotFound\n}\n"
+    check(Verdict("{find}int OrZero(int id) \{\n    value = Find(id) else \{\n        NotFound => 0\n    }\n\n    return value\n}\n\nprint(OrZero(2))\n") == "ok true")
+    check(Verdict("{find}int F() \{\n    x = Find(1) else \{\n        else => return 0\n    }\n\n    return x\n}\n\nprint(F())\n") == "ok true")
+    check(Verdict("{find}x = Find(1) else \{\n}\nprint(x)\n") == "9 unlisted-case")
+    check(Verdict("{find}x = Find(1) else \{\n    int => 0\n}\nprint(x)\n") == "10 type-mismatch")
+    check(Verdict("{find}x = Find(1) else \{\n    NotFound => 0\n    else => 1\n}\nprint(x)\n") == "11 unreachable-arm")
+    check(Verdict("{find}x = Find(1) else \{\n    NotFound => print(1)\n}\nprint(x)\n") == "10 syntax")
+    check(Verdict("{find}x = Find(1) else \{\n    NotFound => \"a\"\n}\nprint(x)\n") == "10 type-mismatch")
+    check(Verdict("data NotFound\nvoid | NotFound Remove(int id) \{\n    if id != 1 \{\n        return NotFound\n    }\n}\n\nRemove(2) else \{\n    NotFound => print(\"none\")\n}\n") == "ok true")
+    check(Verdict("data A\ndata B\nint | A | B G() => 1\nint F() \{\n    x = G() else \{\n        A => 0\n    }\n\n    return x\n}\n\nprint(F())\n") == "5 unlisted-case")
+    check(Verdict("print(F())\nint F() => 1\nx = F() else \{\n}\nprint(x)\n") == "3 unreachable-arm")
+    check(Verdict("data Bad(int N)\n\nbool | Bad F(int i) \{\n    if i == 2 \{\n        return Bad(i)\n    }\n\n    return i > 0\n}\n\nflag = true\nfor i in 0..<3 \{\n    b = F(i) else \{\n        Bad => !flag\n    }\n\n    print(b)\n}\n") == "ok true")
+    check(Verdict("data Bad(int N)\ndata P(int N)\n\nint | Bad F(int i) \{\n    if i == 2 \{\n        return Bad(i)\n    }\n\n    return i\n}\n\np = P(7)\nfor i in 0..<4 \{\n    n = F(i) else \{\n        Bad => p.N\n    }\n\n    print(n)\n}\n") == "ok true")
+    check(Verdict("data Bad(int N)\n\nvoid Show(int n) => print(n)\n\nvoid | Bad F(int n) => Show(n)\n\nF(2) else \{\n    Bad => print(\"bad\")\n}\n\nprint(\"end\")\n") == "ok true")
+    check(Verdict("data NotFound\nvoid | NotFound Check(int id) \{\n    return NotFound\n}\nmut items = List<int>()\nCheck(2) else \{\n    NotFound => items.Add(5)\n}\nprint(items.Count)\n") == "ok true")
+}
+
+test "a throw gives the runtime's Throw the text of its value, its file and its line, and is a statement after which nothing runs (O6)" {
+    check(Verdict("n = 2\nif n > 1 \{\n    throw \"big \{n}\"\n}\n\nprint(n)\n") == "ok true")
+    thrown = "print(1)\nthrow \"a\"\n"
+    check(Writes(thrown, "  call void @\"rt.common.Throw.\"(%kz.str \{ ptr @\"stage1.s.4\", i64 1 }, %kz.str \{ ptr @\"stage1.s.1\", i64 4 }, i32 2)\n  unreachable\n"))
+    match ReadRuntime(TestRuntime("List").Bytes) {
+        Runtime r => check(WritesOn(thrown, r, "  call void @\"rt.common.Throw.12\"(%kz.str "))
+        Fail => check(false)
+    }
+
+    // a throw after an `if`'s header on its line opens no block (C1), and a `;` after a bare one starts a statement (L5)
+    check(Verdict("n = 2\nif n > 1 throw \"a\"\nprint(n)\n") == "2 braces-required")
+    check(Verdict("print(1)\nthrow;\n") == "2 semicolon")
+    // O10: the value of a call with a `void` success
+    check(Verdict("void F() \{\n    print(1)\n}\n\nthrow F()\n") == "5 syntax")
+    // F3, N3: a throw ends its function and the way to it, and a statement after it in its block is checked, which no path reaches
+    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    throw \"neg\"\n}\n\nprint(F(1))\n") == "ok true")
+    check(Verdict("int? Find(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    return null\n}\n\nx = Find(3)\nif x == null \{\n    throw \"none\"\n}\n\nprint(x + 1)\n") == "ok true")
+    check(Verdict("throw \"a\"\nprint(1)\n") == "ok true")
+    check(Verdict("throw \"a\"\nprint(m)\n") == "2 unknown-name")
+    check(Verdict("int F() \{\n    return 1\n    throw \"a\"\n}\n\nprint(F())\n") == "ok true")
+    // a `break` in an arm of the thrown value's `else` ends the loop, so that the function's end is reached
+    check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        throw F(2) else \{\n            Bad => break\n        }\n    }\n}\n\nprint(G())\n") == "3 missing-return")
+}
+
+test "a thrown instance of a class shows what its class's Text() gives, with pub or not, or its class's name (O6)" {
+    check(Verdict("class Note(string Body)\nthrow Note(\"b\")\n") == "ok true")
+    check(Writes("class Note(string Body)\nthrow Note(\"b\")\n", "c\"Note\""))
+    check(Writes("class Note(string Body) \{\n    string Text() => \"note\"\n}\n\nthrow Note(\"b\")\n", " = call %kz.str @\"f.Note.Text.2\"(ptr "))
+    check(Writes("class Note(string Body) \{\n    int Text() => 1\n}\n\nthrow Note(\"b\")\n", "c\"Note\""))
+    // K19: a `static` `Text` with one parameter, of any type, is no member of the instance
+    check(Writes("class Note(string Body) \{\n    static string Text(int n) => \"s\{n}\"\n}\n\nthrow Note(\"b\")\n", "c\"Note\""))
+    check(Writes("class Note(string Body) \{\n    pub static string Text(string s) => \"s\{s}\"\n}\n\nthrow Note(\"b\")\n", "c\"Note\""))
+    check(Verdict("class Note(string Body)\ndata Box(Note N)\nthrow Box(Note(\"b\"))\n") == "ok true")
+}
+
+test "a bare throw stands in the last statement of an arm of else, and outside it is throw-needs-value (O7)" {
+    bad = "data Bad(int B)\nvoid | Bad G(int i) \{\n    return Bad(i)\n}\n\n"
+    check(Verdict("print(1)\nthrow\n") == "2 throw-needs-value")
+    check(Verdict("{bad}m = 1\nG(m) else \{\n    Bad => \{\n        if m > 0 \{\n            throw\n        }\n\n        print(\"after\")\n    }\n}\n") == "10 throw-needs-value")
+    check(Verdict("{bad}m = 1\nG(m) else \{\n    Bad => \{\n        print(\"in\")\n        if m > 0 \{\n            throw\n        }\n    }\n}\n") == "ok true")
+    check(Verdict("{bad}G(1) else \{\n    Bad => print(\"bad\")\n}\n\nthrow\n") == "10 throw-needs-value")
+    // the case an arm took ends with its `else`, inside the statement too
+    check(Verdict("data Other(int O)\nint | Other F(int i) => Other(i)\nif (F(1) else \{ Other => 0 }) == 0 \{\n    throw\n}\n") == "4 throw-needs-value")
+    check(Verdict("data Bad(int B)\nint | Bad F(int i) => Bad(i)\nint Same(int v) => v\nm = 1\nx = F(m) else \{\n    Bad => \{\n        if m > 0 \{\n            throw\n        }\n\n        Same(0)\n    }\n}\n\nprint(x)\n") == "8 throw-needs-value")
+    check(Verdict("data Bad(int B)\nint | Bad F(int i) => Bad(i)\nx = F(1) else \{ Bad => throw }\nprint(x)\n") == "ok true")
+    // an arm of an `else` inside a statement before the last throws its own case
+    inner = "data Inner(int I)\nint | Inner H(int i) => Inner(i)\n"
+    check(Verdict("{bad}{inner}G(1) else \{\n    Bad => \{\n        k = H(2) else \{\n            Inner => throw\n        }\n\n        print(k)\n    }\n}\n") == "ok true")
+    // the arm of a `void` case, and `else` where it takes one, took no case with a value
+    circle = "data Circle(int R)\ndata NotFound\nCircle | void | NotFound Find(int i) \{\n    return Circle(i)\n}\n\n"
+    check(Verdict("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        void => throw\n        NotFound => Circle(0)\n    }\n}\n\nprint(Get(1))\n") == "9 throw-needs-value")
+    check(Verdict("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        else => throw\n    }\n}\n\nprint(Get(1))\n") == "9 throw-needs-value")
+    check(Verdict("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        void => Circle(7)\n        else => throw\n    }\n}\n\nprint(Get(1).R)\n") == "ok true")
+}
+
+test "a bare throw throws the case its arm took: the arm's type, the cases else takes, or the union after else (O7)" {
+    okbad = "data Ok(int A)\ndata Bad(int B)\nOk | Bad F(int i) => Bad(i)\n"
+    typed = "{okbad}x = F(1) else \{\n    Bad => throw\n}\n\nprint(x.A)\n"
+    check(Writes(typed, "c\"Bad \{ B = \"") && !Writes(typed, "c\"Ok \{ A = \""))
+    check(Writes("{okbad}x = F(1) else \{\n    else => throw\n}\n\nprint(x.A)\n", "c\"Ok \{ A = \""))
+    three = "data Bad(int B)\ndata Worse(string W)\nint | Bad | Worse F(int i) => Bad(i)\n"
+    named = "{three}a = F(1) else \{\n    Bad => 7\n    else w => \{\n        print(\"left \{w}\")\n        throw\n    }\n}\n\nprint(a)\n"
+    check(Verdict(named) == "ok true" && Writes(named, "c\"Worse \{ W = \"") && !Writes(named, "c\"Bad \{ B = \""))
+    check(Writes("data Bad(int B)\ndata Worse(string W)\nvoid | Bad | Worse G(int i) \{\n    return Bad(i)\n}\n\nG(1) else \{\n    else => throw\n}\n", "%\"stage1.u.Bad|Worse\" = type"))
+    circle = "data Circle(int R)\ndata NotFound\nCircle | void | NotFound Find(int i) \{\n    return Circle(i)\n}\n\n"
+    check(!Writes("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        void => Circle(7)\n        else => throw\n    }\n}\n\nprint(Get(1).R)\n", "c\"Circle \{ R = \""))
+    // an `else` inside the arm's last statement leaves the arm its own case
+    outer = "data Bad(int B)\ndata Other(int O)\nvoid | Bad G(int i) \{\n    return Bad(i)\n}\n\nint | Other F(int i) => Other(i)\nG(1) else \{\n    Bad => \{\n        print(\"in\")\n        if (F(2) else \{ Other => 0 }) == 0 \{\n            throw\n        }\n    }\n}\n"
+    check(Writes(outer, "c\"Bad \{ B = \"") && !Writes(outer, "c\"Other \{ O = \""))
+}
+
+test "a change in an arm of else inside an expression is changed-while-held where the expression holds the value, and read where it holds another (M7)" {
+    find = "data NotFound\ndata B(string T)\nstring | NotFound Find(int id) \{\n    if id == 1 \{\n        return \"b\"\n    }\n\n    return NotFound\n}\n\nstring Same(string t) => t\nbool Has(string text, string needle) => text.Contains(needle)\nvoid | NotFound Check(int id) \{\n    return NotFound\n}\n\nn = 7\n"
+    arm = "    NotFound => \{\n        s = \"\{n}zz\"\n        Same(\"c\")\n    }\n"
+    check(Verdict("{find}mut s = \"\{n}abc\"\nfound = s.Contains(Find(2) else \{\n{arm}})\nprint(found)\nprint(s)\n") == "21 changed-while-held")
+    check(Verdict("{find}mut s = \"\{n}abc\"\nfound = Has(s, Find(2) else \{\n{arm}})\nprint(found)\nprint(s)\n") == "21 changed-while-held")
+    check(Verdict("{find}mut s = \"\{n}abc\"\nless = s < (Find(2) else \{\n{arm}})\nprint(less)\nprint(s)\n") == "21 changed-while-held")
+    check(Verdict("{find}mut s = \"\{n}abc\"\nk = Find(2) else \{\n{arm}}\nprint(k)\nprint(s)\n") == "ok true")
+    check(Verdict("{find}mut b = B(\"\{n}abc\")\nfound = b.T.StartsWith(Find(2) else \{\n    NotFound => \{\n        b.T = \"\{n}zz\"\n        Same(\"7\")\n    }\n})\nprint(found)\nprint(b.T)\n") == "21 changed-while-held")
+    // a field of no counted type on a path through a block: the path copies the block and lets go of the one the call borrowed
+    check(Verdict("{find}data End\ndata L(int V, L | End Rest)\nbool Big(L x, string t) => x.V > 1 && t == \"c\"\nmut l = L(n, End)\nfound = Big(l, Find(2) else \{\n    NotFound => \{\n        l.V = 2\n        Same(\"c\")\n    }\n})\nprint(found)\nprint(l.V)\n") == "24 changed-while-held")
+    check(Verdict("{find}data L(int V, int W)\nbool Big(L x, string t) => x.V > 1 && t == \"c\"\nmut l = L(n, 0)\nfound = Big(l, Find(2) else \{\n    NotFound => \{\n        l.V = 2\n        Same(\"c\")\n    }\n})\nprint(found)\nprint(l.V)\n") == "ok true")
+    // a `mut` argument changes its variable's list as an assignment does; one declared in the arm is the arm's own
+    fill = "void Fill(mut List<int> items) \{\n    items.Add(3)\n}\n"
+    check(Verdict("{find}{fill}mut xs = [n, 2]\nfound = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        Fill(mut xs)\n        Same(\"c\")\n    }\n})\nprint(found)\nprint(xs)\n") == "ok true")
+    check(Verdict("{find}{fill}bool Longer(List<int> a, string t) => a.Count > t.Bytes.Count\nmut xs = [n, 2]\nfound = Longer(xs, Find(2) else \{\n    NotFound => \{\n        Fill(mut xs)\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "25 changed-while-held")
+    check(Verdict("{find}{fill}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut ys = [n]\n        Fill(mut ys)\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "ok true")
+    check(Verdict("{find}mut k = n\nfound = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        k = 10\n        Same(\"c\")\n    }\n})\nprint(found)\nprint(k)\n") == "ok true")
+    check(Verdict("{find}mut xs = [\"\{n}a\"]\nfound = Has(xs[0], Find(2) else \{\n    NotFound => \{\n        xs.Clear()\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "21 changed-while-held")
+    check(Verdict("{find}mut xs = [\"\{n}a\"]\nfound = Has(xs[0], Find(2) else \{\n    NotFound => \{\n        xs[0] = \"\{n}zz\"\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "21 changed-while-held")
+    check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut ys = [\"\{n}a\"]\n        ys.Add(\"b\")\n        Same(ys[1])\n    }\n})\nprint(found)\n") == "ok true")
+    // a map's `Remove` changes it as a list's `Clear` does; one declared in the arm is the arm's own
+    check(Verdict("{find}mut m = Map<string, int>()\nm[\"a\"] = n\nfound = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        r = m.Remove(\"a\") ?? 0\n        Same(\"\{r}\")\n    }\n})\nprint(found)\nprint(m.Count)\n") == "ok true")
+    check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut k = Map<string, int>()\n        k[\"a\"] = n\n        r = k.Remove(\"a\") ?? 0\n        Same(\"\{r}\")\n    }\n})\nprint(found)\n") == "ok true")
+    check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut t = \"\{n}x\"\n        t = \"\{n}zz\"\n        Same(t)\n    }\n})\nprint(found)\n") == "ok true")
+    check(Verdict("{find}mut s = \"\{n}abc\"\nCheck(2) else \{\n    NotFound => \{\n        s = \"\{n}zz\"\n    }\n}\nprint(s)\n") == "ok true")
+    check(Verdict("{find}mut s = \"old\{n}\"\nless = s < (Find(2) else \{\n    NotFound => \{\n        print(\"arm\")\n        Same(\"zzz\")\n    }\n})\ns = \"new\{n}\"\nprint(s)\nprint(less)\n") == "ok true")
+}
+
+test "a change in an arm of a match or an else inside an arm of else is found as one in its block is (M7)" {
+    two = "data Bad(int N)\nint | Bad Read(int n) => n > 0 ? n : Bad(1)\nint Two(List<int> a, int b) => a[0] + b\nvoid F(int k) \{\n    mut xs = [1, 2]\n    r = Two(xs, Read(k) else \{\n        Bad b => \{\n"
+    ends = "            5\n        }\n    })\n    print(r)\n}\nF(0)\n"
+    check(Verdict("{two}            match k \{\n                0 => \{\n                    xs[0] = 7\n                }\n                else => print(\"no\")\n            }\n{ends}") == "10 changed-while-held")
+    check(Verdict("{two}            match k \{\n                0 => xs = [3]\n                else => print(\"no\")\n            }\n{ends}") == "9 changed-while-held")
+    check(Verdict("{two}            m = Read(0) else \{\n                Bad c => 4\n            }\n            print(m)\n{ends}") == "ok true")
+    check(Verdict("{two}            Read(0) else \{\n                Bad c => \{\n                    xs = [4]\n                    return\n                }\n            }\n{ends}") == "10 changed-while-held")
+    // in the value of an arm that stands with no block, on the header of a `for`
+    held = "List<int> | Bad Items(int n) => Bad(1)\nList<int> Take(mut List<int> a) \{\n    a.Add(1)\n    return [1]\n}\n{two}"
+    check(Verdict("{held}            for y in Items(0) else \{\n                Bad c => Take(mut xs)\n            } \{\n                print(y)\n            }\n{ends}") == "14 changed-while-held")
+    check(Verdict("{held}            for y in Items(0) else \{\n                Bad c => \{\n                    xs = [4]\n                    [1]\n                }\n            } \{\n                print(y)\n            }\n{ends}") == "15 changed-while-held")
+    check(Verdict("{held}            for y in Items(0) else \{\n                Bad c => [xs[1]]\n            } \{\n                print(y)\n            }\n{ends}") == "ok true")
+    // an expression of the arm's block, which holds nothing, inside the one that holds the list
+    drop = "int Drop(mut List<int> a) \{\n    a.Add(1)\n    return 1\n}\n{two}"
+    check(Verdict("{drop}            m = 1 + (Read(0) else \{\n                Bad c => Drop(mut xs)\n            })\n            print(m)\n{ends}") == "13 changed-while-held")
+}
+
+test "a change in an arm inside an expression reads what the expression holds: a list a call takes and a part of one, and no count, no copy, no function value and no other field (M7)" {
+    find = "data NotFound\nint | NotFound Find(int i) => i > 0 ? i : NotFound\nint Size(List<int> a, int b) => a.Count + b\n"
+    // each error stands at the line of the change in the arm, and a change of what the expression does not hold is none
+    check(Verdict("{find}mut xs = [1, 2]\nn = Size(xs, Find(0) else \{ NotFound => \{\n    xs.Clear()\n    5\n} })\nprint(n)\n") == "6 changed-while-held")
+    check(Verdict("{find}mut xs = [1, 2]\nn = Size(xs[0..1], Find(0) else \{ NotFound => \{\n    xs.Clear()\n    5\n} })\nprint(n)\n") == "6 changed-while-held")
+    check(Verdict("{find}mut xs = [1, 2]\nn = Size(xs, 0) + xs[0] + xs[0..1].Count + (Find(0) else \{ NotFound => \{\n    xs.Clear()\n    5\n} })\nprint(n)\n") == "ok true")
+    check(Verdict("{find}mut xs = [1, 2]\nn = Size([xs.Count, 2], Find(0) else \{ NotFound => \{\n    xs.Clear()\n    5\n} })\nprint(n)\n") == "ok true")
+    check(Verdict("{find}mut xs = [1, 2]\nmut ys = [5]\nxs.Add(Find(0) else \{ NotFound => \{\n    ys.Clear()\n    5\n} })\nprint(ys)\n") == "ok true")
+    // the list a method of its own changes, and one an arm inside the arm changes
+    check(Verdict("{find}mut xs = [1, 2]\nxs.Add(Find(0) else \{ NotFound => \{\n    xs.Clear()\n    5\n} })\nprint(xs)\n") == "6 changed-while-held")
+    check(Verdict("{find}mut xs = [1, 2]\nn = Size(xs, Find(0) else \{ NotFound => \{\n    k = 2 + (Find(-1) else \{ NotFound => \{\n        xs.Add(3)\n        xs.Count\n    } })\n    k * 2\n} })\nprint(n)\n") == "7 changed-while-held")
+    // a function value the call takes, which has a count of its own, and one that has run
+    taking = "{find}int Use((int) => int g, int v) => g(v)\nk = 3\nmut (int) => int f = x => x * k\n"
+    check(Verdict("{taking}n = Use(f, Find(0) else \{ NotFound => \{\n    f = x => x + 1\n    f(10)\n} })\nprint(n)\n") == "ok true")
+    check(Verdict("{taking}n = f(2) + (Find(0) else \{ NotFound => \{\n    f = x => x + 1\n    f(10)\n} })\nprint(n)\n") == "ok true")
+    // one field of a value beside another
+    held = "data B(string T, List<int> Xs)\nbool Has(string w, int v) => w.Bytes.Count > v\nmut one = B(\"a\{1}\", [1, 2])\n"
+    check(Verdict("{find}{held}n = Has(one.T, Find(0) else \{ NotFound => \{\n    one.Xs.Add(4)\n    one.Xs[0]\n} })\nprint(n)\n") == "ok true")
+    check(Verdict("{find}{held}n = Has(one.T, Find(0) else \{ NotFound => \{\n    one.T = \"q\"\n    one.Xs[0]\n} })\nprint(n)\n") == "8 changed-while-held")
+    // a list that may be `null`, whose count is read before the arm, and one that a call takes after `??`
+    check(Verdict("{find}mut List<int>? xs = [3]\nn = (xs?.Count ?? 0) + (Find(0) else \{ NotFound => \{\n    xs = null\n    2\n} })\nprint(n)\n") == "ok true")
+    check(Verdict("{find}mut List<int>? xs = [3]\nn = Size(xs ?? [1], Find(0) else \{ NotFound => \{\n    xs = null\n    2\n} })\nprint(n)\n") == "6 changed-while-held")
+    // in a copy of a generic function the change is not read
+    check(Verdict("{find}T Twice<T>(T v, int i) \{\n    mut xs = [v]\n    n = xs.Count + (Find(i) else \{ NotFound => \{\n        xs.Add(v)\n        xs.Count\n    } })\n    print(n)\n    return xs[0]\n}\nprint(Twice(\"a\", 0))\n") == "7 not supported")
+}
+
+test "a change of a value the expression around it holds is changed-while-held (M7)" {
+    // the list or the map a member's target names: an argument, a call's argument in it and a hole
+    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\nprint(xs)\n") == "2 changed-while-held")
+    check(Verdict("int Id(int n) => n\nmut xs = [1, 2, 3]\nprint(xs.Contains(Id(xs.RemoveAt(0))))\nprint(xs)\n") == "3 changed-while-held")
+    check(Verdict("mut xs = [\"a\", \"b\"]\nprint(xs.Contains(\"\{xs.RemoveAt(0)}\"))\nprint(xs)\n") == "2 changed-while-held")
+    check(Verdict("mut xs = [1, 2, 3]\nxs.Add(xs.RemoveAt(0))\nprint(xs)\n") == "2 changed-while-held")
+    check(Verdict("mut m = Map<int, int>()\nm[1] = 1\nprint(m.ContainsKey(m.Remove(1) ?? 0))\nprint(m.Count)\n") == "3 changed-while-held")
+    // another argument of the call, a lambda, an item, and either side of `??`, of a conditional and of an arm
+    two = "int Two(List<int> a, int b) => a.Count + b\nint Drop(mut List<int> a) => a.RemoveAt(0)\nmut p = [1, 2]\n"
+    check(Verdict("{two}print(Two(p, p.RemoveAt(0)))\n") == "4 changed-while-held")
+    check(Verdict("{two}List<int>? None() => null\nprint(Two(None() ?? p, Drop(mut p)))\n") == "5 changed-while-held")
+    check(Verdict("{two}print(Two(p.Count > 1 ? p : [3], Drop(mut p)))\n") == "4 changed-while-held")
+    check(Verdict("{two}print(Two(match p.Count \{\n    2 => p\n    else => [3]\n}, Drop(mut p)))\n") == "7 changed-while-held")
+    check(Verdict("int Two(List<int> a, int b) => a.Count + b\nint Gone(mut List<int>? a) \{\n    a = null\n    return 1\n}\nmut List<int>? q = [1, 2]\nprint(Two(q ?? [3], Gone(mut q)))\n") == "7 changed-while-held")
+    check(Verdict("{two}q = [3]\nprint(Two(p.Count > 5 ? q : p, Drop(mut p)))\n") == "5 changed-while-held")
+    check(Verdict("int Pick((int) => int g, int n) => g(n)\nmut p = [1, 2]\nprint(Pick(k => k + p.Count, p.RemoveAt(0)))\n") == "3 changed-while-held")
+    check(Verdict("int Cut(mut List<string> all, string s) \{\n    all.Clear()\n    return s.Bytes.Count\n}\nmut p = [\"a\"]\nprint(Cut(mut p, p[0]))\n") == "6 changed-while-held")
+    check(Verdict("int Cut(string s, mut List<string> all) => s.Bytes.Count + all.Count\nmut p = [\"a\"]\nprint(Cut(p[0], mut p))\n") == "3 changed-while-held")
+    // the subject of a `match`, the header of a `for`, a field's value and what a `throw` throws
+    check(Verdict("{two}match Two(p, p.RemoveAt(0)) \{\n    2 => print(1)\n    else => print(2)\n}\n") == "4 changed-while-held")
+    check(Verdict("{two}for i in 0..<Two(p, p.RemoveAt(0)) \{\n    print(i)\n}\n") == "4 changed-while-held")
+    check(Verdict("class C(mut int N)\n{two}c = C(1)\nc.N = Two(p, p.RemoveAt(0))\nprint(c.N)\n") == "6 changed-while-held")
+    check(Verdict("{two}if p.Count > 0 \{\n    throw \"\{Two(p, p.RemoveAt(0))}\"\n}\n") == "5 changed-while-held")
+    // E2 pins the id and the line; the text is held only to name the variable, the change and the type
+    named = ErrorText("{two}print(Two(p, p.RemoveAt(0)))\n")
+    check(named.Contains("`p`") && named.Contains("`RemoveAt`") && named.Contains("`List<int>`"))
+    // a variable without `mut` gives the change's own error
+    check(Verdict("xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\n") == "2 mut-required")
+}
+
+test "a change of a value the expression around it copied, made anew or reads after it is read (M7)" {
+    two = "int Two(List<int> a, int b) => a.Count + b\nint Drop(mut List<int> a) => a.RemoveAt(0)\nmut p = [1, 2]\n"
+    check(Verdict("{two}print(p[0] + Drop(mut p))\n") == "ok true")
+    check(Verdict("{two}print(\"\{p} \{Drop(mut p)} \{p}\")\n") == "ok true")
+    check(Verdict("{two}print([Drop(mut p), p.Count, p[0]])\n") == "ok true")
+    check(Verdict("{two}mut q = [3]\nprint(Two(p, Drop(mut q)) + Drop(mut p))\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1), P(2)]\nprint(xs[0].Plus(xs.RemoveAt(0).N))\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("data P(int N, string S) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1, \"a\"), P(2, \"b\")]\nprint(xs[0].Plus(xs.RemoveAt(0).N))\nprint(xs.Count)\n") == "5 changed-while-held")
+    // a union and an enum of plain values, and a value whose derived type holds a string
+    check(Verdict("bool Turn(mut int | bool it) \{\n    it = true\n    return true\n}\nstring Show(int | bool a, bool b) => \"\{a} \{b}\"\nmut int | bool c = 4\nprint(Show(c, Turn(mut c)))\n") == "ok true")
+    check(Verdict("bool Turn(mut int | string it) \{\n    it = 1\n    return true\n}\nstring Show(int | string a, bool b) => \"\{a} \{b}\"\nmut int | string c = 4\nprint(Show(c, Turn(mut c)))\n") == "7 changed-while-held")
+    check(Verdict("enum Mode \{ Low, High }\nint Turn(mut Mode it) \{\n    it = Mode.High\n    return 1\n}\nstring Show(Mode a, int b) => \"\{a} \{b}\"\nmut m = Mode.Low\nprint(Show(m, Turn(mut m)))\n") == "ok true")
+    check(Verdict("data A(int X)\ndata B(string S) : A\nint Turn(mut A it) \{\n    it = A(1)\n    return 1\n}\nstring Show(A a, int b) => \"\{a} \{b}\"\nmut m = A(2)\nprint(Show(m, Turn(mut m)))\nprint(B(1, \"x\"))\n") == "9 changed-while-held")
+    // a value that may be `null` is copied where the type beside the `null` is, alone or in a `data` value, and one a test shows not null (N3)
+    turn = "int Turn(mut int? it) \{\n    it = 5\n    return 5\n}\n"
+    check(Verdict("{turn}mut int? c = null\nprint(c == Turn(mut c))\n") == "ok true")
+    check(Verdict("{turn}mut int? c = 4\nprint(c == Turn(mut c))\n") == "ok true")
+    check(Verdict("data N(int? A)\n{turn}bool Same(N a, int b) => a.A == b\nmut n = N(3)\nprint(Same(n, Turn(mut n.A)))\n") == "ok true")
+    name = "string Name(mut string? it) \{\n    it = \"b\"\n    return \"c\"\n}\nbool Same(string? a, string b) => a == b\n"
+    check(Verdict("{name}mut string? s = \"a\"\nprint(Same(s, Name(mut s)))\n") == "7 changed-while-held")
+    // the value a statement writes into the place the change reaches is found before the place
+    check(Verdict("mut xs = [1, 2, 3]\nxs[0] = xs.RemoveAt(2)\nxs[xs.RemoveAt(1) - 2] = xs[0]\nprint(xs)\n") == "ok true")
+    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.Count))\nx = xs.RemoveAt(0)\nprint(xs.Contains(x))\n") == "ok true")
+    check(Verdict("mut xs = [1, 2, 3]\nmut ys = [1, 2, 3]\nprint(xs.Contains(ys.RemoveAt(0)))\nprint(ys)\n") == "ok true")
+}
+
+test "a change of what a chain starts from is refused, and one of another value is read (M7, N5)" {
+    check(Verdict("class Bag(mut List<int> Items)\nmut List<Bag?> bs = [Bag([1, 2]), Bag([3])]\nprint(bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0) ?? false)\n") == "3 changed-while-held")
+    check(Verdict("mut List<List<int>?> ls = [[1, 2], [3]]\nprint(ls[0]?[ls.RemoveAt(1)?.Count ?? 0] ?? 0)\n") == "2 changed-while-held")
+    check(Verdict("class Bag(mut List<int> Items)\nmut List<Bag?> bs = [Bag([1, 2])]\nmut ms = [2]\nprint(bs[0]?.Items.Contains(ms.RemoveAt(0)) ?? false)\n") == "ok true")
+    check(Verdict("mut List<List<int>?> ls = [[1, 2], [3]]\nmut ms = [5]\nprint(ls[0]?[ms.RemoveAt(0) - 4] ?? 0)\n") == "ok true")
+    // a chain that starts at an entry of a map: a method of the entry's class is refused, and a list a field of the entry holds, which
+    // the C# compiler reads, is not supported
+    check(Verdict("class Bag(mut List<int> Items) \{\n    pub bool Has(int n) => Items.Contains(n)\n}\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nprint(m[\"a\"]?.Has(m.Remove(\"a\")?.Items.Count ?? 0) ?? false)\n") == "6 changed-while-held")
+    check(Verdict("class Bag(mut List<int> Items)\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nprint(m[\"a\"]?.Items.Contains(m.Remove(\"a\")?.Items.Count ?? 0) ?? false)\n") == "4 not supported")
+    check(Verdict("class Bag(mut List<int> Items)\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nmut n = Map<string, int>()\nprint(m[\"a\"]?.Items.Contains(n.Remove(\"b\") ?? 2) ?? false)\n") == "ok true")
+}
+
+test "a path of fields stands after `mut`, and two of one value where neither is a part of the other (M7)" {
+    set = "data In(int A, int B)\ndata P(In I, List<string> L, List<string> M, P? Rest)\nvoid One(mut int a) \{\n    a = 1\n}\nvoid Two(mut int a, mut int b) \{\n    a = 1\n    b = 2\n}\nvoid Add(mut List<string> to) \{\n    to.Add(\"x\")\n}\nvoid Whole(mut P a, mut int b) \{\n    b = 3\n}\nmut p = P(In(1, 2), [\"a\"], [\"b\"], null)\n"
+    check(Verdict("{set}One(mut p.I.A)\nAdd(mut p.L)\nTwo(mut p.I.A, mut p.I.B)\nprint(p)\n") == "ok true")
+    check(Verdict("{set}Two(mut p.I.A, mut p.I.A)\nprint(p)\n") == "17 mut-at-call")
+    check(Verdict("{set}Whole(mut p, mut p.I.A)\nprint(p)\n") == "17 mut-at-call")
+    check(Verdict("{set}q = p\nOne(mut q.I.A)\nprint(q)\n") == "18 mut-required")
+    check(Verdict("{set}One(mut p.L.Count)\nprint(p)\n") == "17 mut-at-call")
+    check(Verdict("{set}Add(mut p.I.A)\nprint(p)\n") == "17 type-mismatch")
+    // a block another value may hold is copied where it is held twice, and a plain value changes in its place
+    check(Writes("{set}One(mut p.I.A)\nprint(p)\n", " @\"stage1.own.") && !Writes("data In(int A, int B)\nvoid One(mut int a) \{\n    a = 1\n}\nmut p = In(1, 2)\nOne(mut p.A)\nprint(p)\n", " @\"stage1.own."))
+    // a path held while it, a part of it or the value it is in changes, and another path of the value
+    held = "{set}int Drop(mut List<string> a) \{\n    a.Clear()\n    return 1\n}\nint Seen(List<string> a, int b) => a.Count + b\n"
+    check(Verdict("{held}print(Seen(p.L, Drop(mut p.L)))\n") == "22 changed-while-held")
+    check(Verdict("{held}print(Seen(p.L, Drop(mut p.M)))\n") == "ok true")
+    // through an instance and through a value that may be `null`
+    check(Verdict("data In(int A)\nclass C(mut In I)\nvoid One(mut int a) \{\n    a = 1\n}\nc = C(In(1))\nOne(mut c.I.A)\nprint(c.I)\n") == "7 not supported")
+    check(Verdict("{set}if p.Rest != null \{\n    One(mut p.Rest.I.A)\n}\nprint(p)\n") == "ok true" && Verdict("{set}One(mut p.Rest.I.A)\nprint(p)\n") == "17 nullable-unchecked")
+    // a test of the path holds no more once the call has it
+    check(Verdict("data N(int? A)\nvoid Clear(mut int? it) \{\n    it = null\n}\nint Plus(int a) => a + 1\nmut n = N(3)\nif n.A != null \{\n    print(Plus(n.A))\n    Clear(mut n.A)\n}\nprint(n)\n") == "ok true")
+    check(Verdict("data N(int? A)\nvoid Clear(mut int? it) \{\n    it = null\n}\nint Plus(int a) => a + 1\nmut n = N(3)\nif n.A != null \{\n    Clear(mut n.A)\n    print(Plus(n.A))\n}\nprint(n)\n") == "9 nullable-unchecked")
+    // a comparison shows nothing of a path its own call changed after it was read, and shows one it changed before
+    clear = "int Clear(mut int? it) \{\n    it = null\n    return 4\n}\nint Plus(int a) => a + 1\nmut int? c = 4\nmut int? d = 4\n"
+    check(Verdict("{clear}if c == Clear(mut c) \{\n    int q = c\n    print(q + (d ?? 0))\n}\n") == "9 nullable-unchecked")
+    check(Verdict("{clear}if Clear(mut c) == c \{\n    int q = c\n    print(q + (d ?? 0))\n}\n") == "ok true")
+    check(Verdict("{clear}if c == Clear(mut d) \{\n    int q = c\n    print(q + (d ?? 0))\n}\n") == "ok true")
+    // R3: a `weak` place is read as the strong value, which is no `weak` one
+    drop = "class Box(int N)\ndata Link(weak Box? To)\nvoid Drop(mut weak Box? x) \{\n    x = null\n}\nb = Box(1)\n"
+    check(Verdict("{drop}mut l = Link(b)\nDrop(mut l.To)\nprint(b.N)\n") == "8 type-mismatch")
+    check(Verdict("{drop}mut weak Box? w = b\nDrop(mut w)\nprint(b.N)\n") == "8 type-mismatch")
+}
+
+test "the first error of a file by its line is its verdict, beside an unread variable and a function whose end is reached (E1, V5, F3)" {
+    check(Verdict("x = 1\nprint(y)\n") == "2 unknown-name")
+    check(Verdict("x = 5\nprint(x / 0)\nz = 1\n") == "2 constant-divide-by-zero")
+    check(Verdict("int a = \"x\"\n") == "1 type-mismatch")
+    check(Verdict("int a = \"x\"\nprint(a)\n") == "1 type-mismatch")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    print(y)\n}\n") == "2 missing-return")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    k = 2\n}\n") == "2 missing-return")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    mut k = 1\n    k = 2\n}\n") == "2 missing-return")
+    check(Verdict("print(F())\nprint(G())\n\nint F() \{\n    tmp = 1\n    return \"x\"\n}\n\nint G() \{\n    tmp = 2\n    return tmp\n}\n") == "6 type-mismatch")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    return n\n}\nprint(y)\n") == "5 unknown-name")
+}
+
+test "an argument of another type is named before the case that a call among the arguments leaves the code by (F13, T1, O9, issue 45)" {
+    head = "data NotFound\nint | NotFound Find(int id) => id == 1 ? 10 : NotFound\nvoid Show(string v) \{\n    print(v)\n}\nclass Shop(string Name) \{\n    pub void Take(string v) \{\n        print(v)\n    }\n}\nvoid Two(int a, string b) \{\n    print(a)\n}\nvoid Small(byte v, string s) \{\n    print(v)\n}\n"
+    check(Verdict("{head}Show(Find(1))\n") == "17 type-mismatch")
+    check(Verdict("{head}Show(Find(Find(1)))\n") == "17 type-mismatch")
+    check(Verdict("{head}Two(Find(1), Find(2))\n") == "17 type-mismatch")
+    check(Verdict("{head}Two(Find(1) + 1, 3)\n") == "17 type-mismatch")
+    check(Verdict("{head}Small(3, Find(1))\n") == "17 type-mismatch")
+    check(Verdict("{head}Small(Find(1), \"a\")\n") == "17 narrowing-conversion")
+    check(Verdict("{head}print(Shop(Find(1)).Name)\n") == "17 type-mismatch")
+    check(Verdict("{head}Shop(\"a\").Take(Find(1))\n") == "17 type-mismatch")
+    check(Verdict("{head}(string) => int f = s => 1\nprint(f(Find(1)))\n") == "18 type-mismatch")
+    check(Verdict("{head}List<string> xs = [Find(1)]\nprint(xs.Count)\n") == "17 type-mismatch")
+    // where nothing else is wrong, and at a place that is no argument, it is the case
+    check(Verdict("{head}Two(Find(1), \"a\")\n") == "17 unlisted-case")
+    check(Verdict("{head}Small(300, \"a\")\n") == "17 constant-overflow")
+    check(Verdict("{head}string found = Find(1)\nprint(found)\n") == "17 unlisted-case")
+    // so it is of a call whose success is `void`, which no parameter takes
+    check(Verdict("{head}void | NotFound Look() \{\n}\nShow(Look())\n") == "19 unlisted-case")
+}
+
+test "a call's cases beside its success leave the function, listed in its result, else unlisted-case" {
+    bad = "data Bad(string Why)\nint | Bad Parse(string s) \{\n    if s == \"1\" \{\n        return 1\n    }\n\n    return Bad(\"no\")\n}\n"
+    check(Verdict("{bad}x = Parse(\"1\")\nprint(x)\n") == "9 unlisted-case")
+    check(Verdict("{bad}print(Parse(\"1\"))\n") == "9 unlisted-case")
+    check(Verdict("{bad}int | Bad x = Parse(\"1\")\nprint(x)\n") == "ok true")
+    check(Verdict("{bad}int Twice() => Parse(\"1\") * 2\nprint(1)\n") == "9 unlisted-case")
+    check(Verdict("{bad}int | Bad Twice() => Parse(\"1\") * 2\nmatch Twice() \{\n    int n => print(n)\n    Bad b => print(b.Why)\n}\n") == "ok true")
+    check(Verdict("{bad}void | Bad Show() \{\n    print(Parse(\"x\"))\n}\nmatch Show() \{\n    void => print(1)\n    Bad b => print(b)\n}\n") == "ok true")
+}

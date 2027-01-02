@@ -1,0 +1,668 @@
+// ---- the type of the field with an attribute, `V.FieldType<KeyAttribute>` (T33, D25) -----------------------------------------------------
+
+// T33, D25: `V.FieldType<KeyAttribute>` is the type of the one field of `V` with the attribute, as Rust's associated type. Where `V` has a type, it is
+// the type of that field (TypeOfMarked), read where the declaration of `V` is not settled too, since a field may name the type that asks. On the
+// text of generic code, where `V` stands for itself, it is a type nothing is known of, as a type parameter is one (Generics), of the name
+// `V FieldType KeyAttribute`, which no file writes, no name of a type holding a space (TypeOnText). A type without one such field has no such type:
+// an error where a type is written or made that needs it, `Ref<Note>`, and in a copy of generic code at the call outside every copy (AtTheType). A
+// function that names one with its own type parameter is checked in its copies alone, as one that reads its type (FieldReaders).
+
+// A field with an attribute, and the type that declares it, with its type arguments.
+data MarkedAt(string Of, string Field)
+
+bool IsFieldTyped(string name) => Stem(name).EndsWith(".FieldType")
+
+// The parts of a written type that are the type of a marked field each, `V.FieldType<KeyAttribute>` of `List<V.FieldType<KeyAttribute>>`.
+List<string> FieldTypesIn(string written) {
+    mut found = List<string>()
+    if !written.Contains(".FieldType<") {
+        return found
+    }
+
+    bytes = written.Bytes
+    parts = written.Split(".FieldType<")
+    mut at = 0
+    for i in 0..<parts.Count - 1 {
+        at = at + parts[i].Bytes.Count
+        mut from = at
+        while from > 0 && (IsLetter(bytes[from - 1]) || IsDigit(bytes[from - 1]) || bytes[from - 1] >= 128) {
+            from = from - 1
+        }
+
+        mut open = 1
+        mut end = at + 11
+        while open > 0 && end < bytes.Count {
+            if bytes[end] == 60 {
+                open = open + 1
+            } else if bytes[end] == 62 {
+                open = open - 1
+            }
+
+            end = end + 1
+        }
+
+        found.Add(written.Substring(from, end - from))
+        at = at + 11
+    }
+
+    return found
+}
+
+// The name a message gives a type that holds that of a field on the text of generic code, `V.FieldType<KeyAttribute>` (TypeOnText).
+string WithFieldTypes(string name) {
+    if !name.Contains(" FieldType ") {
+        return name
+    }
+
+    parts = name.Split(" FieldType ")
+    mut shown = parts[0]
+    for i in 1..<parts.Count {
+        bytes = parts[i].Bytes
+        mut end = 0
+        while end < bytes.Count && (IsLetter(bytes[end]) || IsDigit(bytes[end]) || bytes[end] >= 128) {
+            end = end + 1
+        }
+
+        shown = "{shown}.FieldType<{parts[i].Substring(0, end)}>{After(parts[i], end)}"
+    }
+
+    return shown
+}
+
+// T33: the type `V.FieldType<A>` names, `V` a type parameter with the type the code around gives it.
+Type | Fail FieldTypeNamed(Emit e, string name, int line) {
+    of = Stem(name).Split(".")[0]
+    if !e.Bound.ContainsKey(of) || ConstantType(e, of) != "" {
+        return Unsupported(line, "a dotted name as a type, `{Stem(name)}`, but `f.Type` of a loop over `T.Fields` or `T.Cases`, and `T.Item`, `T.Key`, `T.Value`, `T.Inner` and `T.FieldType<A>` of a type parameter (T33)")
+    }
+
+    written = name.Contains("<") ? WrittenTypes(name) : List<string>()
+    if written.Count != 1 {
+        return Fail(line, "syntax", "`{of}.FieldType` takes the type of one attribute, `{of}.FieldType<KeyAttribute>` (T33, D25)")
+    }
+
+    mark = Resolve(e, WordType(written[0]), line)
+    OfAttribute(e, mark, line)
+    given = KeyType(e, e.Bound[of] ?? "")
+    if e.Opaque.ContainsKey(TypeName(given)) {
+        return TypeOnText(e, TypeName(given), TypeName(mark))
+    }
+
+    held = MarkedFields(e, given, TypeName(mark))
+    if held.Count == 1 {
+        return TypeOfMarked(e, held[0])
+    }
+
+    if !e.Fielded {
+        Attributes(e) // an attribute that names no type is the error, not the field that seems to have none
+    }
+
+    needed = e.Forming.Count > 0 ? Written(WordType(e.Forming[e.Forming.Count - 1])) : "{of}.FieldType"
+    return AtTheType(e, NoFieldTyped(e, given, TypeName(mark), held.Count, needed), line)
+}
+
+// D25: the fields of a `data` type with an attribute that is of the type `mark` or of one derived from it, those a base gives among them (D6); none
+// for any other type.
+List<MarkedAt> MarkedFields(Emit e, Type type, string mark) {
+    mut found = List<MarkedAt>()
+    mut at = HoldsFields(e, type) ? TypeName(type) : ""
+    while at != "" {
+        for t in e.Asides.Tags {
+            name = "{t.Id}{AttributeBase()}"
+            mut known = false
+            for m in found {
+                known = known || m.Field == t.Field
+            }
+
+            if !known && t.Owner == Stem(at) && e.RecordAt.ContainsKey(name) && DerivesFrom(e, name, mark) {
+                found.Add(MarkedAt(at, t.Field))
+            }
+        }
+
+        at = TheRecord(e, at).Kin.Base
+    }
+
+    return found
+}
+
+bool HoldsFields(Emit e, Type type) => IsData(type) && e.RecordAt.ContainsKey(TypeName(type)) && !TheRecord(e, TypeName(type)).Class
+
+// The type of a marked field, read where its declaration writes it: the declarations may not have come to it, and it may name the type that asks.
+Type | Fail TypeOfMarked(Emit e, MarkedAt m) {
+    outer = e.Bound
+    mut bound = Map<string, string>()
+    mut type = NoType()
+    mut line = 0
+    if m.Of.EndsWith(">") && IsGeneric(e, m.Of) {
+        g = e.Generics[e.GenericAt[Stem(m.Of)] ?? 0]
+        bound = BoundIn(g, m.Of)
+        for p in g.Of.Params {
+            if p.Id == m.Field {
+                type = p.Type
+                line = p.Line
+            }
+        }
+    } else {
+        r = TheRecord(e, m.Of)
+        f = r.Fields[FieldIndex(r, m.Field)]
+        type = f.Type
+        line = f.Line
+    }
+
+    e.Bound = bound
+    read = Resolve(e, type, line) else {
+        Fail x => {
+            e.Bound = outer
+            return x.Line == 0 ? x with { Line = line } : x // the field's own type has the error, not the one that asks for it
+        }
+    }
+    e.Bound = outer
+    return read
+}
+
+// T33: the type of a field on the text of generic code: it crosses where the type parameter's limit says that its type does (U12).
+Type TypeOnText(Emit e, string of, string mark) {
+    name = "{of} FieldType {mark}"
+    if !e.RecordAt.ContainsKey(name) {
+        e.RecordAt[name] = e.Records.Count
+        e.Opaque[name] = 1
+        e.Records.Add(Record(0, name, List<Field>(), true, List<string>(), NoKin()))
+    }
+
+    if e.CountAt.ContainsKey("crosses {of}") {
+        e.CountAt["crosses {name}"] = 1
+    }
+
+    return RecordType(name)
+}
+
+// T33, D25: why a type has no one field with the attribute, as the error of the type `needed`, whose field takes that field's type; its line is what
+// writes that type (AtTheType).
+Fail NoFieldTyped(Emit e, Type of, string mark, int count, string needed) {
+    word = mark != AttributeBase() && mark.EndsWith(AttributeBase()) ? mark.Substring(0, mark.Bytes.Count - AttributeBase().Bytes.Count) : mark
+    if !HoldsFields(e, of) {
+        return Fail(0, "kind-not-read", "`{Written(of)}` has no fields, and `{needed}` takes the type of the field of a `data` type with `[{word}]` (T33, D25)")
+    }
+
+    if count == 0 {
+        return Fail(0, "type-mismatch", "`{Written(of)}` has no field with `[{word}]`, whose type `{needed}` takes (T33, D25)")
+    }
+
+    return Fail(0, "type-mismatch", "`{Written(of)}` has {count} fields with `[{word}]`, and `{needed}` takes the type of the one that has it (T33, D25)")
+}
+
+// T33: an error of NoFieldTyped where the type is written or made: while the fields of a type are read it has no line, and the outermost of the types
+// that ask for each other gives it one (Instance); in a copy it is told at the call outside every copy, with the copy that call makes.
+Fail AtTheType(Emit e, Fail x, int line) {
+    if x.Line != 0 || e.Forming.Count > 0 {
+        return x
+    }
+
+    if !e.Bound.ContainsKey("0 copy") {
+        return x with { Line = line }
+    }
+
+    copy = ThisCopy(e)
+    return Fail(copy.Line, x.Id, "`{WrittenCopy(Outermost(e, copy).Of.Id)}`: {x.Text}")
+}
+
+// Whether an error is one of NoFieldTyped.
+bool OfFieldType(Fail x) => (x.Id == "type-mismatch" || x.Id == "kind-not-read") && x.Text.EndsWith("(T33, D25)")
+
+// T33: an error of NoFieldTyped in the signature of a function for the types of a call is the call's, with the copy the call makes, or the one that the
+// call outside every copy makes (AskedAt); `id` is the function's name with these types.
+Fail AtTheCall(Emit e, Function f, string id, Fail x) {
+    mut own = x.Line == f.Line
+    for p in f.Params {
+        own = own || x.Line == p.Line
+    }
+
+    if !own || !OfFieldType(x) {
+        return x
+    }
+
+    made = e.Bound.ContainsKey("0 copy") ? Outermost(e, ThisCopy(e)).Of.Id : id
+    return Fail(e.Asides.Line, x.Id, "`{WrittenCopy(made)}`: {x.Text}")
+}
+
+// ---- which generic code reads the type of a field --------------------------------------------------------------------------------------------
+
+// T33: marks among the words of generic code, one for each type with type arguments it writes that names a type parameter among them, `0 of 12 Ref`,
+// with its line, one for each `Table.Uses`, `0 uses 12 Table`, and one for each `V.FieldType<A>`, `0 mark 12 V A`, with `-` where it takes no type
+// argument; those in the holes of a string are among them. No word of a file holds a space.
+List<string> | Fail TypesWritten(List<Token> tokens, int from, int to, List<string> types) {
+    mut marks = List<string>()
+    for i in from..<to {
+        t = tokens[i]
+        if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    inner = Lex(p.Text, p.Line)
+                    marks.AddRange(TypesWritten(inner, 0, inner.Count, types))
+                }
+            }
+        }
+
+        if IsCapital(t) && i + 1 < to && IsSign(tokens[i + 1], "<") && NamesInside(tokens, i + 1, to, types) {
+            marks.Add("0 of {t.Line} {t.Text}")
+        }
+
+        if IsCapital(t) && i + 2 < to && IsSign(tokens[i + 1], ".") && IsWord(tokens[i + 2], "Uses") {
+            marks.Add("0 uses {t.Line} {t.Text}") // `Table.Uses` (UsesNamed)
+        }
+
+        if IsCapital(t) && Has(types, t.Text) && i + 3 < to && IsSign(tokens[i + 1], ".") && IsWord(tokens[i + 2], "FieldType") {
+            if !IsSign(tokens[i + 3], "<") {
+                marks.Add("0 mark {t.Line} {t.Text} -")
+            } else if i + 5 < to && IsCapital(tokens[i + 4]) && (IsSign(tokens[i + 5], ">") || IsSign(tokens[i + 5], ">>")) {
+                marks.Add("0 mark {t.Line} {t.Text} {tokens[i + 4].Text}")
+            }
+        }
+    }
+
+    return marks
+}
+
+// Whether the type arguments that open at the token name one of the type parameters.
+bool NamesInside(List<Token> tokens, int start, int to, List<string> types) {
+    mut open = 0
+    mut named = false
+    for i in start..<to {
+        t = tokens[i]
+        if IsSign(t, "<") || IsSign(t, "(") {
+            open = open + 1
+        } else if IsSign(t, ">") || IsSign(t, ")") {
+            open = open - 1
+        } else if IsSign(t, ">>") {
+            open = open - 2
+        } else if t.Kind == Tk.Word {
+            named = named || Has(types, t.Text)
+        } else if !(IsSign(t, ",") || IsSign(t, ".") || IsSign(t, "?") || IsSign(t, "|") || IsSign(t, "*") || IsSign(t, "=>")) {
+            return false // a comparison
+        }
+
+        if open <= 0 {
+            return named
+        }
+    }
+
+    return false
+}
+
+// T33: marks each generic `data` type with a field that is or holds the type of a marked field, its own or that of another such type it holds.
+void FieldsAsked(Emit e) {
+    mut changed = true
+    while changed {
+        changed = false
+        for g in e.Generics {
+            if !g.Data || IsClassTemplate(g) || AsksFields(e, g.Of.Id) {
+                continue
+            }
+
+            mut asks = false
+            for p in g.Of.Params {
+                written = TypeName(p.Type)
+                asks = asks || written.Contains(".FieldType<")
+                for other in e.Generics {
+                    asks = asks || (AsksFields(e, other.Of.Id) && NamesType(written, other.Of.Id))
+                }
+            }
+
+            if asks {
+                e.CountAt["asks fields {g.Of.Id}"] = 1
+                changed = true
+            }
+        }
+    }
+}
+
+bool AsksFields(Emit e, string id) => e.CountAt.ContainsKey("asks fields {id}")
+
+// T33: a generic function whose text names such a type with a type parameter among its type arguments, or asks for the uses of a type, is checked in
+// its copies alone, as the C# checker's `NameInText` and `ReadsTypes` mark it. A generic class is checked once for all its types, so neither
+// compiler reads one there.
+void | Fail FieldReaders(Emit e) {
+    for i in 0..<e.Generics.Count {
+        g = e.Generics[i]
+        for word in g.Words {
+            if word.StartsWith("0 mark ") && !IsClassTemplate(g) {
+                MarkRead(e, word.Split(" "))
+            }
+
+            uses = word.StartsWith("0 uses ")
+            if !uses && !word.StartsWith("0 of ") {
+                continue
+            }
+
+            named = word.Split(" ")[3]
+            if uses ? IsClassTemplate(g) || !NamesGenericData(e, named) : !AsksFields(e, named) {
+                continue
+            }
+
+            if IsClassTemplate(g) {
+                kind = g.Whole.Kin.Actor ? "actor" : "class"
+                line = int.Parse(word.Split(" ")[2]) else { ParseError p => g.Of.Line }
+                return Unsupported(line, "`{named}<...>` in the generic {kind} `{g.Of.Id}`, whose text is checked once for all its types (T33, T19)")
+            }
+
+            if !g.Data && !g.Reads && !IsTemplate(g.Of) {
+                e.Generics[i] = g with { Reads = true }
+            }
+        }
+    }
+}
+
+// T33, D25: the attribute of a `V.FieldType<A>` in the text of a function is one where nothing calls the function too, whose body is read in its copies.
+void | Fail MarkRead(Emit e, List<string> parts) {
+    line = int.Parse(parts[2]) else { ParseError p => 0 }
+    if parts[4] == "-" {
+        return Fail(line, "syntax", "`{parts[3]}.FieldType` takes the type of one attribute, `{parts[3]}.FieldType<KeyAttribute>` (T33, D25)")
+    }
+
+    OfAttribute(e, Resolve(e, WordType(parts[4]), line), line)
+}
+
+// ---- a field whose type needs itself -----------------------------------------------------------------------------------------------------------
+
+// T33: a field that takes the type of a field which holds the type that takes it, `data Own([Key] Ref<Own> Id)`, has no last type: said at the first
+// type that a declaration writes and that leads there.
+void | Fail FieldCircles(Emit e) {
+    FieldsAsked(e)
+    mut asked = false
+    for g in e.Generics {
+        asked = asked || AsksFields(e, g.Of.Id)
+    }
+
+    if !asked {
+        return
+    }
+
+    mut seen = Map<string, int>()
+    for i in 0..<e.Records.Count {
+        r = e.Records[i]
+        if r.Id.Contains("<") || r.Id.Contains(" ") {
+            continue // an instance, whose type a declaration writes, and a name on the text of generic code
+        }
+
+        for f in r.Fields {
+            CircleIn(e, f.Type, f.Line, mut seen)
+        }
+    }
+}
+
+// The circle that a written type leads to: its own, where it is an instance of a type that asks, or one of a type written inside of it.
+void | Fail CircleIn(Emit e, Type type, int line, mut Map<string, int> seen) {
+    id = TypeName(type)
+    if IsData(type) && id.EndsWith(">") && AsksFields(e, Stem(id)) && !seen.ContainsKey(id) && id.Bytes.Count <= 600 && seen.Count <= 1000 {
+        seen[id] = 1
+        g = e.Generics[e.GenericAt[Stem(id)] ?? 0]
+        for p in g.Of.Params {
+            CircleOf(e, g, id, p, line)
+        }
+
+        for f in TheRecord(e, id).Fields {
+            CircleIn(e, f.Type, line, mut seen)
+        }
+    }
+
+    for part in WrittenParts(e, type) {
+        CircleIn(e, part, line, mut seen)
+    }
+}
+
+// The circle of one field of the instance `id`, whose type names the type of a marked field.
+void | Fail CircleOf(Emit e, Generic g, string id, Param p, int line) {
+    bound = BoundIn(g, id)
+    for written in FieldTypesIn(TypeName(p.Type)) {
+        given = bound[Stem(written).Split(".")[0]] ?? ""
+        mark = WrittenTypes(written)[0]
+        held = MarkedFields(e, KeyType(e, given), mark)
+        if held.Count != 1 {
+            continue
+        }
+
+        mut seen = Map<string, int>()
+        if HoldsAgain(e, TypeOfMarked(e, held[0]), id, mut seen) {
+            word = mark.EndsWith(AttributeBase()) && mark != AttributeBase() ? mark.Substring(0, mark.Bytes.Count - AttributeBase().Bytes.Count) : mark
+            return AtTheType(e, Fail(0, "type-mismatch", "the type of `{Written(RecordType(id))}.{p.Id}` needs itself: it is the type of the field of `{Written(KeyType(e, given))}` with `[{word}]`, which holds `{Written(RecordType(id))}` (T33, D25)"), line)
+        }
+    }
+}
+
+// Whether a value of the type holds one of the type `id` itself, through the fields of its `data` types and the cases of its unions, or a larger type
+// each time.
+bool HoldsAgain(Emit e, Type type, string id, mut Map<string, int> seen) {
+    name = TypeName(type)
+    if name == id || name.Bytes.Count > 600 {
+        return true
+    }
+
+    if seen.ContainsKey(name) {
+        return false
+    }
+
+    seen[name] = 1
+    mut held = false
+    if HoldsFields(e, type) {
+        for f in TheRecord(e, name).Fields {
+            held = held || HoldsAgain(e, f.Type, id, mut seen)
+        }
+    } else if IsUnion(type) {
+        for c in CasesOf(e, type) {
+            held = held || HoldsAgain(e, c, id, mut seen)
+        }
+    }
+
+    return held
+}
+
+// ---- what a call gives the type parameters ------------------------------------------------------------------------------------------------------
+
+// T27, T33: a generic function as the arguments of a call give its type parameters their types: the type of a marked field gives none, whose value
+// says nothing of the type that has the field, so that a word of no type stands for it.
+Function Inferring(Function f) {
+    mut marked = false
+    for p in f.Params {
+        marked = marked || TypeName(p.Type).Contains(".FieldType<")
+    }
+
+    if !marked {
+        return f
+    }
+
+    mut parameters = List<Param>()
+    for p in f.Params {
+        mut written = TypeName(p.Type)
+        for one in FieldTypesIn(written) {
+            written = written.Replace(one, "0")
+        }
+
+        parameters.Add(p with { Type = Named(written) })
+    }
+
+    return f with { Params = parameters }
+}
+
+// The name of the type a call of a generic `data` type's name makes.
+string TypeMade(Generic g, Map<string, string> bound) {
+    mut given = List<string>()
+    for name in g.Types {
+        given.Add(bound[name] ?? "")
+    }
+
+    return "{g.Of.Id}<{string.Join(", ", given)}>"
+}
+
+// ---- a `static` method of a generic `data` type ---------------------------------------------------------------------------------------------------
+
+// Whether a name in a call names a generic `data` type of the program and nothing else in sight.
+bool NamesGenericData(Emit e, string named) {
+    at = e.GenericAt[named] ?? -1
+    return named != "" && at >= 0 && e.Generics[at].Data && !IsClassTemplate(e.Generics[at]) && Find(e, named) < 0
+}
+
+// T19: whether a type with its type arguments stands before a member that is called, `Ref<User>.To(1)`, as the C# parser reads it.
+bool CallsOnType(Cursor c) {
+    length = BareTypeLength(c, 0)
+    return length > 0 && IsSign(PeekAt(c, length), ".") && PeekAt(c, length + 1).Kind == Tk.Word && IsSign(PeekAt(c, length + 2), "(")
+}
+
+// D16, T19, V10: a member called on a type with its type arguments, `Ref<User>.To(1)`. A `static` method of a generic `data` type takes them behind its
+// name, `Ref.To<User>(1)`, and the type has no other member there.
+Value | Fail TypeCall(Emit e, Call m, string named) {
+    id = MemberCalled(m.Callee)
+    type = Resolve(e, WordType(named), m.Line)
+    for key in Siblings(e, "{Stem(named)}.{id}") {
+        if IsStatic(e.Generics[e.GenericAt[key] ?? 0].Of) {
+            shown = Written(type)
+            return Unsupported(m.Line, "`{shown}.{id}(...)`, a `static` method called with the type arguments of its type before the name: they stand behind it, `{Stem(named)}.{id}{After(shown, Stem(named).Bytes.Count)}(...)` (D16, T19)")
+        }
+    }
+
+    return Fail(m.Line, "unknown-name", "`{Written(type)}` has no member `{id}` (V10)")
+}
+
+// The arguments of a member's call behind the value or the type it is called on.
+List<Expr> Behind(Call m) {
+    mut rest = m.Args
+    rest.RemoveAt(0)
+    return rest
+}
+
+// D16, K7, T19: the `static` method that a call by the type's name runs, `Ref.To(ann)`: the type arguments are the type's, which the call writes behind
+// the method's name, `Ref.To<User>(7)`, or its arguments give, as those of Rust's `Ref::to`. F12, F13, T27: of several methods it is the one the
+// arguments pick, each with the types they give the type's type parameters, as of several generic functions of a name (Overload).
+Function | Fail StaticPicked(Emit e, Call m, string named) {
+    id = MemberCalled(m.Callee)
+    keys = Siblings(e, "{named}.{id}")
+    if keys.Count == 0 {
+        return Fail(m.Line, "unknown-name", "`{named}` is a type and has no member `{id}` (D1, V10)")
+    }
+
+    mut fixed = 0
+    mut seen = List<string>()
+    for key in keys {
+        f = e.Generics[e.GenericAt[key] ?? 0].Of
+        if IsStatic(f) {
+            fixed = fixed + 1
+            if f.Pub || Inside(e, named) {
+                seen.Add(key)
+            }
+        }
+    }
+
+    if fixed == 0 {
+        return Fail(m.Line, "static-mismatch", "`{id}` is a method of a value of `{named}`, not of the type: call it on a value (D16, K19)")
+    }
+
+    if seen.Count == 0 {
+        kind = e.UnionAt.ContainsKey(named) ? "union: a method is visible outside it with `pub` (F9, D24)" : "type: a method is visible outside it with `pub` (F9, D16)"
+        return Fail(m.Line, "not-visible", "`{id}` of `{named}` is private to its {kind}")
+    }
+
+    c = Call(m.Line, "{id}{After(m.Callee, Stem(m.Callee).Bytes.Count)}", Behind(m))
+    if seen.Count == 1 {
+        g = e.Generics[e.GenericAt[seen[0]] ?? 0]
+        return StaticOf(e, g, BoundAtCall(e, c, g), c.Line)
+    }
+
+    written = c.Callee.Contains("<")
+    if Copying(e) && !(e.Bound.ContainsKey("0 copy") && ThisCopy(e).Reads) {
+        // F13: generic code that reads no type picks where it is written, by the type parameter itself, and a copy sees only the type that stands for it
+        mut all = List<Function>()
+        for key in seen {
+            all.Add(e.Generics[e.GenericAt[key] ?? 0].Of)
+        }
+
+        at = OnlyPlaced(c, all, c.Args, 0)
+        if at < 0 {
+            return Unsupported(c.Line, "a call in generic code of one of several `static` methods of a generic `data` type (F13, T19)")
+        }
+
+        g = e.Generics[e.GenericAt[seen[at]] ?? 0]
+        return StaticOf(e, g, BoundAtCall(e, c, g), c.Line)
+    }
+
+    if written {
+        WrittenOnce(e, c, seen)
+    }
+
+    mut among = List<Function>()
+    mut unmet = List<Unfit>()
+    mut fault = Fail(0, "", "")
+    for key in seen {
+        match StaticWeighed(e, c, key) {
+            Function f => among.Add(f)
+            Fail x => {
+                if x.Id == "" || (x.Id == "syntax" && !written) {
+                    ArgumentErrors(e, c.Args)
+                    return Unsupported(c.Line, "a call of one of several `static` methods of a generic `data` type which stage 1 does not weigh (F13)")
+                }
+
+                g = e.Generics[e.GenericAt[key] ?? 0]
+                unmet.Add(UnmetBy(e, g.Of, g.Types, 0, x))
+                fault = OfFieldType(x) ? x : fault
+            }
+        }
+    }
+
+    if among.Count == 0 && fault.Line > 0 {
+        return fault
+    }
+
+    mut given = List<Weighed>()
+    return PickedHere(e, c with { Callee = id }, among, 0, mut given, unmet)
+}
+
+Function | Fail StaticWeighed(Emit e, Call c, string key) {
+    g = e.Generics[e.GenericAt[key] ?? 0]
+    return StaticOf(e, g, Bindings(e, c, g), c.Line)
+}
+
+// The method of the instance that the types make of the generic `data` type; a type the instance needs and does not have is the call's error.
+Function | Fail StaticOf(Emit e, Generic g, Map<string, string> bound, int line) {
+    WithinLimits(e, g, bound, line)
+    AskedAt(e, line)
+    owner = TypeMade(g with { Of = g.Of with { Id = OwnerOf(g.Of) } }, bound)
+    id = Unnumbered(MemberName(g.Of))
+    Resolve(e, WordType(owner), line) else {
+        Fail x => return OfFieldType(x) && x.Line == line && !e.Bound.ContainsKey("0 copy") ? x with { Text = "`{Written(RecordType(owner))}.{id}`: {x.Text}" } : x
+    }
+    FindFunction(e, "{owner}.{id}") // which declares the methods of the instance
+    for f in FunctionsUnder(e, owner) {
+        if f.Id == "{owner}.{id}" && f.Line == g.Of.Line {
+            return f
+        }
+    }
+
+    return Unmethoded(e)
+}
+
+// The type such a call gives, found before the call is read; `NoType()` for none.
+Type StaticGives(Emit e, Call m, string named) {
+    mut given = VoidType()
+    match StaticPicked(e, m, named) {
+        Function f => given = f.Type
+        Fail => given = VoidType()
+    }
+
+    return given == VoidType() ? NoType() : given
+}
+
+// T33: the type arguments, as the text shows them, of a call of a `static` method of a generic `data` type that reads its type (PassedTypes).
+List<string> StaticPasses(Emit e, Call c, Map<string, string> held) {
+    mut given = List<string>()
+    named = c.Callee.StartsWith(".") && c.Args.Count > 0 ? NameOf(c.Args[0]) : ""
+    if named == "" || held.ContainsKey(named) {
+        return given
+    }
+    for key in Siblings(e, "{named}.{MemberCalled(c.Callee)}") {
+        to = e.Generics[e.GenericAt[key] ?? 0]
+        if IsStatic(to.Of) && to.Reads {
+            given.AddRange(GivenTypes(e, Call(c.Line, After(c.Callee, 1), Behind(c)), to, held))
+        }
+    }
+
+    return given
+}

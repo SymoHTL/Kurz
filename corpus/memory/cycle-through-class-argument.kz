@@ -1,0 +1,19 @@
+// expect: error reference-cycle at 11
+// rules: R8
+
+interface Shape {
+    int Area()
+}
+
+// `Box<int>` holds no class; the `T?` of `Box<Shape>` is a field of interface type, which takes a `Box<Shape>` too, so that the type
+// argument closes the ring. `box` needs no `mut` for the last write: it still names the same instance, whose field is `mut` (K2, M4)
+
+class Box<T>(mut T? Held) : Shape {
+    pub int Area() => 1
+}
+
+counted = Box<int>(3)
+print(counted.Area())
+box = Box<Shape>(null)
+box.Held = box
+print(box.Area())

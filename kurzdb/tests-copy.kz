@@ -1,0 +1,349 @@
+// The state of a store as another one: against a model of its tables, while the store goes on, and with disks that refuse.
+
+List<string> CopiedNames() => ["People", "", "Größe", "Few"]
+
+// `steps` commits of the seed: rows put and deleted in three tables, one value in twelve on pages of its own, and one row in the last table.
+List<Model> | Stopped | IoError | Damaged Stocked(Pages pages, uint seed, int steps, int world) {
+    draws = Draws(seed * 7001U + 5U)
+    names = CopiedNames()
+    mut models = List<Model>()
+    for name in names {
+        models.Add(Model())
+    }
+
+    longest = MostBytes(pages.PageBytes)
+    for step in 0..<steps {
+        tables = Tables(pages, pages.Current.Root)
+        for k in 0..<12 {
+            i = draws.Below(3)
+            model = models[i]
+            rows = tables.Of(names[i])
+            key = KeyOf(draws, world, 9, longest)
+            if draws.Below(6) == 0 {
+                rows.Delete(key)
+                model.Delete(key)
+            } else {
+                value = Filling(draws, draws.Below(12) == 0 ? 3 * pages.PageBytes : 40)
+                rows.Put(key, value)
+                model.Put(key, value)
+            }
+        }
+
+        if step == 0 {
+            few = models[3]
+            tables.Of(names[3]).Put([7], [8])
+            few.Put([7], [8])
+        }
+
+        pages.Commit(tables.Save(), draws.Below(4) == 0)
+    }
+
+    return models
+}
+
+// The nodes of each level under this page, in the order of their keys.
+void | IoError | Damaged LevelsOf(Pages pages, PageRef r, int depth, mut List<List<Node>> levels) {
+    node = NodeOf(pages.Read(r), r.Page)
+    if depth == levels.Count {
+        levels.Add([])
+    }
+
+    mut here = levels[depth]
+    here.Add(node)
+    levels[depth] = here
+    for i in 0..<(node.Leaf ? 0 : node.Count) {
+        LevelsOf(pages, node.ChildAt(i).Ref, depth + 1, mut levels)
+    }
+}
+
+// What a copy is: what is wrong with it, how many levels its deepest table has, how many of its nodes are full, and how often it was forced.
+data Likeness(string Wrong, int Deepest = 0, int Full = 0, int Forces = 0)
+
+Likeness | IoError | Damaged Compared(Pages made, List<Model> models) {
+    tables = Tables(made, made.Current.Root, true)
+    names = CopiedNames()
+    mut listed = 0
+    for row in Tree(made, made.Current.Root, true).From(Bytes(), 100) {
+        listed = listed + 1
+    }
+
+    mut deepest = 0
+    mut full = 0
+    mut wanted = 0
+    for i in 0..<names.Count {
+        wanted = wanted + (models[i].Rows.Count > 0 ? 1 : 0)
+        table = tables.Of(names[i])
+        if table.From(Bytes(), 100000) != models[i].Rows {
+            return Likeness("the table {i} has other rows")
+        }
+
+        root = table.Top.Ref
+        if root.Page == 0L {
+            continue
+        }
+
+        mut leaves = -1
+        mut count = 0
+        said = Shape(made, root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+        if said != "" {
+            return Likeness("the table {i}: {said}")
+        }
+
+        mut levels = List<List<Node>>()
+        LevelsOf(made, root, 0, mut levels)
+        deepest = levels.Count > deepest ? levels.Count : deepest
+        for depth in 1..<levels.Count {
+            for node in levels[depth] {
+                if node.Size < made.PageBytes / 4 {
+                    return Likeness("the table {i}: a node of {node.Size} bytes under the root")
+                }
+            }
+        }
+
+        for level in levels {
+            // the last two are evened out
+            for k in 0..<(level.Count > 2 ? level.Count - 2 : 0) {
+                if level[k].Size + level[k + 1].EntrySize(0) <= made.PageBytes {
+                    return Likeness("the table {i}: a node with room for the entry behind it")
+                }
+
+                full = full + 1
+            }
+        }
+    }
+
+    return listed == wanted ? Likeness("", deepest, full) : Likeness("{listed} names of {wanted} tables")
+}
+
+// Grows a store and copies it, each in pages of so many bytes, in the clear or `Encrypted()`, and opens the copy as the disk has it.
+Likeness | Stopped | IoError | Damaged Likened(uint seed, int steps, int world, int pageBytes, int room, int into) {
+    from = Pages(TestDisk(Bytes(), Recorded()), pageBytes, 65536L, RoomIn(room))
+    OpenBy(from, room)
+    models = Stocked(from, seed, steps, world)
+    disk = TestDisk(Bytes(), Recorded())
+    to = Pages(disk, pageBytes, 0L, RoomIn(into))
+    OpenBy(to, into)
+    CopiedInto(from, to) else {
+        NotCopied n => return n.Why
+    }
+    // what the disk has by the last force, without what came after it
+    mut last = disk.Log.All.Count - 1
+    while disk.Log.All[last].Bytes.Count > 0 || disk.Log.All[last].Cut {
+        last = last - 1
+    }
+
+    made = Pages(TestDisk(Left(Bytes(), disk.Log.All, last, 0, -1, false, Draws(1U)), Recorded()), pageBytes, 0L)
+    OpenBy(made, into)
+    said = Compared(made, models)
+    mut forces = 0
+    for w in disk.Log.All {
+        forces = forces + (w.Bytes.Count == 0 && !w.Cut ? 1 : 0)
+    }
+
+    return Likeness(said.Wrong, said.Deepest, said.Full, forces)
+}
+
+// the state that stands as one of the pages `to`
+void | NotCopied | IoError | Damaged CopiedInto(Pages from, Pages to) {
+    v = from.Hold()
+    WrittenTo(ReadOnlyTables(from, v), to)
+    from.Release(v)
+}
+
+void | NotCopied | IoError | Damaged WrittenTo(Tables tables, Pages to) {
+    // so many that a copy of a few hundred pages has several commits on its way
+    made = CopyPages(to, 40)
+    made.Commit(TablesInto(tables, made))
+}
+
+Likeness Alike(uint seed, int steps, int world, int pageBytes, int room = 0, int into = 0) => Likened(seed, steps, world, pageBytes, room, into) else {
+    Stopped => Likeness("stopped")
+    IoError e => Likeness("{e}")
+    Damaged d => Likeness("page {d.Page}: {d.Why}")
+}
+
+test "a copy has the rows of each table in trees whose nodes are full" within 60s {
+    mut deepest = 0
+    mut full = 0
+    for seed in 1..6 {
+        a = Alike(uint(seed), 200, 1500, 256)
+        check(a.Wrong == "")
+        // the opening of the copy, its commits on the way, and the last one
+        check(a.Forces >= 5)
+        deepest = a.Deepest > deepest ? a.Deepest : deepest
+        full = full + a.Full
+    }
+
+    check(deepest == 3)
+    check(full >= 500)
+    // few rows, and none but the one of the last table
+    for steps in 1..6 {
+        check(Alike(9U, steps, 60, 256).Wrong == "")
+    }
+}
+
+test "a copy is encrypted or not whatever its store is" within 60s {
+    for room in [UsualRoom(), Encrypted()] {
+        for into in [UsualRoom(), Encrypted()] {
+            a = Alike(3U, 150, 1500, LeastEncrypted(), room, into)
+            check(a.Wrong == "")
+            check(a.Deepest >= 2)
+        }
+    }
+}
+
+// Rows in the order of their keys, up to where each size of the last node was met: the tree of so many rows of these sizes, checked as the others are.
+Likeness | Stopped | IoError | Damaged InOrder(int rows, int size) {
+    from = Pages(TestDisk(Bytes(), Recorded()), 256)
+    from.Open()
+    tables = Tables(from, NoPage())
+    mut models = [Model(), Model(), Model(), Model()]
+    table = tables.Of("People")
+    first = models[0]
+    for n in 0..<rows {
+        key = [byte(n / 256), byte(n & 255)]
+        value = Filled(Bytes(), size)
+        table.Put(key, value)
+        first.Put(key, value)
+    }
+
+    from.Commit(tables.Save(), false)
+    to = Pages(TestDisk(Bytes(), Recorded()), 256)
+    to.Open()
+    CopiedInto(from, to) else {
+        NotCopied n => return n.Why
+    }
+    return Compared(to, models)
+}
+
+test "a copy of any number of rows has no node but the root that is nearly empty" within 60s {
+    for size in [1, 17, 40] {
+        for rows in 0..130 {
+            said = InOrder(rows, size) else {
+                else => Likeness("an error")
+            }
+            check(said.Wrong == "")
+        }
+    }
+}
+
+// Each write to it is one commit of this store first, which puts and deletes rows as `Stocked` does.
+class MeanwhileDisk(TestDisk Under, Pages Goes) : Disk {
+    pub mut int Commits = 0
+
+    pub Bytes | IoError Read(long at, int count) => Under.Read(at, count)
+
+    pub void | IoError Write(long at, Bytes bytes) {
+        Commits = Commits + 1
+        Stocked(Goes, uint(Commits) + 100U, 1, 1500) else {
+            else => throw "the store does not go on"
+        }
+        Under.Write(at, bytes)
+    }
+
+    pub void | IoError Force() {
+        Under.Force()
+    }
+
+    pub long | IoError Size() => Under.Size()
+
+    pub void | IoError Cut(long at) {
+        Under.Cut(at)
+    }
+}
+
+// what these tables say, as models
+List<Model> | IoError | Damaged ModelsOf(Tables tables) {
+    mut models = List<Model>()
+    for name in CopiedNames() {
+        model = Model()
+        model.Rows = tables.Of(name).From(Bytes(), 100000)
+        models.Add(model)
+    }
+
+    return models
+}
+
+// `Commits` while the copy was made, and what is wrong with it
+data Meantime(string Wrong, int Commits)
+
+Meantime | Stopped | IoError | Damaged GoingOn(uint seed) {
+    // no memory for pages, so that each is read where it stands
+    from = Pages(TestDisk(Bytes(), Recorded()), 256, 0L)
+    from.Open()
+    Stocked(from, seed, 60, 1500)
+    into = MeanwhileDisk(TestDisk(Bytes(), Recorded()), from)
+    to = Pages(into, 256, 0L)
+    to.Open()
+    v = from.Hold()
+    models = ModelsOf(ReadOnlyTables(from, v))
+    began = into.Commits
+    WrittenTo(ReadOnlyTables(from, v), to) else {
+        NotCopied n => return n.Why
+    }
+    from.Release(v)
+    if ModelsOf(Tables(from, from.Current.Root, true))[0].Rows == models[0].Rows {
+        return Meantime("the store did not change", 0)
+    }
+
+    return Meantime(Compared(to, models).Wrong, into.Commits - began)
+}
+
+test "a copy is the store as it was when it began, whatever changes meanwhile" within 60s {
+    for seed in 1..4 {
+        said = GoingOn(uint(seed)) else {
+            else => Meantime("an error", 0)
+        }
+        check(said.Wrong == "")
+        check(said.Commits >= 40)
+    }
+}
+
+// A read of the store or a request of the copy is refused, the one after `at` others: what the copy says, and `whole` where nothing was refused.
+string | Stopped | IoError | Damaged Refusing(int at, bool store) {
+    under = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    from = Pages(under, 256, 0L)
+    from.Open()
+    models = Stocked(from, 5U, 40, 200)
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    to = Pages(disk, 256, 0L)
+    to.Open()
+    if store {
+        under.Reads = at
+    } else {
+        disk.Writes = at
+    }
+
+    // the copy reads none of its own pages back while it is made, so no read is there to be refused
+    disk.Reads = 0
+    CopiedInto(from, to) else {
+        NotCopied n => return "the copy: {n.Why.Kind}"
+        IoError e => return "the store: {e.Kind}"
+    }
+    under.Reads = -1
+    disk.Reads = -1
+    disk.Writes = -1
+    said = Compared(to, models)
+    return said.Wrong == "" ? "whole" : said.Wrong
+}
+
+// how many requests are refused one after another up to where the copy has all it needs
+int UpToWhole(bool store) {
+    mut at = 0
+    while true {
+        said = Refusing(at, store) else {
+            else => throw "an error of another kind"
+        }
+        if said == "whole" {
+            return at
+        }
+
+        check(said == (store ? "the store: Other" : "the copy: Other"))
+        at = at + 1
+    }
+}
+
+test "a copy says which disk refused: that of the store or its own" within 60s {
+    check(UpToWhole(true) >= 50)
+    check(UpToWhole(false) >= 40)
+}

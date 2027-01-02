@@ -1,0 +1,162 @@
+// A log: entries that are only added behind the last one and cut away at the front. It is a table of its own whose rows stand under the numbers of the
+// entries, 1, 2, 3 and so on, so the checksums, the encryption, a state that is held and a shorter file are those of every table, and its last leaf is filled
+// before a new one is begun. An entry gets its number where its block goes in, in the order of the block's calls, so blocks that add to one log do not make
+// each other lose. The number given last stands at the empty key, in front of all entries, and stays there when they go, so that none is given twice, but
+// for those of a commit that the power took, which are given again.
+
+data Logged(ulong Number, Bytes Content)
+
+// The number that the log gave last, 0 where it gave none.
+ulong | IoError | Damaged LastNumber(Tree log) {
+    bytes = log.Get(Bytes()) else {
+        Missing => return 0UL
+    }
+
+    return KeyFrom<ulong>(bytes) else {
+        NoKey n => return Damaged(log.Top.Ref.Page, "the last number of a log, here or under this page: {n.Why}")
+    }
+}
+
+// The number that the log gave last, where so many others can come after it. What a file says of it is not to be trusted: one before that of an entry which
+// is there would have a new entry written over it, and no number comes after the largest.
+ulong | IoError | Damaged LastBefore(Tree log, int count) {
+    last = LastNumber(log)
+    if last > ulong.MaxValue - ulong(count) {
+        return TooFewAfter(log.Top.Ref.Page)
+    }
+
+    Walk(log, KeyBytes(last + 1UL), Bytes()).Next() else {
+        Missing => return last
+    }
+    return OneBehind(log.Top.Ref.Page)
+}
+
+Damaged TooFewAfter(long page) => Damaged(page, "the last number of a log, here or under this page: too few come after it")
+
+Damaged OneBehind(long page) => Damaged(page, "the last number of a log, here or under this page: an entry stands behind it")
+
+// Puts these entries behind the last one, in this order.
+void | Stopped | IoError | Damaged AddEntries(Tree log, List<Bytes> entries) requires entries.Count > 0 {
+    mut last = LastBefore(log, entries.Count)
+    for e in entries {
+        last = last + 1UL
+        log.Put(KeyBytes(last), e)
+    }
+
+    log.Put(Bytes(), KeyBytes(last))
+}
+
+// What a block adds to one log.
+data ToLog(string Log, List<Bytes> Entries)
+
+// The same while the block runs: an entry goes behind the others in their place.
+class AddingTo(string Log, List<Bytes> Given) {
+    mut List<Bytes> entries = Given
+
+    pub void Add(Bytes entry) {
+        entries.Add(entry)
+    }
+
+    pub List<Bytes> Entries => entries
+}
+
+// Cuts away the rows of a table from the key `from` on and before `to`, in the order of their keys, up to where it looked at about `most` pages, those of long
+// rows among them: `More` where some of them are left, `Through` where none is. With `force` the disk has the whole cut at `Through`. Without it the commit
+// asks for none, and where the power takes it these rows are there again.
+Through | More | Stopped | IoError | Damaged CutRows(Pages on, string name, Bytes from, Bytes to, int most, bool force = false) requires most > 0 {
+    tables = Tables(on, on.Current.Root)
+    cut = Shortened(tables, name, from, to, most) else {
+        Stopped => {
+            on.Undo()
+            return Stopped
+        }
+        IoError e => {
+            on.Undo()
+            return e
+        }
+        Damaged d => {
+            on.Undo()
+            return d
+        }
+    }
+
+    if cut.Root != on.Current.Root {
+        on.Commit(cut.Root, force && !cut.More)
+    } else if force && on.ForceIn() != null {
+        // the commits of the rounds before it, or of another call, took them away
+        on.Force()
+    }
+
+    return cut.More ? More : Through
+}
+
+// the root of a state in which so much is cut away, and whether there is more
+data ShorterTable(PageRef Root, bool More)
+
+ShorterTable | Stopped | IoError | Damaged Shortened(Tables tables, string name, Bytes from, Bytes to, int most) {
+    next = tables.Of(name).DropRows(from, to, most)
+    return ShorterTable(tables.Save(), next.Count > 0)
+}
+
+// The entries of a log from one number on, one at a time, in the state that a block stands on: those that it adds itself have no number.
+class LogWalk(BlockWalk Of) {
+    // `Missing` behind the last one. A block that came there and changes something loses to one that added to the log before it ends.
+    pub Logged | Missing | IoError | Damaged Next() {
+        row = Of.Next()
+        number = KeyFrom<ulong>(row.Key) else {
+            NoKey n => return Damaged(Of.On.Tree.Top.Ref.Page, "an entry of a log without a number, here or under this page: {n.Why}")
+        }
+        return Logged(number, row.Value)
+    }
+}
+
+// One log as the block of a program sees it.
+class TxLog(Block Block, TxRows Rows) {
+    // behind the last entry, once the block goes in
+    pub void Add(Bytes entry) {
+        Block.AddTo(Rows.Table, entry)
+    }
+
+    pub LogWalk From(ulong number) => LogWalk(Rows.Walk(KeyBytes(number), Bytes()))
+
+    // The number that was given last, or 0, held against the log as `LastBefore` does. A block that asks for it and changes something loses to one that added
+    // to the log before it ends.
+    pub ulong | Stopped | IoError | Damaged Last() {
+        bytes = Rows.Get(Bytes()) else {
+            Missing => KeyBytes(0UL)
+        }
+
+        last = KeyFrom<ulong>(bytes) else {
+            NoKey n => return Damaged(Rows.Rows.Root, "the last number of a log, here or under this page: {n.Why}")
+        }
+        if last == ulong.MaxValue {
+            return TooFewAfter(Rows.Rows.Root)
+        }
+
+        Rows.Walk(KeyBytes(last + 1UL), Bytes()).Next() else {
+            Missing => return last
+        }
+        return OneBehind(Rows.Rows.Root)
+    }
+}
+
+// Cuts away the entries of this log before a number. Blocks go in meanwhile; what one that runs again holds is left up to its end. With `force` the disk has
+// the cut when this returns.
+void | Stopped | IoError | Damaged CutLog(Keeper of, string log, ulong before, bool force = false) {
+    // the number that was given last stands before the key of the number 0
+    CutAway(of, log, KeyBytes(0UL), KeyBytes(before), force)
+}
+
+void | Stopped | IoError | Damaged CutAway(Keeper of, string table, Bytes from, Bytes to, bool force) {
+    pause = Pause()
+    while true {
+        of.Cut(table, from, to, force) within (Patience()) else {
+            More => continue
+            Waits => {
+                pause.Once()
+                continue
+            }
+        }
+        return
+    }
+}

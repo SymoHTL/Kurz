@@ -1,0 +1,610 @@
+// The map of a file whose pages are small, 21 references and 2,048 bits on each, so that its size passes what one page of names holds: a store
+// that grows past 43,008 pages, is read again, shrinks, and gives its pages back.
+string | Stopped | IoError | Damaged Large(int most, int room = 0) {
+    disk = TestDisk(Bytes(), Recorded())
+    mut pages = Pages(disk, 256, NewRoom: room)
+    pages.Open()
+    mut kept = List<PageRef>()
+    while pages.Current.Pages < long(most) {
+        // the first commit needs one page of bits, which its head names, and the second one more
+        for i in 0..<(kept.Count == 0 ? 1000 : 5000) {
+            mut content = Bytes()
+            PutLong(mut content, long(kept.Count))
+            kept.Add(pages.Write(content))
+        }
+
+        pages.Commit(NoPage(), true)
+        pages = Pages(disk, UsualPage())
+        pages.Open()
+        if pages.InUse() != long(kept.Count) + pages.Own() {
+            return "{pages.InUse()} pages in use, {kept.Count} written and {pages.Own()} of the store"
+        }
+    }
+
+    for i in 0..<kept.Count {
+        if LongAt(pages.Read(kept[i]), 0) != long(i) {
+            return "the page {i} is another"
+        }
+    }
+
+    size = pages.Current.Pages
+    bits = pages.Current.MapBits
+    for r in kept {
+        pages.Drop(r)
+    }
+
+    pages.Commit(NoPage(), true)
+    // what the commit before used is free since the force, and the file grows no more
+    for i in 0..<5000 {
+        pages.Write(Bytes())
+    }
+
+    pages.Commit(NoPage(), true)
+    return pages.Current.Pages <= size + 100L ? "ok {size} pages, {bits} of bits" : "the file grew from {size} to {pages.Current.Pages} pages"
+}
+
+test "a map that one page of names does not hold is written and read again" within 60s {
+    said = Large(45000) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw "{d.Why} at page {d.Page}"
+    }
+
+    check(said.StartsWith("ok "))
+}
+
+// How many whole pages a commit of one page writes in a small file.
+int | Stopped | IoError | Damaged Small() {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), 256)
+    pages.Open()
+    pages.Commit(pages.Write(Bytes()), true)
+    before = log.All.Count
+    pages.Drop(pages.Current.Root)
+    pages.Commit(pages.Write(Bytes()), true)
+    return from a in log.All[before..<log.All.Count] where a.Bytes.Count == 256 count
+}
+
+test "a commit in a small file writes its own pages, one of the map and one of the list" {
+    written = Small() else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw "{d.Why} at page {d.Page}"
+    }
+
+    check(written == 3)
+}
+
+// How many of 200 commits of one row wrote a map, how many a list, how many pages a commit wrote at most and all of them together, and what is wrong with the
+// store that is opened after them.
+string | Stopped | IoError | Damaged CostOf(bool force) {
+    log = Recorded()
+    disk = TestDisk(Bytes(), log)
+    pages = Pages(disk, UsualPage(), MostWait: 1h)
+    pages.Open()
+    draws = Draws(11U)
+    mut tree = Tree(pages, NoPage())
+    for i in 0..<20000 {
+        tree.Put(KeyAt(i), Filled([byte(i & 255)], 100))
+    }
+
+    pages.Commit(tree.Save(), true)
+    mut maps = 0
+    mut lists = 0
+    mut most = 0
+    mut all = 0
+    for n in 0..<200 {
+        from = log.All.Count
+        before = pages.Current.Map
+        tree = Tree(pages, pages.Current.Root)
+        tree.Put(KeyAt(draws.Below(20000)), Filled([byte(n)], 100))
+        pages.Commit(tree.Save(), force)
+        maps = maps + (pages.Current.Map == before ? 0 : 1)
+        lists = lists + (pages.Current.Written.Page == 0L ? 0 : 1)
+        // each write of whole pages
+        mut written = 0
+        for a in log.All[from..<log.All.Count] {
+            written = written + (a.At < FixedPages(false) * long(UsualPage()) ? 0 : a.Bytes.Count / UsualPage())
+        }
+
+        most = written > most ? written : most
+        all = all + written
+    }
+
+    again = Pages(TestDisk(disk.Held, Recorded()), UsualPage())
+    again.Open()
+    if again.InUse() != pages.InUse() || again.Current != pages.Current {
+        return "{again.InUse()} pages in use after an opening, and {pages.InUse()} before it"
+    }
+
+    return "{maps} maps, {lists} lists, {most} pages at most, {all} in all"
+}
+
+string SaidOfCost(bool force) => CostOf(force) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => "{d.Why} at page {d.Page}"
+}
+
+test "a commit of one row writes the nodes over it, and a page of the map or of the list only where their changes do not fit beside its head" within 60s {
+    // three pages, the row's and the two over it, where a map and a list took two more
+    check(SaidOfCost(true) == "0 maps, 0 lists, 3 pages at most, 600 in all")
+    // the leaves that no force gave the disk are more and more, so a list has to name them after some time, and the map is written twice
+    check(SaidOfCost(false) == "2 maps, 62 lists, 4 pages at most, 664 in all")
+}
+
+// counts the pages that a map wrote
+class Written {
+    mut int pages = 0
+
+    pub int Pages => pages
+
+    pub PageRef Take(long page) {
+        pages = pages + 1
+        return PageRef(page, 0U)
+    }
+}
+
+test "a file longer than its map can say is refused" {
+    // 21 references on a page of 256 bytes, so 21 pages that name 21 pages of 2,048 bits each
+    most = 21L * 21L * 2048L
+    fits = NewSpace(256)
+    fits.Grow(most)
+    placed = Written()
+    fits.Save((page, content) => placed.Take(page)) else {
+        IoError e => throw "{e}"
+    }
+
+    check(placed.Pages == 21 * 21 + 21 + 1)
+    full = NewSpace(256)
+    full.Grow(most + 1L)
+    full.Save((page, content) => placed.Take(page)) else {
+        IoError e => {
+            check(e.Kind == IoKind.FileTooLarge)
+            return
+        }
+    }
+
+    throw "a map of more pages than it can name"
+}
+
+// What the map of the free pages may say of a page: the state being made uses it, the states before the commit `By` do, which dropped it, or it is free.
+enum Kept { Free, Used, Left }
+
+// `Since` is the commit whose state took it first.
+data Fate(Kept Is, long By, long Since)
+
+Fate InUse(long since = 0L) => Fate(Kept.Used, 0L, since)
+
+// What the page is once nobody holds a state before the one of the commit `held`: free where none of those from there on uses it, and neither does the one of
+// the commit `forced`, which an opening can fall back to.
+Fate Freed(Fate k, long held, long forced) {
+    needed = k.By > held || k.Since <= forced && forced < k.By
+    return k.Is == Kept.Left && !needed ? Fate(Kept.Free, 0L, 0L) : k
+}
+
+// Pages taken, dropped, settled, undone, forced and freed up to a commit by draws, held against a plain list of what each page is.
+string Mapped(uint seed, int turns) {
+    draws = Draws(seed)
+    space = NewSpace(256)
+    mut commit = 0L
+    mut forced = -1L
+    // the commit whose force is under way, or -1
+    mut under = -1L
+    mut now = List<Fate>()
+    for page in 0L..<FixedPages(false) {
+        now.Add(InUse())
+    }
+
+    mut stood = now
+    for n in 0..<turns {
+        turn = draws.Below(20)
+        if turn < 9 {
+            page = int(space.Take())
+            if page > now.Count {
+                return "turn {n}: the page {page} is past the end of the file"
+            }
+
+            if page == now.Count {
+                if (from k in now any k.Is == Kept.Free) {
+                    return "turn {n}: the file grew, and a page was free"
+                }
+
+                now.Add(InUse(commit + 1L))
+            } else if now[page].Is != Kept.Free {
+                return "turn {n}: the page {page} was given out and is not free"
+            } else {
+                now[page] = InUse(commit + 1L)
+            }
+        } else if turn < 16 {
+            page = draws.Below(now.Count)
+            if page >= int(FixedPages(false)) && now[page].Is == Kept.Used {
+                space.Drop(long(page))
+                now[page] = Fate(Kept.Left, commit + 1L, now[page].Since)
+            }
+        } else if turn < 18 {
+            commit = commit + 1L
+            space.Settle(commit)
+            stood = now
+            // between two commits alone: the force of this one begins, or the last that began ends
+            if draws.Below(3) == 0 {
+                under = commit
+                space.BeginForce()
+            } else if under >= 0L && draws.Below(2) == 0 {
+                forced = under
+                under = -1L
+                space.EndForce(forced)
+            }
+        } else if turn < 19 {
+            // both in the middle of a state being made too, as where a state that was held is let go of, or the clock of a store forces
+            if draws.Below(3) == 0 {
+                forced = commit
+                under = -1L
+                space.Forced(commit)
+            }
+
+            held = commit - long(draws.Below(4))
+            space.Free(held)
+            now = from k in now select Freed(k, held, forced)
+            stood = from k in stood select Freed(k, held, forced)
+        } else {
+            space.Undo()
+            now = stood
+        }
+
+        for page in 0..<now.Count {
+            if space.Uses(long(page)) != (now[page].Is == Kept.Used) {
+                return "turn {n}: the page {page} is {now[page].Is}"
+            }
+        }
+
+        waiting = from k in now where k.Is == Kept.Left count
+        if space.Waiting != waiting {
+            return "turn {n}: {space.Waiting} pages wait, and {waiting} should"
+        }
+    }
+
+    return "ok"
+}
+
+test "a page is given out while nothing uses it, and an undone state leaves nothing" within 60s {
+    for seed in 1..20 {
+        said = Mapped(uint(seed), 600)
+        check(said == "ok")
+    }
+}
+
+// A store whose map stands behind two hundred pages of its own, a hundred of which it lets go of: whether the map was written for them, whether it stands
+// behind the first hundred pages of the file after one commit more, whether there was something to move as it was asked away from there, whether it stands in
+// the first hundred after that, whether an opening finds what is in use, whether the file ends before the last fifty once these are let go of too, and whether
+// an opening finds that as well.
+List<bool> | Stopped | IoError | Damaged MapAsideFor(int beside) {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, UsualPage(), MostBeside: beside)
+    pages.Open()
+    root = pages.Write([1])
+    mut others = List<PageRef>()
+    for i in 0..<200 {
+        others.Add(pages.Write([byte(i)]))
+    }
+
+    pages.Commit(root, true)
+    map = pages.Current.Map
+    for r in others[0..<100] {
+        pages.Drop(r)
+    }
+
+    pages.Commit(root, true)
+    pages.Commit(root, true)
+    after = pages.Current.Map
+    asked = pages.Away(100L)
+    pages.Commit(root, true)
+    aside = pages.Current.Map
+    mut again = Pages(TestDisk(disk.Held, Recorded()), UsualPage())
+    again.Open()
+    same = again.InUse() == pages.InUse()
+    for r in others[150..<200] {
+        pages.Drop(r)
+    }
+
+    pages.Commit(root, true)
+    pages.Commit(root, true)
+    pages.Trim()
+    again = Pages(TestDisk(disk.Held, Recorded()), UsualPage())
+    again.Open()
+    return [after != map, after.Page > 100L, asked, aside.Page < 100L, same, pages.Current.Pages < 160L, again.Current == pages.Current && again.InUse() == pages.InUse()]
+}
+
+test "the map moves where a file is to get shorter, also where its changes fit beside a head" {
+    said = MapAsideFor(2048) else {
+        else => throw "it met an error"
+    }
+    check(said == [false, true, true, true, true, true, true])
+}
+
+// A file of 512-byte pages that grows by one page a commit past the 4,096 that one page of its map has bits for: how many of its commits had more pages than
+// bits, their head naming those behind, and how many an opening found with other pages in use than the store has.
+List<int> | Stopped | IoError | Damaged GrownOver() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512)
+    pages.Open()
+    root = pages.Write([1])
+    for i in 0..<4075 {
+        pages.Write([2])
+    }
+
+    pages.Commit(root, true)
+    mut over = 0
+    mut other = 0
+    for i in 0..<40 {
+        pages.Write([3])
+        pages.Commit(root, true)
+        now = pages.Current
+        if now.Pages > now.MapBits * long(BitsIn(512)) {
+            over = over + 1
+            again = Pages(TestDisk(disk.Held, Recorded()), 512)
+            again.Open()
+            other = again.Current == now && again.InUse() == pages.InUse() ? other : other + 1
+        }
+    }
+
+    return [over, other, int(pages.Current.MapBits)]
+}
+
+test "a head names pages that its map has no bits for, until the map is written" within 20s {
+    said = GrownOver() else {
+        else => throw "it met an error"
+    }
+    check(said == [8, 0, 2])
+}
+
+// Pages taken, dropped, settled, undone, forced and freed by draws, with the map written before some of the states settle: what the space says of the pages
+// whose bit is another than on the disk, held against the pages of the map that was written last. Gives what is wrong, and how many maps were undone.
+data Turnings(string Wrong, int Undone)
+
+Turnings TurnedBy(uint seed, int turns) {
+    draws = Draws(seed)
+    space = NewSpace(256)
+    pages = MapPages()
+    mut commit = 0L
+    mut mine = List<long>()
+    mut stood = mine
+    mut undone = 0
+    mut saved = false
+    for n in 0..<turns {
+        turn = draws.Below(20)
+        if turn < 8 {
+            // past one page of bits now and then
+            for i in 0..<(draws.Below(12) == 0 ? 700 : 1 + draws.Below(3)) {
+                mine.Add(space.Take())
+            }
+        } else if turn < 12 && mine.Count > 0 {
+            for i in 0..<(draws.Below(6) == 0 ? mine.Count / 2 : 1) {
+                at = draws.Below(mine.Count)
+                space.Drop(mine[at])
+                mine.RemoveAt(at)
+            }
+        } else if turn < 13 && !saved {
+            space.Save((page, content) => pages.Put(page, content)) else {
+                IoError e => return Turnings("turn {n}: {e}", 0)
+            }
+            saved = true
+        } else if turn < 16 {
+            commit = commit + 1L
+            space.Settle(commit)
+            stood = mine
+            saved = false
+        } else if turn < 18 {
+            if draws.Below(3) == 0 {
+                space.Forced(commit)
+            }
+
+            space.Free(commit - long(draws.Below(3)))
+        } else if turn < 19 {
+            space.Undo()
+            mine = stood
+            undone = undone + (saved ? 1 : 0)
+            saved = false
+        }
+
+        bits = space.MapBits == 0L ? Bytes() : pages.Bits(space.Map, int(space.MapBits))
+        mut turned = List<long>()
+        for page in 0L..<space.Count {
+            says = space.MapBits == 0L || page >= long(bits.Count) * 8L ? page < FixedPages(false) && space.MapBits == 0L : (int(bits[int(page / 8L)]) & (1 << int(page & 7L))) != 0
+            if says != space.Uses(page) {
+                turned.Add(page)
+            }
+        }
+
+        mut told = space.Turned()
+        told.Sort()
+        if told != turned {
+            return Turnings("turn {n}: {told.Count} pages are said to have another bit, and {turned.Count} have", 0)
+        }
+    }
+
+    return Turnings("", undone)
+}
+
+test "the pages whose bit is another than the map on the disk has it are told, also after a map that was undone" within 60s {
+    mut undone = 0
+    for seed in 1..12 {
+        ran = TurnedBy(uint(seed), 300)
+        check(ran.Wrong == "")
+        undone = undone + ran.Undone
+    }
+
+    check(undone >= 10)
+}
+
+// what the pages of a map have, by their places
+class MapPages {
+    mut Map<long, Bytes> at = Map<long, Bytes>()
+
+    pub PageRef Put(long page, Bytes content) {
+        at[page] = content
+        return PageRef(page, 0U)
+    }
+
+    // the pages that this one names, `count` of them
+    pub List<PageRef> Named(PageRef r, int count) {
+        content = at[r.Page] ?? Bytes()
+        mut refs = List<PageRef>()
+        for i in 0..<count {
+            refs.Add(content.Count == 0 ? NoPage() : RefAt(content, i * RefBytes()))
+        }
+
+        return refs
+    }
+
+    // the last page of the space's map: one of bits, one that names those, or the one over them
+    pub long Last(Space of) {
+        count = int(of.MapBits)
+        refs = RefsIn(256)
+        tops = (count - 1) / refs + 1
+        mut all = [of.Map]
+        if tops > 1 {
+            all.AddRange(Named(of.Map, tops))
+        }
+
+        over = tops > 1 ? 1 : 0
+        for t in 0..<(count > 1 ? tops : 0) {
+            rest = count - t * refs
+            all.AddRange(Named(all[over + t], rest < refs ? rest : refs))
+        }
+
+        mut last = 0L
+        for r in all {
+            last = r.Page > last ? r.Page : last
+        }
+
+        return last
+    }
+
+    // the bits of the map that a head names by `root`, `count` pages of them
+    pub Bytes Bits(PageRef root, int count) {
+        refs = RefsIn(256)
+        tops = (count - 1) / refs + 1
+        mut places = List<PageRef>()
+        mut named = [root]
+        if tops > 1 {
+            named = Named(root, tops)
+        }
+
+        for t in named {
+            of = places.Count
+            if count == 1 {
+                places.Add(t)
+            } else {
+                places.AddRange(Named(t, count - of < refs ? count - of : refs))
+            }
+        }
+
+        mut bits = Bytes()
+        for p in places {
+            bits.AddRange(at[p.Page] ?? Filled(Bytes(), 256))
+        }
+
+        return bits
+    }
+}
+
+// What is wrong with the map that stands on these pages: it says another thing of a page than the space does, or not each page in use is one of `mine` or
+// of its own.
+string MapSays(Space space, MapPages pages, int mine) {
+    bits = pages.Bits(space.Map, int(space.MapBits))
+    mut n = 0
+    for page in 0..<int(space.Count) {
+        says = (int(bits[page / 8]) & (1 << (page & 7))) != 0
+        if says != space.Uses(long(page)) {
+            return "the page {page} of {space.Count} is {says} there"
+        }
+
+        n = n + (says ? 1 : 0)
+    }
+
+    return n == mine + space.Own + int(FixedPages(false)) ? "" : "{n} pages in use, {mine} taken and {space.Own} of the map"
+}
+
+// The commit after the one of this number, and the force behind it.
+long | IoError Saved(Space space, MapPages pages, long commit) {
+    space.Save((page, content) => pages.Put(page, content))
+    space.Settle(commit + 1L)
+    space.Forced(commit + 1L)
+    space.Free(commit + 1L)
+    return commit + 1L
+}
+
+// A file that grows and shrinks over the sizes at which its map takes a page of bits more, a page that names them, and one over those, by draws, whose
+// end is taken off now and then. That is given up now and then.
+string | IoError Resized(uint seed, int turns) {
+    draws = Draws(seed * 31U + 1U)
+    space = NewSpace(256)
+    pages = MapPages()
+    mut commit = 0L
+    mut mine = List<long>()
+    mut shorter = 0
+    mut away = 0
+    for n in 0..<turns {
+        most = [10, 1500, 2100, 5000, 45000][draws.Below(5)] + draws.Below(20)
+        while mine.Count < most {
+            mine.Add(space.Take())
+        }
+
+        while mine.Count > most {
+            space.Drop(mine[mine.Count - 1])
+            mine.RemoveAt(mine.Count - 1)
+        }
+
+        commit = Saved(space, pages, commit)
+        mut said = MapSays(space, pages, mine.Count)
+        if said == "" && draws.Below(3) > 0 {
+            count = space.Count
+            end = space.End()
+            space.Shorten()
+            if draws.Below(4) == 0 {
+                space.Undo()
+                said = space.Count == count ? MapSays(space, pages, mine.Count) : "{space.Count} pages where it was given up, and {count} before"
+            } else {
+                commit = Saved(space, pages, commit)
+                said = MapSays(space, pages, mine.Count)
+                // those of the map that moved
+                said = said == "" && space.Count > end + 30L ? "{space.Count} pages, and the last one in use was the one before {end}" : said
+                shorter = shorter + (space.Count + 2000L < count ? 1 : 0)
+            }
+        }
+
+        // the last page of the map, and then those that stand behind the middle, go before it where there is room
+        for goal in [pages.Last(space), space.Count / 2L] {
+            if said == "" && long(mine.Count) + 100L < goal {
+                behind = pages.Last(space) >= goal
+                if space.Away(goal) != behind {
+                    said = "a page of the map stands behind {goal}: {behind}"
+                } else if behind {
+                    away = away + 1
+                    commit = Saved(space, pages, commit)
+                    said = pages.Last(space) >= goal ? "a page of the map stands behind {goal} again" : MapSays(space, pages, mine.Count)
+                }
+            }
+        }
+
+        if said != "" {
+            return "turn {n}, {mine.Count} pages: {said}"
+        }
+
+        // as a file has it, a page that is free is taken from the start, so those at the end are the last ones here too
+        mine.Sort()
+    }
+
+    return shorter > 0 && away > 0 ? "ok" : "{shorter} times shorter, {away} times away"
+}
+
+test "the map of a file that gets shorter and longer again says what is in use" within 60s {
+    for seed in 1..4 {
+        said = Resized(uint(seed), 16) else {
+            IoError e => throw "{e}"
+        }
+
+        check(said == "ok")
+    }
+}

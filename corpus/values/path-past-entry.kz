@@ -1,0 +1,9 @@
+// expect: error nullable-unchecked at 8
+// rules: M4, N2
+
+data Point(int X, int Y)
+
+mut named = Map<string, Point>()
+named["a"] = Point(1, 2)
+named["a"].X = 7
+print(named)

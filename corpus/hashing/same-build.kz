@@ -1,0 +1,24 @@
+// expect: output
+// | [3, 17], no note
+// | damaged
+// | damaged
+// rules: H13
+
+data Index(Map<string, List<int>> Pages, string? Note)
+
+string Shown(Bytes given) {
+    match SameBuild.Read<Index>(given) {
+        Index index => return "{index.Pages["map"] ?? []}, {index.Note ?? "no note"}"
+        OtherBuild => return "another build"
+        Invalid => return "damaged"
+    }
+}
+
+mut pages = Map<string, List<int>>()
+pages["map"] = [3, 17]
+bytes = SameBuild.Write(Index(pages, null))
+print(Shown(bytes))
+
+// bytes that no build wrote, and bytes of a value of another type
+print(Shown(Bytes()))
+print(Shown(SameBuild.Write("a text")))

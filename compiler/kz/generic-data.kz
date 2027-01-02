@@ -1,0 +1,336 @@
+// ---- the methods of a generic `data` type (D16, T19) ---------------------------------------------------------------------------------------------
+
+// D16, T19: a method in the body of `data Pair<A, B>(A First, B Second) { pub A Left() => First }` is a generic function of its own, `Pair.Left`,
+// with the type parameters of its type and their limits, which takes the value first as `this`: it stands among the generic declarations beside its
+// type (Generic), so that its body is checked once on its text (Draft), one that reads its type in its copies alone (T33), and a call that grows
+// its type argument is found as a function's is (T34). The type `Pair<int, string>` has the methods `Pair<int, string>.Left`, declared where the
+// code asks for one of them first (FindFunction), each copied where the code names it first (Symbol), as Rust makes the methods of an
+// `impl<A, B> Pair<A, B>` that a program calls.
+
+// Whether a template is a method, whose name holds its type's: one of a generic `data` type, or one with type parameters of its own
+// (generic-methods.kz).
+bool IsMethod(Generic g) => g.Of.Id.Contains(".")
+
+// The templates of a generic `data` type's methods, whose bodies stand in the tokens from `start` on.
+// One with type parameters of its own has its template already, whose text is read again here for the type's (TypedMethods).
+List<Generic> | Fail MethodTemplates(Cursor c, int start, Type whole, List<Function> methods, List<string> names, List<Param> limits) {
+    TypedMethods(c, TypeName(whole), names, limits)
+    mut made = List<Generic>()
+    mut from = start
+    for i in 0..<methods.Count {
+        m = methods[i]
+        // the tokens of the method: those from its line to the line of the method after it
+        while c.Tokens[from].Line < m.Line {
+            from = from + 1
+        }
+
+        mut to = from
+        while to < c.Pos && (i + 1 == methods.Count || c.Tokens[to].Line < methods[i + 1].Line || methods[i + 1].Line == m.Line) {
+            to = to + 1
+        }
+
+        mut own = -1
+        for k in 0..<c.Owned.Count {
+            if m.Own > 0 && c.Owned[k].Of.Id == m.Id {
+                own = k
+            }
+        }
+
+        if own >= 0 {
+            both = Reading(c, from, to, c.Owned[own].Types, c.Owned[own].Types, false)
+            c.Owned[own] = c.Owned[own] with { Reads = both.Reads, Words = both.Words }
+            continue
+        }
+
+        read = Reading(c, from, to, names, names, false)
+        mut parameters = m.Params
+        if !IsStatic(m) {
+            parameters[0] = parameters[0] with { Type = whole }
+        }
+        made.Add(Generic(m with { Params = parameters }, names, false, limits, read.Reads, read.Words, List<ConstantParam>(), List<Function>(), NoClass()))
+    }
+
+    return made
+}
+
+// The names called among the tokens from `from` up to `to`, each with a `(`, those in the holes of a string and one before a `<`, which type
+// arguments may start, among them; one of a value, `x.Left(...)`, has the `.` before it.
+List<string> | Fail CalledNames(List<Token> tokens, int from, int to) {
+    mut names = List<string>()
+    for i in from..<to {
+        t = tokens[i]
+        if t.Kind == Tk.Word && i + 1 < tokens.Count && (IsSign(tokens[i + 1], "(") || IsSign(tokens[i + 1], "<")) {
+            dotted = i > 0 && (IsSign(tokens[i - 1], ".") || IsSign(tokens[i - 1], "?."))
+            names.Add(dotted ? ".{t.Text}(" : "{t.Text}(")
+        } else if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    inner = Lex(p.Text, p.Line)
+                    names.AddRange(CalledNames(inner, 0, inner.Count))
+                }
+            }
+        }
+    }
+
+    return names
+}
+
+// T33: the words of each template, with the names of the methods they may call among them, `Pair.Left` where it calls a `Left` (CalledNames), of
+// whatever type the value is: MayRead follows them. A name called without a value is a method's in the text of a class or of a method alone.
+void MethodWords(Emit e) {
+    mut named = Map<string, List<string>>()
+    for g in e.Generics {
+        if IsMethod(g) {
+            called = ".{Unnumbered(MemberName(g.Of))}("
+            mut ids = named[called] ?? List<string>()
+            ids.Add(g.Of.Id)
+            named[called] = ids
+        }
+    }
+
+    if named.Count == 0 {
+        return
+    }
+
+    for i in 0..<e.Generics.Count {
+        g = e.Generics[i]
+        mut words = g.Words
+        for word in g.Words {
+            bare = !word.StartsWith(".") && (IsMethod(g) || IsClassTemplate(g))
+            ids = named[bare ? ".{word}" : word] ?? List<string>()
+            for id in ids {
+                if !Has(words, id) {
+                    words.Add(id)
+                }
+            }
+        }
+
+        e.Generics[i] = g with { Words = words }
+    }
+}
+
+// The template a function of an instance or a copy was made from, by its place: of `Pair<int, string>.Left` and of `Box.Same<int>` the method's own,
+// of another method of a generic class the class's. Of several methods of a name the file's line tells it.
+int TemplateOf(Emit e, Function f) {
+    if f.Id.Contains(".") {
+        named = "{Stem(OwnerOf(f))}.{Stem(MemberName(f))}"
+        for key in Siblings(e, named) {
+            if e.Generics[e.GenericAt[key] ?? 0].Of.Line == f.Line {
+                return e.GenericAt[key] ?? 0
+            }
+        }
+
+        method = e.GenericAt[named] ?? -1
+        if method >= 0 {
+            return method
+        }
+    }
+
+    return e.GenericAt[Stem(f.Id)] ?? 0
+}
+
+// What the type parameters of a generic type stand for in its instance `id`; a method's own, which stand before them, have no place there.
+Map<string, string> BoundIn(Generic g, string id) {
+    mut bound = Map<string, string>()
+    for i in g.Of.Own..<g.Types.Count {
+        bound[g.Types[i]] = ArgumentsIn(id)[i - g.Of.Own]
+    }
+
+    return bound
+}
+
+// The place of a method of an instance of a generic `data` type among the functions, -1 where `id` names none. The methods of the instance are
+// declared at the first name asked of it, not with the instance, since their signatures may name ever larger ones, `Wrap<List<T>> More()`, as no
+// value of the program has to be. One whose signature is not read for these type arguments leaves its mark (UnreadMethod). The type arguments a
+// call writes after the name of a method, `Box.Same<int>`, are none of that name (OwnCopy).
+int MethodAt(Emit e, string id) {
+    owner = id.Split(".")[0]
+    named = "{owner}.{Stem(After(id, owner.Bytes.Count + 1))}"
+    if named != id {
+        return FindFunction(e, named)
+    }
+
+    at = e.GenericAt[Stem(owner)] ?? -1
+    if at < 0 || !owner.EndsWith(">") || e.Generics[at].Members.Count == 0 || IsClassTemplate(e.Generics[at]) || !e.RecordAt.ContainsKey(owner) || e.CountAt.ContainsKey("methods {owner}") {
+        return -1
+    }
+
+    Methods(e, e.Generics[at], owner) else {
+        Fail x => e.CountAt[UnreadMethod()] = x.Line
+    }
+    return e.FunctionAt[id] ?? -1
+}
+
+// The mark of a method that was asked for and not read, after which the program is not either.
+string UnreadMethod() => "unread method"
+
+Fail Unmethoded(Emit e) => Unsupported(e.CountAt[UnreadMethod()] ?? 1, "a method of a generic `data` type whose signature stage 1 does not read for the type arguments of a value (D16, T19)")
+
+// T33, D25: the mark in Asides.Faults of a method whose signature asks a type argument for the type of a field that it does not have (Methods).
+string NotDeclared(string id) => "none {id}"
+
+// D16, T19: the methods of the instance `id` of a generic `data` type, their signatures with its type arguments put in. One whose signature names the
+// type of a field that the type arguments do not have is not declared, and a call that finds no other of its name gives the error (MethodOf).
+void | Fail Methods(Emit e, Generic g, string id) {
+    e.CountAt["methods {id}"] = 1
+    outer = e.Bound
+    e.Bound = BoundIn(g, id)
+    for m in g.Members {
+        template = e.Generics[TemplateOf(e, m)]
+        made = MethodIn(e, template, id) else {
+            Fail x => {
+                if OfFieldType(x) {
+                    e.Asides.Faults[NotDeclared("{id}.{Unnumbered(MemberName(template.Of))}")] = x
+                    continue
+                }
+
+                e.Bound = outer
+                return x
+            }
+        }
+        before = e.FunctionAt[made.Id] ?? -1
+        if before >= 0 {
+            SecondMember(e, made, e.Functions[before]) else {
+                Fail x => {
+                    e.Bound = outer
+                    return x
+                }
+            }
+            e.Overloaded[made.Id] = 1
+        }
+
+        if before < 0 || TakesPlace(made, e.Functions[before]) {
+            e.FunctionAt[made.Id] = e.Functions.Count
+        }
+
+        e.Functions.Add(made)
+    }
+
+    e.Bound = outer
+}
+
+Function | Fail MethodIn(Emit e, Generic g, string id) {
+    f = g.Of
+    read = SignatureIn(e, f)
+    mut parameters = List<Param>()
+    for p in f.Params {
+        mut type = RecordType(id)
+        if p.Id != "this" {
+            type = ParameterType(read, p.Type, p.Line)
+        }
+
+        parameters.Add(p with { Type = type })
+    }
+
+    named = "{id}.{Unnumbered(MemberName(f))}"
+    held = HeldCases(read, g, named) else { Fail x => Faulty(e, named, x, f.Type) }
+    return f with { Id = named, Type = Resolve(read, held, f.Line), Params = parameters }
+}
+
+// The type a method's template is one of, on its text: `Pair<A, B>`, or `Box` of one without type parameters.
+string WholeOf(Generic g) {
+    if g.Of.Own == g.Types.Count {
+        return OwnerOf(g.Of)
+    }
+
+    mut names = List<string>()
+    for i in g.Of.Own..<g.Types.Count {
+        names.Add(g.Types[i])
+    }
+
+    return "{OwnerOf(g.Of)}<{string.Join(", ", names)}>"
+}
+
+// T19: a template's function as its text reads it, each type parameter standing for itself; a method's is that of the type on its text (WholeOf).
+Function | Fail OnText(Emit draft, Generic g, Map<string, string> bound) {
+    if !IsMethod(g) {
+        draft.Bound = bound
+        InstanceOnText(draft, PlaceOfCopy(draft, g.Of.Place)?.Type ?? "", g.Of.Line) // F20: the type whose `static` members a function of a block in it names
+        return Signature(draft, g, bound)
+    }
+
+    whole = WholeOf(g)
+    draft.Bound = bound
+    InstanceOnText(draft, whole, g.Of.Line)
+    named = "{whole}.{Unnumbered(MemberName(g.Of))}"
+    if g.Of.Own > 0 {
+        return OwnSignature(draft, g, bound, draft.Functions[OwnNamed(draft, named, g.Of.Line)])
+    }
+
+    for f in draft.Functions {
+        if f.Id == named && f.Line == g.Of.Line {
+            return f
+        }
+    }
+
+    return draft.Functions[FindFunction(draft, named)]
+}
+
+// The instance of a generic type that its own text stands for, `Pair<T>`, with the signatures of a `data` type's methods; a type without type parameters has none.
+void | Fail InstanceOnText(Emit draft, string whole, int line) {
+    if !whole.EndsWith(">") {
+        return
+    }
+
+    Instance(draft, whole, line)
+    of = draft.Generics[draft.GenericAt[Stem(whole)] ?? 0]
+    if !IsClassTemplate(of) && !draft.CountAt.ContainsKey("methods {whole}") {
+        Methods(draft, of, whole)
+    }
+}
+
+// D16, T19: the signatures of the methods of every generic `data` type, read on the text of the type before any code asks for one, so that an
+// error in one is its own. A5, T33: a `Text()` that reads its type, or may, is not read, by the C# checker neither, since a value's text runs it
+// where no call of the program names the copy.
+void | Fail MethodsRead(Emit e) {
+    for g in e.Generics {
+        if g.Data && g.Members.Count > 0 && !IsClassTemplate(g) {
+            Draft(e, g)
+        }
+
+        if !IsMethod(g) || !e.GenericAt.ContainsKey(OwnerOf(g.Of)) || OfClass(e, g.Of.Id) {
+            continue
+        }
+
+        if Unnumbered(MemberName(g.Of)) == "Text" && !IsStatic(g.Of) && g.Of.Params.Count == 1 && g.Of.Own == 0 && MayRead(e, g.Of.Id) {
+            return Unsupported(g.Of.Line, "a `Text()` of a generic `data` type that reads its type (A5, D16, T33)")
+        }
+    }
+}
+
+// T19: the copy of a method of an instance of a generic `data` type, made where the code written names it first, by a call or by the text of
+// a value. A chain of them that does not end is not read (CopiesOf).
+void MethodCopied(Emit e, Function f) {
+    if !OfInstance(f) {
+        return
+    }
+
+    g = e.Generics[TemplateOf(e, f)]
+    if IsMethod(g) {
+        bound = BoundIn(g, OwnerOf(f))
+        // one of several methods of its name by the number of its template, `Pair<int>.Left#2` (Generics)
+        id = IsOwnCopy(f) ? f.Id : "{OwnerOf(f)}.{MemberName(g.Of)}"
+        NotesAsker(e, g, bound, id, e.Here)
+        if e.CopyAt.ContainsKey(id) || (e.Drafting != "" && (!e.CountAt.ContainsKey(TextMark()) || !g.Reads || NamesOwn(e, g, bound))) {
+            return
+        }
+
+        led = LedFrom(e, e.Here)
+        e.CopyAt[id] = e.Copies.Count
+        e.Copies.Add(Copy(f with { Id = id }, bound, led.Line, led.Parent, led.Depth, g.Reads))
+    }
+}
+
+// T34: a call of a method of a generic `data` type in a body checked on its text: which type parameters of the body reach those of the method, as
+// CopyFor notes a call of a function.
+void PassesMethod(Emit e, Function f, int line) {
+    if e.Drafting == "" || !OfInstance(f) || MemberName(f).Contains("<") {
+        return // one with type parameters of its own is noted by OwnCopy
+    }
+
+    g = e.Generics[TemplateOf(e, f)]
+    if IsMethod(g) {
+        PassesOn(e, g, BoundIn(g, OwnerOf(f)), line)
+    }
+}

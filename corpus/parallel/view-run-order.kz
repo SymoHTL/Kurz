@@ -1,0 +1,19 @@
+// expect: output
+// | 3
+// | 5
+// | 8
+// | seen 3
+// | seen 5
+// | 5
+// rules: Z10
+
+int Seen(int x) {
+    print("seen {x}")
+    return x
+}
+
+xs = [3, 5, 8]
+
+// this build runs the bodies one after another on the caller's thread, in the items' order, so that `first` ends the query at the first row its condition passes
+xs.Parallel().ForEach(x => print(x))
+print(from x in xs.Parallel() where Seen(x) > 4 first)

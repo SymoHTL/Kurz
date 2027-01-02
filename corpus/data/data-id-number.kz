@@ -1,0 +1,8 @@
+// expect: error data-id at 6
+// rules: D26
+
+data Person([DataId(Number: 1)] int Id)
+// the base's `Id` has the number 1 in each value of `Admin`
+data Admin([DataId("name", 1)] string Name) : Person
+
+print(Admin(1, "Ann").Name)

@@ -1,0 +1,33 @@
+// expect: output
+// | test "speaks" ... ok
+// |     c
+// |     d
+// |     b
+// |     a
+// | 1 test: 1 passed, 0 failed, 0 not run
+// command: test
+// rules: Y11
+
+// the four speakers are ready at one turn, and run in the order that the test's seed draws for them by Y11's take, the seed 0, which the
+// runner gives, made exclusive-or with the hash of the test's name (Y12), each take a word of the order modulo the count of those left,
+// which keep their order in the queue, and not in the order of their sends, first in, first out; what they print stands under the
+// test's line (Y3)
+actor Speaker(string Name) {
+    pub void Say() {
+        print(Name)
+    }
+
+    pub int Said() => 1
+}
+
+test "speaks" {
+    a = spawn Speaker("a")
+    b = spawn Speaker("b")
+    c = spawn Speaker("c")
+    d = spawn Speaker("d")
+    send a.Say()
+    send b.Say()
+    send c.Say()
+    send d.Say()
+    check a.Said() + b.Said() + c.Said() + d.Said() == 4
+}

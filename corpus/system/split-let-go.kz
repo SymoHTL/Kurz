@@ -1,0 +1,39 @@
+// expect: output
+// | peer hello
+// | reader back
+// rules: S9, S5
+
+// the half that writes goes with its last holder, without a `Close`, at the end of the function that split the stream: the other side
+// reads the end of the stream, and the half that reads goes on
+TcpReader | IoError Greet(TcpStream stream) {
+    halves = stream.Split()
+    halves.Writer.Write("hello".Bytes)
+    return halves.Reader
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    peer = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    own = listener.Accept()
+    reader = Greet(own)
+    mut got = Bytes()
+    mut n = 1
+    while n > 0 {
+        n = peer.Read(mut got, 100)
+    }
+
+    print("peer {string.FromUtf8Lossy(got)}")
+    peer.Write("back".Bytes)
+    peer.ShutdownWrite()
+    mut answer = Bytes()
+    n = 1
+    while n > 0 {
+        n = reader.Read(mut answer, 100)
+    }
+
+    print("reader {string.FromUtf8Lossy(answer)}")
+}
+
+Main() else {
+    IoError e => print(e)
+}

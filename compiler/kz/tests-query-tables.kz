@@ -1,0 +1,309 @@
+// The checks of queries over a table of a store (Q10 to Q16): which index a query goes by, what it refuses, and its loop, each expectation the C#
+// compiler's answer to the same program. Which rows it asks for, and what it gives, stands in the cases `table*.kz` of `corpus/queries/`.
+
+// A store as a query needs one: the state of a block, the actor beside it, and the tables of a shop.
+string ShopText() => """
+    data KeyAttribute : Attribute
+    data UniqueAttribute : Attribute
+    data IndexAttribute : Attribute
+    data StoreFailed(string Why)
+    data Waits
+    data StillUsed(string Field)
+    data Taken(string Field)
+    data Unsure
+    data Ways(int Version)
+    data Ref<V>(int Key)
+    data RowChange(string Key, bool Stays)
+    data Served<R>(R Said, int? Once)
+
+    data Said(int Rows) \{
+        pub vouch pure int | StillUsed Deleted<V>() => Rows
+        pub vouch pure int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Updated<V>() => Rows
+    }
+
+    class OneRow<K, V> \{
+        pub V Row(K key) \{
+            throw "no row"
+        }
+        pub F Field<F>(K key, int n) \{
+            throw "no row"
+        }
+    }
+
+    class Cursor<K, V> \{
+        pub bool Move() => false
+        pub Cursor<K, V> Any() => this
+        pub V Row() \{
+            throw "no row"
+        }
+        pub F Field<F>(int n) \{
+            throw "no row"
+        }
+        pub bool Is<F>(int n, F value) => false
+    }
+
+    class IndexCursor<K, V, P> \{
+        pub bool Move() => false
+        pub Cursor<K, V> Any() => Cursor<K, V>()
+        pub V Row() \{
+            throw "no row"
+        }
+        pub K Key() \{
+            throw "no row"
+        }
+        pub P Value() \{
+            throw "no row"
+        }
+        pub F Part<F>(int n) \{
+            throw "no row"
+        }
+        pub F Field<F>(int n) \{
+            throw "no row"
+        }
+        pub bool Is<F>(int n, F value) => false
+    }
+
+    class Inside \{
+        pub vouch pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, Ways ways, K? from, bool after, K? to, bool itself, bool back) => Cursor<K, V>()
+        pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, Ways ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) => IndexCursor<K, V, P>()
+        pub vouch pure OneRow<K, V> | StoreFailed Named<K, V>(string table, Ways ways) => OneRow<K, V>()
+        pub vouch pure RowChange Goes<K>(K key) => RowChange("", false)
+        pub vouch pure RowChange Comes<K, V>(string table, Ways ways, K key, V row) => RowChange("", true)
+        pub vouch pure string? EndOf(string start) => start
+        pub vouch pure Ref<V>? RefOf<V>(int? key) => key == null ? null : Ref<V>(key)
+    }
+
+    actor Worker \{
+        pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, Ways) => R | StoreFailed body) => body(Inside(), Ways(1))
+        pub Served<Said> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, Ways) => List<RowChange> | StoreFailed finds, bool wait) \{
+            them = finds(Inside(), Ways(1))
+            return Served<Said>(Said(them.Count), 1)
+        }
+    }
+
+    class Place(Inside? Block) \{
+        pub Inside? Here() => Block
+        pub Ways? Known() => Block == null ? null : Ways(1)
+        pub Worker Asked(int tried) => spawn Worker()
+        pub Said | StoreFailed Change(string table, List<RowChange> them) => Said(them.Count)
+        pub bool | Unsure Lasts(int? once) => once != null
+    }
+
+    data Table<K, V>([Queried] Place On, string Name)
+    data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, string Name) \{
+        pub string Called() => Name
+    }
+    data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, Ref<User>? Giver)
+    data Bill([Key] int Id, string Firm, int Day)
+    data Shop(Table<int, User> Users, Table<int, Order> Orders, Table<int, Bill> Bills)
+    shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"), Table<int, Bill>(Place(null), "Bills"))
+
+    """
+
+// The part of `std/` that the shop reads.
+string ShopLibrary() => "pub data Attribute\npub data QueriedAttribute : Attribute\n"
+
+Module | Fail ShopRead(string text) => Linkable([Source("t.kz", text.Bytes, ""), Source("std/std.kz", ShopLibrary().Bytes, Std())], false, Granted(), Unbuilt())
+
+// What stage 1 says of a program behind the shop: `ok`, or the line, counted from the first of the program, and the id of its first error.
+string ShopSaid(string program) => match StrictIr([Source("t.kz", "{ShopText()}{program}".Bytes, ""), Source("std/std.kz", ShopLibrary().Bytes, Std())], Granted(), Unbuilt()) {
+    Bytes => "ok"
+    Fail f => "{f.Line - ShopText().Split("\n").Count + 1} {(f.Id == "" ? "not supported" : f.Id)}"
+}
+
+// The same of a program that prints what a query gives, or nothing where its table cannot be read; the query stands in the second line.
+string AskSaid(string query) => ShopSaid(Printed(query))
+
+// The words of that error.
+string ShopWords(string program) => match ShopRead("{ShopText()}{program}") {
+    Module => "no error"
+    Fail f => f.Text.Split(HelpMark())[0]
+}
+
+// The help line under the first error of a program behind the shop, or the empty string where it has none.
+string ShopHelp(string program) => match ShopRead("{ShopText()}{program}") {
+    Module => "no error"
+    Fail f => f.Text.Contains(HelpMark()) ? f.Text.Split(HelpMark())[1] : ""
+}
+
+string AskHelp(string query) => ShopHelp(Printed(query))
+
+string Printed(string query) => "void Asks(Shop of) \{\n    print(({query.Replace("shop.", "of.")}) else \{ else => return })\n}\nAsks(shop)\n"
+
+// The indexes of the users by which no query of the program goes (Q16), in the order of their lines.
+string Unasked(string program) => UnaskedOf("{ShopText()}{program}")
+
+string UnaskedOf(string text) {
+    mut left = List<string>()
+    match ShopRead(text) {
+        Module m => {
+            for l in m.Lints {
+                parts = l.Text.Split("`")
+                if l.Id == "unused-index" && parts[3] == "User" {
+                    left.Add(parts[1])
+                }
+            }
+        }
+        Fail f => return "error {f.Line} {f.Id} {f.Text}"
+    }
+
+    return string.Join("; ", left)
+}
+
+string UnaskedBy(string query) => Unasked(Printed(query))
+
+// What is said of a program in another folder than the store's, which shows the names that a program writes and keeps those that a query alone needs.
+string ApartSaid(string program) {
+    parts = ShopText().Split("data User(")
+    mut kept = parts[0]
+    for shown in ["KeyAttribute", "UniqueAttribute", "IndexAttribute", "StoreFailed(", "Waits", "StillUsed(", "Taken(", "Unsure", "Ref<", "Table<"] {
+        kept = kept.Replace("data {shown}", "pub data {shown}")
+    }
+
+    shop = "data User({parts[1].Split("shop = ")[0]}"
+    return SeenWith(["main.kz", "use kept\n{shop}{program}", "kept/store.kz", kept], Unbuilt(), ShopLibrary())
+}
+
+test "a query in another folder than the store's asks as one beside it, and what the store keeps is not visible there (F9, Q10, Q14)" {
+    check(ApartSaid("int | StoreFailed Old(Shop of) => from u in of.Users where u.Age >= 3 count\n") == "ok")
+    check(ApartSaid("List<string> | StoreFailed Of(Shop of) => from o in of.Orders where o.Day == 3 join u in of.Users on o.Buyer.Key == u.Id select u.Name\n") == "ok")
+    check(ApartSaid("void | StoreFailed Each(Shop of) \{\n    for n in from u in of.Users where u.Age >= 20 select u.Name \{\n        print(n)\n    }\n}\n") == "ok")
+    check(ApartSaid("int | StillUsed | StoreFailed | Unsure Gone(Shop of, int id) => from u in of.Users where u.Id == id delete\n") == "ok")
+    check(ApartSaid("int | Taken | StoreFailed | Unsure Older(Shop of) => from u in of.Users where u.Age > 3 update u with \{ Age = u.Age + 1 }\n") == "ok")
+    // an attribute of the program's own with the name of a mark makes no index
+    check(ApartSaid("data IndexAttribute : Attribute\n\nint | StoreFailed Old(Shop of) => from u in of.Users where u.Age >= 3 count\n").Contains(" no-index: "))
+    check(ApartSaid("void Reads(Shop of) \{\n    on = of.Users.On\n}\n").EndsWith(" not-visible"))
+    check(ApartSaid("bool | StoreFailed Asks(Shop of) => from u in of.Users where u.Id == 3 && of.Users.On.Known() == null any\n").EndsWith(" not-visible"))
+}
+
+test "a query over a table goes by the key before an index, and of two conditions by the one for a value (Q11, Q16)" {
+    check(UnaskedBy("from u in shop.Users where u.Id == 3 count") == "Age; City")
+    check(UnaskedBy("from u in shop.Users where u.Age == 3 count") == "City")
+    check(UnaskedBy("from u in shop.Users where u.Age > 3 && u.City == \"a\" count") == "Age")
+    check(UnaskedBy("from u in shop.Users where u.Age == 3 && u.Id == 1 count") == "Age; City")
+    check(UnaskedBy("from u in shop.Users where u.Age > 3 && u.Email == \"a\" count") == "Age; City")
+    check(UnaskedBy("from u in shop.Users where u.Age == 3 || u.Age == 4 count") == "City")
+    check(UnaskedBy("from u in shop.Users where [3, 4].Contains(u.Age) count") == "City")
+    check(UnaskedBy("from u in shop.Users where u.City == null count") == "Age")
+}
+
+test "`By` names the index of a query, by its field (Q11)" {
+    check(UnaskedBy("from u in shop.Users.By(u => u.Age) where u.Age > 3 && u.City == \"a\" count") == "City")
+    check(AskSaid("from u in shop.Users.By(u => u.Name) where u.Age == 3 count") == "2 no-index")
+    check(AskSaid("from u in shop.Users.By(u => u.City) where u.Age == 3 count") == "2 no-index")
+    check(AskSaid("from u in shop.Users.By(\"Age\") where u.Age == 3 count") == "2 no-index")
+    check(AskSaid("from u in shop.Users.By(u => u.Age).By(u => u.Id) where u.Age == 3 count") == "2 no-index")
+    check(AskSaid("from u in shop.Users.By(u => u.Nothing) where u.Age == 3 count") == "2 unknown-name")
+}
+
+test "a condition that a value from outside switches off chooses its index as the query runs (Q11)" {
+    town = "string? town = args.Count > 0 ? \"a\" : null\n"
+    check(Unasked("{town}print((from u in shop.Users.Scan() where town == null || u.City == town count) else \{ else => 0 })\n") == "Age")
+    check(ShopSaid("{town}print((from u in shop.Users where town == null || u.City == town count) else \{ else => 0 })\n") == "2 no-index")
+}
+
+test "an index has the order that a query asks for, and its ends (Q12)" {
+    check(UnaskedBy("from u in shop.Users order by u.Age take 3 count") == "City")
+    check(UnaskedBy("from u in shop.Users max u.Age") == "City")
+    check(AskSaid("from u in shop.Users order by u.Name take 3 count") == "2 no-index")
+}
+
+test "a query that can read every row says so with `Scan()` (Q13)" {
+    check(AskSaid("from u in shop.Users where u.Name == \"a\" count") == "2 no-index")
+    check(AskSaid("from u in shop.Users.Scan() where u.Name == \"a\" count") == "ok")
+    check(AskSaid("from u in shop.Users where u.Age != 3 count") == "2 no-index")
+    check(AskSaid("from u in shop.Users where u.Age + 1 > 3 count") == "2 no-index")
+    check(AskSaid("from u in shop.Users select u.Name") == "2 no-index")
+    check(AskSaid("from u in shop.Users take 3 select u.Name") == "ok")
+    check(AskSaid("from u in shop.Users any") == "ok")
+}
+
+test "the help line of a query says which mark, clause or call finds its rows (Q10, Q11, Q13, Q15)" {
+    check(AskHelp("from u in shop.Users where u.Name == \"a\" count") == "mark the field, `[Index] string Name`, or write `of.Users.Scan()`")
+    check(AskHelp("from b in shop.Bills where b.Firm == \"a\" count") == "mark the field, `[Index] string Firm`, or write `of.Bills.Scan()`")
+    check(AskHelp("from u in shop.Users where u.Age != 3 count") == "have the field alone on one side of `==`, `<`, `<=`, `>` or `>=`, or write `of.Users.Scan()`")
+    check(AskHelp("from u in shop.Users where u.Age == 3 || u.Name == \"a\" count") == "compare one field with `==` on each side of `||`, or write `of.Users.Scan()`")
+    check(AskHelp("from u in shop.Users select u.Name") == "write `of.Users.Scan()`")
+    check(ShopHelp("print(from u in shop count)\n") == "read a list that a method of it gives" && ShopHelp("print(from u in 3 count)\n") == "")
+    check(AskHelp("from o in shop.Orders where o.Buyer.Email == \"a\" count") == "start at the table of that row and `join` `of.Orders` on its `Ref`, or write `of.Orders.Scan()`")
+    check(AskHelp("from u in shop.Users join o in shop.Orders on o.Buyer.Key == u.Id where o.Day == 3 count") == "start at `of.Orders`, whose `Day` the query asks for, or write `of.Users.Scan()`")
+    check(AskHelp("from u in shop.Users.By(u => u.Name) where u.Age == 3 count") == "mark the field, `[Index] string Name`")
+    check(AskHelp("from u in shop.Users.By(\"Age\") where u.Age == 3 count") == "write `of.Users.By(u => u.Field)` with the field of the index")
+    check(AskHelp("from u in shop.Users.By(u => u.Age).By(u => u.Id) where u.Age == 3 count") == "leave one `By`, with the index that finds the fewest rows")
+    check(AskHelp("from u in shop.Users.By(u => u.City) where u.Age == 3 count") == "compare `u.City` with a value, or leave `By` out")
+    check(AskHelp("from u in shop.Users.By(u => u.City, u => u.Age) where u.Age == 3 count") == "write `of.Users.By(u => u.Field)` with the field of the index")
+    check(AskHelp("from u in shop.Users where u.Id == 3 update u with \{ Id = 4 }") == "delete the row, and put another one with the other key")
+    check(ShopHelp("other = shop\nprint((from u in shop.Users where u.Id == 3 join o in other.Orders on o.Buyer.Key == u.Id count) else \{ else => 0 })\n") == "name each of them as a field of one value, as `shop.Users` and `shop.Orders`")
+    check(ShopHelp("print(from u in shop.Users where u.Id == 3 count)\n") == "handle it behind the query, `(from ...) else \{ StoreFailed f => ... }`")
+}
+
+test "a `join` asks for the rows of each row in front of it, and a `Ref` names one (Q14)" {
+    check(AskSaid("from u in shop.Users where u.Id == 3 join o in shop.Orders on o.Buyer.Key == u.Id select o.Day") == "ok")
+    check(AskSaid("from u in shop.Users where u.Id == 3 join o in shop.Orders on o.Id == u.Age select o.Day") == "ok")
+    check(AskSaid("from u in shop.Users.Scan() join b in shop.Bills on b.Firm == u.Name select b.Id") == "2 no-index")
+    check(AskSaid("from o in shop.Orders where o.Day == 3 select o.Buyer.Name") == "ok")
+    check(AskSaid("from o in shop.Orders where o.Giver?.Key == 3 select o.Giver?.Name") == "ok")
+    check(AskSaid("from o in shop.Orders where o.Giver?.Name == \"a\" count") == "2 no-index")
+    check(AskSaid("from o in shop.Orders where o.Buyer.Email == \"a\" count") == "2 no-index")
+    check(ShopSaid("other = shop\nprint((from u in shop.Users where u.Id == 3 join o in other.Orders on o.Buyer.Key == u.Id count) else \{ else => 0 })\n") == "2 two-stores")
+}
+
+test "a hole of a string reads the row a `Ref` names, what a group counts and a query of its own (L6, Q10)" {
+    check(AskSaid("from o in shop.Orders.Scan() select \"\{o.Buyer.Name} \{o.Giver?.Name ?? \"nobody\"}\"") == "ok")
+    check(AskSaid("from o in shop.Orders.Scan() group by o.Buyer order by sum o.Day select \"\{Buyer.Name} \{sum o.Day}\"") == "ok")
+    check(AskSaid("from o in shop.Orders.Scan() order by o.Id select \"\{o.Buyer.Called()}\"") == "ok")
+    check(AskSaid("from o in shop.Orders.Scan() select \"\{o.Id} \{(from u in shop.Users where u.Id == o.Buyer.Key count)}\"") == "ok")
+    check(AskSaid("from o in shop.Orders.Scan() select \"\{(from u in shop.Users where u.Name == \"a\" count)}\"") == "2 no-index")
+}
+
+test "a query with `delete` or `update` has the cases of the call that changes its rows (Q15)" {
+    check(ShopSaid("print((from u in shop.Users where u.Id == 3 delete) else \{\n    StillUsed => 1\n    StoreFailed => 2\n    Unsure => 3\n})\n") == "ok")
+    check(ShopSaid("print((from u in shop.Users where u.Id == 3 update u with \{ Age = 1 }) else \{\n    Taken => 1\n    StoreFailed => 2\n    Unsure => 3\n})\n") == "ok")
+    check(ShopSaid("print((from u in shop.Users where u.Id == 3 delete) else \{ StillUsed => 1 })\n") == "1 unlisted-case")
+    check(ShopSaid("print((from o in shop.Orders where o.Id == 3 update o with \{ Day = 1 }) else \{\n    Taken => 1\n    else => 2\n})\n") == "2 type-mismatch")
+    // the error names no method of the store, which the query asks and the program does not (O12)
+    check(ShopWords("print((from o in shop.Orders where o.Id == 3 update o with \{ Day = 1 }) else \{\n    Taken => 1\n    else => 2\n})\n") == "`Taken` is no case the call can return beside its success (O5, T1)")
+    check(AskSaid("from u in shop.Users where u.Id == 3 update u with \{ Id = 4 }") == "2 update-key")
+    check(AskSaid("from u in shop.Users where u.Id == 3 update u.Age") == "2 type-mismatch")
+    check(AskSaid("from u in shop.Users delete") == "2 no-index")
+    check(ShopSaid("void | StoreFailed | Taken | Unsure Older(Shop of) \{\n    from u in of.Users where u.Age > 3 update u with \{ Age = u.Age + 1 }\n}\nOlder(shop) else \{ else => print(0) }\n") == "ok")
+}
+
+test "a query over a table is a call, whose cases leave the code or have arms (Q10, O3, O5)" {
+    check(ShopSaid("print(from u in shop.Users where u.Id == 3 count)\n") == "1 unlisted-case")
+    check(ShopSaid("int | StoreFailed Many(Shop of) => from u in of.Users where u.Age > 3 count\nprint(Many(shop) else \{ StoreFailed => 0 })\n") == "ok")
+    check(ShopSaid("print((from u in shop.Users where u.Id == 3 count) else \{ Waits => 0 })\n") == "1 type-mismatch")
+    check(ShopSaid("print(shop.Users.Name)\nprint((from x in [1, 2] where x > 1 count) else \{ StoreFailed => 0 })\n") == "2 syntax")
+    check(ShopSaid("bool Told(int n) \{\n    print(n)\n    return true\n}\nprint((from u in shop.Users.Scan() where Told(u.Id) count) else \{ else => 0 })\n") == "5 not-pure")
+    check(AskSaid("from u in shop.Users.Scan() select (from o in shop.Orders where o.Id == u.Id delete)") == "2 not supported")
+    check(AskSaid("from id, u in shop.Users.Scan() count") == "2 not supported")
+    check(ShopSaid("int | StoreFailed Many<T>(Table<int, T> of) => from x in of.Scan() count\nprint(Many(shop.Users) else \{ StoreFailed => 0 })\n") == "1 unknown-name")
+    check(ShopSaid("int | StoreFailed Many<T>(Table<int, T> of) => from x in of count\nprint(Many(shop.Users) else \{ StoreFailed => 0 })\n") == "1 type-mismatch")
+}
+
+test "a pure function asks the tables that it was handed (Q10, F19)" {
+    check(ShopSaid("pure int | StoreFailed Many(Shop of) => from u in of.Users where u.Id == 3 count\nprint(Many(shop) else \{ StoreFailed => 0 })\n") == "ok")
+    check(ShopSaid("int Runs(pure () => int | StoreFailed of) => of() else \{ StoreFailed => 0 }\nprint(Runs(() => from u in shop.Users where u.Id == 3 count))\n") == "2 not-pure")
+    check(ShopSaid("pure void | StoreFailed | Taken | Unsure Older(Shop of) \{\n    from u in of.Users where u.Id == 3 update u with \{ Age = 1 }\n}\nOlder(shop) else \{ else => print(0) }\n") == "ok")
+}
+
+test "a loop over a query over a table reads its body in both ways (Q1, Q10)" {
+    before = "void | StoreFailed Loops(Shop of) \{\n    for u in from u in of.Users.Scan() \{\n"
+    after = "    }\n}\nLoops(shop) else \{ else => print(0) }\n"
+    check(ShopSaid("{before}        print(u.Name)\n{after}") == "ok")
+    check(ShopSaid("{before}        print(u.Nothing)\n{after}") == "3 unknown-name")
+    joined = before.Replace("Users.Scan()", "Users.Scan() join o in of.Orders.Scan() on u.Id == o.Buyer.Key select o")
+    check(ShopSaid("{joined}        print(u.Nothing)\n{after}") == "3 unknown-name")
+    check(ShopSaid("{before}        n = u.Id\n{after}") == "3 unused-variable")
+    check(ShopSaid("{before}        for o in from o in of.Orders where o.Buyer.Key == u.Id \{\n            print(o.Day)\n        }\n{after}") == "ok")
+    check(ShopSaid("{before}        for b in from b in of.Bills where b.Firm == \"a\" \{\n            print(b.Day)\n        }\n{after}") == "3 no-index")
+    check(ShopSaid("void Loops(Shop of) \{\n    for u in from u in of.Users.Scan() \{\n        print(u.Name)\n{after}") == "2 unlisted-case")
+}
+
+test "an index that no query goes by is a lint, which `allow unused-index` before the type silences (Q16, E5)" {
+    check(Unasked("print(shop.Users.Name)\n") == "Age; City")
+    check(Unasked("print(shop.Users.Name)\nprint(nothing)\n").StartsWith("error"))
+    silent = ShopText().Replace("data User(", "allow unused-index data User(")
+    check(UnaskedOf("{silent}print(shop.Users.Name)\n") == "")
+    check(LintsOf("allow unused-index data One(int Id)\nprint(One(1))\n") == "1 allow-unneeded")
+}

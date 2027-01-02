@@ -1,0 +1,19 @@
+// expect: throws static-wait-at-run-time at 13
+// rules: K20
+
+// an actor behind an interface answers by a message, for which the caller waits: where the code of a field's initial value makes the call,
+// it is `static-wait-at-run-time`, where one that the compiler sees is `static-wait`
+interface Source {
+    int Next()
+}
+
+actor Counter : Source {
+    pub int Next() => 7
+}
+int Of(Source source) => source.Next()
+
+class Start {
+    pub static int At = Of(spawn Counter())
+}
+
+print(Start.At)

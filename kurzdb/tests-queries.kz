@@ -1,0 +1,355 @@
+// Queries over a table, each beside the same query over a list of the same rows, which says what has to come out.
+
+data Dweller([Key] int Id, string Name, [Index] int Age, [Index] string? City, [Unique] string Mail, [Index] bool Active, long Size, [Index] string Nick)
+data Borough(Table<int, Dweller> People)
+
+class Picked(int Low, string? City)
+
+Dweller DwellerAt(int i) => Dweller(i, "p{i % 9}", 10 + (i * 7) % 23, i % 4 == 3 ? null : "c{i % 5}", "m{i}", i % 3 == 0, long(i * 1000), "n{i % 13}")
+
+string Text1<T>(T value) {
+    match T.Kind {
+        TypeKind.Enum => return ""
+        else => return "{value}"
+    }
+}
+
+// The rows in the order they come, and in one of their own for a query that promises none.
+string InTurn<T>(List<T> xs) => string.Join(" ", from x in xs select Text1(x))
+string AnyTurn<T>(List<T> xs) => string.Join(" ", from x in xs let s = Text1(x) order by s select s)
+
+List<string> | StoreFailed ByIndexOf(Borough at, int low, int high, string? city, string mail, Picked picked) {
+    return [
+        InTurn(from u in at.People where u.Age < low order by u.Age, u.Id select u.Mail),
+        InTurn(from u in at.People where u.Age < low order by u.Age descending, u.Id descending select u.Mail),
+        InTurn(from u in at.People where u.Age >= low && u.Age <= high order by u.Age, u.Id select u.Mail),
+        InTurn(from u in at.People where low < u.Age where high > u.Age order by u.Age, u.Id select u.Mail),
+        AnyTurn(from u in at.People where !(u.Age < high) select u.Mail),
+        AnyTurn(from u in at.People where u.Age == low),
+        AnyTurn(from u in at.People where u.Age == low && u.Active && u.Size > 5000 select u.Name),
+        Text1(from u in at.People where u.Mail == mail first),
+        Text1(from u in at.People where u.Id == low first),
+        Text1(from u in at.People where u.Id == 999 first),
+        InTurn(from u in at.People where u.Id > low && u.Id <= 30 order by u.Id select u.Age),
+        InTurn(from u in at.People where u.Id > low order by u.Id descending take 5 select u.Id),
+        AnyTurn(from u in at.People where u.City == city select u.Id),
+        AnyTurn(from u in at.People where u.City == picked.City select u.Id),
+        AnyTurn(from u in at.People where u.City == null select u.Id),
+        AnyTurn(from u in at.People where u.City != null select u.City),
+        AnyTurn(from u in at.People where !u.Active && u.Age > low select u.Id),
+        AnyTurn(from u in at.People where u.Nick > "n3" && u.Nick <= "n7" select u.Nick),
+        AnyTurn(from u in at.People where u.Age > picked.Low && u.Name == "p1" select u.Id),
+    ]
+}
+
+List<string> ByIndexIn(List<Dweller> all, int low, int high, string? city, string mail, Picked picked) {
+    return [
+        InTurn(from u in all where u.Age < low order by u.Age, u.Id select u.Mail),
+        InTurn(from u in all where u.Age < low order by u.Age descending, u.Id descending select u.Mail),
+        InTurn(from u in all where u.Age >= low && u.Age <= high order by u.Age, u.Id select u.Mail),
+        InTurn(from u in all where low < u.Age where high > u.Age order by u.Age, u.Id select u.Mail),
+        AnyTurn(from u in all where !(u.Age < high) select u.Mail),
+        AnyTurn(from u in all where u.Age == low),
+        AnyTurn(from u in all where u.Age == low && u.Active && u.Size > 5000 select u.Name),
+        Text1(from u in all where u.Mail == mail first),
+        Text1(from u in all where u.Id == low first),
+        Text1(from u in all where u.Id == 999 first),
+        InTurn(from u in all where u.Id > low && u.Id <= 30 order by u.Id select u.Age),
+        InTurn(from u in all where u.Id > low order by u.Id descending take 5 select u.Id),
+        AnyTurn(from u in all where u.City == city select u.Id),
+        AnyTurn(from u in all where u.City == picked.City select u.Id),
+        AnyTurn(from u in all where u.City == null select u.Id),
+        AnyTurn(from u in all where u.City != null select u.City),
+        AnyTurn(from u in all where !u.Active && u.Age > low select u.Id),
+        AnyTurn(from u in all where u.Nick > "n3" && u.Nick <= "n7" select u.Nick),
+        AnyTurn(from u in all where u.Age > picked.Low && u.Name == "p1" select u.Id),
+    ]
+}
+
+// The words at the end, and the clauses behind the condition that goes by an index.
+List<string> | StoreFailed ByWordsOf(Borough at, int low, int high, List<int> ids) {
+    return [
+        Text1(from u in at.People where u.Age > low count),
+        Text1(from u in at.People where u.Age > low sum u.Size),
+        Text1(from u in at.People min u.Age),
+        Text1(from u in at.People max u.Age),
+        Text1(from u in at.People where u.Age < high max u.Id),
+        Text1(from u in at.People where u.Age < high average u.Age),
+        Text1(from u in at.People any u.Age == low),
+        Text1(from u in at.People any u.Age == 999),
+        Text1(from u in at.People where u.Age > low all u.Size > 0L),
+        InTurn(from u in at.People order by u.Age descending, u.Id descending take 7 select u.Mail),
+        InTurn(from u in at.People order by u.Id skip 3 take 4 select u.Id),
+        Text1(from u in at.People where u.Age > low order by u.Age, u.Id last),
+        Text1(from u in at.People order by u.Mail last),
+        InTurn(from u in at.People where u.Age > low order by u.Name, u.Mail select u.Mail),
+        AnyTurn(from u in at.People where u.Age > low from i in ids where i > u.Id select i + u.Id),
+        AnyTurn(from u in at.People where u.Age > low join i in ids on i == u.Id select i),
+        AnyTurn(from u in at.People where ids.Contains(u.Id) && u.Active select u.Id),
+        AnyTurn(from u in at.People where u.Age > low distinct select u.Nick),
+        AnyTurn(from u in at.People let a = u.Age + 1 where u.Age > low where a < high select { u.Id, After = a }),
+        InTurn(from u in at.People.Scan() where u.Name == "p3" order by u.Id select u.Mail),
+        Text1(from u in at.People.Scan() count),
+        Text1(from u in at.People.Scan() where u.Size > 9000 && u.Age + 1 > low count),
+        AnyTurn(from u in at.People where low > 30 && u.Age > low select u.Id),
+        AnyTurn(from u in at.People where u.Nick >= "n1" && u.Nick.StartsWith("n2") select u.Nick),
+        AnyTurn(from u in at.People where u.Nick < "n11" && u.Nick.StartsWith("n1") select u.Nick),
+        AnyTurn(from u in at.People where u.Nick.StartsWith("n1") && u.Nick > "n10" select u.Nick),
+        AnyTurn(from u in at.People where u.Nick.StartsWith("n1") && u.Nick <= "n11" select u.Nick),
+        AnyTurn(from u in at.People where u.Nick.StartsWith("n") && u.Nick.StartsWith("n1") select u.Nick),
+        AnyTurn(from u in at.People where u.Nick >= "n1" && u.Nick.StartsWith("n1") && u.Nick < "n12" select u.Nick),
+        Text1(from u in at.People where u.Nick > "n" && u.Nick.StartsWith("n3") count),
+        Text1(from u in at.People where u.Age > low order by u.Age distinct count),
+        Text1(from u in at.People where u.Age > low order by u.Nick select u.Nick distinct count),
+    ]
+}
+
+List<string> ByWordsIn(List<Dweller> all, int low, int high, List<int> ids) {
+    return [
+        Text1(from u in all where u.Age > low count),
+        Text1(from u in all where u.Age > low sum u.Size),
+        Text1(from u in all min u.Age),
+        Text1(from u in all max u.Age),
+        Text1(from u in all where u.Age < high max u.Id),
+        Text1(from u in all where u.Age < high average u.Age),
+        Text1(from u in all any u.Age == low),
+        Text1(from u in all any u.Age == 999),
+        Text1(from u in all where u.Age > low all u.Size > 0L),
+        InTurn(from u in all order by u.Age descending, u.Id descending take 7 select u.Mail),
+        InTurn(from u in all order by u.Id skip 3 take 4 select u.Id),
+        Text1(from u in all where u.Age > low order by u.Age, u.Id last),
+        Text1(from u in all order by u.Mail last),
+        InTurn(from u in all where u.Age > low order by u.Name, u.Mail select u.Mail),
+        AnyTurn(from u in all where u.Age > low from i in ids where i > u.Id select i + u.Id),
+        AnyTurn(from u in all where u.Age > low join i in ids on i == u.Id select i),
+        AnyTurn(from u in all where ids.Contains(u.Id) && u.Active select u.Id),
+        AnyTurn(from u in all where u.Age > low distinct select u.Nick),
+        AnyTurn(from u in all let a = u.Age + 1 where u.Age > low where a < high select { u.Id, After = a }),
+        InTurn(from u in all where u.Name == "p3" order by u.Id select u.Mail),
+        Text1(from u in all count),
+        Text1(from u in all where u.Size > 9000 && u.Age + 1 > low count),
+        AnyTurn(from u in all where low > 30 && u.Age > low select u.Id),
+        AnyTurn(from u in all where u.Nick >= "n1" && u.Nick.StartsWith("n2") select u.Nick),
+        AnyTurn(from u in all where u.Nick < "n11" && u.Nick.StartsWith("n1") select u.Nick),
+        AnyTurn(from u in all where u.Nick.StartsWith("n1") && u.Nick > "n10" select u.Nick),
+        AnyTurn(from u in all where u.Nick.StartsWith("n1") && u.Nick <= "n11" select u.Nick),
+        AnyTurn(from u in all where u.Nick.StartsWith("n") && u.Nick.StartsWith("n1") select u.Nick),
+        AnyTurn(from u in all where u.Nick >= "n1" && u.Nick.StartsWith("n1") && u.Nick < "n12" select u.Nick),
+        Text1(from u in all where u.Nick > "n" && u.Nick.StartsWith("n3") count),
+        Text1(from u in all where u.Age > low order by u.Age distinct count),
+        Text1(from u in all where u.Age > low order by u.Nick select u.Nick distinct count),
+    ]
+}
+
+test "a query over a table gives what the same query over a list of its rows gives, outside of a block and in one" within 120s {
+    Gone("queries.db")
+    store = OpenedAs<Borough>("queries.db")
+    village = store.Tables()
+    mut all = List<Dweller>()
+    for i in 0..<60 {
+        all.Add(DwellerAt(i))
+        village.People.Put(DwellerAt(i), wait: false) else { else => throw "it does not go in" }
+    }
+
+    ids = [3, 8, 21, 99]
+    List<string?> cities = ["c1", "none", null]
+    for low in [11, 20, 31] {
+        for city in cities {
+            picked = Picked(low + 2, city)
+            of = ByIndexOf(village, low, low + 4, city, "m{low}", picked) else { StoreFailed f => throw f.Why }
+            check of == ByIndexIn(all, low, low + 4, city, "m{low}", picked)
+        }
+        outside = ByWordsOf(village, low, low + 4, ids) else { StoreFailed f => throw f.Why }
+        check outside == ByWordsIn(all, low, low + 4, ids)
+        inBlock = store.Begin().Read(s => ByWordsOf(s, low, low + 4, ids)) else { else => throw "the block does not run" }
+        check inBlock == ByWordsIn(all, low, low + 4, ids)
+    }
+    Gone("queries.db")
+}
+
+test "a query in a block sees the rows that the block wrote, one outside sees them once it ended, and none of a block that was given up" within 60s {
+    Gone("queries-own.db")
+    store = OpenedAs<Borough>("queries-own.db")
+    village = store.Tables()
+    village.People.Put(DwellerAt(1)) else { else => throw "it does not go in" }
+    seen = store.Begin().Write(tx => {
+        tx.People.Put(DwellerAt(1) with { Age = 90 }) else { Taken => throw "it is taken" }
+        tx.People.Put(DwellerAt(2) with { Age = 91 }) else { Taken => throw "it is taken" }
+        return InTurn(from u in tx.People where u.Age >= 90 order by u.Age select u.Id)
+    }) else { else => throw "the block does not run" }
+    check seen == "1 2"
+    many = (from u in village.People where u.Age >= 90 count) else { StoreFailed => -1 }
+    check many == 2
+
+    kept = store.Begin().Write(tx => {
+        tx.People.Put(DwellerAt(3) with { Age = 92 }) else { Taken => throw "it is taken" }
+        written = from u in tx.People where u.Age >= 92 count
+        if written == 1 {
+            return GivenUp
+        }
+
+        return written
+    }) else {
+        GivenUp => 1
+        else => -1
+    }
+    check kept == 1
+    there = (from u in village.People any u.Age >= 92) else { StoreFailed => true }
+    check !there
+    Gone("queries-own.db")
+}
+
+test "`last` is the last of the rows that the same query gives" within 60s {
+    Gone("queries-last.db")
+    store = OpenedAs<Borough>("queries-last.db")
+    village = store.Tables()
+    for i in 1..9 {
+        village.People.Put(DwellerAt(i) with { Age = i % 3, City = i % 2 == 0 ? "Graz" : "Linz" }) else { else => throw "it does not go in" }
+    }
+
+    // a condition that is asked only where its value is there
+    List<string?> cities = ["Graz", "Linz", "Wels", null]
+    for city in cities {
+        rows = (from u in village.People.Scan() where city == null || u.City == city select u.Id) else { StoreFailed f => throw f.Why }
+        check rows.Count == (city == null ? 9 : city == "Graz" ? 4 : city == "Linz" ? 5 : 0)
+        last = (from u in village.People.Scan() where city == null || u.City == city last) else { StoreFailed f => throw f.Why }
+        check last?.Id == (rows.Count == 0 ? null : rows[rows.Count - 1])
+    }
+
+    // several values of one field
+    ages = [2, 0]
+    rows = (from u in village.People where ages.Contains(u.Age) select u.Id) else { StoreFailed f => throw f.Why }
+    check rows.Count == 6
+    last = (from u in village.People where ages.Contains(u.Age) last) else { StoreFailed f => throw f.Why }
+    check last?.Id == rows[rows.Count - 1]
+    Gone("queries-last.db")
+}
+
+// puts its row in at the first call, and says how many came
+actor Newcomer(Store<Borough> Of, Dweller One) {
+    mut int calls = 0
+
+    pub int Puts() {
+        calls = calls + 1
+        if calls == 1 {
+            Of.Tables().People.Put(One, wait: false) else {
+                else => throw "no row"
+            }
+        }
+
+        return calls
+    }
+}
+
+vouch pure int PutBeside(Newcomer other) => other.Puts()
+
+test "a block whose query went by an index runs again where another one put a row into that range, and only there" within 60s {
+    Gone("queries-met.db")
+    store = OpenedAs<Borough>("queries-met.db")
+    people = store.Tables().People
+    for i in 0..<12 {
+        people.Put(DwellerAt(i), wait: false) else { else => throw "it does not go in" }
+    }
+
+    // of an age that the range has, and of one that it does not
+    for age in [50, 90] {
+        other = spawn Newcomer(store, DwellerAt(20) with { Age = age })
+        many = store.Begin().Write(tx => {
+            seen = from u in tx.People where u.Age >= 40 && u.Age <= 60 count
+            tx.People.Put(DwellerAt(3) with { Name = "met {seen} {PutBeside(other)}" }) else { Taken => throw "it is taken" }
+            return seen
+        }, wait: false) else { else => throw "the block does not run" }
+        check many == (age == 50 ? 1 : 0)
+        check other.Puts() == (age == 50 ? 3 : 2)
+        people.Delete(20, wait: false) else { else => throw "it does not go" }
+    }
+    Gone("queries-met.db")
+}
+
+test "a row that a Ref names is looked for once where the same one comes twice in a row" within 60s {
+    Gone("queries-named.db")
+    store = OpenedAs<Borough>("queries-named.db")
+    heard = store.Begin().Write(tx => {
+        tx.People.Put(DwellerAt(1)) else { Taken => throw "it is taken" }
+        tx.People.Put(DwellerAt(2)) else { Taken => throw "it is taken" }
+        here = tx.People.On.Here()
+        known = tx.People.On.Known()
+        if here == null || known == null {
+            throw "no block"
+        }
+
+        rows = here.Named<int, Dweller>(tx.People.Name, known)
+        // what was found stays, whatever becomes of the row, and is looked for again behind another one
+        mut found = [rows.Field<string>(1, 1)]
+        tx.People.Put(DwellerAt(1) with { Name = "new" }) else { Taken => throw "it is taken" }
+        found.Add(rows.Field<string>(1, 1))
+        found.Add(rows.Row(1).Name)
+        found.Add(rows.Field<string>(2, 1))
+        found.Add(rows.Field<string>(1, 1))
+        return string.Join(" ", found)
+    }, wait: false) else { else => throw "the block does not run" }
+    check heard == "p1 p1 p1 p2 new"
+    Gone("queries-named.db")
+}
+
+test "a delete by the beginning of a text and a bound takes the rows that hold both, whichever stands first" within 60s {
+    Gone("queries-cut.db")
+    store = OpenedAs<Borough>("queries-cut.db")
+    people = store.Tables().People
+    for i in 0..<26 {
+        people.Put(DwellerAt(i), wait: false) else { else => throw "it does not go in" }
+    }
+
+    first = (from u in people where u.Nick >= "n1" && u.Nick.StartsWith("n2") delete) else { else => -1 }
+    check first == 2
+    second = (from u in people where u.Nick < "n12" && u.Nick.StartsWith("n1") && u.Nick > "n1" delete) else { else => -1 }
+    check second == 4
+    left = AnyTurn((from u in people where u.Id < 13 select u.Nick) else { StoreFailed f => throw f.Why })
+    check left == "n0 n1 n12 n3 n4 n5 n6 n7 n8 n9"
+    Gone("queries-cut.db")
+}
+
+test "the texts that begin with a text end at the least one behind them" {
+    check(LeastBehind("ab") == "ac")
+    check(LeastBehind("") == null)
+    // each length of a code point in UTF-8, and the first of the next length
+    check(LeastBehind("a\u007F") == "a\u0080")
+    check(LeastBehind("a\u07FF") == "a\u0800")
+    check(LeastBehind("a\uFFFF") == "a{string.FromUtf8Lossy([0xF0, 0x90, 0x80, 0x80])}")
+    // no code point lies between these two
+    check(LeastBehind("\uD7FF") == "\uE000")
+    // nothing stands behind the last one
+    last = string.FromUtf8Lossy([0xF4, 0x8F, 0xBF, 0xBF])
+    check(LeastBehind("ä{last}{last}") == "å")
+    check(LeastBehind(last) == null)
+    for text in ["a", "zé", "€", "a\u007F", "\uD7FF{last}"] {
+        end = LeastBehind(text) ?? ""
+        check(text < end && "{text}{last}{last}" < end)
+    }
+}
+
+data Hosteller([Key] int Id, [Unique] string? Door, int Age)
+data Hostel(Table<int, Hosteller> Guests)
+
+test "any number of rows have no value in a field that no two may share, and an order puts them in turn" {
+    Gone("query-n.db")
+    at = OpenedAs<Hostel>("query-n.db").Tables()
+    mut all = List<Hosteller>()
+    for i in 1..12 {
+        g = Hosteller(i, i % 3 == 0 ? "d{i}" : null, 40 - i * 7 % 13)
+        all.Add(g)
+        at.Guests.Put(g) else { else => throw "no row" }
+    }
+
+    List<string?> doors = [null, "d3", "d4"]
+    for door in doors {
+        ages = (from g in at.Guests where g.Door == door order by g.Age select g.Age) else { StoreFailed f => throw f.Why }
+        check(ages == (from g in all where g.Door == door order by g.Age select g.Age))
+        least = (from g in at.Guests where g.Door == door min g.Age) else { StoreFailed f => throw f.Why }
+        check(least == (from g in all where g.Door == door min g.Age))
+        last = (from g in at.Guests where g.Door == door order by g.Id descending first) else { StoreFailed f => throw f.Why }
+        check(last == (from g in all where g.Door == door order by g.Id descending first))
+    }
+
+    Gone("query-n.db")
+}

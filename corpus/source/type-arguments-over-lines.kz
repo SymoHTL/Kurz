@@ -1,0 +1,30 @@
+// expect: output
+// | 2
+// | b
+// | 1
+// rules: L4
+
+class Pair<
+    A,
+    B
+>(A First, B Second)
+
+mut Map<int,
+    string> names = Map<
+    int,
+    // what each number is called
+    string
+>()
+names[1] = "a"
+names[2] = "b"
+print(names.Count)
+
+Pair<int
+    , string> p = Pair<int,
+    string>(2, "b")
+print(p.Second)
+
+mut rows = List<Map<int,
+    string>>()
+rows.Add(names)
+print(rows.Count)

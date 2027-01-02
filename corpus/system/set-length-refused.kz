@@ -1,0 +1,61 @@
+// expect: output
+// | opened to read: invalid input: set-length-refused.txt
+// | bc
+// | a FIFO: invalid input: set-length-refused
+// | cd
+// | closed: other (os error 9): set-length-refused.txt
+// | 3
+// system: linux
+// rules: S33
+
+// what the system refuses is its error, and a file opened to read and a FIFO, which has no position, keep the bytes the buffer read ahead
+void | IoError | ExitError Run() {
+    path = "set-length-refused.txt"
+    File.WriteAll(path, "abc".Bytes)
+    f = File.Open(path)
+    mut looked = Bytes()
+    f.Fill(mut looked)
+    f.SetLength(0) else {
+        IoError e => print("opened to read: {e}")
+    }
+
+    f.Consume(1)
+    mut rest = Bytes()
+    f.Read(mut rest, 9)
+    print(string.FromUtf8Lossy(rest))
+    f.Close()
+
+    fifo = "set-length-refused"
+    if File.Exists(fifo) {
+        File.Delete(fifo)
+    }
+
+    Command.New("mkfifo").Arg(fifo).Status()
+    g = File.OpenOrCreate(fifo)
+    g.Write("abcd".Bytes)
+    mut first = Bytes()
+    g.Read(mut first, 2)
+    g.SetLength(0) else {
+        IoError e => print("a FIFO: {e}")
+    }
+
+    mut second = Bytes()
+    g.Read(mut second, 2)
+    print(string.FromUtf8Lossy(second))
+    g.Close()
+    File.Delete(fifo)
+
+    h = File.OpenOrCreate(path)
+    h.Close()
+    h.SetLength(0) else {
+        IoError e => print("closed: {e}")
+    }
+
+    print(File.Size(path))
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}

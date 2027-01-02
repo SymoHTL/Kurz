@@ -1,0 +1,25 @@
+// expect: output
+// | read 1
+// | read 2
+// | 2
+// | read 1
+// | true
+// | read 1
+// | 1
+// rules: Q8
+
+int Read(int x) {
+    print("read {x}")
+    return x
+}
+
+xs = [1, 2]
+
+// what `select` gives is made for each row that `count` counts, as C#'s `Count()` does after a `Select`
+print(from x in xs select Read(x) count)
+
+// `any` alone says whether there is a row, and the first one settles it
+print(from x in xs select Read(x) any)
+
+// a row that `take` leaves out is not read
+print(from x in xs select Read(x) take 1 count)

@@ -1,0 +1,39 @@
+// expect: output
+// | ann
+// | not found
+// | rejected: negative
+// rules: D23
+
+data User(string Name)
+data NotFound
+data Rejected(string Why)
+
+union StoreError(NotFound, Rejected)
+
+User | NotFound Find(int key) {
+    if key == 1 {
+        return User("ann")
+    }
+
+    return NotFound
+}
+
+// the `NotFound` that `Find` gives is passed on into `StoreError` without a word (D23)
+User | StoreError Get(int key) {
+    if key < 0 {
+        return Rejected("negative")
+    }
+
+    user = Find(key)
+    return user
+}
+
+for id in [1, 2, -1] {
+    match Get(id) {
+        User u => print(u.Name)
+        StoreError e => match e {
+            NotFound => print("not found")
+            Rejected r => print("rejected: {r.Why}")
+        }
+    }
+}

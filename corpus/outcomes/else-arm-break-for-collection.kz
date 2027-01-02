@@ -1,0 +1,30 @@
+// expect: output
+// | 0
+// | 0
+// | round 0
+// | after
+// rules: O5
+
+data Bad(int N)
+
+List<int> | Bad Items(int i) {
+    if i == 1 {
+        return Bad(i)
+    }
+
+    return [i, i]
+}
+
+// a call in a `for`'s collection stands outside that loop, which reads it once before its first round, so that a `break` in an arm
+// of its postfix `else` leaves the loop around the `for` (O5)
+for i in 0..<3 {
+    for x in Items(i) else {
+        Bad => break
+    } {
+        print(x)
+    }
+
+    print("round {i}")
+}
+
+print("after")

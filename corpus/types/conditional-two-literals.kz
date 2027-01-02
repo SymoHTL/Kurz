@@ -1,0 +1,8 @@
+// expect: output
+// | 0.5
+// rules: T40, T23
+
+// two sides of literals take the type one widens to
+n = 7
+one = n > 5 ? 1 : 2.5
+print(one / 2)

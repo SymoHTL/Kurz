@@ -1,0 +1,15 @@
+// expect: error not-pure at 14
+// rules: F19
+
+void Twice(pure () => void f) {
+    f()
+    f()
+}
+
+void Greets() {
+    print("hi")
+}
+
+Twice(() => {
+    Greets()
+})

@@ -1,0 +1,34 @@
+// expect: output
+// | 2
+// | crashed
+// | 2
+// | crashed
+// | 2
+// | crashed
+// rules: U46
+
+int Take(int n) {
+    xs = [1, 2]
+    return xs[n]
+}
+
+void Show(int | Crashed<RuntimeError> taken) {
+    match taken {
+        int n => print(n)
+        Crashed<RuntimeError> => print("crashed")
+    }
+}
+
+// an `attempt` keeps its `Crashed` as a call keeps its cases: as an argument, as an item of a list literal and on a side
+for n in 1..2 {
+    Show(attempt { Take(n) })
+}
+
+for n in 1..2 {
+    List<int | Crashed<RuntimeError>> all = [attempt { Take(n) }]
+    Show(all[0])
+}
+
+for n in 1..2 {
+    Show(n > 0 ? attempt { Take(n) } : 0)
+}

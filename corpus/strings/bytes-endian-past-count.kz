@@ -1,0 +1,9 @@
+// expect: throws index-out-of-range at 9
+// | 5
+// rules: X17
+
+mut row = Bytes()
+row.AddLittleEndian(5L)
+print(long.FromLittleEndian(row, 0))
+// the last seven bytes hold no `long`
+print(long.FromLittleEndian(row, 1))

@@ -1,0 +1,68 @@
+// expect: output
+// | test "the real clock" ... ok
+// | test "a fake clock" ... ok
+// | test "a fake that wraps the real one" ... ok
+// | test "two types" ... ok
+// | 4 tests: 4 passed, 0 failed, 0 not run
+// command: test
+// rules: Y9
+
+// a test swaps a class or an actor in all the code it reaches, a function that makes one, a field that holds one and the code of an
+// actor among them; the other tests of the program run the real type, no interface stands between the two, and nobody asks the one that
+// stands in for `Zone`, which no code a test reaches reads
+class Clock() {
+    pub int Hour() => 23
+
+    pub string Zone() => "utc"
+}
+
+string Shown() => Clock().Zone()
+
+class Morning() {
+    pub int Hour() => 8
+}
+
+class Later() {
+    Clock real = Clock()
+
+    pub int Hour() => (real.Hour() + 2) % 24
+}
+
+actor Mailer {
+    pub string Send(string to) => "sent to {to}"
+}
+
+actor Outbox {
+    pub string Send(string to) => "kept for {to}"
+}
+
+actor Shop(Clock clock) {
+    Mailer mailer = spawn Mailer()
+
+    pub string Order(string who) => clock.Hour() < 20 ? mailer.Send(who) : "closed"
+}
+
+string Order(string who) {
+    shop = spawn Shop(Clock())
+    return shop.Order(who)
+}
+
+test "the real clock" {
+    check Order("ann") == "closed"
+}
+
+test "a fake clock" {
+    mock Clock with Morning
+    check Order("ann") == "sent to ann"
+}
+
+test "a fake that wraps the real one" {
+    mock Clock with Later
+    check Order("ann") == "sent to ann"
+}
+
+test "two types" {
+    mock Clock with Morning
+    mock Mailer with Outbox
+    check Order("ann") == "kept for ann"
+}

@@ -1,0 +1,7 @@
+// expect: error type-mismatch at 7
+// rules: Q4
+
+class Box(int V)
+
+// a key has a type that `<` orders, and a class is none
+print(from x in [1, 2] order by Box(x) select x)

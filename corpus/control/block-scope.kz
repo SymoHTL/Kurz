@@ -1,0 +1,9 @@
+// expect: error unknown-name at 9
+// rules: C13
+
+n = 2
+{
+    more = n + 1
+    print(more)
+}
+print(more)

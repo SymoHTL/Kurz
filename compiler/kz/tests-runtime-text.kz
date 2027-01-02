@@ -1,0 +1,328 @@
+// The runtime's text that `stage1 runtime-ir` writes (section 2): the names a line holds, the parts of a unit, what the module keeps of
+// them, what the text keeps of the module, and the powers of five (X7).
+
+Joining NoParts() => Joining(List<IrPart>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), List<string>())
+
+test "a line of the IR names its globals, its functions and the types of a unit, in their order (section 2)" {
+    line = "  %t1 = call %\"stage1.u.K\" @\"rt.sys.Out.5\"(ptr @kz.cpu, %stage1.d.N %t2)"
+    check(string.Join(" ", IrNames(line)) == "%\"stage1.u.K\" @\"rt.sys.Out.5\" @kz.cpu %stage1.d.N")
+    check(GlobalName(line) == "@\"rt.sys.Out.5\"")
+    check(IrNames("  ret i32 %t1").Count == 0 && GlobalName("  ret i32 %t1") == "")
+}
+
+test "the functions a file of the runtime declares carry its name and their lines (section 2)" {
+    found = DeclaredBy(RuntimeFile("rt.sys", "a.kz", "pub void A() \{\n}\nint B() => 1\n".Bytes)) else {
+        Fail f => FileDeclares(List<string>(), List<CFunction>())
+    }
+    check(string.Join(" ", found.Symbols) == "rt.sys.A.1 rt.sys.B.3")
+}
+
+test "a guard of the allocator is read as false where the target's file answers so, and as its call where it does not (Y14)" {
+    plain = "use a\npub bool FencedBuild() => false\n\nvoid A() \{\n    if FencedBuild() \{\n    }\n}\n"
+    asked = plain.Replace("=> false", "=> AllocatorSaid()")
+    folded = GuardsFolded([RuntimeFile("rt.sys", "a.kz", plain.Bytes), RuntimeFile("std", "b.kz", "if !sys.FencedBuild() && sys.CountedBuild() \{\n".Bytes)], false, "")
+    check(string.FromUtf8Lossy(folded[0].Text) == plain.Replace("if FencedBuild()", "if false"))
+    check(string.FromUtf8Lossy(folded[1].Text) == "if !false && sys.CountedBuild() \{\n")
+    check(string.FromUtf8Lossy(GuardsFolded([RuntimeFile("rt.sys", "a.kz", asked.Bytes)], false, "")[0].Text) == asked)
+    built = "pub bool ReleaseBuild() => false\nif !sys.ReleaseBuild() \{\n"
+    asks = RuntimeFile("rt.sys", "a.kz", "\n{built}".Bytes)
+    check(string.FromUtf8Lossy(GuardsFolded([asks], true, "")[0].Text) == "\n{built.Replace("sys.ReleaseBuild()", "true")}") // what the build is, though the file says no (Y28)
+    check(string.FromUtf8Lossy(GuardsFolded([asks], false, "")[0].Text) == "\n{built.Replace("sys.ReleaseBuild()", "false")}")
+    check(NeverHolds(Truth(1, false)) && NeverHolds(Infix(1, "&&", Truth(1, false), Name(1, "a"))))
+    check(!NeverHolds(Truth(1, true)) && !NeverHolds(Infix(1, "||", Truth(1, false), Name(1, "a"))) && !NeverHolds(Infix(1, "&&", Name(1, "a"), Truth(1, false))))
+}
+
+test "a build with an allocator of its own takes the code its guard holds, and the limit the command names (Y14, Y12)" {
+    target = "\npub bool FencedBuild() => false\npub bool CountedBuild() => false\npub ulong HeldLimit() => 18446744073709551615UL\n"
+    asks = "{target}if FencedBuild() || !CountedBuild() || HeldLimit() > 1 \{\n"
+    check(GuardsRead(asks, "fenced") == asks.Replace("if FencedBuild() || !CountedBuild()", "if true || !false"))
+    check(GuardsRead(asks, "counted") == asks.Replace("if FencedBuild() || !CountedBuild()", "if false || !true"))
+    check(GuardsRead(asks, "counted 100") == asks.Replace("if FencedBuild() || !CountedBuild()", "if false || !true").Replace("18446744073709551615UL", "100UL"))
+}
+
+string GuardsRead(string text, string allocator) => string.FromUtf8Lossy(GuardsFolded([RuntimeFile("rt.sys", "a.kz", text.Bytes)], false, allocator)[0].Text)
+
+test "an allocator and its limit are said in one form, and a word or a number that is none is refused (Y14, Y12)" {
+    check(AllocatorSaid(null, null) == "" && AllocatorSaid("fenced", null) == "fenced" && AllocatorSaid("counted", null) == "counted" && AllocatorSaid("counted", "00100") == "counted 100")
+    check(AllocatorSaid("other", null) == "error: allocator (other)" && AllocatorSaid("other", "1") == "error: allocator (other)")
+    check(AllocatorSaid("counted", "0") == "error: limit (0)" && AllocatorSaid("counted", "-1") == "error: limit (-1)" && AllocatorSaid("counted", "") == "error: limit ()")
+    check(AllocatorSaid("counted", "18446744073709551615") == "counted 18446744073709551615" && AllocatorSaid("counted", "18446744073709551616") == "error: limit (18446744073709551616)")
+    // a limit with no count is the usage
+    check(AllocatorSaid(null, "100") == "usage" && AllocatorSaid("fenced", "100") == "usage")
+    check(BuildNamed("test", "") == "test build" && BuildNamed("test", "fenced") == "test build with --allocator fenced")
+    check(BuildNamed("release", "counted 100") == "release build with --allocator counted --limit 100")
+}
+
+string AllocatorSaid(string? allocator, string? limit) => AllocatorAsked(allocator, limit) else {
+    Fail f => f.Text == "" ? "usage" : f.Text
+}
+
+test "the libraries are the ones of the C functions the module declares, in the order of their names (R16)" {
+    mut from = Map<string, string>()
+    from["@send"] = "ws2_32"
+    from["@ReadFile"] = "kernel32"
+    from["@CloseHandle"] = "kernel32"
+    from["@timeBeginPeriod"] = "winmm"
+    from["@puts"] = ""
+    text = "declare i32 @send(i64)\ndeclare i32 @puts(ptr)\ndeclare i32 @ReadFile(ptr)\ndeclare i32 @CloseHandle(ptr)\ndeclare void @kz.main()\n  call i32 @timeBeginPeriod(i32 1)"
+    check(string.Join(" ", LibrariesNamed(text, from)) == "kernel32 ws2_32")
+}
+
+test "a machine is named as the runtime's directory of it is, and two of the four are built for from another one (section 2, issue K1256)" {
+    mut names = List<string>()
+    mut pairs = List<string>()
+    for own in Machines() {
+        names.Add("{own.Name} {own.Triple}")
+        check(MachineOf(own.To).Name == own.Name)
+        for to in Machines() {
+            if IsOffered(own, to) {
+                pairs.Add("{own.Name} {to.Name} {LinkerOf(to)}")
+            }
+        }
+    }
+    check(string.Join(", ", names) == "linux-x86-64 x86_64-unknown-linux-gnu, linux-arm64 aarch64-unknown-linux-gnu, windows-x86-64 x86_64-pc-windows-msvc, windows-arm64 aarch64-pc-windows-msvc")
+    check(string.Join(", ", pairs) == "linux-x86-64 linux-arm64 ld.lld, linux-x86-64 windows-x86-64 lld-link")
+    check(MachineNamed("windows") == null && MachineNamed("") == null && MachineNamed("Linux-x86-64") == null)
+}
+
+test "a runtime for another machine takes the C functions its module declares from the files their blocks name, and what LLVM calls (section 2, issue K1256)" {
+    mut from = Map<string, string>()
+    from["@send"] = "ws2_32"
+    from["@WaitOnAddress"] = "synchronization"
+    from["@backtrace"] = "gcc_s"
+    text = "declare i32 @send(i64)\ndeclare i32 @WaitOnAddress(ptr)\ndeclare i32 @open(ptr)\ndeclare i32 @llvm.ctpop.i32(i32)\ndeclare void @\"rt.sys.Switch.20\"(ptr, ptr)\ndeclare void @kz.main()\n  call i32 @getpid()"
+    windows = TakenFrom(text, from, RuntimeFor(true, false))
+    check(windows[0] == "api-ms-win-core-synch-l1-2-0.dll WaitOnAddress" && windows[windows.Count - 1] == "ws2_32.dll send")
+    check(string.Join(" ", NamesTaken(windows, "kernel32.dll")) == "ExitProcess GetEnvironmentVariableA GetStdHandle WriteFile open")
+    check(string.Join(" ", NamesTaken(windows, "ntdll.dll")) == "__chkstk memcmp memcpy memmove memset strlen wcslen")
+    check(string.Join(" ", NamesTaken(windows, "ucrtbase.dll")) == "ceil ceilf floor floorf fma fmaf fmod fmodf rint rintf trunc truncf" && FilesOf(windows).Count == 5)
+    linux = TakenFrom("declare i32 @backtrace(ptr)\ndeclare i32 @pthread_atfork(ptr)\ndeclare i64 @write(i32)", from, RuntimeFor(false, true))
+    check(string.Join(" ", FilesOf(linux)) == "libc.so.6 libgcc_s.so.1 libm.so.6" && string.Join(" ", NamesTaken(linux, "libgcc_s.so.1")) == "backtrace")
+    check(string.Join(" ", NamesTaken(linux, "libc.so.6")) == "__libc_start_main __register_atfork _exit bcmp getenv memcmp memcpy memmove memset strlen wcslen write")
+}
+
+test "the table of a program for Windows names each library with its functions, and a jump for each of them (section 2, issue K1256)" {
+    made = WindowsStart(["a.dll f", "b.dll g", "b.dll h"])
+    table = r"""
+        module asm ".section .idata$2,\22dr\22"
+        module asm ".rva .Lkz.import1.names"
+        module asm ".long 0, 0"
+        module asm ".rva .Lkz.import1.file"
+        module asm ".rva .Lkz.import1.table"
+        module asm ".section .idata$4,\22dr\22"
+        module asm ".Lkz.import1.names:"
+        module asm ".rva .Lkz.name.g"
+        module asm ".long 0"
+        module asm ".rva .Lkz.name.h"
+        module asm ".long 0"
+        module asm ".quad 0"
+        module asm ".section .idata$5,\22dr\22"
+        module asm ".Lkz.import1.table:"
+        module asm "__imp_g:"
+        module asm ".rva .Lkz.name.g"
+        module asm ".long 0"
+        module asm "__imp_h:"
+        module asm ".rva .Lkz.name.h"
+        module asm ".long 0"
+        module asm ".quad 0"
+        module asm ".section .idata$6,\22dr\22"
+        module asm ".p2align 1"
+        module asm ".Lkz.name.g:"
+        module asm ".short 0"
+        module asm ".asciz \22g\22"
+        module asm ".p2align 1"
+        module asm ".Lkz.name.h:"
+        module asm ".short 0"
+        module asm ".asciz \22h\22"
+        module asm ".section .idata$7,\22dr\22"
+        module asm ".Lkz.import1.file:"
+        module asm ".asciz \22b.dll\22"
+        module asm ".text"
+        module asm ".globl g"
+        module asm "g:"
+        module asm "jmpq *__imp_g(%rip)"
+        module asm ".globl h"
+        module asm "h:"
+        module asm "jmpq *__imp_h(%rip)"
+        module asm ".section .idata$3,\22dr\22"
+        module asm ".long 0, 0, 0, 0, 0"
+
+        """
+    check(made.EndsWith(table) && made.Contains("module asm \".rva .Lkz.import0.names\"\n") && made.StartsWith("@_tls_start = "))
+}
+
+test "a program for another machine is linked with the names of that machine's libraries, and has no block of C functions (section 2, issue K1256)" {
+    match ReadRuntime(LinkedRuntime().Replace("; options: -O0", "; options: --target=aarch64-unknown-linux-gnu -O0").Bytes) {
+        Runtime r => {
+            check(IsAimed(r) && AimOf(r) == "--target=aarch64-unknown-linux-gnu" && !HasWindowsPaths(r with { Windows = true }))
+            check(string.Join(" ", LinkWords(r, ["a.o"], "a", List<string>())).StartsWith("a.o -x none /o/rt.o -Wl,--gc-sections /o/rt.o.libc.so /o/rt.o.libgcc_s.so /o/rt.o.libm.so -o a --target="))
+            check(!string.Join(" ", LinkWords(r with { Windows = true }, ["a.o"], "a.exe", List<string>())).Contains(".so"))
+            check(VerdictOn("print(1)\nextern \"C\" \{\n    int abs(int n)\n}\n", r) == "2 not supported")
+        }
+        Fail f => check(f.Text == "")
+    }
+
+    // the positive control: the runtime of this machine
+    match ReadRuntime(LinkedRuntime().Bytes) {
+        Runtime r => {
+            check(!IsAimed(r) && AimOf(r) == "" && HasWindowsPaths(r with { Windows = true }) && !HasWindowsPaths(r with { Windows = false }))
+            check(!string.Join(" ", LinkWords(r with { Windows = false }, ["a.o"], "a", List<string>())).Contains(".so"))
+            check(VerdictOn("print(1)\nextern \"C\" \{\n    int abs(int n)\n}\n", r) != "2 not supported")
+        }
+        Fail f => check(f.Text == "")
+    }
+}
+
+test "the CPU of the machine that builds is none of a build for another architecture (section 2, issue K1256)" {
+    refused = CpuNamed("no clang", "native", true, "--target=aarch64-unknown-linux-gnu")
+    check(refused.Fault.StartsWith("error: a build for linux-arm64 cannot be for the CPU `native`\n"))
+}
+
+test "a runtime is for the system and the processor its clang names (section 2)" {
+    names = List<string>()
+    mut found = names
+    for target in ["x86_64-pc-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "arm64-pc-windows-msvc", "arm64-apple-darwin24.0", "i686-pc-windows-msvc", "riscv64-unknown-linux-gnu"] {
+        to = SystemOf("clang version 23.1.6\r\nTarget: {target}\r\nThread model: posix\r\n")
+        if to == null {
+            found.Add("none")
+        } else {
+            found.Add("{(to.Windows ? "windows" : "linux")} {(to.Arm ? "arm" : "x86")}")
+        }
+    }
+    check(string.Join(", ", found) == "linux x86, linux arm, windows x86, windows arm, none, none, none")
+    check(TargetOf("clang version 23.1.6\n") == "" && SystemOf("") == null)
+}
+
+test "the refusal of a clang that builds for another system names the clang, what it builds for and the processors and systems of a runtime (section 2)" {
+    note = NoRuntimeNote("/usr/bin/clang", "clang version 23.1.6\nTarget: riscv64-unknown-linux-gnu\n")
+    for part in ["/usr/bin/clang", "riscv64-unknown-linux-gnu", "x86-64", "64-bit Arm", "Linux", "Windows"] {
+        check("{part}: {note.Contains(part)}" == "{part}: true")
+    }
+
+    check(NoRuntimeHelp().Contains("LLVM {PinnedClang()}") && NoRuntimeHelp().Contains("path"))
+}
+
+test "the runtime of a system has its own start, its error of a closed handle and its form of the line tables (section 2)" {
+    linux = string.Join("\n", HelperLines(RuntimeFor(false, false)))
+    windows = string.Join("\n", HelperLines(RuntimeFor(true, false)))
+    arm = string.Join("\n", HelperLines(RuntimeFor(true, true)))
+    check(linux.Contains("@getenv(") && linux.Contains("ret i64 -9") && !linux.Contains("GetEnvironmentVariableA") && !linux.Contains("i64 -6"))
+    check(windows.Contains("@GetEnvironmentVariableA(") && windows.Contains("ret i64 -6") && !windows.Contains("@getenv(") && !windows.Contains("i64 -9"))
+    check(linux.Contains("  call void @kz.cpu.read()\n") && windows.Contains("\"cpuid\"") && arm.Contains("@main(") && arm.Contains("i64 -6"))
+    // R18: 64-bit Arm has no instruction for its sets that a program may use, so each system tells them
+    told = string.Join("\n", HelperLines(RuntimeFor(false, true)))
+    for helpers in [arm, told] {
+        check(helpers.Contains("  call void @kz.cpu.read()\n") && !helpers.Contains("cpuid") && helpers.Contains("c\"KURZ_INTRINSICS_SHA256\\00\"") && !helpers.Contains("KURZ_INTRINSICS_SSE41") && !helpers.Contains("KURZ_INTRINSICS_ADVSIMD"))
+    }
+
+    check(arm.Contains("call i32 @IsProcessorFeaturePresent(i32 30)") && !arm.Contains("getauxval") && told.Contains("call i64 @getauxval(i64 26)") && !told.Contains("IsProcessorFeaturePresent"))
+    closed = "  call void @\"rt.sys.ChildClosed.\"(ptr %t15)\n  call void @\"std.Free.\"(ptr %a0, i64 72)\n"
+    check(windows.Contains(closed) && arm.Contains(closed) && !linux.Contains("ChildClosed")) // S19: the handle of a child's process
+    check(UnitNodes(true)[5].Contains("CodeView") && UnitNodes(false)[5].Contains("Dwarf Version"))
+    check(NumbersGiven(true).Contains(" NotExchanged<long>=41 NotExchanged<int>=42 externu+0022Cu+0022(byte*,ulong)=>int=43 ") && NumbersGiven(false).Contains(" NotExchanged<int>=41 NotExchanged<long>=42 "))
+}
+
+test "a helper calls a function of the runtime by its name with its line (section 2)" {
+    joining = NoParts()
+    joining.Whole["rt.common.Print."] = "@\"rt.common.Print.36\""
+    check(Completed(joining, "  call void @\"rt.common.Print.\"(i32 1)") == "  call void @\"rt.common.Print.36\"(i32 1)")
+    check(Completed(joining, "  call void @\"rt.common.Other.\"(i32 1)") == "  call void @\"rt.common.Other.\"(i32 1)")
+    mut pulls = 0
+    for line in HelperLines(RuntimeFor(false, false)) {
+        if line.StartsWith("define ") && line.Contains("@\"stdin.pull\"(") {
+            pulls = pulls + 1
+        }
+    }
+
+    check(pulls == 1)
+}
+
+test "the runtime's text keeps the functions the optimiser may not put into their callers apart, as the C# emitter's `OutOfLine` does (section 2)" {
+    given = Inlinings()
+    for name in ["rt.common.SameBytes.", "rt.common.EndsEscalated.", "std.Allocate.", "std.CopyLong."] {
+        check(given[name] == "noinline")
+    }
+
+    check(!given.ContainsKey("std.Copy."))
+}
+
+test "a helper that reads standard input stands between the two calls that name the holder of its reader's lock, and one of a file does not (S22)" {
+    mut within = Map<string, string>()
+    mut name = ""
+    for line in HelperLines(RuntimeFor(false, false)) {
+        if line.StartsWith("define ") {
+            name = line.Split("@")[1].Split("(")[0]
+        } else if line.Contains("@\"rt.common.StdinWait") || line.Contains("@\"rt.sys.ReadFile.\"") {
+            within[name] = "{within[name] ?? ""}{line.Trim()}\n"
+        }
+    }
+
+    check((within["\"lines.pull\""] ?? "") == "%t15 = call i64 @\"rt.sys.ReadFile.\"(i32 %t14, ptr %t5, i64 8192)\n")
+    check((within["\"stdin.pull\""] ?? "") == "call void @\"rt.common.StdinWaits.\"(ptr %a1, ptr %v.gathered.6)\n%t15 = call i64 @\"rt.sys.ReadFile.\"(i32 %t14, ptr %t5, i64 8192)\ncall void @\"rt.common.StdinWaited.\"(i64 %t15)\n")
+    check((within["\"read.rest\""] ?? "") == "call void @\"rt.common.StdinWaits.\"(ptr %t7, ptr %a1)\n%t11 = call i64 @\"rt.sys.ReadFile.\"(i32 %t9, ptr %t10, i64 8192)\ncall void @\"rt.common.StdinWaited.\"(i64 %t11)\n")
+}
+
+test "the module keeps what its functions reach, opens what a program calls and leaves out the rest (section 2)" {
+    joining = NoParts()
+    TakeUnit(joining, [
+        "%\"stage1.0.d.P\" = type \{ i32 }",
+        "@\"stage1.0.s.1\" = private constant i8 0",
+        "declare i32 @puts(ptr)",
+        "declare i32 @puts(ptr)",
+        "define internal void @\"f.A.1\"() uwtable \{",
+        "  %t1 = load i8, ptr @\"stage1.0.s.1\"",
+        "  %t2 = call i32 @puts(ptr null)",
+        "  ret void",
+        "}",
+        "define internal void @\"f.B.2\"() uwtable \{",
+        "  %t1 = alloca %\"stage1.0.d.P\"",
+        "  ret void",
+        "}",
+        "define void @kz.main() uwtable \{",
+        "  ret void",
+        "}",
+        "define internal void @\"rt.common.Print.7\"(i32 %p0) uwtable \{",
+        "  ret void",
+        "}",
+        "define i32 @main() uwtable \{",
+        "  call void @\"f.A.1\"()",
+        "  ret i32 0",
+        "}"
+    ])
+    check(joining.Parts.Count == 7)
+    check(!joining.At.ContainsKey("@kz.main") && joining.At.ContainsKey("@main"))
+    mut text = ""
+    match ReadRuntime(TestRuntime("Unused").Bytes) {
+        Runtime named => text = ModuleText(joining, named, true, false)
+        Fail => text = ""
+    }
+
+    check(text.Contains("define internal void @\"f.A.1\"() uwtable \{\n") && text.Contains("@\"stage1.0.s.1\" = private constant i8 0\n") && text.Contains("declare i32 @puts(ptr)\n"))
+    check(!text.Contains("f.B.2") && !text.Contains("stage1.0.d.P"))
+    check(text.Contains("define void @\"rt.common.Print.7\"(i32 %p0) uwtable \{\n") && text.Contains("declare void @kz.main()\n"))
+}
+
+test "the text holds the first line of each function another module can name and the unit's nodes of the module, and no body (section 2)" {
+    unit = UnitNodes(false)[0]
+    check(Shortened("; a\ndefine void @f() \{\n  ret void\n}\n!7 = !DILocation(line: 1)\n{unit}\nb", false) == "; a\ndefine void @f() \{\n{unit}\nb")
+    kept = "@kz.cpu = global i64 0\n@\"a b\" = external global i8\n%kz.str = type \{ ptr, i64 }\ndeclare i32 @puts(ptr)\ndefine i32 @main() \{"
+    own = "@\"s.running\" = internal thread_local global ptr null\n@\"stage1.1.s.1\" = private unnamed_addr constant [1 x i8] c\"a\"\ndefine internal void @\"f.A.1\"() \{\n  ret void\n}\n"
+    check(Shortened("{own}{kept}", false) == kept)
+}
+
+test "the module that a build joins to the program's holds each function as its own, the word of the processor and the lowest level too, and no declaration of the program's start (section 2, R18, U24)" {
+    rest = "@\"held\" = external global i8\n"
+    whole = string.Join("\n", ["@kz.cpu = global i64 0", "@kz.log.lowest = global i32 6", "{rest}declare void @kz.main()", "declare i32 @puts(ptr)\ndefine i32 @main() \{\n}\ndefine void @f() \{\n}"])
+    joined = string.Join("\n", ["@kz.cpu = internal global i64 0", "@kz.log.lowest = internal global i32 6", "{rest}declare i32 @puts(ptr)\ndefine i32 @main() \{\n}\ndefine internal void @f() \{\n}"])
+    check JoinedWhole(whole) == joined
+}
+
+test "the powers of five are their first 128 bits, one more in the last place for a negative power (X7)" {
+    check(string.Join(" ", TopWords(FiveTo(0))) == "i64 -9223372036854775808 i64 0")
+    check(string.Join(" ", TopWords(FiveTo(1))) == "i64 -6917529027641081856 i64 0")
+    fives = FivesIr()
+    check(fives.StartsWith("@\"parse.fives\" = private unnamed_addr constant [1302 x i64] [i64 "))
+    // the digest of the line the C# emitter writes, which its suite holds to this one
+    check(Hex.Encode(Sha256.Hash(fives.Bytes)) == "58f96054b5647ace6c0bf22ab8324bacf1696760f6992961c082fa4176709c4b")
+    check(fives.Contains(", i64 -3689348814741910324, i64 -3689348814741910323, i64 -9223372036854775808, i64 0, i64 -6917529027641081856, i64 0, "))
+}

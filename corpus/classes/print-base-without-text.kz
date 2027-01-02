@@ -1,0 +1,10 @@
+// expect: error no-text at 10
+// rules: A7
+
+// a `Shape` can be a `Dot`, whose `Counter` has no text
+class Counter(mut int Count)
+data Shape(string Name)
+data Dot(Counter Item) : Shape
+
+s = Shape("a")
+print(s)

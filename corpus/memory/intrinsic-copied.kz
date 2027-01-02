@@ -1,0 +1,21 @@
+// expect: output
+// | 3 6
+// | 3 6
+// rules: R18
+
+int Lane(Vector128<int> lanes) {
+    // each side that the condition guards is guarded code, compiled for the set (R18)
+    return X86.Sse41.IsSupported ? X86.Sse41.Extract(lanes, 2) : lanes.GetElement(2)
+}
+
+int Twice(Vector128<int> lanes) => Lane(lanes) * 2
+
+v = Vector128.Create(1, 2, 3, 4)
+if X86.Sse41.IsSupported {
+    // a guarded block calls `Twice` compiled for its set, and that calls `Lane` so, where the test is a constant `true` (R18)
+    print("{X86.Sse41.Extract(v, 2)} {Twice(v)}")
+} else {
+    print("{v.GetElement(2)} {Twice(v)}")
+}
+
+print("{Lane(v)} {Twice(v)}")

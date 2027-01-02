@@ -1,0 +1,120 @@
+name: gates
+
+# No path filter: a guide's TTL runs out with no file changing, and every change is gated.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  issues: read  # pr-findings lists the collection ticket at the review cap
+  packages: read  # the image the jobs run in
+  pull-requests: read
+
+jobs:
+  # The gates that take long run in jobs of their own beside one another (issue K1182): the replay
+  # of the red proofs, the compiler's suite in the parts tools/compiler_gate.py names (PARTS), and the
+  # speed of the compiler written in Kurz, which needs a runner with no other work (issue K1427).
+  # None has an `if`, and the job `gates` reads what they ended with. Every job runs in the image
+  # ci/Dockerfile defines, named by its digest, which holds the SDK compiler/global.json pins and the
+  # LLVM the compiler pins. Facts of this file are pinned by tools/lint_ci.py.
+  self-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container:
+      image: ghcr.io/symohtl/kurz-ci@sha256:ed51b0f56372fdcec6fa07daec236f96131c6e7be86b9e73853e9e72dc4192f8
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # The job runs as the container's root and the runner's user owns the checkout: git refuses
+      # such a clone (`dubious ownership`) unless it is named safe.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install pinned dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes -r tools/review/requirements.txt
+      - name: Replay the red proofs
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/red_proof.py'
+
+  suite:
+    runs-on: ubuntu-24.04
+    # held above the budget of a part and this job's share in JOBS by tools/compiler_gate.py --self-test
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false  # a red part ends no other, so that a run names every red test
+      matrix:
+        part: [fenced, stages, beside, rest]
+    container:
+      image: ghcr.io/symohtl/kurz-ci@sha256:ed51b0f56372fdcec6fa07daec236f96131c6e7be86b9e73853e9e72dc4192f8
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Build and test a part of the compiler's suite
+        env:
+          PART: ${{ matrix.part }}
+        run: python3 tools/compiler_gate.py --part "$PART"
+
+  speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/symohtl/kurz-ci@sha256:ed51b0f56372fdcec6fa07daec236f96131c6e7be86b9e73853e9e72dc4192f8
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    steps:
+      # two commits: the first parent of the commit checked out is main, whose compiler the gate builds too
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Hold the speed of the compiler written in Kurz against main's
+        run: python3 tools/speed_gate.py
+
+  # The one required check. Its `if` is `always()`: without it a red job before it would skip this one,
+  # and a skipped job reports success to a required check. tools/gates.py runs every other gate and
+  # reads what the jobs before it ended with; its docstring is the one definition of which verdicts
+  # turn the run red.
+  gates:
+    needs: [self-tests, suite, speed]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/symohtl/kurz-ci@sha256:ed51b0f56372fdcec6fa07daec236f96131c6e7be86b9e73853e9e72dc4192f8
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install pinned dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes -r tools/review/requirements.txt
+      - name: Run every gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SELF_TESTS: ${{ needs.self-tests.result }}
+          SUITE: ${{ needs.suite.result }}
+          SPEED: ${{ needs.speed.result }}
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/gates.py'

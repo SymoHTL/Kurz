@@ -1,0 +1,5 @@
+// expect: throws invalid-input at 5
+// rules: T43
+
+// a whole number has no root below 0
+print(int.Sqrt(-4))

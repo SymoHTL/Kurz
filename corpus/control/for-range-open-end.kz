@@ -1,0 +1,6 @@
+// expect: error syntax at 4
+// rules: C8
+
+for i in 0.. {
+    print(i)
+}

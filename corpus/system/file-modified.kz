@@ -1,0 +1,20 @@
+// expect: output
+// | true
+// | not found: no-such-file.txt
+// rules: S15
+
+void | IoError Times() {
+    File.WriteAll("stamped.txt", "x".Bytes)
+    timestamp written = File.Modified("stamped.txt")
+    timestamp again = File.Modified("stamped.txt")
+    print(again == written)
+    File.Delete("stamped.txt")
+    match File.Modified("no-such-file.txt") {
+        timestamp t => print(t)
+        IoError e => print(e)
+    }
+}
+
+Times() else {
+    IoError e => print(e)
+}

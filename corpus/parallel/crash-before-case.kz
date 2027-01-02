@@ -1,0 +1,27 @@
+// expect: throws index-out-of-range at 18
+// rules: Z7
+
+data Denied
+
+int | Denied Check(int id) {
+    if id > 5 {
+        return id
+    }
+
+    return Denied
+}
+
+// a statement's crash leaves before another statement's error case, the case's statement written first
+int | Denied Both(List<int> items) {
+    parallel {
+        a = Check(1)
+        b = items[5]
+    }
+
+    return a + b
+}
+
+match Both([1]) {
+    int n => print(n)
+    Denied => print("denied")
+}

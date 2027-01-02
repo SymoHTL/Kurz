@@ -1,0 +1,14 @@
+// expect: error static-wait at 6
+// rules: K20, S41
+
+// a key that is typed is a wait, as the read of a file is
+class Start {
+    pub static string First = Typed()
+
+    static string Typed() => match Stdin.ReadKey() {
+        KeyPress key => "{key.Kind}"
+        IoError e => "{e}"
+    }
+}
+
+print(Start.First)

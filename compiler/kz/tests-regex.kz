@@ -1,0 +1,112 @@
+// ---- tests of regular expressions (chapter 16) ----------------------------------------------------------------------------------
+
+// A library with the shape of `std/`'s for `Regex`: the types and the two functions this compiler calls.
+string RegexLibrary() => "pub enum RegexKind \{ Syntax, Unsupported, TooBig }\npub data RegexError(RegexKind Kind, int At)\npub class Regex \{\n    string pattern\n    Regex(string p) \{\n        pattern = p\n    }\n    internal static Regex Make(string p) => Regex(p)\n    pub bool IsMatch(string s) => s == pattern\n}\npub Regex | RegexError RegexNew(string pattern, byte* tables, bool backtracking) => Regex.Make(pattern)\npub Regex RegexChecked(string pattern, byte* tables, bool backtracking) => Regex.Make(pattern)\n"
+
+// What stage 1 says of a program with that library, `ok` where the module holds the text.
+string RegexSaid(string text, string part) => StdVerdict(text, RegexLibrary(), part)
+
+test "a literal pattern is checked as it is compiled, for the engine the flag names (G2, G3)" {
+    check(RegexSaid("r = Regex.New(\"a+\")\nprint(r.IsMatch(\"a\"))\n", "RegexChecked") == "ok")
+    check(RegexSaid("print(1)\nr = Regex.New(\"a)\")\nprint(r.IsMatch(\"a\"))\n", "") == "a.kz 2 regex-invalid: `Regex.New` of this literal gives `syntax at 1` (G3)")
+    check(RegexSaid("r = Regex.New(\"(a)\\\\1\")\nprint(r.IsMatch(\"a\"))\n", "") == "a.kz 1 regex-invalid: `Regex.New` of this literal gives `unsupported at 3` (G2, G3)")
+    check(RegexSaid("r = Regex.New(\"(a)\\\\1\", backtracking: false)\nprint(r.IsMatch(\"a\"))\n", "") == "a.kz 1 regex-invalid: `Regex.New` of this literal gives `unsupported at 3` (G2, G3)")
+    check(RegexSaid("r = Regex.New(\"a\{9999}\{9999}\")\nprint(r.IsMatch(\"a\"))\n".Replace("\{9999}", "\\\{9999}"), "") == "a.kz 1 regex-invalid: `Regex.New` of this literal gives `too big at 0` (G2, G3)")
+    check(RegexSaid("r = Regex.New(\"(a)\\\\1\", backtracking: true)\nprint(r.IsMatch(\"a\"))\n", "RegexChecked") == "ok")
+    check(RegexSaid("r = Regex.New(\"(a)\\\\1\", true)\nprint(r.IsMatch(\"a\"))\n", "RegexChecked") == "ok")
+    check(RegexSaid("r = Regex.New(backtracking: true, pattern: \"(a)\\\\1\")\nprint(r.IsMatch(\"a\"))\n", "RegexChecked") == "ok")
+    // a raw literal, one in a hole and one in parentheses
+    check(RegexSaid("r = Regex.New(r\"\\d)\")\nprint(r.IsMatch(\"a\"))\n", "") == "a.kz 1 regex-invalid: `Regex.New` of this literal gives `syntax at 2` (G3)")
+    check(RegexSaid("print(1)\nprint(\"\{Regex.New(\"[\").IsMatch(\"a\")}\")\n", "") == "a.kz 2 regex-invalid: `Regex.New` of this literal gives `syntax at 0` (G3)")
+    check(RegexSaid("r = Regex.New((\"a)\"))\nprint(r.IsMatch(\"a\"))\n", "") == "a.kz 1 regex-invalid: `Regex.New` of this literal gives `syntax at 1` (G3)")
+}
+
+test "a pattern that is no literal, and a literal whose engine is not known, give Regex | RegexError (G3)" {
+    shown = " \{\n    Regex r => print(r.IsMatch(\"a\"))\n    RegexError x => print(x.At)\n}\n"
+    check(RegexSaid("p = \"a)\"\nmatch Regex.New(p){shown}", "RegexNew") == "ok")
+    check(RegexSaid("p = \"a\"\nmatch Regex.New(\"\{p})\"){shown}", "RegexNew") == "ok")
+    check(RegexSaid("b = true\nmatch Regex.New(\"a)\", backtracking: b){shown}", "RegexNew") == "ok")
+    // the control: with the engine known the same literal is refused
+    check(RegexSaid("match Regex.New(\"a)\", backtracking: true){shown}", "").StartsWith("a.kz 1 regex-invalid: "))
+}
+
+test "a function that Regex does not have, and arguments New does not take, are errors (G4, D11, V10)" {
+    check(RegexSaid("r = Regex.Make(\"a\")\nprint(r.IsMatch(\"a\"))\n", "") == "a.kz 1 unknown-name: `Regex` has no function `Make`: a `Regex` is made by `Regex.New` (G4, V10)")
+    check(RegexSaid("r = Regex.New()\nprint(r.IsMatch(\"a\"))\n", "").StartsWith("a.kz 1 argument-mismatch: "))
+    check(RegexSaid("r = Regex.New(\"a\", true, 1)\nprint(r.IsMatch(\"a\"))\n", "").StartsWith("a.kz 1 argument-mismatch: "))
+    check(RegexSaid("r = Regex.New(text: \"a\")\nprint(r.IsMatch(\"a\"))\n", "").StartsWith("a.kz 1 argument-mismatch: "))
+    check(RegexSaid("r = Regex.New(\"a\", 1)\nprint(r.IsMatch(\"a\"))\n", "").StartsWith("a.kz 1 type-mismatch: "))
+}
+
+test "a program holds the tables once, with the classes of \\p where a pattern can name one (G4)" {
+    // the counts of the ranges of `\d`, `\w` and `\s`, two numbers each, and the last count, of the classes of `\p`
+    plain = "[9577 x i32] [i32 144, i32 1604, i32 20, "
+    whole = "[29328 x i32] [i32 144, i32 1604, i32 20, "
+    check(RegexSaid("r = Regex.New(\"a\")\nprint(r.IsMatch(\"a\"))\n", plain) == "ok")
+    check(RegexSaid("r = Regex.New(\"\\\\pL\")\nprint(r.IsMatch(\"a\"))\n", whole) == "ok")
+    check(RegexSaid("r = Regex.New(\"\\\\PL\")\nprint(r.IsMatch(\"a\"))\n", whole) == "ok")
+    check(RegexSaid("p = \"a\"\nmatch Regex.New(p) \{\n    Regex r => print(r.IsMatch(\"a\"))\n    RegexError x => print(x.At)\n}\n", whole) == "ok")
+    // one global where a pattern without a class follows one with it
+    check(RegexSaid("r = Regex.New(\"\\\\pL\")\ns = Regex.New(\"a\")\nprint(r.IsMatch(\"a\"))\nprint(s.IsMatch(\"a\"))\n", whole) == "ok")
+    // none without a `Regex`
+    check(RegexSaid("print(1)\n", "stage1.regex.tables") == "not in the module: stage1.regex.tables")
+}
+
+test "a text in base64 gives its bytes, line ends aside (G4)" {
+    check(string.FromUtf8Lossy(Unpacked("S3Vy\neg==")) == "Kurz")
+    all = Unpacked("AP+/+/8=")
+    check(all.Count == 5 && all[0] == 0 && all[1] == 255 && all[2] == 191 && all[3] == 251 && all[4] == 255)
+    check(Unpacked("").Count == 0)
+    // `\d` starts with the digits of ASCII, each number three bytes
+    digits = Unpacked(DigitRanges())
+    check(digits.Count == 432 && digits[2] == 48 && digits[5] == 57)
+}
+
+test "a function of the library whose name the program holds too gets a name of its own (W1)" {
+    library = "pub class Uri \{\n    pub int Port => Least(2)\n    pub int Two() => x.Least(1)\n}\nint Least(int n) => n < 1 ? n : Least(n - 1)\n"
+    check(Takes(library, "u = Uri()\nint Least(int n) => n\n") == "Uri Least'")
+    check(Takes(library, "u = Uri()\n") == "Uri Least")
+    // both run: the program's own and the library's
+    small = "pub class Uri \{\n    pub int Port => Least(2)\n}\nint Least(int n) => n + 40\n"
+    check(StdVerdict("int Least(int n) => n\nprint(Least(7))\nprint(Uri().Port)\n", small, "") == "ok")
+    // a call after a word is no method's declaration, in a function and in the value of a property
+    after = "pub class Uri \{\n    pub int Port => match Least(2) \{\n        2 => 5\n        else => 6\n    }\n}\nint Least(int n) \{\n    if Under(n) \{\n        return 0\n    }\n\n    return n\n}\nbool Under(int n) => n < 1\n"
+    check(StdVerdict("bool Under(string s) => s == \"a\"\nstring Least(string s) => s\nprint(Under(Least(\"a\")))\nprint(Uri().Port)\n", after, "") == "ok")
+    // a method of the library's type hides the function there and keeps its name
+    check(Takes("pub class Uri \{\n    pub int Port => Least(2)\n    int Least(int n) => n\n}\n", "u = Uri()\nint Least(int n) => n\n") == "Uri")
+    // a name in a string's hole, one in a type with a base and a function this compiler calls are not read; a type gets a name of its own
+    says = "which is one of `std/`'s own too, in a program that uses its types"
+    check(Takes("pub class Uri \{\n    pub string Text() => \"\{Least(2)}\"\n}\nint Least(int n) => n\n", "u = Uri()\nint Least(int n) => n\n") == "the name `Least`, {says}")
+    check(Takes("pub class Uri : Url \{\n    pub int Port => Least(2)\n}\npub class Url \{\n}\nint Least(int n) => n\n", "u = Uri()\nint Least(int n) => n\n") == "the name `Least`, {says}")
+    check(Takes("pub class Uri \{\n    pub int Port => Part(2).A\n}\ndata Part(int A)\n", "u = Uri()\ndata Part(int B)\n") == "Uri Part'")
+    // a field, a parameter and a named value of that name hide no type
+    typed = "pub class Uri \{\n    pub int Port => Part(2).A\n}\ndata Part(int A)\n"
+    check(Takes(typed, "u = Uri()\ndata Own(int B, string Part)\no = Own(1, Part: \"a\") with \{ Part = \"b\" }\nprint(\"\{o.Part}\")\n") == "Uri Part")
+    // nor does one whose declaration ends its line or its block, and a read of it, in a string's hole too
+    check(Takes(typed, "u = Uri()\nclass Row \{\n    pub int Part\n\n    pub Row(int n) \{\n        Part = n\n    }\n}\nprint(Row(3).Part)\n") == "Uri Part")
+    check(Takes(typed, "u = Uri()\nclass Row \{ pub mut int? Part }\nprint(Row().Part)\n") == "Uri Part")
+    for read in ["Part * 2", "Part", "2 + Part", "Part ?? 1", "Part > 1 && 2 < Part ? 1 : Part", "Part.Count", "Part[0]", "F(1, Part)", "\"at \{Part}\"", "\"\{\"\{Part}\"}\""] {
+        check(Takes(typed, "u = Uri()\ndata Row(int Part) \{\n    pub int Of() => {read}\n}\n") == "Uri Part")
+    }
+    // a parameter and a variable take the name of a type of the library that no file sees, and none that one sees
+    shown = "pub class Uri \{\n    pub int Port => Part(2).A\n}\ndata Part(int A)\n"
+    for held in ["int F(int Part) => Part + 1\nprint(F(1))", "Part = 1\nprint(Part)", "for Part in 0..2 \{\n    print(Part)\n}", "f = (int Part) => Part * 2\nprint(f(2))", "data P(int X)\nint F(P Part) => Part.X + 1\nprint(F(P(1)))", "class P(mut int X) \{\n    pub void Add(int n) \{\n        X = X + n\n    }\n}\nint F(P Part) \{\n    Part.Add(2)\n    return Part.X\n}\nprint(F(P(1)))"] {
+        check(StdVerdict("print(Uri().Port)\n{held}\n", shown, "") == "ok")
+    }
+    check(StdVerdict("print(Uri().Port)\nint F(int Uri) => Uri + 1\nprint(F(1))\n", shown, "").Contains("redeclared"))
+    for held in ["class Row \{\n    pub int Part => 4\n}\nprint(Row().Part)", "for i, Part in Map<int, int>() \{\n    print(i + Part)\n}", "for Part, v in Map<int, int>() \{\n    print(Part + v)\n}", "int F(int a, int b) => a + b\nPart = 1\nprint(F(1, Part) + F(Part, 1))", "int | string v = 1\nprint(match v \{\n    int Part => Part + 1\n    string s => 0\n})"] {
+        check(Takes(shown, "u = Uri()\n{held}\n") == "Uri Part")
+    }
+    // a word in a list of types is one, beside a variable of the name too: a case of a union, first or not, and a type argument between two
+    for named in ["union U(int, Part)", "union U(Part, int)", "union U((int) => int, Part)", "union U(int, (Part, int) => int)", "List<(Part, int) => int> fs = []", "int F<A, B, C>(A a) => 1\nprint(F<int, Part, int>(1))"] {
+        check(Takes(shown, "u = Uri()\nPart = 1\nprint(Part)\n{named}\n") == "Uri Part'")
+    }
+    // a word that stands where a type does is one, beside a field of the name too
+    for named in ["int F(Part p) => 1", "n = Part(1)", "xs = List<Part>()", "m = Map<string, Part>()", "Part? n = null", "Part | string G() => \"a\"", "string | Part G() => \"a\"", "b = 1 is Part", "data Part(int B)", "impl Shown for Part \{", "print(\"\{Part(1)}\")", "(Part) => int f = null", "k = match 1 \{\n    Part => 1\n}"] {
+        check(Takes(typed, "u = Uri()\ndata Row(int Part)\n{named}\n") == "Uri Part'")
+    }
+    check(Takes(typed, "u = Uri()\nint F(Part p) => 1\n") == "Uri Part'")
+    check(Takes(typed, "u = Uri()\nprint(Part)\n") == "Uri Part'")
+    check(Takes(typed, "u = Uri()\nprint(\"\{Part(1)}\")\n") == "Uri Part'")
+    check(Takes(RegexLibrary(), "r = Regex.New(\"a\")\nint RegexNew() => 1\n") == "the name `RegexNew`, {says}")
+}

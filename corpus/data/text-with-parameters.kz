@@ -1,0 +1,24 @@
+// expect: output
+// | Price { Cents = 5 }
+// | 5 euro
+// | [Price { Cents = 5 }]
+// | shop
+// | shop and a value
+// rules: A5, D16
+
+data Price(int Cents) {
+    pub string Text(string unit) => "{Cents} {unit}"
+}
+
+class Shop {
+    pub string Text<T>(T item) => "shop and a value"
+
+    pub string Text() => "shop"
+}
+
+p = Price(5)
+print(p)
+print(p.Text("euro"))
+print([p])
+print(Shop())
+print(Shop().Text(3))

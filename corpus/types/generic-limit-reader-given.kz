@@ -1,0 +1,71 @@
+// expect: output
+// | Class
+// | 9
+// | Class
+// | 9
+// | Class
+// | 18
+// | Class
+// | 9
+// | Class
+// | 9
+// | Class
+// | 9
+// rules: T19
+
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int AreaOf<T: Shape>(T item) => item.Area()
+
+// a value of `T` that a lambda, a row of a query or an `attempt` gives meets the limit by that of `T`
+int ByLambda<T: Shape>(T item) {
+    print(T.Kind)
+    f = () => item
+    return AreaOf(f())
+}
+
+int BySelect<T: Shape>(T item) {
+    print(T.Kind)
+    xs = [item]
+    return AreaOf((from x in xs select x)[0])
+}
+
+int ByRow<T: Shape>(T item) {
+    print(T.Kind)
+    xs = [item, item]
+    return from x in xs where AreaOf(x) > 4 sum AreaOf(x)
+}
+
+int ByFold<T: Shape>(T item) {
+    print(T.Kind)
+    xs = [item]
+    return from x in xs aggregate 0, (total, one) => total + AreaOf(one)
+}
+
+int ByCall<T: Shape>(T item) {
+    print(T.Kind)
+    return AreaOf(Then(item, x => x))
+}
+
+U Then<T, U>(T v, (T) => U f) => f(v)
+
+int ByAttempt<T: Shape>(T item) {
+    print(T.Kind)
+    v = attempt { item } else {
+        Crashed => item
+    }
+    return AreaOf(v)
+}
+
+print(ByLambda(Square(3)))
+print(BySelect(Square(3)))
+print(ByRow(Square(3)))
+print(ByFold(Square(3)))
+print(ByCall(Square(3)))
+print(ByAttempt(Square(3)))

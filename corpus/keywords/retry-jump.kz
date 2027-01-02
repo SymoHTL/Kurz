@@ -1,0 +1,15 @@
+// expect: error keyword-jump at 7
+// rules: J14
+
+// the body is a detached block, run inside `attempt`, whose `return` would end the attempt's block
+int First() {
+    x = retry 2 {
+        return 1
+    } else {
+        0
+    }
+
+    return x
+}
+
+print(First())

@@ -1,0 +1,1308 @@
+// ---- what the code of a program that writes `pure` does, noted as the emitter reads it (F19) ----------------------------------------
+
+// F19: the C# compiler's pass (`ThrowSets.Pure.cs`) walks the checked tree. This compiler keeps none, so what that pass asks of it is noted
+// here while each function is read, and `pure-flow.kz` reads the notes until nothing grows. Nothing is noted in a program that writes no
+// `pure`. A value is a number, a place that others flow into: 0 for one this compiler does not follow, which ends as `not supported` where the answer
+// hangs on it, 1 for one that holds no instance and no function, 2 for one from outside of the code read.
+int PureUnknown() => 0
+int PureNothing() => 1
+int PureOutside() => 2
+
+// What a note says of the value `To`, or of what the unit does.
+//   Join, Down, Flat, Given, Made, Taken: it holds what `A` holds; what a field of `A` does, a value of `Type`; `A` where nobody can say which
+//       instance is meant; what calling the function `A` gives; `A` held by an instance made here; the lambda that took `A` with it.
+//   Slot, Back, Left: it is the parameter of the slot `B`; what the call `B` gives; what the slot `A` of the call `B` holds after it.
+//   Keep, Pass: a field of any instance can hold `A`; and that of a value of `Type` given to the function `B`.
+//   Change: a field of the instance `A` takes `B`.
+//   Reach, ReachAll, ReachCalls, ReachPure: the unit reaches outside at `Line`; it does where an instance of `A` stands outside; where a function
+//       value of `A` does; and where an instance of `A` does and a function value of `B` can be a pure one.
+//   Unread: the unit does something at `Line` that this compiler does not follow.
+enum PureKind { Join, Down, Flat, Given, Made, Taken, Slot, Back, Left, Keep, Pass, Change, Reach, ReachAll, ReachCalls, ReachPure, Unread }
+
+// `Turn` is where the expression or the statement it was noted in begins: of two on one line the C# compiler names the one that begins first.
+data PureNote(PureKind Kind, int Unit, int To, int A, int B, int Line, string Says, Type Type, int Turn)
+
+// A unit that runs another: `Bound` holds the value of each slot, `Rest` that of any other one; with `Direct` it is a part of the first, whose slots are its own.
+data PureCall(int Unit, string To, int Line, List<int> Bound, int Rest, bool Direct)
+
+// A unit of code, as `UnitOf` names it, its own values from `First` on (PureReturned and those behind it), and what a root's error says of it, "" for a unit that
+// needs not be pure.
+data PureUnit(string Name, int First, int Line, bool Library, string Owner, string Must, bool Promises, bool Vouched)
+
+// The slot of a `mut` parameter of a unit, and its variable's value.
+data PureLeft(int Unit, int Slot, int Value)
+
+// An argument written `mut`, and the slot it goes to.
+data PureMark(int Slot, Expr Place)
+
+data PureHeld(int Value, Type Type)
+
+// An expression, a call or a statement that is being read: `Of`, what stood before it (`Unit`, `Inside`, `Hushed`), and the values that the
+// expressions read right in it gave: `Value` all that hold no function, `Functions` the others, `First` and `Last` the first and the last one, `Count` how many since
+// the last argument. `Said` is what a function called in it gave, which is the value of a call. `Subject` is what the arms of a `match` or an
+// `else` bind, and `Holes` what the code that the compiler calls for it by itself is handed.
+class PureFrame(Expr Of, int Unit, bool Inside, int Hushed, string To, bool Making, mut List<int> Bound, mut List<PureHeld> Functions, mut List<PureMark> Marks, mut int Value = 1, mut PureHeld First = PureHeld(0, Prim("")),
+    mut int Last = 0, mut int Count = 0, mut int Said = -1, mut Type SaidType = Prim(""), mut int Subject = -1, mut int Holes = -1, mut int Given = 1, mut int Gave = 1, mut Type GaveType = Prim(""), mut bool Called = false, mut int Turn = 0)
+
+// All that is noted. `On` says whether the program writes `pure`; `Unit` is the unit read, -1 where none is; `Inside` whether a lambda of it is
+// read, whose `return` is its own; and `Hushed` how many blocks stand around the code read that another actor runs or that nobody looks into: each reaches
+// outside by itself, whatever its code does.
+class Purity(mut bool On, mut int Unit, mut bool Inside, mut int Hushed, mut int Values, mut List<PureNote> Notes, mut List<PureCall> Calls, mut List<PureUnit> Units, mut Map<string, int> UnitAt,
+    mut List<PureLeft> Lefts, mut List<PureFrame> Frames, mut Map<string, int> Once, mut int Turns)
+
+Purity NoPurity() => Purity(false, -1, false, 0, 3, List<PureNote>(), List<PureCall>(), List<PureUnit>(), Map<string, int>(), List<PureLeft>(), List<PureFrame>(), Map<string, int>(), 0)
+
+// How much was noted before a lambda is read for its type alone, and the notes put back to it: that reading is none of the code that stands (Graphed).
+data PureCount(int Notes, int Calls, int Units, int Lefts, int Frames, int Unit, bool Inside, int Hushed, int Value, int Functions, PureHeld First, int Last, int Count, int Said, Type SaidType)
+
+PureCount PureCounted(Purity p) {
+    if !p.On || p.Frames.Count == 0 {
+        return PureCount(p.Notes.Count, p.Calls.Count, p.Units.Count, p.Lefts.Count, p.Frames.Count, p.Unit, p.Inside, p.Hushed, 1, 0, PureHeld(0, NoType()), 0, 0, -1, NoType())
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    return PureCount(p.Notes.Count, p.Calls.Count, p.Units.Count, p.Lefts.Count, p.Frames.Count, p.Unit, p.Inside, p.Hushed, f.Value, f.Functions.Count, f.First, f.Last, f.Count, f.Said, f.SaidType)
+}
+
+void PureBack(Purity p, PureCount c) {
+    if !p.On {
+        return
+    }
+
+    while p.Notes.Count > c.Notes {
+        p.Notes.RemoveAt(p.Notes.Count - 1)
+    }
+
+    while p.Calls.Count > c.Calls {
+        p.Calls.RemoveAt(p.Calls.Count - 1)
+    }
+
+    while p.Units.Count > c.Units {
+        p.UnitAt.Remove(p.Units[p.Units.Count - 1].Name)
+        p.Units.RemoveAt(p.Units.Count - 1)
+    }
+
+    while p.Lefts.Count > c.Lefts {
+        p.Lefts.RemoveAt(p.Lefts.Count - 1)
+    }
+
+    PureCut(p, c.Frames)
+    p.Unit = c.Unit
+    p.Inside = c.Inside
+    p.Hushed = c.Hushed
+    if p.Frames.Count > 0 {
+        f = p.Frames[p.Frames.Count - 1]
+        f.Value = c.Value
+        while f.Functions.Count > c.Functions {
+            f.Functions.RemoveAt(f.Functions.Count - 1)
+        }
+
+        f.First = c.First
+        f.Last = c.Last
+        f.Count = c.Count
+        f.Said = c.Said
+        f.SaidType = c.SaidType
+    }
+}
+
+void PureCut(Purity p, int frames) {
+    while p.Frames.Count > frames {
+        p.Frames.RemoveAt(p.Frames.Count - 1)
+    }
+}
+
+// Whether the code read is noted: not that of a generic function read by itself, whose copies are.
+bool Purely(Emit e) => e.Graph.Pure.On && e.Drafting == ""
+
+int PureValue(Purity p) {
+    p.Values = p.Values + 1
+    return p.Values - 1
+}
+
+void Pure(Purity p, PureKind kind, int to = 0, int a = 0, int b = 0, int line = 0, string says = "", Type type = Prim("")) {
+    if p.Unit >= 0 && p.Hushed == 0 {
+        turn = p.Frames.Count == 0 ? 0 : p.Frames[p.Frames.Count - 1].Turn
+        p.Notes.Add(PureNote(kind, p.Unit, to, a, b, line, says, type, turn))
+    }
+}
+
+// The values of a unit beside its variables': what it returns, what the lambdas in it give, what a `break` gives a loop, what it hands to function
+// values, what of that goes to one that does not say `pure`, and what a field of any instance can hold by it.
+int PureReturned(PureUnit u) => u.First
+int PureGives(PureUnit u) => u.First + 1
+int PureBroken(PureUnit u) => u.First + 2
+int PureHandedTo(PureUnit u) => u.First + 3
+int PureHandsOn(PureUnit u) => u.First + 4
+int PureStored(PureUnit u) => u.First + 5
+
+// ---- the units ------------------------------------------------------------------------------------------------------------------------
+
+// The code read is that of the unit (Enters); "" for code that is none.
+void PureEnters(Emit e, string unit) {
+    p = e.Graph.Pure
+    if !Purely(e) || unit.StartsWith("lambda ") {
+        return // a lambda is read as the code that writes it, or has a unit by its own (PureLambda)
+    }
+
+    PureCut(p, 0)
+    p.Inside = false
+    p.Hushed = 0
+    p.Unit = unit == "" ? -1 : PureUnitOf(p, unit, 0, false, "", "", false, false)
+}
+
+int PureUnitOf(Purity p, string name, int line, bool library, string owner, string must, bool promises, bool vouched) {
+    at = p.UnitAt[name] ?? -1
+    if at >= 0 {
+        return at
+    }
+
+    p.UnitAt[name] = p.Units.Count
+    p.Units.Add(PureUnit(name, p.Values, line, library, owner, must, promises, vouched))
+    p.Values = p.Values + 6
+    return p.Units.Count - 1
+}
+
+// F19: whether the function says `pure`, 1, or `vouch pure`, 2, or overrides one that says it, 3; 0 for another.
+int PureWord(Emit e, Function f) {
+    if f.Place != null {
+        return f.Place.Pure ? 1 : 0
+    }
+
+    word = e.CountAt["pure {f.Line}"] ?? 0
+    if word != 0 || !f.Id.Contains(".") || IsConstructor(f) || IsStatic(f) {
+        return word
+    }
+
+    owner = OwnerOf(f)
+    if !e.RecordAt.ContainsKey(owner) {
+        return 0
+    }
+
+    base = TheRecord(e, owner).Kin.Base
+    at = base == "" ? -1 : FindFunction(e, "{base}.{MethodKey(f)}")
+    return at >= 0 && PureWord(e, e.Functions[at]) != 0 ? 3 : 0
+}
+
+// The code read is that of the function: its unit, before its parameters.
+void PureFunction(Emit e, Function f) {
+    if !Purely(e) {
+        return
+    }
+
+    p = e.Graph.Pure
+    PureCut(p, 0)
+    p.Inside = false
+    p.Hushed = 0
+    word = PureWord(e, f)
+    library = InStd(e.Files, f.Line)
+    owner = f.Id.Contains(".") ? OwnerOf(f) : ""
+    mut must = ""
+    if (word == 1 || word == 3) && !library {
+        says = word == 1 ? "it says so" : "the method it overrides says so"
+        must = "{PureNamed(e, UnitOf(f))} has to be pure, since {says}"
+    }
+
+    p.Unit = PureUnitOf(p, UnitOf(f), f.Line, library, owner, must, word != 0, word == 2)
+}
+
+// Its parameters, each the value of its slot: the one a method is called on has the first (`this`), and the others have those behind it.
+void PureParameters(Emit e, Function f) {
+    if !Purely(e) {
+        return
+    }
+
+    p = e.Graph.Pure
+    for k in 0..<f.Params.Count {
+        at = Find(e, f.Params[k].Id)
+        if at >= 0 {
+            v = e.Vars[at]
+            v.Flow = PureValue(p)
+            Pure(p, PureKind.Slot, to: v.Flow, b: PureSlot(f, k), type: v.Type)
+            if f.Params[k].Mut && p.Unit >= 0 {
+                p.Lefts.Add(PureLeft(p.Unit, PureSlot(f, k), v.Flow))
+            }
+        }
+    }
+}
+
+int PureSlot(Function f, int parameter) => f.Params.Count > 0 && f.Params[0].Id == "this" ? parameter : parameter + 1
+
+// ---- what a value holds ---------------------------------------------------------------------------------------------------------------
+
+// Whether a value of the type may hold an instance or a function: a first look, which needs no record of the file (PureHolds has the whole answer).
+bool PureMay(Emit e, Type type) => match type {
+    Prim p => p.Name == ""
+    EnumOf => false
+    PtrOf => false
+    CFunOf => false
+    AtomOf => false
+    VectorOf => false
+    ListOf l => PureMay(e, ItemOf(e, l))
+    MapOf m => PureMay(e, KeyType(e, m.Key)) || PureMay(e, KeyType(e, m.Value))
+    else => true
+}
+
+// What a value of the type can hold of `from`.
+int PureIn(Emit e, int from, Type type) {
+    if from == PureNothing() || !PureMay(e, type) {
+        return PureNothing()
+    }
+
+    p = e.Graph.Pure
+    to = PureValue(p)
+    Pure(p, PureKind.Join, to: to, a: from, type: type)
+    return to
+}
+
+int PureBoth(Purity p, int a, int b) {
+    if a == b || b == PureNothing() {
+        return a
+    }
+
+    if a == PureNothing() {
+        return b
+    }
+
+    to = PureValue(p)
+    Pure(p, PureKind.Join, to: to, a: a)
+    Pure(p, PureKind.Join, to: to, a: b)
+    return to
+}
+
+int PureAs(Purity p, PureKind kind, int a) {
+    if a == PureNothing() && kind != PureKind.Taken {
+        return a
+    }
+
+    to = PureValue(p)
+    Pure(p, kind, to: to, a: a)
+    return to
+}
+
+// M3, N5: an item or an entry is read, one whose place a change behind `?.` named among them (ItemChange).
+bool OfItem(string callee) => callee == "[]" || callee == "?[]" || callee.StartsWith("[]at ")
+
+// What the variable or the field of a path holds, with its type; the first value read in the frame for what no path names, a call's.
+PureHeld PureOf(Emit e, Expr x) {
+    mut held = PureHeld(PureUnknown(), NoType())
+    match x {
+        Name n => held = PureNamedValue(e, n.Id)
+        Num => held = PureHeld(PureNothing(), NoType())
+        Str => held = PureHeld(PureNothing(), NoType())
+        Truth => held = PureHeld(PureNothing(), NoType())
+        Letter => held = PureHeld(PureNothing(), NoType())
+        Member m => held = PureField(e, m)
+        Unary u => held = u.Op == "mut" ? PureOf(e, u.Operand) : PureFirst(e)
+        Call c => {
+            if OfItem(c.Callee) {
+                of = PureOf(e, c.Args[0])
+                type = PureItem(e, of.Type)
+                held = PureHeld(PureIn(e, of.Value, type), type)
+            } else if c.Callee == "move " || c.Callee == "moved " || c.Callee.StartsWith("copy ") {
+                held = PureOf(e, c.Args[0])
+            } else {
+                held = PureFirst(e)
+            }
+        }
+        else => held = PureFirst(e)
+    }
+
+    return held
+}
+
+PureHeld PureFirst(Emit e) {
+    p = e.Graph.Pure
+    if p.Frames.Count == 0 {
+        return PureHeld(PureUnknown(), NoType())
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    return f.Said >= 0 ? PureHeld(f.Said, f.SaidType) : f.First
+}
+
+PureHeld PureNamedValue(Emit e, string id) {
+    at = Find(e, id)
+    if at >= 0 {
+        v = e.Vars[at]
+        if IsState(v) || IsNaming(v) || v.Flow == PureOutside() {
+            return PureHeld(PureIn(e, PureOutside(), v.Type), v.Type)
+        }
+
+        return PureHeld(PureMay(e, v.Type) ? v.Flow : PureNothing(), v.Type)
+    }
+
+    if InReach(e, id) >= 0 {
+        return PureStep(e, PureNamedValue(e, "this"), id)
+    }
+
+    fixed = StaticHere(e, id)
+    if fixed >= 0 {
+        return PureHeld(PureIn(e, PureOutside(), e.Statics[fixed].Type), e.Statics[fixed].Type)
+    }
+
+    if id == "null" {
+        return PureHeld(PureNothing(), NoType())
+    }
+
+    // D8: the one value of a `data` type without fields
+    none = e.RecordAt.ContainsKey(id) && TheRecord(e, id).Fields.Count == 0
+    return PureHeld(none ? PureNothing() : PureUnknown(), none ? RecordType(id) : NoType())
+}
+
+PureHeld PureField(Emit e, Member m) {
+    id = m.Id.StartsWith("?") ? After(m.Id, 1) : m.Id
+    owner = NamedBefore(e, NameOf(m.Target), id, m.Line)
+    fixed = e.StaticAt["{owner}.{id}"] ?? -1
+    if owner != "" && fixed >= 0 && NoVariable(e, owner) {
+        return PureHeld(PureIn(e, PureOutside(), e.Statics[fixed].Type), e.Statics[fixed].Type) // K18
+    }
+
+    from = PureOf(e, m.Target)
+    held = PureStep(e, from, id)
+    return held.Type == NoType() ? PureFirst(e) : held // K7: a property, which is a call
+}
+
+// What the field of a value holds, with its type; NoType where the value's type has none of the name.
+PureHeld PureStep(Emit e, PureHeld from, string id) {
+    owner = PureOwner(e, from.Type)
+    type = FieldType(e, owner, id)
+    if type == NoType() {
+        return PureHeld(PureUnknown(), NoType())
+    }
+
+    if !PureMay(e, type) || from.Value == PureNothing() {
+        return PureHeld(PureNothing(), type)
+    }
+
+    p = e.Graph.Pure
+    to = PureValue(p)
+    Pure(p, PureKind.Down, to: to, a: from.Value, type: owner)
+    return PureHeld(PureIn(e, to, type), type)
+}
+
+// The type whose fields a value has: without the `null` it may be, and the instance's where it is a `weak` reference or an actor's `this`.
+Type PureOwner(Emit e, Type type) {
+    held = IsNullable(e, type) ? NonNull(e, type) : type
+    return match held {
+        WeakOf w => RecordType(w.Target)
+        ActorOf a => RecordType(a.Name)
+        else => held
+    }
+}
+
+// The type of an item of a list or of a value of a map, NoType for another type.
+Type PureItem(Emit e, Type type) {
+    held = IsNullable(e, type) ? NonNull(e, type) : type
+    return match held {
+        ListOf l => ItemOf(e, l)
+        MapOf m => KeyType(e, m.Value)
+        else => NoType()
+    }
+}
+
+// ---- the frames -----------------------------------------------------------------------------------------------------------------------
+
+// The place of the frame, which its end names: an error that somebody caught in between leaves frames behind.
+int PureOpens(Emit e, Expr of, string to = "", bool making = false, int slots = 0) {
+    p = e.Graph.Pure
+    mut bound = List<int>()
+    for i in 0..<slots {
+        bound.Add(PureNothing())
+    }
+
+    frame = PureFrame(of, p.Unit, p.Inside, p.Hushed, to, making, bound, [], [])
+    p.Turns = p.Turns + 1
+    frame.Turn = p.Turns
+    p.Frames.Add(frame)
+    return p.Frames.Count - 1
+}
+
+// The value the expression gave goes to the one around it.
+void PureGave(Purity p, int value, Type type) {
+    if p.Frames.Count == 0 {
+        return
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    if f.First.Type == NoType() && f.First.Value == PureUnknown() {
+        f.First = PureHeld(value, type)
+    }
+
+    f.Last = value
+    f.Count = f.Count + 1
+    if IsFunction(type) {
+        f.Functions.Add(PureHeld(value, type))
+    } else {
+        f.Value = PureBoth(p, f.Value, value)
+    }
+}
+
+// All that the expressions of the frame gave.
+int PureAll(Purity p, PureFrame f) {
+    mut all = f.Value
+    for x in f.Functions {
+        all = PureBoth(p, all, x.Value)
+    }
+
+    return all
+}
+
+// A function that was called gave this, which is the value of the call around it.
+void PureSays(Purity p, int value, Type type) {
+    if p.Frames.Count == 0 {
+        return
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    f.Said = f.Said < 0 ? value : PureBoth(p, f.Said, value)
+    f.SaidType = type
+    f.Last = value
+    f.Count = f.Count + 1
+}
+
+// The frame at that place taken off, the code around it as it was: null where an error left none.
+PureFrame? PureTaken(Purity p, int at) {
+    PureCut(p, at + 1)
+    if at < 0 || p.Frames.Count <= at {
+        return null
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    p.Frames.RemoveAt(p.Frames.Count - 1)
+    p.Hushed = f.Hushed
+    if f.Holes >= 0 {
+        Pure(p, PureKind.Flat, to: f.Holes, a: PureAll(p, f))
+    }
+
+    return f
+}
+
+// An expression begins (Evaluate); -1 where nothing is noted.
+int PureBegins(Emit e, Expr x) => Purely(e) ? PureOpens(e, x) : -1
+
+// The expression is read: what a value of it holds.
+void PureCloses(Emit e, int at, Expr x, Type type) {
+    p = e.Graph.Pure
+    PureCut(p, at + 1)
+    if at < 0 || p.Frames.Count <= at {
+        return
+    }
+
+    f = p.Frames[at]
+    PureClock(e, x)
+    mut value = PureNothing()
+    if PureMay(e, type) && type != NoType() {
+        value = match x {
+            Call c => c.Callee == "[" ? PureAll(p, f) : f.Last
+            Name n => n.Id == "null" ? PureNothing() : f.Said >= 0 ? f.Said : PureOf(e, x).Value
+            Member => PureOf(e, x).Value
+            Unary => PureOutside() // R10: what a pointer points to
+            Lambda => f.Last
+            Endless => p.Unit >= 0 ? PureBroken(p.Units[p.Unit]) : PureNothing()
+            else => f.Count > 0 || f.Gave != PureNothing() ? PureBoth(p, PureAll(p, f), f.Gave) : PureUnknown()
+        }
+    }
+
+    PureTaken(p, at)
+    PureGave(p, value, type)
+}
+
+// S25, R13: the clock is outside, and so is the state of the program.
+void PureClock(Emit e, Expr x) {
+    match x {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 && IsState(e.Vars[at]) && !InStd(e.Files, n.Line) {
+                Pure(e.Graph.Pure, PureKind.Reach, line: n.Line, says: "reads `{n.Id}`, which the whole program can change")
+            }
+        }
+        Member m => {
+            of = NameOf(m.Target)
+            if (m.Id == "Now" && (of == "instant" || of == "timestamp")) || ((m.Id == "Elapsed" || m.Id == "?Elapsed") && NonNull(e, WeighedType(e, m.Target)) == InstantType()) {
+                Pure(e.Graph.Pure, PureKind.Reach, line: m.Line, says: "reads the clock")
+            } else if m.Id == "ProcessorCount" && PureTypeBefore(e, m.Target, m.Id) == "Environment" {
+                Pure(e.Graph.Pure, PureKind.Reach, line: m.Line, says: "reads `Environment.ProcessorCount`, which a limit can change") // S34
+            } else if m.Id == "IsTerminal" && IsStream(PureTypeBefore(e, m.Target, m.Id)) {
+                Pure(e.Graph.Pure, PureKind.Reach, line: m.Line, says: "reads `{PureTypeBefore(e, m.Target, m.Id)}.IsTerminal`, which the start of the program decides") // S42
+            }
+        }
+        Unary u => {
+            if u.Op == "&" {
+                PureClock(e, u.Operand) // R13: who has the address of state reads and writes it
+            }
+        }
+        else => return
+    }
+}
+
+// The code reaches outside where it stands, and what it runs there is not looked into.
+void PureHushes(Purity p, int line, string says) {
+    Pure(p, PureKind.Reach, line: line, says: says)
+    p.Hushed = p.Hushed + 1
+}
+
+// ---- the calls ------------------------------------------------------------------------------------------------------------------------
+
+// A call begins (EmitCall): one whose code another actor runs reaches outside by itself.
+int PureCallOpens(Emit e, Call c) {
+    if !Purely(e) {
+        return -1
+    }
+
+    p = e.Graph.Pure
+    at = PureOpens(e, c)
+    if c.Callee.StartsWith("spawn ") || c.Callee.StartsWith("on ") {
+        PureHushes(p, c.Line, "starts an actor")
+    } else if c.Callee == "send" {
+        PureHushes(p, c.Line, "sends a message to an actor")
+    } else if IsAttempt(c.Callee) {
+        PureHushes(p, c.Line, "holds an `attempt`, whose block another actor runs")
+    } else if c.Callee == RetryCheck() {
+        PureHushes(p, c.Line, "holds a `retry`, which waits between its runs")
+    } else if c.Callee == EveryCheck() {
+        PureHushes(p, c.Line, "holds an `every`, whose runs the clock starts")
+    } else if IsAskOfQuery(c) {
+        on = TableAsked(c)
+        if on != "" {
+            Pure(p, PureKind.ReachAll, a: PureNamedValue(e, on).Value, line: c.Line, says: "asks a table that stands outside")
+        }
+
+        p.Hushed = p.Hushed + 1
+    }
+
+    return at
+}
+
+// It ends: what it gives is what the function it called gave, or, of a call the compiler writes itself, what its parts hold (PureBuiltIn).
+void PureCallCloses(Emit e, int at, Call c, Type type) {
+    p = e.Graph.Pure
+    PureCut(p, at + 1)
+    if at < 0 || p.Frames.Count <= at {
+        return
+    }
+
+    f = p.Frames[at]
+    mut value = f.Said
+    if value < 0 || PureViews(e, c) {
+        value = p.Hushed > f.Hushed ? PureNothing() : PureBuiltIn(e, c, f)
+        value = PureIn(e, value, type)
+    }
+
+    PureTaken(p, at)
+    if at == 0 {
+        return
+    }
+
+    // a call in a chain of `?.` is read as one by itself in the call that is the chain (ChainCall)
+    around = p.Frames[at - 1]
+    around.Called = true
+    mut same = false
+    match around.Of {
+        Call k => same = k.Line == c.Line && k.Callee == c.Callee
+        else => same = false
+    }
+
+    value = PureMay(e, type) ? value : PureNothing()
+    if same {
+        PureSays(p, value, type)
+    } else {
+        PureGave(p, value, type)
+    }
+}
+
+// A function of the file is called (CalledAt), and its arguments are read behind this: the value it is called on, which stands before them.
+int PureCalls(Emit e, Call c, Function f, string first) {
+    if !Purely(e) {
+        return -1
+    }
+
+    method = f.Params.Count > 0 && f.Params[0].Id == "this" && !IsConstructor(f)
+    self = method ? PureReceiver(e, c, f) : PureNothing()
+    at = PureOpens(e, c, UnitOf(f), false, f.Params.Count + 2)
+    frame = e.Graph.Pure.Frames[at]
+    if method {
+        frame.Bound[0] = self
+    } else if IsConstructor(f) && first != "new" {
+        frame.Bound[0] = PureNamedValue(e, "this").Value // K14: `: this(...)` and `: base(...)`
+    }
+
+    return at
+}
+
+// K7: the value a method is called on: the one before the dot, that of the member whose property is read, or `this`.
+int PureReceiver(Emit e, Call c, Function f) {
+    if c.Callee.StartsWith(".") || c.Callee.StartsWith("?.") {
+        return PureOf(e, c.Args[0]).Value
+    }
+
+    p = e.Graph.Pure
+    if f.Property && p.Frames.Count > 0 {
+        match p.Frames[p.Frames.Count - 1].Of {
+            Member m => return PureOf(e, m.Target).Value
+            Call k => {
+                if k.Callee.StartsWith(".") || k.Callee.StartsWith("?.") {
+                    return PureOf(e, k.Args[0]).Value // F11: the function a property gives, called
+                }
+            }
+            else => return PureNamedValue(e, "this").Value
+        }
+    }
+
+    return PureNamedValue(e, "this").Value
+}
+
+// An argument is read, for the slot: what it holds, and, where it stands after `mut`, its place, which the call may change.
+void PureHands(Emit e, int slot, Expr x, Type type, bool marked) {
+    p = e.Graph.Pure
+    if !Purely(e) || p.Frames.Count == 0 {
+        return
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    if f.Bound.Count == 0 {
+        return // a call that goes elsewhere: a message's
+    }
+
+    mut value = PureNothing()
+    if PureMay(e, type) || (marked && type == NoType()) {
+        value = f.Count > 0 ? f.Last : PureOf(e, x).Value
+    }
+
+    f.Count = 0
+    if slot < f.Bound.Count {
+        f.Bound[slot] = PureBoth(p, f.Bound[slot], value)
+    }
+
+    f.Given = PureBoth(p, f.Given, IsFunction(type) ? PureAs(p, PureKind.Given, value) : value)
+    if marked {
+        f.Marks.Add(PureMark(slot, x))
+    }
+}
+
+// The function is called.
+void PureCalled(Emit e, int opened, Call c, Function f, string first) {
+    if !Purely(e) {
+        return
+    }
+
+    p = e.Graph.Pure
+    frame = PureTaken(p, opened)
+    if frame == null {
+        return
+    }
+
+    if IsFolders(f) {
+        does = PureOfTheRuntime(After(f.Id, f.Id.IndexOf("/") ?? 0))
+        if does != "" {
+            Pure(p, PureKind.Reach, line: c.Line, says: does)
+        }
+
+        PureSays(p, PureIn(e, frame.Given, f.Type), f.Type)
+        return
+    }
+
+    mut bound = frame.Bound
+    made = first == "new" ? PureAs(p, PureKind.Made, frame.Given) : PureNothing()
+    if first == "new" {
+        bound[0] = made
+    }
+
+    at = p.Calls.Count
+    if p.Unit < 0 || p.Hushed > 0 {
+        PureSays(p, PureNothing(), f.Type)
+        return
+    }
+
+    p.Calls.Add(PureCall(p.Unit, UnitOf(f), c.Line, bound, PureNothing(), false))
+    for m in frame.Marks {
+        left = PureValue(p)
+        Pure(p, PureKind.Left, to: left, a: m.Slot, b: at)
+        PurePut(e, m.Place, left, c.Line)
+    }
+
+    if f.Params.Count > 0 && f.Params[0].Id == "this" && f.Params[0].Mut && !IsClass(e, f.Params[0].Type) {
+        // D16: a `mut` method of a `data` type changes the value it is called on, in its place
+        left = PureValue(p)
+        Pure(p, PureKind.Left, to: left, a: 0, b: at)
+        PurePut(e, c.Callee.StartsWith(".") || c.Callee.StartsWith("?.") ? c.Args[0] : Name(c.Line, "this"), left, c.Line)
+    }
+
+    if first == "new" {
+        PureSays(p, made, f.Params[0].Type)
+        return
+    }
+
+    mut back = PureNothing()
+    if PureMay(e, f.Type) {
+        back = PureValue(p)
+        Pure(p, PureKind.Back, to: back, b: at, type: f.Type)
+    }
+
+    PureSays(p, back, f.Type)
+}
+
+// D2: a value or an instance is made (Filled): it holds its arguments, and the initializers of its body read them.
+void PureMakes(Emit e, int opened, Record r, int line, bool into) {
+    if !Purely(e) {
+        return
+    }
+
+    p = e.Graph.Pure
+    frame = PureTaken(p, opened)
+    if frame == null {
+        return
+    }
+
+    if into {
+        Pure(p, PureKind.Keep, a: frame.Given)
+    }
+
+    made = r.Class ? PureAs(p, PureKind.Made, frame.Given) : frame.Given
+    flat = PureAs(p, PureKind.Flat, frame.Given)
+    if p.Unit >= 0 && p.Hushed == 0 {
+        p.Calls.Add(PureCall(p.Unit, "{r.Id}.new own", line, [r.Class ? made : flat], flat, into))
+    }
+
+    if !into {
+        PureSays(p, PureIn(e, made, RecordType(r.Id)), RecordType(r.Id))
+    }
+}
+
+// F11: a function value is called (Invoked): which one, found before its arguments are read.
+int PureAsks(Emit e, int arguments) {
+    if !Purely(e) {
+        return -1
+    }
+
+    p = e.Graph.Pure
+    mut value = PureUnknown()
+    mut Expr of = Truth(0, false)
+    if p.Frames.Count > 0 {
+        around = p.Frames[p.Frames.Count - 1]
+        of = around.Of
+        match around.Of {
+            Call c => {
+                if around.Said >= 0 {
+                    value = around.Said
+                } else if c.Callee.StartsWith(".") || c.Callee.StartsWith("?.") {
+                    held = PureStep(e, PureOf(e, c.Args[0]), After(c.Callee, c.Callee.StartsWith("?") ? 2 : 1))
+                    value = held.Type == NoType() && around.Count > 0 ? around.Last : held.Value
+                } else if c.Callee == "()" {
+                    value = around.Last
+                } else {
+                    value = PureNamedValue(e, c.Callee).Value
+                }
+            }
+            else => value = PureUnknown()
+        }
+
+        around.Said = -1
+    }
+
+    at = PureOpens(e, of, "", false, arguments + 1)
+    frame = p.Frames[at]
+    frame.Bound[0] = value
+    return at
+}
+
+// And the call of it: what it does stands in the lambda it is, which is code of the unit that writes it; what comes from outside must say `pure`.
+void PureAsked(Emit e, int opened, int line, Type type, List<Type> types) {
+    if !Purely(e) {
+        return
+    }
+
+    p = e.Graph.Pure
+    f = PureTaken(p, opened)
+    if f == null || p.Unit < 0 {
+        return
+    }
+
+    mut given = PureNothing()
+    for i in 1..<f.Bound.Count {
+        given = PureBoth(p, given, f.Bound[i])
+    }
+
+    text = match f.Of {
+        Call c => PureWritten(c)
+        else => "a function value"
+    }
+    PureRuns(p, f.Bound[0], given, IsPure(type), line, text)
+    Pure(p, PureKind.Join, to: PureHandedTo(p.Units[p.Unit]), a: given)
+    for i in 1..<f.Bound.Count {
+        if PureMay(e, types[i - 1]) {
+            Pure(p, PureKind.Pass, a: given, b: f.Bound[0], type: types[i - 1])
+        }
+    }
+
+    result = types[types.Count - 1]
+    mut back = PureNothing()
+    if PureMay(e, result) {
+        back = PureIn(e, PureAs(p, PureKind.Flat, PureBoth(p, PureAs(p, PureKind.Given, f.Bound[0]), f.Given)), result)
+    }
+
+    PureSays(p, back, result)
+}
+
+// What a call of the function value `f` with `given` reaches outside.
+void PureRuns(Purity p, int f, int given, bool pure, int line, string text) {
+    if pure {
+        // what a pure function is handed it can change, as the code that has it can
+        Pure(p, PureKind.ReachAll, a: given, line: line, says: "hands an instance that stands outside to `{text}`, which can change it")
+        return
+    }
+
+    Pure(p, PureKind.ReachCalls, a: f, line: line, says: "calls `{text}`, a function from outside that does not say `pure`")
+    if p.Unit >= 0 {
+        Pure(p, PureKind.Join, to: PureHandsOn(p.Units[p.Unit]), a: given)
+    }
+
+    Pure(p, PureKind.ReachPure, a: given, b: f, line: line, says: "hands an instance that stands outside to `{text}`, which can be a pure function and change it")
+}
+
+// What is called, as the program writes it: a path of names whole, another by the name of its member.
+string PureWritten(Call c) {
+    if c.Callee == "()" {
+        return "a function value"
+    }
+
+    if !c.Callee.StartsWith(".") && !c.Callee.StartsWith("?.") {
+        return c.Callee.Split("<")[0]
+    }
+
+    id = After(c.Callee, c.Callee.StartsWith("?") ? 2 : 1).Split("<")[0].TrimEnd() // S36: the parser's name for a read without `()` ends in a space
+    path = c.Args.Count > 0 ? PathWritten(c.Args[0]) : ""
+    return path == "" ? id : "{path}.{id}"
+}
+
+// ---- the code that the compiler calls by itself --------------------------------------------------------------------------------------
+
+// The code read runs a unit that no call names: a helper of the module, or the initializer of a field (Follow).
+void PureFollows(Emit e, string to) {
+    p = e.Graph.Pure
+    if !Purely(e) || p.Unit < 0 || p.Hushed > 0 || to == "" || to.StartsWith("lambda ") || to.StartsWith("crash ") {
+        return // a lambda is code of the unit that writes it, and the block of `on crash` runs in another actor
+    }
+
+    unit = p.Units[p.Unit].Name
+    mut direct = unit.StartsWith("helper ") || to.StartsWith("when ") || (to.EndsWith(".new own") && unit.Contains(".new "))
+    mut rest = PureOutside()
+    if p.Frames.Count > 0 && !direct {
+        f = p.Frames[p.Frames.Count - 1]
+        if f.To == to || (f.Making && to.EndsWith(".new own")) {
+            return // the call that is read notes it with its arguments
+        }
+
+        whole = match f.Of {
+            Call => true
+            Interp => true
+            else => false
+        }
+        if whole {
+            if f.Holes < 0 {
+                f.Holes = PureValue(p)
+            }
+
+            rest = f.Holes
+        }
+    }
+
+    key = "{p.Unit} {to} {rest} {e.Here}"
+    known = p.Once[key] ?? -1
+    if known >= 0 && known < p.Calls.Count && p.Calls[known].Unit == p.Unit && p.Calls[known].To == to {
+        return
+    }
+
+    p.Once[key] = p.Calls.Count
+    p.Calls.Add(PureCall(p.Unit, to, e.Here, List<int>(), rest, direct))
+}
+
+// U67: the condition of a message's `when` is read behind this, a unit of its own with the slots of the method; the unit that PureAsked goes back to.
+int PureAsks(Emit e, string to) {
+    p = e.Graph.Pure
+    was = p.Unit
+    if Purely(e) && was >= 0 && to != "" {
+        of = p.Units[was]
+        p.Unit = PureUnitOf(p, to, of.Line, of.Library, of.Owner, "", false, false)
+    }
+
+    return was
+}
+
+void PureAsked(Emit e, int was) {
+    if Purely(e) {
+        e.Graph.Pure.Unit = was
+    }
+}
+
+// ---- the lambdas ----------------------------------------------------------------------------------------------------------------------
+
+// F15: the body of a lambda is read behind this: one whose type says `pure` is a unit of its own, whose variables from around it stand outside, and
+// any other one is code of the unit that writes it, whoever calls it.
+int PureLambda(Emit e, Lambda l, bool pure, int number, Waits outer) {
+    if !Purely(e) {
+        return -1
+    }
+
+    p = e.Graph.Pure
+    inner = outer.Inner.Count
+    opened = PureOpens(e, l)
+    if !pure {
+        p.Inside = true
+        for i in 0..<inner {
+            v = e.Vars[i]
+            v.Flow = outer.Vars[outer.From[i]].Flow
+        }
+
+        for i in inner..<e.Vars.Count {
+            v = e.Vars[i]
+            v.Flow = PureValue(p)
+            if p.Unit >= 0 {
+                Pure(p, PureKind.Join, to: v.Flow, a: PureHandedTo(p.Units[p.Unit]), type: v.Type)
+            }
+        }
+
+        return opened
+    }
+
+    library = InStd(e.Files, l.Line)
+    mut must = ""
+    if !library {
+        taker = PureTaker(p, opened)
+        why = taker == "" ? "it stands where a pure function is wanted" : "`{taker}` takes a pure function"
+        must = "this lambda has to be pure, since {why}"
+    }
+
+    p.Unit = PureUnitOf(p, "lambda {number}", l.Line, library, "", must, true, false)
+    p.Inside = false
+    p.Hushed = 0
+    for i in 0..<e.Vars.Count {
+        v = e.Vars[i]
+        if i < inner {
+            v.Flow = PureOutside()
+        } else {
+            v.Flow = PureValue(p)
+            Pure(p, PureKind.Slot, to: v.Flow, b: i - inner + 1, type: v.Type)
+        }
+    }
+
+    return opened
+}
+
+// The function that a lambda is an argument of, "" for none.
+string PureTaker(Purity p, int lambda) {
+    mut i = lambda
+    while i > 0 {
+        i = i - 1
+        mut name = ""
+        mut inside = false
+        match p.Frames[i].Of {
+            Call c => name = LastName(c.Callee.Split("<")[0].Split("."))
+            Lambda => inside = true
+            else => name = ""
+        }
+
+        if !inside {
+            return name
+        }
+    }
+
+    return ""
+}
+
+// It is read.
+void PureLambdaRead(Emit e, int opened) {
+    p = e.Graph.Pure
+    PureCut(p, opened + 1)
+    if opened < 0 || p.Frames.Count <= opened {
+        return
+    }
+
+    f = p.Frames[opened]
+    p.Frames.RemoveAt(opened)
+    p.Unit = f.Unit
+    p.Inside = f.Inside
+    p.Hushed = f.Hushed
+}
+
+// And made: it holds what it took with it.
+void PureLambdaMade(Emit e, Waits outer, List<int> taken, bool pure, Type type) {
+    if !Purely(e) {
+        return
+    }
+
+    p = e.Graph.Pure
+    mut all = PureNothing()
+    for i in taken {
+        v = outer.Vars[outer.From[i]]
+        if PureMay(e, v.Type) {
+            all = PureBoth(p, all, v.Flow == PureOutside() ? PureIn(e, PureOutside(), v.Type) : v.Flow)
+        }
+    }
+
+    to = PureValue(p)
+    Pure(p, PureKind.Taken, to: to, a: all, b: pure ? 1 : 0)
+    PureSays(p, to, type)
+}
+
+// ---- the statements -------------------------------------------------------------------------------------------------------------------
+
+// A statement begins (EmitStatement).
+int PureStates(Emit e, Stmt s) {
+    if !Purely(e) {
+        return -1
+    }
+
+    p = e.Graph.Pure
+    opened = PureOpens(e, Truth(0, false))
+    library = InStd(e.Files, StatementLine(s))
+    match s {
+        Print x => Pure(p, PureKind.Reach, line: x.Line, says: library ? "prints" : (x.Fd == 2 ? "calls `eprint`" : "calls `print`"))
+        Deadline d => PureHushes(p, d.Line, "holds a `within`, which reads the clock")
+        Together t => PureHushes(p, t.Line, "holds a `parallel` block, whose statements other actors run")
+        RawBlock r => {
+            if !library {
+                PureHushes(p, r.Line, "holds raw code, which nobody looks into")
+            }
+        }
+        Asm a => {
+            if !library {
+                PureHushes(p, a.Line, "holds raw code, which nobody looks into")
+            }
+        }
+        For f => PureOver(e, f)
+        Assign a => PureShared(e, a.Id, a.Line)
+        else => p.Unit = p.Unit
+    }
+
+    return opened
+}
+
+// R13: the state of the program changes.
+void PureShared(Emit e, string id, int line) {
+    at = Find(e, id)
+    if at >= 0 && IsState(e.Vars[at]) && !InStd(e.Files, line) {
+        Pure(e.Graph.Pure, PureKind.Reach, line: line, says: "changes `{id}`, which the whole program shares")
+    }
+}
+
+// C8, M9: what a loop walks over, where a path names it, which the loop reads in its place.
+void PureOver(Emit e, For f) {
+    mut named = false
+    match f.From {
+        Name => named = true
+        Member => named = true
+        else => named = false
+    }
+
+    if !named {
+        return
+    }
+
+    top = e.Graph.Pure.Frames
+    frame = top[top.Count - 1]
+    frame.Subject = PureOf(e, f.From).Value
+}
+
+// It is read: what it gives a variable, a field, the caller or the loop around it.
+void PureStated(Emit e, Stmt s, int opened) {
+    p = e.Graph.Pure
+    PureCut(p, opened + 1)
+    if opened < 0 || p.Frames.Count <= opened {
+        return
+    }
+
+    f = p.Frames[opened]
+    mut gives = f.Gave
+    mut givesType = f.GaveType
+    match s {
+        Assign a => PurePut(e, Name(a.Line, a.Id), PureGiven(e, f, a.Value), a.Line)
+        SetField x => {
+            mut Expr place = Name(x.Line, x.Root)
+            for id in x.Path {
+                place = Member(x.Line, place, id)
+            }
+
+            PurePut(e, place, PureGiven(e, f, x.Value), x.Line)
+        }
+        Return r => {
+            if r.Valued && p.Unit >= 0 {
+                u = p.Units[p.Unit]
+                value = PureGiven(e, f, r.Value)
+                if u.Name.EndsWith(".new own") && !p.Inside {
+                    Pure(p, PureKind.Keep, a: value) // D16: the first value of a field
+                } else {
+                    Pure(p, PureKind.Join, to: p.Inside ? PureGives(u) : PureReturned(u), a: value)
+                }
+            }
+        }
+        Break b => {
+            if b.Valued && p.Unit >= 0 {
+                Pure(p, PureKind.Join, to: PureBroken(p.Units[p.Unit]), a: PureGiven(e, f, b.Value))
+            }
+        }
+        Run r => {
+            word = r.Target.Callee
+            if word.StartsWith("written$ ") {
+                PurePut(e, r.Target.Args[0], PureOf(e, r.Target.Args[1]).Value, r.Line) // Q9: the list with the rows changed takes the source's place
+            } else if word != "query$" && !f.Called && f.Said < 0 && !IsSignatureWord(word) && word != "check" && word != "const assert" && word != "advance " {
+                PureBuiltIn(e, r.Target, f) // a change of a list or an item, which is no call with a value (EmitCall)
+            }
+        }
+        Gives g => {
+            gives = PureBoth(p, gives, PureGiven(e, f, g.Value))
+            givesType = f.First.Type
+        }
+        else => gives = f.Gave
+    }
+
+    PureTaken(p, opened)
+    if gives != PureNothing() && p.Frames.Count > 0 {
+        around = p.Frames[p.Frames.Count - 1]
+        around.Gave = PureBoth(p, around.Gave, gives)
+        around.GaveType = givesType
+    }
+}
+
+// What the statement's expression gave.
+int PureGiven(Emit e, PureFrame f, Expr x) => f.Count > 0 || f.Said >= 0 ? f.Last : PureOf(e, x).Value
+
+// The value of a lambda that is an expression (ExpressionBody).
+void PureGivesBody(Emit e) {
+    p = e.Graph.Pure
+    if !Purely(e) || p.Frames.Count == 0 || p.Unit < 0 {
+        return
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    if f.Count > 0 || f.Said >= 0 {
+        u = p.Units[p.Unit]
+        Pure(p, PureKind.Join, to: p.Inside ? PureGives(u) : PureReturned(u), a: f.Last)
+    }
+}
+
+// A variable is declared: it holds what the statement read so far, or what the arm binds.
+void PureDeclared(Emit e, Var v) {
+    p = e.Graph.Pure
+    if !Purely(e) || !PureMay(e, v.Type) {
+        return
+    }
+
+    v.Flow = PureValue(p)
+    mut from = PureUnknown()
+    if p.Frames.Count > 0 {
+        f = p.Frames[p.Frames.Count - 1]
+        from = f.Subject >= 0 ? f.Subject : f.Count > 0 || f.Said >= 0 ? PureBoth(p, PureAll(p, f), f.Said >= 0 ? f.Said : PureNothing()) : PureUnknown()
+    }
+
+    Pure(p, PureKind.Join, to: v.Flow, a: from, type: v.Type)
+}
+
+// C4, O5: the subject of a `match`, or the call before an `else`, is read: the arms bind it, and a `match` gives what its arms give alone.
+void PureSubject(Emit e, Expr x, bool alone) {
+    p = e.Graph.Pure
+    if !Purely(e) || p.Frames.Count == 0 {
+        return
+    }
+
+    f = p.Frames[p.Frames.Count - 1]
+    f.Subject = f.Count > 0 || f.Said >= 0 ? f.Last : PureOf(e, x).Value
+    if alone {
+        f.Value = PureNothing()
+        f.Functions = List<PureHeld>()
+        f.Said = -1
+    }
+}
+
+// J16: a value of a cache is read, or made by the block behind it.
+void PureCaches(Emit e, Rescue r) {
+    if Purely(e) {
+        PureHushes(e.Graph.Pure, r.Line, "uses the cache `{After(r.Target.Callee, 7)}`")
+    }
+}
+
+// M4, K2: the value goes to the place: into a variable, or into the instance that the place stands in.
+void PurePut(Emit e, Expr place, int value, int line) {
+    p = e.Graph.Pure
+    match place {
+        Name n => {
+            at = Find(e, n.Id)
+            if at < 0 && InReach(e, n.Id) >= 0 {
+                PureInto(e, n.Id, value, line)
+            } else if at < 0 {
+                Pure(p, PureKind.Keep, a: value)
+            } else if IsState(e.Vars[at]) {
+                Pure(p, PureKind.Keep, a: value)
+                PureShared(e, n.Id, line)
+            } else {
+                v = e.Vars[at]
+                if v.Flow > PureOutside() && value != v.Flow {
+                    Pure(p, PureKind.Join, to: v.Flow, a: value, type: v.Type)
+                }
+            }
+        }
+        Member m => {
+            of = PureOf(e, m.Target)
+            owner = PureOwner(e, of.Type)
+            if owner == NoType() {
+                Pure(p, PureKind.Keep, a: value)
+                Pure(p, PureKind.Unread, line: line, says: "a change of `{m.Id}`")
+            } else if PureInstance(e, owner) {
+                PureChanges(e, of.Value, value, line, m.Id)
+            } else {
+                PurePut(e, m.Target, value, line)
+            }
+        }
+        Unary u => PurePut(e, u.Operand, value, line)
+        Call c => {
+            if OfItem(c.Callee) {
+                PurePut(e, c.Args[0], value, line)
+            } else {
+                Pure(p, PureKind.Keep, a: value) // a value nobody holds
+            }
+        }
+        else => Pure(p, PureKind.Keep, a: value)
+    }
+}
+
+// K7, D16: into a field of `this`, named alone.
+void PureInto(Emit e, string id, int value, int line) {
+    at = Find(e, "this")
+    if at < 0 {
+        return
+    }
+
+    self = PureNamedValue(e, "this")
+    if PureInstance(e, PureOwner(e, self.Type)) {
+        PureChanges(e, self.Value, value, line, id)
+    } else if e.Vars[at].Flow > PureOutside() {
+        Pure(e.Graph.Pure, PureKind.Join, to: e.Vars[at].Flow, a: value, type: self.Type)
+    }
+}
+
+void PureChanges(Emit e, int instance, int value, int line, string id) {
+    p = e.Graph.Pure
+    Pure(p, PureKind.Keep, a: value)
+    // the classes of the library whose fields keep what a pattern was compiled into: no caller sees a change of them
+    if p.Unit >= 0 && p.Units[p.Unit].Library && Has(["Regex", "RegexThreads", "RegexDfa"], p.Units[p.Unit].Owner.Split("<")[0]) {
+        return
+    }
+
+    Pure(p, PureKind.Change, a: instance, line: line, says: "changes `{id}` of an instance that stands outside")
+}
+
+bool PureInstance(Emit e, Type type) => match type {
+    DataOf => IsClass(e, type)
+    ActorOf => true
+    UnionOf => from c in CasesOf(e, type) any PureInstance(e, c)
+    else => false
+}
+
+// U1: a message goes to an actor, or can go to one, which stands behind an interface.
+void PureHailed(Emit e, int kind, int line, bool through) {
+    if !Purely(e) || kind == 4 {
+        return
+    }
+
+    says = through ? "can send a message to an actor" : kind == 2 ? "starts an actor" : "sends a message to an actor"
+    Pure(e.Graph.Pure, PureKind.Reach, line: line, says: says)
+}

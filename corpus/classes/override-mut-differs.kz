@@ -1,0 +1,15 @@
+// expect: error override-without-virtual at 9
+// rules: K7
+
+class Step {
+    pub virtual int Go(int n) => n
+}
+
+class Jump : Step {
+    pub override int Go(mut int n) {
+        n = n + 1
+        return n
+    }
+}
+
+print(1)

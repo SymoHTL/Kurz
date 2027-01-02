@@ -1,0 +1,10 @@
+// expect: error syntax at 5
+// allow: keywords
+// rules: J2
+
+keyword show <type K> <int x> {
+    List<K> xs = []
+    print(x + xs.Count)
+}
+
+show 1

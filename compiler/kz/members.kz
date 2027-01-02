@@ -1,0 +1,1148 @@
+// K7, D16: the instance or the `data` value a method runs on, its `this`.
+Value This(Emit e) {
+    self = e.Vars[Find(e, "this")]
+    self.Read = true
+    mut kind = "ptr"
+    if !IsClass(e, self.Type) || Fat(e, self.Type) {
+        kind = Ir(self.Type)
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = load {kind}, ptr {self.Slot}")
+    return Value(self.Type, t, false)
+}
+
+// M5, M7: whether the code read is a `mut` method of a `data` type, whose `this` is a place its caller owns.
+bool ThroughPlace(Emit e) {
+    at = Find(e, "this")
+    return at >= 0 && e.Vars[at].Mut
+}
+
+// M5, R1: a value read from the `this` of a `mut` method, or a field of it, with a count of its own that the statement's region lets go
+// of: the place may be a field of an instance, which a call, or an assignment through another reference, gives another value while the
+// one read is in use; in a method without `mut` the caller keeps the value, which nothing changes, and it takes no count.
+Value Placed(Emit e, Value v) {
+    if IsWeak(v.Type) {
+        return Strong(e, v)
+    }
+
+    return ThroughPlace(e) && !e.Borrows && Counted(e, v.Type) ? ReadLoose(e, v) : v
+}
+
+// K1, K2, M5: a value read of a place that other code reaches, with a count of its own that the statement's region lets go of, or what is made of
+// the read before that: the loose value has the mark of such a read where a write copies what it holds (ReadsLetGo).
+Value ReadLoose(Emit e, Value v) {
+    if v.Ir != "" && !IsLiteral(v.Ir) {
+        Retained(e, v)
+    }
+
+    return LooseRead(e, v)
+}
+
+// The value of such a read, whose count is its own already, as a loose value of the region with the mark.
+Value LooseRead(Emit e, Value v) {
+    if v.Ir != "" && !IsLiteral(v.Ir) && Counted(e, v.Type) {
+        e.Held.Add(Value(v.Type, v.Ir, CopiesAtWrite(e, v.Type)))
+    }
+
+    return v
+}
+
+// ---- a field read where its value stands -----------------------------------------------------------------------------------
+
+// The address of a value and its type, and whether what is loaded from it takes a count of its own: code that runs after the read can
+// give the item of a list and the field of an instance another value, and a variable's is changed by nothing its statement holds (M7).
+data Seat(Type Type, string Place, bool Counts)
+
+// Whether a value of the type is a structure in its variable, its list or its instance: a `data` type that is no block and no secret.
+bool IsSeated(Emit e, Type type) => IsData(type) && !IsBlock(e, type) && !IsSecret(type) && e.RecordAt.ContainsKey(TypeName(type)) && !e.Opaque.ContainsKey(TypeName(type))
+
+// The place among its type's fields of the field a member names, -1 where the type has none of the name or it is out of sight, whose error
+// the read of the whole value gives (MemberOfValue).
+int SeatField(Emit e, Type owner, string id) {
+    if !IsData(owner) || !e.RecordAt.ContainsKey(TypeName(owner)) {
+        return -1
+    }
+
+    at = FieldIndex(TheRecord(e, TypeName(owner)), id)
+    if at < 0 || Hidden(e, TypeName(owner), FieldsOf(e, owner)[at]) || PropertyIn(e, owner, id) >= 0 {
+        return -1
+    }
+
+    return at
+}
+
+// D1, M9, K7: the type of a `data` value that has an address, a variable, an item of a list, a field of an instance and a field of such a
+// value, so that `xs[i].Id` loads the one field: a load of the whole item counts every block the item holds once more, and lets each go
+// again at the statement's end. No type for any other expression, among them a name of a type and what a constructor or a
+// copy of generic code reads its own way, whose value is read whole.
+Type SeatType(Emit e, Expr x) {
+    if e.Drafting != "" || (e.Bound.Count > 0 && (IsFieldName(e, Root(x)) || IsBound(e, Root(x)))) {
+        return NoType()
+    }
+
+    mut type = NoType()
+    match x {
+        Name n => type = NamedSeatType(e, n.Id)
+        Call c => {
+            if c.Callee == "[]" && !InChain(c.Args[0]) && !NamesCharacters(e, c.Args[0]) && !NamesBytes(e, c.Args[0]) {
+                type = ItemType(e, ArgumentType(e, c.Args[0]))
+            }
+        }
+        Member m => {
+            if !InChain(m) {
+                owner = OwnerSeatType(e, m.Target)
+                at = SeatField(e, owner, m.Id)
+                if at >= 0 {
+                    type = FieldsOf(e, owner)[at].Type
+                }
+            }
+        }
+        else => type = NoType()
+    }
+
+    return IsSeated(e, type) && HiddenHere(e, LineOf(x), type) == "" ? type : NoType()
+}
+
+// The type of the variable, or of the field of the instance a method runs on, that a name alone reads.
+Type NamedSeatType(Emit e, string id) {
+    if id == "this" || DeclaresType(e, id) {
+        return NoType()
+    }
+
+    at = Find(e, id)
+    if at >= 0 {
+        v = e.Vars[at]
+        return IsNaming(v) || IsState(v) || v.Kind == 6 || v.Slot == "" ? NoType() : v.Type
+    }
+
+    field = InReach(e, id)
+    if field < 0 || e.Building || e.Initializing >= 0 || InConstructor(e) || e.CountAt.ContainsKey("requiring") {
+        return NoType()
+    }
+
+    f = TheRecord(e, e.Class).Fields[field]
+    return Hidden(e, e.Class, f) ? NoType() : f.Type
+}
+
+// The type of what a member is read from: of a value with an address, or of an instance of a class.
+Type OwnerSeatType(Emit e, Expr x) {
+    seated = SeatType(e, x)
+    if seated != NoType() {
+        return seated
+    }
+
+    type = ArgumentType(e, x)
+    return IsClass(e, type) && !IsOwnState(e, x) ? type : NoType()
+}
+
+// The address of the value an expression names, whose type SeatType found; its parts run in their order, as the read of the whole value
+// runs them, each on its own line.
+Seat | Fail SeatOf(Emit e, Expr x) {
+    around = e.Here
+    At(e, LineOf(x))
+    mut seat = Seat(NoType(), "", true)
+    match x {
+        Name n => seat = NamedSeat(e, n)
+        Call c => {
+            list = Evaluate(e, c.Args[0], NoType())
+            if !IsList(list.Type) {
+                return OtherSeat(c.Line)
+            }
+
+            seat = Seat(ItemType(e, list.Type), ItemPlace(e, c, list), true)
+        }
+        Member m => seat = MemberSeat(e, m)
+        else => return OtherSeat(LineOf(x))
+    }
+
+    At(e, around)
+    return seat
+}
+
+Fail OtherSeat(int line) => Unsupported(line, "a field of a value whose type was found another way before the value was read")
+
+Seat | Fail NamedSeat(Emit e, Name n) {
+    at = Find(e, n.Id)
+    if at >= 0 {
+        v = e.Vars[at]
+        v.Read = true
+        if HasMoves(e) {
+            Unended(e, v, n.Line, HalfRead(e))
+        }
+
+        return Seat(v.Type, v.Slot, false)
+    }
+
+    field = InReach(e, n.Id)
+    Readable(e, n.Id, n.Line)
+    type = e.Vars[Find(e, "this")].Type
+    if IsBlock(e, type) {
+        // K1, D1: the variable of an instance, and of a `data` value that holds itself, holds the address of a block
+        self = This(e)
+        return Seat(FieldsOf(e, type)[field].Type, FieldAt(e, type, Placement(e, type, self.Ir), field), IsClass(e, type) || ThroughPlace(e))
+    }
+
+    // D16: a field of the `data` value a method runs on, whose place its caller owns in a `mut` method (Placed)
+    return FieldSeat(e, Seat(type, e.Vars[Find(e, "this")].Slot, ThroughPlace(e)), field)
+}
+
+Seat | Fail MemberSeat(Emit e, Member m) {
+    if SeatType(e, m.Target) != NoType() {
+        owner = SeatOf(e, m.Target)
+        at = SeatField(e, owner.Type, m.Id)
+        return at < 0 || !IsSeated(e, owner.Type) ? OtherSeat(m.Line) : FieldSeat(e, owner, at)
+    }
+
+    self = OwnerRead(e, m.Target, m.Line)
+    at = SeatField(e, self.Type, m.Id)
+    if at < 0 || !IsClass(e, self.Type) {
+        return OtherSeat(m.Line)
+    }
+
+    return Seat(FieldsOf(e, self.Type)[at].Type, FieldAt(e, self.Type, Placement(e, self.Type, self.Ir), at), true)
+}
+
+// The address of the field `at` of the structure at an address.
+Seat FieldSeat(Emit e, Seat owner, int at) {
+    place = Got(e, "getelementptr {Ir(owner.Type)}, ptr {owner.Place}, i32 0, i32 {at}")
+    return Seat(FieldsOf(e, owner.Type)[at].Type, place, owner.Counts)
+}
+
+// A field loaded from the address of its value, as MemberOfValue gives it for a value read whole.
+Value | Fail SeatRead(Emit e, Member m) {
+    seat = MemberSeat(e, m)
+    read = Value(seat.Type, Got(e, "load {Ir(seat.Type)}, ptr {seat.Place}"), false)
+    if seat.Counts && !e.Borrows && !IsWeak(seat.Type) && Counted(e, seat.Type) {
+        ReadLoose(e, read) // as InstanceField reads a field
+    }
+
+    return Narrowed(e, m, read)
+}
+
+// K1, K7, F9: the place in its class of the field an assignment names, in sight where it stands.
+int | Fail AssignedField(Emit e, int line, Type type, string id) {
+    OfLimit(e, type, id, line)
+    r = TheRecord(e, TypeName(type))
+    at = FieldIndex(r, id)
+    if at < 0 {
+        method = FindFunction(e, "{r.Id}.{id}")
+        if method >= 0 && e.Functions[method].Property {
+            return Fail(line, "assign-immutable", "`{id}` is a property of `{r.Id}`, which has no setter (K7)")
+        }
+
+        if method >= 0 {
+            return Unsupported(line, "an assignment to a method")
+        }
+
+        if e.StaticAt.ContainsKey("{r.Id}.{id}") {
+            return Fail(line, "static-mismatch", OfTheClass(id, r.Id))
+        }
+
+        return Fail(line, "unknown-name", "{Article(type)} has no member `{id}` (V10)")
+    }
+
+    if Hidden(e, r.Id, r.Fields[at]) {
+        return Fail(line, "not-visible", NotVisible(e, r.Id, id))
+    }
+
+    return at
+}
+
+// M4, K2: the expression that the root of an assigned path and the first `count` names after it make.
+Expr AssignedPath(SetField s, int count) {
+    mut Expr reached = Name(s.Line, s.Root)
+    for i in 0..<count {
+        reached = Member(s.Line, reached, s.Path[i])
+    }
+
+    return reached
+}
+
+// K2, M4: the last name of an assigned path that names a field of an instance, by the types its fields declare, -1 where none does; a field
+// that may be `null`, one that is `weak` and one of an interface hold no instance of a class here, as the C# checker's `PathType` reads them.
+int InstanceStep(Emit e, SetField s) {
+    mut last = -1
+    mut type = NoType()
+    at = Find(e, s.Root)
+    if at >= 0 {
+        type = e.Vars[at].Type
+    } else if InReach(e, s.Root) >= 0 {
+        type = TheRecord(e, e.Class).Fields[InReach(e, s.Root)].Type
+    }
+
+    for i in 0..<s.Path.Count {
+        if IsClass(e, type) && !IsFace(e, TypeName(type)) {
+            last = i
+        }
+
+        mut next = NoType()
+        match type {
+            DataOf d => {
+                if e.RecordAt.ContainsKey(d.Name) && FieldIndex(TheRecord(e, d.Name), s.Path[i]) >= 0 {
+                    r = TheRecord(e, d.Name)
+                    next = r.Fields[FieldIndex(r, s.Path[i])].Type
+                }
+            }
+            else => next = NoType()
+        }
+
+        type = next
+    }
+
+    return last
+}
+
+string ThroughProperty() => "an assignment through the value a property gives (K7, M4)"
+
+// K7, V10, M4: the error of an assignment into a path that goes on after `step`, its last name read from an instance: a property there, which
+// gives a value and is no place, and a name that is no field of the instance, or of what stands after it, whose own error is given.
+Fail NoWayThrough(Emit e, SetField s, int step) {
+    if step >= 0 {
+        type = StepOf(e, AssignedPath(s, step)).Type
+        if FieldIndex(TheRecord(e, TypeName(type)), s.Path[step]) < 0 {
+            if PropertyIn(e, type, s.Path[step]) >= 0 {
+                return Unsupported(s.Line, ThroughProperty())
+            }
+
+            AssignedField(e, s.Line, type, s.Path[step]) else {
+                Fail f => return f
+            }
+        }
+    }
+
+    // K7: what stands before the last name is on no way of fields (AssignInto): its own error, or the value a property gives
+    Evaluate(e, AssignedPath(s, s.Path.Count - 1), NoType()) else {
+        Fail f => return f
+    }
+
+    return Unsupported(s.Line, ThroughProperty())
+}
+
+// K1, K2, M4: `a.B.Field = value`, where `a.B` is an instance that a path of fields reaches: the value first, then the path, read as any
+// expression is, then the field, as the C# emitter's `EmitFieldAssignment` writes it. The root need not be `mut`, since no value on the
+// path changes.
+void | Fail ThroughInstance(Emit e, SetField s) {
+    last = s.Path.Count - 1
+    target = AssignedPath(s, last)
+    type = StepOf(e, target).Type
+    at = AssignedField(e, s.Line, type, s.Path[last])
+    f = TheRecord(e, TypeName(type)).Fields[at]
+    if !f.Mut {
+        return Fail(s.Line, "assign-immutable", "`{f.Id}` is a field without `mut`, which nothing assigns (K1)")
+    }
+
+    value = Owned(e, Given(e, s.Value, f.Type))
+    given = ValueHeld(e, value, s.Value, f.Type, LineOf(s.Value), s.Line)
+    instance = Evaluate(e, target, NoType())
+    Changes(e, TypeName(type), AssignedPath(s, last + 1), f.Id)
+    place = FieldAt(e, type, Placement(e, type, instance.Ir), at)
+    CanSetNull(e, f.Type, value.Type)
+    StoreReached(e, given, place)
+    // N7, N9: as after FieldWrite
+    Unchangeable(e)
+    Assigned(e, PathOf(e, AssignedPath(s, last + 1)), f.Type, value.Type, 2)
+}
+
+// K1, K2, K7: `x.Field = value` through any reference to an instance, and `Field = value` inside a method, into a `mut` field alone,
+// another `assign-immutable`: the value first, then the instance, then the field, which lets go of what it held after it holds the
+// new value, as the C# emitter's `EmitFieldAssignment` writes it. A path past the field is ThroughInstance's.
+void | Fail FieldWrite(Emit e, int line, Type type, string slot, string id, Expr x) {
+    at = AssignedField(e, line, type, id)
+    r = TheRecord(e, TypeName(type))
+    f = r.Fields[at]
+    building = e.Building && slot == e.Vars[Find(e, "this")].Slot && ByConstructor(e, r.Id, f)
+    if !f.Mut && !building {
+        return Fail(line, "assign-immutable", "`{f.Id}` is a field without `mut`, which nothing assigns (K1)")
+    }
+
+    if LendsField(e, r.Id, f.Id) {
+        // U71: `null`, the one value the actor's code assigns to it (LentRead)
+        block = Temp(e)
+        Line(e, "  {block} = load ptr, ptr {slot}")
+        LentNull(e, f.Type, FieldAt(e, type, block, at))
+        Changes(e, r.Id, Name(line, id), f.Id)
+        Unchangeable(e)
+        Assigned(e, "{slot}.{f.Id}", f.Type, NullType(), 2)
+        return
+    }
+
+    value = Owned(e, Given(e, x, f.Type))
+    if IsActor(e, r.Id) {
+        FieldStored(e, "{r.Id}.{f.Id}", f.Type, x)
+    }
+
+    if InConstructor(e) && slot == e.Vars[Find(e, "this")].Slot && ByConstructor(e, r.Id, f) && !e.Known.ContainsKey("+{f.Id}") {
+        return Unsupported(line, "a lambda that assigns `{f.Id}` before the constructor assigns it on every path (K14, F15)")
+    }
+
+    first = building && e.Known.ContainsKey("-{f.Id}")
+    if building && !first && !f.Mut {
+        return Fail(line, "assign-immutable", "`{f.Id}` is a field without `mut`, which a constructor assigns once, and a path to this assignment assigns it already (K14)")
+    }
+
+    if building && !first && !e.Known.ContainsKey("+{f.Id}") {
+        return Unsupported(line, "an assignment of a `mut` field that one path to it reaches with the field assigned and another without")
+    }
+
+    given = ValueHeld(e, value, x, f.Type, LineOf(x), line)
+    self = Find(e, "this")
+    if self >= 0 && slot == e.Vars[self].Slot {
+        Changes(e, r.Id, Name(line, id), f.Id)
+    } else {
+        Changes(e, r.Id, Truth(line, false), f.Id)
+    }
+
+    instance = Temp(e)
+    Line(e, "  {instance} = load ptr, ptr {slot}")
+    if first {
+        // K14: the first assignment of the field in its constructor, which holds nothing before it
+        Line(e, "  store {Ir(f.Type)} {given.Ir}, ptr {FieldAt(e, type, instance, at)}")
+        e.Known.Remove("-{f.Id}")
+        e.Known["+{f.Id}"] = 1
+    } else {
+        place = FieldAt(e, type, instance, at)
+        CanSetNull(e, f.Type, value.Type)
+        StoreReached(e, given, place)
+    }
+
+    // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the field's path, which a
+    // value whose type has no `null` makes known not null (Assigned), as the C# checker's `AssignThroughInstance` reads them
+    Unchangeable(e)
+    mut kind = 2
+    if !f.Mut {
+        kind = 1
+    }
+
+    Assigned(e, "{slot}.{f.Id}", f.Type, value.Type, kind)
+}
+
+// K7: a call of a method on an instance, the instance read first and borrowed for the call, then the arguments as a function's, as
+// the C# emitter's `EmitMethodCall` makes it; a method without `pub` is called inside its class alone (F9), a name the class does
+// not declare is `unknown-name` (V10).
+Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) {
+    f = MethodOf(e, c, instance.Type, name, args)
+    made = Called(e, c, f, args, Viewed(e, instance))
+    TwiceDeclared(e, instance.Type, f, c.Line)
+    return made
+}
+
+// K19, F12, F13: of the `static` methods of a class that have the name of `f`, the one in sight (F9) that the arguments pick (PickOf).
+Function | Fail MethodFor(Emit e, Call c, string owner, Function f, List<Expr> args) {
+    mut seen = List<Function>()
+    for g in NamedAlike(e, owner, f) {
+        if InSight(e, g) {
+            seen.Add(g)
+        }
+    }
+
+    if seen.Count == 0 {
+        return Unseen(e, f, c.Line)
+    }
+
+    return PickOf(e, c, seen, args, 0)
+}
+
+// F12, F13: of functions of one name the one the arguments pick, as a call of a function picks one (Fitting); `skip` is 1 for the methods of
+// an instance, which take it first. One alone gets the errors of its arguments where it is called. T19: of one with type parameters of its own
+// the copy the call names (OwnCopy, OwnAmong); another takes no type arguments.
+Function | Fail PickOf(Emit e, Call c, List<Function> seen, List<Expr> args, int skip) {
+    if IsFolders(seen[0]) {
+        return seen[0]
+    }
+
+    mut own = List<Function>()
+    mut plain = List<Function>()
+    for f in seen {
+        if f.Own > 0 {
+            own.Add(f)
+        } else {
+            plain.Add(f)
+        }
+    }
+
+    if own.Count > 0 {
+        return OwnAmong(e, c, own, plain, args, skip)
+    }
+
+    if c.Callee.Contains("<") {
+        return NoneTyped(e, c.Line, seen, skip)
+    }
+
+    if seen.Count == 1 {
+        return seen[0]
+    }
+
+    if e.Bound.Count > 0 && e.CountAt.ContainsKey(AlikeMark(seen[0].Id)) {
+        picks = e.Graph.Noted[PickKey(Call(c.Line, MemberName(seen[0]), args))] ?? 0
+        for f in seen {
+            if picks > 0 && f.Line == picks {
+                return f // what the text picked, by the type parameter itself (NotesPick)
+            }
+        }
+
+        return Unsupported(c.Line, "a call in generic code of a method whose type's arguments make its parameters those of another of its name (F13, T19)")
+    }
+
+    return Fitting(e, Call(c.Line, MemberName(seen[0]), args), seen, skip)
+}
+
+// F12, F13, K7: the place of the method of the type around the code that a call by its name alone runs, -1 with none: of a name that `static` methods
+// and others have, the arguments pick among both kinds, and among the `static` ones in a `static` method.
+int | Fail BarePlace(Emit e, Call c) {
+    id = "{e.Class}.{Stem(c.Callee)}"
+    at = FindFunction(e, id)
+    if at < 0 || e.Initializing >= 0 || !e.Overloaded.ContainsKey(id) || KindPlace(e, id, true) == KindPlace(e, id, false) {
+        return at
+    }
+
+    if InStatic(e) {
+        return KindPlace(e, id, true)
+    }
+
+    mut both = List<Function>()
+    mut places = List<int>()
+    for i in PlacesUnder(e, e.Functions[at].Id) {
+        f = e.Functions[i]
+        if f.Id != e.Functions[at].Id {
+            continue
+        }
+
+        if f.Own > 0 {
+            return Unsupported(c.Line, "a call by its name alone of `static` methods and others of one name, of which one has type parameters of its own (F13, T19)")
+        }
+
+        mut taken = f.Params
+        if !IsStatic(f) {
+            taken.RemoveAt(0)
+        }
+
+        both.Add(f with { Params = taken })
+        places.Add(i)
+    }
+
+    picked = Fitting(e, Call(c.Line, c.Callee, c.Args), both, 0)
+    for i in 0..<both.Count {
+        if both[i].Line == picked.Line {
+            return places[i]
+        }
+    }
+
+    return at
+}
+
+// The method of the name of a class or of a `data` type that the arguments pick among those in sight where the call stands (F9, F13).
+Function | Fail MethodOf(Emit e, Call c, Type type, string written, List<Expr> args) {
+    owner = TypeName(type)
+    name = Stem(written)
+    OfLimit(e, type, name, c.Line)
+    at = KindPlace(e, "{owner}.{name}", false)
+    if at < 0 {
+        r = TheRecord(e, owner)
+        field = FieldIndex(r, name)
+        if field >= 0 {
+            // F9, F11: a field called, out of sight first
+            if Hidden(e, owner, r.Fields[field]) {
+                return Fail(c.Line, "not-visible", NotVisible(e, owner, name))
+            }
+
+            return Fail(c.Line, "type-mismatch", "`{name}` is a field of `{owner}` and no function, and cannot be called (F11)")
+        }
+
+        if e.StaticAt.ContainsKey("{owner}.{name}") {
+            return Fail(c.Line, "static-mismatch", OfTheClass(name, owner))
+        }
+
+        OutOfReach(e, owner, name, c.Line)
+        fault = e.Asides.Faults[NotDeclared("{owner}.{name}")]
+        if fault != null {
+            made = e.Bound.ContainsKey("0 copy") ? Outermost(e, ThisCopy(e)).Of.Id : "{owner}.{name}"
+            return Fail(LedFrom(e, c.Line).Line, fault.Id, "`{WrittenCopy(made)}`: {fault.Text}")
+        }
+
+        return Fail(c.Line, "unknown-name", "{(e.Opaque.ContainsKey(owner) ? "a " : "")}`{owner}` has no member `{name}` (V10)")
+    }
+
+    f = e.Functions[at]
+    if IsStatic(f) {
+        return Fail(c.Line, "static-mismatch", "`{name}` is a `static` method of `{owner}`: call it as `{owner}.{name}(...)` ({(TheRecord(e, owner).Class ? "K7" : "D16")}, K19)")
+    }
+
+    if f.Property && (f.Pub || Inside(e, OwnerOf(f))) && !InternalTo(e, f, c.Line) {
+        return Fail(c.Line, "type-mismatch", "`{name}` is a property of `{owner}`, whose value is {Article(f.Type)} and no function, and cannot be called: read it without `()` (K7, F11)")
+    }
+
+    mut seen = List<Function>()
+    for g in NamedAlike(e, owner, f) {
+        if InSight(e, g) && !InternalTo(e, g, c.Line) {
+            seen.Add(g)
+        }
+    }
+
+    if seen.Count == 0 {
+        if InternalTo(e, f, c.Line) {
+            return Internal(e, f, c.Line)
+        }
+
+        if !IsClass(e, type) {
+            return Fail(c.Line, "not-visible", "`{name}` of `{owner}` is private to its {(IsUnion(type) ? "union" : "type")}: a method is visible outside it with `pub` (F9, {(IsUnion(type) ? "D24" : "D16")})")
+        }
+
+        return Unseen(e, f, c.Line)
+    }
+
+    picked = PickOf(e, c, seen, args, 1)
+    if !picked.Pub && !Inside(e, OwnerOf(picked)) && !StandsBelow(e, owner, e.Class) {
+        // as C# refuses it (CS1540), and the C# checker reads it no more than this one
+        return Unsupported(c.Line, "the `prot` method `{name}` called through `{owner}`, which is not the calling class or derived from it (F9)")
+    }
+
+    return Aimed(e, picked, type)
+}
+
+// K7: the property an expression reads, by a name alone inside its class or as a member of an instance, by its place among the
+// functions, -1 for another expression.
+int PropertyOf(Emit e, Expr x) {
+    mut owner = NoType()
+    mut id = ""
+    match x {
+        Name n => {
+            if Find(e, n.Id) < 0 {
+                owner = RecordType(e.Class)
+                id = n.Id
+            }
+        }
+        Member m => {
+            owner = ArgumentType(e, m.Target)
+            id = m.Id
+        }
+        else => id = ""
+    }
+
+    return PropertyIn(e, owner, id)
+}
+
+// K7: the property of the name of the class `owner`, by its place among the functions, -1 where it has none.
+int PropertyIn(Emit e, Type owner, string id) {
+    mut at = -1
+    match owner {
+        DataOf d => at = FindFunction(e, "{d.Name}.{id}")
+        else => at = -1
+    }
+
+    if at >= 0 && !e.Functions[at].Property {
+        return -1
+    }
+
+    return at
+}
+
+// K7, N9: a read of a property on the instance `self`, a call of its method, whose value the statement lets go of as a call's, and
+// which ends what was known of every path a call can change, as the C# emitter's `EmitPropertyRead` and the C# checker's
+// `ReadProperty` read it; one without `pub` is read inside its class alone (F9).
+Value | Fail ReadProperty(Emit e, int at, Value self, string id, int line) {
+    f = e.Functions[at]
+    if InternalTo(e, f, line) {
+        return Internal(e, f, line)
+    }
+
+    if !f.Pub && !Inside(e, OwnerOf(f)) {
+        return Fail(line, "not-visible", NotVisible(e, TypeName(self.Type), id))
+    }
+
+    made = Called(e, Call(line, id, List<Expr>()), f, List<Expr>(), Viewed(e, self))
+    CallRan(e, null)
+    // R3: a `weak` reference is read as the strong value it gives, as a field's is
+    return Strong(e, Loose(e, Unwrap(e, made, line)))
+}
+
+// M5, D16: whether the method of the name of a `data` type is `mut`.
+bool MutMethod(Emit e, Type type, string name) {
+    if !DataMethod(e, type, name) {
+        return false
+    }
+
+    f = e.Functions[KindPlace(e, "{TypeName(type)}.{name}", false)]
+    return !IsStatic(f) && f.Params[0].Mut
+}
+
+// M5: the type of a place a `mut` method may change, a variable in sight, a field named alone in a method, or a path of fields from
+// one, each of its declared type; `NoType()` for any other expression, a path through a value that may be `null` among them.
+Type PlaceType(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                type = e.Vars[at].Type
+            } else if InReach(e, n.Id) >= 0 {
+                type = FieldType(e, RecordType(e.Class), n.Id)
+            }
+        }
+        Member m => type = FieldType(e, PlaceType(e, m.Target), m.Id)
+        else => type = NoType()
+    }
+
+    return type
+}
+
+// The declared type of a field of a `data` value or an instance, `NoType()` where the type has none of the name.
+Type FieldType(Emit e, Type owner, string id) {
+    mut type = NoType()
+    match owner {
+        DataOf d => {
+            if e.RecordAt.ContainsKey(d.Name) {
+                r = TheRecord(e, d.Name)
+                at = FieldIndex(r, id)
+                if at >= 0 {
+                    type = r.Fields[at].Type
+                }
+            }
+        }
+        else => type = NoType()
+    }
+
+    return type
+}
+
+// M5, M6, M7, D16: a call of a `mut` method of a `data` type on the place `target` names (PlaceType), or, for a method named alone
+// in a method of its type, on `this`: the method given the place as a `mut` parameter, as the C# emitter's `EmitDataMethodCall` and
+// `CollectionPlace` make it. The place is a field of an instance, found in the block of the
+// instance, which the variable or the read of the field that holds it keeps (InstanceField); or a variable; or a path of fields of
+// one, found once the arguments ran, each block on the way that another value holds copied first (Arranged, WritablePath), so that a
+// copy of the value an argument's call keeps stays as it was (M3, issue K891). A field of an instance or a variable without `mut` is `mut-required`, after
+// the errors of the arguments, as the C# checker's `MutPlace` gives it. A path past a field of an instance, which the C# checker does
+// not read either, and a field of the body without `mut` on the path (D16) are not read. A call on a variable or on `this` is
+// `changed-while-held` where the expression holds a value the method changes, and not read where that walk does not know what the expression
+// holds (NothingHeld, M7). A field of an instance is read with a count
+// of its own (InstanceField), so a call on one stands in any expression, as the C# checker reads it.
+Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<Expr> args) {
+    if StaticStart(e, target) >= 0 {
+        Called(e, c, MethodOf(e, c, Evaluate(e, target, NoType()).Type, name, args), args, "undef")
+        return StaticChanged(e, StaticStart(e, target), "mut-required", c.Line, "`{name}` changes the value it is called on")
+    }
+    if IsWay(e, target) {
+        return WayMut(e, c, whole, target, name, args)
+    }
+
+    match target {
+        Call k => return ItemMut(e, c, whole, k, name, args)
+        else => {
+        }
+    }
+
+    f = MethodOf(e, c, KnownPlace(e, target), name, args)
+    mut path = List<string>()
+    mut root = ""
+    mut at = target
+    mut walking = true
+    while walking {
+        match at {
+            Member m => {
+                path.Insert(0, m.Id)
+                at = m.Target
+            }
+            Name n => {
+                root = n.Id
+                walking = false
+            }
+            else => walking = false
+        }
+    }
+
+    if Find(e, root) < 0 {
+        // K7, D16: a field of `this` named alone
+        path.Insert(0, root)
+        root = "this"
+    }
+
+    v = e.Vars[Find(e, root)]
+    v.Read = true
+    mut type = v.Type
+    mut owners = List<Type>()
+    mut indexes = List<int>()
+    mut through = -1
+    for k in 0..<path.Count {
+        // N3, R3: a value on the way that may be `null`, or a `weak` reference, is known not to be (KnownPlace)
+        stood = Behind(e, type)
+        r = TheRecord(e, TypeName(stood))
+        i = FieldIndex(r, path[k])
+        if Hidden(e, r.Id, r.Fields[i]) {
+            return Fail(c.Line, "not-visible", NotVisible(e, r.Id, path[k]))
+        }
+
+        SeenOnWay(e, c.Line, path[k], r.Fields[i].Type)
+
+        if IsClass(e, stood) {
+            through = k
+        } else if r.Fields[i].Body && !r.Fields[i].Mut && through >= 0 {
+            return Unsupported(c.Line, "a `mut` method on a field of the body without `mut`, in a value a field of an instance holds (M5, D16)")
+        } else if r.Fields[i].Body && !r.Fields[i].Mut {
+            return Fail(c.Line, "mut-required", "`{After(c.Callee, 1)}` changes the value it is called on, and `{path[k]}` is a field of the body without `mut`, which its initializer alone gives (M5, D16)")
+        }
+
+        owners.Add(type)
+        indexes.Add(i)
+        type = r.Fields[i].Type
+    }
+
+    if through >= 0 {
+        if through < path.Count - 1 {
+            return Unsupported(c.Line, "a `mut` method on a value held by a field of an instance (K2, M5)")
+        }
+
+        holder = Behind(e, owners[through])
+        mut self = Value(holder, "", false)
+        match target {
+            Member m => {
+                read = Evaluate(e, m.Target, NoType())
+                self = HolderKept(e, m.Target, read, args)
+            }
+            else => {
+                Readable(e, path[through], c.Line)
+                self = This(e)
+            }
+        }
+
+        if !TheRecord(e, TypeName(holder)).Fields[indexes[through]].Mut {
+            Called(e, c, f, args, "undef")
+            return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and `{path[through]}` of `{Written(holder)}` is a field without `mut` (M5, K1)")
+        }
+
+        Changes(e, TypeName(holder), target, path[through])
+        place = FieldAt(e, holder, Placement(e, holder, self.Ir), indexes[through])
+        given = CalledAt(e, c, f, args, InnerPlace(e, type, place), null, IsNullable(e, type) ? Value(type, place, false) : null)
+        StillKnown(e, target, name, c.Line, c.Args)
+        return given
+    }
+
+    self = root == "this"
+    if !v.Mut || IsAround(e, v) {
+        Called(e, c, f, args, "undef")
+        if IsKept(e, v) {
+            return TakenChange(e, c.Line, root, "change it")
+        }
+
+        if self {
+            return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and a method without `mut` changes nothing of the value it was called on (M5, D16)")
+        }
+
+        return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and `{root}` was declared without `mut` (M5)")
+    }
+
+    LoneTakes(e)
+    changed = self ? Rooted(e, target) : PathWritten(target)
+    if v.Depth < e.Kept {
+        ArmChange(e, Altered(root, changed, c.Line, false, name))
+    }
+
+    walked = NoneHeld(e, Altered(root, changed, c.Line, false, name), whole && self)
+    if !whole && !walked {
+        return Unsupported(c.Line, "a call of a `mut` method in a statement whose expression this compiler does not walk (M7)")
+    }
+
+    for k in 0..<args.Count {
+        if !walked && (ArgumentName(args[k]) != "" || (k + 1 < f.Params.Count && Counted(e, f.Params[k + 1].Type))) && (Mentions(args[k], root) || (self && MentionsField(e, args[k]))) {
+            return Unsupported(c.Line, "an argument of a `mut` method that names the value the method changes")
+        }
+    }
+
+    if path.Count > 0 {
+        made = CalledAt(e, c, f, args, "", Receiving(Route(v.Slot, owners, indexes), type, null, List<int>()))
+        StillKnown(e, target, name, c.Line, c.Args)
+        EndThrough(e, "{v.Slot}.{string.Join(".", path)}")
+        return made
+    }
+
+    made = CalledAt(e, c, f, args, InnerPlace(e, type, v.Slot), null, IsNullable(e, type) && IsLent(e, v.Slot) ? Value(type, v.Slot, false) : null)
+    StillKnown(e, target, name, c.Line, c.Args)
+    EndThrough(e, v.Slot)
+    return made
+}
+
+// M7: whether an expression in a method of a `data` type names a field of `this`, or may (Mentions).
+bool MentionsField(Emit e, Expr x) {
+    for f in TheRecord(e, e.Class).Fields {
+        if Mentions(x, f.Id) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// D16: whether a value of the type is a `data` value whose type's body declares a method of the name.
+bool DataMethod(Emit e, Type type, string name) {
+    mut found = false
+    match type {
+        DataOf d => found = !IsClass(e, type) && FindFunction(e, "{d.Name}.{name}") >= 0
+        UnionOf => found = IsNamedUnion(e, type) && FindFunction(e, "{TypeName(type)}.{name}") >= 0
+        else => found = false
+    }
+
+    return found
+}
+
+// A4, D16: whether a value of the type is a `data` value whose type's body declares `Text()`, a method of a value (K7).
+bool DataText(Emit e, Type type) {
+    if !DataMethod(e, type, "Text") {
+        return false
+    }
+
+    at = TextPlace(e, TypeName(type))
+    return at >= 0 && !IsStatic(e.Functions[at])
+}
+
+// A4, A9: a value whose text holds an instance's: an instance's text is what its class's `pub string Text()` gives, a class without
+// `Text()` is `no-text` and one whose `Text()` has no `pub` `not-visible`, at the line that shows it, inside the class too (A15), as
+// the C# checker reads them; a value that holds one shows its text by the same rules (HeldTexts).
+void | Fail Showable(Emit e, Type type, int line, string purpose = "to print") => Told(e, type, line, false, purpose)
+
+// The checks of Showable, and those of the text of a thrown value where `thrown` says so, whose instances ThrownTexts read and whose
+// `Text()` counts with `pub` or not (O7).
+void | Fail Told(Emit e, Type type, int line, bool thrown, string purpose) {
+    if thrown && IsClass(e, type) {
+        return
+    }
+
+    if !thrown {
+        NoSecretText(e, type, line)
+    }
+
+    if IsClass(e, type) {
+        at = TextPlace(e, TypeName(type))
+        if at < 0 || IsStatic(e.Functions[at]) || e.Functions[at].Property {
+            return NoTextOf(e, type, line, purpose)
+        }
+
+        f = e.Functions[at]
+        if f.Params.Count != 1 || f.Type != StringType() {
+            return Unsupported(line, "a `Text` method of other parameters or another result than `string Text()`")
+        }
+
+        if !Public(e, f) {
+            return NoPublicText(type, line, purpose)
+        }
+
+        // N9: the text of an instance is its `Text()`, a call (Unchangeable), which nothing writes
+        CallRan(e, null)
+        return
+    }
+
+    if IsKin(e, type) {
+        return KinShowable(e, type, line, thrown, purpose)
+    }
+
+    if DataText(e, type) {
+        // A4, A9, D16: a `data` value whose type's body declares `Text()` shows what it gives, as an instance does
+        f = e.Functions[TextPlace(e, TypeName(type))]
+        if f.Params.Count != 1 || f.Type != StringType() {
+            return Unsupported(line, "a `Text` method of other parameters or another result than `string Text()`")
+        }
+
+        if !f.Pub && !thrown {
+            return NoPublicText(type, line, purpose)
+        }
+
+        CallRan(e, null)
+        return
+    }
+
+    if IsVector(type) {
+        return Unsupported(line, "the text of a vector, which C# writes as its lanes and no rule gives (A4, R18)")
+    }
+
+    if IsAtom(type) {
+        return NoTextOf(e, type, line, purpose)
+    }
+
+    if IsFunction(type) {
+        return NoTextOf(e, type, line, purpose)
+    }
+
+    if !thrown {
+        HeldTexts(e, type, line, purpose)
+    }
+
+    if Textless(e, type) {
+        return NoTextOf(e, type, line, purpose)
+    }
+
+    e.Seen = OwnTexts(e, type)
+    if !thrown && HoldsAddress(e, type, true, false) {
+        return NoTextOf(e, type, line, purpose)
+    }
+
+    e.Seen = OwnTexts(e, type)
+    if ShowsLanes(e, type) {
+        return Unsupported(line, "the text of a vector, which C# writes as its lanes and no rule gives (A4, R18)")
+    }
+
+    e.Seen = OwnTexts(e, type)
+    if HoldsAddress(e, type, true, true, false) {
+        // R10: the C# checker says `not supported` to a raw pointer too; a thrown value can hold a function or an atomic here as well
+        return Unsupported(line, thrown ? "the text of a thrown value that holds a raw pointer, a function or an atomic" : "the text of a value that holds a raw pointer")
+    }
+
+}
+
+// R10, R17, F7: whether a value of the type is or holds a raw pointer, a C function or a function, each type walked once (`Seen`).
+bool HoldsPointer(Emit e, Type type) => HoldsAddress(e, type, false)
+
+// R18, A4: whether the text of a value of the type would show a vector, each type walked once (`Seen`).
+bool ShowsLanes(Emit e, Type type) => HoldsAddress(e, type, false, false, true, true)
+
+// R10, R17, R19: the walk of HoldsPointer, which counts a view of a word too where `views` says so, and functions and such views alone where
+// `pointers` is false, or vectors alone (`lanes`). A value of a type parameter counts as one where `open` says so, and not where its text is asked, which its limit gives.
+bool HoldsAddress(Emit e, Type type, bool views, bool pointers = true, bool open = true, bool lanes = false) {
+    mut parts = List<Type>()
+    match type {
+        PtrOf => return pointers
+        CFunOf => return pointers
+        FunOf => return !lanes
+        AtomOf => return views
+        VectorOf => return lanes
+        DataOf d => {
+            if e.Opaque.ContainsKey(d.Name) {
+                return pointers && open // T19: `==` on a value of a type parameter is not read, nor by the C# checker
+            }
+
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    parts.Add(f.Type)
+                }
+
+                parts.AddRange(Heirs(e, d.Name))
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        if HoldsAddress(e, part, views, pointers, open, lanes) {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool HoldsClass(Emit e, Type type) {
+    if IsClass(e, type) {
+        return true
+    }
+    mut found = false
+    match type {
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found && HoldsClass(e, f.Type) {
+                        found = true
+                    }
+                }
+
+                for x in Heirs(e, d.Name) {
+                    found = found || HoldsClass(e, x)
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && c != VoidType() && HoldsClass(e, c) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = HoldsClass(e, ItemOf(e, l))
+        MapOf m => found = HoldsClass(e, KeyType(e, m.Key)) || HoldsClass(e, KeyType(e, m.Value))
+        // R3: a `weak` reference names an instance, whose text the text of the value would show
+        WeakOf => found = true
+        // F15: a function may hold one among the variables it took
+        FunOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// D22: whether the type is a named union that holds itself through a list or a map (Encloses), found once every type has its fields.
+bool SelfHeld(Emit e, Type type) => IsUnion(type) && e.CountAt.ContainsKey("self {TypeName(type)}")
+
+// Whether a value of the type is a `data` value that holds a value of its own type, in a block or through a list (HoldsItself), or one of
+// a type of a relation (IsKin), whose
+// equality and text are functions of the module, which call themselves for the values it holds, as the C# emitter's are; or of a named
+// union that holds itself (SelfHeld).
+bool Recursive(Emit e, Type type) {
+    if SelfHeld(e, type) {
+        return true
+    }
+
+    mut found = false
+    match type {
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 2 || (e.Blocks[d.Name] ?? 0) == 4
+        else => found = false
+    }
+
+    return found
+}
+
+// A3, A4, D3: whether the text and the equality of a value of a `data` type or of a named union are functions of the module (OtherHelper), as the
+// C# emitter's are for every type: where a field or a case of the type holds a value of another such type (HoldsNested). Written where they are
+// used, those of each type stand in the ones of every type that holds it, once for each field, twice the IR for each type that holds the one before
+// it twice (issue K1123). A type of numbers and strings alone is written where it is used.
+bool Nests(Emit e, Type type) {
+    mut parts = List<Type>()
+    match type {
+        DataOf d => {
+            for f in TheRecord(e, d.Name).Fields {
+                parts.Add(f.Type)
+            }
+        }
+        UnionOf => {
+            if IsNamedUnion(e, type) {
+                parts = CasesOf(e, type)
+            }
+        }
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        if HoldsNested(e, part) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a value of the type is or holds, as a case of a union without a name or an item of a list, a value of a `data` type with fields or of a named
+// union. A block's text and equality are functions already (Recursive), as are an instance's; so is a map's text, and two maps are compared by no `==`.
+bool HoldsNested(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = !IsBlock(e, type) && TheRecord(e, d.Name).Fields.Count > 0
+        UnionOf => {
+            found = IsNamedUnion(e, type)
+            for c in CasesOf(e, type) {
+                found = found || HoldsNested(e, c)
+            }
+        }
+        ListOf l => found = HoldsNested(e, ItemOf(e, l))
+        else => found = false
+    }
+
+    return found
+}

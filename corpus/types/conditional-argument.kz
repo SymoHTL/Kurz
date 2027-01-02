@@ -1,0 +1,77 @@
+// expect: output
+// | 4
+// | 0 and 1
+// | 0 or b
+// | 5
+// | 6
+// | 8
+// | text 1 a
+// | text c 1
+// | plain 1 5
+// | int 5
+// | int 4 1 5
+// rules: T40, F13, T27
+
+interface Node {
+    int Kind()
+}
+
+class Name(int N) : Node {
+    pub int Kind() => N
+}
+
+class Truth(bool B) : Node {
+    pub int Kind() => 0
+}
+
+int Kind(Node n) => n.Kind()
+string Show(Node n, int m) => "{n.Kind()} and {m}"
+string Show(Node n, string s) => "{n.Kind()} or {s}"
+T Second<T>(T a, T b) => b
+
+named = 1 + 1 == 2
+Node node = Truth(true)
+
+// neither side widens to the other, and each fits the parameter's type
+print(Kind(named ? Name(4) : Truth(false)))
+
+// where two functions have the name, the other argument decides which one is meant
+print(Show(named ? Truth(true) : Name(4), 1))
+print(Show(match named {
+    true => Truth(true)
+    false => Name(4)
+}, "b"))
+
+// the other argument gives `T`
+print(Second(node, named ? Name(5) : Truth(false)).Kind())
+
+// a literal on each side takes it too
+byte Given(byte b) => b
+print(Given(named ? 6 : 7))
+
+// and beside a function that takes no `int` there either, where the other argument decides
+byte Either(byte b, int m) => b
+string Either(string s, string t) => s
+print(Either(named ? 8 : 9, 1))
+
+// one whose own type fits a function beside the others decides as any argument does, on either side of one whose type fits none
+string Both(byte b, int m) => "int {b} {m}"
+string Both(byte b, string m) => "text {b} {m}"
+string Back(int n, byte b) => "int {n} {b}"
+string Back(string s, byte b) => "text {s} {b}"
+print(Both(named ? 1 : 2, named ? "a" : "b"))
+print(Back(named ? "c" : "d", named ? 1 : 2))
+
+// of two functions that the others leave, the one without type parameters wins, as for any call
+string Plain(byte b, int m) => "plain {b} {m}"
+string Plain<P>(byte b, P m) => "generic {b}"
+print(Plain(named ? 1 : 2, 5))
+
+// a lambda's body decides beside a conditional whose sides have no type in common, and so does an argument beside such a one and one of another type
+string Ran(Node n, () => int f) => "int {f()}"
+string Ran(Node n, () => string f) => "text {f()}"
+print(Ran(named ? Name(1) : Truth(false), () => 5))
+
+string Three(Node n, byte b, int m) => "int {n.Kind()} {b} {m}"
+string Three(Node n, byte b, string m) => "text {n.Kind()} {b} {m}"
+print(Three(named ? Name(4) : Truth(false), named ? 1 : 2, 5))

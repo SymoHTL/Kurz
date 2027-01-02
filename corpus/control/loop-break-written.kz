@@ -1,0 +1,24 @@
+// expect: output
+// | 2.5
+// | none
+// rules: C11
+
+mut n = 0
+double x = loop {
+    n = n + 1
+    if n == 2 {
+        break 2.5
+    }
+    if n == 5 {
+        break 1
+    }
+}
+print(x)
+
+string? s = loop {
+    if n > 1 {
+        break null
+    }
+    break "one"
+}
+print(s ?? "none")

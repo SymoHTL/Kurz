@@ -1,0 +1,5 @@
+// expect: error type-mismatch at 5
+// rules: Q8
+
+xs = ["a", "b"]
+print(from x in xs sum x)

@@ -1,0 +1,14 @@
+// expect: throws index-out-of-range at 9
+// rules: S33
+
+void | IoError Negative() {
+    File.WriteAll("set-length-negative.txt", "abc".Bytes)
+    f = File.OpenOrCreate("set-length-negative.txt")
+    File.Delete("set-length-negative.txt")
+    long length = -1
+    f.SetLength(length)
+}
+
+Negative() else {
+    IoError e => print(e)
+}

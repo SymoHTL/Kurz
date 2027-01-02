@@ -1,0 +1,28 @@
+// expect: output
+// | hello 3, zzz
+// | IndexOutOfRange
+// | plain
+// | from inside
+// rules: U47, U12
+
+// the caller's code runs in a child of the actor: a function value the message brought crosses again, with what its lambda took
+actor Runner {
+    mut int calls = 0
+
+    pub string Run(() => string code) {
+        calls = calls + 1
+        return attempt { code() } else {
+            Crashed c => "{c.Reason.Kind}"
+        }
+    }
+
+    pub string Own() => Run(() => "from inside")
+}
+
+runner = spawn Runner()
+names = ["x", "yy", "zzz"]
+greeting = "hello {names.Count}"
+print(runner.Run(() => "{greeting}, {names[2]}"))
+print(runner.Run(() => names[7]))
+print(runner.Run(() => "plain"))
+print(runner.Own())

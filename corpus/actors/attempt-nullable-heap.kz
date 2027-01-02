@@ -1,0 +1,49 @@
+// expect: output
+// | p1 [1, 2]
+// | p2 [2, 3]
+// | a2 b2
+// | none
+// | Ada
+// rules: U47
+
+data Pair(string Name, List<int> Items)
+class User(string Name)
+
+Pair? Find(int n) => n > 0 ? Pair("p{n}", [n, n + 1]) : null
+
+List<string>? Names(int n) {
+    if n == 0 {
+        return null
+    }
+
+    return ["a{n}", "b{n}"]
+}
+
+User? Load(bool found) => found ? User("A{"da"}") : null
+
+// what a block that may give `null` gives is copied out of the heap of its child, as any value of an `attempt` is
+mut kept = List<Pair>()
+for n in 0..2 {
+    p = attempt { Find(n) } else {
+        Crashed => null
+    }
+    if p != null {
+        kept.Add(p)
+    }
+}
+
+for p in kept {
+    print("{p.Name} {p.Items}")
+}
+
+for n in [2, 0] {
+    names = attempt { Names(n) } else {
+        Crashed => null
+    }
+    print(names == null ? "none" : "{names[0]} {names[1]}")
+}
+
+user = attempt { Load(true) } else {
+    Crashed => null
+}
+print(user?.Name ?? "none")

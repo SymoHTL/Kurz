@@ -1,0 +1,10 @@
+// expect: error redeclared at 7
+// rules: V9
+
+// `T` is the box's already: the declaration's error is the one error (E1), and the call, whose argument gives the method's `T` no type, reports
+// nothing more
+class Box<T>(T Item) {
+    pub T Put<T>(T other) => other
+}
+
+print(Box(1).Put(2))

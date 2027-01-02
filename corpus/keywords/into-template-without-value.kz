@@ -1,0 +1,11 @@
+// expect: error keyword-place at 5
+// allow: keywords
+// rules: J12
+
+keyword note <string text> into notes {
+    string t = text
+}
+
+List<string> notes
+
+note "a"

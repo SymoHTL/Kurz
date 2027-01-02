@@ -1,0 +1,5 @@
+// expect: error argument-mismatch at 5
+// rules: T44
+
+// the second is the number of digits or the way
+print(double.Round(2.5, "up"))

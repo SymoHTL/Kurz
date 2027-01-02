@@ -1,0 +1,20 @@
+// expect: output
+// | true
+// | true
+// | true
+// rules: S34
+
+// the machine gives the number, so that the case prints what holds for every one
+int n = Environment.ProcessorCount
+print(n >= 1)
+
+mut parts = 0
+for i in 0..<Environment.ProcessorCount {
+    parts = parts + 1
+}
+
+print(parts == n)
+
+int Workers(int asked) => asked < Environment.ProcessorCount ? asked : Environment.ProcessorCount
+
+print(Workers(1) == 1)

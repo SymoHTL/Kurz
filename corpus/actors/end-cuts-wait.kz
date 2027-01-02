@@ -1,0 +1,67 @@
+// expect: output
+// | closed true
+// rules: U13
+
+// the block spawns the server, so that the end of the block ends it: the message that waits in `Accept` with no bound stops there, the
+// lines after it never run, and the port of the listener takes no connection any more
+actor Server {
+    mut TcpListener? held = null
+
+    pub int Open() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return -1
+        }
+
+        held = listener
+        return listener.Port
+    }
+
+    pub void Wait() {
+        listener = held
+        if listener != null {
+            match listener.Accept() {
+                TcpStream s => print("accepted")
+                IoError e => print("error {e.Kind}")
+            }
+        }
+
+        print("after the wait")
+    }
+}
+
+// whether the port refuses a connection, as one does whose listener is closed, asked for 10 seconds at most, since another thread may
+// make the end, and a connection that the listener had not taken is reset; Windows asks such a port three times in about 2 seconds
+bool Closed(int port) {
+    start = instant.Now
+    while start.Elapsed < 10s {
+        match TcpStream.Connect("127.0.0.1:{port}", 5s) {
+            TcpStream s => {
+                s.Close() else {
+                    IoError e => return false
+                }
+            }
+
+            IoError e => {
+                if e.Kind == IoKind.ConnectionRefused {
+                    return true
+                }
+            }
+        }
+
+        Environment.Sleep(5ms)
+    }
+
+    return false
+}
+
+open = attempt {
+    server = spawn Server()
+    bound = server.Open()
+    send server.Wait()
+    Environment.Sleep(50ms)
+    return bound
+} else {
+    Crashed c => -1
+}
+
+print("closed {Closed(open)}")

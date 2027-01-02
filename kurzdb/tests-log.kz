@@ -1,0 +1,821 @@
+// Logs: the numbers of the entries, what a block sees of them, what is cut away at the front, and a store whose power is cut meanwhile.
+
+string TextIn(Bytes content) => TextOf(content) else {
+    NoKey => "?"
+}
+
+// the entries of a log from a number on, as a block sees them
+string | IoError | Damaged SeenFrom(Block b, string log, ulong number) {
+    walk = LogWalk(b.In(log).Rows(KeyBytes(number), Bytes()))
+    mut said = List<string>()
+    while true {
+        e = walk.Next() else {
+            Missing => break
+        }
+        said.Add("{e.Number} {TextIn(e.Content)}")
+    }
+
+    return string.Join(", ", said)
+}
+
+string | IoError | Damaged SeenIn(Writers w, string log) {
+    b = w.Begin()
+    said = SeenFrom(b, log, 0UL)
+    w.Drop(b)
+    return said
+}
+
+How | Stopped | IoError | Damaged AddsOne(Writers w, string log, string text) {
+    b = w.Begin()
+    b.AddTo(log, text.Bytes)
+    return HowItEnds(w, b)
+}
+
+// all entries before this number go, in calls that look at one page or so
+int | Stopped | IoError | Damaged CutAll(Writers w, string log, ulong number) {
+    mut calls = 1
+    while true {
+        w.Cut(log, KeyBytes(0UL), KeyBytes(number), 1) else {
+            More => {
+                calls = calls + 1
+                continue
+            }
+            Waits => throw "a cut that waits"
+        }
+        return calls
+    }
+}
+
+// Blocks that add to one log at the same time all go in. The numbers are in the order in which they end, and in one block in that of its calls, each log with
+// numbers of its own, and they go on where no entry is left and over an opening.
+string | Stopped | IoError | Damaged NumbersGiven() {
+    asked = Recorded()
+    disk = TestDisk(Bytes(), asked)
+    pages = Pages(disk, 512)
+    pages.Open()
+    w = Writers(pages, Summing())
+    a = w.Begin()
+    b = w.Begin()
+    a.AddTo("events", "a1".Bytes)
+    b.AddTo("events", "b1".Bytes)
+    a.AddTo("others", "o1".Bytes)
+    a.AddTo("events", "a2".Bytes)
+    looks = w.Begin()
+    looks.AddTo("events", "x".Bytes)
+    unseen = SeenFrom(looks, "events", 0UL)
+    w.Drop(looks)
+    both = from e in w.End([b, a], false) select e.How
+    said = SeenIn(w, "events")
+    others = SeenIn(w, "others")
+    c = w.Begin()
+    late = SeenFrom(c, "events", 3UL)
+    w.Drop(c)
+    before = asked.All.Count
+    CutAll(w, "events", 3UL)
+    forced = from r in asked.All[before..<asked.All.Count] any IsForce(r)
+    cut = SeenIn(w, "events")
+    CutAll(w, "events", 100UL)
+    none = SeenIn(w, "events")
+    commit = pages.Current.Commit
+    CutAll(w, "events", 100UL)
+    CutAll(w, "no such log", 100UL)
+    idle = pages.Current.Commit == commit
+    AddsOne(w, "events", "d")
+    pages.Force()
+    other = Pages(disk, 512)
+    other.Open()
+    again = Writers(other, Summing())
+    AddsOne(again, "events", "e")
+    last = SeenIn(again, "events")
+    return Each([
+        Unless("a block sees what it adds: {unseen}", unseen == ""),
+        Unless("the ends", both == [How.Went, How.Went]),
+        Unless("the entries: {said}", said == "1 b1, 2 a1, 3 a2"),
+        Unless("the other log: {others}", others == "1 o1"),
+        Unless("from the third on: {late}", late == "3 a2"),
+        Unless("after a cut: {cut}", cut == "3 a2"),
+        Unless("a cut asks for a force", !forced),
+        Unless("after a cut of all: {none}", none == ""),
+        Unless("a cut of nothing makes a commit", idle),
+        Unless("in another program: {last}", last == "4 d, 5 e")
+    ])
+}
+
+test "entries get numbers in the order in which their blocks go in, and none is given twice" {
+    check((NumbersGiven() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// A block that came to the end of a log, or asked for its last number, and changes something loses to one that added to it. One that read up to an entry before
+// the end does not, and one that read nothing of it neither.
+string | Stopped | IoError | Damaged WhoLoses() {
+    w = TwentyRows()
+    AddsOne(w, "events", "one")
+    AddsOne(w, "events", "two")
+    toEnd = w.Begin()
+    SeenFrom(toEnd, "events", 1UL)
+    Sets(toEnd, 2, 1)
+    asked = w.Begin()
+    asked.In("events").Get(Bytes()) else {
+        Missing => return "no last number"
+    }
+    Sets(asked, 3, 1)
+    part = w.Begin()
+    LogWalk(part.In("events").Rows(KeyBytes(1UL), Bytes())).Next() else {
+        Missing => return "no entry"
+    }
+    Sets(part, 4, 1)
+    adds = AddsOne(w, "events", "three")
+    ends = [HowItEnds(w, toEnd), HowItEnds(w, asked), HowItEnds(w, part)]
+    return Unless("the ends: {ends}", adds == How.Went && ends == [How.Lost, How.Lost, How.Went])
+}
+
+test "a block that came to the end of a log loses to one that adds to it" {
+    check((WhoLoses() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// A block that read an entry which is cut away before it ends, and changes something, loses; one that read those behind it alone does not.
+string | Stopped | IoError | Damaged CutUnder() {
+    w = TwentyRows()
+    for text in ["one", "two", "three"] {
+        AddsOne(w, "events", text)
+    }
+
+    mut blocks = List<Block>()
+    for number in 1..3 {
+        b = w.Begin()
+        LogWalk(b.In("events").Rows(KeyBytes(ulong(number)), Bytes())).Next() else {
+            Missing => return "no entry {number}"
+        }
+        Sets(b, number + 1, 1)
+        blocks.Add(b)
+    }
+
+    CutAll(w, "events", 3UL)
+    ends = [HowItEnds(w, blocks[0]), HowItEnds(w, blocks[1]), HowItEnds(w, blocks[2])]
+    return Unless("the ends: {ends}", ends == [How.Lost, How.Lost, How.Went])
+}
+
+test "a block that read an entry which is cut away loses" {
+    check((CutUnder() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// The second run of a block that asked for the last number of a log alone: a block that adds to it waits for that run.
+string | Stopped | IoError | Damaged HeldNumber() {
+    w = TwentyRows()
+    AddsOne(w, "events", "one")
+    b = w.Begin()
+    b.In("events").Get(Bytes()) else {
+        Missing => return "no last number"
+    }
+    Sets(b, 2, 1)
+    AddsOne(w, "events", "two")
+    run = Started(w, TurnOf(w, b))
+    number = run.In("events").Get(Bytes()) else {
+        Missing => return "no last number"
+    }
+    Sets(run, 2, 1)
+    adder = w.Begin()
+    adder.AddTo("events", "three".Bytes)
+    waits = HowItEnds(w, adder)
+    own = HowItEnds(w, run)
+    then = HowItEnds(w, adder)
+    return Each([
+        Unless("the second run is told another number", number == KeyBytes(2UL)),
+        Unless("a block that adds to what is held: {waits}", waits == How.Waits),
+        Unless("the ends: {own}, {then}", own == How.Went && then == How.Went && w.Waiting == 0)
+    ])
+}
+
+test "a run that asked for the last number of a log holds it, and nobody adds to it before that run ends" {
+    check((HeldNumber() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// A block that waits to add to a log stands in the line for it: the run of one that came behind it and read that log to its end waits for its end.
+string | Stopped | IoError | Damaged AddsFirst() {
+    w = TwentyRows()
+    AddsOne(w, "events", "one")
+    mut blocks = List<Block>()
+    for n in 2..3 {
+        b = w.Begin()
+        SeenFrom(b, "events", 1UL)
+        Sets(b, n, 1)
+        blocks.Add(b)
+    }
+
+    AddsOne(w, "events", "two")
+    run = Started(w, TurnOf(w, blocks[0]))
+    SeenFrom(run, "events", 1UL)
+    Sets(run, 2, 1)
+    adder = w.Begin()
+    adder.AddTo("events", "three".Bytes)
+    waits = HowItEnds(w, adder)
+    behind = TurnOf(w, blocks[1])
+    own = HowItEnds(w, run)
+    // nobody holds the log now
+    barred = HasToWait(w, behind)
+    then = HowItEnds(w, adder)
+    last = Started(w, behind)
+    seen = SeenFrom(last, "events", 1UL)
+    w.Drop(last)
+    return Each([
+        Unless("a block that adds to what is held: {waits}", waits == How.Waits),
+        Unless("a run went before a block that waited to add", barred),
+        Unless("the ends: {own}, {then}", own == How.Went && then == How.Went && w.Waiting == 0),
+        Unless("the run sees {seen}", seen == "1 one, 2 two, 3 three")
+    ])
+}
+
+test "a run that came behind a block that waits to add to a log waits for it" {
+    check((AddsFirst() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// The second run of a block that read a log up to its end: a block that adds to it waits for that run, one that adds to another log does not, and no entry that
+// the run holds is cut away before its end.
+string | Stopped | IoError | Damaged HeldEntries() {
+    w = TwentyRows()
+    AddsOne(w, "events", "one")
+    AddsOne(w, "events", "two")
+    b = w.Begin()
+    SeenFrom(b, "events", 1UL)
+    Sets(b, 2, 1)
+    AddsOne(w, "events", "three")
+    run = Started(w, TurnOf(w, b))
+    seen = SeenFrom(run, "events", 1UL)
+    Sets(run, 2, 1)
+    adder = w.Begin()
+    adder.AddTo("events", "four".Bytes)
+    waits = HowItEnds(w, adder)
+    beside = AddsOne(w, "others", "one")
+    barred = CutOnce(w, "events", 2UL, 100) == "waits"
+    // no run holds an entry of this log
+    CutAll(w, "others", 2UL)
+    own = HowItEnds(w, run)
+    then = HowItEnds(w, adder)
+    CutAll(w, "events", 2UL)
+    said = SeenIn(w, "events")
+    return Each([
+        Unless("the second run sees {seen}", seen == "1 one, 2 two, 3 three"),
+        Unless("a block that adds to what is held: {waits}", waits == How.Waits),
+        Unless("one that adds to another log: {beside}", beside == How.Went),
+        Unless("a held entry was cut away", barred),
+        Unless("the ends: {own}, {then}", own == How.Went && then == How.Went && w.Waiting == 0),
+        Unless("the entries: {said}", said == "2 two, 3 three, 4 four")
+    ])
+}
+
+test "a run that came to the end of a log holds it, and nobody adds to it or cuts it before that run ends" {
+    check((HeldEntries() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// The second run of a block that read one entry of a log, 2 of 3: a cut that takes it waits for that run, and one that ends in front of it does not.
+string | Stopped | IoError | Damaged HeldEntry() {
+    w = TwentyRows()
+    for text in ["one", "two", "three"] {
+        AddsOne(w, "events", text)
+    }
+
+    b = w.Begin()
+    b.In("events").Get(KeyBytes(2UL)) else {
+        Missing => return "no entry 2"
+    }
+    Saw(b, 1)
+    Sets(b, 5, 1)
+    OneMore(w, 1)
+    run = Started(w, TurnOf(w, b))
+    before = CutOnce(w, "events", 2UL, 100)
+    left = SeenIn(w, "events")
+    barred = CutOnce(w, "events", 3UL, 100)
+    run.In("events").Get(KeyBytes(2UL)) else {
+        Missing => return "the entry that the run holds is gone"
+    }
+    Saw(run, 1)
+    Sets(run, 5, 1)
+    own = HowItEnds(w, run)
+    then = CutOnce(w, "events", 3UL, 100)
+    said = SeenIn(w, "events")
+    return Each([
+        Unless("a cut in front of the held entry says {before}", before == "through" && left == "2 two, 3 three"),
+        Unless("a cut of the held entry says {barred}", barred == "waits"),
+        Unless("the run: {own}, and the cut after it says {then}", own == How.Went && then == "through"),
+        Unless("the entries: {said}", said == "3 three")
+    ])
+}
+
+test "a run that read one entry of a log holds that entry, and those in front of it are cut away" {
+    check((HeldEntry() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }) == "")
+}
+
+// what one call of a cut says
+string | Damaged CutOnce(Writers w, string log, ulong number, int most) {
+    w.Cut(log, KeyBytes(0UL), KeyBytes(number), most) else {
+        More => return "more"
+        Waits => return "waits"
+        IoError => return "error"
+        Stopped => return "error"
+    }
+    return "through"
+}
+
+// whether a block went in that adds these, where the disk refuses something or not
+bool | Damaged Went(Writers w, string log, List<Bytes> entries) {
+    b = w.Begin()
+    for e in entries {
+        b.AddTo(log, e)
+    }
+
+    ends = w.End([b], false) else {
+        IoError => return false
+        Stopped => return false
+    }
+    return ends[0].How == How.Went
+}
+
+// What a log holds: the number of its first entry and the values of all of them.
+data LogModel(ulong First, List<Bytes> Entries)
+
+string | IoError | Damaged LogIs(Pages pages, string log, LogModel model) {
+    tree = Tables(pages, pages.Current.Root, true).Of(log)
+    rows = tree.From(KeyBytes(0UL), 1000000)
+    if rows.Count != model.Entries.Count {
+        return "{rows.Count} entries and not {model.Entries.Count}"
+    }
+
+    for i in 0..<rows.Count {
+        if rows[i].Key != KeyBytes(model.First + ulong(i)) || rows[i].Value != model.Entries[i] {
+            return "another entry at the place {i}"
+        }
+    }
+
+    return LastNumber(tree) == model.First + ulong(model.Entries.Count) - 1UL ? "" : "the last number is {LastNumber(tree)}"
+}
+
+// `steps` commits of the seed on two logs, on a disk that refuses a request now and then: entries of all lengths are added, and cut away at the front in calls
+// of all sizes. After each of them both logs are what two lists say, and so they are after an opening.
+LogsRan | Stopped | IoError | Damaged LogsBy(uint seed, int steps) {
+    draws = Draws(seed * 3571U + 11U)
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    mut pages = Pages(disk, 512, 0)
+    pages.Open()
+    names = ["events", "others"]
+    mut models = [LogModel(1UL, []), LogModel(1UL, [])]
+    mut ran = LogsRan("", 0, 0, 0, 0)
+    for step in 0..<steps {
+        at = draws.Below(2)
+        mut model = models[at]
+        disk.Reads = draws.Below(6) == 0 ? draws.Below(8) : -1
+        disk.Writes = draws.Below(6) == 0 ? draws.Below(8) : -1
+        if draws.Below(3) > 0 {
+            mut entries = List<Bytes>()
+            for i in 0..<1 + draws.Below(30) {
+                entries.Add(LongOf(draws, draws.Below(30) == 0 ? draws.Below(3000) : draws.Below(60)))
+            }
+
+            // the one block that there is loses to nobody, so one that did not go in met a refusal
+            if Went(Writers(pages, Summing()), names[at], entries) {
+                mut all = model.Entries
+                all.AddRange(entries)
+                model = LogModel(model.First, all)
+                ran = ran with { Added = ran.Added + 1 }
+            } else {
+                ran = ran with { Refused = ran.Refused + 1 }
+            }
+        } else {
+            ask = draws.Below(model.Entries.Count + 3)
+            said = CutOnce(Writers(pages, Summing()), names[at], model.First + ulong(ask), 1 + draws.Below(12))
+            disk.Reads = -1
+            most = ask < model.Entries.Count ? ask : model.Entries.Count
+            gone = model.Entries.Count - Tables(pages, pages.Current.Root, true).Of(names[at]).From(KeyBytes(0UL), 1000000).Count
+            if gone < 0 || gone > most || (said == "through" && gone < most) || (said == "error" && gone > 0) {
+                return ran with { Wrong = "seed {seed}, step {step}: a cut of {most} entries took {gone}, {said}" }
+            }
+
+            ran = said == "error" ? ran with { CutRefused = ran.CutRefused + 1 } : ran with { Cut = ran.Cut + 1 }
+
+            model = LogModel(model.First + ulong(gone), model.Entries[gone..<model.Entries.Count])
+        }
+
+        disk.Reads = -1
+        disk.Writes = -1
+        models[at] = model
+        if pages.IsStopped || draws.Below(12) == 0 {
+            pages = Pages(disk, 512, 0)
+            pages.Open()
+        }
+
+        for i in 0..1 {
+            said = LogIs(pages, names[i], models[i])
+            if said != "" {
+                return ran with { Wrong = "seed {seed}, step {step}, {names[i]}: {said}" }
+            }
+        }
+    }
+
+    return ran
+}
+
+// what is wrong, and how many adds and cuts went in and how many the disk refused
+data LogsRan(string Wrong, int Added, int Refused, int Cut, int CutRefused)
+
+test "two logs say what two lists say, whatever is added, cut away or refused by the disk" within 60s {
+    for seed in 1..6 {
+        ran = LogsBy(uint(seed), 200) else {
+            Stopped => LogsRan("stopped", 0, 0, 0, 0)
+            IoError e => LogsRan("{e}", 0, 0, 0, 0)
+            Damaged d => LogsRan("{d.Why} at page {d.Page}", 0, 0, 0, 0)
+        }
+        check(ran.Wrong == "")
+        check(ran.Added >= 50 && ran.Refused >= 15 && ran.Cut >= 30 && ran.CutRefused >= 5)
+    }
+}
+
+// The power goes after each request of a run of twelve commits that add to a log and cut it, none of which waits for the disk but every third. What an opening
+// finds is the log as one of the commits left it, no older than the last that was forced.
+string | Stopped | IoError | Damaged LogCut(uint seed) {
+    draws = Draws(seed * 131U + 3U)
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), 512)
+    pages.Open()
+    made = log.All.Count
+    mut model = LogModel(1UL, [])
+    mut ran = [model]
+    mut ends = [made]
+    mut begins = [made]
+    mut forced = [true]
+    for n in 0..<12 {
+        begins.Add(log.All.Count)
+        w = Writers(pages, Summing())
+        force = n % 3 == 2
+        if n % 2 == 0 {
+            mut entries = List<Bytes>()
+            for i in 0..<40 {
+                entries.Add(LongOf(draws, draws.Below(50)))
+            }
+
+            b = w.Begin()
+            for e in entries {
+                b.AddTo("events", e)
+            }
+
+            w.End([b], force)
+            mut all = model.Entries
+            all.AddRange(entries)
+            model = LogModel(model.First, all)
+        } else {
+            gone = model.Entries.Count / 2
+            CutOnce(w, "events", model.First + ulong(gone), 1000)
+            if force {
+                pages.Force()
+            }
+
+            model = LogModel(model.First + ulong(gone), model.Entries[gone..<model.Entries.Count])
+        }
+
+        ran.Add(model)
+        ends.Add(log.All.Count)
+        forced.Add(force)
+    }
+
+    mut opened = 0
+    mut base = Bytes()
+    mut from = 0
+    for count in made..log.All.Count {
+        while from < count && (from a in log.All[from..<count] any IsForce(a)) {
+            mut to = from
+            while !IsForce(log.All[to]) {
+                to = to + 1
+            }
+
+            base = Left(base, log.All, to, from, -1, false, Draws(0U))
+            from = to + 1
+        }
+
+        for lost in from..count {
+            after = Pages(TestDisk(Left(base, log.All, count, from, lost, lost % 2 == 0, draws), Recorded()), 512)
+            after.Open()
+            opened = opened + 1
+            mut oldest = 0
+            for i in 0..<ran.Count {
+                oldest = forced[i] && ends[i] <= count ? i : oldest
+            }
+
+            mut stands = false
+            for i in oldest..<ran.Count {
+                stands = stands || (begins[i] <= count && LogIs(after, "events", ran[i]) == "")
+            }
+
+            if !stands {
+                return "seed {seed}, cut after {count}, lost {lost}: a log that no commit left"
+            }
+        }
+    }
+
+    return opened >= 100 ? "" : "only {opened} disks"
+}
+
+test "a disk cut while a log is added to and cut has the log as a commit left it" within 60s {
+    for seed in 1..3 {
+        check((LogCut(uint(seed)) else {
+            Stopped => "stopped"
+            IoError e => "{e}"
+            Damaged d => "{d.Why} at page {d.Page}"
+        }) == "")
+    }
+}
+
+// Adds `count` entries to a log, each in a block of its own, and says whether all of them went in.
+actor Logger(Worker By, byte Who) {
+    mut bool done = false
+    mut bool failed = false
+
+    pub void Go(int count) {
+        pause = Pause()
+        mut i = 0
+        while i < count {
+            entry = [Who, byte(i)]
+            By.Write(tx => {
+                tx.Log("events").Add(entry)
+                return Bytes()
+            }, i % 4 == 0) else {
+                Waits => {
+                    pause.Once()
+                    continue
+                }
+                else => {
+                    failed = true
+                    return
+                }
+            }
+            i = i + 1
+        }
+
+        done = true
+    }
+
+    pub bool Done() => done
+    pub bool Failed() => failed
+}
+
+// The entries that a block at this worker sees from a number on, 10 bytes each: the number and the content. The number that was given last stands behind them.
+Bytes | Stopped | IoError | Damaged AllIn(Tx tx, ulong from) {
+    log = tx.Log("events")
+    walk = log.From(from)
+    mut said = Bytes()
+    while true {
+        e = walk.Next() else {
+            Missing => break
+        }
+        said.AddRange(KeyBytes(e.Number))
+        said.AddRange(e.Content)
+    }
+
+    said.AddRange(KeyBytes(log.Last()))
+    return said
+}
+
+test "a log without an entry has the last number 0, and a table that is no log says so and where it stands" {
+    crew = CrewOf(1)
+    worker = crew.Workers[0]
+    none = worker.Write(tx => AllIn(tx, 0UL), false) else {
+        else => throw "no reading"
+    }
+    check(none == KeyBytes(0UL))
+    worker.Write(tx => {
+        tx.In("events").Put([1, 2, 3], Bytes())
+        return Bytes()
+    }, false) else {
+        else => throw "the row is not put"
+    }
+    entry = worker.Write(tx => AllIn(tx, 0UL), false) else {
+        Damaged d => "{d.Page > 0L}: {d.Why}".Bytes
+        else => throw "another error"
+    }
+    check(TextIn(entry).StartsWith("true: an entry of a log without a number, here or under this page: "))
+    worker.Write(tx => {
+        tx.In("events").Put(Bytes(), [1])
+        return Bytes()
+    }, false) else {
+        else => throw "the row is not put"
+    }
+    last = worker.Write(tx => KeyBytes(tx.Log("events").Last()), false) else {
+        Damaged d => "{d.Page > 0L}: {d.Why}".Bytes
+        else => throw "another error"
+    }
+    check(TextIn(last).StartsWith("true: the last number of a log, here or under this page: "))
+}
+
+// What a log with three entries says for its last number where the file has this one in its place.
+string LastWhere(ulong number) {
+    w = CrewOf(1).Workers[0]
+    for i in 1..3 {
+        w.Write(tx => {
+            tx.Log("events").Add([byte(i)])
+            return Bytes()
+        }, false) else {
+            else => return "the entry is not added"
+        }
+    }
+    w.Write(tx => {
+        tx.In("events").Put(Bytes(), KeyBytes(number))
+        return Bytes()
+    }, false) else {
+        else => return "the number is not put"
+    }
+    said = w.Write(tx => "{tx.Log("events").Last()}".Bytes, false) else {
+        Damaged d => d.Why.Bytes
+        else => return "another error"
+    }
+    return TextIn(said)
+}
+
+test "the last number of a log is one that no entry stands behind and that others can come after" {
+    check(LastWhere(3UL) == "3" && LastWhere(9UL) == "9")
+    check(LastWhere(1UL) == "the last number of a log, here or under this page: an entry stands behind it")
+    check(LastWhere(ulong.MaxValue) == "the last number of a log, here or under this page: too few come after it")
+}
+
+// whether something has happened
+actor Flag {
+    mut bool up = false
+
+    pub void Raise() {
+        up = true
+    }
+
+    pub bool Up() => up
+}
+
+// Cuts the log, and raises one flag once the store has sent the call away and the other one once it is back.
+actor Cutter(Keeper Of, Flag Away, Flag Back) {
+    pub void Cut(ulong before) {
+        Of.Cut("events", KeyBytes(0UL), KeyBytes(before)) else {
+            Waits => {
+                send Away.Raise()
+                Through
+            }
+            else => throw "the log is not cut"
+        }
+        CutLog(Of, "events", before) else {
+            else => throw "the log is not cut"
+        }
+        send Back.Raise()
+    }
+}
+
+// Loses its first run, since the other worker changes the row that it read. The second one holds the entry 2 while another actor asks for a cut that takes it,
+// and gives whether the store sent that call away, and whether it was back before this run ends.
+Bytes | Stopped | IoError | Damaged HoldsAnEntry(Tx tx, Crew crew, Cutter cutter, Flag away, Flag back) {
+    n = tx.In("n").Get(KeyAt(1)) else {
+        Missing => throw "no row"
+    }
+    tx.Log("events").From(2UL).Next() else {
+        Missing => throw "no entry 2"
+    }
+    if NumberOf(n) == 5L {
+        check(Said(crew.Workers[1], 1, 6L) == "")
+        tx.In("n").Put(KeyAt(2), KeyBytes(1L))
+        return Bytes()
+    }
+
+    send cutter.Cut(3UL)
+    mut pauses = 0
+    while !away.Up() && !back.Up() && pauses < 3000 {
+        Environment.Sleep(1ms)
+        pauses = pauses + 1
+    }
+
+    // it asks again and again now
+    Environment.Sleep(20ms)
+    return [byte(away.Up() ? 1 : 0), byte(back.Up() ? 1 : 0)]
+}
+
+test "a call that cuts a log waits for a run that holds an entry of it" within 60s {
+    crew = CrewOf(2)
+    w = crew.Workers[0]
+    check(Said(w, 1, 5L) == "")
+    for i in 1..3 {
+        w.Write(tx => {
+            tx.Log("events").Add([byte(i), 0])
+            return Bytes()
+        }, false) else {
+            else => throw "the entry is not added"
+        }
+    }
+
+    back = spawn Flag()
+    away = spawn Flag()
+    cutter = spawn Cutter(crew.Keeper, away, back)
+    early = w.Write(tx => HoldsAnEntry(tx, crew, cutter, away, back), false) else {
+        else => throw "it does not end"
+    }
+    check(early.Count == 2 && early[0] == 1 && early[1] == 0)
+    while !back.Up() {
+        Environment.Sleep(1ms)
+    }
+
+    left = w.Write(tx => AllIn(tx, 0UL), false) else {
+        else => throw "no reading"
+    }
+    check(left.Count == 18 && left[0..<8] == KeyBytes(3UL))
+}
+
+test "a call that cuts a log goes on up to its number where that takes several parts" within 60s {
+    crew = CrewOf(1)
+    w = crew.Workers[0]
+    draws = Draws(5U)
+    // each of them has more pages than one part looks at
+    for i in 1..3 {
+        entry = LongOf(draws, 512 * (MostInRound() + 10))
+        w.Write(tx => {
+            tx.Log("events").Add(entry)
+            return Bytes()
+        }, false) else {
+            else => throw "the entry is not added"
+        }
+    }
+
+    CutLog(crew.Keeper, "events", 3UL) else {
+        else => throw "the log is not cut"
+    }
+    left = w.Write(tx => {
+        first = tx.Log("events").From(0UL).Next() else {
+            Missing => throw "no entry is left"
+        }
+        return KeyBytes(first.Number)
+    }, false) else {
+        else => throw "no reading"
+    }
+    check(left == KeyBytes(3UL))
+}
+
+test "callers add to a log by several workers while it is cut at the front" within 120s {
+    crew = CrewOf(3)
+    mut loggers = List<Logger>()
+    for i in 0..<4 {
+        loggers.Add(spawn Logger(crew.Workers[i % 2], byte(i)))
+    }
+
+    for l in loggers {
+        send l.Go(40)
+    }
+
+    mut before = 1UL
+    while (from l in loggers any !(l.Done() within 60s) && !(l.Failed() within 60s)) {
+        CutLog(crew.Keeper, "events", before) else {
+            else => throw "the log is not cut"
+        }
+        // the entries from the 100th on are all there at the end
+        before = before + 7UL <= 100UL ? before + 7UL : before
+        Environment.Sleep(5ms)
+    }
+
+    CutLog(crew.Keeper, "events", 100UL) else {
+        else => throw "the log is not cut"
+    }
+    said = crew.Workers[2].Write(tx => AllIn(tx, 0UL), true) else {
+        else => throw "no reading"
+    }
+    check((from l in loggers all l.Done()) && said.Count == 61 * 10 + 8 && said[610..<618] == KeyBytes(160UL))
+    // the entries from the 100th to the 160th, and those of one caller in the order in which it added them
+    mut last = [-1, -1, -1, -1]
+    for i in 0..<61 {
+        check(said[i * 10..<i * 10 + 8] == KeyBytes(ulong(100 + i)))
+        who = int(said[i * 10 + 8])
+        check(int(said[i * 10 + 9]) > last[who])
+        last[who] = int(said[i * 10 + 9])
+    }
+
+    // a caller can have been done before the hundredth
+    check(from l in last all l == -1 || l == 39)
+    late = crew.Workers[2].Write(tx => AllIn(tx, 158UL), true) else {
+        else => throw "no reading"
+    }
+    check(late.Count == 38)
+}

@@ -1,0 +1,10 @@
+// expect: error nullable-case at 8
+// rules: N1, D9
+
+// the first case of a union, its success, is the one that can be nullable: `User? | Fault`, or `(User | Fault)?` for a `null` beside both
+data User(string Name)
+data Fault(string Why)
+
+User | Fault? Find(int id) => User("Ada")
+
+print(Find(1))

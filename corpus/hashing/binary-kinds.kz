@@ -1,0 +1,73 @@
+// expect: output
+// | 01fbffffff
+// | 01030100000002000000
+// | 01060161026263
+// | 01c39f
+// | 010101000100
+// | 011e7b00000000
+// | 010600050104000000
+// | 20 of 20
+// rules: H15
+
+flags Rights { Read, Write, Admin }
+
+enum Plan { Free = 1, Pro = 2 }
+
+data Numbers([DataId(Number: 1)] sbyte A, [DataId(Number: 2)] byte B, [DataId(Number: 3)] short C, [DataId(Number: 4)] ushort D,
+    [DataId(Number: 5)] uint E, [DataId(Number: 6)] ulong F, [DataId(Number: 7)] float G, [DataId(Number: 8)] double H, [DataId(Number: 9)] decimal I)
+
+data Times([DataId(Number: 1)] duration A, [DataId(Number: 2)] timestamp B, [DataId(Number: 3)] longduration C, [DataId(Number: 4)] longtimestamp D)
+
+mut right = 0
+mut all = 0
+
+// whether a value read from its own bytes is shown as it was
+void Same<T>(T value, mut int right, mut int all) {
+    all = all + 1
+    read = Binary.Read<T>(Binary.Write(value)) else {
+        BinaryError e => return
+        Invalid => return
+    }
+    right = "{read}" == "{value}" ? right + 1 : right
+}
+
+print(Hex.Encode(Binary.Write(-5)))
+print(Hex.Encode(Binary.Write([1, 2])))
+print(Hex.Encode(Binary.Write(["a", "bc"])))
+print(Hex.Encode(Binary.Write("ß")))
+print(Hex.Encode(Binary.Write([true, false, true, false])))
+mut marks = Map<int, string?>()
+marks[123] = null
+print(Hex.Encode(Binary.Write(marks)))
+List<int?> some = [null, 4]
+print(Hex.Encode(Binary.Write(some)))
+Same(Numbers(-5, 200, -300, 60000, 4000000000u, 18000000000000000000uL, 1.25f, -0.0, 3.50m), mut right, mut all)
+Same(Times(-3s, timestamp.FromUnixSeconds(-5), 90000days, timestamp.FromUnixSeconds(7)), mut right, mut all)
+Same('ß', mut right, mut all)
+Same(Rights.Read | Rights.Admin, mut right, mut all)
+Same(Plan.Pro, mut right, mut all)
+Same(marks, mut right, mut all)
+Same([[1], List<int>(), [2, 3]], mut right, mut all)
+Same(some, mut right, mut all)
+Same("text", mut right, mut all)
+Same(Uuid(1uL, 2uL), mut right, mut all)
+Same(Bytes(), mut right, mut all)
+
+// lists of the types whose items are copied at once, of 1, 2 and more items, and of one that is not
+List<short> shorts = [-300]
+List<ushort> ushorts = [60000, 7]
+List<uint> uints = [4000000000u, 1u, 2u]
+List<long> longs = [-5L, 9000000000000000000L]
+List<ulong> ulongs = [18000000000000000000uL]
+List<float> floats = [1.25f, -0.0f, 3f, 4f, 5f]
+List<sbyte> sbytes = [-5, 7]
+Same(shorts, mut right, mut all)
+Same(ushorts, mut right, mut all)
+Same([-1, 2, 3, 4, 5, 6, 7], mut right, mut all)
+Same(uints, mut right, mut all)
+Same(longs, mut right, mut all)
+Same(ulongs, mut right, mut all)
+Same(floats, mut right, mut all)
+Same([1.5, -2.25, 0.1], mut right, mut all)
+Same(sbytes, mut right, mut all)
+print("{right} of {all}")

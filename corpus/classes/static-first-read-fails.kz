@@ -1,0 +1,21 @@
+// expect: throws divide-by-zero at 17
+// | before
+// | computing
+// rules: K20, T25
+
+// a field's initial value that fails ends the program at the line that failed, as any other code does; a further read would name the field
+class Rate {
+    pub static int PerDay = Of(0)
+
+    static int Of(int days) {
+        print("computing")
+        return Share(90, days)
+    }
+
+    static int Share(int all, int days) =>
+        // the line of the division
+        all / days
+}
+
+print("before")
+print(Rate.PerDay)

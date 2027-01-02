@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 9
+// rules: T40, N4
+
+// The value of the `??` is a `string` whichever side it takes, so there is nothing for a second one to give.
+string? Missing() => null
+
+bool on = Missing() == null
+name = Missing() ?? (on ? "a" : "b")
+print(name ?? "c")

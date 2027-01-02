@@ -1,0 +1,25 @@
+// expect: output
+// | "
+// | '
+// | \
+// | true
+// | a
+// rules: T35
+
+void Show<const char C>() {
+    show = () => {
+        print(C)
+    }
+    show()
+}
+
+void IsBreak<const char C>() {
+    print(C == '\n')
+}
+
+// each constant has a copy of its own, a quote and a control character too
+Show<'"'>()
+Show<'\''>()
+Show<'\\'>()
+IsBreak<'\n'>()
+Show<'a'>()

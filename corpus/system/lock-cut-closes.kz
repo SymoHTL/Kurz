@@ -1,0 +1,43 @@
+// expect: output
+// | cut 5 times
+// | 0 descriptors more
+// system: linux
+// rules: S32, U46
+
+// a wait for a lock that a deadline cuts leaves no open file: the descriptors of the process, the entries of `/proc/self/fd`, are as
+// many after five such waits as after the first, which makes what the program keeps
+int Cut(string path) => attempt {
+    f = File.OpenOrCreate(path) else {
+        IoError => return 0
+    }
+
+    within 20ms {
+        f.Lock() else {
+            IoError => return 0
+        }
+    }
+
+    return 0
+} else {
+    Crashed => 1
+}
+
+void | IoError Run() {
+    path = "lock-cut-closes.txt"
+    held = File.OpenOrCreate(path)
+    held.Lock()
+    mut cuts = Cut(path)
+    before = Directory.List("/proc/self/fd").Count
+    for i in 0..<4 {
+        cuts = cuts + Cut(path)
+    }
+
+    print("cut {cuts} times")
+    print("{Directory.List("/proc/self/fd").Count - before} descriptors more")
+    held.Close()
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+}

@@ -1,0 +1,498 @@
+// ---- methods with type parameters of their own (section 4, T19) ------------------------------------------------------------------------------------
+
+// T19: a method of a class or a `data` type may take type parameters of its own, `pub T Same<T>(T value) => value`, as C#'s and Rust's do; one of
+// a named union takes none (D24). It stands twice. As a template among the generic declarations, `Box.Same` (Generic), whose type parameters are its own and after them
+// those of a generic type around it, its body is checked once on its text, and one that reads its type in its copies alone (T33). As a function
+// among the methods of its type, with its own type parameters where the types of a call will stand (`Function.Own`), a call finds it, sees whether
+// it is `pub` and inherits it as it does any method; the module holds no code of it. What a call runs is a copy made of the two, `Box.Same<int>`
+// or `Pair<int, string>.Fold<bool>` (OwnCopy), as of a generic function. A further one of its name has a template with a key of its own, `Box.Same#2`
+// (Generics), whose copies are named by it, and its line tells it from the others (TemplateOf). One named `Text` is a method as any, and gives no
+// value its text (TextPlace). A `virtual` or `override` one, one of an interface, a type parameter that holds a constant, and one of a generic class
+// that reads its type are not read.
+
+// The method at the cursor, whose name a `<` follows, as the function among those of its type, `Box<T>` on the text of a generic class (`type`);
+// its template goes to the cursor's own (`Owned`), which the declaration's end takes over. It takes the value first as `this` where `held`, and as
+// a place where `isMut` (M5).
+Function | Fail ParseOwnMethod(Cursor c, string type, bool held, bool isMut, bool isPub) {
+
+    g = ParseGeneric(c, type)
+    if g.Constants.Count > 0 {
+        return Unsupported(g.Constants[0].Line, "a type parameter of a method that holds a constant (T35, T19)")
+    }
+
+    mut parameters = List<Param>()
+    if held {
+        parameters.Add(Param(g.Of.Line, Named(type), "this", isMut))
+    }
+
+    parameters.AddRange(g.Of.Params)
+    f = g.Of with { Id = "{type}.{g.Of.Id}", Params = parameters, Pub = isPub, Own = g.Types.Count }
+    c.Owned.Add(g with { Of = f with { Id = "{Stem(type)}.{g.Of.Id}" } })
+    return f
+}
+
+// Whether a function is a copy of a method with type parameters of its own, `Box.Same<int>`, and the name of one without the types it was made for.
+bool IsOwnCopy(Function f) => f.Id.Contains(".") && MemberName(f).Contains("<")
+
+string WithoutOwn(Function f) => IsOwnCopy(f) ? Unnumbered("{OwnerOf(f)}.{Stem(MemberName(f))}") : f.Id
+
+// The type parameters of its own that the template of a method has, which stand before those of its type.
+List<string> OwnTypes(Generic g) {
+    mut names = List<string>()
+    for i in 0..<g.Of.Own {
+        names.Add(g.Types[i])
+    }
+
+    return names
+}
+
+Fail MarkedOwn(Token mark) => Unsupported(mark.Line, "a method with `{mark.Text}` and type parameters of its own (section 4, K7, T19)")
+
+// The templates of the methods of a generic type with type parameters of their own take the type's after them, the `names`, with their limits, and
+// the type on its text, `whole`, as the type of `this`. One named as a type parameter of the type is `redeclared` (V9).
+void | Fail TypedMethods(Cursor c, string whole, List<string> names, List<Param> limits) {
+    for i in 0..<c.Owned.Count {
+        g = c.Owned[i]
+        for name in g.Types {
+            if Has(names, name) {
+                return Fail(g.Of.Line, "redeclared", "`{name}` is a type parameter of `{Stem(whole)}` already, which its method `{MemberName(g.Of)}` names (V9, T19)")
+            }
+        }
+
+        mut parameters = g.Of.Params
+        parameters[0] = parameters[0] with { Type = Named(whole) }
+        mut types = g.Types
+        types.AddRange(names)
+        mut limited = g.Limits
+        limited.AddRange(limits)
+        c.Owned[i] = g with { Of = g.Of with { Params = parameters }, Types = types, Limits = limited }
+    }
+}
+
+// Where the signature of a method is read: one with type parameters of its own, each of which stands for itself, in a copy of the emitter's state,
+// so that the module holds no type made of them, as `Pair<C, string>` is; another as the code around reads it.
+Emit SignatureIn(Emit e, Function f) {
+    if f.Own == 0 {
+        return e
+    }
+
+    apart = Saved(e)
+    for name in OwnTypes(e.Generics[TemplateOf(e, f)]) {
+        apart.Bound[name] = name
+    }
+
+    return apart
+}
+
+// The place among the functions of the method of the name with type parameters of its own that the file declares on the line, -1 where the type has
+// none; a method without them, and others with them, may stand beside it (F12).
+int OwnNamed(Emit e, string id, int line) {
+    for i in PlacesUnder(e, id) {
+        if e.Functions[i].Own > 0 && e.Functions[i].Id == id && e.Functions[i].Line == line {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// T19, V10: the type arguments a member's call writes stand for the type parameters of a method of the file, and the one of `SameBuild.Read<T>`
+// names the type it reads (H13). Every other member takes none, which is `syntax` before an error of the arguments: the call is read alone first,
+// without them and without its arguments (BareRefusal), since a member the value does not have, or a value that may be `null`, is the error where it
+// is one. `on` is the value the member is called on, where it is read already.
+void | Fail ArgumentsTaken(Emit e, Call m, Value? on = null) {
+    if !m.Callee.Contains("<") || NameOf(m.Args[0]) == "SameBuild" {
+        return
+    }
+
+    name = MemberCalled(m.Callee)
+    for g in e.Generics {
+        if g.Of.Own > 0 && MemberName(g.Of) == name {
+            return
+        }
+    }
+
+    if on == null && NamesGenericData(e, NamedBefore(e, NameOf(m.Args[0]), MemberCalled(m.Callee), m.Line)) {
+        return // D16, T19: those of the type itself, `Ref.To<User>(7)`, which its `static` method takes (StaticPicked)
+    }
+
+    mut target = on
+    mut named = false
+    match m.Args[0] {
+        Name => named = true
+        Member => named = true
+        else => named = false
+    }
+
+    if target == null && !named {
+        target = Evaluate(e, m.Args[0], NoType()) // its own errors stand before the member's
+    }
+
+    if name == "Make" && e.Bound.ContainsKey(Root(m.Args[0])) {
+        return NoMakeOf(m.Line, Root(m.Args[0]))
+    }
+
+    met = BareRefusal(e, Call(m.Line, Stem(m.Callee), [m.Args[0]]), target)
+    if met.Id == "" && ListHas(name) && IsList(WeighedType(e, m.Args[0])) {
+        return NoneWritten(m.Line, name)
+    }
+
+    // V10, Q1: the query in the help line is written with the arguments that the reading alone left out
+    if met.Id == "unknown-name" {
+        type = NonNull(e, target?.Type ?? WeighedType(e, m.Args[0]))
+        if IsList(type) && WithoutHelp(met.Text) == NoSuchMember(type, name, m.Line).Text {
+            return WithQuery(e, m, false, met with { Text = WithoutHelp(met.Text) })
+        }
+    }
+
+    if met.Id == "type-mismatch" && name == "Count" && m.Args.Count > 1 && IsList(target?.Type ?? WeighedType(e, m.Args[0])) {
+        return WithQuery(e, m, false, NoCountOf(target?.Type ?? WeighedType(e, m.Args[0]), m.Line))
+    }
+
+    if met.Id == "raw-required" {
+        return Unsupported(m.Line, "type arguments written for the member `{name}` (T19)")
+    }
+
+    if met.Line != 0 && Has(["", "unknown-name", "nullable-unchecked", "not-visible", "type-mismatch"], met.Id) {
+        return met
+    }
+
+    owner = target == null && NameOf(m.Args[0]) != "" && InReach(e, NameOf(m.Args[0])) < 0 ? NameOf(m.Args[0]) : TypeName(NonNull(e, target?.Type ?? WeighedType(e, m.Args[0])))
+    mut seen = List<Function>()
+    for i in PlacesUnder(e, owner) {
+        if NameAlone(e.Functions[i].Id) == name {
+            seen.Add(e.Functions[i])
+        }
+    }
+
+    return seen.Count == 0 ? NoneWritten(m.Line, name) : NoneTyped(e, m.Line, seen, Unwritten(seen[0]))
+}
+
+Fail NoneWritten(int line, string name) => Fail(line, "syntax", NoneTypedText(name))
+
+string NoneTypedText(string name) => "`{name}` takes no type arguments (T19; E4 for another count)"
+
+// T19, F13: type arguments written for methods of one name that have no type parameters: of several, none fits.
+Fail NoneTyped(Emit e, int line, List<Function> seen, int skip) {
+    why = NoneTypedText(MethodNamed(seen[0].Id))
+    if seen.Count == 1 {
+        return Fail(line, "syntax", why)
+    }
+
+    unfit = from f in seen select UnfitAs(e, f, skip, why)
+    return Fail(line, "argument-mismatch", NoneFits("the functions named `{NameAlone(seen[0].Id)}`", unfit))
+}
+
+// The error of a member's call that is read alone, on the value `on` or on what its first argument names; one of line 0 where it has none.
+Fail BareRefusal(Emit e, Call m, Value? on) {
+    mut met = Fail(0, "", "")
+    if on == null {
+        match EmitMemberCall(e, m) {
+            Fail f => met = f
+            else => met = Fail(0, "", "")
+        }
+
+        return met
+    }
+
+    match MemberCallOn(e, m, on) {
+        Fail f => met = f
+        else => met = Fail(0, "", "")
+    }
+
+    return met
+}
+
+// The name of the member a call names, `Same` of `.Same<int>` and `?.Same`.
+string MemberCalled(string callee) {
+    parts = Stem(callee).Split(".")
+    return parts[parts.Count - 1]
+}
+
+// F12, F13, T19: of the methods in sight that have the name a call gives, `own` with type parameters of their own and `plain` without, the one the
+// arguments pick: one of `own` weighs with the types the arguments give it, as a generic function does beside others (Overload), and those of a
+// base stand beside those of a class derived from it. Type arguments the call writes are for `own` alone. An argument with an error of its own is
+// the call's error before any method is left out; where none is left, the call fits none, whatever each of them lacked (Fitting).
+Function | Fail OwnAmong(Emit e, Call c, List<Function> own, List<Function> plain, List<Expr> args, int skip) {
+    written = c.Callee.Contains("<")
+    if own.Count == 1 && (written || plain.Count == 0) {
+        return OwnCopy(e, c, own[0], args, skip)
+    }
+
+    // F13: a copy of generic code takes the one its text picked (NotesPick), and the one of them alone that has the places for the arguments
+    if Copying(e) && !PicksInCopy(e) {
+        place = PickedOnText(e, c)
+        if place < 0 && 0 - place <= own.Count {
+            return OwnCopy(e, c, own[0 - place - 1], args, skip)
+        }
+
+        for f in plain {
+            if f.Line == place && !written {
+                return f
+            }
+        }
+        mut all = own
+        if !written {
+            all.AddRange(plain)
+        }
+
+        at = OnlyPlaced(c, all, args, skip)
+        if at < 0 {
+            return Unsupported(c.Line, "a call in generic code of a name a method with type parameters of its own has beside others (F13, T19)")
+        }
+
+        return at < own.Count ? OwnCopy(e, c, own[at], args, skip) : all[at]
+    }
+
+    mut among = written ? List<Function>() : plain
+    mut keys = List<string>()
+    for f in own {
+        keys.Add(e.Generics[TemplateOf(e, f)].Of.Id)
+    }
+
+    if written {
+        WrittenOnce(e, c, keys)
+    }
+
+    mut unmet = List<Unfit>()
+    for f in own {
+        g = e.Generics[TemplateOf(e, f)]
+        match OwnBound(e, c, g, f, args, skip, true) {
+            Map<string, string> bound => among.Add(OwnSignature(e, g, bound, f))
+            Fail x => {
+                unmet.Add(UnmetBy(e, f, OwnTypes(g), skip, x))
+                if x.Id == "" || (x.Id == "syntax" && !written) {
+                    ArgumentErrors(e, args)
+                    return Unsupported(c.Line, "a call of a name a method with type parameters of its own has beside others, which stage 1 does not weigh (F13)")
+                }
+            }
+        }
+    }
+
+    mut given = List<Weighed>()
+    picked = PickedHere(e, Call(c.Line, MemberName(own[0]), args), among, skip, mut given, unmet)
+    for i in 0..<own.Count {
+        if picked.Id.StartsWith("{OwnerOf(own[i])}.{After(keys[i], keys[i].Split(".")[0].Bytes.Count + 1)}<") {
+            NotesPick(e, c, 0 - i - 1)
+            return OwnCopy(e, c, own[i], args, skip)
+        }
+    }
+
+    NotesPick(e, c, picked.Line)
+    return picked
+}
+
+// F13: the number of the one function that has a place for each argument of a call and an argument or a default for each place, -1 where several do or none.
+int OnlyPlaced(Call c, List<Function> among, List<Expr> args, int skip) {
+    mut only = -1
+    for i in 0..<among.Count {
+        match Matched(c.Line, args, among[i].Params, skip) {
+            Placing => {
+                if only >= 0 {
+                    return -1
+                }
+
+                only = i
+            }
+            Fail => { }
+        }
+    }
+
+    return only
+}
+
+// T19: the copy of a method with type parameters of its own that a call names; `skip` is 1 where it takes the value first.
+Function | Fail OwnCopy(Emit e, Call c, Function f, List<Expr> args, int skip) {
+    g = e.Generics[TemplateOf(e, f)]
+    bound = OwnBound(e, c, g, f, args, skip, false)
+    AskedAt(e, c.Line)
+    made = OwnSignature(e, g, bound, f)
+    if e.Drafting != "" && !IsTemplate(e.Generics[e.GenericAt[e.Drafting] ?? 0].Of) {
+        PassesOn(e, g, bound, c.Line)
+        NotesAsker(e, g, bound, made.Id, c.Line)
+        if !e.CountAt.ContainsKey(TextMark()) || !g.Reads || NamesOwn(e, g, bound) {
+            return made
+        }
+    }
+
+    if !HasCopies(e, g, bound) {
+        return made
+    }
+
+    NotesAsker(e, g, bound, made.Id, c.Line)
+    if !e.CopyAt.ContainsKey(made.Id) {
+        led = LedFrom(e, c.Line)
+        // the value it takes is of the type that declares it, where the call's may be one that derives from it (Aimed)
+        mut parameters = made.Params
+        if skip > 0 {
+            parameters[0] = e.Functions[OwnNamed(e, f.Id, f.Line)].Params[0]
+        }
+
+        e.CopyAt[made.Id] = e.Copies.Count
+        e.Copies.Add(Copy(made with { Params = parameters }, bound, led.Line, led.Parent, led.Depth, g.Reads))
+    }
+
+    return made
+}
+
+// T19, T27: the type each type parameter of the template stands for in a call of the method: its own what the call writes or its arguments give
+// (Bindings), the type's what they stand for in the type the method is one of. One call alone gives an argument's own error (BoundAtCall), which
+// a call that is still `weighed` among others does not.
+Map<string, string> | Fail OwnBound(Emit e, Call c, Generic g, Function f, List<Expr> args, int skip, bool weighed) {
+    mut parameters = List<Param>()
+    for k in skip..<f.Params.Count {
+        parameters.Add(f.Params[k])
+    }
+
+    names = OwnTypes(g)
+    mut limits = List<Param>()
+    for l in g.Limits {
+        if Has(names, l.Id) {
+            limits.Add(l)
+        }
+    }
+
+    // the type of the value may name a type parameter of the code around the call that has the name of the method's own
+    mut apart = names
+    if e.Drafting != "" && f.Own < g.Types.Count {
+        for i in 0..<names.Count {
+            apart[i] = SetApart(e, names[i])
+        }
+
+        parameters = ParametersApart(e, g, f, apart, skip)
+    }
+
+    own = g with { Of = g.Of with { Params = parameters }, Types = apart, Limits = limits }
+    mut callee = MemberName(f)
+    if c.Callee.Contains("<") {
+        callee = "{callee}{After(c.Callee, Stem(c.Callee).Bytes.Count)}"
+    }
+
+    made = Call(c.Line, callee, args)
+    given = weighed ? Bindings(e, made, own) : BoundAtCall(e, made, own)
+    mut bound = BoundIn(g, OwnerOf(f))
+    for i in 0..<names.Count {
+        bound[names[i]] = given[apart[i]] ?? ""
+    }
+
+    WithinLimits(e, own, bound, c.Line)
+    return bound
+}
+
+// The name of a type that stands for a method's own type parameter while the arguments of a call give it one; no type of a file starts with a digit.
+string SetApart(Emit e, string name) {
+    id = "0{name}"
+    if !e.RecordAt.ContainsKey(id) {
+        e.RecordAt[id] = e.Records.Count
+        e.Opaque[id] = 1
+        e.CountAt["keys {id}"] = 1 // M9: the limits are read once the arguments gave it a type (WithinLimits)
+        e.Records.Add(Record(0, id, List<Field>(), true, List<string>(), NoKin()))
+    }
+
+    return id
+}
+
+// The parameters after the first `skip` of a method of a generic type, with the names of SetApart for its own type parameters.
+List<Param> | Fail ParametersApart(Emit e, Generic g, Function f, List<string> apart, int skip) {
+    mut bound = BoundIn(g, OwnerOf(f))
+    for i in 0..<apart.Count {
+        bound[g.Types[i]] = apart[i]
+    }
+
+    made = OwnSignature(e, g, bound, f)
+    mut parameters = List<Param>()
+    for k in skip..<made.Params.Count {
+        parameters.Add(made.Params[k])
+    }
+
+    return parameters
+}
+
+// The function a call of the method runs, with the types its type parameters stand for: `this` and the default values as `f` has them.
+Function | Fail OwnSignature(Emit e, Generic g, Map<string, string> bound, Function f) {
+    outer = e.Bound
+    e.Bound = bound
+    made = OwnTyped(e, g, f) else {
+        Fail x => {
+            id = OwnNamedFor(e, g, f)
+            e.Bound = outer
+            return AtTheCall(e, f, id, x)
+        }
+    }
+    e.Bound = outer
+    return made
+}
+
+// The name of the copy of a method with type parameters of its own for the types they stand for.
+string OwnNamedFor(Emit e, Generic g, Function f) {
+    mut names = List<string>()
+    for name in OwnTypes(g) {
+        names.Add(e.Bound[name] ?? "")
+    }
+
+    return "{OwnerOf(f)}.{MemberName(g.Of)}<{string.Join(", ", names)}>"
+}
+
+Function | Fail OwnTyped(Emit e, Generic g, Function f) {
+    mut parameters = f.Params
+    for k in 0..<f.Params.Count {
+        if f.Params[k].Id != "this" {
+            type = Resolve(e, g.Of.Params[k].Type, f.Params[k].Line)
+            parameters[k] = f.Params[k] with { Type = type }
+        }
+    }
+
+    id = OwnNamedFor(e, g, f)
+    result = Resolve(e, HeldCases(e, g, id), f.Line)
+    return f with { Id = id, Type = result, Params = parameters, Own = 0 }
+}
+
+// F13, T27: the type a call of the method gives, found before the call is read, as CallGives finds a generic function's; `NoType()` for none.
+Type OwnGives(Emit e, Call c, Function f, List<Expr> args, int skip) {
+    g = e.Generics[TemplateOf(e, f)]
+    mut given = VoidType()
+    match OwnBound(e, c, g, f, args, skip, true) {
+        Map<string, string> bound => {
+            match OwnSignature(e, g, bound, f) {
+                Function made => given = made.Type
+                Fail => given = VoidType()
+            }
+        }
+        Fail => given = VoidType()
+    }
+
+    return given == VoidType() ? NoType() : given
+}
+
+// T33, T34: the type arguments of a call of a method as the text of generic code shows them, those of its own type parameters first, then those of
+// its type; none where the call writes another count of them.
+List<string> OwnGiven(Emit e, Call c, CalledOn on, Map<string, string> held) {
+    g = e.Generics[on.At]
+    mut given = List<string>()
+    if g.Of.Own > 0 {
+        mut parameters = List<Param>()
+        for p in g.Of.Params {
+            if p.Id != "this" {
+                parameters.Add(p)
+            }
+        }
+
+        mut args = c.Args
+        mut callee = LinkName(c.Callee)
+        if callee.StartsWith(".") {
+            args.RemoveAt(0)
+            callee = After(callee, 1)
+        }
+
+        given = GivenTypes(e, Call(c.Line, callee, args), g with { Of = g.Of with { Params = parameters }, Types = OwnTypes(g) }, held)
+        if given.Count < g.Of.Own {
+            return List<string>()
+        }
+    }
+
+    if on.Owner.EndsWith(">") {
+        given.AddRange(ArgumentsIn(on.Owner))
+    }
+
+    return given
+}

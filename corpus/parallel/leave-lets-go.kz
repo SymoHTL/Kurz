@@ -1,0 +1,30 @@
+// expect: output
+// | no 0
+// rules: Z6
+
+data Denied(string Why)
+
+List<int> | Denied Load(int n) {
+    if n > 0 {
+        return [n, n]
+    }
+
+    return Denied("no {n}")
+}
+
+// the statements that ran to their end let go of their lists, and of the two that fail the one written later lets go of its case
+int | Denied Both() {
+    parallel {
+        xs = Load(2)
+        ys = Load(0)
+        zs = Load(3)
+        ws = Load(-1)
+    }
+
+    return xs.Count + ys.Count + zs.Count + ws.Count
+}
+
+match Both() {
+    int n => print(n)
+    Denied d => print(d.Why)
+}

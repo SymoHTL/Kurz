@@ -1,0 +1,39 @@
+// expect: output
+// | 2
+// | 7
+// | m 5
+// rules: U11, U12
+
+// an actor calls its own methods in place, and one with a parameter written `move` takes what the call gives up
+class Node(string Name, mut int Count)
+
+actor Shop(int start) {
+    mut Node? kept = null
+
+    int Own(move string s) => s.Bytes.Count + start
+
+    int Sum(move Node n, int k) => n.Count + k
+
+    void Keep(move Node n) {
+        kept = n
+    }
+
+    pub int Text() => Own(move "a")
+
+    pub int Named() {
+        mine = Node("m", 5)
+        return Sum(k: 2, n: move mine)
+    }
+
+    pub string Hold() {
+        mine = Node("m", 5)
+        Keep(move mine)
+        found = kept
+        return found == null ? "none" : "{found.Name} {found.Count}"
+    }
+}
+
+shop = spawn Shop(1)
+print(shop.Text())
+print(shop.Named())
+print(shop.Hold())

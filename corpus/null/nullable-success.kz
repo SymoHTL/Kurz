@@ -1,0 +1,60 @@
+// expect: output
+// | Ada
+// | nobody
+// | disk
+// | Ada
+// | none
+// | failed: disk
+// | hello Ada
+// | hello guest
+// | failed: disk
+// | admin Ada
+// rules: N1, D9
+
+// the success of `User? | Fault` is a `User?` whole, so its `null` is no outcome beside `Fault` and stays in the function that calls (O2)
+data User(string Name)
+data Admin : User
+data Fault(string Why)
+
+User? | Fault Find(int id) {
+    if id == 1 {
+        return User("Ada")
+    }
+    if id == 2 {
+        return null
+    }
+    return Fault("disk")
+}
+
+// a value is the case of its own type, one the success holds too, before a case it derives from (D9)
+Admin? | User Owner() => Admin("Ada")
+
+string | Fault Greeting(int id) {
+    user = Find(id)
+    return "hello {user?.Name ?? "guest"}"
+}
+
+for id in 1..3 {
+    match Find(id) {
+        User u => print(u.Name)
+        null => print("nobody")
+        Fault f => print(f.Why)
+    }
+}
+for id in 1..3 {
+    match Find(id) {
+        User? u => print(u?.Name ?? "none")
+        Fault f => print("failed: {f.Why}")
+    }
+}
+for id in 1..3 {
+    match Greeting(id) {
+        string s => print(s)
+        Fault f => print("failed: {f.Why}")
+    }
+}
+match Owner() {
+    Admin a => print("admin {a.Name}")
+    null => print("nobody")
+    User u => print("user {u.Name}")
+}

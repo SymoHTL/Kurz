@@ -1,0 +1,8 @@
+// expect: error unknown-name at 6
+// rules: D25
+
+data KeyAttribute : Attribute
+
+data User([Kye] int Id, string Name)
+
+print(User(1, "Ann").Id)

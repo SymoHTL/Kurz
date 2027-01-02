@@ -1,0 +1,44 @@
+// expect: output
+// | 3000 true
+// | 3000 true
+// rules: S3
+
+void | IoError Show() {
+    mut small = Bytes()
+    for i in 0..<3000 {
+        small.Add(byte(i % 251))
+    }
+
+    // 3000 bytes read one at a time from a stream: a read of the system fills the buffer of 8 KiB with what the stream holds, and the
+    // reads after it take their byte from the buffer, in order
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write(small)
+    mut got = Bytes()
+    for i in 0..<3000 {
+        server.Read(mut got, 1)
+    }
+
+    print("{got.Count} {got == small}")
+
+    // the same from a file
+    mut sent = Bytes()
+    for i in 0..<20000 {
+        sent.Add(byte(i % 251))
+    }
+
+    File.WriteAll("read-buffer-fill.txt", sent)
+    f = File.Open("read-buffer-fill.txt")
+    File.Delete("read-buffer-fill.txt")
+    mut read = Bytes()
+    for i in 0..<3000 {
+        f.Read(mut read, 1)
+    }
+
+    print("{read.Count} {read == small}")
+}
+
+Show() else {
+    IoError e => print(e)
+}

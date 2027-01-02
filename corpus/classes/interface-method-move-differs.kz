@@ -1,0 +1,12 @@
+// expect: error missing-member at 8
+// rules: K7
+
+interface Counter {
+    int Count(List<int> items)
+}
+
+class Taker : Counter {
+    pub int Count(move List<int> items) => items.Count
+}
+
+print(1)

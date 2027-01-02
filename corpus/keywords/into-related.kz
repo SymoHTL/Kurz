@@ -1,0 +1,47 @@
+// expect: output
+// | user 1 ann
+// | admin 2 bob 7
+// | user 3 cy
+// | 2
+// | one 1
+// allow: keywords
+// rules: J12
+
+// an entry may be a value of a `data` type derived from the list's, and one of a generic `data` type: each is the value the build computes,
+// and a `mut` copy of the list takes a further value
+data User(int Id, string Name)
+data Admin(int Level) : User
+data Pair<A, B>(A First, B Second)
+
+keyword user <int id> named <string name> into users {
+    User(id, name)
+}
+
+keyword admin <int id> named <string name> level <int l> into users {
+    Admin(id, name, l)
+}
+
+keyword pair <int n> named <string s> into pairs {
+    Pair(s, n)
+}
+
+List<User> users
+List<Pair<string, int>> pairs
+
+user 1 named "ann"
+admin 2 named "bob" level 7
+pair 1 named "one"
+
+mut all = users
+all.Add(User(3, "cy"))
+for u in all {
+    match u {
+        Admin a => print("admin {a.Id} {a.Name} {a.Level}")
+        else => print("user {u.Id} {u.Name}")
+    }
+}
+
+print(users.Count)
+for p in pairs {
+    print("{p.First} {p.Second}")
+}

@@ -1,0 +1,23 @@
+// expect: error nullable-unchecked at 19
+// rules: J16, N2
+
+class Name(string Text)
+
+cache lengths<int, int> for 5min
+
+Name? Found(int n) => n > 5 ? null : Name("a")
+
+// a hit runs no body, so what a check in the body shows says nothing after the use
+int Length(int n) {
+    got = Found(n)
+    length = cached lengths[1] {
+        if got == null {
+            throw "none"
+        }
+        got.Text.Bytes.Count
+    }
+    return length + got.Text.Bytes.Count
+}
+
+print(Length(1))
+print(Length(9))

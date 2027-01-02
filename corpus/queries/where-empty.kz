@@ -1,0 +1,5 @@
+// expect: error syntax at 5
+// rules: Q2
+
+xs = [1, 2]
+print(from x in xs where)

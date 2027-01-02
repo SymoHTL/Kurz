@@ -1,0 +1,11 @@
+// expect: error syntax at 7
+// allow: keywords
+// rules: J17
+
+// the name a use at the top level declares is immutable, so a template declares its name slot without `mut`
+keyword table <name n> from <int start> {
+    mut int n = start
+}
+
+table users from 1
+print(users)

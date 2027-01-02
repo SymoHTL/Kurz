@@ -1,0 +1,8 @@
+// expect: error syntax at 7
+// rules: U67
+
+actor Store {
+    mut int held = 0
+
+    pub int Get(int n) requires n > 0 when held > 0 => held
+}

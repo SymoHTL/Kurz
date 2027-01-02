@@ -1,0 +1,45 @@
+// expect: output
+// | 15
+// rules: C12
+
+mut n = 0
+a: while n < 20 {
+    n = n + 1
+    b: while n < 20 {
+        n = n + 1
+        c: while n < 20 {
+            n = n + 1
+            d: while n < 20 {
+                n = n + 1
+                e: while n < 20 {
+                    n = n + 1
+                    f: while n < 20 {
+                        n = n + 1
+                        g: while n < 20 {
+                            n = n + 1
+                            h: while n < 20 {
+                                n = n + 1
+                                i: while n < 20 {
+                                    n = n + 1
+                                    j: while n < 20 {
+                                        n = n + 1
+                                        k: while n < 20 {
+                                            n = n + 1
+                                            l: while n < 20 {
+                                                n = n + 1
+                                                if n > 14 {
+                                                    break a
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+print(n)

@@ -1,0 +1,76 @@
+// expect: output
+// | waits
+// | locked
+// | closed
+// | done
+// rules: S32
+
+// no call gets in while an actor waits for a lock: the `Close` that a `send` of the same method brings runs once the wait ended
+actor Poker {
+    pub void Poke(Owner owner) {
+        Environment.Sleep(100ms)
+        owner.Shut()
+    }
+
+    // waits behind `Poke`
+    pub string Done() => "done"
+}
+
+actor Owner(Poker P) {
+    mut File? held = null
+
+    pub void Take(string path) {
+        f = File.OpenOrCreate(path) else {
+            IoError e => {
+                print(e)
+                return
+            }
+        }
+
+        held = f
+        send P.Poke(this)
+        print("waits")
+        f.Lock() else {
+            IoError e => {
+                print("the wait ended: {e.Kind}")
+                return
+            }
+        }
+
+        print("locked")
+    }
+
+    pub void Shut() {
+        f = held
+        if f != null {
+            f.Close() else {
+                IoError e => print(e)
+            }
+
+            print("closed")
+        }
+    }
+
+    pub string Done() => "done"
+}
+
+void | IoError Run() {
+    path = "lock-close-in-wait.txt"
+    first = File.OpenOrCreate(path)
+    first.Lock()
+    poker = spawn Poker()
+    owner = spawn Owner(poker)
+    send owner.Take(path)
+    Environment.Sleep(200ms)
+    first.Close()
+
+    // behind `Take`, whose `send` is out then, and behind what that `send` brought
+    owner.Done()
+    poker.Done()
+    print(owner.Done())
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+}

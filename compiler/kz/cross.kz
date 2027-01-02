@@ -1,0 +1,322 @@
+// ---- a program for another machine ------------------------------------------------------------------------------------------------
+
+// Section 2 (issue K1256): what `kurz build --target` adds to a program, so that clang and the `lld` of its release link it for another
+// machine and read no file of that machine's: the start of the program and, for Windows, the table of the functions it takes from the
+// system, for Linux a library for each one it needs, which holds the names alone. `stage1 runtime-ir --target` puts them into the object of the runtime and
+// beside it, as `kurz runtime-ir --target` does (`CrossLink` of the C# compiler), and `stage1 build` with that runtime links a program to it.
+
+// A machine the runtime has a directory for: its name, the value of `--target`, and the one clang's option of that name takes.
+data Machine(string Name, RuntimeFor To, string Triple)
+
+List<Machine> Machines() => [
+    Machine("linux-x86-64", RuntimeFor(false, false), "x86_64-unknown-linux-gnu"),
+    Machine("linux-arm64", RuntimeFor(false, true), "aarch64-unknown-linux-gnu"),
+    Machine("windows-x86-64", RuntimeFor(true, false), "x86_64-pc-windows-msvc"),
+    Machine("windows-arm64", RuntimeFor(true, true), "aarch64-pc-windows-msvc")
+]
+
+Machine? MachineNamed(string name) {
+    for m in Machines() {
+        if m.Name == name {
+            return m
+        }
+    }
+
+    return null
+}
+
+// The machine a runtime is for.
+Machine MachineOf(RuntimeFor to) {
+    mut found = Machines()[0]
+    for m in Machines() {
+        if m.To.Windows == to.Windows && m.To.Arm == to.Arm {
+            found = m
+        }
+    }
+
+    return found
+}
+
+// Whether the command builds on one machine for another: the pairs a test links.
+bool IsOffered(Machine own, Machine to) => own.Name == "linux-x86-64" && (to.Name == "windows-x86-64" || to.Name == "linux-arm64")
+
+// The name of the `lld` that links for a machine.
+string LinkerOf(Machine m) => m.To.Windows ? "lld-link" : "ld.lld"
+
+// Whether the clang finds the linker of its release for a machine: it answers with the whole path of one it finds, and with the bare name else. The one
+// it finds can stand on the path and be of another release, so that it is asked for its own, `LLD 23.1.8`.
+bool HasLinker(string clang, Machine to) {
+    asked = ClangAsked(clang, ["--target={to.Triple}", "-print-prog-name={LinkerOf(to)}"])
+    path = asked.Out.Trim()
+    if asked.Code != 0 || path == LinkerOf(to) || !IsThere(path) {
+        return false
+    }
+
+    told = ClangAsked(path, ["--version"])
+    return told.Code == 0 && told.Out.Contains("LLD {PinnedClang()}.")
+}
+
+// The machine `--target` names, checked once a clang is found, on the machine `own`: `own` where it is that one, and a failure, written, where
+// the command does not build for it there or the clang has no linker for it.
+Machine | Fail MachineAsked(Machine to, Machine own, string clang) {
+    if to.Name == own.Name {
+        return own
+    }
+
+    if !IsOffered(own, to) {
+        Failure("not supported: a build for {to.Name} on {own.Name}", "linux-x86-64 alone builds for another machine, for windows-x86-64 and for linux-arm64", "build on a machine that is {to.Name}")
+        return Fail(0, "", "")
+    }
+
+    if !LinksFor(clang, to) {
+        return Fail(0, "", "")
+    }
+
+    return to
+}
+
+// Whether the clang links for another machine, the failure written where it finds no linker for it.
+bool LinksFor(string clang, Machine to) {
+    if HasLinker(clang, to) {
+        return true
+    }
+
+    Failure("this machine cannot link for {to.Name}", "the clang found, {clang}, finds no {LinkerOf(to)}, the linker of its release", "install the linker of LLVM {PinnedClang()}, the package lld-{PinnedClang()} on Debian and Ubuntu")
+    return false
+}
+
+// Whether a runtime is one `runtime-ir --target` wrote for another machine than the one that wrote it.
+bool IsAimed(Runtime rt) => rt.Options.StartsWith("--target=")
+
+// clang's option for the machine of such a runtime, "" for a runtime of this machine.
+string AimOf(Runtime rt) => IsAimed(rt) ? rt.Options.Split(" ")[0] : ""
+
+// The options that the calls of clang which compile or link a program for the machine, or its runtime, start with: its name, and for Arm the one that keeps
+// an atomic an instruction, since clang, where it finds a GCC of that machine, calls libgcc's helpers, which no link for another machine holds. The
+// question for the linker and the libraries of names, which hold no atomic, name the machine alone.
+List<string> AimedAt(Machine to) => to.To.Arm ? ["--target={to.Triple}", "-mno-outline-atomics"] : ["--target={to.Triple}"]
+
+// Whether the paths of the command line are Windows's: those of the machine the command runs on, which is a Linux one where the runtime is
+// for another machine.
+bool HasWindowsPaths(Runtime rt) => rt.Windows && !IsAimed(rt)
+
+// The options of a link for another machine: its linker, no file that the platform links by itself, and on Windows the start and the kind of the
+// program.
+List<string> CrossOptions(Machine to) {
+    mut words = ["-fuse-ld=lld", "-nostdlib"]
+    if to.To.Windows {
+        words.AddRange(["-Wl,/entry:kz.start", "-Wl,/subsystem:console"])
+    }
+
+    return words
+}
+
+// The libraries of names beside the object of a runtime for Linux on another machine.
+List<string> NamesBeside(string object) => ["{object}.libc.so", "{object}.libgcc_s.so", "{object}.libm.so"]
+
+// The functions the program of a module takes from the other machine's libraries, `ntdll.dll memcpy` each, once and in order: the C functions the
+// module declares, by the library its block names, those the start check of a program's CPU calls (R18), and those LLVM calls by itself. A name with
+// a `.` is none of C: LLVM's own, `kz.main`, which the program's module defines, and a `naked` function's, which the module's assembly does (R12).
+List<string> TakenFrom(string ir, Map<string, string> declared, RuntimeFor to) {
+    mut taken = List<string>()
+    mut names = to.Windows ? CheckOnWindows() : CheckOnLinux()
+    for line in ir.Split("\n") {
+        if line.StartsWith("declare ") {
+            name = After(GlobalName(line), 1)
+            if !name.Contains(".") {
+                names.Add(name)
+            }
+        }
+    }
+
+    for name in names {
+        if to.Windows || name != "pthread_atfork" {
+            AddTaken(mut taken, FileOf(declared["@{name}"] ?? "", to), name)
+        }
+    }
+
+    own = to.Windows ? "ntdll.dll" : "libc.so.6"
+    for name in ["memcmp", "memcpy", "memmove", "memset", "strlen", "wcslen"] {
+        AddTaken(mut taken, own, name)
+    }
+
+    if to.Windows {
+        AddTaken(mut taken, own, "__chkstk")
+        AddTaken(mut taken, "kernel32.dll", "ExitProcess")
+    } else {
+        AddTaken(mut taken, own, "bcmp")
+        AddTaken(mut taken, own, "__libc_start_main")
+        AddTaken(mut taken, own, "__register_atfork")
+    }
+
+    for name in ["ceil", "ceilf", "floor", "floorf", "fma", "fmaf", "fmod", "fmodf", "rint", "rintf", "trunc", "truncf"] {
+        AddTaken(mut taken, to.Windows ? "ucrtbase.dll" : "libm.so.6", name)
+    }
+
+    taken.Sort()
+    return taken
+}
+
+List<string> CheckOnWindows() => ["GetEnvironmentVariableA", "GetStdHandle", "WriteFile"]
+
+List<string> CheckOnLinux() => ["_exit", "getenv", "write"]
+
+void AddTaken(mut List<string> taken, string file, string name) {
+    if !Has(taken, "{file} {name}") {
+        taken.Add("{file} {name}")
+    }
+}
+
+// The file a program finds a library's functions in where it runs, by the name its block has it under (R16), "" for the library of the system.
+string FileOf(string library, RuntimeFor to) {
+    if to.Windows {
+        // the one import library whose name is not its file's
+        return library == "synchronization" ? "api-ms-win-core-synch-l1-2-0.dll" : "{(library == "" ? "kernel32" : library)}.dll"
+    }
+
+    return library == "gcc_s" ? "libgcc_s.so.1" : "libc.so.6"
+}
+
+// The files functions are taken from, each once.
+List<string> FilesOf(List<string> taken) {
+    mut files = List<string>()
+    for t in taken {
+        file = t.Split(" ")[0]
+        if !Has(files, file) {
+            files.Add(file)
+        }
+    }
+
+    return files
+}
+
+// The functions taken from a file.
+List<string> NamesTaken(List<string> taken, string file) {
+    mut names = List<string>()
+    for t in taken {
+        if t.StartsWith("{file} ") {
+            names.Add(t.Split(" ")[1])
+        }
+    }
+
+    return names
+}
+
+// The IR of the start of a program for another machine, which stands behind the runtime's module.
+string StartIr(List<string> taken, RuntimeFor to) => to.Windows ? WindowsStart(taken) : LinuxStart()
+
+// The start of a program for Windows and the directory of the thread storage, and the table of the functions it takes from the system's
+// libraries, in the sections `.idata$2` to `.idata$7` that a linker joins, with one jump for each function: the library's entry in the directory, then the
+// names it asks for, the table the system writes the addresses into, its texts and the jumps.
+string WindowsStart(List<string> taken) {
+    mut lines = List<string>()
+    files = FilesOf(taken)
+    for i in 0..<files.Count {
+        tag = ".Lkz.import{i}"
+        lines.AddRange([".section .idata$2,\"dr\"", ".rva {tag}.names", ".long 0, 0", ".rva {tag}.file", ".rva {tag}.table", ".section .idata$4,\"dr\"", "{tag}.names:"])
+        mut table = [".quad 0", ".section .idata$5,\"dr\"", "{tag}.table:"]
+        mut texts = [".quad 0", ".section .idata$6,\"dr\""]
+        mut jumps = [".section .idata$7,\"dr\"", "{tag}.file:", ".asciz \"{files[i]}\"", ".text"]
+        for name in NamesTaken(taken, files[i]) {
+            lines.AddRange([".rva .Lkz.name.{name}", ".long 0"])
+            table.AddRange(["__imp_{name}:", ".rva .Lkz.name.{name}", ".long 0"])
+            texts.AddRange([".p2align 1", ".Lkz.name.{name}:", ".short 0", ".asciz \"{name}\""])
+            jumps.AddRange([".globl {name}", "{name}:", "jmpq *__imp_{name}(%rip)"])
+        }
+
+        lines.AddRange(table)
+        lines.AddRange(texts)
+        lines.AddRange(jumps)
+    }
+
+    lines.AddRange([".section .idata$3,\"dr\"", ".long 0, 0, 0, 0, 0"]) // the entry that ends the directory
+    return "{WindowsEntryIr()}{Assembled(lines)}"
+}
+
+// The start calls what stands between the sections `.CRT$XCA` and `.CRT$XCZ` before `main`, as C's start does: the question of the program's CPU (R18), a
+// constructor of its module (`CpuCheck`). It reads the addresses of the two from a variable, since LLVM knows each as one word and could take it that no
+// address past the first one's word is read.
+string WindowsEntryIr() => r"""
+    @_tls_start = global i64 0, section ".tls"
+    @_tls_end = global i64 0, section ".tls$ZZZ"
+    @_tls_index = global i32 0
+    @_tls_used = constant { ptr, ptr, ptr, ptr, i32, i32 } { ptr @_tls_start, ptr @_tls_end, ptr @_tls_index, ptr null, i32 0, i32 0 }, section ".rdata$T"
+    @_fltused = global i32 39029
+    @kz.first = constant ptr null, section ".CRT$XCA"
+    @kz.last = constant ptr null, section ".CRT$XCZ"
+    @kz.before = global { ptr, ptr } { ptr @kz.first, ptr @kz.last }
+    define void @kz.start() uwtable {
+      %first = load volatile ptr, ptr @kz.before
+      %place = getelementptr { ptr, ptr }, ptr @kz.before, i64 0, i32 1
+      %last = load volatile ptr, ptr %place
+      br label %each
+    each:
+      %at = phi ptr [ %first, %0 ], [ %after, %done ]
+      %all = icmp eq ptr %at, %last
+      br i1 %all, label %run, label %one
+    one:
+      %function = load ptr, ptr %at
+      %none = icmp eq ptr %function, null
+      br i1 %none, label %done, label %call
+    call:
+      call void %function()
+      br label %done
+    done:
+      %after = getelementptr i8, ptr %at, i64 8
+      br label %each
+    run:
+      %code = call i32 @main(i32 0, ptr null)
+      call void @ExitProcess(i32 %code)
+      unreachable
+    }
+
+    """
+
+// The start of a program for Linux on 64-bit Arm, which hands `main` to the C library's own with the arguments and their count, no functions
+// before and after it, the end the loader gives and the stack's end; and `pthread_atfork`, which stands in no shared library.
+string LinuxStart() => Assembled([
+    ".text", ".globl _start", ".type _start, %function", "_start:", "mov x29, #0", "mov x30, #0", "mov x5, x0", "ldr x1, [sp]", "add x2, sp, #8", "mov x6, sp",
+    "adrp x0, main", "add x0, x0, :lo12:main", "mov x3, #0", "mov x4, #0", "bl __libc_start_main", "brk #0",
+    ".globl pthread_atfork", ".type pthread_atfork, %function", "pthread_atfork:", "adrp x3, __dso_handle", "add x3, x3, :lo12:__dso_handle", "b __register_atfork",
+    ".data", ".globl __dso_handle", ".hidden __dso_handle", ".balign 8", "__dso_handle:", ".xword 0", ".text"
+])
+
+// Lines of assembly as the IR of a module holds them.
+string Assembled(List<string> lines) {
+    mut text = List<string>()
+    for line in lines {
+        text.Add("module asm \"{Escaped(line)}\"\n")
+    }
+
+    return string.Join("", text)
+}
+
+// Takes away the libraries of names beside an object, where the command that makes them fails, and gives that command's code, 1. One that was not made is
+// no failure.
+int NamesUnmade(string object) {
+    for name in NamesBeside(object) {
+        File.Delete(name) else {
+            IoError => continue
+        }
+    }
+
+    return 1
+}
+
+// Makes the libraries of names beside an object for Linux: 0, or 1 with the failure written.
+int NamesMade(string clang, Machine to, List<string> taken, string object) {
+    mut code = 0
+    for file in FilesOf(taken) {
+        mut lines = List<string>()
+        for name in NamesTaken(taken, file) {
+            lines.Add("define void @{name}() \{ ret void }\n")
+        }
+
+        if code == 0 {
+            made = "{object}.{file.Split(".so")[0]}.so"
+            code = ClangRun(clang, ["--target={to.Triple}", "-O0", "-shared", "-nostdlib", "-fuse-ld=lld", "-Wl,-soname,{file}", "-x", "ir", "-", "-o", made], string.Join("", lines).Bytes)
+        }
+    }
+
+    return code
+}

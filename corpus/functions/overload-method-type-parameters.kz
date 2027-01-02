@@ -1,0 +1,30 @@
+// expect: output
+// | one
+// | two 3
+// | pair 5
+// | list 2
+// | made 7
+// | 5 a
+// rules: F13
+
+class Shop(int N) {
+    pub string One<T>(T item) => "one"
+
+    pub string One<T>(T item, int count) => "two {count}"
+
+    pub string One<T, U>(T item, U other, string word) => "{word} {N}"
+
+    pub string Many<T>(List<T> items) => "list {items.Count}"
+
+    pub static string Made(int n) => "made {n}"
+
+    pub string Made(string s) => "{N} {s}"
+}
+
+shop = Shop(5)
+print(shop.One("a"))
+print(shop.One("a", 3))
+print(shop.One("a", true, "pair"))
+print(shop.Many([1, 2]))
+print(Shop.Made(7))
+print(shop.Made("a"))

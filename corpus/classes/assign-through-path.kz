@@ -1,0 +1,22 @@
+// expect: output
+// | 7 7
+// | 4
+// rules: K2
+
+class Tool(mut int Uses)
+
+class Cart(mut Tool Kit) {
+    pub void Use() {
+        Kit.Uses = 4
+    }
+}
+
+// the field of the instance the path reaches changes for every holder of it, and no variable on the way is `mut`
+cart = Cart(Tool(1))
+kit = cart.Kit
+cart.Kit.Uses = 7
+print("{kit.Uses} {cart.Kit.Uses}")
+
+// a field named alone in a method starts a path too
+cart.Use()
+print(kit.Uses)

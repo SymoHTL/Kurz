@@ -1,0 +1,223 @@
+// The tests of `--watch` (watch.kz), Y23: its words and its lines, what a save of a folder comes to, and which tests a run of a watch has left to it.
+
+string WatchRefused(List<string> words, string ci) => match TestAsking(words) {
+    TestAsked asked => LinesOf("{Unwatched(asked, ci)}\n")[0]
+    Fail f => f.Text == "" ? "usage" : LinesOf(f.Text)[0]
+}
+
+test "`--watch` stands with no option that says itself what runs, and each run takes the words beside it (Y23)" {
+    check(WatchRefused(["--watch", "a.kz"], "") == "" && WatchRefused(["a.kz"], "true") == "")
+    check(WatchRefused(["--watch", "--changed", "a.kz"], "") == "error: watch (not with --changed)")
+    check(WatchRefused(["--accept", "--watch", "a.kz"], "") == "error: watch (not with --accept)")
+    check(WatchRefused(["--watch", "a.kz"], "true") == "error: watch (CI is set)")
+    check(WatchRefused(["--watch", "--coverage", "a.kz"], "") == "error: coverage (not with --watch)")
+    check(WatchRefused(["--fuzz", "1s", "--watch", "a.kz"], "") == "error: fuzz (not with --watch)")
+    check(WatchRefused(["--watch", "--watch", "a.kz"], "") == "usage" && WatchRefused(["--watched"], "") == "usage")
+    match TestAsking(["--filter", "--watch", "--watch", "--release", "a.kz"]) {
+        TestAsked asked => check(string.Join(" ", asked.Again ?? List<string>()) == "--filter --watch --release a.kz" && string.Join(" ", asked.Rest) == "--release a.kz")
+        Fail => check(false)
+    }
+    match TestAsking(["--explore", "--watch", "3"]) {
+        TestAsked asked => check(string.Join(" ", asked.Again ?? List<string>()) == "--explore 2 3" && string.Join(" ", asked.Rest) == "3")
+        Fail => check(false)
+    }
+}
+
+test "the line a watch waits under says how its tests stand, and its end has the code of that (Y23)" {
+    check(WatchStatus("a.kz", WatchedState(true, 1, 1), true) == "watching a.kz: 1 failing, 1 skipped; Enter runs all, q ends")
+    check(WatchStatus("a.kz", WatchedState(true, 0, 0), false) == "watching a.kz: 0 failing" && WatchStatus("a.kz", WatchedState(false, 0, 0), false) == "watching a.kz: no test ran")
+    check(WatchedCode(WatchedState(true, 0, 0), false) == 0 && WatchedCode(WatchedState(false, 0, 0), true) == 1 && WatchedCode(WatchedState(true, 1, 0), true) == 1)
+    check(WatchedCode(WatchedState(true, 0, 1), false) == 1 && WatchedCode(WatchedState(true, 0, 1), true) == 0)
+    check(DuringNote(["a"]) == "note: written while the tests ran, so no run starts for it: a")
+    check(DuringNote(["a", "b", "c", "d", "e"]) == "note: written while the tests ran, so no run starts for them: a, b, c and 2 more")
+}
+
+// The place of a test's files, a new folder in the one for them.
+string WatchPlace() {
+    kept = EnvironmentText("TEMP")
+    return "{(kept == "" ? "/tmp" : kept)}/kurz-watched-{(timestamp.Now - timestamp.FromUnixSeconds(0)).WholeNanoseconds}"
+}
+
+string Woke(WatchedFolder w, List<string> names, bool running) {
+    mut moved = Map<string, int>()
+    for name in names {
+        moved[name] = running ? 1 : 0
+    }
+
+    return LetterOf(SaveRead(w, moved))
+}
+
+string LetterOf(Wake wake) => match wake {
+    Wake.None => "-"
+    Wake.Program => "p"
+    Wake.All => "a"
+    Wake.Quit => "q"
+    Wake.Broken => "b"
+    Wake.Signal => "s"
+}
+
+// What each of a row of changes of a folder comes to, a letter each: none, the program, every test.
+string | IoError SavesOf(string home) {
+    Directory.Create(home)
+    File.WriteAll("{home}/a.kz", "print(1)\n".Bytes)
+    File.WriteAll("{home}/in.txt", "1".Bytes)
+    w = WatchedOf(ProgramPath("{home}/a.kz", false), false)
+    mut said = Woke(w, [], false)
+    File.WriteAll("{home}/a.kz", "print(22)\n".Bytes)
+    said = "{said}{Woke(w, ["a.kz"], false)}{Woke(w, ["a.kz"], false)}" // the same text the second time
+    said = "{said}{Woke(w, ["in.txt"], false)}{Woke(w, ["in.txt"], false)}" // whatever it holds the first time
+    File.WriteAll("{home}/in.txt", "22".Bytes)
+    said = "{said}{Woke(w, ["in.txt"], false)}"
+    Directory.Create("{home}/inner")
+    File.WriteAll("{home}/inner/new.txt", "1".Bytes)
+    File.WriteAll("{home}/.hidden", "1".Bytes)
+    said = "{said}{Woke(w, [".hidden", "in.txt"], false)}{Woke(w, ["inner", "inner/new.txt"], false)}"
+    File.WriteAll("{home}/out.txt", "1".Bytes)
+    said = "{said}{Woke(w, ["out.txt"], true)}{w.During.Count}" // while the tests run
+    File.Delete("{home}/out.txt")
+    said = "{said}{Woke(w, ["out.txt"], false)}"
+    File.WriteAll("{home}/a.kz", "print(3)\n".Bytes)
+    File.WriteAll("{home}/in.txt", "3".Bytes)
+    said = "{said}{Woke(w, ["a.kz", "in.txt"], false)}"
+    return "{said}{Woke(w, [""], false)}{Woke(w, [""], true)}{w.During.Count}" // more than the system told of
+}
+
+test "a save counts by its contents: the program's own files, every test for a file beside them, and none for one written while the tests run (Y23)" {
+    home = WatchPlace()
+    match SavesOf(home) {
+        string said => check(said == "-p-a-a-a-1aaa-2")
+        IoError x => check("{x}" == "")
+    }
+    FolderGone(home, false)
+    check(!IsThere(home))
+}
+
+test "a file that stood in the folder and went counts, and one that a save made and took away is none (Y23)" {
+    home = WatchPlace()
+    Directory.Create("{home}/in/.git") else {
+        IoError => {}
+    }
+    File.WriteAll("{home}/in/gone.txt", "1".Bytes) else {
+        IoError => {}
+    }
+    w = WatchedOf(ProgramPath("{home}/a.kz", false), false)
+    check(w.Stood.Count == 2 && w.Stood.ContainsKey("in") && w.Stood.ContainsKey("in/gone.txt"))
+    check(Woke(w, ["4913"], false) == "-") // it was never there, and is not
+    File.Delete("{home}/in/gone.txt") else {
+        IoError => {}
+    }
+    check(Woke(w, ["in/gone.txt"], false) == "a")
+    FolderGone(home, false)
+}
+
+test "of what wakes a watch at once the strongest counts, and a change told while a run goes is one of that run (Y23)" {
+    check(Stronger(Wake.Program, Wake.All) == Wake.All && Stronger(Wake.Quit, Wake.All) == Wake.Quit && Stronger(Wake.None, Wake.None) == Wake.None)
+    check(Stronger(Wake.Broken, Wake.Quit) == Wake.Broken && Stronger(Wake.Broken, Wake.Signal) == Wake.Signal)
+    board = spawn WatchBoard()
+    board.Moved(["a", "b", ""], 0)
+    board.Starts()
+    board.Moved(["b", "c", ""], 0)
+    first = board.Taken(false)
+    check(first.Count == 4 && first["a"] == 0 && first["b"] == 1 && first["c"] == 1 && first[""] == 0)
+    board.Moved(["d", ""], 0)
+    last = board.Taken(true)
+    check(last.Count == 2 && last["d"] == 1 && last[""] == 1)
+    told = board.Told()
+    board.Moved(["d"], 0)
+    check(board.Taken(false)["d"] == 0)
+    check(told == 3 && board.Told() == 4) // a reading leaves this count as it is, by which the wait for a quiet moment sees each new change
+}
+
+test "a change in a folder outside counts as long as `project.kz` names the folder (Y23, S43)" {
+    board = spawn WatchBoard()
+    first = board.Around()
+    check(board.Moved(["data/in.txt"], first) && board.Told() == 1)
+    check(board.Taken(false).ContainsKey("data/in.txt"))
+    second = board.Around()
+    check(!board.Moved(["data/in.txt"], first) && board.Told() == 1)
+    check(board.Moved(["a.kz"], 0) && board.Moved(["data/in.txt"], second) && board.Taken(false).Count == 2)
+    // a folder whose watch ended is watched anew, and one of an older round changes nothing
+    board.Lost(first)
+    check(!board.HasLost())
+    board.Lost(second)
+    check(board.HasLost())
+    board.Around()
+    check(!board.HasLost())
+}
+
+test "a watch waits for a quiet moment behind a change, for a key, a signal and the end of its run (Y23)" {
+    board = spawn WatchBoard()
+    quiet = spawn WatchQuiet(board)
+    send quiet.Listen()
+    board.Moved(["a"], 0)
+    board.Wait()
+    check(board.Told() == 1 && LetterOf(board.Asked()) == "-" && board.Taken(false).Count == 1)
+    board.Starts()
+    send board.Began(7)
+    check(board.Number() == 7 && !board.IsOver())
+    send board.Ended("no")
+    board.Wait()
+    check(board.IsOver() && board.Over() == "no" && board.Number() == 0)
+    board.Taken(true)
+    send board.Pressed(Wake.All)
+    board.Wait()
+    board.Pressed(Wake.Quit)
+    board.Pressed(Wake.All)
+    check(LetterOf(board.Asked()) == "q" && LetterOf(board.Asked()) == "-")
+    board.Broken("gone")
+    check(LetterOf(board.Asked()) == "b" && board.Why() == "gone")
+    board.Signalled(15)
+    check(LetterOf(board.Asked()) == "s" && board.Signal() == 15)
+}
+
+// The names of the tests that a run of the watch has left to it and how many fail after it, "-" where none is left and the line says so.
+string WatchedLeft(WatchedTests ran, string root, string text, bool all, string file = "a.kz") {
+    folder = RunFolder(root, all ? List<string>() : ran.Passed, HostIsWindows())
+    tests = [TestEntry(5, "\"one\"", "one", List<string>(), null, 0, WholeTest, List<SnapshotEntry>(), File: file, Own: 5), TestEntry(9, "\"two\"", "two", List<string>(), null, 1, WholeTest, List<SnapshotEntry>(), File: file, Own: 9)]
+    chosen = WatchedChoice(folder, ProgramPath("a.kz", false), [Source("a.kz", text.Bytes, "")], tests, TestChoice(null, [], [], false, true), 7UL, false) ?? List<TestEntry>()
+    mut names = List<string>()
+    for test in chosen {
+        if !test.Left {
+            names.Add(test.Name)
+            TestSettled(folder, test, test.Name == "one" || text.Contains("Two() => 2")) // `two` fails until its function gives 2
+        }
+    }
+
+    RunTaken(ran, folder, HostIsWindows())
+    return names.Count == 0 ? "-" : "{string.Join(" ", names)} {ran.State.Failing}{(IsThere(folder) ? " left" : "")}"
+}
+
+test "a run of a watch has the tests that reach another text than the one they passed with, and those that did not pass (Y23)" {
+    root = WatchPlace()
+    Directory.Create(root) else {
+        IoError => {}
+    }
+    ran = WatchedTests(List<string>(), WatchedState(false, 0, 0))
+    first = "int One() => 1\n\nint Two() => 3\n\ntest \"one\" \{\n    check One() == 1\n}\n\ntest \"two\" \{\n    check Two() == 2\n}\n"
+    right = first.Replace("Two() => 3", "Two() => 2")
+    check(WatchedLeft(ran, root, first, true) == "one two 1")
+    check(WatchedLeft(ran, root, first, false) == "two 1") // it did not pass
+    check(WatchedLeft(ran, root, right, false) == "two 0")
+    check(WatchedLeft(ran, root, right, false) == "-" && ran.State.Ran)
+    check(WatchedLeft(ran, root, right.Replace("One() => 1", "One() => 2 - 1"), false) == "one 0")
+    check(WatchedLeft(ran, root, right, false) == "one 0") // what it passed with before is not kept
+    check(WatchedLeft(ran, root, right, true) == "one two 0")
+    check(WatchedLeft(ran, root, right, false, "b.kz") == "one two 0" && WatchedLeft(ran, root, right, false, "b.kz") == "one two 0") // no text is known
+    RunTaken(ran, root, false)
+    check(!ran.State.Ran && ran.Passed.Count == 0 && !IsThere(root)) // a program that does not compile leaves nothing
+}
+
+test "a run knows by a file of its folder that its watch ends it" {
+    folder = WatchPlace()
+    Directory.Create(folder) else {
+        IoError => {}
+    }
+    own = ["kurz", "test", "a.kz", "--watched", folder, "--seed", "5"]
+    check(!RunIsOver(own))
+    File.WriteAll("{folder}/over", Bytes()) else {
+        IoError => {}
+    }
+    check(RunIsOver(own) && !RunIsOver(["kurz", "test", "a.kz"]) && !RunIsOver(["kurz", "test", "--watched"]) && !RunIsOver(List<string>()))
+    FolderGone(folder, false)
+    check(!IsThere(folder) && !RunIsOver(own))
+}

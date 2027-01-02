@@ -1,0 +1,11 @@
+// expect: output
+// | 3
+// allow: keywords
+// rules: J3
+
+// the pattern holds the quoted token `","`, and the use writes the comma bare at its place
+keyword sum <int a> "," <int b> {
+    print(a + b)
+}
+
+sum 1, 2

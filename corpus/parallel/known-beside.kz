@@ -1,0 +1,26 @@
+// expect: error nullable-unchecked at 22
+// rules: Z1, N2
+
+class Name(string Text)
+
+Name? Found(int n) {
+    if n > 5 {
+        return null
+    }
+
+    return Name("a")
+}
+
+// the statements run at once, so the check of the first one says nothing in the second
+void Go(int n) {
+    got = Found(n)
+    parallel {
+        if got == null {
+            throw "none"
+        }
+
+        print(got.Text)
+    }
+}
+
+Go(9)

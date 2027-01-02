@@ -1,0 +1,236 @@
+// Tests of the word `pure` and of what a function that says it may reach (F19: pure.kz, pure-notes.kz, pure-calls.kz, pure-flow.kz).
+
+// Two functions that take a pure one, one that takes any, and a class whose instances change: 24 lines before the program.
+string Promising(string text) => "int Both(pure (int) => int f) => f(1) + f(2)\n\nvoid Twice(pure () => void f) \{\n    f()\n    f()\n}\n\nint Apply((int) => int f, int x) => f(x)\n\nclass Total \{\n    mut int count = 0\n\n    pub void Add(int more) \{\n        count = count + more\n    }\n\n    pub int Count => count\n}\n\nint Counted(Total of, int more) \{\n    of.Add(more)\n    return of.Count\n}\n\n{text}"
+
+// The errors of a program behind these lines, by its own lines: `2 not-pure, 3 not-pure`.
+string Impure(string text) => ByOwnLines(AllErrors(Promising(text)))
+
+// The same beside a library that has the word `retry`, and what an `attempt` and a parallel view take of one.
+string ImpureSeeing(string text) => ByOwnLines(AllOf([Source("a.kz", Promising(text).Bytes, ""), Source("std/std.kz", RetryLibrary().Bytes, Std())], Granted()))
+
+string ByOwnLines(string all) {
+    mut said = List<string>()
+    if all == "ok" {
+        return all
+    }
+
+    for one in all.Split(", ") {
+        parts = one.Split(" ")
+        line = int.Parse(parts[0]) else { ParseError => 0 }
+        said.Add("{line - 24} {After(one, parts[0].Bytes.Count + 1)}")
+    }
+
+    return string.Join(", ", said)
+}
+
+// Whether a program has these errors, `3 not-pure`, and the text of the first one names what the code reaches and the way to it (E2: the words around them are
+// free to improve).
+bool Names(string text, string errors, List<string> names) {
+    said = ErrorText(Promising(text))
+    return Impure(text) == errors && !(from n in names any !said.Contains(n))
+}
+
+test "the word stands before a function, a method and a function type, and is a name everywhere else (F19, L18)" {
+    check(Verdict("pure int Area(int a) => a * a\nprint(Area(2))\n") == "ok true")
+    check(Verdict("class C(int N) \{\n    pub pure int Twice() => N * 2\n\n    pure C(string s) : this(s.Bytes.Count) \{\n    }\n}\nprint(C(1).Twice())\n") == "4 syntax")
+    check(Verdict("data pure(int N)\npure Make(int n) => pure(n)\npure Made<T>(T x, int n) => pure(n)\npure one = Make(1)\nprint(one.N + Made(\"a\", 2).N)\n") == "ok true")
+    check(Verdict("mut pure = 3\npure = pure + 1\nprint(pure)\n") == "ok true")
+    check(Verdict("pure (int) => int f = x => x + 1\nprint(f(1))\n") == "ok true")
+    check(Verdict("int pure(int n) => n\nprint(pure(1))\n") == "ok true")
+}
+
+test "a call of a function named `pure` in a condition is that call, and behind the condition the word is one before a type (F19, L18, U67)" {
+    named = "bool pure(int n) => n > 1\n"
+    check(Verdict("{named}int F(int n) requires n > 0 && pure(n) => n\nint G(int n) requires !pure(n) => n\nprint(F(2) + G(1))\n") == "ok true")
+    check(Verdict("{named}int F(int n) ensures result > 0 || pure(n) => n\nprint(F(1))\n") == "ok true")
+    check(Verdict("{named}actor Shelf \{\n    mut int left = 1\n\n    pub int Take(int n) when left > 0 && pure(n) => left\n}\nshelf = spawn Shelf()\nprint(shelf.Take(2))\n") == "ok true")
+    check(Verdict("{named}int F(int n) requires (n > 0 && pure(n)) \{\n    pure (int) => int f = x => x + n\n    return f(1)\n}\nprint(F(2))\n") == "ok true")
+    check(Verdict("{named}int F(int n) requires n > 0 => n\nint G(pure (int) => int f) => f(1)\nprint(F(1) + G(x => x))\n") == "ok true")
+    waits = "int Twice(int n) => n * 2\nactor Slow \{\n    pub int Of(int n) => n\n}\nslow = spawn Slow()\n"
+    check(Verdict("{waits}print(Twice(slow.Of(1) within 5s))\npure (int) => int f = x => x + 1\nprint(f(1))\n") == "ok true")
+    check(Verdict("{waits}int Runs(int n, (pure (int) => int) => int f) => f(x => x + n)\nprint(Runs(slow.Of(1) within 5s, (pure (int) => int g) => g(2)))\n") == "ok true")
+}
+
+test "the word stands before a function whose type is named `union` (F19, L18)" {
+    check(Verdict("data union(int V)\n\npure union Make(int v) => union(v)\n\npure union Pet() => union(2)\nprint(Make(1).V + Pet().V)\n") == "ok true")
+}
+
+// Whether what the code of the text does is noted (Purity).
+bool Noted(string text) {
+    tokens = Lex(text.Bytes, 1) else { Fail f => return false }
+    mut uses = Map<string, int>()
+    kept = WithoutPromises(tokens, 1, mut uses) else { Fail f => return false }
+    return kept.Count > 0 && uses.ContainsKey("pure")
+}
+
+test "a program is searched where the word stands before a function or a function type, and not for a name (F19, L18)" {
+    for says in ["pure int F() => 1\n", "vouch pure int F() => 1\n", "class C \{\n    pub pure int F() => 1\n}\n", "int F(pure (int) => int f) => f(1)\n", "pure (int) => int f = x => x\n"] {
+        check(Noted(says))
+    }
+
+    for names in ["pure = 3\nprint(pure)\n", "int pure(int n) => n\nprint(pure(1))\n", "int F(int pure) => (pure)\n", "x = 1 // pure int F()\n"] {
+        check(!Noted(names))
+    }
+}
+
+test "the word before anything but a function is `syntax`, as is a second one (F19, E4)" {
+    for wrong in ["pure int x = 3\n", "class C \{\n    pure int n = 3\n}\n", "pure class C \{\n}\n", "pure data D(int N)\n", "pure union U(int, string)\n", "pure actor A \{\n}\n", "vouch pure int x = 3\n", "vouch pure pure int F() => 1\n"] {
+        check(Verdict(wrong).EndsWith(" syntax"))
+    }
+
+    check(VerdictWith("vouch pure int F() => 1\nprint(F())\n", List<string>()) == "1 raw-not-allowed")
+}
+
+test "a pure function goes where a plain one stands, and never the other way round (F19, F11)" {
+    check(Verdict(Promising("int Goes(pure (int) => int f) => Apply(f, 1)\nprint(Goes(x => x))\n")) == "ok true")
+    check(Verdict(Promising("int Not((int) => int f) => Both(f)\nprint(Not(x => x))\n")) == "25 type-mismatch")
+    check(Verdict("(int) => int f = x => x\npure (int) => int g = f\nprint(g(1))\n") == "2 type-mismatch")
+}
+
+test "code reaches nothing outside with what it was given, what it made and what it only reads (F19)" {
+    check(Impure("total = Total()\nprint(Both(x => total.Count + x))\n") == "ok")
+    check(Impure("print(Both(x => \{\n    mine = Total()\n    mine.Add(x)\n    return Counted(mine, 1)\n}))\n") == "ok")
+    check(Impure("print(Both(x => \{\n    mut xs = [x, 2]\n    xs.Add(4)\n    xs[0] = 7\n    return from i in xs where i > x sum i\n}))\n") == "ok")
+    check(Impure("pure void Adds(Total to) => to.Add(1)\nmine = Total()\nAdds(mine)\n") == "ok")
+    check(Impure("n = 3\nprint(Both(x => \{\n    f = (int y) => y + n\n    return f(2) + Apply(i => i * n, x)\n}))\n") == "ok")
+}
+
+test "each line at which code reaches outside has its error (F19)" {
+    check(Impure("total = Total()\nTwice(() => \{\n    print(1)\n    total.Add(1)\n    n = Counted(total, 2)\n    print(n)\n})\n") == "3 not-pure, 4 not-pure, 5 not-pure, 6 not-pure")
+    check(Impure("static mut int hits = 0\npure int F(int x) \{\n    raw \{\n        hits = hits + x\n    }\n    return x\n}\nprint(F(1))\n") == "3 not-pure")
+    check(Impure("pure instant F() => instant.Now\nprint(F() == F())\n") == "1 not-pure")
+    check(Impure("total = Total()\nTwice(() => \{\n    many = [total]\n    many[0].Add(1)\n    for one in many \{\n        one.Add(2)\n    }\n})\n") == "4 not-pure, 6 not-pure")
+    check(Impure("pure int F((int) => int g) => g(1)\npure int G(int x) \{\n    F(y => y + x)\n    return F(y => \{\n        print(y)\n        return y\n    })\n}\nprint(G(1))\n") == "5 not-pure")
+}
+
+test "a change after `?.` stands where the value of the chain does (F19, N5)" {
+    step = "data Step(int N) \{\n    pub mut void Up() \{\n        N = N + 1\n    }\n}\nclass Desk \{\n    pub mut Step? At = Step(1)\n    pub mut List<int>? Ns = [1]\n    pub mut List<Step?> All = [Step(1)]\n}\n"
+    check(Impure("{step}print(Both(x => \{\n    mut Step? own = Step(x)\n    own?.Up()\n    desk = Desk()\n    desk.At?.Up()\n    return own?.N ?? 0\n}))\n") == "ok")
+    many = step.Split("\n").Count - 1
+    said = Impure("{step}desk = Desk()\nTwice(() => \{\n    desk.At?.Up()\n    desk.Ns?.Add(1)\n    desk.All[0]?.Up()\n})\n")
+    check(said == "{many + 3} not-pure, {many + 4} not-pure, {many + 5} not-pure")
+    check(Impure("{step}Twice(() => \{\n    desk = Desk()\n    desk.All[0]?.Up()\n    mut List<Step?> own = [Step(1), null]\n    own[0]?.Up()\n    own[1]?.Up()\n})\n") == "ok")
+    check(Impure("{step}desk = Desk()\nTwice(() => \{\n    at = desk.All.Count - 1\n    desk.All[at]?.Up()\n})\n") == "{many + 4} not-pure")
+}
+
+test "the clock and a function that a member gives are found behind `?.` as without it (F19, N5, S25, K7, F11)" {
+    check(Impure("pure bool Late(instant? start) => (start?.Elapsed ?? 0ms) > 1ms\nprint(Late(instant.Now))\n") == "1 not-pure")
+    held = "class Held(Total Of) \{\n    pub (() => void) Handler => () => Of.Add(1)\n\n    pub pure void Run(Held? other) \{\n        other?.Handler()\n    }\n\n    pub void Go() \{\n        Twice(() => \{\n            Held? fresh = Held(Total())\n            fresh?.Handler()\n        })\n    }\n}\nHeld? outside = Held(Total())\n"
+    many = held.Split("\n").Count - 1
+    check(Impure("{held}outside?.Go()\n") == "ok")
+    check(Impure("{held}Twice(() => \{\n    outside?.Handler()\n})\n") == "{many + 2} not-pure")
+    check(Impure("{held}Twice(() => \{\n    Held(Total()).Run(outside)\n})\n") == "{many + 2} not-pure")
+    check(Impure("class Kept(() => int Way)\npure int Run(Kept? of) => of?.Way() ?? 0\nprint(Run(Kept(() => 3)))\n") == "ok")
+    check(Impure("class Kept(() => int Way)\npure int Run(Kept? of) => of?.Way() ?? 0\nKept? kept = Kept(() => 3)\nprint(Both(x => kept?.Way() ?? x))\n") == "4 not-pure")
+}
+
+test "a write whose path goes on past an item stands where the list stands (F19, M4)" {
+    row = "class Sum \{\n    pub mut int Count = 0\n}\ndata Row(int N, Sum Of)\nclass Desk \{\n    pub mut List<Row> All = [Row(1, Sum())]\n}\n"
+    many = row.Split("\n").Count - 1
+    said = Impure("{row}desk = Desk()\nTwice(() => \{\n    desk.All[0].N = 3\n    desk.All[0].Of = Sum()\n    desk.All[0].Of.Count = 3\n    desk.All[0] = Row(3, Sum())\n})\n")
+    check(said == "{many + 3} not-pure, {many + 4} not-pure, {many + 5} not-pure, {many + 6} not-pure")
+    check(Impure("{row}Twice(() => \{\n    desk = Desk()\n    desk.All[0].N = 3\n    desk.All[0].Of.Count = 3\n    mut rows = [Row(1, Sum())]\n    rows[0].Of = Sum()\n    rows[0].Of.Count = 4\n})\n") == "ok")
+}
+
+test "the count of the processors, the current directory, a signal and a terminal stand outside (F19, S34, S36, S37, S42)" {
+    check(Names("print(Both(x => Environment.NextSignal().Number + x))\n", "1 not-pure", ["`Both`", "`Environment.NextSignal`"]))
+    check(Names("print(Both(x => Stdout.IsTerminal ? x : 0))\n", "1 not-pure", ["`Both`", "`Stdout.IsTerminal`"]))
+    check(Names("print(Both(x => \{\n    Stdout.ClearScreen()\n    return x\n}))\n", "2 not-pure", ["`Both`", "`Stdout.ClearScreen`"]))
+    check(Names("print(Both(x => Environment.ProcessorCount + x))\n", "1 not-pure", ["`Both`", "`Environment.ProcessorCount`"]))
+    check(Names("print(Both(x => (Environment.CurrentDirectory else \{ IoError => \"\" }).Bytes.Count + x))\n", "1 not-pure", ["`Environment.CurrentDirectory`"]))
+    check(Names("print(Both(x => (Environment.ProcessPath() else \{ IoError => \"\" }).Bytes.Count + x))\n", "1 not-pure", ["`Environment.ProcessPath`"]))
+}
+
+test "a function that calls itself or another in a circle is read until nothing grows (F19)" {
+    check(Impure("int Even(Total t, int n) => n == 0 ? 1 : Odd(t, n - 1)\nint Odd(Total t, int n) \{\n    if n == 0 \{\n        return 0\n    }\n    t.Add(1)\n    return Even(t, n - 1)\n}\ntotal = Total()\nprint(Both(x => Even(total, x)))\nprint(Both(x => Even(Total(), x)))\n") == "10 not-pure")
+}
+
+test "a promise is held where it is made, and its caller does not pay for it (F19)" {
+    check(Impure("pure int F(int x) \{\n    print(x)\n    return x\n}\nprint(Both(x => F(x)))\n") == "2 not-pure")
+    check(Impure("pure void Adds(Total to) => to.Add(1)\ntotal = Total()\nTwice(() => Adds(total))\n") == "3 not-pure")
+    check(Impure("vouch pure int F(int x) \{\n    print(x)\n    return x\n}\nprint(Both(x => F(x)))\n") == "ok")
+    check(Impure("class Base \{\n    pub pure virtual int N() => 1\n}\nclass Loud : Base \{\n    pub override int N() \{\n        print(1)\n        return 2\n    }\n}\nBase b = Loud()\nprint(b.N())\n") == "6 not-pure")
+}
+
+test "an override is held to the word of a method two classes away (F19, K6)" {
+    three = "class A \{\n    pub pure virtual int M() => 1\n}\nclass B : A \{\n}\nclass C : B \{\n    pub override int M() \{\n        print(1)\n        return 2\n    }\n}\nA c = C()\nprint(c.M())\n"
+    check(Impure(three) == "8 not-pure")
+}
+
+test "of the functions a call through an interface can reach the first of the file is named, a generic class's among them (F19, K7)" {
+    two = "interface Counts \{\n    int N(int depth)\n}\nclass Box<T>(T Of) : Counts \{\n    pub int N(int depth) \{\n        print(1)\n        return 1\n    }\n}\nclass First : Counts \{\n    pub int N(int depth) \{\n        print(2)\n        return 2\n    }\n}\npure int Sum(Counts c) => c.N(1)\nprint(Sum(First()) + Sum(Box(1)))\n"
+    check(Names(two, "16 not-pure", ["`Box.N` calls `print`"]))
+}
+
+test "each of two methods of a name in a generic type is followed, the second one too (F19, D16, F12)" {
+    says = "pure int F(int x) => Box<int>(1).Of([x])\nprint(F(1))\n"
+    check(Impure("data Box<T>(T Held) \{\n    pub int Of(T held) => 1\n    pub int Of(List<T> held) => 2\n}\n{says}") == "ok")
+    check(Names("data Box<T>(T Held) \{\n    pub int Of(T held) => 1\n    pub int Of(List<T> held) \{\n        print(1)\n        return 2\n    }\n}\n{says}", "8 not-pure", ["`F` has", "`Box.Of` calls `print`"]))
+}
+
+test "the error names the way to what the code reaches, and a copy as its function (F19, E3)" {
+    check(Names("void Second() => print(1)\nvoid Third() => Second()\nTwice(() => Third())\n", "3 not-pure", ["`Twice`", "`Third` calls `Second`, which calls `print`"]))
+    check(Names("pure int F<T>(T x) \{\n    print(1)\n    return 1\n}\nprint(F(1) + F(\"a\"))\n", "2 not-pure", ["`F` has", "`print`"]))
+    check(Impure("pure int F<T>(T x) \{\n    print(1)\n    return 1\n}\nprint(F(1) + F(\"a\"))\n") == "2 not-pure") // two copies, one error
+    check(Names("total = Total()\nprint(Both(x => Counted(total, x)))\n", "2 not-pure", ["`Counted` calls `Total.Add`, which changes `count`"]))
+    // of two on one line the one that begins first
+    check(Names("pure void F(string a) => print(\"\{instant.Now == instant.Now}\{a}\")\nF(\"a\")\n", "1 not-pure", ["`print`"]))
+}
+
+test "the condition of a message is read as a part of it (F19, U67)" {
+    check(Impure("actor Shelf \{\n    mut int left = 1\n\n    pub pure int Take(int more) when left > more => left\n}\nshelf = spawn Shelf()\nprint(shelf.Take(2))\n") == "ok")
+    check(Names("bool Full(int n) \{\n    raw \{\n        return n > 9\n    }\n}\nactor Shelf \{\n    mut int left = 1\n\n    pub pure int Take(int more) when Full(more) => left\n}\nshelf = spawn Shelf()\nprint(shelf.Take(2))\n", "9 not-pure", ["`Shelf.Take`", "the condition", "`Full`"]))
+}
+
+test "a wait, a message, a clock and what another call left are refused, each by itself (F19)" {
+    check(ImpureSeeing("int Square(int x) => x * x\n\nactor Counter \{\n    mut int n = 0\n\n    pub int Next() \{\n        n = n + 1\n        return n\n    }\n\n    pub void Bump() \{\n        n = n + 1\n    }\n}\n\ncache squares<int, int> for 60s max 10\n\ncounter = spawn Counter()\nprint(Both(x => \{\n    mine = spawn Counter()\n    send counter.Bump()\n    a = attempt \{ x } else \{\n        Crashed => 0\n    }\n    mut b = 0\n    within 1s \{\n        b = Square(x)\n    }\n    parallel \{\n        c = Square(x)\n        d = Square(2)\n    }\n    retry 2 as k \{\n        Square(k)\n    } else \{\n        Square(1)\n    }\n    n = cached squares[x] \{ Square(x) }\n    m = mine.Next()\n    many = from v in [1, 2].Parallel() sum v\n    return a + b + c + d + n + m + many\n}))\n") == "20 not-pure, 21 not-pure, 22 not-pure, 26 not-pure, 29 not-pure, 33 not-pure, 38 not-pure, 39 not-pure, 40 not-pure")
+    check(Verdict("void Twice(pure () => void f) \{\n    f()\n}\nTwice(() => \{\n    every 1h \{\n    }\n})\n") == "5 not supported") // as in the C# compiler, which has `not-pure` beside it (J15)
+}
+
+test "each type of the library that stands for something outside is refused by its calls (F19)" {
+    check(Impure("print(Both(x => \{\n    Log.Information(\"a\")\n    Environment.Sleep(1ms)\n    k = SecureRandom.Bytes(3)\n    there = File.Exists(\"a\") else \{\n        else => false\n    }\n    Directory.Create(\"a\") else \{\n        else => return 1\n    }\n    TcpStream.Connect(\"localhost:1\") else \{\n        IoError => return 0\n    }\n    line = Stdin.ReadLine() else \{\n        else => return 2\n    }\n    Command.New(\"true\").Status() else \{\n        else => return 3\n    }\n    return there && line == null ? k.Count : x\n}))\n") == "2 not-pure, 3 not-pure, 4 not-pure, 5 not-pure, 8 not-pure, 11 not-pure, 14 not-pure, 17 not-pure")
+}
+
+test "a member that no line of the table names gives no pure code (F19)" {
+    check(PureMakesOf("long", "Parse") && PureMakesOf("string", "Join") && PureMakesOf("Hex", "Encode") && PureMakesOf("Path", "Combine") && PureMakesOf("Plan", "From"))
+    check(PureMakesOf("SameBuild", "Write") && PureMakesOf("SameBuild", "Read") && !PureMakesOf("SameBuild", "Open"))
+    check(PureMakesOf("File", "Embed") && PureMakesOf("File", "EmbedText") && PureMakesOf("Directory", "Embed") && !PureMakesOf("File", "Size") && !PureMakesOf("Directory", "List"))
+    check(!PureMakesOf("long", "Read") && !PureMakesOf("string", "New") && !PureMakesOf("Hex", "Print") && !PureMakesOf("Plan", "Open"))
+    text = StringType()
+    check(PureGivesOf(text, "Trim", false) && PureGivesOf(ListOf("int"), "Where", false) && PureGivesOf(RecordType("Right"), "Has", true))
+    check(!PureGivesOf(text, "Save", false) && !PureGivesOf(ListOf("int"), "Trim", false) && !PureGivesOf(RecordType("Right"), "Has", false))
+}
+
+test "what the C# compiler does not read before a method of an interface is not read here (F19, K7)" {
+    check(Verdict("interface Counts \{\n    pure int N()\n}\nclass One : Counts \{\n    pub int N() => 1\n}\nprint(One().N())\n") == "2 not supported")
+}
+
+test "a function with type parameters is held to its promise in each copy, by the types that the copy has (F19, T19, T33)" {
+    // the C# compiler reads the text for every type that meets the limit and refuses both
+    check(Verdict("interface Shown \{\n    string Text()\n}\nclass Quiet(string S) : Shown \{\n    pub string Text() => S\n}\nclass Loud(string S) : Shown \{\n    pub string Text() \{\n        print(S)\n        return S\n    }\n}\npure string Of<T : Shown>(T x) => x.Text()\nprint(Of(Quiet(\"a\")))\nprint(Loud(\"b\").Text())\n") == "ok true")
+    check(Verdict("interface Shown \{\n    string Text()\n}\nclass Quiet(string S) : Shown \{\n    pub string Text() => S\n}\nclass Loud(string S) : Shown \{\n    pub string Text() \{\n        print(S)\n        return S\n    }\n}\npure string Of<T : Shown>(T x) => x.Text()\nprint(Of(Quiet(\"a\")))\nprint(Of(Loud(\"b\")))\n") == "13 not-pure")
+}
+
+test "a function with type parameters that no call makes a copy of is not read (F19, T19)" {
+    check(Verdict("pure int F<T>(T x) => 1\nprint(1)\n") == "1 not supported")
+    check(ErrorText("pure int F<T>(T x) => 1\nprint(1)\n").Contains("`F`, whose code no copy was read of"))
+    check(Verdict("class Box<T>(T Value) \{\n    pub pure int One<U>(U x) => 1\n}\nprint(Box(1).Value)\n") == "2 not supported")
+    check(Impure("pure int F<T>(T x) => 1\npure int G() \{\n    print(1)\n    return 1\n}\nprint(G())\n") == "3 not-pure") // an error goes before it
+}
+
+test "what the parts of a contract and a loop over lines do is found (F19, F16, S22)" {
+    check(Impure("pure int F(int n) requires n > 0 \{\n    return n\n}\nprint(F(1))\n") == "ok")
+    check(Names("pure int F() \{\n    mut n = 0\n    for line in Stdin.Lines() \{\n        n = n + line.Bytes.Count\n    } else \{\n        IoError => return 0\n        InvalidUtf8 => return 0\n    }\n    return n\n}\nprint(F())\n", "3 not-pure", ["`Stdin.Lines`"]))
+}
+
+test "the address of the program's state is the state (F19, R13)" {
+    check(Names("static mut long changes = 0\n\npure long* Place() => &changes\nraw \{\n    print(*Place())\n}\n", "3 not-pure", ["`changes`"]))
+    check(Impure("class Box(mut int N) \{\n    pub pure int* At() => &N\n}\nbox = Box(1)\nraw \{\n    print(*box.At())\n}\n") == "ok")
+}
+
+test "a query that changes rows and stands alone changes what holds the list (F19, Q1, Q9)" {
+    check(Impure("pure int F(List<int> xs) \{\n    mut own = xs\n    from x in own where x > 1 delete\n    return own.Count\n}\nprint(F([1, 2]))\n") == "ok")
+    check(Names("class Bin(mut List<int> Xs)\nbin = Bin([1, 2])\nTwice(() => \{\n    from x in bin.Xs where x > 1 delete\n})\n", "4 not-pure", ["`Xs`"]))
+    check(Names("data Row(int N)\nint Loud(int n) \{\n    print(n)\n    return n\n}\npure int F(List<Row> rows) \{\n    mut own = rows\n    from r in own where r.N > 1 update r with \{ N = Loud(r.N) }\n    return own.Count\n}\nprint(F([Row(1)]))\n", "8 not-pure", ["`Loud` calls `print`"]))
+}

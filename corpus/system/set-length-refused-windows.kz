@@ -1,0 +1,38 @@
+// expect: output
+// | opened to read: permission denied: set-length-refused-windows.txt
+// | bc
+// | closed: other (os error 6): set-length-refused-windows.txt
+// | 3
+// system: windows
+// rules: S33
+
+// what the system refuses is its error, and a file opened to read keeps the bytes the buffer read ahead
+void | IoError Run() {
+    path = "set-length-refused-windows.txt"
+    File.WriteAll(path, "abc".Bytes)
+    f = File.Open(path)
+    mut looked = Bytes()
+    f.Fill(mut looked)
+    f.SetLength(0) else {
+        IoError e => print("opened to read: {e}")
+    }
+
+    f.Consume(1)
+    mut rest = Bytes()
+    f.Read(mut rest, 9)
+    print(string.FromUtf8Lossy(rest))
+    f.Close()
+
+    h = File.OpenOrCreate(path)
+    h.Close()
+    h.SetLength(0) else {
+        IoError e => print("closed: {e}")
+    }
+
+    print(File.Size(path))
+    File.Delete(path)
+}
+
+Run() else {
+    IoError e => print(e)
+}

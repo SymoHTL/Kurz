@@ -1,0 +1,8 @@
+// expect: error kind-not-read at 8
+// rules: T33
+
+int Count<T>() {
+    return List<T.Item>().Count
+}
+
+print(Count<int>())

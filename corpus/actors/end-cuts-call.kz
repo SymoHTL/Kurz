@@ -1,0 +1,45 @@
+// expect: output
+// | ActorGone
+// | -1
+// rules: U13, U20
+
+// a call waits on a message that waits for a connection with no bound, and the supervisor of the actor that runs it crashes: the message
+// stops where it waits, and the call raises `actor-gone`
+actor Server {
+    pub void Wait() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return
+        }
+
+        match listener.Accept() {
+            TcpStream s => print("accepted")
+            IoError e => print("error {e.Kind}")
+        }
+
+        print("after the wait")
+    }
+}
+
+actor Boss {
+    pub Server Make() => spawn Server()
+
+    pub void Falls() {
+        Environment.Sleep(50ms)
+        throw "the boss falls"
+    }
+}
+
+boss = spawn Boss() on crash stop
+server = boss.Make()
+got = attempt {
+    send boss.Falls()
+    server.Wait()
+    return 1
+} else {
+    Crashed c => {
+        print(c.Reason.Kind)
+        -1
+    }
+}
+
+print(got)

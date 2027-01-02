@@ -1,0 +1,7 @@
+// expect: error assign-immutable at 6
+// rules: T41
+
+// the bits are read from a number, never written into it
+mut d = 1.5
+d.Bits = 0
+print(d)

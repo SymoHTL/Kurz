@@ -1,0 +1,18 @@
+// expect: output
+// | a<><><>b
+// | a<><><>b
+// | a<><><>bä!!
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("ab")
+// the text written a number of times at a byte, as C#'s `Insert(int, string, int)`
+tb.Insert(1, "<>", 3)
+print(tb)
+// a count of 0 writes nothing
+tb.Insert(0, "x", 0)
+print(tb)
+// `ä` is two bytes, so the end of the text is at byte 10
+tb.Append('ä')
+tb.Insert(10, "!", 2)
+print(tb)

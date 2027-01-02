@@ -1,0 +1,21 @@
+// expect: output
+// | 3 tables, 2 with a number as their key
+// | 1 0
+// rules: T33
+
+data Table<K, V>(string Name)
+
+data User(string Name)
+data Order(long Number, User Buyer)
+data Item(string Name)
+
+data Shop(Table<int, User> Users, Table<long, Order> Orders, Table<string, Item> Items)
+
+// how many tables have rows with a field of the type of this row
+int Holders<T>(T row) => Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<T>()) > 0)
+
+string Told<T>(T row) =>
+    "{Table.Uses.Count(t => true)} tables, {Table.Uses.Count(t => t.K.Kind == TypeKind.Int || t.K.Kind == TypeKind.Long)} with a number as their key"
+
+print(Told(1))
+print("{Holders(User("Ann"))} {Holders(Item("chair"))}")

@@ -1,0 +1,7 @@
+// expect: error type-mismatch at 6
+// rules: Q9
+
+mut xs = [1, 2]
+// `update` puts the value in the row's place, so it has the row's type
+from x in xs update "{x}"
+print(xs)

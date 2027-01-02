@@ -1,0 +1,10 @@
+// expect: error not-visible at 10
+// rules: X15
+
+// `Point`'s `Text()` has no `pub`, so the builder reaches no text of it, as a hole reaches none (A9)
+data Point(int X, int Y) {
+    string Text() => "({X}, {Y})"
+}
+
+mut tb = TextBuilder()
+tb.Append(Point(1, 2))

@@ -1,0 +1,19 @@
+// expect: error redeclared at 13
+// allow: keywords
+// rules: J7
+
+// the template declares its slot `c`, and the use's `x` names a variable where the use stands, which the template's `c = 1` would assign
+keyword k <name c> <block body> {
+    c = 1
+    body
+}
+
+void Run() {
+    mut x = 5
+    k x {
+        print("in")
+    }
+    print(x)
+}
+
+Run()

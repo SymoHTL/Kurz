@@ -1,0 +1,476 @@
+// Several tables in one store, against a model of each.
+
+// names that are one another's start, that hold a letter of two bytes, that are empty, and 21 as long as a key may be, of which a page takes four
+List<string> Names(int pageBytes) {
+    mut most = ""
+    while most.Bytes.Count < MostBytes(pageBytes) - 2 {
+        most = "{most}n"
+    }
+
+    mut names = ["Users", "User", "Größe", "", "{most}nn"]
+    for i in 10..29 {
+        names.Add("{i}{most}")
+    }
+
+    return names
+}
+
+// What a run met: saves, reads and commits that were refused, tables emptied, transactions undone and lost with the program, stores opened again, and the levels under the root of
+// the names.
+class TablesRun {
+    pub mut string Wrong = ""
+    pub mut int Saves = 0
+    pub mut int Reads = 0
+    pub mut int Commits = 0
+    pub mut int Emptied = 0
+    pub mut int Undone = 0
+    pub mut int Lost = 0
+    pub mut int Reopened = 0
+    pub mut int Deepest = 0
+}
+
+// What is wrong with the state that stands: a table that says other rows than its model, a table on the list that has no row, or a page that is in use
+// and belongs to none.
+string | IoError | Damaged Differs(Pages pages, List<string> names, List<Model> models, TablesRun run) {
+    tables = Tables(pages, pages.Current.Root)
+    mut leaves = -1
+    mut count = 0
+    mut listed = 0
+    said = Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut leaves, mut count)
+    if said != "" {
+        return "the names: {said}"
+    }
+
+    run.Deepest = leaves > run.Deepest ? leaves : run.Deepest
+    for entry in Tree(pages, pages.Current.Root).From(Bytes(), 1000) {
+        listed = listed + 1
+        leaves = -1
+        of = Shape(pages, RefAt(entry.Value, 0), Bytes(), Bytes(), true, 0, mut leaves, mut count)
+        if of != "" {
+            return "a table: {of}"
+        }
+    }
+
+    mut full = 0
+    for i in 0..<names.Count {
+        if tables.Of(names[i]).From(Bytes(), 1000000) != models[i].Rows {
+            return "the table {i} says other rows"
+        }
+
+        full = full + (models[i].Rows.Count > 0 ? 1 : 0)
+    }
+
+    if listed != full {
+        return "{listed} tables on the list, {full} with rows"
+    }
+
+    return pages.InUse() == count + pages.Own() ? "" : "{pages.InUse()} pages in use, {count} of the tables and {pages.Own()} of the store"
+}
+
+void | Stopped | IoError | Damaged PutInto(Tables tables, string name, Row row) {
+    tables.Of(name).Put(row.Key, row.Value)
+}
+
+void | IoError | Damaged DeleteFrom(Tables tables, string name, Bytes key) {
+    tables.Of(name).Delete(key)
+}
+
+// `count` changes, each a row put into a table or every row of one deleted. One that meets a read that the disk refuses is made again.
+void | Stopped | IoError | Damaged Changed(Draws draws, HinderedDisk disk, Tables tables, List<string> names, List<Model> models, int count, TablesRun run) {
+    for i in 0..<count {
+        t = draws.Below(names.Count)
+        name = names[t]
+        model = models[t]
+        disk.Reads = draws.Below(3) == 0 ? draws.Below(6) : -1
+        if draws.Below(8) == 0 {
+            run.Emptied = run.Emptied + (model.Rows.Count > 0 ? 1 : 0)
+            for row in model.Rows {
+                DeleteFrom(tables, name, row.Key) else {
+                    IoError => {
+                        run.Reads = run.Reads + 1
+                        DeleteFrom(tables, name, row.Key)
+                    }
+                }
+            }
+
+            model.Rows = []
+        } else {
+            // no value goes to pages of its own, which the count of the tables' pages does not know
+            longest = MostBytes(tables.On.PageBytes)
+            row = Row(KeyOf(draws, 60, 7, longest), Filling(draws, longest < 40 ? longest : 40))
+            PutInto(tables, name, row) else {
+                IoError => {
+                    run.Reads = run.Reads + 1
+                    PutInto(tables, name, row)
+                }
+            }
+
+            model.Put(row.Key, row.Value)
+        }
+
+        disk.Reads = -1
+    }
+}
+
+// `steps` transactions of the seed over 25 tables: some changes in each, saved with a read or a write that the disk refuses now and then, changed again
+// and saved again, then committed, refused by the disk, undone or lost with the program.
+TablesRun | Stopped | IoError | Damaged TablesBy(uint seed, int steps, int pageBytes, int room) {
+    draws = Draws(seed * 6007U + 3U)
+    disk = HinderedDisk(TestDisk(Bytes(), Recorded()))
+    // no memory for pages, so that each read is one of the disk
+    mut pages = Pages(disk, pageBytes, 0, RoomIn(room))
+    OpenBy(pages, room)
+    mut tables = Tables(pages, NoPage())
+    names = Names(ContentIn(pageBytes, room))
+    mut models = List<Model>()
+    for name in names {
+        models.Add(Model())
+    }
+
+    run = TablesRun()
+    for step in 0..<steps {
+        mut before = List<List<Row>>()
+        for m in models {
+            before.Add(m.Rows)
+        }
+
+        Changed(draws, disk, tables, names, models, 1 + draws.Below(12), run)
+        if draws.Below(3) == 0 {
+            if draws.Below(2) == 0 {
+                disk.Reads = draws.Below(4)
+            } else {
+                disk.Writes = draws.Below(12)
+            }
+
+            mut whole = true
+            tables.Save() else {
+                IoError => {
+                    whole = false
+                    NoPage()
+                }
+            }
+
+            disk.Reads = -1
+            disk.Writes = -1
+            if !whole {
+                run.Saves = run.Saves + 1
+                Changed(draws, disk, tables, names, models, draws.Below(4), run)
+            }
+        }
+
+        ends = draws.Below(8)
+        root = tables.Save()
+        // the program ends after the commit, or before it with the pages of its tables written and none of the commit's own
+        lost = ends == 3
+        run.Lost = run.Lost + (lost ? 1 : 0)
+        mut open = ends != 1 && !lost
+        mut stands = ends > 0 && !lost
+        if ends == 0 {
+            pages.Undo()
+            run.Undone = run.Undone + 1
+        } else if !lost {
+            disk.Writes = ends == 2 ? draws.Below(5) : -1
+            pages.Commit(root, draws.Below(2) == 0) else {
+                IoError => stands = false
+            }
+
+            disk.Writes = -1
+            run.Commits = run.Commits + (stands ? 0 : 1)
+        }
+
+        if !stands {
+            for i in 0..<names.Count {
+                model = models[i]
+                model.Rows = before[i]
+            }
+        }
+
+        if !stands && ends > 0 && !lost {
+            // where it was the head that the disk refused, nothing goes on this store
+            pages.Commit(pages.Current.Root, true) else {
+                Stopped => open = false
+            }
+        }
+
+        if !open {
+            run.Reopened = run.Reopened + 1
+            pages = Pages(disk, UsualPage(), 0)
+            OpenBy(pages, room)
+        }
+
+        if !open || !stands {
+            tables = Tables(pages, pages.Current.Root)
+        }
+
+        run.Wrong = Differs(pages, names, models, run)
+        if run.Wrong != "" {
+            run.Wrong = "seed {seed}, transaction {step}: {run.Wrong}"
+            return run
+        }
+    }
+
+    return run
+}
+
+TablesRun Broken(string why) {
+    run = TablesRun()
+    run.Wrong = why
+    return run
+}
+
+TablesRun TablesFor(uint seed, int steps, int pageBytes, int room = 0) => TablesBy(seed, steps, pageBytes, room) else {
+    Stopped => Broken("stopped")
+    IoError e => Broken("{e}")
+    Damaged d => Broken("{d.Why} at page {d.Page}")
+}
+
+test "the tables of a store say each what its own list says, after every transaction" within 60s {
+    for seed in 1..3 {
+        for ran in [TablesFor(uint(seed), 150, 256), TablesFor(uint(seed), 150, UsualPage())] {
+            check(ran.Wrong == "")
+            check(ran.Saves >= 10)
+            check(ran.Reads >= 10)
+            check(ran.Commits >= 5)
+            check(ran.Emptied >= 10)
+            check(ran.Undone >= 5)
+            check(ran.Lost >= 5)
+            check(ran.Reopened >= 5)
+            check(ran.Deepest >= 2)
+        }
+    }
+}
+
+// The rows of the tables "a" and "b", one after the other.
+List<Row> | IoError | Damaged Both(Pages pages) {
+    tables = Tables(pages, pages.Current.Root)
+    mut rows = tables.Of("a").From(Bytes(), 1000)
+    rows.AddRange(tables.Of("b").From(Bytes(), 1000))
+    return rows
+}
+
+// Commits that change two tables each, or empty one of them, cut after each request.
+Cuts | Stopped | IoError | Damaged BothCut(uint seed, int commits) {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    draws = Draws(seed)
+    mut done = [Done(0, log.All.Count, true, [])]
+    for n in 1..commits {
+        from = log.All.Count
+        tables.Of("a").Put([byte(1)], [byte(n)])
+        if n % 3 == 0 {
+            tables.Of("b").Delete([byte(1)])
+        } else {
+            tables.Of("b").Put([byte(1)], [byte(100 + n)])
+        }
+
+        // of "a", and of "b" where it has one
+        mut rows = [Row([byte(1)], [byte(n)])]
+        if n % 3 != 0 {
+            rows.Add(Row([byte(1)], [byte(100 + n)]))
+        }
+
+        force = draws.Below(3) == 0
+        pages.Commit(tables.Save(), force)
+        done.Add(Done(from, log.All.Count, force, Sums(rows)))
+    }
+
+    return CutEach(seed, log, done, draws, after => Both(after))
+}
+
+test "a disk cut in the middle of a commit has all of its tables or none" within 60s {
+    for seed in 1..3 {
+        cuts = BothCut(uint(seed), 8) else {
+            Stopped => throw "stopped"
+            IoError e => throw "{e}"
+            Damaged d => throw "{d.Why} at page {d.Page}"
+        }
+
+        check(cuts.Wrong == "")
+        check(cuts.Disks >= 300)
+    }
+}
+
+// How many rows a table says it has, or what is damaged: its name's entry, with the page that is named, or what stands under it.
+string RowsOf(Tables tables, string name) {
+    t = tables.Of(name) else {
+        IoError e => return "{e}"
+        Damaged d => return d.Page == tables.On.Current.Root.Page ? "damaged" : "damaged at {d.Page}"
+    }
+
+    rows = t.From(Bytes(), 1000) else {
+        IoError e => return "{e}"
+        Damaged => return "damaged below"
+    }
+
+    return "{rows.Count} rows"
+}
+
+// What a program meets that asks a file for its table "t", whose tree of names is one leaf with this entry and the one of a whole table "u". It meets the
+// same after "u" was changed, so that the names stand on another page, and "u" says its rows each time.
+string | Stopped | IoError | Damaged Beside(Forge f, Bytes entry) {
+    mut whole = Bytes()
+    PutRef(mut whole, f.Add(LeafOf([Row([byte(1)], [byte(1)])])))
+    pages = Pages(TestDisk(Rooted(f, f.Add(LeafOf([Row("t".Bytes, entry), Row("u".Bytes, whole)]))), Recorded()), UsualPage())
+    pages.Open()
+    tables = Tables(pages, pages.Current.Root)
+    said = RowsOf(tables, "t")
+    first = pages.Current.Root
+    if RowsOf(tables, "u") != "1 rows" {
+        return "the other table is lost"
+    }
+
+    tables.Of("u").Put([byte(2)], [byte(2)])
+    pages.Commit(tables.Save(), true)
+    if pages.Current.Root == first || RowsOf(tables, "t") != said || RowsOf(tables, "u") != "2 rows" {
+        return "{said}, and after a change of the other table {RowsOf(tables, "t")} and {RowsOf(tables, "u")}"
+    }
+
+    return said
+}
+
+string RowsUnder(Forge f, Bytes entry) => Beside(f, entry) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+test "a name whose entry is forged is found out, and the table beside it is read and changed" {
+    f = Forge()
+    mut entry = Bytes()
+    PutRef(mut entry, f.Add(LeafOf([Row([byte(1)], [byte(1)])])))
+    check(RowsUnder(f, entry) == "1 rows")
+    // shorter, longer, on no page, and on the page of a head
+    check(RowsUnder(f, Bytes()) == "damaged")
+    check(RowsUnder(f, entry[0..<RefBytes() - 1]) == "damaged")
+    mut more = entry
+    more.Add(byte(0))
+    check(RowsUnder(f, more) == "damaged")
+    mut none = Bytes()
+    PutRef(mut none, PageRef(0L, 7U))
+    check(RowsUnder(f, none) == "damaged")
+    mut head = Bytes()
+    PutRef(mut head, PageRef(1L, 0U))
+    check(RowsUnder(f, head) == "damaged below")
+}
+
+// What a held state says of its table while others are changed, or what breaks its contract, by its number.
+string | Stopped | IoError | Damaged HeldTables(int kind) {
+    pages = Pages(TestDisk(Bytes(), Recorded()), 256)
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    tables.Of("a").Put([byte(1)], [byte(1)])
+    pages.Commit(tables.Save(), true)
+    v = pages.Hold()
+    tables.Of("a").Put([byte(1)], [byte(2)])
+    tables.Of("b").Put([byte(1)], [byte(2)])
+    pages.Commit(tables.Save(), true)
+    held = ReadOnlyTables(pages, v)
+    if kind == 1 {
+        held.Of("a").Put([byte(1)], [byte(3)])
+    } else if kind == 2 {
+        held.Of("c").Put([byte(1)], [byte(3)])
+    } else if kind == 3 {
+        held.Save()
+    } else if kind == 4 {
+        pages.Release(v)
+        allow unused-value ReadOnlyTables(pages, v)
+    } else if kind == 5 {
+        tables.Of(Names(256)[4])
+    } else if kind == 6 {
+        tables.Of("{Names(256)[4]}n")
+    }
+
+    a = held.Of("a").From(Bytes(), 1000)
+    return a == [Row([byte(1)], [byte(1)])] && held.Of("b").From(Bytes(), 1000).Count == 0 ? "as it was" : "other rows"
+}
+
+test "the tables of a held state are read as they were and not changed, and a name is no longer than a key" {
+    for kind in 0..6 {
+        said = attempt { SaidOfTables(kind) } else {
+            Crashed => "crashed"
+        }
+
+        check(said == (kind == 0 || kind == 5 ? "as it was" : "crashed"))
+    }
+}
+
+string SaidOfTables(int kind) => HeldTables(kind) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => d.Why
+}
+
+// How many requests a commit makes of the disk with no save before it, and then a save and its commit: of a store where nothing was changed, of one row in
+// one of two tables, and of the first row of a third.
+List<int> | Stopped | IoError | Damaged SavesOf() {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    tables.Of("a").Put([byte(1)], [byte(1)])
+    tables.Of("b").Put([byte(1)], [byte(1)])
+    saved = tables.Save()
+    pages.Commit(saved, true)
+    none = log.All.Count
+    pages.Commit(saved, true)
+    mut writes = [log.All.Count - none]
+    for name in ["", "a", "c"] {
+        if name == "" {
+            tables.Of("a").From(Bytes(), 1)
+            tables.Of("none").From(Bytes(), 1)
+        } else {
+            tables.Of(name).Put([byte(2)], [byte(2)])
+        }
+
+        before = log.All.Count
+        root = tables.Save()
+        // asked again, it has nothing to write, which the count holds it to as well
+        if tables.Save() != root {
+            writes.Add(-1)
+        }
+
+        pages.Commit(root, true)
+        writes.Add(log.All.Count - before)
+    }
+
+    return writes
+}
+
+// How many requests more than where nothing was changed a save and its commit make for one row in one of the tables of these names, each with a row.
+int | Stopped | IoError | Damaged SaveUnder(List<string> names) {
+    log = Recorded()
+    pages = Pages(TestDisk(Bytes(), log), UsualPage())
+    pages.Open()
+    tables = Tables(pages, NoPage())
+    for name in names {
+        tables.Of(name).Put([byte(1)], [byte(1)])
+    }
+
+    pages.Commit(tables.Save(), true)
+    first = log.All.Count
+    pages.Commit(tables.Save(), true)
+    before = log.All.Count
+    tables.Of(names[0]).Put([byte(2)], [byte(2)])
+    pages.Commit(tables.Save(), true)
+    return log.All.Count - before - (before - first)
+}
+
+test "a save writes the tables that were changed, and the pages of their names" {
+    writes = SavesOf() else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    check((from n in writes select n - writes[0]) == [0, 0, 2, 2])
+    // the names stand in a leaf with two levels of branches over it
+    deep = SaveUnder(Names(UsualPage())) else {
+        Stopped => throw "stopped"
+        IoError e => throw "{e}"
+        Damaged d => throw d.Why
+    }
+
+    check(deep == 4)
+}

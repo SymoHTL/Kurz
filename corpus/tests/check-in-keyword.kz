@@ -1,0 +1,52 @@
+// expect: throws check-failed at 38
+// | test "a number" ... FAILED (seed 0)
+// |     check-failed "n == 0x2 + 1_000 (3 == 1002)" at tests/check-in-keyword.kz:38
+// | test "over lines" ... FAILED (seed 0)
+// |     check-failed "\"{n}-{tag}\" == \"3-\\tb\" && '\\t' == '-'" at tests/check-in-keyword.kz:42
+// | test "a name" ... FAILED (seed 0)
+// |     check-failed "count + n == 0b111 (5 == 7)" at tests/check-in-keyword.kz:47
+// | test "inside another" ... FAILED (seed 0)
+// |     check-failed "n < 0x10 (18 < 16)" at tests/check-in-keyword.kz:51
+// | 4 tests: 0 passed, 4 failed, 0 not run
+// command: test
+// allow: keywords
+// rules: J4, Y6
+
+// the text of a failed `check` in a template is the template's: each slot under its own name, a number and a string as they are written
+keyword same <int n> {
+    check n == 0x2 + 1_000
+}
+
+keyword tagged <int n> called <string tag> {
+    check "{n}-{tag}"   ==   "3-\tb" && // two lines
+        '\t' == '-'
+}
+
+keyword grown <name count> by <int n> {
+    check count + n == 0b111
+}
+
+keyword twice <int n> {
+    small n * 2
+}
+
+keyword small <int n> {
+    check n < 0x10
+}
+
+test "a number" {
+    same 3
+}
+
+test "over lines" {
+    tagged 3 called "a"
+}
+
+test "a name" {
+    total = 2
+    grown total by 3
+}
+
+test "inside another" {
+    twice 9
+}

@@ -1,0 +1,8 @@
+// expect: error type-mismatch at 8
+// rules: T33
+
+data KeyAttribute : Attribute
+
+data Tag<V>(V.FieldType<KeyAttribute> Key)
+
+data User([Key] Tag<User> Id)

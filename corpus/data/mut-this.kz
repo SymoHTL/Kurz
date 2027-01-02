@@ -1,0 +1,29 @@
+// expect: output
+// | 4
+// | 9
+// rules: M5, M7
+
+// a `mut` method of a `data` type hands its own value on with `mut this`, and a field of it with `mut this.N`
+data Cell(int N) {
+    void Turn(mut Cell other) {
+        other = Cell(4)
+    }
+
+    void Fill(mut int other) {
+        other = 9
+    }
+
+    pub mut void Renew() {
+        Turn(mut this)
+    }
+
+    pub mut void Write() {
+        Fill(mut this.N)
+    }
+}
+
+mut cell = Cell(1)
+cell.Renew()
+print(cell.N)
+cell.Write()
+print(cell.N)

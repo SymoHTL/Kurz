@@ -1,0 +1,14 @@
+// expect: error const-assert-failed at 14
+// rules: T33, T37
+
+data Table<K, V>(string Name)
+data User(string Name)
+data Order(long Number, User Buyer)
+data Shop(Table<int, User> Users, Table<long, Order> Orders)
+
+void Free<V>(V row) {
+    // a row of `Order` holds a `User`
+    const assert(Table.Uses.Count(t => t.V.Fields.Count(f => f.Is<V>()) > 0) == 0, "a table's rows hold a {V}")
+}
+
+Free(User("Ann"))

@@ -1,0 +1,13 @@
+// expect: error static-cycle at 6
+// rules: K20
+
+// a cycle that runs through functions is a cycle all the same: `Low` calls `Under`, which reads `High`, which calls `Over`
+class Bounds {
+    pub static int Low = Under(2)
+    pub static int High = Over(3)
+
+    static int Under(int n) => High / n
+    static int Over(int n) => Low * n
+}
+
+print(Bounds.Low)

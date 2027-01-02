@@ -1,0 +1,37 @@
+// expect: output
+// | any plain 3
+// | any plain 3
+// | list
+// | plain 1, other 4
+// | any other, other 4
+// | int
+// rules: F13
+
+string Of(int n) => "plain {n}"
+string Of<T>(T x) => "any"
+
+// picked on the text, where `x` is a `T` and no `int`
+string Both<T>(T x) => "{Of(x)} {Of(3)}"
+
+string Held(int n) => "plain {n}"
+string Held<T>(List<T> xs) => "list"
+string Listed<T>(T x) => Held([x])
+
+string Kind<T>(T x) => match T.Kind {
+    TypeKind.Int => "int"
+    else => "other"
+}
+
+string Told(int n) => "plain {n}"
+string Told<T>(T x) => "any {Kind(x)}"
+int Told(int a, int b) => a + b
+
+// `Told` can hand the type to a function that reads it, so each copy picks by its own type
+string Tell<T>(T x) => "{Told(x)}, other {Told(1, 3)}"
+
+print(Both(1))
+print(Both("a"))
+print(Listed(1))
+print(Tell(1))
+print(Tell("a"))
+print(Kind(3))

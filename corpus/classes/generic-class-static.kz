@@ -1,0 +1,12 @@
+// expect: output
+// | 3 3 3
+// rules: K18, T19
+
+// a `static` field whose type names no type parameter is one for every instance of the class, read by its name in a method
+class Shelf<T>(T First) {
+    pub static int Least = 3
+
+    pub int Lowest() => Least
+}
+
+print("{Shelf(4).Lowest()} {Shelf("a").Lowest()} {Shelf.Least}")

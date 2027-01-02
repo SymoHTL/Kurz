@@ -1,0 +1,27 @@
+// expect: output
+// | /double 6
+// | /square 9
+// | /neg -3
+// | 3
+// allow: keywords
+// rules: J12
+
+data Route(string Path, (int) => int Handler)
+
+keyword route <string path> to <(int) => int handler> into routes {
+    Route(path, handler)
+}
+
+route "/double" to x => x * 2
+
+List<Route> routes
+
+route "/square" to x => x * x
+route "/neg" to x => -x
+
+for r in routes {
+    h = r.Handler
+    print("{r.Path} {h(3)}")
+}
+
+print(routes.Count)

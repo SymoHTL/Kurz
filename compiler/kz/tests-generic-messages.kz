@@ -1,0 +1,103 @@
+// Tests of the messages of an actor with type parameters of their own (section 4, U1, U2, U12, T19), each verdict as the C# compiler's,
+// `not supported` among them.
+
+test "a message of an actor with type parameters of its own is called and sent, by the types its arguments give or the call writes (section 4, U2, U6, T19, T27)" {
+    program = "actor Worker(int start) \{\n    pub R Run<R: Crosses>((int) => R block) => block(start)\n    pub void Note<T: Crosses>(T x) => print(\"note \{start}\")\n}\nw = spawn Worker(3)\nprint(w.Run(n => n + 1))\nprint(w.Run<string>(n => \"\{n}!\"))\nsend w.Note(\"a\")\nw.Note(4)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"f.Worker.Run<int>.") && Writes(program, "@\"f.Worker.Run<string>.") && Writes(program, "@\"f.Worker.Note<string>.") && Writes(program, "@\"f.Worker.Note<int>."))
+    slow = "actor Slow \{\n    pub T Same<T: Crosses>(T x) => x\n    pub int Size<T: Crosses>(List<T> x, int more = 5) => x.Count + more\n}\nslow = spawn Slow()\n"
+    check(Verdict("{slow}print(\"\{slow.Size([1])} \{slow.Size([\"a\"], 1)} \{slow.Size(more: 2, x: [\"a\"])}\")\n") == "ok true")
+    check(Verdict("{slow}T Asked<T: Crosses>(Slow one, T x) => one.Same(x)\nprint(\"\{Asked(slow, 1)} \{Asked(slow, \"b\")}\")\n") == "ok true")
+    check(Verdict("{slow}Slow? Maybe(int n) => n > 0 ? spawn Slow() : null\nprint(Maybe(1)?.Same(\"a\") ?? \"none\")\nprint(slow.Same(slow) == slow)\n") == "ok true")
+    check(Attempting("{slow}print(attempt \{\n    slow.Same(1)\n} else \{\n    Crashed c => -1\n})\n") == "ok")
+    check(Verdict("{slow}send slow.Same(5)\n") == "6 send-result")
+    check(Verdict("{slow}print(slow.Size(1))\n") == "6 cannot-infer")
+    check(Verdict("{slow}print(slow.Same<int, int>(1))\n") == "6 syntax")
+    check(Verdict("{slow}print(slow.Same(nope))\n") == "6 unknown-name")
+    check(ErrorText("{slow}send slow.Same(5)\n").Contains("or have `Same` give nothing"))
+    // beside one of its name without type parameters
+    check(Verdict("actor Pick \{\n    pub string Of<T: Crosses>(T x) => \"own\"\n    pub string Of(string x) => \"plain\"\n}\np = spawn Pick()\nprint(\"\{p.Of(1)} \{p.Of(\"a\")} \{p.Of<string>(\"a\")}\")\n") == "ok true")
+}
+
+test "a `send` inside the actor to a private method with type parameters of its own runs the copy for its argument (U6, U9, T19)" {
+    program = "actor Store(int left) \{\n    mut int kept = 0\n\n    void Count<T>(T item) \{\n        kept = kept + left\n    }\n\n    pub int Kept() \{\n        send Count(\"a\")\n        return kept\n    }\n}\ns = spawn Store(5)\nprint(s.Kept())\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "  call void @\"f.Store.Count<string>."))
+    check(Writes(program.Replace("send Count(\"a\")", "send this.Count([1])"), "  call void @\"f.Store.Count<List<int>>."))
+    check(Verdict("actor Store \{\n    int Half<T>(T x) => 2\n    pub int Both<T: Crosses>(T x) => Half(x) + this.Half([x])\n}\ns = spawn Store()\nprint(s.Both(\"a\"))\nprint(s.Half(1))\n") == "7 not-visible")
+}
+
+test "a value of a message's type parameter crosses only where its limits name `Crosses`, and a function value crosses by what it captures (U1, U12, T19)" {
+    for member in ["pub int Count<R>(List<R> items) => items.Count", "pub R First<R>(int n, (int) => R f) => f(n)", "pub int Many<R>(Map<string, R> others) => others.Count", "pub string | R Any<R>(R x) => \"a\""] {
+        for head in ["actor Worker", "actor Worker<T: Crosses>(T held)"] {
+            check(Verdict("{head} \{\n    {member}\n}\nprint(1)\n") == "2 param-not-crossing")
+            check(Verdict("{head} \{\n    {member.Replace("<R>(", "<R: Crosses>(")}\n}\nprint(1)\n") == "ok true")
+        }
+    }
+
+    // what a function value takes and gives crosses with no call of it (F11)
+    check(Verdict("actor Store \{\n    pub int Go<R>((int) => R f) => 7\n}\nstore = spawn Store()\nprint(store.Go(n => \"a\{n}\"))\n") == "ok true")
+    check(Verdict("actor Box<T>(T held) \{\n    pub int Go((T) => int f) => f(held)\n}\nbox = spawn Box(4)\nprint(box.Go(n => n + 1))\n") == "ok true")
+    check(ErrorText("actor Desk \{\n    pub int Any<R>(R x) => 1\n}\nprint(1)\n").Contains("`x` of the message `Desk.Any` is a value of `R`, and `R` crosses into an actor only"))
+    check(ErrorText("actor Desk \{\n    pub int Any<R>(List<R> x) => 1\n}\nprint(1)\n").Contains("`x` of the message `Desk.Any` is `List<R>`, which holds a value of `R`"))
+    // E1: each message that does, and each place of one
+    check(AllErrors("actor Desk \{\n    pub int Many<R>(List<R> x) => 1\n    pub R Back<R>(R x) => x\n}\nactor Other \{\n    pub int Many<R>(R x) => 1\n}\nprint(1)\n") == "2 param-not-crossing, 3 param-not-crossing, 3 param-not-crossing, 6 param-not-crossing")
+    check(AllErrors("actor Box<T: Crosses>(T held) \{\n    pub int Many<R>(List<R> x) => 1\n    pub R Back<R>(R x) => x\n}\nprint(1)\n") == "2 param-not-crossing, 3 param-not-crossing, 3 param-not-crossing")
+    // a lambda in generic code crosses where each type parameter in the types of what it takes does
+    asked = "actor Desk \{\n    pub int Ask((int) => int work) => work(1)\n}\nclass Many(mut int N)\ndata Pair<A, B>(A One, B Two)\nint Size<P>(P v) => 1\n"
+    check(Verdict("{asked}int By<P: Crosses>(P v) => (spawn Desk()).Ask(n => Size(v) + n)\nprint(By(2))\n") == "ok true")
+    check(Verdict("{asked}int By<P>(P v) => (spawn Desk()).Ask(n => Size(v) + n)\nprint(By(2))\n") == "7 not supported")
+    check(Verdict("{asked}int By<P: Crosses>(P v, Many m) => (spawn Desk()).Ask(n => Size(v) + m.N + n)\nprint(By(2, Many(1)))\n") == "7 send-needs-word")
+    paired = "{asked}int By<P: Crosses, Q: Crosses>(P v, Q w) \{\n    pair = Pair(v, w)\n    work = (int n) => Size(pair) + n\n    return (spawn Desk()).Ask(work)\n}\nprint(By(2, \"a\"))\n"
+    check(Verdict(paired) == "ok true" && Verdict(paired.Replace("Q: Crosses", "Q")) == "10 not supported")
+    counts = "class Count(mut int N)\nactor Slow \{\n    pub int Same<T: Crosses>(T x) => 1\n}\nslow = spawn Slow()\n"
+    check(Verdict("{counts}print(slow.Same([Count(1)]))\n") == "6 type-mismatch")
+    check(Verdict("{counts}one = Count(1)\nprint(slow.Same(copy one))\n") == "7 type-mismatch")
+}
+
+test "the words of a message's arguments hold for one with type parameters of its own, whose errors name it without its types (U9, U12)" {
+    changed = "actor Slow \{\n    pub int Size<T: Crosses>(mut List<T> x) => x.Count\n}\nslow = spawn Slow()\nmut xs = [1]\nprint(slow.Size(mut xs))\n"
+    check(Verdict(changed) == "6 mut-in-message" && ErrorText(changed).Contains("`x` of `Slow.Size` is a `mut` parameter"))
+    check(Verdict("actor Slow \{\n    pub int Size<T: Crosses>(move List<T> x) => x.Count\n}\nslow = spawn Slow()\nxs = [1]\nprint(slow.Size(move xs))\nprint(slow.Size([\"a\"]))\n") == "7 move-at-call")
+    taken = "class Count(mut int N)\nactor Desk \{\n    pub int Take<T: Crosses>(T x, Count c) => c.N\n}\ndesk = spawn Desk()\none = Count(4)\nprint(desk.Take(\"a\", copy one))\n"
+    check(Verdict(taken) == "ok true" && Verdict(taken.Replace("copy one", "move one")) == "ok true" && Verdict(taken.Replace("copy one", "one")) == "7 send-needs-word")
+}
+
+test "a message with type parameters of its own can take a lambda, crash, read its type and name a larger one no further (T33, T34, U28, F12)" {
+    check(Verdict("data Gone\nactor Store \{\n    pub R | Gone Read<R: Crosses>(int n, (int) => R f) \{\n        if n == 0 \{\n            return Gone\n        }\n        return f(n)\n    }\n}\ns = spawn Store()\nprint(s.Read(0, n => \"a\{n}\") else \{ Gone => \"gone\" })\nprint(s.Read(2, n => n) else \{ Gone => -1 })\n") == "ok true")
+    kinds = "actor Desk \{\n    pub int Take<T: Crosses>(T x) => match T.Kind \{\n        TypeKind.String => 1\n    }\n}\ndesk = spawn Desk()\n"
+    check(Verdict("{kinds}print(desk.Take(\"a\"))\n") == "ok true" && Verdict("{kinds}print(desk.Take(4))\n") == "7 kind-not-read")
+    check(Verdict("actor Slow \{\n    pub void Grow<T: Crosses>(T x) \{\n        send Grow([x])\n    }\n}\ns = spawn Slow()\ns.Grow(1)\n") == "3 growing-type-argument")
+    divided = "actor Desk \{\n    pub int Div<T: Crosses>(T x, int n) => 10 / n\n}\ndesk = spawn Desk() on crash (c) \{\n    print(c.Place.Line)\n    restart\n}\nprint(desk.Div(\"a\", 5))\n"
+    check(StdVerdict(divided, CrashLibrary(), "Desk.Div<string>") == "ok")
+    check(Verdict("interface Shape \{\n    int Size(int x)\n}\nactor Slow : Shape \{\n    pub int Size<T: Crosses>(T x) => 1\n}\nprint(1)\n") == "4 missing-member")
+    check(Verdict("actor Slow \{\n    pub T Same<T: Crosses>(T x) => x\n    pub T Same<T: Crosses>(T x, int n) => x\n}\nprint(1)\n") == "ok true")
+    reading = "actor Box<T: Crosses>(T held) \{\n    pub int Sort<R: Crosses>(R x) => match R.Kind \{\n        TypeKind.Int => 1\n        else => 2\n    }\n}\nprint(1)\n"
+    check(Verdict(reading) == "2 not supported" && ErrorText(reading).Contains("the generic actor `Box`"))
+}
+
+test "a message with type parameters of its own that waits stands in a loop of waits, named with its types only where it reads them (U56, U57, T33)" {
+    left = "actor Left(Right other) \{\n    pub int Ask<T: Crosses>(T x) => BODY\n}\nactor Right \{\n    pub int Back() => 1\n    pub int Round(Left one) => one.Ask(ARGUMENT)\n}\nr = spawn Right()\nl = spawn Left(r)\nprint(r.Round(l))\n"
+    plain = left.Replace("BODY", "other.Back()").Replace("ARGUMENT", "1")
+    check(Verdict(plain) == "2 call-loop" && ErrorText(plain).Contains("`Right.Round` waits on `Left.Ask` (line 6), and `Left.Ask` waits on `Right.Back` (line 2)"))
+    read = left.Replace("BODY", "match T.Kind \{\n        TypeKind.Int => other.Back()\n        else => 0\n    }")
+    check(Verdict(read.Replace("ARGUMENT", "1")) == "3 call-loop" && ErrorText(read.Replace("ARGUMENT", "1")).Contains("`Right.Round` waits on `Left.Ask<int>` (line 9)"))
+    check(Verdict(read.Replace("ARGUMENT", "\"a\"")) == "ok true")
+    check(Verdict(left.Replace("BODY", "vouch other.Back()").Replace("ARGUMENT", "1")) == "ok true")
+    // a call back to the actor that waits for the answer, which hands itself along
+    check(Verdict("actor Asker \{\n    pub int Go(Helper h) => h.Back(this, \"a\")\n    pub int Own() => 7\n}\nactor Helper \{\n    pub int Back<T: Crosses>(Asker who, T x) => who.Own()\n}\nasker = spawn Asker()\nprint(asker.Go(spawn Helper()))\n") == "ok true")
+    check(Verdict("actor Left \{\n    pub R Ask<R: Crosses>((int) => R block) => block(1)\n    pub int Again() => 2\n}\none = spawn Left()\nprint(one.Ask(n => one.Again()))\n") == "6 call-loop")
+}
+
+test "what a message gives has its type for an argument that gives a type parameter one (T27, U4, U51)" {
+    two = "List<T> Two<T>(T x) => [x, x]\nactor Desk \{\n    pub int Ask() => 3\n    pub string? Maybe(int n) => n > 1 ? \"a\" : null\n    pub T Back<T: Crosses>(T x) => x\n    pub void Tell() => print(1)\n    int Own() => 4\n}\ndesk = spawn Desk()\n"
+    for value in ["desk.Ask()", "desk.Maybe(2)", "desk.Back(4)", "desk.Back(desk.Back(\"x\"))"] {
+        check(Verdict("{two}print(Two({value}))\n") == "ok true")
+    }
+
+    check(Verdict("{two}int got = Two(desk.Maybe(2))\nprint(got)\n") == "10 type-mismatch")
+    check(Verdict("{two}print(Two(desk.Own()))\n") == "10 not-visible")
+    check(Verdict("{two}print(Two(desk.Tell()))\n") == "10 syntax")
+    check(Verdict("actor Desk per node \{\n    pub int Ask() => 3\n    pub T Back<T: Crosses>(T x) => x\n}\nList<T> Two<T>(T x) => [x, x]\nprint(Two(Desk.Ask()))\nprint(Two(Desk.Back(2.5)))\n") == "ok true")
+    check(Verdict("actor Box<T: Crosses>(T held) \{\n    pub T Held() => held\n    pub R With<R: Crosses>((T) => R f) => f(held)\n}\nList<T> Two<T>(T x) => [x, x]\nbox = spawn Box(\"b\")\nprint(Two(box.Held()))\nprint(Two(box.With(s => s.Bytes.Count)))\n") == "ok true")
+}

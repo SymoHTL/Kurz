@@ -1,0 +1,13 @@
+// expect: error type-mismatch at 9
+// rules: T19
+
+data Point(int X, int Y)
+
+int Count<U: Crosses>(U item) => 1
+
+int Made<T>() => match T.Kind {
+    TypeKind.Data => Count(T.Make(f => 0))
+    else => 0
+}
+
+print(Made<Point>())

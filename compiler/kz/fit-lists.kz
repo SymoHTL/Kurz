@@ -1,0 +1,275 @@
+// F13: the list under a call that fits none of the functions of its name, as the C# checker's `ReportNoFit` and `WhyNot` write it: a line for
+// each function, as its declaration writes it, and why the call does not fit it.
+
+// A function that a call does not fit: its line, which puts it in the order of the file, its text with its place, and why.
+data Unfit(int Line, string Shown, string Why)
+
+// F13: the message of a call that fits none of `named`, the functions of a name or the forms of a class.
+string NoneFits(string named, List<Unfit> unfit) {
+    lines = from u in unfit order by u.Line select "  {u.Shown}: {u.Why}"
+    return "the call fits none of {named} (F13):\n{string.Join("\n", lines)}"
+}
+
+// F13: the functions that the arguments were weighed against (FitBy), each with why it does not fit.
+List<Unfit> | Fail UnfitOf(Emit e, Call c, List<Function> among, int skip, List<Weighed> given) {
+    mut unfit = List<Unfit>()
+    for f in among {
+        why = WhyUnfit(e, c, f, skip, given)
+        unfit.Add(UnfitAs(e, f, skip, why))
+    }
+
+    return unfit
+}
+
+// A function of the list: a constructor by its class's name alone, and so a form of the library's, another function with the line it stands on.
+Unfit UnfitAs(Emit e, Function f, int skip, string why) {
+    shown = "`{SignatureShown(e, f, skip)}`"
+    return Unfit(f.Line, IsConstructor(f) || IsLibraryForm(f) ? shown : "{shown} at {Lined(e.Files, f.Line)}", why)
+}
+
+// Whether a function is a form of one of the library's that the compiler builds, which stands on no line of the program.
+bool IsLibraryForm(Function f) => f.Declared < 0
+
+// F13, T19, T27: a generic function that was left out before the arguments were weighed, since they or the call give its type parameters no types or
+// ones past a limit: what is said of `the type arguments` of a call of one function is said of its own here. `types` are those a call gives `f`.
+Unfit UnmetBy(Emit e, Function f, List<string> types, int skip, Fail x) {
+    said = "the type arguments are neither"
+    why = x.Text.StartsWith(said) ? "its type arguments are neither{After(x.Text, said.Bytes.Count)}" : x.Text
+    return Unfit(f.Line, "`{SignatureWith(e, f, types, skip)}` at {Lined(e.Files, f.Line)}", why)
+}
+
+// F13: why a function does not fit a call: its parameters do not find the arguments (D11), or the first argument whose type does not fit, and where
+// each fits by its type, the lambda whose body fits no function type there (ByBodies).
+string | Fail WhyUnfit(Emit e, Call c, Function f, int skip, List<Weighed> given) {
+    placing = Matched(c.Line, c.Args, f.Params, skip) else {
+        Fail x => return x.Text
+    }
+
+    mut lambda = -1
+    for k in 0..<given.Count {
+        p = f.Params[placing.Places[k]]
+        fits = FitsAt(e, given[k], p.Type)
+        if given[k].Lambda >= 0 {
+            if !fits {
+                return "argument {k + 1}, a lambda, does not fit {Article(p.Type)} (F11)"
+            }
+
+            lambda = lambda < 0 ? k : lambda
+            continue
+        }
+
+        own = LandsAs(e, given[k], p.Type)
+        if !fits {
+            only = LiteralAlone(Unmarked(c.Args[k])) ? ", the literal's own type for the pick (F14)," : ""
+            return "argument {k + 1} is {Article(own)}{only} where {Article(p.Type)} is required: {WhyOther(e, own, p.Type)}"
+        }
+
+        if p.Mut && !TakesItsType(given[k]) && given[k].Own != p.Type {
+            return "argument {k + 1}, {Article(own)}, is no variable of the type `{Written(p.Type)}` that a `mut` parameter writes back into (M7)"
+        }
+    }
+
+    return lambda < 0 ? "" : "argument {lambda + 1}, a lambda, does not fit {Article(f.Params[placing.Places[lambda]].Type)} (F11)"
+}
+
+// T1, T7, T23, T29, N2: what keeps a value of a type from the other one, with the rule, as the C# compiler's `Types.MismatchId` tells them apart.
+string WhyOther(Emit e, Type from, Type to) {
+    if IsNullable(e, from) && !IsNullable(e, to) && Assignable(e, NonNull(e, from), to) {
+        return "a nullable value without a check (N2)"
+    }
+
+    if IsInteger(from) && IsInteger(to) {
+        return Width(to) < Width(from) ? "a narrowing conversion (T7)" : "a type of the other signedness (T23)"
+    }
+
+    return TimeWidens(to, from) ? "a narrowing conversion (T29)" : "a value of another type (T1)"
+}
+
+// F14: whether an argument is made of literals alone, whose type the pick takes from themselves, as the C# checker's `IsLiteralOnly` asks.
+bool LiteralAlone(Expr x) => match x {
+    Num => true
+    Truth => true
+    Letter => true
+    Str => true
+    Unary u => LiteralAlone(u.Operand)
+    Infix b => b.Op != "??" && LiteralAlone(b.Left) && LiteralAlone(b.Right)
+    else => false
+}
+
+// F13: a function as its declaration writes it, `void Show(int n, int b = 0)`, one that a call gives types with its type parameters, `T First<T>(List<T> items)`:
+// a `static` method of a generic type has those of the type (D16), but for a call on the type's own text, and a method with its own stands on the type
+// whose value it is called on.
+string SignatureShown(Emit e, Function f, int skip) {
+    if !f.Id.Contains(".") {
+        if !f.Id.EndsWith(">") || !e.GenericAt.ContainsKey(Stem(f.Id)) {
+            return SignatureWith(e, f, List<string>(), skip)
+        }
+
+        g = e.Generics[e.GenericAt[Stem(f.Id)] ?? 0]
+        return SignatureWith(e, g.Of, g.Types, skip)
+    }
+
+    if IsStatic(f) && OwnerOf(f).EndsWith(">") && !IsConstructor(f) {
+        g = e.Generics[TemplateOf(e, f)]
+        onText = After(OwnerOf(f), Stem(OwnerOf(f)).Bytes.Count) == "<{string.Join(", ", g.Types)}>"
+        return SignatureWith(e, g.Of, onText ? List<string>() : g.Types, skip)
+    }
+
+    at = MemberName(f).EndsWith(">") ? OwnNamed(e, Unnumbered("{OwnerOf(f)}.{Stem(MemberName(f))}"), f.Line) : -1
+    return at < 0 ? SignatureWith(e, f, List<string>(), skip) : SignatureWith(e, e.Functions[at], OwnTypes(e.Generics[TemplateOf(e, e.Functions[at])]), skip)
+}
+
+// The name of a function as its declaration writes it: `To` of `Ref<int>.To`, `First` of `First<int>`.
+string NameAlone(string id) => Unnumbered(Stem(id.Contains(".") ? After(id, DeclaredUnder(id).Bytes.Count + 1) : id))
+
+// The name by which a message calls a method: `Ref.To` of `Ref<int>.To`.
+string MethodNamed(string id) => "{Stem(DeclaredUnder(id))}.{NameAlone(id)}"
+
+string SignatureWith(Emit e, Function f, List<string> types, int skip) {
+    mut params = List<string>()
+    for i in skip..<f.Params.Count {
+        p = f.Params[i]
+        params.Add("{(p.Mut ? "mut " : "")}{Written(p.Type)} {p.Id}{(p.Defaulted ? " = {DefaultShown(e, p)}" : "")}")
+    }
+
+    taken = string.Join(", ", params)
+    return IsConstructor(f) ? "{f.Id.Split(".new ")[0]}({taken})" : "{Written(f.Type)} {NameAlone(f.Id)}{(types.Count == 0 ? "" : "<{string.Join(", ", types)}>")}({taken})"
+}
+
+// F12: a parameter's default as its declaration writes it, `...` for a form that a message does not write.
+string DefaultShown(Emit e, Param p) {
+    if !IsPlainDefault(p.Default) {
+        return "..."
+    }
+
+    for tokens in TokensAt(e, p.Line) {
+        for i in 1..<tokens.Count {
+            if tokens[i].Line == p.Line && IsSign(tokens[i], "=") && tokens[i - 1].Text == p.Id {
+                return Spaced(tokens, i + 1, DefaultEnd(tokens, i + 1))
+            }
+        }
+    }
+
+    return "..."
+}
+
+// The place behind a default's last token: the `,` or the `)` after it.
+int DefaultEnd(List<Token> tokens, int from) {
+    mut depth = 0
+    mut at = from
+    while at < tokens.Count && (depth > 0 || (!IsSign(tokens[at], ",") && !IsSign(tokens[at], ")"))) {
+        depth = depth + (IsSign(tokens[at], "(") ? 1 : 0) - (IsSign(tokens[at], ")") ? 1 : 0)
+        at = at + 1
+    }
+
+    return at
+}
+
+// L7, L16: whether a message writes a default: a literal without an escape in it, a name, and the operators over them.
+bool IsPlainDefault(Expr x) => match x {
+    Num => true
+    Truth => true
+    Name => true
+    Letter l => QuotedText(PointText(l.Point), "'") != ""
+    Str s => QuotedText(s.Value, "\"") != ""
+    Unary u => IsPlainDefault(u.Operand)
+    Infix b => IsPlainDefault(b.Left) && IsPlainDefault(b.Right)
+    else => false
+}
+
+// ---- the forms of a member of the library (F13) --------------------------------------------------------------------------------------
+
+// F13: the error of a call that fits no form of a member of the library, whose forms the compiler builds, each in the words of the C# checker's
+// `Form`. `args` are the arguments as the call writes them, and `given` is what each of them weighs.
+Fail NoForm(Emit e, int line, string name, List<string> forms, List<Expr> args, List<Weighed> given) {
+    call = Call(line, name, args)
+    mut unfit = List<Unfit>()
+    for k in 0..<forms.Count {
+        why = WhyNoForm(e, call, FormRead(forms[k], line), forms[k].Contains("<T>("), given) else {
+            Fail x => return x
+        }
+        unfit.Add(Unfit(k, "`{forms[k]}`", why))
+    }
+
+    return Fail(line, "argument-mismatch", NoneFits("the forms of `{name}`", unfit))
+}
+
+// What the values of a call's arguments weigh, each by its type.
+List<Weighed> WeighedBy(List<Value> given) => from v in given select Weighed(v.Type, NoType(), -1, false, List<Expr>(), List<Weighed>())
+
+// T27, F13: why a call does not fit a form. The type parameter of a `generic` one, which is no type of the program named `T`, stands for the type of the argument there, or for the type of its
+// items where the form writes `List<T>`; an argument that is no list gives it none.
+string | Fail WhyNoForm(Emit e, Call c, Function form, bool generic, List<Weighed> given) {
+    placing = Matched(c.Line, c.Args, form.Params, 0) else {
+        Fail x => return x.Text
+    }
+
+    mut params = form.Params
+    for k in 0..<given.Count {
+        at = placing.Places[k]
+        written = generic ? TypeName(params[at].Type) : ""
+        if written == "List<T>" && !IsList(given[k].Own) {
+            return "its type arguments are neither written nor inferable from the arguments: argument {k + 1} is {Article(given[k].Own)} where a `List<T>` is required, and gives `T` nothing (T27)"
+        }
+
+        if written == "T" || written == "List<T>" {
+            params[at] = params[at] with { Type = given[k].Own }
+        }
+    }
+
+    return WhyUnfit(e, c, form with { Params = params }, 0, given)
+}
+
+// A form's text read back: `string Replace(char oldChar, string newValue)` with its two parameters.
+Function FormRead(string form, int line) {
+    inside = After(form, form.Split("(")[0].Bytes.Count + 1)
+    mut params = List<Param>()
+    for part in TypeParts(inside.Substring(0, inside.Bytes.Count - 1)) {
+        words = part.Split(" ")
+        if words.Count > 1 {
+            name = words[words.Count - 1]
+            params.Add(Param(line, WordType(part.Substring(0, part.Bytes.Count - name.Bytes.Count - 1)), name, false))
+        }
+    }
+
+    return Function(line, NoType(), "", params, Block(List<Stmt>()), true, false)
+}
+
+// X9: the forms of `IndexOf` of a list: an item, and a run of them.
+List<string> RunForms(Type list, Type item) => ["int? IndexOf({Written(item)} item)", "int? IndexOf({Written(list)} value)"]
+
+// X6: the forms of `string.Join`.
+List<string> JoinForms() => ["string Join<T>(string separator, List<T> values)", "string Join<T>(char separator, List<T> values)"]
+
+List<string> ConnectForms() => ["TcpStream | IoError Connect(string address)", "TcpStream | IoError Connect(string address, duration timeout)"]
+
+// X1, X3 to X5: the forms of a member of a string that has more than one.
+List<string> TextForms(string id) {
+    if id == "Trim" || id == "TrimStart" || id == "TrimEnd" {
+        return ["string {id}()", "string {id}(char trimChar)"]
+    }
+
+    if id == "Replace" {
+        return ["string Replace(string oldValue, string newValue)", "string Replace(char oldChar, string newValue)", "string Replace(char oldChar, char newChar)"]
+    }
+
+    if id == "Split" {
+        return ["List<string> Split(string separator)", "List<string> Split(char separator)"]
+    }
+
+    gives = id == "IndexOf" ? "int?" : "bool"
+    return ["{gives} {id}(string value)", "{gives} {id}(char value)"]
+}
+
+// X15: the forms of a member of a builder that has more than one.
+List<string> BuilderForms(string id) => match id {
+    "TextBuilder" => ["TextBuilder()", "TextBuilder(int capacity)", "TextBuilder(string value)"]
+    "Append" => ["void Append<T>(T value)", "void Append(char value, int repeatCount)"]
+    "AppendLine" => ["void AppendLine()", "void AppendLine<T>(T value)"]
+    "AppendJoin" => ["void AppendJoin<T>(string separator, List<T> values)", "void AppendJoin<T>(char separator, List<T> values)"]
+    "Insert" => ["void Insert<T>(int index, T value)", "void Insert(int index, string value, int count)"]
+    "ToString" => ["string ToString()", "string ToString(int startIndex, int length)"]
+    else => [
+        "void Replace(string oldValue, string newValue)", "void Replace(char oldChar, string newValue)", "void Replace(char oldChar, char newChar)",
+        "void Replace(string oldValue, string newValue, int startIndex, int count)", "void Replace(char oldChar, char newChar, int startIndex, int count)"]
+}

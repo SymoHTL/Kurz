@@ -1,0 +1,745 @@
+// ---- a keyword's use as an expression (chapter 21, J11) --------------------------------------------------------------------
+
+// ---- the parser's part --------------------------------------------------------------------------------------------------------
+
+// J11: whether a use of the keyword starts at the place, where an expression stands: before it an operator, a `=`, a `=>`, an opening bracket,
+// a `,`, a word an expression follows, or (`nested`) what stands before an expression slot of another use (TakesNext), and after it what may
+// start its pattern, or, for an empty pattern, what an expression goes on or ends with (EndsBare). A word in the parentheses of a declaration
+// or a lambda is a name.
+bool UseStarts(List<Token> tokens, int at, bool bare, bool nested) {
+    before = tokens[at - 1]
+    if before.Kind == Tk.Word && !nested && !Has(["return", "in", "if", "while", "match", "throw", "select", "where", "by", "when", "copy", "move", "break", "check", "advance", "within", "on", "take", "skip", "any", "all", "sum", "min", "max", "average"], before.Text) {
+        return false
+    }
+
+    compares = IsSign(before, "<") || IsSign(before, ">")
+    if compares && !nested && (bare || IsSign(tokens[at + 1], "(")) && (IsSign(before, "<") ? TypesReach(tokens, at, 1) : TypesReach(tokens, at - 1, -1)) {
+        return false // the word is a type's argument or, after one, the name of what is declared
+    }
+
+    // T40, F12: a side of a conditional and an argument given by its name, where a `?` may end a type before a name and a `:` a label
+    sided = IsSign(before, "?") || (IsSign(before, ":") && !OpensLabel(tokens, at - 2))
+    signs = ["=", "=>", "..", "..<", "(", "[", ",", "+", "-", "*", "/", "%", "==", "!=", "<=", ">=", "&&", "||", "??", "!", "&", "|", "^", "~", "<<", ">>", "+%", "-%", "*%"]
+    if before.Kind != Tk.Word && !compares && !sided && !nested && !Has(signs, before.Text) && !IsCompound(before) {
+        return false
+    }
+
+    if IsWord(before, "return") && Ends(tokens[at + 1]) && !bare {
+        return false
+    }
+
+    if InParameters(tokens, at) {
+        return false
+    }
+
+    next = tokens[at + 1]
+    if bare {
+        return EndsBare(before, next)
+    }
+
+    return IsSign(next, "\{") || (!Ends(next) && next.Line == tokens[at].Line && MayStart(next))
+}
+
+// J11: whether the word of a keyword without a pattern stands as a value between two tokens, by the one behind it: no `=`, no `=>` and no bracket of a call
+// or an index; no `:` of an argument's name behind a `(` or a `,`; and behind a `?`, which may end a type before a name, a sign that goes on
+// inside the conditional.
+bool EndsBare(Token before, Token next) {
+    if IsSign(before, "?") {
+        return (next.Kind == Tk.Sign || next.Kind == Tk.Glued) && !Has(["=", "(", "[", "\{", "=>", "?.", ",", ")"], next.Text)
+    }
+
+    if IsSign(next, ":") {
+        return !IsSign(before, "(") && !IsSign(before, ",")
+    }
+
+    return Ends(next) || next.Kind == Tk.Word || ((next.Kind == Tk.Sign || next.Kind == Tk.Glued) && !Has(["=", "(", "[", "=>", "?."], next.Text))
+}
+
+// C12: whether the token is a name that starts its statement, before the `:` of a label.
+bool OpensLabel(List<Token> tokens, int at) {
+    if at < 0 || tokens[at].Kind != Tk.Word {
+        return false
+    }
+
+    return at == 0 || Ends(tokens[at - 1]) || IsSign(tokens[at - 1], "\{") || IsSign(tokens[at - 1], "}") || IsSign(tokens[at - 1], "=")
+}
+
+// Whether the parentheses around the place are those of a declaration or a lambda, which a `{` or a `=>` follows. Before those of a declaration
+// stands its name or the `>` of its type parameters: `for i in 0..(use { ... }) {` declares nothing.
+bool InParameters(List<Token> tokens, int at) {
+    mut depth = 0
+    for i in at + 1..<tokens.Count {
+        t = tokens[i]
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+        }
+
+        if depth < 0 {
+            if !IsSign(t, ")") || i + 1 == tokens.Count {
+                return false
+            }
+
+            // a parameter stands behind its type, a use behind the bracket, a `,` or an operator
+            return IsSign(tokens[i + 1], "=>") || (IsSign(tokens[i + 1], "\{") && !IsSign(tokens[at - 1], "(") && !IsSign(tokens[at - 1], ",") && DeclaresAround(tokens, at))
+        }
+    }
+
+    return false
+}
+
+// Whether the bracket that opens around the place stands behind a name or a `>`, as the one of a declaration does, at the start of a line, as a
+// constructor, or with a type, `void` or a word of one before it: `match F(use) {` calls.
+bool DeclaresAround(List<Token> tokens, int at) {
+    mut depth = 0
+    mut k = at - 1
+    while k > 0 && depth >= 0 {
+        t = tokens[k]
+        if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth + 1
+        } else if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+            depth = depth - 1
+        }
+
+        k = k - 1
+    }
+
+    before = tokens[k]
+    if IsSign(before, ">") {
+        return EndsType(tokens, k)
+    }
+    if before.Kind != Tk.Word || Has(["if", "while", "in", "match", "return", "throw"], before.Text) {
+        return false
+    }
+
+    if k == 0 || Ends(tokens[k - 1]) || IsSign(tokens[k - 1], "\{") || IsSign(tokens[k - 1], "}") {
+        return true
+    }
+
+    typed = tokens[k - 1]
+    return (typed.Kind == Tk.Word && !Has(["if", "while", "in", "match", "return", "throw"], typed.Text)) || EndsType(tokens, k - 1) || IsSign(typed, "?") || IsSign(typed, "]") || IsSign(typed, ")")
+}
+
+// Whether the `>` or the `*` at the place ends a type, or the type parameters of a declaration, and is no comparison and no product: a `>` closes a `<`
+// behind a name, with types alone between them, and before a `*` stands a type that a statement or a declaration starts with.
+bool EndsType(List<Token> tokens, int at) {
+    if IsSign(tokens[at], "*") {
+        mut k = at
+        while k > 0 && IsSign(tokens[k], "*") {
+            k = k - 1
+        }
+
+        if IsSign(tokens[k], ">") {
+            return EndsType(tokens, k)
+        }
+
+        while k > 1 && IsSign(tokens[k - 1], ".") {
+            k = k - 2
+        }
+
+        return tokens[k].Kind == Tk.Word && (k == 0 || Ends(tokens[k - 1]) || IsSign(tokens[k - 1], "\{") || IsSign(tokens[k - 1], "}") || Has(["pub", "prot", "internal", "static", "mut", "pure", "virtual", "override"], tokens[k - 1].Text))
+    }
+
+    mut depth = 0
+    mut k = at
+    while k > 0 && IsSign(tokens[at], ">") {
+        t = tokens[k]
+        if IsSign(t, ">") {
+            depth = depth + 1
+        } else if IsSign(t, "<") {
+            depth = depth - 1
+            if depth == 0 {
+                return tokens[k - 1].Kind == Tk.Word
+            }
+        } else if t.Kind != Tk.Word && !Has([",", ".", "?", "*", "|", "(", ")", "=>", "=", "[", "]"], t.Text) {
+            return false
+        }
+
+        k = k - 1
+    }
+
+    return false
+}
+
+// J11: a use of the keyword at the cursor as an expression, which ends where its pattern does. `keyword-place` where its template ends in no
+// expression.
+Expr | Fail ParseValuedUse(Cursor c, Keyword k) {
+    line = Peek(c).Line
+    ended = EndedUse(c, k, 0)
+    match ended {
+        Gives g => return g.Value
+        else => return Fail(line, "keyword-place", "`{k.Word}` cannot stand as an expression: its template ends in no expression (J11)")
+    }
+}
+
+// ---- a use in a hole of a string ----------------------------------------------------------------------------------------------
+
+// The tokens of a hole in parentheses, so that a sign stands before a use that opens it (UseStarts).
+List<Token> | Fail Enclosed(Bytes text, int line) {
+    mut tokens = [Token(Tk.Sign, "(", line)]
+    tokens.AddRange(Lex(text, line))
+    tokens.Insert(tokens.Count - 1, Token(Tk.Sign, ")", line))
+    return tokens
+}
+
+// Y26: the tokens of a hole as the file writes them, each at its place in the file, where the templates the hole's uses fill have theirs.
+List<Token> | Fail EnclosedAt(HoleTexts written, int file, int line) {
+    mut tokens = Enclosed(written.Text, line)
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        tokens[i] = t.At < 0 ? t : t with { At = t.At + written.Base - file }
+    }
+
+    return tokens
+}
+
+// L6: whether a part of a string literal is a hole with the word of a keyword of the file in it, or in a string in it.
+bool HoldsKeyword(Keywords words, Part p) {
+    if !p.Hole {
+        return false
+    }
+
+    tokens = Lex(p.Text, p.Line) else {
+        Fail => return false
+    }
+    held = WordsOf(tokens) else {
+        Fail => return false
+    }
+    return from w in held any words.At.ContainsKey(w)
+}
+
+// J11, L6: a string literal with a use of a keyword in a hole. The tree keeps a hole as its source, which is read again where no keyword is known
+// (ParseHole), so the string is written as a use of a keyword with a slot for each such hole: the value of the hole stands in a variable of its own, and
+// the string holds its name. The text of the holes before it is made first, in one more variable, so that they are read and shown in their order.
+Expr | Fail TextOfUses(Cursor c, int line, List<Part> quoted) {
+    written = PartsWritten(c)
+    mut front = List<Stmt>()
+    mut parts = List<Part>()
+    for i in 0..<quoted.Count {
+        p = quoted[i]
+        if !HoldsKeyword(c.Words, p) {
+            parts.Add(p.Hole ? ParsedHole(c, p, i, written) : p)
+            continue
+        }
+
+        if from q in parts any q.Hole {
+            before = Fresh(c.Words, "text")
+            front.Add(SlotFor(c, before, Interp(line, parts), p.Line))
+            parts = [Part(true, before.Bytes, false, "", p.Line)]
+        }
+
+        value = HoleOfUse(c, p, i, PlaceWritten(c, written, i))
+        held = Fresh(c.Words, "hole")
+        front.Add(SlotFor(c, held, value, p.Line))
+        parts.Add(p with { Text = held.Bytes })
+    }
+
+    slots = Expansion(line, Block(front), List<string>(), List<string>(), List<string>(), front.Count, List<string>(), false, List<SlotCall>())
+    return KeywordValue(line, slots, Interp(line, parts), Fresh(c.Words, StringOfUses()))
+}
+
+// The name of a string that TextOfUses wrote, before its number.
+string StringOfUses() => "string"
+
+bool IsTextOfUses(Expr x) => match x {
+    KeywordValue v => v.Id.StartsWith("{StringOfUses()}_")
+    else => false
+}
+
+// The variable of a slot (MatchUse), which nothing calls unused.
+Stmt SlotFor(Cursor c, string id, Expr value, int line) {
+    c.Words.Fixed["slot {id}"] = line
+    return Declare(line, false, NoType(), id, value, true)
+}
+
+// The expression of a hole with a use in it, the part `number` of the string, read with the keywords of the file and what stands around the string; its texts
+// count at the place `written` (Y26).
+Expr | Fail HoleOfUse(Cursor c, Part p, int number, HoleTexts? written) {
+    inner = Cursor(Enclosed(p.Text, p.Line), 1, p.Line, false, c.Labels, 0, c.Words, c.Deep, c.Fills, c.Given, c.Owned, c.Deciding, c.Nested, Query: c.Query)
+    words = c.Words
+    around = words.Hole
+    words.Hole = HolePlace(c, p, number)
+    if written != null {
+        inner.Written = EnclosedAt(written, words.Base, p.Line)
+    }
+
+    value = ParseExpr(inner)
+    words.Hole = around
+    if !IsSign(Peek(inner), ")") || PeekAt(inner, 1).Kind != Tk.End {
+        return Fail(p.Line, "syntax", "an interpolation holds one expression; found {FoundText(Peek(inner))}")
+    }
+
+    return value
+}
+
+// J11: the use of the keyword at the cursor, an expression (`place` 0), a statement of an arm of `else` (1) or the last one of a template read
+// at its declaration (2), as the value its own template ends in, or as the statement it is: where that ends in none, and at a declaration in a
+// call or another statement (Stood). A `break` or a `continue` leaves the block of a use that is a statement alone. What follows the read of
+// the use is a function of its own, off the path the uses nest through (ParseStatement).
+Stmt | Fail EndedUse(Cursor c, Keyword k, int place) {
+    line = Peek(c).Line
+    around = JumpsAround(c)
+    return EndOfUse(c, k, place, line, around, FillKeyword(c, k, true))
+}
+
+// The mark of a `break` or a `continue` that leaves the block of the use around the one at the cursor, taken off while that one is read.
+int JumpsAround(Cursor c) {
+    around = c.Words.Fixed["jump out"] ?? 0
+    c.Words.Fixed["jump out"] = 0
+    return around
+}
+
+Stmt | Fail EndOfUse(Cursor c, Keyword k, int place, int line, int around, Expansion filled) {
+    jump = c.Words.Fixed["jump out"] ?? 0
+    c.Words.Fixed["jump out"] = around
+    if k.Into != "" {
+        return place == 0 ? NoEntryAsValue(line, k) : NoEntryHere(line, k)
+    }
+
+    if place == 2 && filled.Names.Count > 0 && !HasBlockSlot(k) {
+        return DeclaresElsewhere(c, line, k.Word, filled.Names[0])
+    }
+    items = filled.Body.Items
+    if items.Count == 0 {
+        return filled
+    }
+
+    match items[items.Count - 1] {
+        Gives g => {
+            value = KeywordValue(line, Expansion(line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given, filled.Names, false, filled.Calls, Template: filled.Template, Word: filled.Word), g.Value, Fresh(c.Words, "use"), g.Counted)
+            more = place == 1 && !IsSign(PeekAt(c, NewlinesAt(c, 0)), "}")
+            if place == 2 || (jump > 0 && (more || (place == 1 && IsPrinting(g.Value)))) {
+                stood = Stood(value, line)
+                if !EndsInValue(stood) {
+                    return stood
+                }
+            }
+
+            return Gives(line, value, false)
+        }
+        else => return filled
+    }
+}
+
+// Whether a statement ends in a value nothing takes (Stood).
+bool EndsInValue(Stmt s) => match s {
+    Gives => true
+    Expansion x => x.Body.Items.Count > 0 && EndsInValue(x.Body.Items[x.Body.Items.Count - 1])
+    else => false
+}
+
+// Whether a use whose template can end in a value starts a statement at the cursor: one of a keyword of the file, or `retry`.
+bool StartsUse(Cursor c) => StartsFileWord(c) || (IsWord(Peek(c), "retry") && StartsStd(c))
+
+// J11, O5: a use as a statement of an arm that may give a value: the value its template ends in, which the arm gives where the use is its last
+// statement and one is wanted, and which is the statement it is elsewhere (Stood), or the statement where the template ends in no value.
+Stmt | Fail ArmUse(Cursor c) {
+    used = EndedUse(c, WordUsed(c), 1)
+    if IsSign(Peek(c), ";") {
+        return Fail(Peek(c).Line, "semicolon", "a `;` ends the statement (L5)")
+    }
+
+    if !Ends(Peek(c)) && !IsSign(Peek(c), "}") {
+        return NoMatch(c, "the line goes on after its pattern")
+    }
+
+    return used
+}
+
+// J11, C9: an arm of a `match` used as a value that a use of a keyword opens, with what follows the use, as the expression it is; where the use is the
+// whole arm and its template ends in no expression, the arm is the block the use is as a statement, which gives no value.
+Expr | Fail UseArm(Cursor c, int line) {
+    word = Peek(c).Text
+    read = ParseExpr(c) else {
+        Fail f => {
+            if f.Id == "keyword-place" && f.Text.StartsWith("`{word}` ") && (Ends(Peek(c)) || IsSign(Peek(c), "}")) {
+                return Fail(line, "syntax", "an arm of a `match` used as a value is an expression (C9)")
+            }
+
+            return f
+        }
+    }
+    return read
+}
+
+// The statements but the last.
+List<Stmt> Front(List<Stmt> items) {
+    mut front = List<Stmt>()
+    for i in 0..<items.Count - 1 {
+        front.Add(items[i])
+    }
+
+    return front
+}
+
+// J11: a statement of a template, read at its declaration (`mode` 0), at a use as a statement (1) or at one as an expression (2), or at the
+// declaration of one whose uses add to a list (3), whose calls are values too: the last,
+// where it is an expression, is the value the template gives, and a call in the first two, whose value it drops, the statement it is anywhere.
+// A use goes on at once, out of the large frame of LastStatement (ParseStatement, EndsInUse).
+Stmt | Fail TemplateStatement(Cursor c, int mode) {
+    if !IsLast(c) || (mode == 1 && Peek(c).Kind == Tk.Word && c.Words.At.ContainsKey(Peek(c).Text)) {
+        return ParseStatement(c)
+    }
+
+    return LastStatement(c, mode)
+}
+
+// Whether the statement of a template is its last and starts with a use of another keyword, where the template is one that gives a value: TemplateBlock reads
+// it by EndingUse at once, so that the templates nested inside one another do not hold the frame of TemplateStatement (issue K958).
+bool EndsInUse(Cursor c, int mode) => (mode == 0 || mode == 2) && IsLast(c) && StartsUse(c)
+
+// J11: the use of another keyword a template ends in: the value that one's template ends in, or the statement it is, as EndedUse reads one,
+// which would be one more frame of the path the templates nest through.
+Stmt | Fail EndingUse(Cursor c, int mode) {
+    k = WordUsed(c)
+    line = Peek(c).Line
+    around = JumpsAround(c)
+    return EndsAlone(c, k, mode == 0 ? 2 : 0, line, around, FillKeyword(c, k, true))
+}
+
+Stmt | Fail EndsAlone(Cursor c, Keyword k, int place, int line, int around, Expansion filled) {
+    used = EndOfUse(c, k, place, line, around, filled)
+    if !Ends(Peek(c)) {
+        return Unsupported(line, "a keyword whose template ends in an expression that starts with a use of another")
+    }
+
+    return used
+}
+
+Stmt | Fail LastStatement(Cursor c, int mode) {
+    first = Peek(c)
+    if mode > 2 && StartsUse(c) {
+        return Unsupported(first.Line, "a use as an expression of a keyword whose template ends in a use of another")
+    }
+
+    labelled = IsName(first) && IsSign(PeekAt(c, 1), ":")
+    tried = mode == 2 && IsWord(first, "attempt") && IsSign(PeekAt(c, 1), "\{")
+    if (!tried && StartsStatement(c, first)) || !IsExpression(c, mode == 2) || (labelled && !StartsLoop(c, 2)) {
+        return ParseStatement(c)
+    }
+
+    from = c.Pos
+    last = c.Last
+    if mode >= 2 && (IsWord(first, "print") || IsWord(first, "eprint")) {
+        mut parts = List<Expr>()
+        printed = ParseStatement(c)
+        match printed {
+            Print p => {
+                if mode == 2 {
+                    parts.Add(p.Value) // the statement it is where the use gives no value (Stood)
+                }
+            }
+            else => parts = List<Expr>()
+        }
+        return Gives(first.Line, Call(first.Line, mode == 2 ? first.Text : "print", parts), false)
+    }
+
+    x = ParseAssigned(c)
+    if mode < 2 && IsStatement(x) {
+        c.Pos = from
+        c.Last = last
+        return ParseStatement(c)
+    }
+
+    ValueMet(c, from)
+    return Gives(first.Line, x, mode == 1)
+}
+
+// Whether the statement at the cursor is the last of its template.
+bool IsLast(Cursor c) {
+    mut depth = 0
+    mut over = false
+    for i in c.Pos..<c.Tokens.Count {
+        t = c.Tokens[i]
+        if depth == 0 && Ends(t) {
+            over = true
+        } else if over {
+            return false
+        } else if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+        }
+    }
+
+    return true
+}
+
+// Whether the last statement of a template, at the cursor, holds no `=` and no `+=` (M12), no `;` and, but where the use is an expression, `handles`, no `else`
+// outside its brackets.
+bool IsExpression(Cursor c, bool handles) {
+    mut depth = 0
+    for i in c.Pos..<c.Tokens.Count {
+        t = c.Tokens[i]
+        if depth == 0 && (IsWrite(t) || IsSign(t, ";") || (!handles && IsWord(t, "else"))) {
+            return false
+        }
+
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+        }
+    }
+
+    return true
+}
+
+// Whether the token starts a statement that is no expression: a word of one, a block slot or a keyword of the file.
+bool StartsStatement(Cursor c, Token t) {
+    if IsSign(t, "\{") || OpensBelow(c) { // C13
+        return true
+    }
+
+    if t.Kind != Tk.Word {
+        return false
+    }
+
+    return c.Fills.ContainsKey(t.Text) || c.Words.At.ContainsKey(t.Text) || Has(["if", "while", "for", "return", "break", "continue", "throw", "match", "mut", "weak", "raw", "asm", "naked", "use", "extern", "check", "advance", "test", "keyword", "enum", "flags", "data", "class", "interface", "closed", "union", "pub", "internal", "static", "thread", "void", "attempt", "parallel", "every", "retry", "within", "send"], t.Text)
+}
+
+// Whether an expression is a statement too, a call, a `loop` or a query that changes rows (Q9).
+bool IsStatement(Expr x) {
+    mut found = false
+    match x {
+        Call k => found = !k.Callee.StartsWith("[")
+        Endless => found = true
+        KeywordValue v => found = ChangesRows(v)
+        else => found = false
+    }
+
+    return found
+}
+
+// ---- the emitter's part -------------------------------------------------------------------------------------------------------
+
+// J11: the value a template ends in where nothing takes it: read at the declaration, so that its errors stand there, and `syntax` at a use as
+// a statement, as any value on its own where a statement stands (`Used`), after the value's own errors (F5, E4).
+void | Fail EmitGives(Emit e, Gives g) {
+    if IsNullName(g.Value) {
+        return Fail(g.Line, "type-mismatch", NoTypeOfNull())
+    }
+
+    word = NoMeaning(g.Value)
+    if word != "" {
+        return Fail(g.Line, "syntax", MeansNothing(word))
+    }
+
+    match g.Value {
+        Call k => {
+            if k.Callee == "= " {
+                Evaluate(e, k.Args[0], NoType())
+                return Fail(g.Line, "assign-immutable", "a path that is assigned starts at a `mut` variable (M4)")
+            }
+        }
+        else => { }
+    }
+
+    value = Evaluate(e, g.Value, NoType())
+    if value.Type == VoidType() && !g.Used {
+        return Fail(g.Line, "keyword-place", "a keyword whose uses add to a list has a template that ends in a call with no value (J11, J12)")
+    }
+
+    if g.Used {
+        return Fail(g.Line, "syntax", "a statement is a declaration, an assignment, a call or a statement form; a value on its own is none (F5, E4)")
+    }
+}
+
+string MeansNothing(string word) => "`{word}` has no meaning on a variable (V2, V4)"
+
+// V2, V4: the word before a declaration of a variable that means nothing there, read as a call of the word and a space with the variable and its
+// value (StatedByWord), or "".
+string NoMeaning(Expr x) => match x {
+    Call k => k.Callee == "static " || k.Callee == "pub " ? k.Callee.TrimEnd() : ""
+    else => ""
+}
+
+// J7: the error of a use whose template reads a name slot: `unknown-name` where the name the use gives names nothing, once, at the use, and
+// what SlotsKept says of a use inside its template. Another one may be the template's, at its line there, or the use's.
+Fail ErrorOfUse(Emit e, Expansion x, Fail f) {
+    if f.Text.StartsWith(ChangedByTemplate()) {
+        return f
+    }
+
+    for id in x.Reads {
+        if f.Id == "unknown-name" && f.Line == x.Line && f.Text.Contains("`{id}`") && NamesNothing(e, id) {
+            return f
+        }
+    }
+
+    return Unsupported(x.Line, "a use of a keyword whose template reads a name slot, with an error in it")
+}
+
+// V10: whether the name is no variable, no field in reach, no function and no type of the file.
+bool NamesNothing(Emit e, string id) => Find(e, id) < 0 && InReach(e, id) < 0 && FindFunction(e, id) < 0 && !e.RecordAt.ContainsKey(id)
+
+// J7, M5: before the code of a use runs: `syntax` where a method the template calls through a name slot it reads changes the value it is
+// called on, at the line where the template writes the call, as the C# checker's `ChangedThroughSlot` finds it.
+void | Fail SlotsKept(Emit e, Expansion x) {
+    for c in x.Calls {
+        mut Expr place = Name(x.Line, c.Slot)
+        if c.Path.Count == 0 && NamesPerNode(e, place) {
+            // U51: a message to the one actor of a `per node` declaration, which changes no value
+            continue
+        }
+        mut unsure = MayBeNull(e, place)
+        for id in c.Path {
+            place = Member(x.Line, place, id)
+            unsure = unsure || MayBeNull(e, place)
+        }
+
+        type = StepOf(e, place).Type
+        if type == NoType() && !NamesNothing(e, c.Slot) {
+            return Unsupported(x.Line, "a use whose template calls a member of what a name slot names, whose type this compiler does not find before the call")
+        }
+
+        if type != NoType() && ChangesValue(e, type, c.Member) {
+            if unsure {
+                // N2: `nullable-unchecked` at the use, or the template's error where the template tests the value itself
+                return Unsupported(x.Line, "a use whose template changes a value that may be `null` through a name slot")
+            }
+
+            return Fail(c.Line, "syntax", "{ChangedByTemplate()}: `{c.Member}` changes what it is called on, as the use at {Lined(e.Files, x.Line)} shows, and the name slot is no variable of the template (J7, M5)")
+        }
+    }
+}
+
+string ChangedByTemplate() => "the template changes the value a use names"
+
+// M5: whether the method changes the value of the type it is called on; one of a class assigns the instance's fields and changes no value (K7).
+bool ChangesValue(Emit e, Type type, string id) {
+    if IsList(type) {
+        return IsChange(id) || IsSort(id)
+    }
+
+    if IsMap(type) {
+        return id == "Remove" || id == "Clear"
+    }
+
+    if IsHasher(type) {
+        return IsHasherChange(id)
+    }
+
+    if type == BuilderType() {
+        return IsBuilderChange(id)
+    }
+
+    return MutMethod(e, type, id)
+}
+
+// J11, J4: a use as an expression, a block of its own scope whose last statement gives the value, a loose value of the region around it.
+Value | Fail EmitValued(Emit e, KeywordValue v, Type want, SideCases cases) {
+    if IsQueryValue(v) {
+        return QueryValue(e, v, want)
+    }
+
+    if v.Use.Reads.Count > 0 {
+        SlotsKept(e, v.Use)
+        read = ValueOfUse(e, v, want, cases) else {
+            Fail f => return ErrorOfUse(e, v.Use, f)
+        }
+
+        return read
+    }
+
+    return ValueOfUse(e, v, want, cases)
+}
+
+Value | Fail ValueOfUse(Emit e, KeywordValue v, Type want, SideCases cases) {
+    NamesFree(e, v.Use)
+    ReadsNoVariable(e, v.Use)
+    flow = FlowOf(v.Use.Body, false)
+    if flow == 2 {
+        return Unsupported(v.Line, "a use of a keyword as an expression whose statements may end before its value (F3)")
+    }
+
+    gone = e.Gone
+    exit = e.Exit
+    again = e.Again
+    stated = e.Stated
+    whole = e.Whole
+    bare = e.Bare
+    types = e.Bound
+    kept = e.Kept
+    within = e.Within
+    BindTypes(e, v.Use)
+    e.Whole = false
+    Counts(e, v.Use.Template)
+    Push(e)
+    if !IsFirst(stated, v.Id) {
+        // M7: what its statement evaluated before it may hold what its statements change, as with an arm inside an expression (ArmChange)
+        e.Within = AroundArm(e)
+        e.Kept = e.Depth
+    }
+
+    EmitBlock(e, v.Use.Body, "", "")
+    // F3, N3: the value after statements that end is code no path reaches, as what follows it in its statement (EndsInUse)
+    e.Gone = Unreached(gone, flow)
+    At(e, v.Line)
+    e.Exit = ""
+    e.Again = ""
+    e.Stated = v.Last
+    Enter(e)
+    Counts(e, v.Counted)
+    if IsPrinting(v.Last) {
+        return Fail(v.Line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    value = Owned(e, SideGiven(e, v.Last, want, cases))
+    if value.Type == VoidType() && cases != SideCases.Gather {
+        return Fail(v.Line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if CanKeep(e, value.Type) {
+        return Unsupported(v.Line, "a use of a keyword whose value can hold a function")
+    }
+
+    slot = NewSlot(e, Ir(value.Type))
+    Line(e, "  store {Ir(value.Type)} {value.Ir}, ptr {slot}")
+    Alloca(e, LeaveBranch(e, value.Type, false))
+    Pop(e)
+    e.Gone = gone
+    e.Exit = exit
+    e.Again = again
+    e.Stated = stated
+    e.Whole = whole
+    e.Bare = bare
+    e.Kept = kept
+    e.Within = within
+    e.Bound = types
+    return Loose(e, Value(value.Type, Got(e, "load {Ir(value.Type)}, ptr {slot}"), false))
+}
+
+// Whether an expression is the call of `print` a template ends in (TemplateStatement).
+bool IsPrinting(Expr x) {
+    mut found = false
+    match x {
+        Call c => found = c.Callee == "print" || c.Callee == "eprint"
+        else => found = false
+    }
+
+    return found
+}
+
+// Whether the use is what the expression a statement evaluates (StatedBy) reads first: alone, on the left of operators, before a member, or
+// the value it assigns.
+bool IsFirst(Expr stated, string id) {
+    mut found = false
+    match stated {
+        KeywordValue v => found = v.Id == id
+        Unary u => found = IsFirst(u.Operand, id)
+        Member m => found = IsFirst(m.Target, id)
+        Either c => found = IsFirst(c.Condition, id)
+        Infix b => {
+            if b.Op == "=" {
+                found = IsFirst(b.Right, id)
+            } else {
+                found = IsFirst(b.Left, id)
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}

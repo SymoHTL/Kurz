@@ -1,0 +1,51 @@
+// expect: output
+// | CallTimeout
+// | HangUp 1
+// | Interrupt 2
+// | HangUp
+// allow: raw native
+// system: linux
+// rules: S37, U46
+
+extern "C" {
+    int getpid()
+    int kill(int pid, int number)
+}
+
+void Raise(int number) {
+    raw {
+        kill(getpid(), number)
+    }
+}
+
+actor Sender {
+    pub void After(duration time, int number) {
+        Environment.Sleep(time)
+        Raise(number)
+    }
+}
+
+// the first call takes the signals over, here one that its bound ends, so that a signal ends the program no more
+attempt {
+    within 1ms {
+        print(Environment.NextSignal())
+    }
+} else {
+    Crashed c => print(c.Reason.Kind)
+}
+
+// a signal that comes while no call waits is kept for the next one, and several of one kind are one
+Raise(1)
+Raise(1)
+first = Environment.NextSignal()
+print("{first} {first.Number}")
+
+// so this call finds no second `HangUp`, and waits for the signal of `Sender`
+sender = spawn Sender()
+send sender.After(20ms, 2)
+second = Environment.NextSignal()
+print("{second} {second.Number}")
+
+// a kind that a call took comes again
+send sender.After(20ms, 1)
+print(Environment.NextSignal())

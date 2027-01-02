@@ -1,0 +1,38 @@
+// expect: output
+// | [Line { Count = 2, Label = Tea, Left = 9 }]
+// | [OldLine { Name = Cup, Count = 1 }]
+// | Dog { Name = Rex }
+// | unknown case: $ at 1
+// | missing field: $[0].Count at 8
+// rules: H15
+
+// a type as a release wrote it, and as the release after it has it: a field renamed, moved, and one added with a default
+data OldLine([DataId(Number: 1)] string Name, [DataId(Number: 2)] int Count)
+
+data Line([DataId(Number: 2)] int Count, [DataId(Number: 1)] string Label, [DataId(Number: 3)] int Left = 9)
+
+data Cat([DataId(Number: 1)] int Lives)
+
+data Dog([DataId(Number: 1)] string Name)
+
+data Fish([DataId(Number: 1)] bool Wet)
+
+union OldPet([DataId(Number: 1)] Cat, [DataId(Number: 2)] Dog)
+
+union Pet([DataId(Number: 3)] Fish, [DataId(Number: 2)] Dog, [DataId(Number: 1)] Cat)
+
+data Name([DataId(Number: 1)] string Text)
+
+string Shown<T>(Bytes bytes) => match Binary.Read<T>(bytes) {
+    BinaryError e => e.Text()
+    Invalid => "invalid"
+    T read => "{read}"
+}
+
+print(Shown<List<Line>>(Binary.Write([OldLine("Tea", 2)])))
+print(Shown<List<OldLine>>(Binary.Write([Line(1, "Cup", 4)])))
+Pet dog = Dog("Rex")
+Pet fish = Fish(true)
+print(Shown<OldPet>(Binary.Write(dog)))
+print(Shown<OldPet>(Binary.Write(fish)))
+print(Shown<List<OldLine>>(Binary.Write([Name("Ann")])))

@@ -1,0 +1,12 @@
+// expect: error changed-while-held at 7
+// rules: D16, M7
+
+int Left(Map<string, int> loans, int? taken) => loans.Count + (taken ?? 0)
+
+data Shelf(Map<string, int> Loans) {
+    pub mut int Back(string title) => Left(Loans, Loans.Remove(title))
+}
+
+mut shelf = Shelf(Map<string, int>())
+left = shelf.Back("Emma")
+print(left)

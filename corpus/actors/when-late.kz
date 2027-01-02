@@ -1,0 +1,47 @@
+// expect: output
+// | CallTimeout
+// | CallTimeout
+// | 2 left
+// rules: U49, U68
+
+// a call whose bound ran out while its condition did not hold never runs: the items that come after it stay on the shelf
+actor Shelf {
+    mut List<int> items = []
+
+    pub int Take() when items.Count > 0 {
+        first = items[0]
+        items.RemoveAt(0)
+        return first
+    }
+
+    pub void Put(int item) {
+        items.Add(item)
+    }
+
+    pub int Count() => items.Count
+}
+
+actor Buyer(Shelf shelf) {
+    pub string Try() {
+        item = attempt { shelf.Take() within 20ms } else {
+            Crashed c => return "{c.Reason.Kind}"
+        }
+
+        return "got {item}"
+    }
+}
+
+// while it sleeps, something is left to run, so that the wait of the top-level code is no `deadlock`
+actor Sleeper {
+    pub void Nap() => Environment.Sleep(5s)
+}
+
+sleeper = spawn Sleeper()
+send sleeper.Nap()
+shelf = spawn Shelf()
+buyer = spawn Buyer(shelf)
+print(buyer.Try())
+print(buyer.Try())
+shelf.Put(1)
+shelf.Put(2)
+print("{shelf.Count()} left")

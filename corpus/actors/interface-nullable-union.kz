@@ -1,0 +1,36 @@
+// expect: output
+// | count 2
+// | none
+// | count 2
+// | count 3
+// rules: U1, D9
+
+// a reference stands for the interface that is a case of a named union, and goes where that union is nullable too: into a variable, a field and a result
+interface Shown {
+    string Text()
+}
+
+actor Counter(int Count) : Shown {
+    pub string Text() => "count {Count}"
+}
+
+union Item(Shown, int)
+
+data Row(Item? First, Item? Second)
+
+Item? Pick(Counter counter) => counter
+
+string Said(Item? item) {
+    if item == null {
+        return "none"
+    }
+    return "{item}"
+}
+
+two = spawn Counter(2)
+Item? held = two
+print(Said(held))
+row = Row(null, two)
+print(Said(row.First))
+print(Said(row.Second))
+print(Said(Pick(spawn Counter(3))))

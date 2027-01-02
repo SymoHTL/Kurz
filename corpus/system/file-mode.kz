@@ -1,0 +1,37 @@
+// expect: output
+// | UserWrite | UserRead
+// | UserExecute | UserWrite | UserRead
+// | hello
+// | 448 448
+// | None
+// system: linux
+// rules: S39
+
+void | IoError | ExitError Modes() {
+    File.WriteAll("greet", "#!/bin/sh\necho hello\n".Bytes)
+    File.SetUnixFileMode("greet", UnixFileMode.UserRead | UnixFileMode.UserWrite)
+    print(File.GetUnixFileMode("greet"))
+
+    // a script the owner may run, and nobody else
+    File.SetUnixFileMode("greet", File.GetUnixFileMode("greet") | UnixFileMode.UserExecute)
+    print(File.GetUnixFileMode("greet"))
+    print(string.FromUtf8Lossy(Command.New("./greet").Output().Stdout).Trim())
+
+    // both calls go where a link leads, and take a folder too
+    Directory.Create("keys")
+    Directory.CreateSymbolicLink("to-keys", "keys")
+    File.SetUnixFileMode("to-keys", File.GetUnixFileMode("greet"))
+    print("{File.GetUnixFileMode("keys").Number} {File.GetUnixFileMode("to-keys").Number}")
+    File.SetUnixFileMode("greet", UnixFileMode.None)
+    print(File.GetUnixFileMode("greet"))
+    for path in ["greet", "to-keys"] {
+        File.Delete(path)
+    }
+
+    Directory.Delete("keys")
+}
+
+Modes() else {
+    IoError e => print(e)
+    ExitError e => print(e.Program)
+}

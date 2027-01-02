@@ -1,0 +1,488 @@
+// ---- the query in place of a call of C#'s ------------------------------------------------------------------------------------------------------
+
+// V10, Q1: the error of a call of a member of a list or a parallel view, with the query that does its work in the help line, in the names the call
+// has, where the member is one of C#'s names for a query (section 12), as the C# checker's `QueryInstead` writes it. The query is written from the
+// tokens of the call's line, as SourcesOf writes a path.
+Fail WithQuery(Emit e, Call c, bool view, Fail f) {
+    member = After(c.Callee, c.Callee.StartsWith("?") ? 2 : 1).Split("<")[0]
+    if !IsQueryName(member, c.Args.Count - 1, view) {
+        return f
+    }
+
+    mut names = List<string>()
+    for a in c.Args {
+        names.AddRange(FoldersIn(e, WithoutName(a)))
+    }
+
+    target = TokensOf(OutOfFolder(TreeText(e, c.Args[0])), c.Line)
+    lists = TokensAt(e, c.Line)
+    names = InUsed(lists, names)
+    for all in lists {
+        query = InsteadIn(e, c, member, WithoutPaths(all, names), target, names)
+        if query != "" {
+            return f with { Text = WithHelp(f.Text, "write `{query}`") }
+        }
+    }
+
+    return f
+}
+
+// F9: the names of folders in an argument of a call or in its list, those of a lambda's body among them (OfFolders).
+List<string> FoldersIn(Emit e, Expr x) {
+    mut names = OfFolders(TreeText(e, x))
+    for s in BodyStatements(x) {
+        match s {
+            Return r => names.AddRange(FoldersIn(e, r.Value))
+            Run r => names.AddRange(FoldersIn(e, r.Target))
+            Print p => names.AddRange(FoldersIn(e, p.Value))
+            else => return names
+        }
+    }
+
+    return names
+}
+
+// The statements of a lambda, none for another expression.
+List<Stmt> BodyStatements(Expr x) => match x {
+    Lambda l => l.Body
+    else => List<Stmt>()
+}
+
+// Whether a query does what C# calls by this name with that many arguments.
+bool IsQueryName(string member, int count, bool view) {
+    if Has(["Where", "Select", "OrderBy", "OrderByDescending", "Sum", "Min", "Max", "Average", "All", "Any", "Aggregate", "First", "Last", "FirstOrDefault", "LastOrDefault", "GroupBy"], member) {
+        return true
+    }
+
+    return (member == "Count" && (count > 0 || view)) || (member == "Distinct" && count == 0) || (Has(["Take", "Skip"], member) && count == 1) || (member == "ToList" && count == 0 && view) || (member == "ForEach" && !view)
+}
+
+// The query in place of the first call of the member on its line among the tokens, those of a string's holes with them, whose target is written as
+// `target`, the tokens of what the tree holds, none for a form that no help line writes; or the empty string.
+string InsteadIn(Emit e, Call c, string member, List<Token> tokens, List<Token> target, List<string> names) {
+    for i in 0..<tokens.Count {
+        if tokens[i].Kind == Tk.Template && tokens[i].Line == c.Line {
+            found = InsteadIn(e, c, member, WithoutPaths(HolesIn(tokens[i]), names), target, names)
+            if found != "" {
+                return found
+            }
+        }
+
+        open = GivenFrom(tokens, i)
+        if i == 0 || tokens[i].Line != c.Line || !IsWord(tokens[i], member) || !(IsSign(tokens[i - 1], ".") || IsSign(tokens[i - 1], "?.")) || !IsSign(tokens[open], "(") {
+            continue
+        }
+
+        from = TargetStart(tokens, i - 1)
+        bare = WithoutPair(tokens, Stretch(from, i - 1))
+        if target.Count == 0 || EndWritten(tokens, bare.From, target) == bare.To {
+            return QueryAt(e, c, member, tokens, from, i, open)
+        }
+    }
+
+    return ""
+}
+
+// The place behind the member at `at` and the type arguments a call of it writes: that of the parenthesis of its arguments.
+int GivenFrom(List<Token> tokens, int at) {
+    mut deep = 0
+    mut i = at + 1
+    while i + 1 < tokens.Count && (deep > 0 || IsSign(tokens[i], "<")) {
+        deep = IsSign(tokens[i], "<") ? deep + 1 : IsSign(tokens[i], ">") ? deep - 1 : deep
+        i = i + 1
+    }
+
+    return i < tokens.Count ? i : at
+}
+
+// The place behind the type arguments that begin at `at`, `<int, string>` before a parenthesis or a `.`, or `at` where none do: an operator holds a
+// gap on both sides or on none, and what stands between two of them is no list of types.
+int PastTypes(List<Token> tokens, int at) {
+    if at == 0 || !IsSign(tokens[at], "<") || tokens[at].Gap || tokens[at - 1].Kind != Tk.Word {
+        return at
+    }
+
+    mut deep = 0
+    mut i = at
+    while i + 1 < tokens.Count {
+        deep = IsSign(tokens[i], "<") ? deep + 1 : IsSign(tokens[i], ">") ? deep - 1 : deep
+        if deep == 0 {
+            next = tokens[i + 1]
+            return !next.Gap && (IsSign(next, "(") || IsSign(next, ".")) ? i + 1 : at
+        }
+
+        if !(tokens[i].Kind == Tk.Word || tokens[i].Kind == Tk.Glued || Has(["<", ">", ",", ".", "?", "|", "*", "(", ")", "=>", "[", "]"], tokens[i].Text)) {
+            return at
+        }
+
+        i = i + 1
+    }
+
+    return at
+}
+
+// The tokens from the place `From` to the one before `To`.
+data Stretch(int From, int To)
+
+// The place where the value begins whose member the sign at `dot` reads: names and members, and the parentheses and brackets behind them.
+int TargetStart(List<Token> tokens, int dot) {
+    mut at = dot
+    while at > 0 {
+        mut i = at - 1
+        while i > 0 && (IsSign(tokens[i], ")") || IsSign(tokens[i], "]")) {
+            open = OpenOf(tokens, i)
+            callee = CalleeEnd(tokens, open)
+            if callee < 0 {
+                return open
+            }
+
+            i = callee
+        }
+
+        if i == 0 || !(IsSign(tokens[i - 1], ".") || IsSign(tokens[i - 1], "?.")) {
+            return i
+        }
+
+        at = i - 1
+    }
+
+    return at
+}
+
+// The place of the last token, its type arguments aside, of what the parenthesis or the bracket at `open` calls or indexes, or -1 where it begins a
+// value itself.
+int CalleeEnd(List<Token> tokens, int open) {
+    if open == 0 {
+        return -1
+    }
+
+    // N5: the `?` of a `?[`
+    mut i = open > 1 && IsSign(tokens[open], "[") && IsSign(tokens[open - 1], "?") && !tokens[open].Gap ? open - 2 : open - 1
+    if IsSign(tokens[i], ")") || IsSign(tokens[i], "]") {
+        return i
+    }
+
+    mut deep = 0
+    while i > 0 && !tokens[open].Gap && (deep > 0 || IsSign(tokens[i], ">")) {
+        deep = IsSign(tokens[i], ">") ? deep + 1 : IsSign(tokens[i], "<") ? deep - 1 : deep
+        i = i - 1
+    }
+
+    return tokens[i].Kind == Tk.Word && !tokens[i].Reserved && !tokens[open].Gap ? i : -1
+}
+
+// The place of the parenthesis or the bracket that the one at `close` closes.
+int OpenOf(List<Token> tokens, int close) {
+    mut deep = 0
+    mut i = close
+    while i > 0 {
+        deep = deep + Opens(tokens[i])
+        if deep == 0 {
+            return i
+        }
+
+        i = i - 1
+    }
+
+    return 0
+}
+
+// 1 for a token that opens parentheses, brackets or braces, -1 for one that closes them, else 0.
+int Opens(Token t) => IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") ? 1 : IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") ? -1 : 0
+
+// The piece without the parentheses around the whole of it.
+Stretch WithoutPair(List<Token> tokens, Stretch p) {
+    mut bare = p
+    while bare.To - bare.From > 2 && IsSign(tokens[bare.From], "(") && IsSign(tokens[bare.To - 1], ")") && OpenOf(tokens, bare.To - 1) == bare.From {
+        bare = Stretch(bare.From + 1, bare.To - 1)
+    }
+
+    return bare
+}
+
+// The arguments between the parenthesis at `open` and the one that closes it, each without the name before it (D11), and that one's place at last. A
+// comma between type arguments, `Map<int, string>()`, parts none.
+List<Stretch> GivenAt(List<Token> tokens, int open) {
+    mut given = List<Stretch>()
+    mut from = open + 1
+    mut deep = 1
+    mut i = open
+    while deep > 0 && i + 1 < tokens.Count {
+        i = PastTypes(tokens, i + 1)
+        deep = deep + Opens(tokens[i])
+        if (deep == 1 && IsSign(tokens[i], ",")) || deep == 0 {
+            named = from + 1 < i && tokens[from].Kind == Tk.Word && IsSign(tokens[from + 1], ":")
+            given.Add(Stretch(named ? from + 2 : from, i))
+            from = i + 1
+        }
+    }
+
+    return given
+}
+
+// Q1: the query, or for `ForEach` the loop, in place of the call whose target begins at `from`, whose member stands at `at` and whose arguments at
+// `open`, in parentheses where it is a part of a larger expression (IsPart) or reads a comma behind it as its own (BeforeComma); `...` stands for what
+// no help line writes, for the body of a function that takes not one row, for a function the call leaves out and for an argument a query has no place
+// for. Behind a `?.` or a `?[` (N5) the C# checker writes no source and reads the call as a part of its chain.
+string QueryAt(Emit e, Call c, string member, List<Token> tokens, int from, int at, int open) {
+    linked = IsLinked(tokens, from, at)
+    over = linked || TreeText(e, c.Args[0]) == "" ? "..." : Spaced(tokens, from, at - 1)
+    given = GivenAt(tokens, open)
+    count = c.Args.Count - 1
+    if count > 0 && given.Count != count {
+        return ""
+    }
+
+    mut row = FreeRow(e, member == "Aggregate" ? NamesTaken(c) : List<string>())
+    mut each = count == 0 && Has(["Sum", "Min", "Max", "Average"], member) ? row : "..."
+    function = GivenAs(c, 0, ["predicate", "selector", "keySelector", "action", "count"])
+    last = ArgumentIn(e, c, function, tokens, given)
+    if function > 0 {
+        of = WithoutPair(tokens, given[function - 1])
+        match WithoutName(c.Args[function]) {
+            Lambda l => {
+                row = l.Params.Count == 1 ? l.Params[0].Id : row
+                each = l.Params.Count == 1 ? BodyWritten(e, l, tokens, of) : "..."
+            }
+            Name n => each = n.Id == "null" || n.Id == "this" ? "..." : "{last}({row})"
+            Member m => each = "{last}({row})"
+            Call f => each = IsAsWritten(f) ? "{last}({row})" : "..."
+            else => each = "..."
+        }
+    }
+
+    word = member.ToLower()
+    if member == "ForEach" {
+        return "for {row} in {over} \{ {each} }"
+    }
+
+    mut clause = "{word} {each}"
+    if member == "OrderBy" {
+        clause = "order by {each}"
+    } else if member == "OrderByDescending" {
+        clause = "order by {each} descending"
+    } else if Has(["Sum", "Min", "Max", "Average"], member) && each.StartsWith("-") {
+        clause = "{word} ({each})" // Q8: `max -x` takes `x` from the largest row, since `max` may stand without a value
+    } else if member == "Aggregate" {
+        seed = count < 2 ? "" : "{ArgumentIn(e, c, GivenAs(c, 0, ["seed"]), tokens, given)}, "
+        clause = "aggregate {seed}{ArgumentIn(e, c, GivenAs(c, count < 2 ? 0 : 1, ["func"]), tokens, given)}"
+    } else if Has(["First", "Last", "Count", "FirstOrDefault", "LastOrDefault"], member) {
+        end = word.EndsWith("ordefault") ? string.FromUtf8Lossy(word.Bytes[0..<word.Bytes.Count - 9]) : word
+        clause = count == 0 ? end : "where {each} {end}"
+    } else if member == "Take" || member == "Skip" {
+        clause = "{word} {last}"
+    } else if member == "GroupBy" {
+        clause = "group by {each} select ..."
+    } else if member == "ToList" {
+        clause = "select {row}"
+    } else if count == 0 && (member == "Any" || member == "Distinct") {
+        clause = word
+    }
+
+    // Q8: `first` and `last` give `null` where C# gives the value its call names
+    otherwise = member.EndsWith("OrDefault") ? GivenAs(c, 1, ["defaultValue"]) : 0
+    more = count > (member == "Aggregate" || otherwise > 0 ? 2 : 1) && !clause.EndsWith("...") ? " ..." : ""
+    query = "from {row} in {over} {clause}{more}"
+    close = given[given.Count - 1].To
+    part = linked || IsPart(tokens, from, close)
+    if otherwise > 0 {
+        value = "({query}) ?? {ArgumentIn(e, c, otherwise, tokens, given)}"
+        return part ? "({value})" : value
+    }
+
+    takesComma = member == "OrderBy" || member == "OrderByDescending" || (member == "Aggregate" && count < 2)
+    return part || (takesComma && BeforeComma(tokens, from, close)) ? "({query})" : query
+}
+
+// The place of the argument that C# gives one of the names, or of the one at `at` where that has no name (D11), the call's target the first; else 0.
+int GivenAs(Call c, int at, List<string> names) {
+    for i in 1..<c.Args.Count {
+        if Has(names, ArgumentName(c.Args[i])) {
+            return i
+        }
+    }
+
+    return at + 1 < c.Args.Count && ArgumentName(c.Args[at + 1]) == "" ? at + 1 : 0
+}
+
+// The argument at the place as its source writes it, without its name and the parentheses around it, `...` for none.
+string ArgumentIn(Emit e, Call c, int at, List<Token> tokens, List<Stretch> given) => at == 0 ? "..." : WrittenIn(e, WithoutName(c.Args[at]), tokens, WithoutPair(tokens, given[at - 1]))
+
+// The names of the parameters of a call's lambdas, which a query beside them does not give to its row.
+List<string> NamesTaken(Call c) {
+    mut names = List<string>()
+    for a in c.Args {
+        match WithoutName(a) {
+            Lambda l => {
+                for p in l.Params {
+                    names.Add(p.Id)
+                }
+            }
+            else => {
+            }
+        }
+    }
+
+    return names
+}
+
+// Q1: whether the call from `from` to the parenthesis at `close` is an argument or an item with a comma behind it, which the keys of `order by` and the
+// function of `aggregate` would read as theirs.
+bool BeforeComma(List<Token> tokens, int from, int close) {
+    if from == 0 || !IsSign(tokens[close + 1], ",") {
+        return false
+    }
+
+    before = tokens[from - 1]
+    return before.Kind == Tk.Sign && Has(["(", "[", ",", "=", "=>"], before.Text) || (IsSign(before, ":") && !IsElse(tokens, from - 1))
+}
+
+// N5: whether a `?.` or a `?[` links the values from `from` to the member at `at`, outside the parentheses and brackets between them.
+bool IsLinked(List<Token> tokens, int from, int at) {
+    mut deep = 0
+    for i in from..<at {
+        if deep == 0 && (IsSign(tokens[i], "?.") || IsSign(tokens[i], "?")) {
+            return true
+        }
+
+        deep = deep + Opens(tokens[i])
+    }
+
+    return false
+}
+
+// A name for a row where the call gives none: the first of three that names no variable and none of `taken`.
+string FreeRow(Emit e, List<string> taken) {
+    for id in ["x", "item", "row"] {
+        if Find(e, id) < 0 && !Has(taken, id) {
+            return id
+        }
+    }
+
+    return "..."
+}
+
+Expr WithoutName(Expr x) {
+    match x {
+        Unary u => return u.Op.StartsWith(":") ? u.Operand : x
+        else => return x
+    }
+}
+
+// Whether the tree's call is one of the source, or an item, and no other form that the parser reads as a call.
+bool IsAsWritten(Call c) => c.Callee != "duration" && c.Callee != "copy " && c.Callee != "move " && (CallNames(c) || c.Callee == "()" || c.Callee == "[]" || c.Callee == "?[]" || c.Callee.StartsWith("[]at "))
+
+bool CallNames(Call c) {
+    name = c.Callee.StartsWith("?.") ? After(c.Callee, 2) : c.Callee.StartsWith(".") ? After(c.Callee, 1) : c.Callee
+    return IsPlainWord(name.Split("<")[0])
+}
+
+// An argument as its source writes it, a lambda by the names of its parameters and its body, `...` for a form that no help line writes.
+string WrittenIn(Emit e, Expr x, List<Token> tokens, Stretch at) {
+    match x {
+        Lambda l => {
+            if l.Braced {
+                return "..."
+            }
+
+            names = from p in l.Params select p.Id
+            return "({string.Join(", ", names)}) => {BodyWritten(e, l, tokens, WithoutPair(tokens, at))}"
+        }
+        else => return TreeText(e, x) == "" ? "..." : Spaced(tokens, at.From, at.To)
+    }
+}
+
+// The expression that is a lambda's body, whose tokens stand behind its first `=>`, as its source writes it, or `...`.
+string BodyWritten(Emit e, Lambda l, List<Token> tokens, Stretch at) {
+    mut arrow = at.From
+    while arrow < at.To && !IsSign(tokens[arrow], "=>") {
+        arrow = arrow + 1
+    }
+
+    if l.Braced || l.Body.Count != 1 || arrow == at.To {
+        return "..."
+    }
+
+    mut body = List<Expr>()
+    match l.Body[0] {
+        Return r => body.Add(r.Value)
+        Run r => body.Add(r.Target)
+        Print p => body.Add(p.Value)
+        else => return "..."
+    }
+
+    return WrittenIn(e, body[0], tokens, Stretch(arrow + 1, at.To))
+}
+
+// Q1: whether the call from `from` to the parenthesis at `close` is a part of a larger expression, in which a query stands in parentheses: an operand,
+// a condition or a side of a conditional, an end of a range, or what a member, an index, `with` or a call reads. An argument, an item, a key and a
+// hole end at a sign of their own.
+bool IsPart(List<Token> tokens, int from, int close) {
+    after = tokens[close + 1]
+    if IsWord(after, "with") || after.Kind == Tk.Glued || (after.Kind == Tk.Sign && !Has([")", "]", "\{", "}", ",", ":", "=", "=>"], after.Text)) {
+        return true
+    }
+
+    // L4: the line before goes on where it ends in an operator, and not where it ends a call, an item or a type
+    mut i = from - 1
+    while i > 0 && tokens[i].Kind == Tk.Newline {
+        i = i - 1
+    }
+
+    if i < 0 || (i < from - 1 && !GoesOn(tokens, from - 1)) {
+        return false
+    }
+
+    before = tokens[i]
+    return IsSign(before, ":") ? IsElse(tokens, i) : before.Kind == Tk.Sign && !Has(["(", "[", "\{", "}", ",", "=", "=>"], before.Text)
+}
+
+// L4: whether the line that ends at the newline at the place goes on, as one that ends in an operator does, and not one that ends a call, an item, a
+// type or a block.
+bool GoesOn(List<Token> tokens, int newline) {
+    mut i = newline
+    while i > 0 && tokens[i].Kind == Tk.Newline {
+        i = i - 1
+    }
+
+    return tokens[i].Kind == Tk.Sign && !Has([")", "]", "}", "\{", "?", ">"], tokens[i].Text)
+}
+
+// The place of the `<` of the type arguments that end at `at`, or `at` where none do (PastTypes).
+int BeforeTypes(List<Token> tokens, int at) {
+    mut i = at
+    while IsSign(tokens[at], ">") && i > 0 && tokens[i].Kind != Tk.Newline {
+        i = i - 1
+        if IsSign(tokens[i], "<") && PastTypes(tokens, i) == at + 1 {
+            return i
+        }
+    }
+
+    return at
+}
+
+// T40: whether the `:` at the place stands before the last side of a conditional, whose `?` is before it in the same parentheses.
+bool IsElse(List<Token> tokens, int colon) {
+    mut deep = 0
+    mut open = 1
+    mut i = colon - 1
+    while i >= 0 && tokens[i].Kind != Tk.End && (tokens[i].Kind != Tk.Newline || deep > 0 || GoesOn(tokens, i)) {
+        i = BeforeTypes(tokens, i)
+        deep = deep - Opens(tokens[i])
+        if deep < 0 || (deep == 0 && IsSign(tokens[i], ",")) {
+            return false
+        }
+
+        if deep == 0 {
+            open = IsSign(tokens[i], "?") ? open - 1 : IsSign(tokens[i], ":") ? open + 1 : open
+        }
+
+        if open == 0 {
+            return true
+        }
+
+        i = i - 1
+    }
+
+    return false
+}

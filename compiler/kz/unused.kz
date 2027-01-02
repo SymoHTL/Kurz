@@ -1,0 +1,297 @@
+// ---- a call whose value nobody takes (E9) -----------------------------------------------------------------------------------
+
+// E9: a call of the program that stands alone on a line, with or without an `else`: the unit of code it stands in, "" in the reading of generic code
+// that no copy runs and of a template at its declaration (UnitAlone), its line, and the name it calls, by which the copies of generic code and of a keyword's template give one lint.
+data LoneCall(string Unit, int Line, string Word)
+
+// E9: what the lint `unused-value` reads once all code is emitted. `Calls` holds the calls alone on a line, each a unit `lone k` of its own beside
+// the unit it stands in, and `Open` those whose statement is being emitted, the inner one last; `Runs` what each unit runs, each pair once
+// (`Known`); `Reaching` the units that do more than read and compute, by themselves, and `Throwing` those of the program that hold a `throw`;
+// `Valued` the calls that give a value, `Failing` those that pass a case on; `Keys` what a function of the runtime does, 1 for nothing that is
+// seen outside, 2 for a reach.
+//
+// The C# checker asks which instance a change stands in (F19), so that a call that changes an instance of its own making is warned at. This pass
+// counts every change of a field outside the instance's own constructor, and every call of a function value that no lambda is written for, as a
+// reach: it warns at fewer calls, and at none that the C# compiler does not warn at.
+class Loners(mut List<LoneCall> Calls, mut List<int> Open, mut List<Passage> Runs, mut Map<string, int> Known, mut Map<string, int> Reaching, mut Map<string, int> Throwing, mut Map<string, int> Valued, mut Map<string, int> Failing, mut Map<string, int> Keys)
+
+Loners NoLoners() => Loners(List<LoneCall>(), List<int>(), List<Passage>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>())
+
+Loners LonersNow(Loners a) => Loners(a.Calls, a.Open, a.Runs, a.Known, a.Reaching, a.Throwing, a.Valued, a.Failing, a.Keys)
+
+// The unit whose code is read for E9, "" where none is: in the reading of generic code that no copy runs, in that of a keyword's template at
+// its declaration, whose calls are the lint of each use (H5), and outside every unit.
+string UnitAlone(Emit e) {
+    if e.Drafting != "" || (e.CountAt["in template"] ?? 0) == 1 || (e.CountAt["in function"] ?? 0) == -2 {
+        return ""
+    }
+
+    return e.Graph.At
+}
+
+string LoneUnit(int k) => "lone {k}"
+
+// The statement at the line, the expression, a call of the name, is about to be emitted; the answer is what LoneClosed takes. One that moves a
+// variable takes it from the code around it. The `body` of a function or a lambda after its `=>` is no statement of its own, and no lint.
+int LoneOpened(Emit e, int line, Expr x, string word, bool body) {
+    a = e.Graph.Alone
+    before = a.Open.Count
+    if body || InStd(e.Files, line) {
+        return before
+    }
+
+    a.Open.Add(a.Calls.Count)
+    if MovesInside(x) {
+        a.Reaching[LoneUnit(a.Calls.Count)] = 1
+    }
+
+    a.Calls.Add(LoneCall(UnitAlone(e), line, word))
+    return before
+}
+
+void LoneClosed(Emit e, int before) {
+    a = e.Graph.Alone
+    while a.Open.Count > before {
+        a.Open.RemoveAt(a.Open.Count - 1)
+    }
+}
+
+// The call of the statement gives a value of the type, or an outcome, whose success is its first case (O2).
+void LoneGives(Emit e, Type type) {
+    a = e.Graph.Alone
+    if a.Open.Count == 0 || type == NoType() {
+        return
+    }
+
+    mut success = type
+    if IsUnnamed(e, type) && !IsNullable(e, type) {
+        success = CasesOf(e, type)[0]
+    }
+
+    if success != VoidType() {
+        a.Valued[LoneUnit(a.Open[a.Open.Count - 1])] = 1
+    }
+}
+
+// The code read does more than read and compute.
+void ReachesOut(Emit e) {
+    unit = UnitAlone(e)
+    if unit == "" {
+        return
+    }
+
+    a = e.Graph.Alone
+    a.Reaching[unit] = 1
+    for k in a.Open {
+        if a.Calls[k].Unit == unit {
+            a.Reaching[LoneUnit(k)] = 1
+        }
+    }
+}
+
+// The statement takes something from the code around it: it changes a variable, or keeps the build from taking a value out. So does a lambda
+// written in it.
+void LoneTakes(Emit e) {
+    a = e.Graph.Alone
+    for k in a.Open {
+        if a.Calls[k].Unit == e.Graph.At || e.Graph.At.StartsWith("lambda ") {
+            a.Reaching[LoneUnit(k)] = 1
+        }
+    }
+}
+
+// The statement leaves the code around it, by an arm of its `else`: what it is written for is that way out.
+void LoneLeaves(Emit e) {
+    a = e.Graph.Alone
+    for k in a.Open {
+        if a.Calls[k].Unit == e.Graph.At {
+            a.Reaching[LoneUnit(k)] = 1
+        }
+    }
+}
+
+// O2: the statement passes a case on to the caller of the code around it.
+void LoneFails(Emit e) {
+    a = e.Graph.Alone
+    for k in a.Open {
+        if a.Calls[k].Unit == e.Graph.At {
+            a.Failing[LoneUnit(k)] = 1
+        }
+    }
+}
+
+// O6: the code read holds a `throw`; one of the library is as an error of the runtime, which no text here names.
+void LoneThrows(Emit e, int line) {
+    unit = UnitAlone(e)
+    if unit != "" && !InStd(e.Files, line) {
+        a = e.Graph.Alone
+        a.Throwing[unit] = 1
+    }
+}
+
+// The code read runs the unit, or a function value where the unit is "" (Follow); with `runs` `false` it makes the lambda of the unit alone, which
+// throws nothing by that.
+void LoneRuns(Emit e, string to, bool runs = true) {
+    if to == "" {
+        ReachesOut(e)
+        return
+    }
+
+    from = UnitAlone(e)
+    if from == "" {
+        return
+    }
+
+    a = e.Graph.Alone
+    Ran(a, from, to, runs)
+    for k in a.Open {
+        if a.Calls[k].Unit == from {
+            Ran(a, LoneUnit(k), to, runs)
+        }
+    }
+}
+
+// T19: in generic code with its type arguments a call of a method can stand in the text as a call through a limit, which the C# checker reads as
+// one of each type that meets the limit. So each method of the name in a type over the method's own counts as run there too.
+void LoneAbove(Emit e, Function f) {
+    if !Copying(e) || !f.Id.Contains(".") || IsConstructor(f) || IsStatic(f) || UnitAlone(e) == "" {
+        return
+    }
+
+    owner = OwnerOf(f)
+    for r in e.Records {
+        if r.Id != owner && !e.Opaque.ContainsKey(r.Id) && e.RecordAt.ContainsKey(owner) && Inherits(e, RecordType(owner), RecordType(r.Id)) {
+            at = FindFunction(e, "{r.Id}.{MethodKey(f)}")
+            if at >= 0 {
+                LoneRuns(e, UnitOf(e.Functions[at]))
+            }
+        }
+    }
+}
+
+void Ran(Loners a, string from, string to, bool runs) {
+    key = "{from}\n{to}\n{runs}"
+    if !a.Known.ContainsKey(key) {
+        a.Known[key] = 1
+        a.Runs.Add(Passage(from, to, List<string>(), NoType(), runs, 0))
+    }
+}
+
+// The code read calls the function of the library or the runtime with the key (Fn).
+void LoneKey(Emit e, string key) {
+    a = e.Graph.Alone
+    mut does = a.Keys[key] ?? 0
+    if does == 0 {
+        does = Doing(key) == "" || OnlyAsks(key) ? 1 : 2
+        a.Keys[key] = does
+    }
+
+    if does == 2 {
+        ReachesOut(e)
+    }
+}
+
+// Whether the function asks something outside and leaves it as it was, or makes a `Command`, which runs nothing before one of its members does.
+bool OnlyAsks(string key) {
+    asking = ["rt.sys.MonotonicNow.", "rt.sys.Now.", "rt.sys.Cores.", "rt.sys.CurrentDirectory.", "rt.sys.ProcessPath.", "rt.sys.Variable.", "rt.sys.FileSize.", "rt.sys.FileExists.",
+        "rt.sys.FileModified.", "rt.sys.StatModeAt.", "rt.sys.EntryKind.", "rt.sys.LinkTarget.", "rt.sys.ModeOf.", "rt.sys.ListDirectory.", "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "std.SecureBytes.", "std.FileReadAllLines."]
+    return asking.Contains(key) || key.StartsWith("rt.common.Command")
+}
+
+// E9: the lint `unused-value` at each call alone on a line that gives a value and reaches nothing outside, once every unit is read. Where one of its
+// copies reaches something none is warned at. A call that is not warned at leaves a lint with no text, by which a mark for it counts as one that
+// silences (Silenced), since the C# compiler can warn there.
+void UnusedValues(Emit e) {
+    a = e.Graph.Alone
+    if a.Calls.Count == 0 {
+        return
+    }
+
+    reaching = RunsOneOf(e, a.Runs, a.Reaching)
+    throwing = RunsOneOf(e, from p in a.Runs where p.Runs, a.Throwing)
+    mut held = Map<string, int>()
+    mut failing = Map<string, int>()
+    for k in 0..<a.Calls.Count {
+        place = "{a.Calls[k].Line} {a.Calls[k].Word}"
+        if a.Calls[k].Unit != "" && reaching.ContainsKey(LoneUnit(k)) {
+            held[place] = 1
+        }
+
+        if a.Failing.ContainsKey(LoneUnit(k)) || throwing.ContainsKey(LoneUnit(k)) {
+            failing[place] = 1
+        }
+    }
+
+    mut said = Map<string, int>()
+    for k in 0..<a.Calls.Count {
+        c = a.Calls[k]
+        place = "{c.Line} {c.Word}"
+        if c.Unit == "" || !a.Valued.ContainsKey(LoneUnit(k)) || said.ContainsKey(place) {
+            continue
+        }
+
+        said[place] = 1
+        mut text = "nobody takes the value of this call, and it changes nothing else: use the value or take the call out (E9)"
+        if held.ContainsKey(place) {
+            text = ""
+        } else if failing.ContainsKey(place) {
+            text = "nobody takes the value of this call, which can only fail (E9)"
+        }
+
+        e.Lints.Add(Lint(c.Line, "unused-value", text, "", "unused {c.Word}", "", ""))
+    }
+
+    // generic code is warned at in its copies, and a mark in code that has none counts as one that silences
+    for c in a.Calls {
+        place = "{c.Line} {c.Word}"
+        if c.Unit == "" && !said.ContainsKey(place) {
+            said[place] = 1
+            e.Lints.Add(Lint(c.Line, "unused-value", "", "", "unused {c.Word}", "", ""))
+        }
+    }
+}
+
+// The units that are one of those named or run one, through any count of others; a call of a method runs each override of it (Targets).
+Map<string, int> RunsOneOf(Emit e, List<Passage> runs, Map<string, int> named) {
+    // the callers of each unit as a chain through `runs` for each unit it can run: the last of them, and of each the one before
+    mut last = Map<string, int>()
+    mut callers = List<string>()
+    mut before = List<int>()
+    mut spelled = Map<string, List<string>>()
+    for p in runs {
+        mut units = spelled[p.To] ?? List<string>()
+        if units.Count == 0 {
+            units = Targets(e, p.To)
+            spelled[p.To] = units
+        }
+
+        for unit in units {
+            before.Add(last[unit] ?? -1)
+            callers.Add(p.From)
+            last[unit] = callers.Count - 1
+        }
+    }
+
+    mut met = Map<string, int>()
+    mut near = List<string>()
+    for unit, one in named {
+        met[unit] = 1
+        near.Add(unit)
+    }
+
+    mut at = 0
+    while at < near.Count {
+        mut caller = last[near[at]] ?? -1
+        at = at + 1
+        while caller >= 0 {
+            if !met.ContainsKey(callers[caller]) {
+                met[callers[caller]] = 1
+                near.Add(callers[caller])
+            }
+
+            caller = before[caller]
+        }
+    }
+
+    return met
+}

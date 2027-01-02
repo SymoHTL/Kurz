@@ -1,0 +1,9 @@
+// expect: error type-mismatch at 9
+// rules: T33
+
+data KeyAttribute : Attribute
+data Note(string Text)
+
+data Tag<V>(V.FieldType<KeyAttribute> Key)
+
+data Page(Tag<Note> Of)

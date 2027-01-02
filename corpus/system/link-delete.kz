@@ -1,0 +1,35 @@
+// expect: output
+// | four
+// | [one.txt]
+// | NotADirectory
+// rules: S7, S8
+
+void | IoError Delete() {
+    File.WriteAll("bill.txt", "four".Bytes)
+    Directory.Create("shop")
+    File.WriteAll("shop/one.txt", "1".Bytes)
+
+    // each of the two calls deletes a link of either kind
+    File.CreateSymbolicLink("to-bill", "bill.txt")
+    File.Delete("to-bill")
+    File.CreateSymbolicLink("to-bill", "bill.txt")
+    Directory.Delete("to-bill")
+    Directory.CreateSymbolicLink("to-shop", "shop")
+    File.Delete("to-shop")
+    Directory.CreateSymbolicLink("to-shop", "shop")
+    Directory.Delete("to-shop")
+
+    // and what it leads to stays
+    print(string.FromUtf8Lossy(File.ReadAll("bill.txt")))
+    print(Directory.List("shop"))
+    Directory.Delete("bill.txt") else {
+        IoError e => print(e.Kind)
+    }
+    File.Delete("bill.txt")
+    File.Delete("shop/one.txt")
+    Directory.Delete("shop")
+}
+
+Delete() else {
+    IoError e => print(e)
+}

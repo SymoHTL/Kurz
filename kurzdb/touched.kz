@@ -1,0 +1,161 @@
+// What a block knows of the rows of one table and does to them, up to its end. The store sees none of it before.
+
+// Makes a change that says what to do with a row and not what comes out, so that nobody has to read the row for it. What is to be done are bytes that this
+// alone reads, which cross to another actor, as no value of an interface does.
+interface Adder {
+    // The row after the change, or `TooFar` where it would pass its bound, and then the row stays as it is. The same for the same row each time, since it is
+    // asked again at the end of the block. `OlderRow` is the answer to a row in whose layout the change does not say where to go.
+    Bytes | TooFar | OlderRow | Damaged After(Bytes change, Bytes row)
+}
+
+data TooFar
+data OlderRow
+
+// what a block was told of a change of this kind
+enum Reply { Done, TooFar, NoRow, OlderRow }
+
+data Wanted(Bytes Change, Reply Answer)
+
+// What a block read of a row in the state it began with: nothing, that there is one, or all of it.
+enum Known { Nothing, Row, All }
+
+// What a block did to a row: nothing, `Now` is the row, there is none, or the changes in `Wanted` that were done, `Now` being the row after them in the state
+// that the block stands on: whoever moves the block to another state makes it anew (`BlockRows.MoveTo`), so that a read of all of an `Added` row makes a
+// `Put` of it, and `Now` stays.
+enum Did { Nothing, Put, Deleted, Added }
+
+// One row that a block touched. `Was` is what it read, `null` for no row, where `Read` says `All`. The changes in `Wanted` came before any read of all of it
+// and before it was put or deleted.
+data Touched(Bytes Key, Known Read, LeafValue? Was, List<Wanted> Wanted, Did Did, Bytes Now)
+
+Touched NotYet(Bytes key) => Touched(key, Known.Nothing, null, [], Did.Nothing, Bytes())
+
+// how many rows a part of a list holds at most
+int MostInPart() => 128
+
+// The rows that a block touched in one table, in the order of their keys. They stand in parts, so that a walk can keep the list it began with, and what is
+// touched meanwhile copies one part and the list of the parts.
+class TouchedRows {
+    mut List<List<Touched>> parts = []
+
+    pub List<List<Touched>> Parts => parts
+
+    // these rows, in the place of all it has
+    pub void Take(List<List<Touched>> rows) {
+        parts = rows
+    }
+
+    // the row of this key, as nothing was done to it where it was not touched
+    pub Touched At(Bytes key) => TouchedAt(parts, key) ?? NotYet(key)
+
+    pub void Set(Touched t) {
+        if parts.Count == 0 {
+            parts.Add([t])
+            return
+        }
+
+        at = PartOf(parts, t.Key)
+        // out of the list of the parts meanwhile, so that it is copied only where a walk has it too
+        mut part = parts[at]
+        parts[at] = []
+        i = PlaceIn(part, t.Key)
+        if i < part.Count && KeyOrder(part[i].Key, t.Key) == 0 {
+            part[i] = t
+        } else {
+            part.Insert(i, t)
+        }
+
+        if part.Count > MostInPart() {
+            half = part.Count / 2
+            parts.Insert(at + 1, part[half..<part.Count])
+            parts[at] = part[0..<half]
+            return
+        }
+
+        parts[at] = part
+    }
+}
+
+Touched? TouchedAt(List<List<Touched>> parts, Bytes key) {
+    if parts.Count == 0 {
+        return null
+    }
+
+    part = PartOf(parts, key)
+    i = PlaceIn(parts[part], key)
+    return i < parts[part].Count && KeyOrder(parts[part][i].Key, key) == 0 ? parts[part][i] : null
+}
+
+// the part in which the key stands or would: the last one that does not begin behind it, or the first
+int PartOf(List<List<Touched>> parts, Bytes key) {
+    mut low = 0
+    mut high = parts.Count
+    while high - low > 1 {
+        middle = (low + high) / 2
+        if KeyOrder(parts[middle][0].Key, key) <= 0 {
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+
+    return low
+}
+
+// the first row of the part whose key is not before this one
+int PlaceIn(List<Touched> part, Bytes key) {
+    mut low = 0
+    mut high = part.Count
+    while low < high {
+        middle = (low + high) / 2
+        if KeyOrder(part[middle].Key, key) < 0 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+
+    return low
+}
+
+// Goes over the rows that were touched when it was made, in the order of their keys or, `Back`, against it, from the first one on that a range has.
+class OwnRows(List<List<Touched>> Parts, bool Back) {
+    mut int part = 0
+    mut int place = 0
+
+    // the row it stands on, or `null` behind the last one
+    pub Touched? Current => part >= 0 && part < Parts.Count && place >= 0 && place < Parts[part].Count ? Parts[part][place] : null
+
+    // Stands on the first row whose key is not before `at` or, `Back`, the last one whose key is before it, an empty `at` for the end.
+    pub void Start(Bytes at) {
+        if Parts.Count == 0 {
+            return
+        }
+
+        if Back && at.Count == 0 {
+            part = Parts.Count - 1
+            place = Parts[part].Count - 1
+            return
+        }
+
+        part = PartOf(Parts, at)
+        place = PlaceIn(Parts[part], at)
+        if Back {
+            Move()
+        } else if place == Parts[part].Count {
+            part = part + 1
+            place = 0
+        }
+    }
+
+    pub void Move() {
+        place = place + (Back ? -1 : 1)
+        if place < 0 {
+            part = part - 1
+            place = part < 0 ? -1 : Parts[part].Count - 1
+        } else if place >= Parts[part].Count {
+            part = part + 1
+            place = 0
+        }
+    }
+}

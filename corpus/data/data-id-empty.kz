@@ -1,0 +1,6 @@
+// expect: error data-id at 4
+// rules: D26
+
+data User([DataId] int Id)
+
+print(User(1).Id)

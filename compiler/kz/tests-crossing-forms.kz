@@ -1,0 +1,50 @@
+// ---- the tests of what crosses into an actor by a function value, a copy or a field (U12, F11, U7) ----------------------------
+
+test "a function value crosses with `move`, `copy` or alone, by what it takes, into a parameter that can be `null` too (U12, F11, N2)" {
+    check(Verdict("actor A \{\n    pub void Run(() => int job) \{\n        print(job())\n    }\n}\n\na = spawn A()\nn = 4\nsend a.Run(move () => n)\nsend a.Run(copy () => n + 1)\nf = () => n + 2\nsend a.Run(copy f)\nsend a.Run(move f)\nEnvironment.Sleep(20ms)\n") == "ok true")
+    check(Verdict("actor A \{\n    pub void Run(() => int job) \{\n        print(job())\n    }\n}\n\na = spawn A()\nn = 4\nf = () => n + 2\nsend a.Run(move f)\nprint(f())\n") == "11 used-after-move")
+    check(Verdict("actor A \{\n    pub void Run(() => int job) \{\n        print(job())\n    }\n}\n\na = spawn A()\nf = () => 7\nsend a.Run(move f)\nsend a.Run(move f)\nEnvironment.Sleep(20ms)\n") == "10 used-after-move")
+    check(Verdict("class Box(mut int N)\n\nactor A \{\n    pub void Run(() => int job) \{\n        print(job())\n    }\n}\n\na = spawn A()\nb = Box(3)\nsend a.Run(move () => b.N)\n") == "11 send-needs-word")
+    check(Verdict("actor A \{\n    pub void Run(() => int job, int n) \{\n        print(job() + n)\n    }\n}\n\na = spawn A()\nf = () => 7\nsend a.Run(move f, f())\n") == "9 used-after-move")
+    check(Verdict("actor A \{\n    pub void Run(() => int job) \{\n        print(job())\n    }\n}\n\nint One<T>(T x) => 1\n\nvoid Give<T>(A a, T x) \{\n    n = One(x)\n    send a.Run(move () => n)\n    send a.Run(() => n + 1)\n}\n\nGive(spawn A(), \"a\")\nGive(spawn A(), 4)\nEnvironment.Sleep(20ms)\n") == "ok true")
+    check(Verdict("actor A \{\n    pub void Run(() => int job) \{\n        print(job())\n    }\n}\n\nint One<T>(T x) => 1\n\nvoid Give<T>(A a, T x) \{\n    send a.Run(move () => One(x))\n}\n\nGive(spawn A(), \"a\")\n") == "10 not supported")
+    check(Verdict("actor A(() => int F) \{\n    pub int Get() => F()\n}\n\na = spawn A(move () => 4)\nprint(a.Get())\nn = 5\ng = () => n\nb = spawn A(copy g)\nprint(b.Get())\nprint(g())\n") == "ok true")
+    check(Verdict("actor A \{\n    pub void Run((() => int)? job = null) \{\n        if job != null \{\n            print(job())\n        } else \{\n            print(\"none\")\n        }\n    }\n}\n\na = spawn A()\nn = 4\nsend a.Run()\nsend a.Run(() => n)\nsend a.Run(() => 5)\nsend a.Run(move () => n + 2)\nf = () => n + 3\nsend a.Run(f)\nsend a.Run(job: f)\nEnvironment.Sleep(20ms)\n") == "ok true")
+    check(Verdict("actor A \{\n    pub void Run((() => int)? job = null) \{\n        if job != null \{\n            print(job())\n        }\n    }\n}\n\na = spawn A()\n(() => int)? f = () => 5\nsend a.Run(f)\nEnvironment.Sleep(20ms)\n") == "ok true")
+    check(Verdict("actor A \{\n    pub void Run((() => int)? job = null) \{\n        if job != null \{\n            print(job())\n        }\n    }\n}\n\na = spawn A()\nmut (() => int)? f = () => 5\nsend a.Run(f)\n") == "11 send-needs-word")
+    check(Verdict("class Box(mut int N)\n\nactor A \{\n    pub void Run((() => int)? job = null) \{\n        if job != null \{\n            print(job())\n        }\n    }\n}\n\na = spawn A()\nb = Box(1)\nsend a.Run(() => b.N)\n") == "13 send-needs-word")
+    check(Verdict("actor A \{\n    pub void Run((() => int)? job = null) \{\n        if job != null \{\n            print(job())\n        }\n    }\n}\n\na = spawn A()\nn = 4\nsend a.Run(n > 3 ? () => n : null)\n") == "11 send-needs-word")
+    check(Verdict("actor A((() => string)? F = null) \{\n    pub string Get() \{\n        if F != null \{\n            return F()\n        }\n\n        return \"none\"\n    }\n}\n\na = spawn A()\nprint(a.Get())\ns = \"x\{a.Get()}\"\nb = spawn A(() => s)\nprint(b.Get())\nprint(b.Get())\nprint(s)\n") == "ok true")
+}
+
+test "an instance written `copy` crosses beside one that crosses with no word, and a name slot takes a `per node` actor (U12, J4, U55)" {
+    check(Verdict("actor Counter per node \{\n    mut int count = 0\n\n    pub void Add(int n) \{\n        count = count + n\n    }\n\n    pub int Get() => count\n}\n\nactor Box \{\n    pub int Get() => 4\n}\n\nkeyword tally <name c> \{\n    c.Add(2)\n    print(c.Get())\n}\n\nkeyword ask <name b> \{\n    print(b.Get())\n}\n\ntally Counter\ntally Counter\nbox = spawn Box()\nask box\n") == "ok true")
+    check(Verdict("class Box(mut int N)\nclass Tag(string Name)\n\nactor A \{\n    pub void Take(Map<Box, int> m, Map<Tag, int> t) \{\n        print(m.Count + t.Count)\n    }\n}\n\nint Count(Map<Box, int> m) => m.Count\n\na = spawn A()\nsend a.Take(copy Map<Box, int>(), Map<Tag, int>())\nprint(Count(copy Map<Box, int>()))\n") == "ok true")
+    check(Verdict("class Box(mut int N)\nclass Tag(string Name)\nclass Both(Box B, Tag T)\n\nint Three() => 3\n\nactor A \{\n    pub void Take(Both m, Tag t, int n) \{\n        print(\"\{m.B.N} \{t.Name} \{n}\")\n    }\n}\n\na = spawn A()\ntag = Tag(\"t\")\nsend a.Take(copy Both(Box(1), tag), tag, Three())\nEnvironment.Sleep(20ms)\n") == "ok true")
+}
+
+test "a call through `?.` of an actor's reference takes a bound after its last call (U7, N5)" {
+    check(Verdict("actor Sink \{\n    pub int Get() => 1\n}\nactor Hub(Sink? S) \{\n    pub Sink? Give() => S\n}\nHub? h = spawn Hub(spawn Sink())\nprint(h?.Give()?.Get() within 2s)\n") == "ok true")
+    check(Verdict("actor Sink \{\n    pub int Get() => 1\n}\nactor Hub(Sink? S) \{\n    pub Sink? Give() => S\n}\nh = spawn Hub(spawn Sink())\nprint((h.Give()?.Get() within 2s) ?? 7)\n") == "ok true")
+    check(Verdict("actor A(int N) \{\n    pub void Add(int n) \{\n        print(N + n)\n    }\n}\nvoid F(A? a) \{\n    a?.Add(1) within 1s\n}\nF(null)\nF(spawn A(2))\n") == "ok true")
+    check(Verdict("actor A(int N) \{\n    pub void Add(int n) \{\n        print(N + n)\n    }\n}\nvoid F(A? a) \{\n    send a?.Add(1) within 1s\n}\nF(null)\n") == "7 syntax")
+    check(Verdict("actor Sink \{\n    pub int Get() => 1\n}\nclass Held(Sink? S)\nh = Held(spawn Sink())\nprint((h.S?.Get() within 2s) ?? 7)\n") == "ok true")
+    check(Verdict("actor Sink \{\n    pub int Get() => 1\n}\nclass Held \{\n    pub Sink? S = spawn Sink()\n    pub Sink? Own() => S\n}\nHeld? h = Held()\nprint((h?.S?.Get() within 2s) ?? 7)\nprint((h?.Own()?.Get() within 2s) ?? 7)\n") == "ok true")
+}
+
+test "a copied argument reaches what a class derived from its own holds, and one beside it that lacks its word is told so (U12, K6)" {
+    kin = "class Node(mut int N)\nclass Base(int N)\nclass Leaf(int M, Node Held) : Base(M)\nactor Box \{\n    pub int Take(Base given, Node n, int k) \{\n        n.N = 9\n        return given.N + k\n    }\n}\nint Two(int n) => n * 2\nNode Same(Node n) => n\nshared = Node(3)\nBase base = Leaf(1, shared)\nbox = spawn Box()\n"
+    check(Verdict("{kin}print(box.Take(copy base, copy shared, Two(1)))\n") == "ok true")
+    // the `move` copies it apart from what the `copy` reaches, which one session of copies would keep one
+    check(Verdict("{kin}print(box.Take(copy base, move shared, Two(1)))\n") == "15 not supported")
+    check(Verdict("{kin}print(box.Take(copy base, shared, Two(1)))\n") == "15 send-needs-word" && Verdict("{kin}print(box.Take(copy base, Same(shared), 1))\n") == "15 send-needs-word")
+}
+
+test "an actor and a class keep a vector in a field, and one crosses between actors and statements (R18, K1, U12)" {
+    check(Verdict("actor Lanes \{\n    mut Vector128<int> lanes = Vector128.Create(1, 2, 3, 4)\n\n    pub int Third() => lanes.GetElement(2)\n\n    pub void Set(int n) \{\n        lanes = Vector128.Create(n, n * 2, n * 3, n * 4)\n    }\n}\n\na = spawn Lanes()\nprint(a.Third())\nsend a.Set(2)\nprint(a.Third())\n") == "ok true")
+    check(Verdict("class Lanes \{\n    mut Vector128<int> lanes = Vector128.Create(1, 2, 3, 4)\n\n    pub int Third() => lanes.GetElement(2)\n}\n\na = Lanes()\nprint(a.Third())\n") == "ok true")
+    check(Verdict("class Lanes(int A, Vector128<int> V)\n\nprint(\"no value made\")\n") == "ok true")
+    check(Verdict("actor Lanes(Vector128<int> V) \{\n    pub int Third() => V.GetElement(2)\n}\n\na = spawn Lanes(Vector128.Create(5))\nprint(a.Third())\n") == "ok true")
+    check(AtOnce("v = Vector64.Create(1, 2)\nparallel \{\n    a = v.GetElement(0)\n    b = Vector256.Create(3)\n}\nprint(a + b.GetElement(7))\n") == "ok")
+    check(Attempting("v = Vector64.Create(1, 2)\nn = attempt \{ v } else \{ Crashed => Vector64.Create(0) }\nprint(n.GetElement(1))\n") == "ok")
+}

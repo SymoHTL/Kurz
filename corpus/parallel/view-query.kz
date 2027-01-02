@@ -1,0 +1,21 @@
+// expect: output
+// | 12
+// | true
+// | false
+// | 4
+// | 4
+// | [16, 9]
+// | []
+// rules: Z9
+
+xs = [1, 2, 3, 4]
+none = List<int>()
+
+// a query reads a view as it reads a list, and these sums, tests and counts of `int`s are the same whatever order the rows finish in
+print(from x in xs.Parallel() where x % 2 == 0 sum x * 2)
+print(from x in xs.Parallel() any x > 3)
+print(from x in xs.Parallel() all x > 3)
+print(from x in xs.Parallel() max x)
+print(from x in xs.Parallel() select x * x count)
+print(from x in xs.Parallel() let y = x * x order by y descending select y take 2)
+print(from x in none.Parallel() select x * 2)

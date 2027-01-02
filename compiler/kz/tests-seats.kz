@@ -1,0 +1,39 @@
+// The test blocks of a field read where its value stands (D1, M9, K7), in an item of a list, a variable or an instance: the IR loads the one
+// field and counts it alone, and the errors of the read are the ones of a value read whole.
+
+test "a field of an item is loaded alone, and nothing else the item holds takes a count (D1, M9)" {
+    row = "data Row(int Id, string Name, List<string> Tags)\n"
+    sum = "{row}int Sum(List<Row> rows) \{\n    mut sum = 0\n    for i in 0..<rows.Count \{\n        sum = sum + rows[i].Id\n    }\n\n    return sum\n}\nprint(Sum([Row(3, \"a\", []), Row(4, \"b\", [\"c\"])]))\n"
+    head = "define internal i32 @\"f.Sum.2\"("
+    check(Verdict(sum) == "ok true" && WritesWithin(sum, head, " = getelementptr %\"stage1.d.Row\", ptr %"))
+    check(!WritesWithin(sum, head, "stage1.retain") && !WritesWithin(sum, head, "load %\"stage1.d.Row\""))
+    name = "{row}string NameOf(List<Row> rows, int at) => rows[at].Name\nprint(NameOf([Row(3, \"a\", [])], 0))\n"
+    named = "define internal %kz.str @\"f.NameOf.2\"("
+    check(Verdict(name) == "ok true" && WritesWithin(name, named, "  call void @\"retain.string\"("))
+    check(!WritesWithin(name, named, "stage1.retain") && !WritesWithin(name, named, "load %\"stage1.d.Row\""))
+}
+
+test "a field at the end of a path from an instance or a variable is loaded alone (D1, K7)" {
+    held = "data In(string Name, int N)\ndata Out(In Of, string Other)\nclass Box(mut Out Held) \{\n    pub int Own() => Held.Of.N\n}\nint Seen(Box b) => b.Held.Of.N\nint Given(Out it) => it.Of.N\nx = Out(In(\"a\", 2), \"b\")\nprint(Seen(Box(x)) + Box(x).Own() + Given(x))\n"
+    check(Verdict(held) == "ok true")
+    for head in ["define internal i32 @\"f.Box.Own.4\"(", "define internal i32 @\"f.Seen.6\"(", "define internal i32 @\"f.Given.7\"("] {
+        check(WritesWithin(held, head, " = getelementptr %\"stage1.d.In\", ptr %"))
+        check(!WritesWithin(held, head, "stage1.retain") && !WritesWithin(held, head, "load %\"stage1.d.Out\"") && !WritesWithin(held, head, "load %\"stage1.d.In\""))
+    }
+}
+
+test "a field of a `data` value that holds itself is read in the value's block, from a name alone in its methods (D1, D16)" {
+    wrap = "data Leaf(string S, int N)\ndata Wrap(Leaf In, Wrap? Rest) \{\n    pub int Read() => In.N\n\n    pub mut int Run() \{\n        In.N = In.N + 1\n        return In.S.Bytes.Count + In.N\n    }\n}\nmut w = Wrap(Leaf(\"a\", 1), null)\nprint(w.Read() + w.Run())\n"
+    check(Verdict(wrap) == "ok true")
+    for head in ["define internal i32 @\"f.Wrap.Read.3\"(", "define internal i32 @\"f.Wrap.Run.5\"("] {
+        check(WritesWithin(wrap, head, " = getelementptr %\"stage1.b.Wrap\", ptr %") && !WritesWithin(wrap, head, " = getelementptr %\"stage1.d.Wrap\", ptr %"))
+    }
+}
+
+test "a field read in its place has the errors of a value read whole (D1, N2, V10)" {
+    row = "data Row(int Id, string Name)\n"
+    check(Verdict("{row}rows = [Row(3, \"a\")]\nprint(rows[0].Nope)\n") == "3 unknown-name")
+    check(Verdict("{row}List<Row?> rows = [Row(3, \"a\")]\nprint(rows[0].Id)\n") == "3 nullable-unchecked")
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n}\nps = [P(1)]\nprint(ps[0].M)\n") == "5 not-visible")
+    check(Verdict("{row}int Put(mut List<Row> to) \{\n    to.Clear()\n    return 1\n}\nstring Beside(string it, int n) => \"\{it}\{n}\"\nmut rows = [Row(1, \"one\")]\nprint(Beside(rows[0].Name, Put(mut rows)))\n") == "8 changed-while-held")
+}

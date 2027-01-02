@@ -1,0 +1,7 @@
+// expect: error const-assert-failed at 7
+// rules: D27
+
+data User([DataValue, DataId(Number: 1)] long Id, [DataId(Number: 2)] string Name)
+
+// a type stands for its one field, and `User` has two
+print(Binary.Write(User(7, "Ann")))

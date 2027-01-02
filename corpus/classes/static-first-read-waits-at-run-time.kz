@@ -1,0 +1,23 @@
+// expect: throws static-wait-at-run-time at 12
+// rules: K20
+
+// the code of a field's initial value only computes: a wait that the compiler cannot see, behind an interface, is
+// `static-wait-at-run-time` where it would start, since every other thread that reads the field sleeps until its value stands
+interface Source {
+    int Next()
+}
+
+class Slow : Source {
+    pub int Next() {
+        Environment.Sleep(1ms)
+        return 1
+    }
+}
+
+int Of(Source source) => source.Next()
+
+class Start {
+    pub static int At = Of(Slow())
+}
+
+print(Start.At)

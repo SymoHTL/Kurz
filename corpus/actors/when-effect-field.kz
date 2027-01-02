@@ -1,0 +1,13 @@
+// expect: error when-effect at 7
+// rules: U69
+
+actor Counter {
+    mut int asked = 0
+
+    pub int Get() when Asks() > 3 => asked
+
+    int Asks() {
+        asked = asked + 1
+        return asked
+    }
+}

@@ -1,0 +1,12 @@
+// expect: output
+// | [b, a]
+// | a
+// rules: Q5
+
+data Order(string City, int Total)
+
+orders = [Order("b", 1), Order("a", 2), Order("a", 3), Order("a", 4), Order("c", 5)]
+
+// `take` and `skip` count the values that `distinct` gives, so the sort before them keeps every row
+print(from o in orders order by o.Total select o.City distinct take 2)
+print(from o in orders order by o.Total select o.City distinct skip 1 first)

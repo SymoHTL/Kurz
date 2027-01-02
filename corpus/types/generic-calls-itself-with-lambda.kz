@@ -1,0 +1,23 @@
+// expect: output
+// | 4
+// | 3
+// rules: T27
+
+data Pair<A, B>(A First, B Second)
+
+// `T` of the call inside is the `U` of the function around it, and what the lambda gives is the call's own `U`
+int Go<T, U>(T value, (T) => Pair<T, U> run, int depth) {
+    p = run(value)
+    return depth == 0 ? 1 : 1 + Go(p.Second, x => Pair(x, 5), depth - 1)
+}
+
+int Swapped<T, U>(T one, U two, (T) => Pair<U, T>? turn, int depth) {
+    if depth == 0 {
+        return 0
+    }
+
+    return 1 + Swapped(two, one, x => null, depth - 1)
+}
+
+print(Go("a", x => Pair(x, false), 3))
+print(Swapped(1, "a", x => null, 3))

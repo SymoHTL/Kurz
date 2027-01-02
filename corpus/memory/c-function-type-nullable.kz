@@ -1,0 +1,20 @@
+// expect: output
+// | true
+// | 8
+// allow: raw native
+// rules: R17, N3
+
+// the nullable form of a C function type holds `null` where C may give none (R17), and a call through
+// it is read where a test knows it not null, as any nullable value is (N3)
+extern "C" long Twice(long x) {
+    return x * 2
+}
+
+(extern "C" (long) => long)? none = null
+print(none == null)
+(extern "C" (long) => long)? f = Twice
+raw {
+    if f != null {
+        print(f(4))
+    }
+}

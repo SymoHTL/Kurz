@@ -1,0 +1,29 @@
+// expect: output
+// | [data] [shop.db] [.db]
+// | [.] [shop.db] [.db]
+// | [data] [old] []
+// | [/] [etc] []
+// | [/] [] []
+// | [.] [] []
+// | [data] [] []
+// | [.] [.bashrc] []
+// | [backup] [shop.tar.gz] [.gz]
+// | true
+// rules: S35
+
+void Show(string path) {
+    print("[{Path.GetDirectoryName(path)}] [{Path.GetFileName(path)}] [{Path.GetExtension(path)}]")
+}
+
+Show("data/shop.db")
+Show("shop.db")
+Show("data/old/") // a separator at the end names the same folder as none
+Show("/etc")
+Show("/")
+Show("")
+Show("data/..") // a `..` names a folder by its place, and no file
+Show(".bashrc") // a `.` at the start of a name starts no extension
+Show("backup/shop.tar.gz")
+
+// the folder of a name alone is one that every call on a directory takes
+print(File.Exists(Path.GetDirectoryName("shop.db")) else { IoError => false })

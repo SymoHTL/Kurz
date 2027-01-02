@@ -1,0 +1,50 @@
+// expect: output
+// | bill is a Link to bill-2.txt
+// | bill-2.txt is a File
+// | current is a Link to 2026
+// | 2026 is a Directory
+// | lost is a Link to nowhere
+// | 4 bytes behind bill
+// | [bill-2.txt] behind current
+// | paid is a Link to bill-2.txt
+// rules: S38
+
+void | IoError Show(string path) {
+    kind = File.Kind(path)
+    match File.LinkTarget(path) {
+        string target => print("{path} is a {kind} to {target}")
+        null => print("{path} is a {kind}")
+        IoError e => return e
+    }
+}
+
+void | IoError Links() {
+    File.WriteAll("bill-2.txt", "four".Bytes)
+    Directory.Create("2026")
+    File.WriteAll("2026/bill-2.txt", "2".Bytes)
+    File.CreateSymbolicLink("bill", "bill-2.txt")
+    Directory.CreateSymbolicLink("current", "2026")
+
+    // nothing says that anything stands where a link leads
+    File.CreateSymbolicLink("lost", "nowhere")
+    for path in ["bill", "bill-2.txt", "current", "2026", "lost"] {
+        Show(path)
+    }
+
+    // every other call goes where the link leads
+    print("{File.Size("bill")} bytes behind bill")
+    print("{Directory.List("current")} behind current")
+
+    // but the one that gives a name moves the link itself, and the one that deletes takes the link away
+    File.Rename("bill", "paid")
+    Show("paid")
+    for path in ["paid", "current", "lost", "bill-2.txt", "2026/bill-2.txt"] {
+        File.Delete(path)
+    }
+
+    Directory.Delete("2026")
+}
+
+Links() else {
+    IoError e => print(e)
+}

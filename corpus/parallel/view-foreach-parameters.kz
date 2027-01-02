@@ -1,0 +1,6 @@
+// expect: error argument-mismatch at 6
+// rules: Z9
+
+xs = [1, 2]
+// `ForEach` takes one argument, the action
+xs.Parallel().ForEach()

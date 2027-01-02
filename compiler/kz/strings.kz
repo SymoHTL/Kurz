@@ -1,0 +1,1233 @@
+// ---- interpolation (L6, X13) ------------------------------------------------------------------------------------------------
+
+// L6, A2 to A15: an interpolation, as the C# emitter's `EmitInterpolation` makes it: its pieces made in the order written, a text's
+// literal, an integer's digits, the text of any other value (ShowOf), a text made a loose value of the region, and a number with its
+// format the text the runtime's `Format` functions make (Formatted). One hole of a string alone is that string, a new value with a
+// count of its own (M7), and one hole whose text a function makes or a literal is that text; else the pieces are written in one block
+// (Joined), and pieces that hold no byte whatever the program does,
+// texts of values alone, give the empty string, with no block, where they hold none. A hole of a call with a `void` success is
+// `syntax` at its line (O10). A hole of a string a variable or a field holds is borrowed across the holes after it, which change no
+// place: a hole stands on its line (L6), where a block holds one statement (L5) and an arm of `else` that assigns recovers no value
+// (O5), a `mut` argument in a hole that changes the variable of a string an earlier one holds is `changed-while-held` (M7, NothingHeld),
+// and so is a change of it in an arm of `else` inside the hole (ArmChange).
+Value | Fail EmitInterp(Emit e, Interp s) {
+    first = s.Parts[0]
+    if s.Parts.Count == 1 && first.Hole {
+        h = HoleOf(e, first)
+        if !first.Formatted && h.Written.Type == StringType() {
+            Retained(e, h.Written)
+            return Loose(e, h.Written)
+        }
+
+        held = e.Held.Count
+        alone = HolePiece(e, first, h)
+        if alone.Number || e.Held.Count > held {
+            Noted(e, s.Line, "allocation", "a `string`: a text with holes")
+        }
+
+        // the text of one value is the interpolation: a text made for it, which the region holds, or a literal, as a `bool`'s is
+        return alone.Number ? Loose(e, Value(StringType(), InOne(e, s, [alone]), false)) : Value(StringType(), alone.Ir, false)
+    }
+
+    pieces = Pieces(e, s)
+    Noted(e, s.Line, "allocation", "a `string`: a text with holes")
+    return Loose(e, Value(StringType(), InOne(e, s, pieces), false))
+}
+
+// L6: the value of a hole and its line, which a call with a `void` success has none of (O10).
+data HoleValue(Value Written, int Line)
+
+HoleValue | Fail HoleOf(Emit e, Part p) {
+    hole = ParseHole(p)
+    at = LineOf(hole)
+    written = Evaluate(e, hole, NoType())
+    if written.Type == VoidType() {
+        return Fail(at, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    return HoleValue(written, at)
+}
+
+// L6, X13: the piece of a hole of its value, a text it makes a loose value of the region.
+Piece | Fail HolePiece(Emit e, Part p, HoleValue h) {
+    written = h.Written
+    if p.Formatted {
+        text = Formatted(e, written, p.Format, h.Line)
+        Loose(e, Value(StringType(), text, false))
+        return Piece(text, false, false)
+    }
+
+    x = Promoted(e, written)
+    if IsNumber(x.Type) && x.Type != ULongType() {
+        wide = Widen(e, x, LongType())
+        return Piece(wide.Ir, true, false)
+    }
+
+    Showable(e, x.Type, h.Line, "to put into a string")
+    shown = ShowOf(e, x)
+    if shown.Made {
+        Loose(e, Value(StringType(), shown.Ir, false))
+    }
+
+    return Piece(shown.Ir, false, false)
+}
+
+// L6: the pieces of an interpolation, made in the order written.
+List<Piece> | Fail Pieces(Emit e, Interp s) {
+    mut pieces = List<Piece>()
+    for p in s.Parts {
+        if p.Hole {
+            h = HoleOf(e, p)
+            pieces.Add(HolePiece(e, p, h))
+        } else {
+            pieces.Add(Piece(Constant(e, string.FromUtf8Lossy(p.Text)), false, false))
+        }
+    }
+
+    return pieces
+}
+
+// The text of the pieces of an interpolation in a block of its own, whose count the caller holds. A literal, a number's digits and a
+// number with its format hold a byte whatever the program does; of other pieces alone the text may be the empty string, with no block.
+string InOne(Emit e, Interp s, List<Piece> pieces) {
+    for i in 0..<pieces.Count {
+        if pieces[i].Number || !s.Parts[i].Hole || s.Parts[i].Formatted {
+            return Joined(e, pieces)
+        }
+    }
+
+    mut total = "0"
+    for p in pieces {
+        whole = Temp(e)
+        count = Temp(e)
+        sum = Temp(e)
+        Line(e, "  {whole} = extractvalue %kz.str {p.Ir}, 1")
+        Line(e, "  {count} = and i64 {whole}, 9223372036854775807")
+        Line(e, "  {sum} = add i64 {total}, {count}")
+        total = sum
+    }
+
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    Line(e, "  store %kz.str {Constant(e, "")}, ptr {slot}")
+    empty = Temp(e)
+    block = Label(e)
+    done = Label(e)
+    Line(e, "  {empty} = icmp eq i64 {total}, 0")
+    Line(e, "  br i1 {empty}, label %{done}, label %{block}")
+    Open(e, block)
+    Line(e, "  store %kz.str {Joined(e, pieces)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    joined = Temp(e)
+    Line(e, "  {joined} = load %kz.str, ptr {slot}")
+    return joined
+}
+
+// X16: `s = "{s}{piece}"`, an assignment to a `string` variable of an interpolation whose first part is a hole of that variable
+// and which has a part after it, appended in place where no other value holds the variable's block, as the C# emitter's
+// `EmitAppendInPlace` appends it. Every piece is made first, in the order written. Then, where the first hole read a block, which the
+// variable holds still and no other value holds (M3), and no piece after the first holds its bytes, which a growth could free under
+// that piece, the pieces after the first are written after its bytes, in the room AppendRoom makes, and the variable keeps its one
+// count of the block; else the text is made in a block of its own (InOne) and assigned, as from a literal or the empty string, which
+// hold no block. The first hole borrows the variable's block across the holes after it, which change no local variable (EmitInterp); of a
+// `mut` parameter, whose place code in those holes may give another text, it holds a count (CountedRead), which the append takes over: the
+// block is the variable's alone where that count is the one beside the variable's, and it lets go of it before the block grows. False, with
+// nothing written, where the value is no such interpolation.
+bool | Fail EmitAppend(Emit e, Expr given, string id, Var v) {
+    mut done = false
+    match given {
+        Interp s => done = AppendParts(e, s, id, v)
+        else => done = false
+    }
+
+    return done
+}
+
+bool | Fail AppendParts(Emit e, Interp s, string id, Var v) {
+    first = s.Parts[0]
+    if v.Type != StringType() || s.Parts.Count < 2 || !first.Hole || first.Formatted {
+        return false
+    }
+
+    if NameOf(ParseHole(first)) != id {
+        return false
+    }
+
+    Noted(e, s.Line, "allocation", "a `string`: a text with holes, added to the variable's own block where that has room")
+    pieces = Pieces(e, s)
+    kept = Value(StringType(), pieces[0].Ir, false)
+    counted = IsHeld(e, kept.Ir)
+    if counted {
+        Owned(e, kept)
+    }
+
+    mut tail = List<Piece>()
+    for i in 1..<pieces.Count {
+        tail.Add(pieces[i])
+    }
+
+    measured = MeasurePieces(e, tail)
+    bytes = Got(e, "extractvalue %kz.str {pieces[0].Ir}, 0")
+    check = Label(e)
+    append = Label(e)
+    built = Label(e)
+    done = Label(e)
+    // the mark of a text that holds a block (T15)
+    marked = Got(e, "icmp slt i64 {Got(e, "extractvalue %kz.str {pieces[0].Ir}, 1")}, 0")
+    Line(e, "  br i1 {marked}, label %{check}, label %{built}")
+    Open(e, check)
+    block = Got(e, "getelementptr i8, ptr {bytes}, i64 -16")
+    holders = counted ? 2 : 1
+    alone = Got(e, "icmp eq i64 {Got(e, "load i64, ptr {block}")}, {holders}")
+    now = Got(e, "extractvalue %kz.str {Got(e, "load %kz.str, ptr {v.Slot}")}, 0")
+    mut test = Got(e, "and i1 {alone}, {Got(e, "icmp eq ptr {now}, {bytes}")}")
+    for i in 0..<tail.Count {
+        if s.Parts[i + 1].Hole && !tail[i].Number {
+            // `s = "{s}{s}"`
+            other = Got(e, "extractvalue %kz.str {tail[i].Ir}, 0")
+            test = Got(e, "and i1 {test}, {Got(e, "icmp ne ptr {other}, {bytes}")}")
+        }
+    }
+
+    Line(e, "  br i1 {test}, label %{append}, label %{built}")
+    Open(e, append)
+    if counted {
+        Released(e, kept)
+    }
+
+    room = Got(e, "call ptr {OtherHelper(e, "append.room", StringType())}(ptr {block}, i64 {measured.Total})")
+    WritePieces(e, Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {room})"), tail, measured)
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {room}, i64 {measured.Total})")
+    count = Got(e, "zext i32 {ListCount(e, room)} to i64")
+    pointer = Got(e, "insertvalue %kz.str undef, ptr {Got(e, "call ptr {Fn(e, "std.ListItems.")}(ptr {room})")}, 0")
+    text = Got(e, "insertvalue %kz.str {pointer}, i64 {Got(e, "or i64 {count}, -9223372036854775808")}, 1")
+    Line(e, "  store %kz.str {text}, ptr {v.Slot}")
+    Line(e, "  br label %{done}")
+    Open(e, built)
+    StoreOver(e, Value(StringType(), InOne(e, s, pieces), false), v.Slot)
+    if counted {
+        Released(e, kept)
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return true
+}
+
+// The name an expression is, "" where it is more than a name.
+string NameOf(Expr x) => match x {
+    Name n => n.Id
+    else => ""
+}
+
+// X16, M9: the block `%a0` of a text no other value holds, with room for `%a1` bytes after its own: the block itself, or the block
+// grown as `AddRange` grows a list's, to twice its room or to what the bytes need, by `std/`'s `ListReserve`, as the C# emitter's
+// `BuilderRoom` makes the room.
+void AppendRoomBody(Emit e) {
+    enough = Label(e)
+    grow = Label(e)
+    room = Got(e, "call i1 {Fn(e, "std.ListHasRoomFor.")}(ptr %a0, i64 %a1)")
+    Line(e, "  br i1 {room}, label %{enough}, label %{grow}")
+    Open(e, grow)
+    asked = Asked(e)
+    grown = Got(e, "call ptr {Fn(e, "std.ListReserve.")}(ptr %a0, i64 %a1, i64 1, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {grown}, null"), asked)
+    Line(e, "  ret ptr {grown}")
+    Open(e, enough)
+    Line(e, "  ret ptr %a0")
+}
+
+// X13: the text of a number with its format, made by the runtime's `FormatHex` for `X` and `x`, of the integer's bits at its own
+// width, and for the other letters by its `FormatLong` of a signed one and its `FormatULong` of an unsigned one, each given the letter as written and the precision, -1 where the format
+// writes none, as the C# emitter's `FormattedText` makes it. A format that is none of the letters D, E, F, G, N, P and X in either case
+// with at most two digits after it is `unknown-format`, and a format of a value that is no number `format-mismatch`, at the hole's line.
+string | Fail Formatted(Emit e, Value x, string format, int line) {
+    if !IsFormat(format) {
+        return Fail(line, "unknown-format", "`{format}` is no format of a number: a format is one of the letters D, E, F, G, N, P and X, with a precision of 0 to 99 after it or none (X13)")
+    }
+
+    if IsNullable(e, x.Type) {
+        // X13: `null` where it is null, the format of its number otherwise, as the C# emitter's `FormattedPiece` writes it
+        slot = NewSlot(e, "%kz.str")
+        none = Label(e)
+        some = Label(e)
+        done = Label(e)
+        Line(e, "  br i1 {OfCase(e, x, NullType())}, label %{none}, label %{some}")
+        Open(e, none)
+        Line(e, "  store %kz.str {Constant(e, "null")}, ptr {slot}")
+        Line(e, "  br label %{done}")
+        Open(e, some)
+        text = Formatted(e, Payload(e, x, NonNull(e, x.Type)), format, line)
+        Line(e, "  store %kz.str {text}, ptr {slot}")
+        Line(e, "  br label %{done}")
+        Open(e, done)
+        return Got(e, "load %kz.str, ptr {slot}")
+    }
+
+    if !IsInteger(x.Type) && !IsFraction(x.Type) {
+        return Fail(line, "format-mismatch", "a format takes a number, and {Article(x.Type)} is none: the hole without its format writes its text (X13)")
+    }
+
+    letter = format.Bytes[0]
+    if IsFraction(x.Type) && (letter == 68 || letter == 100 || letter == 88 || letter == 120) {
+        return Fail(line, "format-mismatch", "`{format.Substring(0, 1)}` takes an integer, and {Article(x.Type)} is none: `F` or `G` writes it (X13)")
+    }
+
+    mut long precision = -1
+    if format.Bytes.Count > 1 {
+        precision = Digits(After(format, 1))
+    }
+
+    tail = "i64 {letter}, i64 {precision}"
+    if IsDecimal(x.Type) {
+        // X13: a `decimal` by the runtime's `FormatDecimal`, from its two words
+        words = DecimalWords(e, x.Ir)
+        return Got(e, "call %kz.str {Fn(e, "rt.common.FormatDecimal.")}({words}, {tail})")
+    }
+
+    text = Temp(e)
+    if x.Type == DoubleType() {
+        // X13: a `double` by the runtime's `FormatDouble`, from its bits
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.FormatDouble.")}(i64 {Got(e, "bitcast double {x.Ir} to i64")}, {tail})")
+    } else if x.Type == FloatType() {
+        // X13: a `float` by the runtime's `FormatFloat`, from its bits
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.FormatFloat.")}(i32 {Got(e, "bitcast float {x.Ir} to i32")}, {tail})")
+    } else if letter == 88 || letter == 120 {
+        mut bits = x.Ir
+        if Width(x.Type) < 64 {
+            bits = Temp(e)
+            Line(e, "  {bits} = zext {Ir(x.Type)} {x.Ir} to i64")
+        }
+
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.FormatHex.")}(i64 {bits}, {tail})")
+    } else if IsSigned(x.Type) {
+        wide = Widen(e, x, LongType())
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.FormatLong.")}(i64 {wide.Ir}, {tail})")
+    } else {
+        wide = Widen(e, x, ULongType())
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.FormatULong.")}(i64 {wide.Ir}, {tail})")
+    }
+
+    return text
+}
+
+// X13: whether a hole's format is one, a letter of D, E, F, G, N, P and X in either case and at most two digits after it.
+bool IsFormat(string format) {
+    b = format.Bytes
+    if b.Count < 1 || b.Count > 3 {
+        return false
+    }
+
+    mut known = false
+    for l in "DdEeFfGgNnPpXx".Bytes {
+        if l == b[0] {
+            known = true
+        }
+    }
+
+    for i in 1..<b.Count {
+        if !IsDigit(b[i]) {
+            known = false
+        }
+    }
+
+    return known
+}
+
+// ---- the members of a string (X1, X2, X4) -----------------------------------------------------------------------------------
+
+// X1, X2, X4: a call of a member of a string, its target read before its arguments: `Contains`, `StartsWith` and `EndsWith` of a
+// string or a `char`, over its bytes (Search); `Substring` of two `int`s (CutOf); `Trim`, `TrimStart` and `TrimEnd` over Unicode's White_Space
+// (Trimmed) or of a `char` (TrimmedOf); `Split`, the list of its parts, and `IndexOf`, an `int?` (X1, X9); `ToLower` and `ToUpper` (CaseChanged, X3), `ToLowerAscii` and `ToUpperAscii` (Recased, X3). A member of a list, a map, a `data` value, an instance or
+// a set of flags goes to its own reader. A member given a count of arguments that none of its forms takes, and a search, a split, a trim and a change of case
+// given an argument that none of their forms takes, are `argument-mismatch` at the call (F13, D11), and a part given a `long`
+// `narrowing-conversion` (T7). `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), is not
+// read, and a member that no string has is `unknown-name` (V10). Its target is borrowed while its arguments run, which change no place it was read
+// from: a `mut` argument in one that does is `changed-while-held` (M7, NothingHeld), and so is a change of it in an arm of `else` inside
+// an argument (ArmChange). A list's target is read before the arguments, with no count of its own: an item's read
+// counts its block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` changes no list or map the call
+// holds (`ArmChange`, M7); a function reads no variable of its caller (F16) but through a `mut` parameter
+// (`knowledge/a-borrow-outlives-its-source.md`). An argument that changes the list the target read, a
+// `RemoveAt` of it among them, is `changed-while-held` (M7, NothingHeld).
+// A list a field of an instance holds, as the target of `Contains` or `IndexOf` among them, is read with a count of its own that
+// the statement's region lets go of (InstanceField), so that a method of the instance that assigns the field while an argument
+// runs, `b.Xs.Contains(b.Drop())`, leaves the walk the block it read, as stage 1's fenced program of lists holds.
+Value | Fail EmitMemberCall(Emit e, Call m) {
+    whole = e.Whole
+    e.Whole = false
+    ArgumentsTaken(e, m)
+    if OpensView(e, m.Args[0]) {
+        return EmitViewCall(e, m)
+    }
+
+    if OpensView(e, m) {
+        return UnreadView(e, m)
+    }
+
+    cache = CacheAt(e, NameOf(m.Args[0]))
+    if cache >= 0 && Find(e, NameOf(m.Args[0])) < 0 {
+        return CacheCall(e, m, cache)
+    }
+
+    mut named = ""
+    match m.Args[0] {
+        // K7, D16: a field in reach by its name alone stands before a type and a name every file sees of the name, but for the field's own type and
+        // a function of that (W1)
+        Name n => named = NamedBefore(e, n.Id, After(m.Callee, 1), m.Line)
+        else => named = ""
+    }
+
+    if m.Callee == CurrentRead() && named == "" {
+        // K7: a field named `Environment`, whose member the parser took for the directory of the process (S36)
+        return Unsupported(m.Line, "a member `CurrentDirectory` of a field named `Environment`")
+    }
+
+    if NamesFolder(e, named, m.Line) {
+        return FolderCall(e, m, named)
+    }
+
+    if named != "" && e.Drafting != "" && Find(e, named) < 0 && e.Opaque.ContainsKey(named) {
+        return NoStatic(e, named, After(m.Callee, 1), m.Line)
+    }
+
+    // R18: a call of a class's intrinsic or of a function of a vector type's name
+    owner = ClassWritten(e, m.Args[0])
+    if owner != "" {
+        return IntrinsicCall(e, m, owner)
+    }
+
+    if NamesIntrinsics(e, named.Split("<")[0]) {
+        return IntrinsicCall(e, m, named)
+    }
+
+    if named.EndsWith(">") && !IsAtomWord(Stem(named)) {
+        return TypeCall(e, m, named)
+    }
+
+    if NamesGenericData(e, named) {
+        // D16, K7, T19: a `static` method of a generic `data` type
+        return Called(e, m, StaticPicked(e, m, named), Behind(m), "")
+    }
+
+    if named != "" && NoVariable(e, named) && e.EnumAt.ContainsKey(named) && TheEnum(e, named).Flags && m.Callee != ".From" {
+        // D19: a flags type's one function is `From`, so a call on it by any other name, a name of the type among them, is
+        // `unknown-name` (V10), as the C# checker reads it
+        return Fail(m.Line, "unknown-name", "`{named}` has no function `{After(m.Callee, 1)}`: a flags type's one is `From` (D19, V10)")
+    }
+
+    if PropertyAhead(e, named) {
+        return Fail(LineOf(m.Args[0]), "unknown-name", BeforeItsTurn(e, named))
+    }
+
+    if NamesPerNode(e, m.Args[0]) {
+        return MemberCallOn(e, m, PerReference(e, named, m.Line))
+    }
+
+    if IsStdRegex(e, named, m.Line) {
+        return Quieted(e, RegexCall(e, m))
+    }
+
+    if named != "" && IsClass(e, RecordType(named)) {
+        return ClassCall(e, m, named)
+    }
+
+    if named != "" && NoVariable(e, named) && OfData(e, named, After(m.Callee, 1)) {
+        return ClassCall(e, m, named) // D16, K7: a `static` method of a `data` type, read as a class's
+    }
+
+    if m.Callee == ".Parse" && IsNumberWord(named) {
+        return Quieted(e, ParseCall(e, m, Prim(named)))
+    }
+
+    if m.Callee == ".FromBits" && IsNumberWord(named) && BitsOf(Prim(named)) != NoType() {
+        return Quieted(e, FromBits(e, m, Prim(named)))
+    }
+
+    if m.Callee == ".MultiplyHigh" && (named == "long" || named == "ulong") {
+        return Quieted(e, MultiplyHigh(e, m, Prim(named)))
+    }
+
+    if (m.Callee == ".FromLittleEndian" || m.Callee == ".FromBigEndian") && IsNumberWord(named) && IsWider(Prim(named)) {
+        return Quieted(e, FromEndian(e, m, Prim(named)))
+    }
+
+    if IsNumberWord(named) && MathOn(named, After(m.Callee, 1)).Count > 0 {
+        return Quieted(e, MathCall(e, m, named)) // T43 to T45
+    }
+
+    if IsNumberWord(named) && (m.Callee == ".FromBits" || m.Callee == ".MultiplyHigh" || m.Callee == ".FromLittleEndian" || m.Callee == ".FromBigEndian") {
+        return Fail(m.Line, "unknown-name", "`{named}` has no member `{After(m.Callee, 1)}` (V10)")
+    }
+
+    if named != "" && e.EnumAt.ContainsKey(named) {
+        return Quieted(e, NumberFrom(e, m, named))
+    }
+
+    if named == "bool" || named == "char" || IsNumberWord(named) {
+        return Fail(m.Line, "unknown-name", "`{named}` has no member `{After(m.Callee, 1)}` (V10)")
+    }
+
+    if named != "" && e.RecordAt.ContainsKey(named) && !OnUnit(e, named, After(m.Callee, 1)) {
+        if Find(e, named) < 0 {
+            return Fail(m.Line, "unknown-name", "`{named}` has no member `{After(m.Callee, 1)}` (V10)")
+        }
+
+        return Unsupported(m.Line, "a call of a member of a type")
+    }
+
+    if IsAtomWord(named.Split("<")[0]) && Find(e, named) < 0 {
+        return ViewOf(e, m, named)
+    }
+
+    if named == "string" && (m.Callee == ".FromRaw" || m.Callee == ".Allocate") {
+        return StringRaw(e, m)
+    }
+
+    if named == "string" {
+        return Quieted(e, StringCall(e, m.Callee == ".Join" ? Slotted(e, m, "string", NoType()) : m))
+    }
+
+    if named == "Bytes" && NoVariable(e, named) && (m.Callee == ".FromRaw" || m.Callee == ".Allocate") {
+        // R15, M9: through the second name of `List<byte>`
+        if m.Callee == ".Allocate" {
+            return ListRoom(e, m, ByteType(), 1)
+        }
+
+        return TakenList(e, m, ByteType(), 1)
+    }
+
+    if named == "duration" || named == "timestamp" {
+        // T38: the constructors of a time of a count (TimeFrom); another function of the type is `unknown-name` (V10), as the C#
+        // checker reads it
+        scale = TimeScale(named, After(m.Callee, 1))
+        if scale == 0 {
+            return Fail(m.Line, "unknown-name", "`{named}` has no member `{After(m.Callee, 1)}` (V10)")
+        }
+
+        return Quieted(e, TimeFrom(e, m, Prim(named), scale))
+    }
+
+    if named == "File" {
+        return FileCall(e, Slotted(e, m, named, NoType()))
+    }
+
+    if named == "Directory" && m.Callee == ".Watch" {
+        return WatchCall(e, m)
+    }
+
+    if named == "Directory" {
+        if m.Callee == ".Embed" {
+            return EmbedCall(e, Slotted(e, m, named, NoType()), named)
+        }
+
+        WaitsHere(e, m.Line, "calls `{CalledName(m)}`")
+        return PathCall(e, Slotted(e, m, named, NoType()), named)
+    }
+
+    if named == "Path" {
+        return Quieted(e, PathPart(e, Slotted(e, m, named, NoType())))
+    }
+
+    if named == "Environment" {
+        return EnvironmentCall(e, m)
+    }
+
+    if named == "Hint" {
+        return Quieted(e, HintCall(e, m))
+    }
+
+    if named == "SameBuild" {
+        return Quieted(e, SameBuildCall(e, m))
+    }
+
+    if named == "Log" {
+        return Quieted(e, LogCall(e, m))
+    }
+
+    if named == "Hex" && m.Callee == ".Decode" {
+        return Quieted(e, HexRead(e, m))
+    }
+
+    if named == "Stdin" {
+        return StdinCall(e, m)
+    }
+
+    if named == "Stdout" || named == "Stderr" {
+        return Quieted(e, StreamCall(e, m, named))
+    }
+
+    if named == "TcpListener" || named == "TcpStream" || named == "TcpReader" || named == "TcpWriter" {
+        return SocketCall(e, Slotted(e, m, named, NoType()), named)
+    }
+
+    if IsHashName(named) {
+        return Quieted(e, HashCall(e, m, named))
+    }
+
+    if named == "Secret" && NoVariable(e, named) {
+        return Quieted(e, SecretChoice(e, m))
+    }
+
+    if named == "Command" {
+        return CommandMade(e, m)
+    }
+
+    if named == "ChildProcess" {
+        return Fail(m.Line, "unknown-name", NoFunctions())
+    }
+
+    if IsWay(e, m.Args[0]) {
+        return WayCall(e, m, whole)
+    }
+
+    if MutMethod(e, KnownPlace(e, m.Args[0]), After(m.Callee, 1)) {
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            rest.Add(m.Args[k])
+        }
+
+        return MutCall(e, m, whole, m.Args[0], After(m.Callee, 1), rest)
+    }
+
+    if LimitText(e, m) {
+        // of a list or a map too, whose members hold no `Text`
+        held = e.Held.Count
+        return MemberCallOn(e, m, KeptRead(e, m.Args[0], OwnerRead(e, m.Args[0], m.Line), held))
+    }
+
+    // N5: a change at an item's place (ItemChange)
+    item = ItemPlaceType(e, m.Args[0])
+    if item != NoType() {
+        if IsMap(item) {
+            return Quieted(e, EmitMapCall(e, Slotted(e, m, "map", item)))
+        }
+
+        return Quieted(e, EmitListCall(e, Slotted(e, m, "list", item)))
+    }
+
+    if ListOwner(e, m.Args[0]) != "" || MapOwner(e, m.Args[0]) != "" || PathEnd(e, m.Args[0]) != NoType() {
+        StillKnown(e, m.Args[0], After(m.Callee, 1), m.Line, [])
+    }
+
+    if IsBuilderPlace(e, m.Args[0]) {
+        return Quieted(e, BuilderCall(e, OwnerTaken(e, Slotted(e, m, "builder", NoType())), Value(NoType(), "", false)))
+    }
+
+    if HasherAt(e, m.Args[0]) != NoType() {
+        return Quieted(e, HasherCall(e, OwnerTaken(e, m), Value(NoType(), "", false), HasherAt(e, m.Args[0])))
+    }
+
+    // the name of a list field that a lambda made while the instance is built holds is a variable's here (IsFieldHere)
+    listed = NameOf(m.Args[0])
+    if (listed != "" && Find(e, listed) >= 0 && IsList(e.Vars[Find(e, listed)].Type)) || ListOwner(e, m.Args[0]) != "" || IsList(PathEnd(e, m.Args[0])) {
+        return Quieted(e, EmitListCall(e, OwnerTaken(e, Slotted(e, m, "list", ListTypeOf(e, m.Args[0])))))
+    }
+
+    if IsMapPlace(e, m.Args[0]) {
+        return Quieted(e, EmitMapCall(e, OwnerTaken(e, Slotted(e, m, "map", NoType()))))
+    }
+
+    held = e.Held.Count
+    target = KeptRead(e, m.Args[0], OwnerRead(e, m.Args[0], m.Line), held)
+    return MemberCallOn(e, m, target)
+}
+
+// K18, W1: whether the name of a `static` field is a type's of the file or one every file sees, which the C# checker reads before a
+// member as that type, and alone as the field.
+bool ReadAsType(Emit e, string id) => e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) || e.UnionAt.ContainsKey(id) || e.Sees.ContainsKey(id)
+
+// K7, K19, F9: `T.M(args)`, a call of a `static` method by its class's name, `not-visible` for one without `pub` outside the class; a
+// member of an instance, a name the class does not have and a `static` field get what a read of them gives (StaticNamed), and a
+// field's value, which is no function, `type-mismatch` (F11).
+Value | Fail ClassCall(Emit e, Call m, string owner) {
+    id = After(m.Callee, 1)
+    at = KindPlace(e, "{owner}.{id}", true)
+    if at < 0 || !IsStatic(e.Functions[at]) {
+        StaticNamed(e, owner, id, m.Line)
+        return Fail(m.Line, "type-mismatch", "`{owner}.{id}` is a `static` field and no function, and cannot be called (F11)")
+    }
+
+    f = e.Functions[at]
+    if InternalTo(e, f, m.Line) {
+        return Internal(e, f, m.Line)
+    }
+
+    return StaticCalled(e, m, owner, f)
+}
+
+// The `static` method `f` of the class or the `data` type `owner` called with the arguments behind the name before the dot.
+Value | Fail StaticCalled(Emit e, Call m, string owner, Function f) {
+    mut rest = List<Expr>()
+    for k in 1..<m.Args.Count {
+        rest.Add(m.Args[k])
+    }
+
+    picked = MethodFor(e, m, owner, f, rest)
+    return Called(e, m, picked, rest, "")
+}
+
+// T19, A10: whether the call can be of the method of a limit a type meets by its text alone: in a copy whose type has no method of the name.
+bool LimitText(Emit e, Call m) => m.Callee == ".Text" && m.Args.Count == 1 && e.Drafting == "" && e.Bound.Count > 0
+
+// T19, A10: the text of a value as `print` makes it, with a count of its own, as the C# emitter's `EmitMethodCall` gives it.
+Value | Fail CopyText(Emit e, Call m, Value target) {
+    Showable(e, target.Type, m.Line)
+    shown = ShowOf(e, target)
+    text = Value(StringType(), shown.Ir, false)
+    if shown.Made {
+        return text
+    }
+
+    return Owned(e, text)
+}
+
+// V10, F11, N2: the error of a call of a member that the type of its value has not: a value that may be `null`, a number, a time, a value of an
+// enum, a `data` type of the file, whose field is no function, or a union, which is one of its cases only after a `match` (D9); of another type
+// `not supported`.
+Fail NoneToCall(Emit e, Call m, Type type) {
+    id = After(m.Callee, 1)
+    if IsNullable(e, type) {
+        return Fail(m.Line, "nullable-unchecked", "`{id}` is read from {Article(type)} without a check (N2)")
+    }
+
+    if IsPlain(type) || IsTime(TypeName(type)) || IsFunction(type) || IsPointer(type) || IsCFunction(type) {
+        return NoSuchMember(type, id, m.Line)
+    }
+
+    match type {
+        EnumOf => return id == "Number" ? Fail(m.Line, "type-mismatch", "an `int` is no function and cannot be called (F11)") : NoSuchMember(type, id, m.Line)
+        DataOf d => {
+            if e.RecordAt.ContainsKey(d.Name) && !InStd(e.Files, TheRecord(e, d.Name).Line) {
+                return match MethodOf(e, m, type, id, List<Expr>()) {
+                    Function => Unsupported(m.Line, "a call of a method of a `data` value")
+                    Fail f => f
+                }
+            }
+        }
+        UnionOf => return OneOfItsCases(type, m.Line)
+        else => return Unsupported(m.Line, "a call of a member of a value that is no string")
+    }
+
+    return Unsupported(m.Line, "a call of a member of a value that is no string")
+}
+
+// The call of a member `m` on the value `target` its first argument gave, a method of an instance, a member of a list, of a map or
+// of a string (EmitMemberCall), its other arguments read after the value; N5: on a link's case where the call stands after `?.` or
+// in a chain (ChainCall).
+Value | Fail MemberCallOn(Emit e, Call m, Value target) {
+    clause = m.Args[m.Args.Count - 1]
+    if IsClause(clause) && !IsReference(target.Type) {
+        // U41: a clause `within` after a call that is no message, whose own error stands first
+        mut args = m.Args
+        args.RemoveAt(args.Count - 1)
+        MemberCallOn(e, Call(m.Line, m.Callee, args), target)
+        return NoMessage(CallIn(clause).Args[0])
+    }
+
+    ArgumentsTaken(e, m, target)
+    if IsAtom(target.Type) {
+        return ViewCall(e, m, target)
+    }
+
+    if IsVector(target.Type) && !IsSecret(target.Type) {
+        return VectorCall(e, m, target)
+    }
+
+    if IsHandle(target.Type) {
+        return HandleCall(e, m, target)
+    }
+
+    if target.Type == BuilderType() {
+        return Quieted(e, BuilderCall(e, Slotted(e, m, "builder", NoType()), target))
+    }
+
+    if IsHasher(target.Type) {
+        return Quieted(e, HasherCall(e, m, target, target.Type))
+    }
+
+    if IsSecret(target.Type) {
+        return SecretCall(e, m, target)
+    }
+
+    if target.Type == CommandType() {
+        return CommandCall(e, m, target)
+    }
+
+    if target.Type == ChildType() {
+        return ChildCall(e, m, target)
+    }
+
+    if IsReference(target.Type) {
+        if TextOfLimit(e, m, target.Type) {
+            return CopyText(e, m, target)
+        }
+
+        mut given = List<Expr>()
+        for k in 1..<m.Args.Count {
+            given.Add(m.Args[k])
+        }
+
+        return MessageCall(e, m, target, given, false, "")
+    }
+
+    called = CalledField(e, m, target.Type)
+    if called >= 0 {
+        return FieldCalled(e, m, target, called)
+    }
+
+    property = CalledProperty(e, target.Type, After(m.Callee, 1))
+    if property >= 0 {
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            rest.Add(m.Args[k])
+        }
+
+        return PropertyCalled(e, m.Line, property, target, rest)
+    }
+
+    if IsClass(e, target.Type) {
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            // U58: the word `vouch` of a call through an interface, which the call as it is written keeps (WaitsThrough)
+            if !IsVouched(m.Args[k]) {
+                rest.Add(m.Args[k])
+            }
+        }
+
+        return MethodCall(e, m, target, After(m.Callee, 1), rest)
+    }
+
+    if DataMethod(e, target.Type, After(m.Callee, 1)) {
+        // D16: the method of a `data` value, the value borrowed for the call as an argument is
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            rest.Add(m.Args[k])
+        }
+
+        if MutMethod(e, target.Type, After(m.Callee, 1)) {
+            return Placeless(e, m, target, rest)
+        }
+
+        return MethodCall(e, m, target, After(m.Callee, 1), rest)
+    }
+
+    if LimitText(e, m) {
+        return CopyText(e, m, target)
+    }
+
+    change = After(m.Callee, 1)
+    if ((IsList(target.Type) && ChangesList(change)) || (IsMap(target.Type) && (change == "Remove" || change == "Clear"))) && (PropertyOf(e, m.Args[0]) >= 0 || OfBytes(e, m.Args[0]) || StartsAtCall(e, m.Args[0]) || StaticStart(e, m.Args[0]) >= 0) {
+        // K7, K18, M5: a change of the value a property or a call gives, of the `Bytes` of a text or of what a `static` field holds, `mut-required`
+        // after its arguments
+        link = MutChainCall(e, m, change, target.Type)
+        return link.Value
+    }
+
+    if IsList(target.Type) {
+        if ChangesList(change) {
+            return Unsupported(m.Line, "a change of a list that no variable holds")
+        }
+
+        return Quieted(e, ListRead(e, Slotted(e, m, "list", target.Type), target))
+    }
+
+    if IsMap(target.Type) {
+        return Quieted(e, MapCall(e, Slotted(e, m, "map", NoType()), target))
+    }
+
+    if IsFlags(e, target.Type) && m.Callee == ".Has" {
+        return Quieted(e, FlagsHas(e, m, target))
+    }
+
+    if IsNullable(e, target.Type) && IsResource(NonNull(e, target.Type)) {
+        return Fail(m.Line, "nullable-unchecked", "`{After(m.Callee, 1)}` is read from {Article(target.Type)} without a check (N2)")
+    }
+
+    if target.Type == VoidType() {
+        return Fail(m.Line, "unknown-name", "a `void` has no member `{After(m.Callee, 1)}` (V10)")
+    }
+
+    if IsNamedUnion(e, target.Type) {
+        return Fail(m.Line, "type-mismatch", NoMember(TypeName(target.Type), After(m.Callee, 1)))
+    }
+
+    if target.Type != StringType() {
+        return NoneToCall(e, m, target.Type)
+    }
+
+    slotted = Slotted(e, m, "text", NoType())
+    mut args = List<Value>()
+    id = After(m.Callee, 1)
+    for k in 1..<slotted.Args.Count {
+        if IsOpenLambda(slotted.Args[k]) {
+            return LambdaToText(e, id, RestOf(slotted), m.Line)
+        }
+
+        x = Evaluate(e, slotted.Args[k], NoType())
+        if x.Type == VoidType() {
+            return Unvalued(slotted.Args[k], LineOf(slotted.Args[k]))
+        }
+
+        args.Add(x)
+    }
+
+    // N9: every member of a string runs no code of the program (Quieted), and its arguments, read here, are strings and numbers
+    e.Quiet = true
+    if id == "Contains" || id == "StartsWith" || id == "EndsWith" || id == "Split" || id == "IndexOf" {
+        if args.Count != 1 || (args[0].Type != StringType() && args[0].Type != CharType()) {
+            return NoForm(e, m.Line, id, TextForms(id), RestOf(slotted), WeighedBy(args))
+        }
+
+        if id == "Split" {
+            Noted(e, m.Line, "allocation", "{Article(TextsType())}: the parts of a text")
+            return Split(e, target, args[0])
+        }
+
+        return Search(e, id, target, args[0])
+    }
+
+    if id == "Trim" || id == "TrimStart" || id == "TrimEnd" {
+        if args.Count > 1 || (args.Count == 1 && args[0].Type != CharType()) {
+            return NoForm(e, m.Line, id, TextForms(id), RestOf(slotted), WeighedBy(args))
+        }
+
+        if args.Count == 1 {
+            return TrimmedOf(e, id, target, args[0])
+        }
+
+        return Trimmed(e, id, target)
+    }
+
+    if id == "TrimAscii" || id == "TrimStartAscii" || id == "TrimEndAscii" {
+        if args.Count > 0 {
+            return Fail(m.Line, "argument-mismatch", "`{id}` takes no argument (X4, F13)")
+        }
+
+        return Trimmed(e, id, target)
+    }
+
+    if id == "ToLowerAscii" || id == "ToUpperAscii" {
+        if args.Count > 0 {
+            return Fail(m.Line, "argument-mismatch", "the call passes {args.Count} argument{(args.Count == 1 ? "" : "s")} to 0 parameters (D11)")
+        }
+
+        return Recased(e, target, id == "ToUpperAscii")
+    }
+
+    if id == "ToLower" || id == "ToUpper" {
+        if args.Count > 0 {
+            return Fail(m.Line, "argument-mismatch", "the call passes {args.Count} argument{(args.Count == 1 ? "" : "s")} to 0 parameters (D11)")
+        }
+
+        return CaseChanged(e, target, id == "ToUpper")
+    }
+
+    if id == "Replace" {
+        if args.Count != 2 {
+            return NoForm(e, m.Line, id, TextForms(id), RestOf(slotted), WeighedBy(args))
+        }
+
+        old = args[0].Type
+        into = args[1].Type
+        if (old != StringType() && old != CharType()) || (into != StringType() && into != CharType()) || (old == StringType() && into == CharType()) {
+            return NoForm(e, m.Line, id, TextForms(id), RestOf(slotted), WeighedBy(args))
+        }
+
+        return Replaced(e, target, args[0], args[1])
+    }
+
+    if id == "Substring" {
+        if args.Count != 2 {
+            return Fail(m.Line, "argument-mismatch", "`Substring` takes two arguments (D11)")
+        }
+
+        for k in 0..1 {
+            if !IsNumberType(args[k].Type) {
+                Coerce(e, args[k], IntType(), StartOf(m.Args[k + 1])) // T1: how the two types differ, as at any call
+            }
+        }
+
+        if !IsNumber(args[0].Type) || !IsNumber(args[1].Type) || !IsSigned(args[0].Type) || !IsSigned(args[1].Type) {
+            return Unsupported(m.Line, "`Substring` of other than two signed numbers")
+        }
+
+        start = Coerce(e, args[0], IntType(), m.Line)
+        length = Coerce(e, args[1], IntType(), m.Line)
+        return CutOf(e, target, start, length, m.Line)
+    }
+
+    if IsUncalledOfText(id) {
+        return Unsupported(m.Line, "the member `{id}` of a string")
+    }
+
+    return NoSuchMember(StringType(), id, m.Line)
+}
+
+// X1, X3 to X5: the members of a string that a program calls.
+bool IsCalledOfText(string id) => Has(["Contains", "StartsWith", "EndsWith", "IndexOf", "Split", "Trim", "TrimStart", "TrimEnd", "TrimAscii", "TrimStartAscii", "TrimEndAscii", "ToLower",
+    "ToUpper", "ToLowerAscii", "ToUpperAscii", "Replace", "Substring"], id)
+
+// The members of a string that are read without a call.
+bool IsUncalledOfText(string id) => Has(["Bytes", "Chars", "Pointer"], id)
+
+// V10, F11, F13: the error of a lambda whose parameters have no types as one of the arguments of a member of a string, none of which takes a function,
+// so that nothing gives it types: of the member where there is none, else of the call, as the C# compiler says it.
+Fail LambdaToText(Emit e, string id, List<Expr> args, int line) {
+    if id == "Substring" && args.Count == 2 {
+        return Fail(line, "type-mismatch", "a lambda where an `int` is required (T1)")
+    }
+
+    if Has(["Contains", "StartsWith", "EndsWith", "IndexOf", "Split", "Trim", "TrimStart", "TrimEnd", "Replace"], id) {
+        mut given = List<Weighed>()
+        for a in args {
+            w = Weigh(e, a, line) else {
+                Fail x => return x
+            }
+            given.Add(w)
+        }
+
+        return NoForm(e, line, id, TextForms(id), args, given)
+    }
+
+    if id == "Substring" {
+        return args.Count == 1 ? Fail(line, "argument-mismatch", "the parameter `length` gets no argument and has no default (D11)") : NotAsMany(line, args.Count, 2)
+    }
+
+    if IsCalledOfText(id) {
+        return NotAsMany(line, args.Count, 0)
+    }
+
+    return IsUncalledOfText(id) ? Unsupported(line, "the member `{id}` of a string") : NoSuchMember(StringType(), id, line)
+}
+
+// M5, D16: a `mut` method called on a value that MutCall reads no place of: on what a call or a copy by `with` gives, and on the one value of a type
+// without fields, which its name is (D8), `mut-required`,
+// after the errors of the arguments, as the C# checker's `MutPlace` gives it, since no `mut` variable reaches the value; on an item of a
+// list or a value of a map (M9), which the C# checker does not read either, on a variable or a field known not null, after `?.` and on
+// any other value, not read.
+Value | Fail Placeless(Emit e, Call m, Value target, List<Expr> args) {
+    id = After(m.Callee, 1)
+    f = MethodOf(e, m, target.Type, id, args)
+    named = NameOf(m.Args[0])
+    if StaticStart(e, m.Args[0]) >= 0 {
+        Called(e, m, f, args, "undef")
+        return StaticChanged(e, StaticStart(e, m.Args[0]), "mut-required", m.Line, "`{id}` changes the value it is called on")
+    }
+
+    if StartsAtCall(e, m.Args[0]) || (e.RecordAt.ContainsKey(named) && OnUnit(e, named, id)) {
+        Called(e, m, f, args, "undef")
+        return Fail(m.Line, "mut-required", "`{id}` changes the value it is called on, and only a value reachable through a `mut` variable changes (M5)")
+    }
+
+    return Unsupported(m.Line, "a `mut` method on an item of a value that is no variable and no field, or on the value a property gives (K7, M5, M9)")
+}
+
+// D13, D17: `set.Has(flag)`, `true` where the set holds every name of `flag`, the bits they share being those of `flag`, as the C#
+// emitter's `EmitFlagsHas` writes it; another count of arguments is `argument-mismatch` (F13), and an argument of another type `type-mismatch`.
+Value | Fail FlagsHas(Emit e, Call m, Value set) {
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`Has` takes one argument (F13, D11)")
+    }
+
+    given = Given(e, m.Args[1], set.Type)
+    if given.Type == VoidType() {
+        return Unvalued(m.Args[1], LineOf(m.Args[1]))
+    }
+
+    flag = Coerce(e, given, set.Type, LineOf(m.Args[1]))
+    shared = Got(e, "and i32 {set.Ir}, {flag.Ir}")
+    return Value(BoolType(), Got(e, "icmp eq i32 {shared}, {flag.Ir}"), false)
+}
+
+// T15: the bytes of a string and their count, without the highest bit, which marks a text that holds a block.
+string TextBytes(Emit e, Value text) {
+    t = Temp(e)
+    Line(e, "  {t} = extractvalue %kz.str {text.Ir}, 0")
+    return t
+}
+
+// X1, X4, X5: the bytes a member of a string looks for and their count, as the C# emitter's `Needle` gives them, or those of a text whose
+// characters are read (TextSpan).
+data Sought(string Bytes, string Count)
+
+// X1, X4, X5: a string's own bytes, or a `char`'s in UTF-8, which the standard library's `Utf8` writes to a place of the function.
+Sought NeedleOf(Emit e, Value x) {
+    if x.Type == CharType() {
+        place = NewSlot(e, "[4 x i8]")
+        return Sought(place, Got(e, "call i64 {Fn(e, "std.Utf8.")}(i32 {x.Ir}, ptr {place})"))
+    }
+
+    bytes = TextBytes(e, x)
+    return Sought(bytes, TextCount(e, x))
+}
+
+string TextCount(Emit e, Value text) {
+    marked = Temp(e)
+    t = Temp(e)
+    Line(e, "  {marked} = extractvalue %kz.str {text.Ir}, 1")
+    Line(e, "  {t} = and i64 {marked}, 9223372036854775807")
+    return t
+}
+
+// X1: `Contains`, `StartsWith`, `EndsWith` and `IndexOf`, ordinal over the bytes (T32), as the C# emitter's `EmitStringSearch` makes
+// them: the standard library's `Find`, a position found or -1, and its `BytesAt`, which compares the bytes at the start or at the end.
+Value Search(Emit e, string id, Value text, Value needle) {
+    hay = TextBytes(e, text)
+    n = TextCount(e, text)
+    sought = NeedleOf(e, needle)
+    pin = sought.Bytes
+    m = sought.Count
+    if id == "IndexOf" {
+        // N1: the position of the first part that is the needle, an `int?`, `null` where there is none (Found)
+        found = Got(e, "call i64 {Fn(e, "std.Find.")}(ptr {hay}, i64 {n}, ptr {pin}, i64 {m})")
+        return Found(e, Got(e, "trunc i64 {found} to i32"))
+    }
+
+    t = Temp(e)
+    if id == "Contains" {
+        found = Temp(e)
+        Line(e, "  {found} = call i64 {Fn(e, "std.Find.")}(ptr {hay}, i64 {n}, ptr {pin}, i64 {m})")
+        Line(e, "  {t} = icmp sge i64 {found}, 0")
+    } else {
+        mut at = "0"
+        if id == "EndsWith" {
+            at = Temp(e)
+            Line(e, "  {at} = sub i64 {n}, {m}")
+        }
+
+        Line(e, "  {t} = call i1 {Fn(e, "std.BytesAt.")}(ptr {hay}, i64 {n}, ptr {pin}, i64 {m}, i64 {at})")
+    }
+
+    return Value(BoolType(), t, false)
+}
+
+// X1, X9, N1: the `int?` of a position a search found, an `i32`, `null` where it is -1, as the C# emitter's `Position` makes it.
+Value Found(Emit e, string at) {
+    type = Nullable(e, IntType())
+    none = MakeUnion(e, type, NullType(), "")
+    some = MakeUnion(e, type, IntType(), at)
+    return Value(type, Got(e, "select i1 {Got(e, "icmp slt i32 {at}, 0")}, {Ir(type)} {none}, {Ir(type)} {some}"), false)
+}
+
+// X5: `s.Split(separator)`, the list of strings the standard library's `Split` makes, with a count of its own, as the C# emitter's
+// `EmitStringSplit` makes it; a block the system refuses ends the program (M9).
+Value Split(Emit e, Value text, Value separator) {
+    sought = NeedleOf(e, separator)
+    pin = sought.Bytes
+    m = sought.Count
+    bytes = TextBytes(e, text)
+    marked = Got(e, "extractvalue %kz.str {text.Ir}, 1")
+    n = Got(e, "and i64 {marked}, 9223372036854775807")
+    block = Got(e, "icmp slt i64 {marked}, 0")
+    asked = Asked(e)
+    list = Got(e, "call ptr {Fn(e, "std.Split.")}(ptr {bytes}, i64 {n}, i1 {block}, ptr {pin}, i64 {m}, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {list}, null"), asked)
+    return Value(TextsType(), list, false)
+}
+
+// X5: `s.Replace(old, new)`, the string the standard library's `Replace` makes, the string itself where nothing changes (MadeText),
+// as the C# emitter's `EmitStringReplace` makes it; a block the system refuses ends the program (M9).
+Value Replaced(Emit e, Value text, Value old, Value replacement) {
+    made = NewSlot(e, "i64")
+    asked = Asked(e)
+    from = NeedleOf(e, old)
+    into = NeedleOf(e, replacement)
+    result = Got(e, "call ptr {Fn(e, "std.Replace.")}(ptr {TextBytes(e, text)}, i64 {TextCount(e, text)}, ptr {from.Bytes}, i64 {from.Count}, ptr {into.Bytes}, i64 {into.Count}, ptr {made}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    return MadeText(e, result, Got(e, "load i64, ptr {made}"), text)
+}
+
+// X3: `s.ToLowerAscii()` and `s.ToUpperAscii()`, the string the standard library's `AsciiCase` makes, or the string itself where nothing
+// changes, as the C# emitter's `EmitStringCase` makes it (MadeText).
+Value Recased(Emit e, Value text, bool upper) {
+    asked = Asked(e)
+    n = TextCount(e, text)
+    result = Got(e, "call ptr {Fn(e, "std.AsciiCase.")}(ptr {TextBytes(e, text)}, i64 {n}, i1 {upper}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    return MadeText(e, result, Got(e, "select i1 {Got(e, "icmp eq ptr {result}, null")}, i64 -1, i64 {n}"), text)
+}
+
+// X2: `s.Substring(start, length)`, the part of the string from the byte at `start`, `length` bytes of it, as the C# emitter's
+// `EmitStringSubstring` makes it: the standard library's `SubstringCut` reads the cut, the bounds first, a part that reaches outside
+// the string `index-out-of-range` and one whose start or end falls inside a code point `not-char-boundary`, which the runtime's
+// `NotCharBoundary` writes with the position (X10); the part is the runtime's `piece.string`, a string with a count of its own.
+Value CutOf(Emit e, Value text, Value start, Value length, int line) {
+    from = Widen(e, start, LongType())
+    count = Widen(e, length, LongType())
+    bytes = TextBytes(e, text)
+    n = TextCount(e, text)
+    CutStands(e, bytes, n, from.Ir, count.Ir, line)
+    t = Temp(e)
+    Line(e, "  {t} = call %kz.str {Fn(e, "piece.string")}(%kz.str {text.Ir}, i64 {from.Ir}, i64 {count.Ir})")
+    return Value(StringType(), t, false)
+}
+
+// X2, X15: the end of the program where the `length` bytes from the one at `start` do not stand whole within the `n` bytes (CutOf).
+void CutStands(Emit e, string bytes, string n, string start, string length, int line) {
+    cut = Temp(e)
+    stands = Temp(e)
+    far = Temp(e)
+    whole = Label(e)
+    refused = Label(e)
+    outside = Label(e)
+    inside = Label(e)
+    Line(e, "  {cut} = call i64 {Fn(e, "std.SubstringCut.")}(ptr {bytes}, i64 {n}, i64 {start}, i64 {length})")
+    Line(e, "  {stands} = icmp eq i64 {cut}, -1")
+    Line(e, "  br i1 {stands}, label %{whole}, label %{refused}")
+    Open(e, refused)
+    Line(e, "  {far} = icmp eq i64 {cut}, -2")
+    Line(e, "  br i1 {far}, label %{outside}, label %{inside}")
+    Open(e, outside)
+    Raise(e, "index-out-of-range", line)
+    Open(e, inside)
+    Line(e, "  call void {Fn(e, "rt.common.NotCharBoundary.")}(i64 {cut}, {Site(e, line)})")
+    Line(e, "  unreachable")
+    Open(e, whole)
+}
+
+// X4: `Trim`, `TrimStart` and `TrimEnd` of a `char`, the part of the string without the repeats of its UTF-8 bytes at both ends, the start or
+// the end, between the positions the standard library's `RunStart` and `RunEnd` give, as the C# emitter's `EmitStringTrim` makes it.
+Value TrimmedOf(Emit e, string id, Value text, Value letter) {
+    run = NeedleOf(e, letter)
+    bytes = TextBytes(e, text)
+    n = TextCount(e, text)
+    mut start = "0"
+    if id != "TrimEnd" {
+        start = Got(e, "call i64 {Fn(e, "std.RunStart.")}(ptr {bytes}, i64 {n}, ptr {run.Bytes}, i64 {run.Count})")
+    }
+
+    mut end = n
+    if id != "TrimStart" {
+        end = Got(e, "call i64 {Fn(e, "std.RunEnd.")}(ptr {bytes}, i64 {start}, i64 {n}, ptr {run.Bytes}, i64 {run.Count})")
+    }
+
+    length = Got(e, "sub i64 {end}, {start}")
+    return Value(StringType(), Got(e, "call %kz.str {Fn(e, "piece.string")}(%kz.str {text.Ir}, i64 {start}, i64 {length})"), false)
+}
+
+// X4: `Trim`, `TrimStart` and `TrimEnd`, the part of the string between the positions the standard library's `TrimStart` and
+// `TrimEnd` give over Unicode's White_Space, or over ASCII's whitespace for a name that ends in `Ascii`, made by the runtime's `piece.string`, as the C# emitter's `EmitStringTrim` makes it.
+Value Trimmed(Emit e, string id, Value text) {
+    bytes = TextBytes(e, text)
+    n = TextCount(e, text)
+    ascii = id.EndsWith("Ascii")
+    mut start = "0"
+    if id != "TrimEnd" && id != "TrimEndAscii" {
+        start = Temp(e)
+        Line(e, "  {start} = call i64 {Fn(e, "std.TrimStart.")}(ptr {bytes}, i64 {n}, i1 {ascii})")
+    }
+
+    mut end = n
+    if id != "TrimStart" && id != "TrimStartAscii" {
+        end = Temp(e)
+        Line(e, "  {end} = call i64 {Fn(e, "std.TrimEnd.")}(ptr {bytes}, i64 {start}, i64 {n}, i1 {ascii})")
+    }
+
+    length = Temp(e)
+    t = Temp(e)
+    Line(e, "  {length} = sub i64 {end}, {start}")
+    Line(e, "  {t} = call %kz.str {Fn(e, "piece.string")}(%kz.str {text.Ir}, i64 {start}, i64 {length})")
+    return Value(StringType(), t, false)
+}

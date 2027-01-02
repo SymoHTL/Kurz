@@ -1,0 +1,22 @@
+// expect: output
+// | [Bo, Ann, Di, Cy]
+// | [Cy, Ann, Di, Bo]
+// | [Cy, Di, Ann, Bo]
+// | Cy
+// rules: Q4
+
+data Person(string Name, int? Age)
+
+people = [Person("Cy", 40), Person("Ann", 31), Person("Bo", null), Person("Di", 31)]
+
+// rows of equal keys keep their order, and `null` stands before every value
+print(from p in people order by p.Age select p.Name)
+
+// `descending` turns the order of its key around, `null` last then, and rows of equal keys keep their order all the same
+print(from p in people order by p.Age descending select p.Name)
+
+// a key after a comma orders the rows that the keys before it leave equal
+print(from p in people order by p.Age descending, p.Name descending select p.Name)
+
+// the source stays as it was
+print(people[0].Name)

@@ -1,0 +1,18 @@
+// expect: error type-mismatch at 18
+// rules: T19
+
+interface Shape {
+    int Area()
+}
+
+class Square(int side) : Shape {
+    pub int Area() => side * side
+}
+
+class Sum(int start) {
+    pub int With<T: Shape>(T shape) => start + shape.Area()
+}
+
+print(Sum(3).With(Square(2)))
+// `string` implements no `Shape`, the limit of the method's own `T`
+print(Sum(3).With("a"))

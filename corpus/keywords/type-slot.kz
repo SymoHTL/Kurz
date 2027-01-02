@@ -1,0 +1,19 @@
+// expect: output
+// | 4
+// | a!
+// | 4
+// allow: keywords
+// rules: J2, J5
+
+// `K` takes the type of the value at each use, `int` at the first and `string` at the second; the template ends in an expression,
+// so a use gives its value, a `List<K>` (J11)
+keyword twice <type K> <K x> {
+    List<K> xs = [x, x]
+    xs
+}
+
+ys = twice 3
+print(ys[0] + 1)
+zs = twice "a"
+print("{zs[1]}!")
+print(ys.Count + zs.Count)

@@ -1,0 +1,6 @@
+// expect: error argument-mismatch at 6
+// rules: D11
+
+mut b = TextBuilder()
+// `1` fills `value` already
+b.Append(1, value: 2)

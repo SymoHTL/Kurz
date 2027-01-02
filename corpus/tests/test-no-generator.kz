@@ -1,0 +1,11 @@
+// expect: error no-generator at 9
+// rules: Y17
+
+// no input is made for a class, which only its constructor can make, nor for a type that holds one
+class Cart(int items) {
+    pub int Items() => items
+}
+
+test "a cart holds its items" (List<Cart> carts) {
+    check carts.Count >= 0
+}

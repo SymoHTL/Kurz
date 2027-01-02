@@ -1,0 +1,21 @@
+// expect: output
+// | [30, 20]
+// | 3
+// | [7]
+// rules: Q1
+
+xs = [3, 1, 2]
+
+// a line that begins with a clause's word goes on with the query of the lines before it
+ys = from x in xs
+     where x > 1
+     order by x descending
+     select x * 10
+print(ys)
+
+// a line whose first word an `=` follows is a statement of its own
+mut count = 1
+zs = from x in [7]
+count = 3
+print(count)
+print(zs)

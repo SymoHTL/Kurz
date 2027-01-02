@@ -1,0 +1,611 @@
+// ---- a query over a table of a store (Q10 to Q16) ------------------------------------------------------------------------------------
+
+// Q10 to Q15: a query over a table, a `data` type with a field marked `[Queried]`. The parser wrote the query's loops for a list and kept its clauses
+// beside them, since it knows no types. Where the emitter meets the query and a source is a table, the clauses are planned (query-plan.kz) and written
+// again with a cursor over the rows whose keys or whose index the conditions name; those loops are the body of a `pure` function that runs on
+// the state of the block around the query, or in an actor of the store. So the query stands for a call: its value or a case of the store.
+
+// Q10: a query as its text has it, found by the hidden name of its value and its line, and the loop over it, none for a query that is a value.
+data KeptQuery(string Id, int Line, List<Clause> Clauses, List<KeptLoop> Loop)
+
+// Q10: a `for` over a query: its labels, its variable and its body.
+data KeptLoop(RowLoop Rows, Token Variable, Block Body)
+
+// The queries of a program by their names and lines, since each file counts its own names.
+Map<string, int> KeptBy(List<KeptQuery> queries) {
+    mut kept = Map<string, int>()
+    for i in 0..<queries.Count {
+        kept["{queries[i].Id} {queries[i].Line}"] = i
+    }
+
+    return kept
+}
+
+KeptQuery NoQuery() => KeptQuery("", 0, List<Clause>(), List<KeptLoop>())
+
+// The query of this name at this line, one without a name where there is none.
+KeptQuery KeptAt(Emit e, string id, int line) {
+    at = e.Asides.QueryAt["{id} {line}"] ?? -1
+    return at < 0 ? NoQuery() : e.Asides.Queries[at]
+}
+
+// O5, Q10: a query with an `else` behind it, as the call that it stands for.
+string AskedQuery() => "query "
+
+// Q10: a table as the source of a query: the expression that gives it, its type and those of its keys and its rows, whether `Scan()` behind it lets the
+// query read every row, and the calls of `By(u => u.Age)` behind it, one of which names the index to go by.
+data QueriedTable(Expr Place, string Type, string Key, string Row, bool Scan, List<Call> Named)
+
+// Q10: the field of a type that says where the rows of a table are, the one marked `[Queried]` of a type with a key's and a row's type; "" for none.
+string QueriedField(Emit e, Type type) {
+    id = TypeName(type)
+    if !IsData(type) || !id.Contains("<") || WrittenTypes(id).Count != 2 {
+        return ""
+    }
+
+    for f in TheRecord(e, id).Fields {
+        if FieldHas(e, id, f.Id, "QueriedAttribute") {
+            return f.Id
+        }
+    }
+
+    return ""
+}
+
+// D25: whether an attribute of the type, or of one derived from it, stands before the field, which a base can give the type.
+bool FieldHas(Emit e, string id, string field, string attribute) {
+    mut at = id
+    while at != "" {
+        for held in e.Asides.Fields["{Stem(at)}.{field}"] ?? List<string>() {
+            if IsMark(e, held, attribute) {
+                return true
+            }
+        }
+
+        at = TheRecord(e, at).Kin.Base
+    }
+
+    return false
+}
+
+// The same of one attribute by its word: the package that declares it can stand in a folder of the program, which the word names then (F10). One of the
+// name in a folder without a table is an attribute of the program's own.
+bool IsMark(Emit e, string id, string attribute) {
+    mut at = id
+    while at != "" && (OutOfFolder(at) != attribute || (attribute != "QueriedAttribute" && !HasTable(e, FolderOfWord(at)))) {
+        r = TheRecord(e, at)
+        at = r.Class ? "" : r.Kin.Base
+    }
+
+    return at != ""
+}
+
+// Q10: whether a folder declares a table, by its number.
+bool HasTable(Emit e, int folder) {
+    for key, marks in e.Asides.Fields {
+        if FolderOfWord(key) == folder {
+            for m in marks {
+                if IsMark(e, m, "QueriedAttribute") {
+                    return true
+                }
+            }
+        }
+    }
+
+    return false
+}
+
+// Q10: whether this compiler wrote the expression for a query over a table: a name that no program can write, what is read or called on one, and what is made
+// of one. What a program writes itself of a type that the package keeps to its folder is refused where it gets the value (F9).
+bool IsOfQuery(Expr x) => match x {
+    Name n => n.Id.Contains("$")
+    Member m => IsOfQuery(m.Target)
+    Call c => c.Callee.Contains("$") || (c.Args.Count > 0 && (c.Callee.StartsWith(".") || c.Callee == "within ") && IsOfQuery(c.Args[0]))
+    Either t => IsOfQuery(t.Then) && IsOfQuery(t.Else)
+    Rescue r => IsOfQuery(r.Target)
+    Lambda l => l.Params.Count > 0 && l.Params[0].Id.Contains("$")
+    KeywordValue v => v.Id.StartsWith("query$") || v.Id.StartsWith("delete$") || v.Id.StartsWith("update$")
+    else => false
+}
+
+QueriedTable NoTable() => QueriedTable(Null(0), "", "", "", false, List<Call>())
+
+// Q10: the table that a source of a query is, one of no type for any other source.
+QueriedTable TableOf(Emit e, Expr source) {
+    mut inner = source
+    mut scan = false
+    mut named = List<Call>()
+    mut more = true
+    while more {
+        more = false
+        match inner {
+            Call c => {
+                if c.Callee == ".Scan" && c.Args.Count == 1 {
+                    scan = true
+                    more = true
+                } else if c.Callee == ".By" {
+                    named.Add(c)
+                    more = true
+                } else if c.Callee.StartsWith("range.") {
+                    return NoTable()
+                }
+
+                if more {
+                    inner = c.Args[0]
+                }
+            }
+            else => more = false
+        }
+    }
+
+    type = ReadsAs(e, inner) else {
+        Fail => return NoTable()
+    }
+
+    if QueriedField(e, type) == "" {
+        return NoTable()
+    }
+
+    parts = WrittenTypes(TypeName(type))
+    row = WordType(parts[1])
+    return IsData(Resolved(e, row)) && !e.Opaque.ContainsKey(parts[1]) ? QueriedTable(inner, TypeName(type), parts[0], parts[1], scan, named) : NoTable()
+}
+
+// E1, Q10: what of a source of a query is asked for names that nothing declares: the table alone, whose `Scan()` and `By(...)` a query reads and no
+// other expression has, and any other source as it is.
+Expr SourceAsked(Emit e, Expr source) {
+    table = TableOf(e, source)
+    return table.Type == "" ? source : table.Place
+}
+
+// A type that is known to be one of the program's, resolved.
+Type Resolved(Emit e, Type written) {
+    type = Resolve(e, written, 0) else {
+        Fail => return NoType()
+    }
+
+    return type
+}
+
+// Q2, Q3: whether a clause has a source, its first value.
+bool HasSource(Clause k) => k.Word == "from" || k.Word == "join"
+
+bool ReadsTable(Emit e, KeptQuery q) {
+    for k in q.Clauses {
+        if HasSource(k) && TableOf(e, k.Values[0]).Type != "" {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Q10: a query that reads a table, as KeptAt gives it, and one without a name for any other one.
+KeptQuery OverTable(Emit e, string id, int line) {
+    kept = e.Asides.Tables ? KeptAt(e, id, line) : NoQuery()
+    return kept.Id != "" && ReadsTable(e, kept) ? kept : NoQuery()
+}
+
+// O2, O4: a query over a table as the call it stands for, whose cases stay with the value where the place keeps them, and any other expression as it is.
+Expr AsCall(Emit e, Expr x, Type want) {
+    match x {
+        KeywordValue v => {
+            if IsQueryValue(v) && OverTable(e, v.Id, v.Line).Id != "" {
+                asides = e.Asides
+                asides.Wanted = want
+                return Call(v.Line, AskedQuery(), [x])
+            }
+        }
+        else => return x
+    }
+
+    return x
+}
+
+// Q10: a value that a condition compares, whose type the plan asks for (TypeAt).
+Value | Fail ValueTyped(Emit e, Call c) {
+    v = Evaluate(e, c.Args[0], NoType())
+    match c.Args[1] {
+        Num n => {
+            asides = e.Asides
+            asides.Typed[int(n.Value)] = v.Type
+        }
+        else => return v
+    }
+
+    return v
+}
+
+// Q10: the value and the cases of a query over a table, as those of a call, in the type that the place wants for the value.
+Value | Fail AskedRead(Emit e, Call c) {
+    asides = e.Asides
+    want = asides.Wanted
+    asides.Wanted = NoType()
+    match c.Args[0] {
+        KeywordValue v => {
+            kept = OverTable(e, v.Id, v.Line)
+            if kept.Id != "" {
+                return TableRead(e, kept, want)
+            }
+        }
+        else => {
+        }
+    }
+
+    return Fail(c.Line, "syntax", "`else` follows a call or a query over a table of a store, and this query is over a list (O5, Q10)")
+}
+
+// ---- the indexes that no query goes by (Q16) ------------------------------------------------------------------------------------------------
+
+// Q16: the lint of each field with `[Index]` by whose index no query goes, of the rows that a table in the program has. The index of a field
+// with `[Unique]` and of a `Ref` holds the rows to something, whoever asks it, and is none.
+void UnusedIndexes(Emit e) {
+    if !e.Asides.Tables {
+        return
+    }
+
+    for row in RowTypes(e) {
+        for f in TheRecord(e, row).Fields {
+            marked = !f.Body && FieldHas(e, row, f.Id, "IndexAttribute") && !FieldHas(e, row, f.Id, "UniqueAttribute") && RefTo(TypeName(f.Type)) == ""
+            if marked && !e.Asides.Asked.ContainsKey("{row} {f.Id}") {
+                Linted(e, f.Line, "unused-index", "no query goes by the index of `{f.Id}` of `{OutOfFolder(row)}`, which every write of a row keeps up: take `[Index]` off (Q16)", "")
+            }
+        }
+    }
+}
+
+// The types of the rows of the tables that the fields of the program's `data` types are.
+List<string> RowTypes(Emit e) {
+    mut rows = List<string>()
+    for r in e.Records {
+        if r.Class {
+            continue
+        }
+
+        for f in r.Fields {
+            if TypeName(f.Type).Contains("<") && QueriedField(e, f.Type) != "" {
+                row = WrittenTypes(TypeName(f.Type))[1]
+                if !Has(rows, row) && IsData(Resolved(e, WordType(row))) {
+                    rows.Add(row)
+                }
+            }
+        }
+    }
+
+    return rows
+}
+
+// ---- what the package of a store gives (Q10, Q15) ----------------------------------------------------------------------------------------
+
+// The types that a query's statements name: of the state of a block, of the ways of its tables, and of the case of a store that cannot be read.
+data StoreTypes(string Place, string Inside, string Ways, string Failed, string Waits, string Unsure, string Served, string Said)
+
+// Whether a type's name is this one, in a folder or not.
+bool IsNamed(string type, string id) => OutOfFolder(type) == id || OutOfFolder(type).EndsWith(".{id}")
+
+// The result of a type's method as it is written, and "" where the type has none of that name.
+string ResultOf(Emit e, string type, string method) {
+    at = FindFunction(e, "{type}.{method}")
+    if at >= 0 {
+        return TypeName(e.Functions[at].Type)
+    }
+
+    known = e.GenericAt["{type}.{method}"] ?? -1
+    return known < 0 ? "" : TypeName(e.Generics[known].Of.Type)
+}
+
+bool MaybeNull(string type) => Has(Cases(type), "null")
+
+string OrNull(string type) => MaybeNull(type) ? type : "{type}|null"
+
+string WithoutNull(string type) {
+    mut cases = List<string>()
+    for c in Cases(type) {
+        if c != "null" {
+            cases.Add(c)
+        }
+    }
+
+    return string.Join("|", cases)
+}
+
+// The case of a union with this name, or "".
+string CaseNamed(string union, string id) {
+    for c in Cases(union) {
+        if IsNamed(Stem(c), id) {
+            return c
+        }
+    }
+
+    return ""
+}
+
+StoreTypes NoStore() => StoreTypes("", "", "", "", "", "", "", "")
+
+// Q10: what the type that a table's `[Queried]` field has gives a query, no types where it does not take the calls that the statements make.
+StoreTypes StoreKnown(Emit e, string place) {
+    inside = WithoutNull(ResultOf(e, place, "Here"))
+    ways = WithoutNull(ResultOf(e, place, "Known"))
+    asked = ResultOf(e, place, "Asked")
+    asks = ResultOf(e, asked, "Ask")
+    failed = CaseNamed(asks, "StoreFailed")
+    waits = CaseNamed(asks, "Waits")
+    if inside == "" || ways == "" || ResultOf(e, inside, "RowsFrom") == "" || ResultOf(e, inside, "RowsFromBy") == "" || Cases(asks).Count != 3 || failed == "" || waits == "" {
+        return NoStore()
+    }
+
+    changes = ResultOf(e, asked, "Change")
+    unsure = CaseNamed(changes, "Unsure")
+    mut served = ""
+    mut said = ""
+    if Cases(changes).Count == 4 && Cases(changes)[0].Contains("<") && unsure != "" && ResultOf(e, inside, "Goes") != "" && ResultOf(e, inside, "Comes") != "" && ResultOf(e, place, "Change") != "" && ResultOf(e, place, "Lasts") != "" {
+        served = Cases(changes)[0]
+        said = WrittenTypes(served)[0]
+    }
+
+    return StoreTypes(place, inside, ways, failed, waits, unsure, served, said)
+}
+
+// ---- the parts of the statements -----------------------------------------------------------------------------------------------------------
+
+// A call of a method with the types that it is given.
+Expr CallTyped(int at, Expr on, string method, List<string> types, List<Expr> values) {
+    mut args = [on]
+    args.AddRange(values)
+    return Call(at, types.Count == 0 ? ".{method}" : ".{method}<{string.Join(", ", types)}>", args)
+}
+
+Expr CallOn(int at, string on, string method, List<Expr> values) => CallTyped(at, Name(at, on), method, List<string>(), values)
+
+// The statements of a text in which each word of the map stands for a name, or for a type, that no program can write. Every one is on the query's line.
+Block | Fail StatementsOf(string text, int line, Map<string, string> words) {
+    mut tokens = List<Token>()
+    for t in Lex(text.Bytes, line) {
+        tokens.Add(t with { Line = line, Text = t.Kind == Tk.Word ? words[t.Text] ?? t.Text : t.Text })
+    }
+
+    return ParseBlockAfter(Reader(tokens, line), line, "a block")
+}
+
+// ---- around the loops (Q10, Q15) ------------------------------------------------------------------------------------------------------------
+
+// Q10: the query's value or the case of its store, read by a function that runs on the state of the block around it, or where there is none in an actor of
+// the store, which is asked again while it is at work for the same caller.
+Value | Fail TableRead(Emit e, KeptQuery kept, Type want) {
+    q = TablePlanned(e, kept, null)
+    s = q.Plan
+    result = TableProbed(e, q, want)
+    if TypeName(result).Contains("f(") {
+        return Unsupported(kept.Line, "a query over a table of a store whose value can hold a function (Q10)")
+    }
+
+    body = WholeQuery(s.From, kept.Line, PlannedClauses(e, q))
+    items = Around(e, q, result, body)
+    all = CasesSaid(e, q, result)
+    last = Name(kept.Line, HiddenLast(s))
+    read = QueryOwned(e, KeywordValue(kept.Line, QueryBlock(kept.Line, items, List<string>(), 0), last, HiddenName(s.From, "asked")), all)
+    e.Asides.Absent.Remove("at {kept.Line}") // O12: the calls of the query are none that the program wrote, so that the error of an arm names no method of the store
+    return read
+}
+
+string HiddenLast(TablePlan s) => "all${s.Start}"
+
+// Q10, Q15: the type of the value with its cases: those of a store, and of a change those that a `Delete` or a `Put` of such a row has.
+Type | Fail CasesSaid(Emit e, TableQuery q, Type result) {
+    types = q.Plan.Types
+    failed = Resolved(e, WordType(types.Failed))
+    if q.Change == "" {
+        return UnionType(e, [result, failed])
+    }
+
+    return UnionType(e, [SaidOf(e, q), failed, Resolved(e, WordType(types.Unsure))])
+}
+
+// Q15: what the package says to the program of a change.
+Type | Fail SaidOf(Emit e, TableQuery q) {
+    s = q.Plan
+    line = q.Of.Line
+    return ReadQuietly(e, line, s.Types.Failed, [NamedType("said$", s.Types.Said)], List<Stmt>(), Said(q, Name(line, "said$")), NoType(), true)
+}
+
+Expr Said(TableQuery q, Expr said) => CallTyped(q.Of.Line, said, q.Change == "delete" ? "Deleted" : "Updated", [q.Tables[0].Table.Row], List<Expr>())
+
+// O3: the type that a place wants for the value of a call: the first case of one that lists the others.
+Type SuccessOf(Emit e, Type want) => IsUnnamed(e, want) && !IsNullable(e, want) ? CasesOf(e, want)[0] : want
+
+// A name that a reading sees, with its type.
+data NamedType(string Id, string Type)
+
+// The type an expression has with these names in sight and behind these statements, in a function that lists the case of a store that cannot be read; with
+// `whole` every case that a call has stays with it. The reading goes nowhere.
+Type | Fail ReadQuietly(Emit e, int line, string listed, List<NamedType> names, List<Stmt> front, Expr x, Type want, bool whole) {
+    saved = Saved(e)
+    graph = Graphed(e.Graph)
+    mut failed = Fail(0, "", "")
+    mut type = NoType()
+    match ReadSeeing(e, line, listed, names, front, x, want, whole) {
+        Fail f => failed = f
+        Type given => type = given
+    }
+
+    Restored(e, saved)
+    Regraphed(e.Graph, graph)
+    if failed.Line > 0 {
+        return failed
+    }
+
+    return type
+}
+
+Type | Fail ReadSeeing(Emit e, int line, string listed, List<NamedType> names, List<Stmt> front, Expr x, Type want, bool whole) {
+    e.InFunction = true
+    e.Returns = UnionType(e, [IntType(), Resolved(e, WordType(listed))])
+    Push(e)
+    for n in names {
+        Declared(e, n.Id, Resolve(e, WordType(n.Type), line), false, 0, line)
+    }
+
+    for s in front {
+        EmitStatement(e, s, "", "")
+    }
+
+    if whole {
+        match x {
+            Call c => return EmitCall(e, c).Type
+            else => return NoType()
+        }
+    }
+
+    match x {
+        KeywordValue v => return QueryRead(e, v, SuccessOf(e, want)).Type
+        else => return Evaluate(e, x, want).Type
+    }
+}
+
+// Q10: the statements around the body: the table and its name, once; the function; and the loop that asks for its value.
+List<Stmt> | Fail Around(Emit e, TableQuery q, Type result, KeywordValue body) {
+    s = q.Plan
+    line = q.Of.Line
+    from = s.From
+    field = QueriedField(e, Resolved(e, WordType(q.Tables[0].Table.Type)))
+    of = HiddenName(from, "table")
+    mut words = Map<string, string>()
+    for id in ["on", "ask", "here", "known", "tries", "why", "them", "said", "served", "lasts"] {
+        words["q_{id}"] = HiddenName(from, id)
+    }
+
+    mut types = Map<string, string>()
+    types["Q_all"] = TypeName(CasesSaid(e, q, result))
+    types["Q_result"] = TypeName(result)
+    types["Q_waits"] = s.Types.Waits
+    types["Q_failed"] = s.Types.Failed
+    types["Q_unsure"] = s.Types.Unsure
+    types["Q_said"] = s.Types.Said
+    types["Q_served"] = s.Types.Served
+    types["Q_row"] = q.Tables[0].Table.Row
+    words["q_name"] = s.Named[0].Of
+    words["q_says"] = q.Change == "delete" ? "Deleted" : "Updated"
+    words["q_all"] = HiddenLast(s)
+    on = words["q_on"] ?? ""
+    mut items = s.Front
+    items.Add(RowLet(line, of, q.Tables[0].Table.Place, "row", ""))
+    items.Add(RowLet(line, on, Member(line, Name(line, of), field), "row", ""))
+    for i in 0..<s.Named.Count {
+        n = s.Named[i]
+        items.Add(RowLet(line, n.Of, Member(line, i == 0 ? Name(line, of) : n.Place, "Name"), "row", ""))
+    }
+
+    read = string.Join("\n", NamesInAll([body]))
+    code = Lambda(line, [Param(line, NoType(), s.Inside, false), Param(line, NoType(), s.Ways, false)], false, [Return(line, true, body)], Names: read)
+    asks = FunctionNamed([s.Types.Inside, s.Types.Ways], TypeName(UnionType(e, [result, Resolved(e, WordType(s.Types.Failed))])), true)
+    items.Add(Declare(line, false, WordType(TypeName(asks)), words["q_ask"] ?? "", code))
+    items.Add(RowLet(line, words["q_here"] ?? "", CallOn(line, on, "Here", List<Expr>()), "row", ""))
+    items.Add(RowLet(line, words["q_known"] ?? "", CallOn(line, on, "Known", List<Expr>()), "row", ""))
+    block = StatementsOf(q.Change == "" ? AskText() : ChangeText(), line, words)
+    items.AddRange(BlockRenamed(block, TypesNamed(types)).Items)
+    return items
+}
+
+// F19: whether the call is one that the statements of AskText or ChangeText make, by the names that no program writes. What a query asks of its table, in a block or of an actor of the store, counts as
+// a change of the table, as the package's own calls of one do, which say `vouch pure`.
+bool IsAskOfQuery(Call c) {
+    if c.Callee.StartsWith("ask$") {
+        return true
+    }
+
+    return TableAsked(c) != "" || (Has([".Change", ".Lasts"], c.Callee) && c.Args.Count > 0 && IsOnName(c.Args[0]))
+}
+
+// The variable with the table that a message of the query goes to; "" for another call.
+string TableAsked(Call c) {
+    mut on = ""
+    if c.Args.Count == 0 {
+        return on
+    }
+
+    match c.Args[0] {
+        Call a => {
+            if c.Callee == "within " {
+                on = TableAsked(a)
+            } else if a.Callee == ".Asked" && IsOnName(a.Args[0]) {
+                on = NamesInAll([a.Args[0]])[0]
+            }
+        }
+        else => {
+        }
+    }
+
+    return on
+}
+
+bool IsOnName(Expr x) => match x {
+    Name n => n.Id.StartsWith("on$")
+    else => false
+}
+
+string AskText() => """
+    \{
+        mut int q_tries = 0
+        Q_all q_all = loop \{
+            if q_here != null && q_known != null \{
+                break q_ask(q_here, q_known)
+            }
+
+            break q_on.Asked(q_tries).Ask<Q_result>(q_ask) within 1h else \{
+                Q_waits => \{
+                    q_tries = q_tries + 1
+                    continue
+                }
+                Q_failed q_why => \{
+                    break q_why
+                }
+            }
+        }
+    }
+    """
+
+// Q15: in a block the rows that the query finds are changed in its own state; else an actor of the store finds and changes them as one block, and its
+// answer counts once the disk has what it stands on.
+string ChangeText() => """
+    \{
+        mut int q_tries = 0
+        Q_all q_all = loop \{
+            if q_here != null && q_known != null \{
+                Q_result q_them = q_ask(q_here, q_known) else \{
+                    Q_failed q_why => \{
+                        break q_why
+                    }
+                }
+                Q_said q_said = q_on.Change(q_name, q_them) else \{
+                    Q_failed q_why => \{
+                        break q_why
+                    }
+                }
+                break q_said.q_says<Q_row>()
+            }
+
+            Q_served q_served = q_on.Asked(q_tries).Change(q_name, q_ask, true) within 1h else \{
+                Q_waits => \{
+                    q_tries = q_tries + 1
+                    continue
+                }
+                Q_failed q_why => \{
+                    break q_why
+                }
+                Q_unsure q_why => \{
+                    break q_why
+                }
+            }
+            bool q_lasts = q_on.Lasts(q_served.Once) else \{
+                Q_unsure q_why => \{
+                    break q_why
+                }
+            }
+            if !q_lasts \{
+                continue
+            }
+
+            break q_served.Said.q_says<Q_row>()
+        }
+    }
+    """

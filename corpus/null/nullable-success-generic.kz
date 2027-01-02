@@ -1,0 +1,46 @@
+// expect: output
+// | 7
+// | null
+// | no
+// | 4
+// | none
+// | no items
+// rules: N1
+
+// `T | Fault` with an `int?` for `T` is an `int? | Fault`, and a `T? | Fault` gives its caller a `T?`
+data Fault(string Why)
+
+T | Fault Checked<T>(T value, bool ok) {
+    if ok {
+        return value
+    }
+    return Fault("no")
+}
+
+T? | Fault First<T>(List<T> items, bool ok) {
+    if !ok {
+        return Fault("no items")
+    }
+    return items.Count == 0 ? null : items[0]
+}
+
+void Show(int? | Fault x) {
+    match x {
+        int n => print(n)
+        null => print("null")
+        Fault f => print(f.Why)
+    }
+}
+
+int? seven = 7
+int? none = null
+Show(Checked(seven, true))
+Show(Checked(none, true))
+Show(Checked(seven, false))
+Show(First([4, 5], true))
+List<string> empty = []
+name = First(empty, true) else {
+    Fault f => f.Why
+}
+print(name ?? "none")
+Show(First([4, 5], false))

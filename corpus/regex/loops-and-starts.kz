@@ -1,0 +1,79 @@
+// expect: output
+// | 3 a=one.txt
+// | 28 bc=two.txt
+// | 3 a=
+// | null
+// | [walking] [king] [running] [sing]
+// | [ing] [thinging]
+// | [aab] [ab] [b]
+// | <a> <b>
+// | <a><b>
+// | 0 aaa 3
+// | 0 aab ab
+// | [Holmes] [HOLMES] [london] [foo]
+// | [2024-05-17] [2024-12-01]
+// | 4 日本!
+// | 0 aaaaaaaab
+// | 32768
+// | 40001 40000
+// | 1500
+// | 2
+// rules: G2
+
+// the texts between the matches' brackets
+string Told(List<Match> found) {
+    mut line = ""
+    for m in found {
+        line = line == "" ? "[{m.Value}]" : "{line} [{m.Value}]"
+    }
+
+    return line
+}
+
+string Times(string part, int count) {
+    mut text = TextBuilder()
+    for i in 0..<count {
+        text.Append(part)
+    }
+
+    return "{text}"
+}
+
+// a text that stands inside every match, found first, and the start from it back
+files = "in a=one.txt, not in =home, bc=two.txt and de=three.md"
+for m in Regex.New(r"\w+=\w+\.txt").Matches(files) {
+    print("{m.Index} {m.Value}")
+}
+
+at = Regex.New(r"\w+=").Match(files)
+print("{at?.Index} {at?.Value}")
+print(Regex.New(r"\w+#\w+").Match(files)?.Value)
+
+// a loop gives back what the rest of the pattern needs, and no more
+print(Told(Regex.New("[a-z]+ing").Matches("walking the king running to sing")))
+print(Told(Regex.New("[a-z]*ing").Matches("ing thinging in g")))
+print(Told(Regex.New("a*b").Matches("aab ab b a")))
+print(Told(Regex.New("<.+?>").Matches("<a> <b>")).Replace("[", "").Replace("]", ""))
+print(Regex.New("<.+>").Match("x <a><b> y")?.Value)
+whole = Regex.New("(a*)$").Match("aaa")
+print("{whole?.Index} {whole?.Value} {whole?.Group(1)?.Length}")
+back = Regex.New("a+?(a?b)").Match("aab")
+print("{back?.Index} {back?.Value} {back?.Group(1)?.Value}")
+
+// a few bytes a match can start with, and those that follow
+print(Told(Regex.New("(?i:holmes)|foo|london").Matches("Holmes, HOLMES of london and foo in hollow lofts")))
+print(Told(Regex.New(r"\d{4}-\d{2}-\d{2}").Matches("2024-05-17, 224-05-17, 2024-12-01")))
+wide = Regex.New("[^a-z ]+!").Match("abc 日本! é")
+print("{wide?.Index} {wide?.Value}")
+
+// many starts that give nothing, a match longer than the window of the tries, and one behind it
+some = Times("a", 8)
+nested = Regex.New("(?:a|aa)+b").Match("{some}b")
+print("{nested?.Index} {nested?.Value}")
+many = Times("a", 40000)
+print(Regex.New(r"a{1,2}b|a*").Match(Times("a", 32768))?.Length)
+all = Regex.New("(a*)[bc]").Match("{many}b")
+print("{all?.Length} {all?.Group(1)?.Length}")
+words = Times("ab c ", 300)
+print(Regex.New("[ab]+[xy]").Match("{words}aby")?.Index)
+print(Regex.New("[ab]+[xy]").Matches("{words}aby {words}bx").Count)

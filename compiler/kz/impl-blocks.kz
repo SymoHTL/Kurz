@@ -1,0 +1,328 @@
+// ---- the direct descendants of a `closed` interface that are no class naming it: an interface that extends it and an `impl` block (K21) ----
+
+// Section 4 with K21: `impl`, the interface, `for`, the class and a body of methods, each a function of the file named
+// `Disc.Area for Shape`, which no name of a program is, so that it is reached through the interface alone (Carrier). It takes the instance
+// as its first parameter under no name a program can write. A member that is no method, one with a modifier but `pub`, with type
+// parameters or with a default, and a type written another way than by its name alone, type arguments after it among them, are not read, by
+// the C# checker's `ReadImpl` neither.
+ImplBlock | Fail ParseImpl(Cursor c, mut List<Function> methods) {
+    word = Take(c)
+    face = BlockType(c)
+    between = Take(c)
+    if !IsWord(between, "for") {
+        return Expected(c, between, "`for` after the interface of an `impl` block")
+    }
+
+    target = BlockType(c)
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return NoOpening(BraceBelow(c), word.Line, "the body of `impl`")
+    }
+
+    mut words = Map<string, int>()
+    mut body = true
+    while body {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            body = false
+            continue
+        }
+
+        from = c.Pos
+        at = methods.Count
+        isPub = IsWord(t, "pub")
+        if isPub {
+            Take(c)
+        }
+
+        MarksType(c)
+        n = TypeLength(c, 0)
+        if n == 0 || PeekAt(c, n).Kind != Tk.Word || !IsSign(PeekAt(c, n + 1), "(") {
+            return NoMemberRead(c, t, "a member of an `impl` block that is no method with no modifier but `pub` and no type parameters (K21)", target)
+        }
+
+        start = c.Pos + n + 1
+        f = ParseFunction(c, target)
+        mut parameters = [Param(f.Line, Named(target), "this ", false)]
+        for p in f.Params {
+            if p.Defaulted {
+                return Unsupported(f.Line, "a default of a parameter of a method of an `impl` block (K21, F12)")
+            }
+
+            parameters.Add(p)
+        }
+
+        EndMember(c)
+        BlockWords(c.Tokens, start, c.Pos, mut words)
+        methods.Add(Function(f.Line, f.Type, "{target}.{f.Id} for {face}", parameters, f.Body, isPub, false, f.Bound))
+        MemberText(c, from, target, "", mut methods, at)
+    }
+
+    return ImplBlock(word.Line, face, target, words)
+}
+
+// The name of a type of an `impl` block, one word that starts with a capital.
+string | Fail BlockType(Cursor c) {
+    t = Take(c)
+    if StartsNoType(t) {
+        return Expected(c, t, "a type")
+    }
+
+    if !IsCapital(t) || IsSign(Peek(c), "<") || IsSign(Peek(c), "?") || IsSign(Peek(c), "|") {
+        return Unsupported(LineAt(c, t), "a type of an `impl` block that is no name alone (K21)")
+    }
+
+    return t.Text
+}
+
+// K21: the words that stand alone in the methods of an `impl` block, after no `.` and not as the name of an argument, `Twice(r: 1)`, those in
+// the holes of a string among them, each with a line it stands on: a name of a member of the class is none a method of the block reads
+// (ImplBlocks).
+void | Fail BlockWords(List<Token> tokens, int start, int end, mut Map<string, int> words) {
+    for i in start..<end {
+        t = tokens[i]
+        if t.Kind == Tk.Word {
+            if i == 0 || !(IsSign(tokens[i - 1], ".") || IsSign(tokens[i - 1], "?.") || NamesArgument(tokens, i)) {
+                words[t.Text] = t.Line
+            }
+        } else if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    hole = Lex(p.Text, p.Line)
+                    BlockWords(hole, 0, hole.Count, mut words)
+                }
+            }
+        }
+    }
+}
+
+// D11: whether the word at `i`, which is not the first, is the name of an argument, after a `(` or a `,` and before a `:`.
+bool NamesArgument(List<Token> tokens, int i) => i + 1 < tokens.Count && IsSign(tokens[i + 1], ":") && (IsSign(tokens[i - 1], "(") || IsSign(tokens[i - 1], ","))
+
+// K21: `closed-made`, for the one place a value of a `closed` type is made at: a call of it, and the bare name of a `data` type.
+Fail ClosedMade(string id, int line) => Fail(line, "closed-made", "`{id.Split("<")[0]}` is `closed`, so a value of it is made by a type derived from it (K21)")
+
+// K21: whether a function is a method of an `impl` block (ParseImpl).
+bool OfBlock(Function f) => f.Id.Contains(" for ")
+
+// K21: whether an `impl` block declares that the class implements the interface.
+bool ByBlock(Emit e, string id, string face) => e.CountAt.ContainsKey("block {id} {face}")
+
+// K21: whether an `impl` block for the class has a method of the name.
+bool HasByBlock(Emit e, string id, string name) => e.CountAt.ContainsKey("by {id}.{name}")
+
+// K7, K21: the place of the method a call through the interface runs for the class: that of its `impl` block, or its own (Reached).
+int Carrier(Emit e, string id, string face, string name) {
+    if ByBlock(e, id, face) {
+        return FindFunction(e, "{id}.{MethodWord(name)} for {face}")
+    }
+
+    return Reached(e, id, name)
+}
+
+// K21: what an interface names after its `:`, the one `closed` interface it extends, whose direct descendant it is (Beneath). A second
+// interface, one that is not `closed`, a `closed` one that extends another and a type that is no interface are not read, by the C# checker's
+// `ResolveInterfaceBases` neither; arguments after the interface are `syntax` (K10) and a name that is no type `unknown-name` (V10).
+Record | Fail FaceAbove(Emit e, Record r) {
+    above = r.Kin.Base
+    if r.Kin.Faces.Count > 0 {
+        return Unsupported(r.Kin.Faces[0].Line, "an interface that extends a second interface (K21)")
+    }
+
+    TypedAbove(e, r, Upper(above, r.Kin.Line, false))
+    if !IsFace(e, above) {
+        KnownType(e, above, r.Kin.Line)
+        return Unsupported(r.Kin.Line, "a type after the `:` of an interface that is no interface of the file (K21)")
+    }
+
+    if r.Kin.Given {
+        return Fail(r.Kin.Line, "syntax", "arguments after the interface `{above}`, which has no constructor to take them, are text no rule gives a meaning (K10, E4)")
+    }
+
+    if !TheRecord(e, above).Kin.Closed || r.Kin.Closed {
+        return Unsupported(r.Kin.Line, "an interface that extends one that is not `closed`, or a `closed` interface that extends another (K21)")
+    }
+
+    return r with { Kin = r.Kin with { Base = "", Faces = [Upper(above, r.Kin.Line, false)] } }
+}
+
+// V10: `unknown-name` for the name of a type that is none a file sees.
+void | Fail KnownType(Emit e, string id, int line) {
+    if !e.RecordAt.ContainsKey(id) && !e.EnumAt.ContainsKey(id) && !e.UnionAt.ContainsKey(id) && !e.GenericAt.ContainsKey(id) && !e.Opaque.ContainsKey(id) && !e.Sees.ContainsKey(id) && !e.CAt.ContainsKey(id) {
+        return Fail(line, "unknown-name", "no type `{id}` is visible here (V10)")
+    }
+}
+
+// K21: a class that names an interface which extends a `closed` one names that one too, or implements it by a block, so that each of its
+// values reaches a `match` over the `closed` one; one that does not, and an actor that names such an interface, are not read, by the C#
+// checker's `RefuseUnnamedBases` neither.
+void | Fail BasesNamed(Emit e) {
+    for r in e.Records {
+        if r.Kin.Face {
+            continue
+        }
+
+        for u in r.Kin.Faces {
+            for above in TheRecord(e, u.Id).Kin.Faces {
+                if r.Kin.Actor || !Implements(e, r.Id, above.Id) {
+                    return Unsupported(u.Line, "an actor that names `{u.Id}`, which extends the `closed` `{above.Id}`, or a class that names it and not `{above.Id}` (K21)")
+                }
+            }
+        }
+    }
+}
+
+// Section 4 with K21: the `impl` blocks of the program, once every class has its base and its interfaces: the class of each implements the
+// block's interface as one that names it does. Read are a block of a `closed` interface for a class of the file that is no actor, has no
+// base and none derived from it and does not implement the interface already, whose methods the interface declares and the class has no
+// member of their names, and name no member of the class and no `this`, since such a method reads no instance.
+void | Fail ImplBlocks(Emit e) {
+    // a second block of one pair is named before the methods of the two are held against each other
+    for b in e.Impls {
+        for first in e.Impls {
+            if first.Line < b.Line && first.Target == b.Target && first.Face == b.Face {
+                return Unsupported(b.Line, "an `impl` block of `{b.Face}` for `{b.Target}`, which implements it already (K21)")
+            }
+        }
+    }
+
+    for b in e.Impls {
+        if !IsFace(e, b.Face) || !TheRecord(e, b.Face).Kin.Closed {
+            KnownType(e, b.Face, b.Line)
+            return Unsupported(b.Line, "an `impl` block of `{b.Face}`, which is no `closed` interface of the file (K21)")
+        }
+
+        if !e.RecordAt.ContainsKey(b.Target) || !TheRecord(e, b.Target).Class || IsFace(e, b.Target) || IsActor(e, b.Target) || Related(e, b.Target) {
+            KnownType(e, b.Target, b.Line)
+            return Unsupported(b.Line, "an `impl` block for `{b.Target}`, which is no class of the file outside a chain of bases (K21)")
+        }
+
+        if Implements(e, b.Target, b.Face) {
+            return Unsupported(b.Line, "an `impl` block of `{b.Face}` for `{b.Target}`, which implements it already (K21)")
+        }
+
+        for f in e.Functions {
+            if !f.Id.StartsWith("{b.Target}.") || !f.Id.EndsWith(" for {b.Face}") {
+                continue
+            }
+
+            name = MemberName(f).Split(" ")[0]
+            for g in e.Functions {
+                // F12: of one block alone, since a name that the class or another block has is not read beside it
+                if g.Id == f.Id && g.Line < f.Line && TypesTaken(g) == TypesTaken(f) {
+                    return TakenAlike(f, b.Target, name)
+                }
+            }
+
+            if !HasNamed(TheRecord(e, b.Face).Kin.Virtual, name) || HasByBlock(e, b.Target, name) || MemberNamed(e, b.Target, name) {
+                return Unsupported(f.Line, "`{name}` of an `impl` block, which `{b.Face}` does not declare or `{b.Target}` has a member of the name of (K21)")
+            }
+
+            e.CountAt["by {b.Target}.{name}"] = f.Line
+        }
+
+        e.CountAt["block {b.Target} {b.Face}"] = b.Line
+        at = e.RecordAt[b.Target] ?? 0
+        r = e.Records[at]
+        mut faces = r.Kin.Faces
+        faces.Add(Upper(b.Face, b.Line, false))
+        e.Records[at] = r with { Kin = r.Kin with { Faces = faces } }
+    }
+
+    for b in e.Impls {
+        for f in e.Functions {
+            if !f.Id.StartsWith("{b.Target}.") || !f.Id.EndsWith(" for {b.Face}") {
+                continue
+            }
+
+            for p in f.Params {
+                if HasByBlock(e, b.Target, p.Id) || MemberNamed(e, b.Target, p.Id) {
+                    return Fail(p.Line, "redeclared", "`{p.Id}` is visible already, a member of `{b.Target}` (K7, V9)")
+                }
+            }
+        }
+
+        for word, line in b.Words {
+            // the name of a method of the block is that of a function of the file where one has it, as the C# checker reads it
+            if word == "this" || (HasByBlock(e, b.Target, word) && !Declares(e, word)) || MemberNamed(e, b.Target, word) {
+                return Unsupported(line, ReadInImpl(word, b.Target))
+            }
+        }
+    }
+}
+
+string ReadInImpl(string word, string target) => "`{word}` in a method of an `impl` block, a member of `{target}` or its instance, which such a method does not read (K21)"
+
+// Whether the program declares a function of the name, before the functions have their places (FunctionAt).
+bool Declares(Emit e, string id) {
+    for f in e.Functions {
+        if f.Id == id {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether the class declares a field, a `static` field or a method of the name (Declares).
+bool MemberNamed(Emit e, string id, string name) {
+    if Declares(e, "{id}.{name}") {
+        return true
+    }
+
+    return FieldIndex(TheRecord(e, id), name) >= 0 || e.StaticAt.ContainsKey("{id}.{name}")
+}
+
+// K7, K21: the methods of an `impl` block are those of its interface, each with its signature and `pub`: one without it is
+// `interface-method-private`, and a block that lacks one, or holds one of another signature, is not read, by the C# checker neither.
+void | Fail BlockFulfils(Emit e, Record r, Upper u) {
+    for key in TheRecord(e, u.Id).Kin.Virtual {
+        m = e.Functions[FindFunction(e, "{u.Id}.{key}")]
+        name = MemberName(m)
+        at = FindFunction(e, "{r.Id}.{name} for {u.Id}")
+        if at < 0 || !Fulfils(e.Functions[at], m) {
+            return Unsupported(u.Line, "an `impl` block of `{u.Id}` without its method `{name}` or with another signature of it (K21)")
+        }
+
+        if !e.Functions[at].Pub {
+            return Fail(e.Functions[at].Line, "interface-method-private", "`{name}` implements the method of `{u.Id}` and has no `pub`: a method that implements one of an interface is written `pub` (K7)")
+        }
+    }
+}
+
+// K21: a member that is not read where it stands: a method of an `impl` block on its class, `d.Area()`, which a value of the interface calls,
+// and a method of a `closed` interface on a value of the interface that extends it. The C# compiler says `not supported` to both as well, and
+// builds a method of a block on a value of a type parameter, which the copy of the function reads here as one on the class.
+void | Fail OutOfReach(Emit e, string owner, string name, int line) {
+    if HasByBlock(e, owner, name) {
+        return Unsupported(line, "`{name}` of an `impl` block for `{owner}`, called on its class and not through its interface (K21)")
+    }
+
+    if IsFace(e, owner) {
+        for u in TheRecord(e, owner).Kin.Faces {
+            if HasNamed(TheRecord(e, u.Id).Kin.Virtual, name) {
+                return Unsupported(line, "`{name}` of the `closed` interface `{u.Id}`, read through `{owner}`, which extends it (K21)")
+            }
+        }
+    }
+}
+
+// K21: whether `from` is an interface that extends the interface `to`, whose value is none of `to` in the build of either compiler.
+bool Extending(Emit e, Type from, Type to) => IsData(from) && IsData(to) && IsFace(e, TypeName(from)) && IsFace(e, TypeName(to)) && Lists(TheRecord(e, TypeName(from)).Kin.Faces, TypeName(to))
+
+// C4, K21: an arm of an interface over a case whose class implements it by an `impl` block, which section 14 leaves open. T19: one over another
+// interface where a generic class implements both, whose instances are not all known where the arm stands, as the C# emitter's `FaceArm`
+// refuses it.
+void | Fail BlockArm(Emit e, Type type, List<Type> over, int line) {
+    for c in over {
+        if IsData(c) && c != type && ByTemplate(e, TypeName(c), TypeName(type)) {
+            return Unsupported(line, "an arm of the interface `{TypeName(type)}` on a value of the interface `{TypeName(c)}`, which a generic class implements (C4, T19)")
+        }
+        if IsData(c) && IsData(type) && ByBlock(e, TypeName(c), TypeName(type)) {
+            return Unsupported(line, "an arm of `{TypeName(type)}` over the case `{TypeName(c)}`, which implements it by an `impl` block (C4, K21)")
+        }
+    }
+}

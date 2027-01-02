@@ -1,0 +1,6 @@
+// expect: output
+// | true
+// rules: L18
+
+closed = true
+print(closed)

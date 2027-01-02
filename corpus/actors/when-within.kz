@@ -1,0 +1,23 @@
+// expect: throws call-timeout at 23
+// | before
+// rules: U67
+
+// the time a call waits for the condition counts for its bound, as the time it waits in the inbox does
+actor Gate {
+    mut bool open = false
+
+    pub void Pass() within 100ms when open {
+        print("passed")
+    }
+}
+
+// while it sleeps, something is left to run that could open the gate
+actor Sleeper {
+    pub void Nap() => Environment.Sleep(5s)
+}
+
+sleeper = spawn Sleeper()
+send sleeper.Nap()
+gate = spawn Gate()
+print("before")
+gate.Pass()

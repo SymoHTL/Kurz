@@ -1,0 +1,15 @@
+// expect: output
+// | 1: 1
+// | 2: 1
+// | 1: 3
+// | 2: 3
+// rules: C12, Q1
+
+texts = ["1", "x", "3"]
+
+// a jump in a `{...}` of a string names the loop over a query as it names one over a list
+outer: for t in from t in texts where t != "" {
+    for i in 1..2 {
+        print("{i}: {int.Parse(t) else { ParseError => continue outer }}")
+    }
+}

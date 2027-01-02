@@ -1,0 +1,27 @@
+// expect: output
+// | true
+// | false
+// | abcd
+// | abcde
+// allow: raw
+// rules: X16
+
+mut s = "a"
+// the first append to a literal makes a block of the text's size, and the one after it grows the block to twice its room, at
+// least 8 bytes
+s = "{s}b"
+s = "{s}c"
+raw {
+    before = s.Pointer
+    s = "{s}d"
+    // the bytes fit the room of the block: the same address
+    print(s.Pointer == before)
+    kept = s
+    held = s.Pointer
+    s = "{s}e"
+    // another value holds the block: the append makes a block of its own
+    print(s.Pointer == held)
+    print(kept)
+}
+
+print(s)

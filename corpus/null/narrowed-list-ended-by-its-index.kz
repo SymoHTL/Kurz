@@ -1,0 +1,17 @@
+// expect: error nullable-unchecked at 16
+// rules: N9
+
+// a field of an item, whose index runs a call: the item is found once the index ran, and the call can set the field of the instance
+// that holds the list, so that the list needs a check again
+data Row(int N)
+class Desk(mut List<Row>? All)
+
+int Empty(Desk d) {
+    d.All = null
+    return 0
+}
+
+desk = Desk([Row(1)])
+if desk.All != null {
+    desk.All[Empty(desk)].N = 1
+}

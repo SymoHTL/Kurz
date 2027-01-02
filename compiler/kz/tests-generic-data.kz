@@ -1,0 +1,104 @@
+// ---- the methods of a generic `data` type (D16, T19) ---------------------------------------------------------------------------------
+
+// A generic `data` type on the first eleven lines, whose program goes on with `body` on the twelfth.
+string Paired(string body) => "data Pair<A, B>(A First, B Second) \{\n    pub A Left() => First\n    pub Pair<B, A> Swap() => Pair(Second, First)\n    pub mut void Set(A first) \{\n        First = first\n    }\n\n    B Right() => Second\n    pub B Other() => Right()\n    pub List<Pair<A, B>> Twice() => [this, this]\n}\n{body}"
+
+test "a method of a generic data type takes its type arguments from the value it is called on, a function for each list of them (D16, T19, GA6)" {
+    program = Paired("p = Pair(1, \"a\")\nprint(p.Left())\nprint(p.Swap().Left())\nprint(p.Twice()[0].Other())\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.Pair<int, string>.Left.2\"(") && Writes(program, "define internal %kz.str @\"f.Pair<string, int>.Left.2\"("))
+    // a method no call names is not made, and neither is one on the text of the type
+    check(!Writes(program, "@\"f.Pair<int, string>.Set") && !Writes(program, "@\"f.Pair<string, int>.Swap") && !Writes(program, "Pair<A, B>"))
+    check(Verdict(Paired("print(1)\n")) == "ok true" && !Writes(Paired("print(1)\n"), "@\"f.Pair<"))
+    check(Verdict(Paired("mut p = Pair(1, \"a\")\np.Set(\"b\")\nprint(p)\n")) == "13 type-mismatch")
+    check(Verdict(Paired("mut p = Pair(1, \"a\")\np.Set(2)\nprint(p)\n")) == "ok true")
+    check(Verdict(Paired("p = Pair(1, \"a\")\np.Set(2)\nprint(p)\n")) == "13 mut-required")
+    check(Verdict(Paired("print(Pair(1, \"a\").Left(2))\n")) == "12 argument-mismatch")
+    check(Verdict(Paired("print(Pair(1, \"a\").Right())\n")) == "12 not-visible")
+}
+
+test "a generic data type has no fields where it is written as the bare name, with a body or a base too (D8, D16, T19)" {
+    check(Verdict("data Empty<T>\nint Two(Empty<int>? e) => e == null ? 1 : 2\nprint(Two(null))\n") == "ok true")
+    check(Verdict("data Empty<T> \{\n    pub int One() => 1\n}\nint Two(Empty<int>? e) => e == null ? 2 : e.One()\nprint(Two(null))\n") == "ok true")
+    check(Verdict("data Base\ndata Empty<T> : Base\nint Of(Base b) => match b \{\n    Empty<int> => 1\n    else => 2\n}\nprint(Of(Base))\n") == "ok true")
+    check(Verdict("data Empty<T>\nx = Empty<int>()\nprint(x)\n") == "2 syntax")
+    check(Verdict("data Empty<T>()\nprint(1)\n") == "1 syntax" && Verdict("data Empty<T> int\nprint(1)\n") == "1 syntax")
+}
+
+test "a method of a generic data type is called on a field, an item and a value of a type parameter's own copy (D16, T19)" {
+    check(Verdict(Paired("data Line(Pair<int, bool> Of, List<Pair<string, int>> More)\nl = Line(Pair(1, true), [Pair(\"a\", 1)])\nprint(l.Of.Other())\nprint(l.More[0].Swap().Left())\n")) == "ok true")
+    check(Verdict(Paired("T Open<T>(Pair<T, int> p) => p.Swap().Swap().Left()\nprint(Open(Pair(\"a\", 1)))\n")) == "ok true")
+    check(Verdict(Paired("class Box<T>(Pair<T, T> p) \{\n    pub T Get() => p.Left()\n}\nprint(Box(Pair(1, 2)).Get())\n")) == "ok true")
+    check(Verdict(Paired("A = 3\nprint(A + Pair(1, 2).Left())\n")) == "ok true")
+}
+
+test "the methods of a generic data type are checked on its text, called or not (T19, Q1)" {
+    check(Verdict("data W<T>(T V) \{\n    pub T Get() => missing\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("data W<T>(T V) \{\n    pub int Get() => V\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("data W<T>(T V) \{\n    pub string Show() => \"\{V}\"\n}\nprint(1)\n") == "2 no-text")
+    check(Verdict("data W<T>(T V) \{\n    pub void Set(T now) \{\n        V = now\n    }\n}\nprint(1)\n") == "3 assign-immutable")
+    check(Verdict("data W<T>(T V) \{\n    pub T Get(T V) => V\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("data W<T>(T V) \{\n    pub T Get() \{\n    }\n}\nprint(1)\n") == "2 missing-return")
+    check(Verdict("data W<T>(T V) \{\n    pub override T Get() => V\n}\nprint(1)\n") == "2 override-without-virtual")
+    check(Verdict("data W<T>(T V) \{\n    pub virtual T Get() => V\n}\nprint(W(1).Get())\n") == "ok true")
+    shape = "interface Shape \{\n    int Area()\n}\nclass Square(int side) : Shape \{\n    pub int Area() => side * side\n}\n"
+    check(Verdict("{shape}data H<T: Shape>(T Item) \{\n    pub int Area() => Item.Area()\n}\nprint(H(Square(2)).Area())\n") == "ok true")
+    check(Verdict("{shape}data H<T: Shape>(T Item) \{\n    pub int Area() => Item.Size()\n}\nprint(1)\n") == "8 unknown-name")
+    check(Verdict("{shape}data H<T: Shape>(T Item) \{\n    pub int Area() => Item.Area()\n}\nprint(H(2).Area())\n") == "10 type-mismatch")
+}
+
+test "a method of a generic data type that reads its type, or passes it on, is checked in its copies alone (T33, D16)" {
+    named = "string NameOf<T>(T x) => match T.Kind \{\n    TypeKind.Int => \"int\"\n    TypeKind.String => \"string\"\n}\ndata W<T>(List<T> Vs) \{\n    pub string Name() => NameOf(Vs[0])\n    pub string Text() => \"w\"\n    pub string All() \{\n        mut s = Name()\n        for v in this.Vs \{\n            s = \"\{s} \{v} \{NameOf(v)}\"\n        }\n\n        return s\n    }\n}\n"
+    check(Verdict("{named}print(W([1]).Name())\nprint(W([\"a\"]).All())\n") == "ok true")
+    check(Verdict("{named}print(1)\n") == "ok true")
+    check(Verdict("{named}print(W([true]).Name())\n") == "17 kind-not-read")
+    check(Verdict("data W<T>(T V) \{\n    pub string Name() => \"\{missing} \{T.Kind}\"\n}\nprint(W(1).Name())\n") == "2 unknown-name")
+    check(Verdict("data User(string Id, int Age)\ndata W<T>(T V) \{\n    pub int Fields() \{\n        mut n = 0\n        for f in T.Fields \{\n            n = n + 1\n        }\n\n        return n\n    }\n}\nprint(W(User(\"a\", 1)).Fields())\n") == "ok true")
+}
+
+test "a generic function that passes its type parameter on to one that reads its type is checked in its copies alone (T33)" {
+    named = "string NameOf<T>(T x) => match T.Kind \{\n    TypeKind.Int => \"int\"\n    else => \"other\"\n}\n"
+    check(Verdict("{named}string Both<T>(T x) => \"\{x} \{NameOf(x)}\"\nprint(Both(1))\n") == "ok true")
+    check(Verdict("{named}string First<T>(List<T> xs) \{\n    x = xs[0]\n    return \"\{x} \{NameOf(x)}\"\n}\nprint(First([1]))\n") == "ok true")
+    // the text shows the type of a field, of a method's result, of an item, of an entry of a map and of a `??`, and none for a `match`, where
+    // the caller is left unread
+    row = "{named}data Row<T>(T V, List<T> Vs) \{\n    pub T Get() => V\n}\n"
+    check(Verdict("{row}string Of<T>(Row<T> r) => \"\{r.V} \{NameOf(r.V)}\"\nprint(Of(Row(1, [2])))\n") == "ok true")
+    check(Verdict("{row}string Of<T>(Row<T> r) => \"\{r.V} \{NameOf(r.Get())}\"\nprint(Of(Row(1, [2])))\n") == "ok true")
+    check(Verdict("{row}string Of<T>(Row<T> r) => \"\{r.V} \{NameOf(r.Vs[0])}\"\nprint(Of(Row(1, [2])))\n") == "ok true")
+    check(Verdict("{row}data W<T>(Row<T> R) \{\n    pub string Of() => \"\{R.V} \{NameOf(R.V)}\"\n}\nprint(W(Row(1, [2])).Of())\n") == "ok true")
+    check(Verdict("{named}string Of<T>(T x, Map<string, T> m) => \"\{x} \{NameOf(m[\"a\"])}\"\nprint(Of(1, Map<string, int>()))\n") == "ok true")
+    check(Verdict("{named}string Of<T>(T x, T? y) => \"\{x} \{NameOf(y ?? x)}\"\nprint(Of(1, null))\n") == "ok true")
+    check(Verdict("{named}string Of<T>(T x, int n) \{\n    y = match n \{\n        0 => x\n        else => x\n    }\n    return \"\{y} \{NameOf(y)}\"\n}\nprint(Of(1, 2))\n") == "10 not supported")
+    // a type argument that is none of the caller's type parameters makes it no reader: its text has the error of a value with no text, which stage 1 leaves unread
+    check(Verdict("{named}string Both<T>(T x) => \"\{x} \{NameOf(1)}\"\nprint(Both(1))\n") == "5 not supported")
+}
+
+test "a method of a generic data type that calls itself for a larger type is growing-type-argument (T34, D16)" {
+    check(Verdict("data Box<T>(T Item) \{\n    pub int Deep(int n) => n == 0 ? 0 : Box([Item]).Deep(n - 1)\n}\nprint(1)\n") == "2 growing-type-argument")
+    check(Verdict("data Box<T>(T Item) \{\n    pub int Up(int n) => Box([Item]).Down(n)\n    pub int Down(int n) => n == 0 ? 0 : Up(n - 1)\n}\nprint(1)\n") == "2 growing-type-argument")
+    check(Verdict("data Box<T>(T Item) \{\n    pub int Up() => Box([Item]).Down()\n    pub int Down() => 1\n}\nprint(Box(1).Up())\n") == "ok true")
+}
+
+test "what stage 1 does not read of a generic data type's body is said so (A5, D6, D16, F12, T33, T34)" {
+    check(Verdict("data W<T>(T V) \{\n    pub int Y = 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data W<T>(T V) \{\n    pub int Y\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data Thing(int A)\ndata W<T>(T V) : Thing \{\n    pub T Get() => V\n}\nprint(1)\n") == "3 not supported")
+
+    check(Verdict("data W<T>(T V) \{\n    pub T Now => V\n}\nprint(1)\n") == "2 not supported")
+    // F12: two methods of one name with other parameters are read
+    check(Verdict("data W<T>(T V) \{\n    pub T Get(int n) => V\n    pub T Get(string s) => V\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data W<T>(T V) \{\n    pub string Text() => match T.Kind \{\n        else => \"w\"\n    }\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data W<T>(T V) \{\n    pub string Text() => \"\{W([V])}\"\n}\nprint(W(1))\n") == "2 not supported")
+    // one named alone in the type's own code takes the type's parameter as it stands there, and no other type that an argument would give (issue K1405)
+    check(Verdict("data Mark<T>(T A) \{\n    static T Of(T a) => a\n    pub T Get() => Of(A)\n}\nprint(Mark(\"a\").Get())\n") == "ok true")
+    check(Verdict("data Mark<T>(T A) \{\n    static T Of(T a) => a\n    pub string Text() => \"g\{Of(1)}\"\n}\nprint(Mark(\"a\"))\n") == "3 type-mismatch")
+    check(Verdict("data Mark<T>(T A) \{\n    static T Of(T a) => a\n    pub T Get() => Of<T>(A)\n}\nprint(Mark(\"a\").Get())\n") == "3 syntax")
+    check(Verdict("data Mark<T>(T A) \{\n    static int Of(T a) => 1\n    pub int Get() => Mark.Of<int>(3) + Of(A)\n}\nprint(Mark(\"a\").Get())\n") == "ok true")
+    // a `static` method of the name makes no value's text
+    check(Verdict("data W<T>(T V) \{\n    pub static string Text(T v) => match T.Kind \{\n        TypeKind.Int => \"a number \{v}\"\n        else => \"other\"\n    }\n}\nprint(W.Text(1))\n") == "ok true")
+    // a `Text()` that names a property as a method that reads its type is named does not call it, and one that calls a method of the name may
+    counts = "data A<T>(T V) \{\n    pub int Count() => T.Kind == TypeKind.Int ? 1 : 2\n}\n"
+    check(Verdict("{counts}data B<T>(List<T> Vs) \{\n    pub string Text() => \"\{Vs.Count}\"\n}\nprint(B([1]))\n") == "ok true")
+    check(Verdict("{counts}data B<T>(T V) \{\n    pub string Text() => \"\{A(V).Count()}\"\n}\nprint(B(1))\n") == "5 not supported")
+}

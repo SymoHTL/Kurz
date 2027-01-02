@@ -1,0 +1,13 @@
+// expect: error type-mismatch at 13
+// rules: D16, T19
+
+data KeyAttribute : Attribute
+
+data User([Key] int Id, string Name)
+
+data Ref<V>(V.FieldType<KeyAttribute> Key) {
+    pub static Ref<V> To(V.FieldType<KeyAttribute> id) => Ref<V>(id)
+}
+
+// the key of a `User` is an `int`
+print(Ref.To<User>("7").Key)

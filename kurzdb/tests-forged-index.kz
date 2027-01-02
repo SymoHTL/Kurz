@@ -1,0 +1,245 @@
+// Indexes whose tables in the file hold what no store writes, though every checksum holds: the opening that goes on with one and the query that goes by one
+// find it out, and no index lacks entries without a word about it.
+
+// Changes these tables past what the store knows of their indexes, with commits that wait for no force: who heard of one sees it.
+Single ForgerOf(Bare bare, List<string> tables) {
+    disk = bare.Disk
+    return spawn Single(bare.Keeper, 5, () => ReadOn(disk), () => {
+        mut all = Map<string, List<RowIndex>>()
+        for t in tables {
+            all[t] = []
+        }
+
+        return all
+    }, Map<string, TableLayouts>())
+}
+
+void Forged(Single on, string table, Bytes key, Bytes row) {
+    on.Put(table, key, row, false, false) within (Patience()) else {
+        StoreFailed f => throw ToldBy(f)
+        else => throw "no answer"
+    }
+}
+
+void Without(Single on, string table, Bytes key) {
+    on.Delete(table, key, false) within (Patience()) else {
+        StoreFailed f => throw ToldBy(f)
+        else => throw "no answer"
+    }
+}
+
+string MailIndex() => IndexName("Members", "Mail")
+string MailParts() => SortingName(MailIndex())
+
+// what the file says of the indexes of the table
+List<IndexState> StatesIn(Platter disk) {
+    for r in RowsUnder(StoreIn(disk.Held()), IndexesTable()) {
+        return StatesFrom(r.Value) else {
+            NoKey n => throw n.Why
+        }
+    }
+
+    return []
+}
+
+// the state of the index in the place of the one that the file has
+void ForgedState(Single on, List<IndexState> all, IndexState s) {
+    mut states = all
+    for i in 0..<states.Count {
+        if states[i].Field == s.Field {
+            states[i] = s
+        }
+    }
+
+    Forged(on, IndexesTable(), "Members".Bytes, StatesBytes(states))
+}
+
+// where the next round goes on in the second part
+int NextIn(IndexState s) => PlaceAt(s.Next, 4) else {
+    Damaged d => throw d.Why
+}
+
+// What the opening says that goes on with the index of the mails, where a build ended in this stage with some of it done, and `forge` came after it.
+string SaidAfter(Stage stage, (Single, Platter, IndexState) => void forge) {
+    disk = spawn Platter()
+    rows = Forty(disk)
+    first = BareOn(disk)
+    club = AsTypeOf(first, 0)
+    mut IndexState? found = null
+    while found == null {
+        if !StepsOf(TendingOf(first, club), 1) {
+            throw "the build ended before it"
+        }
+
+        for s in StatesIn(disk) {
+            if s.Field == "Mail" && s.Stage == stage && (from b in s.Next any b != 0) {
+                found = s
+            }
+        }
+    }
+
+    Ends(first, club)
+    second = BareOn(disk)
+    forge(ForgerOf(second, [IndexesTable(), MailParts()]), disk, found)
+    one = AsTypeOf(second, 0)
+    wrong = Tended(TendingOf(second, one)) else {
+        StoreFailed f => return f.Why
+    }
+    Ends(second, one)
+    return wrong == null ? WrongIn(disk.Held(), rows, 0) : wrong.Why
+}
+
+test "parts of an index that no build wrote are damage" within 60s {
+    // what is forged is all that is wrong
+    for stage in [Stage.Building, Stage.Merging] {
+        check(SaidAfter(stage, (on, disk, s) => {
+        }) == "")
+    }
+
+    // the last key counts parts that are not there
+    far = 1 << 29
+    said = SaidAfter(Stage.Building, (on, disk, s) => Forged(on, MailParts(), PlaceInPart(far, 0), EntryBytes(IndexEntry([1], [1], true, null))))
+    check(said.Contains("has no part "))
+    // the rows before the place at which the build goes on stand in no part
+    lost = SaidAfter(Stage.Building, (on, disk, s) => {
+        for r in RowsUnder(StoreIn(disk.Held()), MailParts()) {
+            Without(on, MailParts(), r.Key)
+        }
+    })
+    check(lost.Contains("goes on without the parts before it"))
+    gap = SaidAfter(Stage.Merging, (on, disk, s) => Without(on, MailParts(), PlaceInPart(1, NextIn(s) + 1)))
+    check(gap.Contains("has a gap in part 1, at "))
+}
+
+test "an entry of a part that no build wrote is damage" within 60s {
+    wide = Letters(1001).Bytes
+    for e in [IndexEntry(wide, [1], true, null), IndexEntry([9], wide, true, null)] {
+        said = SaidAfter(Stage.Merging, (on, disk, s) => Forged(on, MailParts(), PlaceInPart(1, NextIn(s) + 1), EntryBytes(e)))
+        check(said.Contains("that is longer than a key"))
+    }
+
+    // of an entry without a key too, which is no second row with the value of the first
+    for key in [Bytes(), [byte(0)]] {
+        said = SaidAfter(Stage.Merging, (on, disk, s) => Forged(on, MailParts(), PlaceInPart(1, NextIn(s) + 1), EntryBytes(IndexEntry(key, [1], true, null))))
+        check(said.Contains("has entries in part 1 that are out of order"))
+    }
+}
+
+test "places in the parts of an index that no build wrote are damage" within 60s {
+    // one part less, all of them, and a place cut short
+    for less in [4, -1, 1] {
+        said = SaidAfter(Stage.Merging, (on, disk, s) => {
+            left = less < 0 ? 0 : s.Next.Count - less
+            ForgedState(on, StatesIn(disk), s with { Next = s.Next[0..<left] })
+        })
+        check(said.Contains("where the file has "))
+    }
+
+    behind = SaidAfter(Stage.Merging, (on, disk, s) => {
+        mut next = s.Next
+        next[3] = 100
+        ForgedState(on, StatesIn(disk), s with { Next = next })
+    })
+    check(behind.Contains("goes on at 100 in part 0, which has fewer"))
+    // no part at all, and none counted
+    none = SaidAfter(Stage.Merging, (on, disk, s) => {
+        for r in RowsUnder(StoreIn(disk.Held()), MailParts()) {
+            Without(on, MailParts(), r.Key)
+        }
+
+        ForgedState(on, StatesIn(disk), s with { Next = Bytes() })
+    })
+    check(none.Contains("joins parts, of which the file has none"))
+    // a part before the last one without an entry, of which none is said to have gone
+    empty = SaidAfter(Stage.Merging, (on, disk, s) => {
+        for r in RowsUnder(StoreIn(disk.Held()), MailParts()) {
+            if KeyOrder(r.Key, PlaceInPart(1, 0)) < 0 {
+                Without(on, MailParts(), r.Key)
+            }
+        }
+
+        mut next = s.Next
+        for i in 0..<4 {
+            next[i] = 0
+        }
+
+        ForgedState(on, StatesIn(disk), s with { Next = next })
+    })
+    check(empty.Contains("has no part 0"))
+}
+
+data Elsewhere(Table<int, Plainly> Others)
+
+test "an index that an opening began to take away goes with the next one, also where its type has not the table" within 60s {
+    disk = spawn Platter()
+    rows = Forty(disk)
+    first = BareOn(disk)
+    club = AsTypeOf(first, 0)
+    check(Unfit(TendingOf(first, club)) == null)
+    check(WrongIn(disk.Held(), rows, 0) == "")
+    Ends(first, club)
+    second = BareOn(disk)
+    for s in StatesIn(disk) {
+        if s.Field == "Mail" {
+            ForgedState(ForgerOf(second, [IndexesTable()]), StatesIn(disk), s with { Stage = Stage.Going, Next = Bytes() })
+        }
+    }
+
+    other = AsType<Elsewhere>(second).One
+    check(Unfit(TendingOf(second, other)) == null)
+    check(RowsUnder(StoreIn(disk.Held()), MailIndex()).Count == 0)
+    check((from s in StatesIn(disk) select s.Field) == ["Age"])
+    Ends(second, other)
+}
+
+test "a row that is there without a byte is damage as another one is put" within 60s {
+    bare = BareOne()
+    club = AsType<Club>(bare)
+    forger = ForgerOf(bare, ["Members"])
+    m = AnyMember(7, "7@x", 1L, "a")
+    check(PutIn(club.Store.Tables().Members, 7, AsMember(m)) == "in")
+    Forged(forger, "Members", KeyBytes(7), Bytes())
+    check(PutIn(club.Store.Tables().Members, 7, AsMember(m with { Mail = "b" })).Contains("a row of Members: "))
+    // where there is none it goes in
+    Without(forger, "Members", KeyBytes(7))
+    check(PutIn(club.Store.Tables().Members, 7, AsMember(m with { Mail = "c" })) == "in")
+}
+
+// What a query by the mail gives that goes on behind an error: the keys, or what is wrong with the entry, asked for it twice.
+vouch pure List<string> | StoreFailed MailsIn(Inside t, TableWays ways) {
+    c = t.RowsBy<int, Member, string?, string>("Members", "Mail", ways, Bounds<string>())
+    mut all = List<string>()
+    while c.Move() {
+        value = c.Value() else {
+            StoreFailed f => f.Why
+        }
+        all.Add("{value}")
+        for again in 0..1 {
+            key = c.Key() else {
+                StoreFailed f => {
+                    all.Add(f.Why)
+                    continue
+                }
+            }
+            all.Add("{key}")
+        }
+    }
+
+    return all
+}
+
+test "an entry of an index whose field or whose key of a row is none is damage, however often a query asks" within 60s {
+    // a text whose end stands in what comes behind the entry, and a key of a row that is longer than any
+    Bytes wide = [1, 98, 0, 0]
+    for e in [Row([1, 98], KeyBytes(3)), Row(wide, Letters(3000).Bytes)] {
+        bare = BareOne()
+        club = AsType<Club>(bare)
+        check(PutIn(club.Store.Tables().Members, 1, AsMember(AnyMember(1, "a", 1L, "n"))) == "in")
+        Forged(ForgerOf(bare, [MailIndex()]), MailIndex(), e.Key, e.Value)
+        said = club.One.Ask<List<string>>((inside, ways) => MailsIn(inside, ways)) within (Patience()) else {
+            StoreFailed f => [f.Why]
+            else => throw "no answer"
+        }
+        check(said.Count > 0 && said[said.Count - 1].Contains("the index Members by Mail"))
+    }
+}

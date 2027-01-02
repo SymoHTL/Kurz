@@ -1,0 +1,8 @@
+// expect: throws overflow at 8
+// build: test
+// rules: Z9
+
+xs = [2147483647, 1]
+
+// a sum over a view leaves its type as one over a list does
+print(from x in xs.Parallel() sum x)

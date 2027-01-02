@@ -1,0 +1,369 @@
+// The memory for pages that all actors of a store have together.
+
+// what `bytes` come to in whole pages of a store that a program opened
+long InPages(long bytes) => bytes / 4112L * 4112L
+
+test "a page takes 4,112 bytes of memory, encrypted or not, and a content of any size takes the block that the allocator has for it" {
+    for content in [UsualPage() - UsualRoom(), UsualPage(), UsualPage() - CoverBytes()] {
+        check(MemoryOf(content) == 4112L)
+    }
+
+    // the multiples of 16 up to 224, and from there on the sizes that `Class` in `std/std.kz` lists
+    check([MemoryOf(0), MemoryOf(1), MemoryOf(16), MemoryOf(17), MemoryOf(208)] == [16L, 32L, 32L, 48L, 224L])
+    check([MemoryOf(209), MemoryOf(224), MemoryOf(225), MemoryOf(256), MemoryOf(257), MemoryOf(320)] == [240L, 240L, 272L, 272L, 336L, 336L])
+    check([MemoryOf(512), MemoryOf(513), MemoryOf(640), MemoryOf(4097), MemoryOf(65536), MemoryOf(65537)] == [528L, 656L, 656L, 5136L, 65552L, 81936L])
+}
+
+test "the longest key is as long in an encrypted store as in one that is not" {
+    clear = UsualPage() - UsualRoom()
+    check([MostBytes(clear), MostBytes(UsualPage() - CoverBytes())] == [984, 984])
+    // a page that is full to its end, which no store that a program makes has, and one that was made without the room keeps
+    check(MostBytes(UsualPage()) == 1000)
+}
+
+Checked NumberedPage(long page) => Checked(uint(page), Bytes())
+
+test "the hand goes on at the first page after one went from the end of the ring" {
+    cache = Cache(4)
+    for page in 1..4 {
+        cache.Put(long(page), NumberedPage(long(page)))
+    }
+
+    // the hand takes the marks of the first three, and the fourth goes
+    check(cache.At(1L) != null && cache.At(2L) != null && cache.At(3L) != null)
+    cache.Keep(3)
+    check(cache.At(4L) == null)
+    cache.Keep(2)
+    check(cache.At(1L) == null && cache.At(2L) != null && cache.At(3L) != null)
+}
+
+test "who may keep fewer pages lets go of the first ones that nobody asked for, and one that may keep none has none" {
+    cache = Cache(8)
+    for page in 1..6 {
+        cache.Put(long(page), NumberedPage(long(page)))
+    }
+
+    check(cache.At(1L) != null)
+    cache.Put(1L, NumberedPage(100L))
+    cache.Keep(4)
+    check(cache.Count == 4)
+    check(cache.At(1L)?.Sum == 100U && cache.At(4L)?.Sum == 4U && cache.At(5L)?.Sum == 5U && cache.At(6L)?.Sum == 6U)
+    cache.Keep(0)
+    check(cache.Count == 0)
+    cache.Put(7L, NumberedPage(7L))
+    check(cache.At(7L) == null)
+
+    // and more again
+    cache.Keep(8)
+    for page in 1..8 {
+        cache.Put(long(page), NumberedPage(long(page)))
+    }
+
+    check(cache.Count == 8)
+    cache.Put(9L, NumberedPage(9L))
+    check(cache.Count == 8 && cache.At(9L)?.Sum == 9U)
+
+    // the hand stands at the last place, and two others go before anybody comes
+    small = Cache(4)
+    for page in 1..7 {
+        small.Put(long(page), NumberedPage(long(page)))
+    }
+
+    small.Forget(5L)
+    small.Forget(6L)
+    small.Keep(1)
+    check(small.Count == 1)
+}
+
+test "however few pages may stay, those that come in after it make no more of them" {
+    for there in 0..8 {
+        for left in 0..8 {
+            cache = Cache(8)
+            for page in 0..<there {
+                cache.Put(long(page), NumberedPage(long(page)))
+            }
+
+            cache.Keep(left)
+            check(cache.Count <= left)
+            for page in 10..20 {
+                cache.Put(long(page), NumberedPage(long(page)))
+                check(cache.Count <= left)
+            }
+        }
+    }
+}
+
+test "the memory is shared out in equal parts among who commits and who had a block lately" {
+    shares = Shares(840L)
+    check(shares.Part == 840L && shares.Changes == 0L)
+    check(shares.Begins(3).Count == 0 && shares.Part == 420L)
+    check(shares.Begins(3).Count == 0 && shares.Part == 420L)
+    check(shares.Changes == 1L)
+    check(shares.Begins(5) == [3] && shares.Part == 280L)
+    check(shares.Begins(4) == [3, 5] && shares.Part == 210L)
+    check(shares.Rest(1h, who => false).Count == 0 && shares.Part == 210L && shares.Changes == 3L)
+
+    Environment.Sleep(1ms)
+    check(shares.Rest(0ms, who => who == 5) == [3, 4] && shares.Part == 420L && shares.Changes == 4L)
+    check(shares.Begins(3) == [5] && shares.Part == 280L)
+}
+
+test "each block of a worker is a new beginning of its rest, which is 10 seconds" {
+    shares = Shares(840L)
+    shares.Begins(3)
+    shares.Begins(5)
+    Environment.Sleep(600ms)
+    shares.Begins(5)
+    check(shares.Rest(500ms, who => false) == [3])
+    check(Budget(1L, spawn Parts()).Rest == 10s)
+}
+
+// What a worker's pages may take after each of these: a block, and then four messages of its keeper or of another one.
+string | Stopped | Waits | IoError | Damaged AfterMessages() {
+    of = SharingOf(1, 1h)
+    w = of.Workers[0]
+    PutsOne(w, 1)
+    part = AllOfThem() / 2L
+    mut said = "{w.Kept() == part}"
+    // asked as the worker itself, which has its part already
+    life = of.Keeper.Begin(Seat(0, 0L), null, 0L).Life
+    of.Keeper.Free(0)
+
+    // older than the block, larger than what it has, of a keeper before this one, and newer
+    for p in [Portion(life, 0L, 0L), Portion(life, 9L, part * 2L), Portion(life - 1L, 0L, part - MemoryOf(512)), Portion(life, 9L, 2L * MemoryOf(512))] {
+        w.Keep(p)
+        said = "{said} {w.Kept() - part}"
+    }
+
+    return said
+}
+
+test "a message that a newer word of the keeper overtook changes nothing, and none gives more" within 60s {
+    said = AfterMessages() else {
+        else => "it failed"
+    }
+    check(said == "true 0 0 -528 {2L * 528L - AllOfThem() / 2L}")
+}
+
+data Sharing(Platter Disk, Keeper Keeper, List<Worker> Workers)
+
+// what 120 of the small pages take, of which a half, a third and a quarter are whole pages too
+long AllOfThem() => 120L * MemoryOf(512)
+
+// a store of small pages whose keeper shares its memory out among so many workers
+Sharing SharingOf(int count, duration rest) {
+    disk = spawn Platter()
+    parts = spawn Parts()
+    keeper = spawn Keeper(() => {
+        pages = Pages(FarDisk(disk), 512, 1L)
+        pages.Open()
+        return pages
+    }, () => Summing(), Budget(AllOfThem(), parts, rest))
+    mut workers = List<Worker>()
+    for who in 0..<count {
+        workers.Add(spawn Worker(keeper, who, () => {
+            pages = Pages(FarDisk(disk), 512, 0L)
+            pages.OpenToRead(Plain)
+            return pages
+        }, () => Summing()))
+    }
+
+    parts.Of(count, (who, part) => {
+        if part == null {
+            send workers[who].LetGo()
+        } else {
+            send workers[who].Keep(part)
+        }
+    })
+    return Sharing(disk, keeper, workers)
+}
+
+// Whether each worker comes to these bytes: a message is on its way to it.
+bool ComeTo(List<Worker> workers, List<long> bytes) {
+    for i in 0..<500 {
+        if (from w in workers select w.Kept()) == bytes {
+            return true
+        }
+
+        Environment.Sleep(2ms)
+    }
+
+    print("they have {from w in workers select w.Kept()}")
+    return false
+}
+
+// a block of this worker that puts one row
+void PutsOne(Worker w, int key) {
+    w.Write(tx => {
+        tx.In("n").Put(KeyAt(key), KeyBytes(1L))
+        return 0
+    }, false) else {
+        else => throw "it does not go in"
+    }
+}
+
+test "a worker's part comes with its block, and the others hear that theirs is smaller" within 60s {
+    all = AllOfThem()
+    of = SharingOf(3, 1h)
+    check(ComeTo(of.Workers, [0L, 0L, 0L]))
+    PutsOne(of.Workers[1], 1)
+    check(ComeTo(of.Workers, [0L, all / 2L, 0L]))
+    PutsOne(of.Workers[0], 2)
+    check(ComeTo(of.Workers, [all / 3L, all / 3L, 0L]))
+    PutsOne(of.Workers[2], 3)
+    check(ComeTo(of.Workers, [all / 4L, all / 4L, all / 4L]))
+
+    // nobody rested for an hour
+    of.Keeper.Tick(1ms) else {
+        Waits => throw "it is busy"
+    }
+    PutsOne(of.Workers[2], 4)
+    check(ComeTo(of.Workers, [all / 4L, all / 4L, all / 4L]))
+}
+
+test "a worker that rests gives its part back, and the next block has a larger one" within 60s {
+    all = AllOfThem()
+    of = SharingOf(3, 0ms)
+    PutsOne(of.Workers[0], 1)
+    PutsOne(of.Workers[1], 2)
+    check(ComeTo(of.Workers, [all / 3L, all / 3L, 0L]))
+    of.Keeper.Tick(1ms) else {
+        Waits => throw "it is busy"
+    }
+    check(ComeTo(of.Workers, [0L, 0L, 0L]))
+    PutsOne(of.Workers[2], 3)
+    check(ComeTo(of.Workers, [0L, 0L, all / 2L]))
+}
+
+// a block of this worker that waits for the disk
+string PutOnDisk(Worker w) {
+    w.Write(tx => {
+        tx.In("n").Put(KeyAt(1), KeyBytes(2L))
+        return 0
+    }, true) else {
+        else => return "an error"
+    }
+    return "in"
+}
+
+test "a keeper that is started again takes back what the one before it gave" within 60s {
+    all = AllOfThem()
+    of = SharingOf(2, 1h)
+    PutsOne(of.Workers[0], 1)
+    PutsOne(of.Workers[1], 2)
+    check(ComeTo(of.Workers, [all / 3L, all / 3L]))
+
+    // it ends in a force that takes longer than its caller waits
+    of.Disk.Slow(2s)
+    mut ended = "in time"
+    within 1s {
+        ended = attempt { PutOnDisk(of.Workers[0]) } else {
+            Crashed => "crashed"
+        }
+    }
+    check(ended == "crashed")
+    of.Disk.Slow(0ms)
+    // the worker whose block ended so began anew itself, and the other one still has what the keeper of before gave it
+    PutsOne(of.Workers[0], 3)
+    check(ComeTo(of.Workers, [all / 2L, 0L]))
+}
+
+// The keeper's own part after each of these: it opened, two workers have a block, one of them ended it, and nobody has one.
+string | Waits | Stopped | IoError | Damaged OwnPart() {
+    disk = TestDisk(Bytes(), Recorded())
+    pages = Pages(disk, 512, 1L)
+    pages.Open()
+    pages.Keep(AllOfThem())
+    k = KeepingOf(pages, Summing(), Budget(AllOfThem(), spawn Parts(), 0ms))
+    mut said = "{pages.Kept}"
+    first = k.Begin(Seat(0, 0L), null, 0L)
+    second = k.Begin(Seat(1, 0L), null, 0L)
+    said = "{said}, {pages.Kept} {first.Part?.Bytes} {second.Part?.Bytes}"
+    k.Free(0)
+    Environment.Sleep(1ms)
+    k.Tick(1ms)
+    said = "{said}, {pages.Kept}"
+    k.Free(1)
+    k.Tick(1ms)
+    return "{said}, {pages.Kept}"
+}
+
+test "who commits has a part too, and one whose block is under way does not rest" within 60s {
+    all = AllOfThem()
+    own = OwnPart() else {
+        else => "it failed"
+    }
+    check(own == "{all}, {all / 3L} {all / 2L} {all / 3L}, {all / 2L}, {all}")
+}
+
+data Thing([Key] int Id, string Name)
+data Things(Table<int, Thing> All)
+
+test "the actors of a store that a program opens share its 64 MiB" within 60s {
+    path = "memory-shared.db"
+    Gone(path)
+    store = KurzDb.Open<Things>(path, Plain) else {
+        else => throw "it does not open"
+    }
+    all = 64L * 1024L * 1024L
+    // the opening read the layouts by the first of these
+    check(store.Singles[0].Kept() == InPages(all / 2L))
+    first = store.Begin()
+    second = store.Begin()
+    for w in [first, second] {
+        none = w.Read(tx => tx.All.Get(1) == null) else {
+            StoreFailed f => throw f.Why
+        }
+        check(none)
+    }
+
+    want = InPages(all / 4L)
+    mut have = List<long>()
+    for i in 0..<500 {
+        have = [store.Singles[0].Kept(), store.Workers[0].Kept(), store.Workers[1].Kept(), store.Workers[2].Kept(), store.Singles[1].Kept()]
+        if have == [want, want, want, 0L, 0L] {
+            break
+        }
+
+        Environment.Sleep(2ms)
+    }
+
+    check(have == [want, want, want, 0L, 0L])
+    Gone(path)
+}
+
+// a file whose pages have content up to their last byte, with no table in it
+void | Stopped | Waits | IoError | Damaged MadeWithoutRoom(string path) {
+    pages = Pages(FileAt(path, UsualPage()), UsualPage())
+    pages.Open()
+    pages.Commit(NoPage(), true)
+}
+
+test "a file without room at the end of its pages opens as it is, and memory holds as many of them as of others" within 60s {
+    path = "memory-full-pages.db"
+    Gone(path)
+    MadeWithoutRoom(path) else {
+        else => throw "no file"
+    }
+    store = KurzDb.Open<Things>(path, Plain, mostMemory: 8L * 4096L) else {
+        else => throw "it does not open"
+    }
+    check(store.Singles[0].Kept() == 3L * 4112L)
+    store.Tables().All.Put(Thing(1, "Ann")) else {
+        else => throw "no row"
+    }
+    ann = store.Tables().All.Get(1) else {
+        StoreFailed f => throw f.Why
+    }
+    check(ann == Thing(1, "Ann"))
+
+    // one that this store made
+    other = "memory-room.db"
+    Gone(other)
+    made = KurzDb.Open<Things>(other, Plain, mostMemory: 8L * 4096L) else {
+        else => throw "it does not open"
+    }
+    check(made.Singles[0].Kept() == 3L * 4112L)
+    Gone(path)
+    Gone(other)
+}

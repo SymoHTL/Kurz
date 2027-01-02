@@ -1,0 +1,1396 @@
+// ---- functions declared in a block (F20) ------------------------------------------------------------------------------------
+
+// F20: a function declared inside a block reads no variable of the code around it, so that it is a function of the file whose name one block alone sees
+// (record section 8, issue K1385). Each is taken out of the tokens of a file before they are parsed, and out of those of a keyword's template at each reading: every use
+// of its name in the block gets a word that no source holds (InnerWord), ends of lines take the place of its tokens, so that each token behind it keeps its place,
+// and its own tokens are parsed as a function of the file once the file is read (ReadTaken). The C# compiler does the same on its tree (`InnerFunctions.cs`).
+
+// Where such a function stood: its name as the block writes it; the function, the test or the type around it as a trace names it; the type whose code holds the block
+// and, in an `impl` block, the interface, "" where there is none; the names of the variables around it (F16); what has its name around the block already (`Met`, V9),
+// "" where nothing has; the type parameters around it, which stand behind the `Own` ones it declares itself (T19); and whether it says `pure` (F19), stands in a
+// template as declared (J7), in a test or in the top-level code, whether a template gave it a name of its own there, `Name` being the one it writes, and its number in the file, behind the line in its name
+// in the IR, since two functions of one name stand on the line of a use whose template declares them. A class, so that each copy of a `Function` holds one reference for it.
+class BlockPlace(string Name, string Owner, string Type, string Face, List<string> Around, string Met, List<string> Types, int Own, bool Pure, bool Template, bool InTest, bool InTop, bool Renamed, string Number)
+
+// The code of one declaration or statement, the tokens from `From` to the one before `To`: the name a trace has for it, its type and interface, its type parameters,
+// each by its tokens without a default, and the names it binds around its blocks.
+data CodePart(int From, int To, string Owner, string Type, string Face, List<List<Token>> Types, List<string> Names, bool InTest = false, bool InTop = false, bool Template = false)
+
+// A function taken out: its tokens, and those of its declaration where the texts of a template are counted (Y26), its place, what its own blocks stand in, how
+// many templates stand around it, and whether and where its texts count.
+data TakenFunction(List<Token> Tokens, List<Token>? Written, BlockPlace Place, CodePart Inside, int Deep, int Base, bool Counts)
+
+// Those of a file: whether a template of one of its keywords declares any, the names its uses gave to the type slots of their templates (J5), their count, which tells their words apart; what the code being read stands in, null where `Parts` has it by the place `At` of the last use of a
+// keyword; and the names of variables that such a function reads, which count as read. `Kept` says that the file is read again behind a mistake (ReadsOn), where
+// the functions are taken out.
+class TakenFunctions(mut bool Filled, mut Map<string, int> Slots, mut int Count, mut List<TakenFunction> Found, mut CodePart? Inside, mut List<CodePart> Parts, mut int At, mut Map<string, int> Reads, mut bool Kept = false)
+
+TakenFunctions NothingTaken() => TakenFunctions(false, Map<string, int>(), 0, List<TakenFunction>(), null, List<CodePart>(), 0, Map<string, int>())
+
+// The place of the name of a function that a statement declares, of the `(` behind it and of the token behind its body, 0 where the statement declares none.
+data InnerSpan(int Name, int Open, int End)
+
+// What a block, a loop, an arm or a lambda binds up to a token, and the functions a block declares, each with its word.
+data InnerScope(List<string> Names, Map<string, string> Functions, int End)
+
+data OpenInner(int From, InnerSpan Span, List<List<Token>> Types, BlockPlace Place, CodePart Around)
+
+// The walk over the code of a part. `Withs` tells the tokens in the braces of a `with` (ByPlace), `Heads` the names a loop binds for the block that opens at a place.
+class InnerWalk(Cursor At, TakenFunctions To, List<bool> Withs, mut CodePart Part, mut List<InnerScope> Scopes, mut List<OpenInner> Open, mut Map<int, InnerSpan> Starts, mut Map<int, List<string>> Heads)
+
+// ---- what the checker asks of the place ----
+
+// F20: the names of the variables that a function of a block reads, among what the files use, since such a read counts as one (Pop).
+// `syntax` where one of them says `vouch pure`.
+void | Fail KeepReads(Keywords words, Program program, mut Map<string, int> uses) {
+    reads = words.Taken?.Reads ?? Map<string, int>()
+    for name, _ in reads {
+        uses["{ReadInBlock()}{name}"] = 1
+    }
+
+    for f in program.Functions {
+        if VouchedAmid(f.Place, f.Line, uses) {
+            return VouchedInBlock(f.Line)
+        }
+    }
+
+    for g in program.Generics {
+        if VouchedAmid(g.Of.Place, g.Of.Line, uses) {
+            return VouchedInBlock(g.Of.Line)
+        }
+    }
+}
+
+// A function of a template stands on its own line where it is declared, and on that of another promise at a use.
+bool VouchedAmid(BlockPlace? place, int line, Map<string, int> uses) => (place?.Pure ?? false) && ((place?.Template ?? false) || !(place?.Renamed ?? false)) && (uses["pure {line}"] ?? 0) == 2
+
+string ReadInBlock() => "read in a block "
+
+// K19: the type whose `static` members a function of its code names alone, "" in an `impl` block, whose code reads no member of its class (K21).
+string ClassOfBlock(Emit e, BlockPlace place) => place.Face == "" && (e.RecordAt.ContainsKey(place.Type) || e.UnionAt.ContainsKey(place.Type)) ? place.Type : ""
+
+// K7, D16, T19: the place of a copy of a function of a block, whose type is the one its own copy stands in where that type is generic, `Pair<int>` for one of a method of `Pair<T>`.
+BlockPlace? PlaceOfCopy(Emit e, BlockPlace? place) {
+    if place == null || place.Type == "" || !e.GenericAt.ContainsKey(place.Type) {
+        return place
+    }
+
+    mut given = List<string>()
+    for name in e.Generics[e.GenericAt[place.Type] ?? 0].Types {
+        given.Add(CopyWord(e, name))
+    }
+
+    copy = "{place.Type}<{string.Join(", ", given)}>"
+    return BlockPlace(place.Name, place.Owner, copy, place.Face, place.Around, place.Met, place.Types, place.Own, place.Pure, place.Template, place.InTest, place.InTop, place.Renamed, place.Number)
+}
+
+// F20, V10: a read of a variable around the function, which its code does not see.
+void | Fail BlockReads(Emit e, string id, int line) {
+    if AroundBlock(e, id) {
+        return Fail(line, "unknown-name", ReadAround(id, e.Amid?.Name ?? ""))
+    }
+
+    TargetReads(e, id, line)
+}
+
+// K21: a member of the class that a function in a method of an `impl` block for it names alone, which that method does not read either.
+void | Fail TargetReads(Emit e, string id, int line) {
+    target = e.Amid?.Type ?? ""
+    if (e.Amid?.Face ?? "") != "" && e.RecordAt.ContainsKey(target) && ((HasByBlock(e, target, id) && !Declares(e, id)) || MemberNamed(e, target, id)) {
+        return Unsupported(line, ReadInImpl(id, target))
+    }
+}
+
+// K7, D16: whether the type around the block of such a function has a member of the name, a generic type too, of which no copy stands around the function as it is declared.
+bool TypeAroundHas(Emit e, BlockPlace place, string id) {
+    if place.Face != "" || !e.GenericAt.ContainsKey(place.Type) {
+        return IsMember(e, id)
+    }
+
+    g = e.Generics[e.GenericAt[place.Type] ?? 0]
+    mut found = FieldIndex(g.Whole, id) >= 0 || e.GenericAt.ContainsKey("{place.Type}.{id}")
+    for p in g.Of.Params {
+        found = found || p.Id == id
+    }
+
+    for m in g.Members {
+        found = found || m.Id == "{g.Whole.Id}.{id}" || m.Id == "{place.Type}.{id}"
+    }
+
+    return found
+}
+
+// F20, V9: a declaration of the name of such a variable. An assignment to state or to a field of the type in the code around it declares none.
+void | Fail BlockAllows(Emit e, string id, int line) {
+    if AroundBlock(e, id) && !(e.Class != "" && IsMemberOf(e, e.Class, id)) {
+        return Fail(line, "redeclared", DeclaredAround(id, e.Amid?.Name ?? ""))
+    }
+}
+
+bool AroundBlock(Emit e, string id) {
+    if !(e.Amid?.Around.Contains(id) ?? false) {
+        return false
+    }
+
+    for s in e.States {
+        if s.Id == id {
+            return false
+        }
+    }
+
+    return true
+}
+
+// V9, F20: the names of the functions that blocks declare, each `redeclared` where it means something where it stands: a variable, a function or a type parameter around
+// its block, a member of the type around it, or what the file or the library declares; and so are their own type parameters (T19).
+void | Fail NamesOfBlocks(Emit e, bool recovers) {
+    mut said = List<Fail>()
+    around = e.Class
+    for f in e.Functions {
+        place = f.Place
+        if place != null {
+            NameOfBlock(e, f, place) else {
+                Fail x => said.Add(x)
+            }
+        }
+    }
+
+    for g in e.Generics {
+        place = g.Of.Place
+        if place == null {
+            continue
+        }
+
+        NameOfBlock(e, g.Of, place) else {
+            Fail x => said.Add(x)
+        }
+        for i in 0..<place.Own {
+            if place.Types.Contains(g.Types[i]) {
+                said.Add(Fail(g.Of.Line, "redeclared", "`{g.Types[i]}` is a type parameter around the block already (V9, T19)"))
+            } else {
+                OwnNameAllowed(e, g.Types[i], g.Of.Line, false) else {
+                    Fail x => said.Add(x)
+                }
+            }
+        }
+    }
+
+    e.Class = around
+    for x in said {
+        if !recovers {
+            return x
+        }
+
+        Noted(e, x) // E1
+    }
+}
+
+string NoThisInBlock() => "a function declared in a block has no `this`: give it a parameter, or write a lambda (F20, K19)"
+
+// K19: the words for a member of an instance, or of a value of a `data` type or a named union, that a function of a block in its code names alone.
+string NoInstanceInBlock(Emit e, Record r, string id) {
+    kind = FieldIndex(r, id) >= 0 ? "field" : "method"
+    if r.Class {
+        return "a function declared in a block has no instance: `{id}` is a {kind} of an instance of `{Stem(e.Class)}` (F20, K19)"
+    }
+
+    return "a function declared in a block has no value of `{Stem(e.Class)}`, and `{id}` is a {kind} of one: give it a parameter, or write a lambda (F20, K19)"
+}
+
+void | Fail NameOfBlock(Emit e, Function f, BlockPlace place) {
+    id = place.Name
+    if place.Met != "" {
+        return Fail(f.Line, "redeclared", "`{id}` is {place.Met} around the block already (V9, F20)")
+    }
+
+    if place.Template {
+        // J7: a use has a name of its own for it, so that no variable of the file has the name a template writes
+        return OwnNameTaken(e, id, f.Line, false)
+    }
+
+    if place.Renamed {
+        return
+    }
+
+    e.Class = ClassOfBlock(e, place)
+    top = e.TopNames.ContainsKey(id) && !InStd(e.Files, f.Line) && HomeAt(e, f.Line) <= 0
+    mut state = false
+    for s in e.States {
+        state = state || s.Id == id
+    }
+
+    if top || state || TypeAroundHas(e, place, id) {
+        return Fail(f.Line, "redeclared", "`{id}` is visible already (V9)")
+    }
+
+    FileNameAllowed(e, id, f.Line)
+}
+
+// T19, F20: the types of a call of a function that a block of generic code declares: its own type parameters take theirs as those of any function do, and each one around the
+// block stands for what its name means in the code that calls (the C# checker's `InnerCandidate`).
+Map<string, string> | Fail BoundInBlock(Emit e, Call c, Generic g, BlockPlace place, bool direct) {
+    mut own = List<string>()
+    mut around = Map<string, string>()
+    for i in 0..<g.Types.Count {
+        if i < place.Own {
+            own.Add(g.Types[i])
+        } else {
+            around[g.Types[i]] = WrittenArgument(e, c, g, g.Types, i)
+        }
+    }
+
+    mut bound = Map<string, string>()
+    if own.Count > 0 {
+        mut parameters = List<Param>()
+        for p in g.Of.Params {
+            parameters.Add(p with { Type = Reworded(p.Type, around) })
+        }
+
+        bound = Bindings(e, c, g with { Of = g.Of with { Params = parameters, Place = null }, Types = own }, direct)
+    } else if c.Callee.Contains("<") {
+        return Fail(c.Line, "syntax", "`{place.Name}` takes 0 type arguments (T19, E4)")
+    }
+
+    for name, type in around {
+        bound[name] = type
+    }
+
+    return bound
+}
+
+// ---- a file and a template ----
+
+// F20: takes the functions that blocks declare out of the tokens of the file at the cursor.
+void | Fail TakesInner(Cursor c) {
+    words = c.Words
+    if words.Taken?.Kept ?? false {
+        return
+    }
+
+    taken = NothingTaken()
+    words.Taken = taken
+    mut filled = false
+    for k in words.All {
+        if !filled {
+            body = FileReader(k.Body, k.Line, words)
+            body.Tokens.Add(Token(Tk.End, "", k.Line))
+            filled = HoldsInner(body, true)
+        }
+    }
+
+    if !filled && !HoldsInner(c, false) {
+        return
+    }
+
+    parts = CodeParts(c)
+    if filled {
+        taken.Filled = true
+        for p in parts {
+            taken.Parts.Add(p with { From = c.Tokens[p.From].Line, To = c.Tokens[Max(p.To - 1, p.From)].Line })
+        }
+    }
+
+    withs = InWith(c.Tokens)
+    for p in parts {
+        WalksCode(InnerWalk(c, taken, withs, p, List<InnerScope>(), List<OpenInner>(), Map<int, InnerSpan>(), Map<int, List<string>>()), false)
+    }
+
+    c.Pos = 0
+}
+
+// J7: the same for the tokens of a template, whose cursor is `inner`, at a use at the cursor `c`, or as it is declared (ReadSet).
+void | Fail TakesInnerOf(Cursor c, Cursor inner) {
+    taken = c.Words.Taken
+    if taken == null {
+        return
+    }
+
+    if c.Deep == 0 {
+        taken.At = c.Last
+    }
+
+    if !taken.Filled || !HoldsInner(inner, true) {
+        return
+    }
+
+    mut around = taken.Inside ?? CodePart(0, 0, "main", "", "", List<List<Token>>(), List<string>(), InTop: true)
+    if taken.Inside == null {
+        for p in taken.Parts {
+            around = p.From <= taken.At && taken.At <= p.To ? p with { Names = List<string>() } : around
+        }
+    }
+
+    mut types = around.Types
+    for t in inner.Tokens {
+        if taken.Slots.ContainsKey(t.Text) && !HasSlice(types, t.Text) {
+            types.Add([WordToken(t.Text, t.Line, false)])
+        }
+    }
+
+    part = around with { From = 0, To = inner.Tokens.Count - 1, Types = types }
+    WalksCode(InnerWalk(inner, taken, InWith(inner.Tokens), part, List<InnerScope>(), List<OpenInner>(), Map<int, InnerSpan>(), Map<int, List<string>>()), true)
+    inner.Pos = 0
+}
+
+// J7: what the functions of the template of a keyword as declared stand in: its word, the slots of types as type parameters around them, and the names of the others.
+CodePart TemplatePart(Keyword k, Map<string, string> renames) {
+    mut types = List<List<Token>>()
+    for name in SlotTypes(k, renames) {
+        types.Add([WordToken(name, k.Line, false)])
+    }
+
+    mut names = List<string>()
+    for e in k.Pattern {
+        if e.Kind > 0 && e.Kind < 4 {
+            names.Add(renames[e.Id] ?? e.Id)
+        }
+    }
+
+    return CodePart(0, 0, k.Word, "", "", types, names, Template: true)
+}
+
+// Whether a block among the tokens declares a function; `within` where they stand in a block themselves, as those of a template do.
+bool | Fail HoldsInner(Cursor c, bool within) {
+    mut code = List<bool>() // for each open brace, whether statements stand in it
+    mut typed = false
+    mut inside = within
+    mut starts = true
+    for i in 0..<c.Tokens.Count {
+        t = c.Tokens[i]
+        if inside && starts && InnerAt(c, i).End > 0 {
+            c.Pos = 0
+            return true
+        }
+
+        starts = false
+        if t.Kind == Tk.Newline {
+            typed = false
+            starts = true
+        } else if IsSign(t, "\{") {
+            inside = !typed && !(i > 0 && IsWord(c.Tokens[i - 1], "with"))
+            code.Add(inside)
+            typed = false
+            starts = true
+        } else if IsSign(t, "}") && code.Count > 0 {
+            code.RemoveAt(code.Count - 1)
+            inside = code.Count > 0 ? code[code.Count - 1] : within
+        } else if !typed && t.Kind == Tk.Word && (t.Reserved || t.Text == "union") && i + 1 < c.Tokens.Count && HoldsMembers(c, i) {
+            typed = true
+        }
+    }
+
+    c.Pos = 0
+    return false
+}
+
+bool StartsLine(List<Token> tokens, int at) => at == 0 || Ends(tokens[at - 1]) || IsSign(tokens[at - 1], "\{")
+
+// Whether the word at the place opens a declaration whose braces hold members, or declarations of C functions (R16).
+bool HoldsMembers(Cursor c, int at) {
+    c.Pos = at
+    word = c.Tokens[at].Text
+    return StartsCBlock(c) || (c.Tokens[at + 1].Kind == Tk.Word && (word == "class" || word == "interface" || word == "actor" || word == "data" || word == "enum" || word == "flags" || word == "union" || word == "impl"))
+}
+
+// ---- the functions a block declares ----
+
+// F1, F20: the function that the statement at the place declares, a type, a name, its parameters and a body behind which the statement ends; one with another end is
+// none here, and the parser says what is wrong with it.
+InnerSpan | Fail InnerAt(Cursor c, int at) {
+    none = InnerSpan(0, 0, 0)
+    c.Pos = at
+    t = Peek(c)
+    next = PeekAt(c, 1)
+    if t.Kind == Tk.Word {
+        goes = next.Kind == Tk.Word || next.Kind == Tk.Text || IsSign(next, "<") || IsSign(next, "?") || IsSign(next, "*") || IsSign(next, "|") || IsSign(next, "(")
+        typed = goes && (!t.Reserved || IsType(t.Text) || t.Text == "void" || t.Text == "weak" || t.Text == "extern")
+        if !typed || c.Words.At.ContainsKey(t.Text) || StartsStd(c) {
+            return none
+        }
+    } else if !IsSign(t, "(") {
+        return none
+    }
+
+    MarksFunction(c)
+    n = TypeLength(c, 0)
+    mut open = at + n + 1
+    if n == 0 || !IsName(PeekAt(c, n)) || !(IsSign(PeekAt(c, n + 1), "(") || IsSign(PeekAt(c, n + 1), "<")) {
+        return none
+    }
+
+    if IsSign(c.Tokens[open], "<") {
+        open = Closed(c.Tokens, open)
+    }
+
+    behind = IsSign(c.Tokens[open], "(") ? BracketEnd(c.Tokens, open) : 0
+    body = behind == 0 ? 0 : BodyFrom(c.Tokens, behind)
+    if body == 0 {
+        return none
+    }
+
+    end = IsSign(c.Tokens[body], "\{") ? BracketEnd(c.Tokens, body) : PastLine(c.Tokens, body + 1, true)
+    if end == 0 || end >= c.Tokens.Count || !(Ends(c.Tokens[end]) || IsSign(c.Tokens[end], "}")) {
+        return none
+    }
+
+    return InnerSpan(at + n, open, end)
+}
+
+// The place behind the bracket that closes the one at the place, over the lines between them, 0 where none does. Behind a `{` the braces alone are counted, so that
+// a parenthesis too many in a block ends none.
+int BracketEnd(List<Token> tokens, int from) {
+    braces = IsSign(tokens[from], "\{")
+    mut deep = 0
+    for i in from..<tokens.Count {
+        if braces && !IsSign(tokens[i], "\{") && !IsSign(tokens[i], "}") {
+            continue
+        }
+
+        deep = deep + Nests(tokens[i])
+        if deep == 0 {
+            return i + 1
+        }
+    }
+
+    return 0
+}
+
+// The place of the `{` or the `=>` that opens the body of a function behind its parameters, past its clauses; 0 where its line ends before one.
+int BodyFrom(List<Token> tokens, int from) {
+    mut at = from
+    while !Ends(tokens[at]) && !IsSign(tokens[at], "}") {
+        t = tokens[at]
+        if IsSign(t, "=>") || (IsSign(t, "\{") && !IsWord(tokens[at - 1], "with")) {
+            return at
+        }
+
+        next = Nests(t) > 0 ? BracketEnd(tokens, at) : at + 1
+        if next == 0 {
+            return 0
+        }
+
+        at = next
+    }
+
+    return 0
+}
+
+// L2, L4: the place of the token that ends the line of code at the place, or with `alone` the expression there, which a `,` ends too: the end of a line that does not go on
+// behind an operator, or the bracket that closes around it.
+int PastLine(List<Token> tokens, int from, bool alone) {
+    mut deep = 0
+    mut at = from
+    while at < tokens.Count && tokens[at].Kind != Tk.End {
+        t = tokens[at]
+        turn = Nests(t)
+        if deep == 0 && (turn < 0 || (t.Kind == Tk.Newline && !IsOpenAt(Beside(tokens, at, -1))) || (alone && IsSign(t, ",") && !AmongTypes(tokens, at))) {
+            return at
+        }
+
+        deep = deep + turn
+        at = at + 1
+    }
+
+    return at
+}
+
+// L4: whether a line goes on behind the token: an operator, a `,` or a `=>`.
+bool IsOpenAt(Token t) => (t.Kind == Tk.Sign || t.Kind == Tk.Glued) && Nests(t) >= 0
+
+// The names that the statements of the block bind for it, from the place on (V9), and the functions among them into `starts`.
+List<string> | Fail StatementNames(Cursor c, int from, mut Map<int, InnerSpan> starts) {
+    mut names = List<string>()
+    mut at = from
+    while c.Tokens[at].Kind != Tk.End && !IsSign(c.Tokens[at], "}") {
+        if c.Tokens[at].Kind == Tk.Newline {
+            at = at + 1
+            continue
+        }
+
+        span = InnerAt(c, at)
+        if span.End > 0 {
+            starts[at] = span
+            at = span.End
+            continue
+        }
+
+        names.AddRange(BoundAt(c, at))
+        at = Max(PastLine(c.Tokens, at, false), at + 1)
+    }
+
+    return names
+}
+
+// The names that the statement at the place binds for the block around it: that of a variable, `x = 1`, `mut int x = 1`, and those of a `parallel` block (Z2).
+List<string> | Fail BoundAt(Cursor c, int at) {
+    if IsWord(c.Tokens[at], "parallel") {
+        open = BodyFrom(c.Tokens, at + 1)
+        mut none = Map<int, InnerSpan>()
+        return open > 0 && IsSign(c.Tokens[open], "\{") ? StatementNames(c, open + 1, mut none) : List<string>()
+    }
+
+    c.Pos = IsWord(c.Tokens[at], "mut") ? at + 1 : at
+    t = Peek(c)
+    next = PeekAt(c, 1)
+    if IsName(t) && IsSign(next, "=") {
+        return [t.Text]
+    }
+
+    if !(t.Kind == Tk.Word || IsSign(t, "(")) || IsSign(next, ".") || IsSign(next, "=") {
+        return List<string>()
+    }
+
+    n = TypeLength(c, 0)
+    typed = TypedAt(c.Tokens, c.Pos)
+    named = n > 0 ? c.Pos + n : (typed.Words > 1 ? typed.Last : c.Pos)
+    after = c.Tokens[Min(named + 1, c.Tokens.Count - 1)]
+    if named > c.Pos && IsName(c.Tokens[named]) && (IsSign(after, "=") || (n > 0 && Ends(after))) {
+        return [c.Tokens[named].Text]
+    }
+
+    return List<string>()
+}
+
+// ---- the parts of a file ----
+
+// The code of a file, a part for each declaration, each member of a type and each statement of the top-level code, whose names stand around every one of them (S13).
+List<CodePart> | Fail CodeParts(Cursor c) {
+    mut parts = List<CodePart>()
+    mut top = List<string>()
+    mut at = 0
+    while c.Tokens[at].Kind != Tk.End {
+        if c.Tokens[at].Kind == Tk.Newline {
+            at = at + 1
+            continue
+        }
+
+        declared = c.Words.Starts["{at}"]
+        if declared != null {
+            at = Max(c.Words.All[declared].After, at + 1)
+            continue
+        }
+
+        end = Max(PastLine(c.Tokens, at, false), at + 1)
+        top.AddRange(AddsPart(c, at, end, mut parts))
+        at = end
+    }
+
+    for i in 0..<parts.Count {
+        if parts[i].InTop {
+            parts[i] = parts[i] with { Names = top }
+        }
+    }
+
+    return parts
+}
+
+// Adds what stands from one place to another at the top level, and gives the names that a statement of the top-level code binds.
+List<string> | Fail AddsPart(Cursor c, int from, int to, mut List<CodePart> parts) {
+    none = List<string>()
+    plain = List<List<Token>>()
+    c.Pos = from
+    if StartsCBlock(c) || IsWord(Peek(c), "use") {
+        return none
+    }
+
+    mut at = from
+    while at + 1 < to && (Has(["pub", "internal", "closed", "naked", "thread", "static", "vouch"], c.Tokens[at].Text) || (IsWord(c.Tokens[at], "extern") && c.Tokens[at + 1].Kind == Tk.Text) || c.Tokens[at].Kind == Tk.Text) {
+        at = at + 1
+    }
+
+    t = c.Tokens[at]
+    next = c.Tokens[at + 1]
+    c.Pos = at
+    if IsWord(t, "test") && IsString(next) {
+        names = IsSign(c.Tokens[Min(at + 2, c.Tokens.Count - 1)], "(") ? ParameterNames(c.Tokens, at + 2) : none
+        parts.Add(CodePart(at, to, "test {next.Raw?.Text ?? next.Text}", "", "", plain, names, InTest: true))
+        return none
+    }
+
+    if StartsUnion(c, 0) || (next.Kind == Tk.Word && Has(["class", "interface", "actor", "data", "enum", "flags", "impl"], t.Text)) {
+        AddsMembers(c, at, to, mut parts)
+        return none
+    }
+
+    if (IsWord(t, "mut") && at > from) || OpensCache(c) || OpensRunValue(c) {
+        mut named = OpensCache(c) ? at + 1 : at
+        while OpensCache(c) == false && named + 1 < to && !IsSign(c.Tokens[named + 1], "=") {
+            named = named + 1
+        }
+
+        parts.Add(CodePart(at, to, c.Tokens[named].Text, "", "", plain, none))
+        return none
+    }
+
+    MarksFunction(c)
+    n = TypeLength(c, 0)
+    if n > 0 && PeekAt(c, n).Kind == Tk.Word && (IsSign(PeekAt(c, n + 1), "(") || IsSign(PeekAt(c, n + 1), "<")) {
+        parts.Add(FunctionPart(c, at, to, at + n, PeekAt(c, n).Text, CodePart(0, 0, "", "", "", plain, none)))
+        return none
+    }
+
+    parts.Add(CodePart(from, to, "main", "", "", plain, none, InTop: true))
+    return BoundAt(c, from)
+}
+
+// The code of a function or a method, its name at a place, with its type parameters behind those of its type.
+CodePart FunctionPart(Cursor c, int from, int to, int named, string owner, CodePart type) {
+    mut types = type.Types
+    types.AddRange(TypeSlices(c.Tokens, named + 1))
+    open = IsSign(c.Tokens[named + 1], "<") ? Closed(c.Tokens, named + 1) : named + 1
+    return CodePart(from, to, owner, type.Type, type.Face, types, IsSign(c.Tokens[open], "(") ? ParameterNames(c.Tokens, open) : List<string>())
+}
+
+// The code of a type: its head and each of its members, a method and a property under a name of their own, the others under that of the type. An `impl` block's stands under
+// the name of its type (K21).
+void | Fail AddsMembers(Cursor c, int from, int to, mut List<CodePart> parts) {
+    given = IsWord(c.Tokens[from], "impl")
+    named = given && from + 3 < to ? from + 3 : from + 1
+    name = c.Tokens[named].Text
+    type = CodePart(from, to, name, name, given ? c.Tokens[from + 1].Text : "", TypeSlices(c.Tokens, named + 1), List<string>())
+    mut open = named + 1
+    while open < to && !(IsSign(c.Tokens[open], "\{") && !IsWord(c.Tokens[open - 1], "with")) {
+        open = Nests(c.Tokens[open]) > 0 ? BracketEnd(c.Tokens, open) : open + 1
+        if open == 0 {
+            return // a bracket that nothing closes, which the parser says
+        }
+    }
+
+    parts.Add(type with { To = Min(open, to) })
+    if open >= to || IsWord(c.Tokens[from], "enum") || IsWord(c.Tokens[from], "flags") {
+        return
+    }
+
+    mut at = open + 1
+    while at < to && !IsSign(c.Tokens[at], "}") && c.Tokens[at].Kind != Tk.End {
+        if c.Tokens[at].Kind == Tk.Newline {
+            at = at + 1
+            continue
+        }
+
+        end = Max(PastLine(c.Tokens, at, false), at + 1)
+        parts.Add(MemberPart(c, at, end, type))
+        at = end
+    }
+}
+
+CodePart | Fail MemberPart(Cursor c, int from, int to, CodePart type) {
+    mut at = from
+    while at + 1 < to && c.Tokens[at].Kind == Tk.Word && (IsMember(c.Tokens[at].Text) || Has(["abstract", "vouch"], c.Tokens[at].Text)) {
+        at = at + 1
+    }
+
+    if c.Tokens[at].Text == type.Type && IsSign(c.Tokens[at + 1], "(") {
+        return type with { From = from, To = to, Names = ParameterNames(c.Tokens, at + 1) }
+    }
+
+    c.Pos = at
+    n = TypeLength(c, 0)
+    typed = TypedAt(c.Tokens, at)
+    named = n > 0 ? at + n : (typed.Words > 1 ? typed.Last : at)
+    after = c.Tokens[Min(named + 1, c.Tokens.Count - 1)]
+    if named == at || c.Tokens[named].Kind != Tk.Word || !(IsSign(after, "(") || IsSign(after, "<") || IsSign(after, "=>")) {
+        return type with { From = from, To = to }
+    }
+
+    return FunctionPart(c, from, to, named, "{type.Owner}.{c.Tokens[named].Text}", type)
+}
+
+// T19: the type parameters in the `<...>` at the place, each by its tokens without its default; none where no `<` stands there.
+List<List<Token>> TypeSlices(List<Token> tokens, int from) {
+    mut slices = List<List<Token>>()
+    end = IsSign(tokens[from], "<") ? Closed(tokens, from) : 0
+    if end < from + 2 {
+        return slices
+    }
+
+    mut one = List<Token>()
+    mut deep = 0
+    mut given = false // behind the `=` of a default
+    for i in from + 1..<end - 1 {
+        t = tokens[i]
+        if deep == 0 && IsSign(t, ",") {
+            slices.Add(one)
+            one = List<Token>()
+            given = false
+            continue
+        }
+
+        deep = deep + Nests(t) + (IsSign(t, "<") ? 1 : IsSign(t, ">") ? -1 : t.Kind == Tk.Glued ? -1 : 0)
+        given = given || (deep == 0 && IsSign(t, "="))
+        if !given && t.Kind != Tk.Newline {
+            one.Add(t)
+        }
+    }
+
+    if one.Count > 0 {
+        slices.Add(one)
+    }
+
+    return slices
+}
+
+// The name of a type parameter, one that holds a constant among them, `const int N` (T35).
+string SliceName(List<Token> slice) => slice.Count > 0 ? slice[IsWord(slice[0], "const") ? slice.Count - 1 : 0].Text : ""
+
+// The names of the parameters between the parentheses at the place.
+List<string> ParameterNames(List<Token> tokens, int open) {
+    mut names = List<string>()
+    for at in ParameterPlaces(tokens, open) {
+        names.Add(tokens[at].Text)
+    }
+
+    return names
+}
+
+// Where they stand: the last name of each before its default.
+List<int> ParameterPlaces(List<Token> tokens, int open) {
+    end = BracketEnd(tokens, open)
+    mut places = List<int>()
+    mut last = -1
+    mut deep = 0
+    mut given = false
+    for i in open + 1..<Max(end, open + 1) {
+        t = tokens[i]
+        if deep == 0 && (i == end - 1 || (IsSign(t, ",") && !AmongTypes(tokens, i))) {
+            if last >= 0 {
+                places.Add(last)
+            }
+
+            last = -1
+            given = false
+            continue
+        }
+
+        deep = deep + Nests(t)
+        given = given || (deep == 0 && IsSign(t, "="))
+        if deep == 0 && !given && IsName(t) {
+            last = i
+        }
+    }
+
+    return places
+}
+
+// ---- the walk over the code of a part ----
+
+// Reads the code of the part in the order of its tokens; `block` where it is that of a block, as a template's is.
+void | Fail WalksCode(InnerWalk w, bool block) {
+    c = w.At
+    w.Scopes.Add(InnerScope(w.Part.Names, Map<string, string>(), w.Part.To))
+    if block {
+        OpensBlock(w, 0, w.Part.To)
+    }
+
+    for i in w.Part.From..<w.Part.To {
+        ClosesAt(w, i)
+        span = w.Starts[i]
+        if span != null {
+            EntersInner(w, i, span)
+        }
+
+        t = c.Tokens[i]
+        if t.Kind == Tk.Word {
+            if IsWord(t, "for") && !ByPlace(c.Tokens, i, w.Withs[i]) {
+                NamesLoop(w, i)
+            } else if c.Words.At.ContainsKey(t.Text) {
+                NamesOfUse(w, i, c.Words.All[c.Words.At[t.Text] ?? 0])
+            }
+
+            NamesInner(w, i)
+        } else if t.Kind == Tk.Template {
+            c.Tokens[i] = HolesNamed(w, t)
+        } else if IsSign(t, "\{") && !(i > 0 && IsWord(c.Tokens[i - 1], "with")) {
+            end = BracketEnd(c.Tokens, i)
+            BindsUpTo(w, w.Heads[i] ?? List<string>(), end == 0 ? w.Part.To : end - 1)
+            OpensBlock(w, i + 1, end == 0 ? w.Part.To : end - 1)
+        } else if IsSign(t, "=>") {
+            BindsUpTo(w, NamesOfArrow(c.Tokens, i), PastLine(c.Tokens, i + 1, true))
+        }
+    }
+
+    ClosesAt(w, w.Part.To)
+}
+
+// The names that stand up to a place in the code behind them, within the code that is open.
+void BindsUpTo(InnerWalk w, List<string> names, int end) {
+    if names.Count > 0 {
+        w.Scopes.Add(InnerScope(names, Map<string, string>(), Min(end, w.Scopes[w.Scopes.Count - 1].End)))
+    }
+}
+
+// A block whose statements start at a place: the names they bind, and the functions they declare, one word for each name, whose overloads share it (F12).
+void | Fail OpensBlock(InnerWalk w, int from, int end) {
+    mut starts = Map<int, InnerSpan>()
+    names = StatementNames(w.At, from, mut starts)
+    mut functions = Map<string, string>()
+    for at, span in starts {
+        name = w.At.Tokens[span.Name]
+        if !functions.ContainsKey(name.Text) {
+            functions[name.Text] = InnerWord(w.To, name.Line, OutOfFolder(w.At.Words.Names[name.Text] ?? name.Text))
+        }
+
+        w.Starts[at] = span
+    }
+
+    w.Scopes.Add(InnerScope(names, functions, Min(end, w.Scopes[w.Scopes.Count - 1].End)))
+}
+
+// The word that stands for a function of a block: behind the mark the line of its declaration and a number of six digits, which no folder has (FolderWord).
+string InnerWord(TakenFunctions to, int line, string name) {
+    return MarkedWord("{line}{NumberInFile(to)}", name)
+}
+
+// The next number of a file, of six digits.
+string NumberInFile(TakenFunctions to) {
+    to.Count = to.Count + 1
+    return "{1000000 + to.Count}".Substring(1, 6)
+}
+
+// Ends what stands up to the place: a function of a block, which is taken out there, and the names that code before it binds.
+void ClosesAt(InnerWalk w, int at) {
+    while w.Open.Count > 0 && w.Open[w.Open.Count - 1].Span.End <= at {
+        last = w.Open[w.Open.Count - 1]
+        w.Open.RemoveAt(w.Open.Count - 1)
+        TakesOut(w, last)
+    }
+
+    while w.Scopes.Count > 1 && w.Scopes[w.Scopes.Count - 1].End <= at {
+        w.Scopes.RemoveAt(w.Scopes.Count - 1)
+    }
+}
+
+// The declaration of a function of the innermost block: its place, and its parameters around its body.
+void EntersInner(InnerWalk w, int at, InnerSpan span) {
+    name = w.At.Tokens[span.Name]
+    types = TypeSlices(w.At.Tokens, span.Name + 1)
+    mut around = List<string>()
+    for s in w.Scopes {
+        around.AddRange(s.Names)
+    }
+
+    mut outer = List<string>()
+    for p in w.Part.Types {
+        outer.Add(SliceName(p))
+    }
+
+    part = w.Part
+    written = w.At.Words.Names[name.Text] ?? name.Text
+    place = BlockPlace(written, part.Owner, part.Type, part.Face, around, MetAround(w, name.Text, outer), outer, types.Count, name.Pure, part.Template, part.InTest, part.InTop, written != name.Text, NumberInFile(w.To))
+    w.Open.Add(OpenInner(at, span, types, place, part))
+    mut whole = types
+    for p in part.Types {
+        if !HasSlice(types, SliceName(p)) {
+            whole.Add(p)
+        }
+    }
+
+    w.Part = part with { Owner = "{part.Owner}.{OutOfFolder(written)}", Types = whole }
+    BindsUpTo(w, ParameterNames(w.At.Tokens, span.Open), span.End)
+}
+
+bool HasSlice(List<List<Token>> slices, string name) {
+    for s in slices {
+        if SliceName(s) == name {
+            return true
+        }
+    }
+
+    return false
+}
+
+// V9: what has the name around the innermost block, whose own variable of the name takes the function's word and is the error itself.
+string MetAround(InnerWalk w, string name, List<string> types) {
+    mut variable = false
+    for i in 0..<w.Scopes.Count - 1 {
+        if w.Scopes[i].Functions.ContainsKey(name) {
+            return "a function"
+        }
+
+        variable = variable || w.Scopes[i].Names.Contains(name)
+    }
+
+    return variable ? "a variable" : types.Contains(name) ? "a type parameter" : ""
+}
+
+// T19: takes the tokens of the function out, with the type parameters around it behind its own.
+void TakesOut(InnerWalk w, OpenInner f) {
+    c = w.At
+    mut own = List<Token>()
+    mut written = List<Token>()
+    counted = c.Written
+    types = w.Part.Types
+    behind = IsSign(c.Tokens[f.Span.Name + 1], "<") ? f.Span.Open : f.Span.Name + 1
+    for i in f.From..<f.Span.End {
+        t = c.Tokens[i]
+        if i == behind {
+            WritesTypes(types, t.Line, mut own)
+            if counted != null {
+                WritesTypes(types, t.Line, mut written)
+            }
+        }
+
+        if i <= f.Span.Name || i >= behind {
+            own.Add(t)
+            if counted != null {
+                written.Add(counted[i])
+            }
+        }
+    }
+
+    line = c.Tokens[f.From].Line
+    for i in f.From..<f.Span.End {
+        c.Tokens[i] = Token(Tk.Newline, "", c.Tokens[i].Line, At: c.Tokens[i].At)
+    }
+
+    own.Add(Token(Tk.End, "", line))
+    written.Add(Token(Tk.End, "", line))
+    words = c.Words
+    counts = (words.Counting?.Open ?? false) && !f.Place.InTest
+    w.To.Found.Add(TakenFunction(own, counted == null ? null : written, f.Place, w.Part with { From = 0, To = 0, Names = List<string>() }, c.Deep, words.Base, counts))
+    w.Part = f.Around
+}
+
+// Writes the type parameters as a declaration has them, `<T, U: Shape>`.
+void WritesTypes(List<List<Token>> types, int line, mut List<Token> tokens) {
+    for i in 0..<types.Count {
+        tokens.Add(Token(Tk.Sign, i == 0 ? "<" : ",", line))
+        tokens.AddRange(types[i])
+    }
+
+    if types.Count > 0 {
+        tokens.Add(Token(Tk.Sign, ">", line))
+    }
+}
+
+// ---- the names in the code ----
+
+// The word of the function that a name means here, that of the innermost block that declares one of it, "" where none does.
+string InnerNamed(InnerWalk w, string name) {
+    mut i = w.Scopes.Count - 1
+    while i >= 0 {
+        if w.Scopes[i].Functions.ContainsKey(name) {
+            return w.Scopes[i].Functions[name] ?? ""
+        }
+
+        i = i - 1
+    }
+
+    return ""
+}
+
+// The token of a name as it stands for the rest of the compiler; V5: a variable around the function being read counts as read.
+Token InnerToken(InnerWalk w, Token t) {
+    if w.Open.Count > 0 && w.Open[w.Open.Count - 1].Place.Around.Contains(t.Text) {
+        w.To.Reads[t.Text] = 1
+    }
+
+    word = InnerNamed(w, t.Text)
+    return word == "" ? t : t with { Text = word, Raw = t.Raw ?? Spelling(t.Text) }
+}
+
+void NamesInner(InnerWalk w, int at) {
+    if !ByPlace(w.At.Tokens, at, w.Withs[at]) {
+        w.At.Tokens[at] = InnerToken(w, w.At.Tokens[at])
+    }
+}
+
+// L6: a string whose holes name such a function or a variable around one, each such hole written anew from its tokens.
+Token | Fail HolesNamed(InnerWalk w, Token t) {
+    mut functions = w.Open.Count > 0
+    for s in w.Scopes {
+        functions = functions || s.Functions.Count > 0
+    }
+
+    if !functions {
+        return t
+    }
+
+    quoted = LexString(t.Text.Bytes, 0, t.Line)
+    mut holes = List<string>()
+    for p in quoted.Parts {
+        if p.Hole {
+            mut inner = Lex(p.Text, p.Line)
+            withs = InWith(inner)
+            mut changed = false
+            for i in 0..<inner.Count {
+                was = inner[i]
+                if was.Kind == Tk.Template {
+                    inner[i] = HolesNamed(w, was)
+                } else if was.Kind == Tk.Word && !ByPlace(inner, i, withs[i]) {
+                    inner[i] = InnerToken(w, was)
+                }
+
+                changed = changed || inner[i].Text != was.Text
+            }
+
+            holes.Add(changed ? Rejoined(inner) : "")
+        }
+    }
+
+    return HolesPut(t, holes)
+}
+
+// The names that a `for` binds for its block, `for key, value in xs {`.
+void NamesLoop(InnerWalk w, int at) {
+    tokens = w.At.Tokens
+    open = LoopBody(tokens, at)
+    mut names = List<string>()
+    for i in at + 1..<Max(open, at + 1) {
+        if IsWord(tokens[i], "in") {
+            break
+        }
+
+        if IsName(tokens[i]) && (IsSign(tokens[i + 1], ",") || IsWord(tokens[i + 1], "in")) {
+            names.Add(tokens[i].Text)
+        }
+    }
+
+    if names.Count > 0 {
+        w.Heads[open] = names
+    }
+}
+
+// J7: the names that a use of a keyword gives the name slots of its template, which its blocks read as variables: each stands behind the fixed word before its slot.
+void NamesOfUse(InnerWalk w, int at, Keyword k) {
+    tokens = w.At.Tokens
+    end = PastLine(tokens, at, false)
+    mut names = List<string>()
+    mut from = at
+    for p in 0..<k.Pattern.Count {
+        slot = k.Pattern[p]
+        before = p == 0 ? k.Word : k.Pattern[p - 1].Id
+        if slot.Kind != 2 || (p > 0 && k.Pattern[p - 1].Kind != 0 && k.Pattern[p - 1].Kind != 4) {
+            continue
+        }
+
+        for i in from..<end {
+            if tokens[i].Text == before && i + 1 < end && IsName(tokens[i + 1]) {
+                names.Add(tokens[i + 1].Text)
+                from = i + 1
+                break
+            }
+        }
+    }
+
+    BindsUpTo(w, names, end)
+}
+
+// The names that stand behind a `=>`: the parameters of a lambda, `(a, b) =>`, `x =>`, or the name of an arm, `Circle c =>`, `else x =>`. A `)`
+// that closes the parameters of a function or the arguments of a call binds none.
+List<string> NamesOfArrow(List<Token> tokens, int at) {
+    if at == 0 {
+        return List<string>()
+    }
+
+    before = tokens[at - 1]
+    if IsSign(before, ")") {
+        mut open = at - 1
+        mut deep = 0
+        while open >= 0 {
+            deep = deep - Nests(tokens[open])
+            if deep == 0 {
+                break
+            }
+
+            open = open - 1
+        }
+
+        ahead = open > 0 ? tokens[open - 1] : Token(Tk.Newline, "", 0)
+        called = open < 0 || (IsName(ahead) && !Leads(ahead)) || IsSign(ahead, ">") || ahead.Kind == Tk.Glued
+        return called ? List<string>() : ParameterNames(tokens, open)
+    }
+
+    return !IsName(before) || (StartsLine(tokens, at - 1) && IsCapital(before)) ? List<string>() : [before.Text]
+}
+
+// ---- the functions taken out, read as functions of the file ----
+
+// Parses what the blocks of the file and the templates its uses filled declared, and gives whether one of them names `move` (NamesMove).
+bool | Fail ReadTaken(Cursor c, mut List<Function> functions, mut List<Generic> generics) {
+    words = c.Words
+    taken = words.Taken
+    if taken == null {
+        return false
+    }
+
+    mut moves = false
+    mut at = 0
+    base = words.Base
+    while at < taken.Found.Count {
+        one = taken.Found[at]
+        at = at + 1
+        inner = TemplateCursor(c, one.Tokens, Map<string, int>(), List<Block>(), one.Deep, one.Written)
+        taken.Inside = one.Inside
+        words.Base = one.Base
+        splits = words.Splits
+        spawns = words.Spawns
+        logs = words.Logs
+        counts = CountsNow(words, one.Counts)
+        met = ChangesSoFar(words)
+        ReadOneTaken(inner, one, mut functions, mut generics)
+        CountsNow(words, counts)
+        if one.Place.Template || one.Place.InTest || one.Place.InTop {
+            ChangesBack(words, met) // Y21: what `--mutate` leaves as it is
+        }
+
+        if one.Place.Template {
+            // P5, U35: no program runs this reading (ReadTemplate)
+            words.Splits = splits
+            words.Spawns = spawns
+            words.Logs = logs
+        }
+
+        moves = moves || NamesMove(inner)
+    }
+
+    words.Base = base
+    taken.Inside = null
+    return moves
+}
+
+void | Fail ReadOneTaken(Cursor inner, TakenFunction one, mut List<Function> functions, mut List<Generic> generics) {
+    if IsSign(PeekAt(inner, TypeLength(inner, 0) + 1), "<") {
+        g = ParseGeneric(inner)
+        generics.Add(g with { Of = InnerRead(inner, g.Of, one.Place) })
+    } else {
+        functions.Add(InnerRead(inner, ParseFunction(inner), one.Place))
+    }
+
+    if Peek(inner).Kind != Tk.End {
+        return AfterStatement(inner, Peek(inner))
+    }
+}
+
+// The function with its place and the number of its text (Y26), which a template at a use has in common with the template as declared.
+Function InnerRead(Cursor c, Function f, BlockPlace place) => StartCounted(f, BodyText(c, 0, "{place.Owner}.{f.Id}", 3)) with { Place = place }
+
+// ---- what stands in no block ----
+
+// F20, E4: what is wrong with a type, an `impl` block or a `use` in a block, which stand at the top level of a file alone, and with a function there behind a word that
+// has no meaning before it (`OutsideBlocks` and `NoMeaningInside` of the C# parser); "" for any other statement.
+string NotInBlock(Cursor c) {
+    mut words = List<string>()
+    mut n = 0
+    while PeekAt(c, n).Kind == Tk.Word && Has(["pub", "prot", "internal", "static", "mut", "virtual", "override", "closed", "extern"], PeekAt(c, n).Text) {
+        words.Add(PeekAt(c, n).Text)
+        n = n + (words[words.Count - 1] == "extern" && PeekAt(c, n + 1).Kind == Tk.Text ? 2 : 1)
+    }
+
+    t = PeekAt(c, n)
+    after = PeekAt(c, n + 1)
+    assigns = IsSign(after, "=") || IsCompound(after)
+    if IsWord(t, "impl") && !assigns {
+        return "an `impl` block stands at the top level of a file, outside every block (F20)"
+    }
+
+    if IsWord(t, "use") && IsName(after) {
+        return NoUseInBlock()
+    }
+
+    if t.Kind == Tk.Word && Has(["data", "class", "interface", "enum", "flags", "actor"], t.Text) && !assigns && (t.Text != "actor" || after.Kind == Tk.Word) {
+        named = after.Kind == Tk.Word ? "`{after.Text}` is a type, and a type" : "a type"
+        return "{named} stands at the top level of a file, outside every block (F20)"
+    }
+
+    type = words.Count > 0 ? TypeLength(c, n) : 0
+    if type == 0 || !IsName(PeekAt(c, n + type)) || !(IsSign(PeekAt(c, n + type + 1), "(") || IsSign(PeekAt(c, n + type + 1), "<")) {
+        return ""
+    }
+
+    if words[0] == "closed" {
+        return "a statement ends where its line ends; found {FoundText(PeekAt(c, 1))}" // K21: before no type the word is a name
+    }
+
+    if AroundAt(c.Tokens, 0, c.Pos).Block < 0 {
+        for w in ["prot", "static", "mut", "virtual", "override"] {
+            if words.Contains(w) {
+                return "`{w}` has no meaning before a function of a file, which belongs to no type: leave it out (F9, K7)"
+            }
+        }
+    }
+
+    if words.Contains("extern") {
+        return "a function with C's calling convention stands at the top level of a file alone (R16)"
+    }
+
+    if words.Contains("static") {
+        return "a function declared in a block reads no variable around it, with no word before it that says so: leave `static` out (F20)"
+    }
+
+    for w in ["pub", "prot", "mut", "virtual", "override", "internal"] {
+        if words.Contains(w) {
+            return NoWordInBlock(w)
+        }
+    }
+
+    return NoWordInBlock("closed")
+}
+
+string NoUseInBlock() => "a `use` stands at the top level of a file, outside every block (F20, F10)"
+
+string NoWordInBlock(string word) => "`{word}` has no meaning before a function declared in a block, which its block alone sees (F20, F9)"
+
+// F19: a promise that nobody checks, before a function of a block, whose word stands no longer among the tokens (WithoutPromises).
+Fail VouchedInBlock(int line) => Fail(line, "syntax", "`vouch` stands before the `pure` of a function at the top level of a file or of a type's member (F19): in a block write `pure` alone, which is checked")
+
+// ---- the names of a template ----
+
+// J7: the functions that the blocks of a template declare, by the places of its tokens: the function whose code a place stands in, and the names of a function, its
+// parameters and its type parameters, which are the template's own.
+class TemplateNames(mut Map<int, string> Within, mut Map<int, int> Named)
+
+TemplateNames | Fail InnerNames(Keywords words, Keyword k, List<Token> body) {
+    found = TemplateNames(Map<int, string>(), Map<int, int>())
+    if !(words.Taken?.Filled ?? false) {
+        return found
+    }
+
+    mut functions = List<string>()
+    c = FileReader(body, k.Line, words)
+    c.Tokens.Add(Token(Tk.End, "", k.Line))
+    for i in 0..<body.Count {
+        if !StartsLine(body, i) {
+            continue
+        }
+
+        span = InnerAt(c, i)
+        if span.End == 0 {
+            continue
+        }
+
+        for j in i..<span.End {
+            found.Within[j] = body[span.Name].Text
+        }
+
+        functions.Add(body[span.Name].Text)
+        found.Named[span.Name] = 1
+        for at in ParameterPlaces(body, span.Open) {
+            found.Named[at] = 1
+        }
+
+        mut types = List<string>()
+        for own in TypeSlices(body, span.Name + 1) {
+            types.Add(SliceName(own))
+        }
+
+        for j in span.Name + 1..<span.Open {
+            if types.Contains(body[j].Text) {
+                found.Named[j] = 1
+            }
+        }
+    }
+
+    k.Functions = functions
+    return found
+}
+
+// J7, F20: learns what the token at the place is to the functions of the template, and gives whether it is a name one of them declares, a name of the template's own as its
+// variables are. A slot has no meaning in their code: the value, the name or the block that a use gives it stands around them.
+bool | Fail LearnsInner(Keywords words, Keyword k, List<Token> body, int at, bool inWith, TemplateNames inner, mut Map<string, int> declared) {
+    t = body[at]
+    of = inner.Within[at] ?? ""
+    if t.Kind == Tk.Template && of != "" {
+        for w in HoleNames(t) {
+            if IsAroundSlot(k, w) {
+                return Fail(t.Line, "unknown-name", ReadAround(w, of))
+            }
+        }
+
+        return false
+    }
+
+    if t.Kind != Tk.Word || !IsName(t) || ByPlace(body, at, inWith) {
+        return false
+    }
+
+    named = inner.Named[at] ?? 0
+    if named == 0 && of != "" && IsAroundSlot(k, t.Text) {
+        slot = SlotNamed(k, t.Text)
+        if slot.Kind == 3 && !slot.Detached {
+            return Fail(slot.Line, "keyword-jump", "the block `{t.Text}` stands in the function `{of}` of the template of `{k.Word}`, where a `return` in it would leave that code, and which reads nothing of the code around it (J6, F20)")
+        }
+
+        return Binds(body, at) ? Fail(t.Line, "redeclared", DeclaredAround(t.Text, of)) : Fail(t.Line, "unknown-name", ReadAround(t.Text, of))
+    }
+
+    if named > 0 {
+        if IsAroundSlot(k, t.Text) {
+            return Fail(t.Line, "redeclared", t.Text == of ? "`{t.Text}` is a variable around the block already (V9, F20)" : DeclaredAround(t.Text, of))
+        }
+
+        if SlotNamed(k, t.Text).Kind == 0 && !k.Own.Contains(t.Text) {
+            k.Own.Add(t.Text)
+            words.Fixed["declares {k.Word} {t.Text}"] = t.Line
+            words.Fixed["assigns {k.Word} {t.Text}"] = 0
+        }
+
+        declared[t.Text] = 1
+    }
+
+    return named > 0
+}
+
+bool IsAroundSlot(Keyword k, string name) {
+    kind = SlotNamed(k, name).Kind
+    return kind > 0 && kind < 4
+}
+
+string ReadAround(string id, string of) => "`{id}` is a variable of the code around `{of}`, which a function declared in a block does not read: give it a parameter, or write a lambda (F20, V10)"
+
+string DeclaredAround(string id, string of) => "`{id}` is a variable of the code around `{of}`, whose name a function declared in a block cannot declare (V9, F20)"
+
+// J7: the mark among the new names of a template for a function its blocks declare, by which the name of an argument in a call of it is its parameter's (Standing).
+string CallsInner(string name) => "() {name}"
+
+// Notes at a reading of the template which of its functions take arguments by their names, and the names that its type slots take, which a function of it can read (J5).
+void RenamesInner(Keywords words, Keyword k, mut Map<string, string> renames) {
+    for name in k.Functions ?? List<string>() {
+        renames[CallsInner(name)] = ""
+    }
+
+    taken = words.Taken
+    if taken != null {
+        for name in SlotTypes(k, renames) {
+            taken.Slots[name] = 1
+        }
+    }
+}
+
+// Whether the name at the place is that of an argument in a call of a function the template declares, `Of(k: n)`.
+bool NamesInnerArgument(List<Token> tokens, int at, Map<string, string> renames) {
+    before = Beside(tokens, at, -1)
+    return IsSign(Beside(tokens, at, 1), ":") && (IsSign(before, "(") || IsSign(before, ",")) && renames.ContainsKey(CallsInner(CalledAround(tokens, at)))
+}
+
+// What the code of a template stands in while it is read as declared; gives what stood there before (ReadSet).
+CodePart? StandsInTemplate(Keywords words, CodePart? part) {
+    taken = words.Taken
+    if taken == null {
+        return null
+    }
+
+    was = taken.Inside
+    taken.Inside = part
+    return was
+}
+
+// The name before the parenthesis that opens the arguments around the place, and before its type arguments; "" where another token stands there,
+// and for a method's, `box.Of(k: n)`, whose parameters are none of the template's.
+string CalledAround(List<Token> tokens, int at) {
+    mut deep = 0
+    mut from = at - 1
+    while from >= 0 && deep >= 0 {
+        deep = deep - Nests(tokens[from])
+        from = from - 1
+    }
+
+    mut angles = 0
+    while from >= 0 && (angles > 0 || IsSign(tokens[from], ">")) {
+        angles = angles + (IsSign(tokens[from], ">") || tokens[from].Kind == Tk.Glued ? 1 : IsSign(tokens[from], "<") ? -1 : 0)
+        from = from - 1
+    }
+
+    ahead = Beside(tokens, from, -1)
+    return from >= 0 && tokens[from].Kind == Tk.Word && !IsSign(ahead, ".") && !IsSign(ahead, "?.") ? tokens[from].Text : ""
+}

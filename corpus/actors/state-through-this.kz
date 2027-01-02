@@ -1,0 +1,40 @@
+// expect: output
+// | 3 [5, 2, 3] 1
+// | P { X = 7, Y = 2 } [P { X = 4, Y = 2 }] abc
+// | 7 [1, 4] 0
+// rules: U10
+
+data P(int X, int Y)
+
+class Box(mut int N) {
+    pub mut List<int> Items = [1]
+}
+
+actor Store {
+    mut int n = 2
+    mut List<int> kept = [1, 2]
+    mut Map<string, int> named = Map<string, int>()
+    mut P at = P(1, 2)
+    mut List<P> all = [P(1, 2)]
+    mut TextBuilder text = TextBuilder()
+    mut Box box = Box(1)
+
+    pub void Go() {
+        this.n = this.n + 1
+        this.kept.Add(3)
+        this.kept[0] = 5
+        this.named["a"] = 1
+        print("{this.n} {this.kept} {this.named.Count}")
+        this.at.X = 7
+        this.all[0].X = 4
+        this.text.Append("abc")
+        print("{at} {all} {text}")
+        this.box.N = 7
+        this.box.Items.Add(4)
+        this.kept.Clear()
+        print("{box.N} {box.Items} {kept.Count}")
+    }
+}
+
+s = spawn Store()
+s.Go()

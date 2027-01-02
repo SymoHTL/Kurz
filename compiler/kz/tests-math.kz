@@ -1,0 +1,113 @@
+// ---- the functions on a number type (T43 to T45) -------------------------------------------------------------------------------
+
+test "a function of mathematics stands on the number types that have it, takes values of its type and gives one, a count or a bool (T43)" {
+    check(Verdict("int a = int.Max(3, 7)\nbyte b = byte.Min(3, 7)\nlong c = long.Clamp(a, low: 1, high: 5)\ndecimal d = decimal.Abs(-1.5m)\nprint(\"\{a} \{b} \{c} \{d}\")\n") == "ok true")
+    check(Verdict("int a = ulong.LeadingZeroCount(5)\nint b = double.Sign(-1.5)\nbool c = float.IsNaN(1.5f)\nprint(\"\{a} \{b} \{c}\")\n") == "ok true")
+    check(Verdict("print(decimal.Sqrt(2m))\n") == "1 unknown-name")
+    check(Verdict("print(int.Floor(2))\n") == "1 unknown-name")
+    check(Verdict("print(uint.Abs(2))\n") == "1 unknown-name")
+    check(Verdict("print(double.PopCount(2.0))\n") == "1 unknown-name")
+    check(Verdict("print(int.Max(1, 2.5))\n") == "1 type-mismatch")
+    check(Verdict("n = 5L\nprint(int.Max(1, n))\n") == "2 narrowing-conversion")
+    check(Verdict("n = 5L\nprint(ulong.Max(1, n))\n") == "2 sign-mix")
+    check(Verdict("print(int.Max(1))\n") == "1 argument-mismatch")
+    check(Verdict("print(int.Max(Secret(1), 2))\n") == "1 type-mismatch")
+    check(Verdict("print(double.Sin(Secret(1.5)))\n") == "1 type-mismatch")
+    check(Verdict("byte b = int.Max(1, 2)\nprint(b)\n") == "1 narrowing-conversion")
+    check(TypeName(MathGives("float", "Sqrt")) == "float" && TypeName(MathGives("float", "Sign")) == "int" && MathGives("uint", "Sign") == NoType())
+}
+
+test "Round takes how many digits stay, a way of MidpointRounding or both, and nothing else (T44)" {
+    check(Verdict("print(double.Round(2.5) + double.Round(2.5, 1) + double.Round(2.5, MidpointRounding.ToZero) + double.Round(2.5, 1, MidpointRounding.AwayFromZero))\n") == "ok true")
+    check(Verdict("print(double.Round(2.5, mode: MidpointRounding.ToZero))\n") == "ok true")
+    check(Verdict("print(double.Round(2.5, 1.5))\n") == "1 argument-mismatch")
+    check(Verdict("print(double.Round(2.5, MidpointRounding.ToZero, 1))\n") == "1 argument-mismatch")
+    check(Verdict("print(double.Round())\n") == "1 argument-mismatch")
+    check(VerdictSeeing("MidpointRounding", "enum MidpointRounding \{ Near }\nprint(1)\n") == "1 redeclared" && Has(NamesSeen().Split(" "), "MidpointRounding"))
+    check(VerdictSeeing("MidpointRounding", "int MidpointRounding(int n) => n\nprint(1)\n") == "1 redeclared")
+    check(VerdictSeeing("MidpointRounding", "MidpointRounding = 3\nprint(MidpointRounding)\n") == "1 redeclared")
+}
+
+test "a function that LLVM has an operation for is that operation, of the type's own width (T43, T44)" {
+    // each program reads every variable it has, else the one it leaves unused is its error (V5)
+    n = "mut int n = 5\nn = n + 1\n"
+    b = "{n}b = byte(n)\n"
+    d = "mut d = 1.5\nd = d + 1.0\n"
+    f = "mut f = 1.5f\nf = f + 1.0f\n"
+    check(Writes("{n}print(int.Max(n, 7))\n", "call i32 @llvm.smax.i32(i32 %"))
+    check(Writes("{b}print(byte.Min(b, 7))\n", "call i8 @llvm.umin.i8(i8 %"))
+    check(Writes("{b}print(byte.LeadingZeroCount(b))\n", "call i8 @llvm.ctlz.i8(i8 %"))
+    check(Writes("{n}print(int.TrailingZeroCount(n))\n", "call i32 @llvm.cttz.i32(i32 %"))
+    check(Writes("{n}print(int.PopCount(n))\n", "call i32 @llvm.ctpop.i32(i32 %"))
+    check(Writes("{b}print(byte.RotateLeft(b, n))\n", "call i8 @llvm.fshl.i8(i8 %"))
+    check(Writes("{n}print(int.RotateRight(n, 3))\n", "call i32 @llvm.fshr.i32(i32 %"))
+    check(Writes("{d}print(double.Max(d, 2.0))\n", "call double @llvm.maximum.f64(double %"))
+    check(Writes("{f}print(float.Min(f, 2.0f))\n", "call float @llvm.minimum.f32(float %"))
+    check(Writes("{d}print(double.Floor(d))\n", "call double @llvm.floor.f64(double %"))
+    check(Writes("{d}print(double.Round(d))\n", "call double @llvm.rint.f64(double %"))
+    check(Writes("{f}print(float.FusedMultiplyAdd(f, f, f))\n", "call float @llvm.fma.f32(float %"))
+    check(Writes("{d}print(double.CopySign(d, -1.0))\n", "call double @llvm.copysign.f64(double %"))
+}
+
+test "what the library calculates is a call of its function, of a float as a double that is rounded once (T45)" {
+    f = "mut f = 1.5f\nf = f + 1.0f\n"
+    check(Writes("{f}print(float.Sin(f))\n", "@\"std.MathSin."))
+    check(Writes("{f}print(float.Sin(f))\n", "fpext float %"))
+    check(Writes("{f}print(float.Sin(f))\n", "fptrunc double %"))
+    check(Writes("print(double.Atan2(1.0, 2.0))\n", "@\"std.MathAtan2."))
+    check(Writes("print(long.Sqrt(90L))\n", "@\"std.MathRoot."))
+    check(Writes("print(double.Round(2.675, 2))\n", "@\"std.MathRoundedAt."))
+    check(Writes("print(decimal.Round(2.675m, 2))\n", "@\"rt.common.DecimalRound."))
+    // every row of T45 has its function in the library, and nothing else stands on the list
+    library = MathLibrary()
+    mut calculated = 7 // `Divisor`, `Power`, `PowerFits` and `Root` of the whole numbers, `Rounded`, `RoundedAt` and `RoundedSingle`
+    for form in MathForms() {
+        if form.On == "r" && MathOperation(form.Id, 1) == "" && !form.Id.StartsWith("Is") {
+            check(Has(library, form.Id))
+            calculated = calculated + 1
+        }
+    }
+
+    check(library.Count == calculated)
+}
+
+test "a result outside the type raises overflow in a test build alone, and an argument without an answer invalid-input in both (T43, T5)" {
+    n = "mut int n = 5\nn = n + 1\n"
+    abs = "{n}print(int.Abs(n))\n"
+    check(WritesBuilt(abs, Unbuilt(), "icmp ne i32 %", false) && WritesBuilt(abs, Unbuilt(), "-2147483648", false) && !WritesBuilt(abs, Unbuilt(), "-2147483648", true))
+    power = "{n}print(int.Pow(n, 3))\n"
+    check(WritesBuilt(power, Unbuilt(), "@\"std.MathPowerFits.", false) && !WritesBuilt(power, Unbuilt(), "@\"std.MathPowerFits.", true))
+    // the lowest number of the type divides itself and 0, and has no positive of its own
+    divisor = "{n}print(int.GreatestCommonDivisor(n, 0))\n"
+    check(WritesBuilt(divisor, Unbuilt(), "icmp sge i32 %", false) && !WritesBuilt(divisor, Unbuilt(), "icmp sge i32 %", true))
+    clamp = "{n}print(int.Clamp(n, n, 3))\n"
+    check(WritesBuilt(clamp, Unbuilt(), "icmp sgt i32 %", false) && WritesBuilt(clamp, Unbuilt(), "icmp sgt i32 %", true))
+    // the runtime says what was wrong: the two bounds, or the function by a number and the value
+    d = "mut d = 1.5\nd = d + 1.0\n"
+    check(Writes(clamp, "@\"rt.common.ClampRefused.\"(%kz.str %") && Writes("{d}print(double.Clamp(d, d, 3.0))\n", "@\"rt.common.ClampRefused.\"(%kz.str %"))
+    check(Writes("{n}print(int.Pow(2, n))\n", "@\"rt.common.MathRefused.\"(i32 -1, i64 %") && Writes("{n}print(int.Sqrt(n))\n", "@\"rt.common.MathRefused.\"(i32 -2, i64 %"))
+    check(Writes("{d}print(double.Sign(d))\n", "@\"rt.common.MathRefused.\"(i32 -3, i64 0, ") && Writes("{n}print(float.Round(1.5f, n))\n", "@\"rt.common.MathRefused.\"(i32 6, i64 %"))
+    check(Writes("{n}print(decimal.Round(1.5m, n))\n", "@\"rt.common.MathRefused.\"(i32 28, i64 %"))
+}
+
+test "Pi, E and Tau are constants of double and float (T44, T6)" {
+    check(Verdict("double a = double.Pi\nfloat b = float.Tau\nprint(\"\{a} \{b} \{double.E}\")\n") == "ok true")
+    check(Verdict("print(decimal.Pi)\n") == "1 unknown-name")
+    check(Verdict("print(double.Pi())\n").EndsWith("unknown-name"))
+    check(RealConstant("Pi", true) == 3.1415927410125732 && RealConstant("Phi", false) == null)
+}
+
+test "a function of a number is no value, and the error of C#'s Math names what stands on the type (T43, V10)" {
+    check(Verdict("f = int.Max\nprint(f)\n") == "1 syntax" && Verdict("print(decimal.Floor)\n") == "1 syntax" && Verdict("print(double.Sine)\n") == "1 unknown-name")
+    check(ErrorText("print(double.Sqrt)\n") == "`double.Sqrt` is a function, and no value stands here (T43, F11)")
+    tail = "the functions C# has on `Math` stand on the type of the number (T43)"
+    check(ErrorText("print(Math.Max(1, 2))\n") == WithHelp(NoneInSight("Math"), "write `int.Max` or `double.Max`: {tail}"))
+    check(ErrorText("double x = Math.Pow(2.0, 3.0)\nprint(x)\n") == WithHelp(NoneInSight("Math"), "write `double.Pow`: {tail}"))
+    check(ErrorText("print(Math.PI)\n") == WithHelp(NoneInSight("Math"), "write `double.Pi`: {tail}"))
+    check(ErrorText("print(MathF.Abs(1.5f))\n").EndsWith("write `float.Abs`: the functions C# has on `MathF` stand on the type of the number (T43)"))
+    check(ErrorText("print(Math.DivRem(7, 2))\n") == NoneInSight("Math") && ErrorText("print(Maths.Max(1, 2))\n") == NoneInSight("Maths"))
+}
+
+test "a pure function may call a function of mathematics (F19)" {
+    check(Verdict("pure double Side(double a, double b) => double.Hypot(a, b) + double(int.Max(1, 2))\nprint(Side(3.0, 4.0))\n") == "ok true")
+}

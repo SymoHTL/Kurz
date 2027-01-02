@@ -1,0 +1,33 @@
+// expect: output
+// | leaf 5
+// | true
+// | leaf 9
+// rules: R3
+
+class Node(int Size, mut weak Node? Up) {
+    pub virtual string Show() => "top {Size}"
+}
+
+class Leaf(string Name, int Of) : Node(Of, null) {
+    pub override string Show() => "{Name} {Size}"
+}
+
+// a `weak` reference to the base reads as the instance with the methods of its own class, and as `null` once it ended
+void Point(Node from) {
+    leaf = Leaf("leaf", 5)
+    from.Up = leaf
+    print(from.Up?.Show() ?? "none")
+}
+
+top = Node(1, null)
+Point(top)
+print(top.Up == null)
+
+// an arm of a `match` reads the class its instance was made of
+last = Leaf("leaf", 9)
+top.Up = last
+print(match top.Up {
+    Leaf l => "{l.Name} {l.Size}"
+    Node n => n.Show()
+    null => "none"
+})

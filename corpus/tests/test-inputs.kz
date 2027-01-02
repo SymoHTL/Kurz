@@ -1,0 +1,38 @@
+// expect: output
+// | test "adds" (1, 2) ... ok
+// | test "adds" ... ok (100 inputs)
+// | test "every type" ... ok (100 inputs)
+// | test "an even number" ... ok (100 inputs)
+// | 4 tests: 4 passed, 0 failed, 0 not run
+// command: test
+// rules: Y17
+
+// a test with parameters runs on 100 inputs after its rows, each in an actor of its own; what the inputs print is left out, and an input
+// whose values crash while they are made, here an odd number, is none
+enum Color { Red, Green }
+
+data Point(int X, long Y)
+
+data Tree(int Value, List<Tree> Kids)
+
+data Even(int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 == 0
+    return n / 2
+}
+
+test "adds" (int a, int b) rows (1, 2) {
+    check a +% b == b +% a
+}
+
+test "every type" (sbyte a, byte b, short c, ushort d, uint e, ulong f, float g, decimal h, bool i, char j, duration k, Color l,
+    Map<string, double> m, Point? n, List<Tree> o, int | string p) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k} {l} {m} {n} {o} {p}")
+}
+
+test "an even number" (Even even) {
+    check even.Half +% even.Half == even.N
+}

@@ -1,0 +1,8 @@
+// expect: error argument-mismatch at 7
+// rules: X17
+
+mut row = Bytes()
+row.Add(1)
+// one byte has no order: `Add` takes it
+row.AddLittleEndian(byte(1))
+print(row)

@@ -1,0 +1,52 @@
+// expect: output
+// | there 7 there there there
+// | a 1 x a yes
+// | b 2 w null no
+// | circle 2 shape 1
+// | 3
+// rules: T40, N4
+
+// A conditional on the right of `??` is of the left side's type without `null` where both of its sides fit that.
+string? Missing(bool there) => there ? "there" : null
+
+void Shown(bool on, bool there) {
+    string text = Missing(there) ?? (on ? "a" : "b")
+    long? count = there ? 7L : null
+    long n = count ?? (on ? 1 : 2)
+    // one inside the other, on either side
+    string deep = Missing(there) ?? (on ? (there ? "y" : "x") : there ? "z" : "w")
+    // a side that may be `null` keeps the nullable type
+    string? open = Missing(there) ?? (on ? "a" : null)
+    string checked = Missing(there) ?? (Missing(on) != null ? "yes" : "no")
+    print("{text} {n} {deep} {open} {checked}")
+}
+
+Shown(true, true)
+Shown(true, false)
+Shown(false, false)
+
+// a side of a derived type fits its base
+data Shape(int N)
+data Circle(int R) : Shape
+data Square(int Side) : Shape
+
+Shape? NoShape() => null
+
+string Told(Shape s) => match s {
+    Circle => "circle {s.N}"
+    else => "shape {s.N}"
+}
+
+mut told = List<string>()
+for on in [true, false] {
+    Shape s = NoShape() ?? (on ? Circle(2, 3) : Square(1, 4))
+    told.Add(Told(s))
+}
+print("{told[0]} {told[1]}")
+
+// among functions of one name the call takes the one for the type without `null`
+int Size(string s) => s.Bytes.Count
+int Size(string? s) => -1
+
+string? gone = Missing(false)
+print(Size(gone ?? (told.Count > 5 ? "a" : "abc")))

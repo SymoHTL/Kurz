@@ -1,0 +1,651 @@
+// ---- contracts (chapter 23), and `check` outside a test (Y6) -------------------------------------------------------------------
+
+// I1, I4: a clause of a contract as the emission of one function checks it: the function it is checked in (`By`), the function that writes
+// it (`Of`), which is another where a method stands for one of an interface or of a base, and the clause, a call of `requires ` or
+// `ensures ` with its condition and the condition's text (ParseContracts).
+data Duty(Function By, Function Of, Call Clause)
+
+// I1: whether a callee is the word of a clause, with a space after it, so that a function of the file named `requires` is none.
+bool IsDuty(string callee) => callee == "requires " || callee == "ensures "
+
+// I1, U67: whether a callee is the word of a clause of a signature, which the function's own emission reads and its statements pass by.
+bool IsSignatureWord(string callee) => IsDuty(callee) || callee == "when "
+
+// I1: the clauses after the parameters of a function, `requires condition` and `ensures condition`, any number of each in any order, each
+// a statement at the head of the body, which the function's own emission checks (Undertaken) and its statements pass by. A condition is
+// read as a header's is, so that the `\{` after it opens the body, and with no lambda outside brackets, so that the `=>` after it opens an
+// expression body.
+List<Stmt> | Fail ParseContracts(Cursor c) {
+    mut clauses = List<Stmt>()
+    while IsWord(Peek(c), "requires") || IsWord(Peek(c), "ensures") {
+        word = Take(c)
+        first = c.Pos
+        condition = ClauseCondition(c)
+        clauses.Add(Run(word.Line, Call(word.Line, "{word.Text} ", [condition, Str(word.Line, Worded(c.Tokens, first, c.Pos))])))
+    }
+
+    return clauses
+}
+
+// I1, U67: the condition of a clause of a signature, read as a header's is and with no lambda outside brackets.
+Expr | Fail ClauseCondition(Cursor c) {
+    alone = c.NoLambda
+    c.NoLambda = true
+    c.Headers = c.Headers + 1
+    condition = ParseExpr(c)
+    c.Headers = c.Headers - 1
+    c.NoLambda = alone
+    return condition
+}
+
+// Y6: the text of a condition as it is written, from the token at `first` to the one before `end`, on one line: what stands between two
+// tokens, a comment or a line's end among it, as one space, as the C# parser's `WrittenBetween` gives it.
+string Worded(List<Token> tokens, int first, int end) {
+    mut words = List<string>()
+    for i in first..<end {
+        t = tokens[i]
+        if t.Kind == Tk.Newline || t.Kind == Tk.End {
+            continue
+        }
+
+        if words.Count > 0 && t.Gap {
+            words.Add(" ")
+        }
+
+        words.Add(t.Raw?.Text ?? t.Text)
+    }
+
+    return string.Join("", words)
+}
+
+// I1: the clauses a function writes, which stand at the head of its body, after the call of another constructor where one starts with it.
+List<Call> Clauses(Function f) {
+    mut clauses = List<Call>()
+    for s in f.Body.Items {
+        match s {
+            Run r => {
+                if IsDuty(r.Target.Callee) {
+                    clauses.Add(r.Target)
+                } else if !r.Target.Callee.StartsWith(": ") && !IsSignatureWord(r.Target.Callee) {
+                    return clauses
+                }
+            }
+            else => return clauses
+        }
+    }
+
+    return clauses
+}
+
+// I4: the methods whose clauses a method takes at first hand: those of the interfaces its class names, in their order, that it implements,
+// and the one it overrides.
+List<Function> Bearers(Emit e, Function f) {
+    mut found = List<Function>()
+    if !f.Id.Contains(".") || IsFolders(f) || IsConstructor(f) || f.Id.EndsWith("=") || f.Property || IsStatic(f) || !e.RecordAt.ContainsKey(OwnerOf(f)) {
+        return found
+    }
+
+    r = TheRecord(e, OwnerOf(f))
+    name = MethodKey(f)
+    for u in r.Kin.Faces {
+        if Has(TheRecord(e, u.Id).Kin.Virtual, name) {
+            found.Add(e.Functions[FindFunction(e, "{u.Id}.{name}")])
+        }
+    }
+
+    if r.Kin.Base != "" && Has(r.Kin.Override, name) {
+        at = Seen(e, r.Kin.Base, name)
+        if at >= 0 {
+            found.Add(e.Functions[at])
+        }
+    }
+
+    return found
+}
+
+// I4: a method and the methods whose clauses it takes, at any depth, each once.
+List<Function> Bearing(Emit e, Function f) {
+    mut all = [f]
+    mut at = 0
+    while at < all.Count {
+        for g in Bearers(e, all[at]) {
+            if !Among(all, g) {
+                all.Add(g)
+            }
+        }
+
+        at = at + 1
+    }
+
+    return all
+}
+
+bool Among(List<Function> functions, Function f) {
+    for g in functions {
+        if g.Id == f.Id && g.Line == f.Line {
+            return true
+        }
+    }
+
+    return false
+}
+
+// I4: of a method and the methods whose clauses it takes, those that write a `requires`.
+List<Function> Demanding(Emit e, Function f) {
+    mut found = List<Function>()
+    for g in Bearing(e, f) {
+        mut demands = false
+        for c in Clauses(g) {
+            demands = demands || c.Callee == "requires "
+        }
+
+        if demands {
+            found.Add(g)
+        }
+    }
+
+    return found
+}
+
+// I4, once every class has its methods: a method that implements or overrides another writes no `requires`, `added-requires` at its
+// first; a clause of an interface's method that a class implements by a method it inherits, whose code does not check it, is not read, by
+// the C# checker neither, nor is a `requires` of such a method where the interface's method has no clause, which a caller through the
+// interface would not see; and a method that stands for two methods with a `requires`, none of which takes them all, or for one with and
+// one without, is `several-requires` at its line.
+void | Fail Contracted(Emit e) {
+    mut any = false
+    for f in e.Functions {
+        any = any || (!IsFolders(f) && Clauses(f).Count > 0)
+    }
+
+    if !any {
+        return
+    }
+
+    for f in e.Functions {
+        if !OfInstance(f) {
+            AddsRequires(e, f) // of a generic class on its text (SignatureRead)
+        }
+    }
+
+    for r in e.Records {
+        for u in r.Kin.Faces {
+            for name in TheRecord(e, u.Id).Kin.Virtual {
+                m = e.Functions[FindFunction(e, "{u.Id}.{name}")]
+                if ByBlock(e, r.Id, u.Id) && Clauses(m).Count > 0 {
+                    return Unsupported(Clauses(m)[0].Line, "a contract on a method of `{u.Id}`, which `{r.Id}` implements by an `impl` block (I4, K21)")
+                }
+
+                if r.Kin.Face || ByBlock(e, r.Id, u.Id) {
+                    continue
+                }
+
+                at = Implementer(e, r.Id, name)
+                if at < 0 || OwnerOf(e.Functions[at]) == r.Id || Among(Bearing(e, e.Functions[at]), m) {
+                    continue
+                }
+
+                if Clauses(m).Count > 0 {
+                    return Unsupported(Clauses(m)[0].Line, "a contract on a method of `{u.Id}` that `{r.Id}` implements by a method it inherits, whose code does not check it (I4)")
+                }
+
+                for g in Demanding(e, e.Functions[at]) {
+                    for c in Clauses(g) {
+                        if c.Callee == "requires " {
+                            return Unsupported(c.Line, "a `requires` of `{g.Id}` in a method `{r.Id}` inherits, which implements the method of `{u.Id}`, and that one writes none (I4)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for f in e.Functions {
+        if !OfInstance(f) {
+            OneDemand(e, f)
+        }
+    }
+}
+
+// I4: `added-requires` at the first `requires` of a method that implements or overrides another.
+void | Fail AddsRequires(Emit e, Function f) {
+    if Bearers(e, f).Count == 0 && !OfBlock(f) {
+        return
+    }
+
+    for c in Clauses(f) {
+        if c.Callee == "requires " {
+            from = OwnerOf(Bearers(e, f).Count == 0 ? f : Bearers(e, f)[0])
+            mut verb = "implements or overrides a method"
+            if Bearers(e, f).Count > 0 {
+                verb = Has(TheRecord(e, OwnerOf(f)).Kin.Override, MethodKey(f)) ? "overrides the method of `{from}`" : "implements the method of `{from}`"
+            }
+
+            return Fail(c.Line, "added-requires", "`{MemberName(f)}` {verb}, whose `requires` it takes, and writes a `requires` of its own: a method that implements or overrides another writes none, and may add an `ensures` (I4)")
+        }
+    }
+}
+
+void | Fail OneDemand(Emit e, Function f) {
+    sources = Bearers(e, f)
+    mut demanding = List<Function>()
+    mut without = ""
+    for s in sources {
+        own = Demanding(e, s)
+        if own.Count == 0 && without == "" {
+            without = s.Id
+        }
+
+        for g in own {
+            if !Among(demanding, g) {
+                demanding.Add(g)
+            }
+        }
+    }
+
+    mut one = false
+    for s in sources {
+        one = one || Demanding(e, s).Count == demanding.Count
+    }
+
+    mut names = List<string>()
+    for g in demanding {
+        names.Add("`{g.Id}`")
+    }
+
+    if demanding.Count > 1 && !one {
+        return Fail(f.Line, "several-requires", "`{MemberName(f)}` of `{OwnerOf(f)}` stands for {string.Join(" and ", names)}, each with a `requires`, which a caller that reaches it through one of them would have to meet all of: a method stands for at most one method with a `requires` (I4)")
+    }
+
+    if demanding.Count > 0 && without != "" {
+        return Fail(f.Line, "several-requires", "`{MemberName(f)}` of `{OwnerOf(f)}` stands for {string.Join(" and ", names)}, with a `requires`, and for `{without}`, with none, whose caller would have to meet a `requires` it does not see: a method that stands for a method with a `requires` stands for none without one (I4)")
+    }
+}
+
+// I2, I4: the clauses of a function, once its parameters are in their slots: every `requires` checked, in the order given, its own before
+// those it takes (Bearing), and the `ensures` kept for each return (Answered). They are read once here too, for their errors, but those of
+// a constructor, which read what its body assigned (I4, K14).
+void | Fail Undertaken(Emit e, Function f) {
+    e.Owed = List<Duty>()
+    mut owed = List<Duty>()
+    for g in Bearing(e, f) {
+        for c in Clauses(g) {
+            duty = Duty(f, g, c)
+            if c.Callee == "ensures " {
+                owed.Add(duty)
+            } else {
+                Dutied(e, duty, Value(VoidType(), "", false))
+            }
+        }
+    }
+
+    if owed.Count > 0 && !IsConstructor(f) {
+        mut saved = Saved(e)
+        success = Ensured(e, f.Type)
+        for d in owed {
+            Dutied(e, d, Value(success, "undef", false))
+        }
+
+        Restored(e, saved)
+        saved = e
+    }
+
+    e.Owed = owed
+}
+
+// I4: the value an `ensures` reads in `result`: the success of a function with outcomes, a union written as its result (O1), and the whole
+// result of any other, a `T?` among them (N8).
+Type Ensured(Emit e, Type result) {
+    if IsUnnamed(e, result) && !IsNullable(e, result) {
+        return CasesOf(e, result)[0]
+    }
+
+    return result
+}
+
+// I2, I4: at a return of the function being emitted, of the value given, "" for none, before the function lets go of what the clauses
+// read: every `ensures`, of a function with outcomes at a return of its success alone. A lambda owes none, nor does a block of a clause.
+void | Fail Answered(Emit e, string value) {
+    if e.Owed.Count == 0 {
+        return
+    }
+
+    owed = e.Owed
+    e.Owed = List<Duty>()
+    success = Ensured(e, e.Returns)
+    whole = Value(e.Returns, value, false)
+    if value == "" || success == e.Returns {
+        for d in owed {
+            Dutied(e, d, whole)
+        }
+
+        e.Owed = owed
+        return
+    }
+
+    ensure = Label(e)
+    ensured = Label(e)
+    Line(e, "  br i1 {OfCase(e, whole, success)}, label %{ensure}, label %{ensured}")
+    Open(e, ensure)
+    mut given = Value(VoidType(), "", false)
+    if success != VoidType() {
+        given = Payload(e, whole, success)
+    }
+
+    for d in owed {
+        Dutied(e, d, given)
+    }
+
+    Line(e, "  br label %{ensured}")
+    Open(e, ensured)
+    e.Owed = owed
+}
+
+// I2, I4: one clause, at its line, checked as `check` is (Assertion), in a scope that holds the parameters of the function that writes it
+// alone, each in the slot of the parameter of its place in the function that checks it, `this` as the type of that function's owner, but for
+// a method of an interface, which has none, and in an `ensures` `result`, the value given, where it is no `void`.
+void | Fail Dutied(Emit e, Duty d, Value result) {
+    line = d.Clause.Line
+    ensures = d.Clause.Callee == "ensures "
+    names = e.VarAt
+    known = e.Known
+    owner = e.Class
+    stated = e.Stated
+    here = e.Here
+    if MovesInside(d.Clause.Args[0]) {
+        return Unsupported(line, "a `move` argument in a contract, which hands over a value the function's caller or body still holds (I3)")
+    }
+
+    At(e, line)
+    Push(e)
+    mut seen = Map<string, int>()
+    for id, at in names {
+        if IsState(e.Vars[at]) || IsNaming(e.Vars[at]) {
+            seen[id] = at
+        }
+    }
+
+    e.VarAt = seen
+    mut moved = List<int>()
+    if IsFace(e, OwnerOf(d.Of)) {
+        e.Class = ""
+    } else if d.Of.Id != d.By.Id {
+        e.Class = OwnerOf(d.Of)
+    }
+
+    for k in 0..<d.Of.Params.Count {
+        p = d.Of.Params[k]
+        mine = e.Vars[names[d.By.Params[k].Id] ?? 0]
+        if p.Moves {
+            moved.Add(e.Vars.Count)
+        }
+
+        if p.Id != "this" {
+            e.VarAt[p.Id] = e.Vars.Count
+            e.Vars.Add(Var(p.Id, mine.Type, p.Mut, 1, p.Line, e.Depth, mine.Slot, false, true))
+        } else if d.Of.Id == d.By.Id {
+            e.VarAt[p.Id] = e.Vars.Count
+            e.Vars.Add(Var(p.Id, mine.Type, mine.Mut, 1, p.Line, e.Depth, mine.Slot, false, true))
+        } else if e.Class != "" {
+            // K6: the instance as its base
+            held = Convert(e, Value(mine.Type, Got(e, "load {Ir(mine.Type)}, ptr {mine.Slot}"), false), p.Type)
+            slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
+            Line(e, "  store {Ir(p.Type)} {held.Ir}, ptr {slot}")
+        }
+    }
+
+    parameters = e.Vars.Count
+    hidden = e.VarAt["result"] ?? -1
+    if ensures && result.Type != VoidType() {
+        slot = Declared(e, "result", result.Type, false, 1, line)
+        Line(e, "  store {Ir(result.Type)} {result.Ir}, ptr {slot}")
+    }
+
+    if ensures && IsConstructor(d.Of) {
+        e.Known = known
+    } else {
+        e.Known = Map<string, int>()
+    }
+
+    if !ensures && IsConstructor(d.Of) {
+        e.CountAt["requiring"] = 1 // I4: no field holds a value yet; 2 in the body of a lambda (LambdaCode)
+    }
+
+    e.Stated = d.Clause.Args[0]
+    Enter(e)
+    Assertion(e, d.Clause, "{(ensures ? "ensures" : "requires")} of {OutOfFolder(DutyName(e, d.Of))}: ", "rt.common.ContractFailed.")
+    Leave(e)
+    e.CountAt.Remove("requiring")
+    if ensures && result.Type != VoidType() && (e.Vars[parameters].Read || (IsMember(e, "result") && Mentions(e.Stated, "result"))) {
+        // I1: `result` names the result where an `ensures` names it, and nothing else in sight has the name (V9)
+        e.VarAt.Remove("result")
+        if hidden >= 0 {
+            return Fail(line, "redeclared", "`result` names the result of `{d.Of.Place?.Name ?? DutyName(e, d.Of)}` in its `ensures` (I1), and is visible already (V9)")
+        }
+
+        // F16: a top-level variable of the name is not in sight
+        NameAllowed(e, "result", line)
+    }
+
+    for k in moved {
+        if ensures && e.Vars[k].Read {
+            return Unsupported(line, "an `ensures` that reads `{e.Vars[k].Id}`, a parameter written `move`, which the body may have moved (I2)")
+        }
+    }
+
+    Pop(e)
+    e.VarAt = names
+    e.Known = known
+    e.Class = owner
+    e.Stated = stated
+    At(e, here)
+}
+
+// I2: the name a contract's error gives the function that writes the clause: a method's with its type's, a constructor's its class's, and
+// of a copy of a generic one the name it is written with, `Pair.Left` of a method of a generic `data` type and `Box.At` of one with type
+// parameters of its own; a method of a generic class has the name of the instance before its own, `Box<int>.At`.
+string DutyName(Emit e, Function f) {
+    if f.Place != null {
+        return "{f.Place.Owner}.{f.Place.Name}" // F20: as a trace names it
+    }
+
+    if IsConstructor(f) {
+        return OwnerOf(f)
+    }
+
+    if OfInstance(f) {
+        owner = OwnerOf(f)
+        return "{(e.RecordAt.ContainsKey(owner) && TheRecord(e, owner).Class ? owner : Stem(owner))}.{Stem(MemberName(f))}"
+    }
+
+    return f.Id.Split("<")[0]
+}
+
+// I3, U12: whether an argument inside the condition stands after `move`.
+bool MovesInside(Expr x) {
+    mut found = IsMove(x)
+    for part in InnerParts(x) {
+        found = found || MovesInside(part)
+    }
+
+    return found
+}
+
+// Y6, I2: a condition, and where it is false the call of the runtime's function, with the condition's text after `before`, at its line. Of a
+// comparison whose two sides each have a text the failure shows them after it, `xs.Count > 0 (0 > 0)`, each evaluated once, and on that path a
+// count of each is taken before a text is made, since a `Text()` of the program can assign the place a side was read from.
+void | Fail Assertion(Emit e, Call c, string before, string failure) {
+    condition = c.Args[0]
+    sign = Comparing(condition)
+    e.Sided = sign != ""
+    e.Sides = List<Value>()
+    v = Condition(e, condition)
+    e.Sided = false
+    sides = e.Sides
+    e.Sides = List<Value>()
+    failed = Label(e)
+    passed = Label(e)
+    Line(e, "  br i1 {v.Ir}, label %{passed}, label %{failed}")
+    Open(e, failed)
+    mut words = "{before}{TextOf(c.Args[1])}"
+    mut shows = sides.Count == 2
+    for side in sides {
+        shows = shows && SideTexted(e, side.Type, c.Line)
+    }
+
+    mut text = Constant(e, words)
+    if shows {
+        for side in sides {
+            Retained(e, side)
+        }
+
+        words = "{words} ("
+        mut pieces = [Piece(Constant(e, words), false, false)]
+        pieces.Add(SidePiece(e, sides[0]))
+        pieces.Add(Piece(Constant(e, " {sign} "), false, false))
+        pieces.Add(SidePiece(e, sides[1]))
+        pieces.Add(Piece(Constant(e, ")"), false, false))
+        text = Joined(e, pieces)
+        for side in sides {
+            Released(e, side)
+        }
+    }
+
+    Line(e, "  call void {Fn(e, failure)}(%kz.str {text}, {Site(e, c.Line)})")
+    Line(e, "  unreachable")
+    Open(e, passed)
+}
+
+// Y6: the sign of a condition that is one of the six comparisons, else the empty string.
+string Comparing(Expr x) {
+    mut sign = ""
+    match x {
+        Infix b => sign = b.Op
+        else => sign = ""
+    }
+
+    if sign == "==" || sign == "!=" || sign == "<" || sign == "<=" || sign == ">" || sign == ">=" {
+        return sign
+    }
+
+    return ""
+}
+
+string TextOf(Expr x) => match x {
+    Str s => s.Value
+    else => ""
+}
+
+Piece SidePiece(Emit e, Value v) {
+    x = Promoted(e, v)
+    if IsNumber(x.Type) && x.Type != ULongType() {
+        wide = Widen(e, x, LongType())
+        return Piece(wide.Ir, true, false)
+    }
+
+    shown = ShowOf(e, x)
+    return Piece(shown.Ir, false, shown.Made)
+}
+
+// Y6, F10: whether a side of a comparison shows its value: one with a text (Showable), that holds no raw pointer and reaches no `Text()`
+// without `pub`. The text runs where the condition failed, after which no code of the program does, so that nothing known here ends.
+bool | Fail SideTexted(Emit e, Type type, int line) {
+    e.Seen = Map<string, int>()
+    if NoTextIn(e, type) {
+        return false
+    }
+
+    known = e.Known
+    ran = e.Ran
+    ended = e.Ended
+    weakened = e.Weakened
+    mut texted = true
+    Showable(e, type, line) else {
+        Fail f => {
+            if f.Id == "" {
+                return f
+            }
+
+            texted = false
+        }
+    }
+
+    e.Known = known
+    e.Ran = ran
+    e.Ended = ended
+    e.Weakened = weakened
+    return texted
+}
+
+// Y6, F10: whether a value of the type is or holds one that shows nothing in a failure's text, each type walked once (`Seen`).
+bool NoTextIn(Emit e, Type type) {
+    if IsClass(e, type) || DataText(e, type) {
+        at = TextPlace(e, TypeName(type))
+        return at < 0 || IsStatic(e.Functions[at]) || e.Functions[at].Property || !Public(e, e.Functions[at])
+    }
+
+    if IsVector(type) || IsAtom(type) || Textless(e, type) {
+        return true
+    }
+
+    mut parts = List<Type>()
+    match type {
+        PtrOf => return true
+        CFunOf => return true
+        FunOf => return true
+        DataOf d => {
+            if e.Opaque.ContainsKey(d.Name) {
+                return true
+            }
+
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    parts.Add(f.Type)
+                }
+
+                parts.AddRange(Heirs(e, d.Name))
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        if NoTextIn(e, part) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// I4: the clauses of a method of an interface, read for their errors in a function of its parameters alone, where an interface has no field
+// and no instance, whose text the module does not keep; the method that implements it checks them where it runs.
+void | Fail FaceRead(Emit e, Function f) {
+    clauses = Clauses(f)
+    if clauses.Count == 0 {
+        return
+    }
+
+    mut parameters = List<Param>()
+    for k in 1..<f.Params.Count {
+        parameters.Add(f.Params[k])
+    }
+
+    mut items = List<Stmt>()
+    for c in clauses {
+        items.Add(Run(c.Line, c))
+    }
+
+    items.Add(Throw(f.Line, true, Str(f.Line, "")))
+    mut draft = Saved(e)
+    EmitFunction(draft, f with { Id = MemberName(f), Params = parameters, Body = Block(items) })
+}

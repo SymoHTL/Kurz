@@ -1,0 +1,632 @@
+// Trees in files somebody else wrote on, and in files forged so that every checksum holds. The first give the rows of a commit or are found out; the
+// second may give any rows, in order, and end, without a crash, on what they are.
+
+// A file with a tree of some commits, all of them forced, and the rows of the last.
+data Grown(Bytes File, List<Row> Rows, State Last)
+
+Grown | Stopped | IoError | Damaged GrownBy(uint seed, int most) {
+    draws = Draws(seed * 104729U + 5U)
+    disk = TestDisk(Bytes(), Recorded())
+    // a head that is forged names the map and the pages, and has nothing beside it
+    pages = Pages(disk, UsualPage(), MostBeside: 0)
+    pages.Open()
+    tree = Tree(pages, NoPage())
+    model = Model()
+    for step in 0..<12 {
+        for i in 0..<10 + draws.Below(30) {
+            key = KeyOf(draws, 900, 3, MostBytes(UsualPage()))
+            value = Filling(draws, draws.Below(8) == 0 ? most : 200)
+            tree.Put(key, value)
+            model.Put(key, value)
+        }
+
+        pages.Commit(tree.Save(), true)
+    }
+
+    return Grown(disk.Held, model.Rows, pages.Current)
+}
+
+// The rows of a file, read from both ends: damage is found from both, or the rows are the same ones.
+List<Row> | IoError | Damaged RowsOf(Bytes file) {
+    pages = Pages(TestDisk(file, Recorded()), UsualPage())
+    pages.Open()
+    tree = Tree(pages, pages.Current.Root)
+    mut whole = true
+    back = RowsBack(tree) else {
+        Damaged => {
+            whole = false
+            List<Row>()
+        }
+    }
+
+    rows = tree.From(Bytes(), 1000000) else {
+        Damaged d => {
+            if whole {
+                throw "damaged from its start and not from its end: {d.Why}"
+            }
+
+            return d
+        }
+    }
+
+    if !whole || back.Count != rows.Count {
+        throw "other rows from its end"
+    }
+
+    for i in 0..<rows.Count {
+        if back[rows.Count - 1 - i] != rows[i] {
+            throw "another row from its end"
+        }
+    }
+
+    return rows
+}
+
+// the rows from the last to the first
+List<Row> | IoError | Damaged RowsBack(Tree tree) {
+    walk = Walk(tree, Bytes(), Bytes(), true)
+    mut rows = List<Row>()
+    while true {
+        row = walk.Next() else {
+            Missing => return rows
+        }
+
+        rows.Add(row)
+    }
+}
+
+// How many files gave rows and how many were found out, and what no file may give, or the empty text.
+data Tally(int Rows, int Damaged, string Wrong)
+
+Tally ByteBy(uint seed, int most) {
+    grown = GrownBy(seed, most) else {
+        Stopped => return Tally(0, 0, "stopped")
+        IoError e => return Tally(0, 0, "{e}")
+        Damaged d => return Tally(0, 0, d.Why)
+    }
+
+    draws = Draws(seed)
+    mut found = 0
+    mut whole = 0
+    for page in 3..<grown.File.Count / UsualPage() {
+        mut file = grown.File
+        at = page * UsualPage() + draws.Below(UsualPage())
+        file[at] = byte(int(file[at]) ^ (1 + draws.Below(255)))
+        rows = RowsOf(file) else {
+            IoError e => return Tally(whole, found, "{e}")
+            Damaged => {
+                found = found + 1
+                continue
+            }
+        }
+
+        if rows != grown.Rows {
+            return Tally(whole, found, "byte {at} changed gives other rows")
+        }
+
+        whole = whole + 1
+    }
+
+    return Tally(whole, found, "")
+}
+
+test "a changed byte in a tree is found, or the rows are right" within 60s {
+    for seed in 1..4 {
+        ran = ByteBy(uint(seed), 200)
+        check(ran.Wrong == "")
+        check(ran.Damaged >= 25)
+        check(ran.Rows >= 15)
+    }
+}
+
+Bytes LeafOf(List<Row> rows) {
+    node = Node(true)
+    for r in rows {
+        node.Insert(node.Count, r.Key, LeafValue(r.Value, false))
+    }
+
+    return node.Content()
+}
+
+Bytes BranchOf(List<Row> keys, List<PageRef> children) {
+    node = Node(false)
+    for i in 0..<children.Count {
+        node.InsertChild(i, keys[i].Key, OnPage(children[i]))
+    }
+
+    return node.Content()
+}
+
+// What a program meets that opens a file, reads all of it and changes it: "rows", or what is wrong with them. The file is one that opens, since what
+// an opening refuses says nothing of the tree.
+string | Stopped | IoError | Damaged Used(Bytes file) {
+    if !Said(file).StartsWith("commit ") {
+        return "no opening: {Said(file)}"
+    }
+
+    mut Bytes? last = null
+    for r in RowsOf(file) {
+        if last != null && KeyOrder(last, r.Key) >= 0 {
+            return "rows out of order"
+        }
+
+        last = r.Key
+    }
+
+    disk = TestDisk(file, Recorded())
+    pages = Pages(disk, UsualPage())
+    pages.Open()
+    tree = Tree(pages, pages.Current.Root)
+    for i in 0..<20 {
+        key = [byte(i * 12), byte(i)]
+        tree.Get(key) else {
+            Missing => Bytes()
+        }
+
+        tree.Put(key, key)
+        tree.Delete([byte(i * 11), byte(i * 7)])
+    }
+
+    rows = tree.From(Bytes(), 1000000)
+    pages.Commit(tree.Save(), true)
+    after = RowsOf(disk.Held) else {
+        Damaged d => return "damaged by its changes: {d.Why} at page {d.Page}"
+    }
+
+    return after == rows ? "rows" : "other rows after its changes"
+}
+
+// The page named where such a file is asked for its first row or, `put`, gets a row, and no page of its tree was read before: 0 where there is no damage.
+long PageNamed(Bytes file, bool put) {
+    pages = Pages(TestDisk(file, Recorded()), UsualPage())
+    pages.Open() else {
+        IoError => return -1L
+        Damaged => return -1L
+    }
+
+    tree = Tree(pages, pages.Current.Root)
+    if put {
+        tree.Put([byte(1)], Bytes()) else {
+            Stopped => return -1L
+            IoError => return -1L
+            Damaged d => return d.Page
+        }
+    } else {
+        tree.From(Bytes(), 1) else {
+            IoError => return -1L
+            Damaged d => return d.Page
+        }
+    }
+
+    return 0L
+}
+
+// The same as "damaged" where the file is found out. No time limit helps against a walk without an end, since one ends waits and no calculation
+// (U38): the bound of the test ends it.
+string Met(Bytes file) => Used(file) else {
+    Stopped => "stopped"
+    IoError e => "{e}"
+    Damaged d => "damaged"
+}
+
+// What a program meets that asks such a file for one key after another, and reads no page whole.
+string Looked(Bytes file) {
+    pages = Pages(TestDisk(file, Recorded()), UsualPage())
+    pages.Open() else {
+        IoError e => return "{e}"
+        Damaged d => return d.Why
+    }
+
+    tree = Tree(pages, pages.Current.Root)
+    mut found = 0
+    for i in 0..<256 {
+        tree.Get([byte(i)]) else {
+            Missing => continue
+            IoError e => return "{e}"
+            Damaged d => return "damaged"
+        }
+
+        found = found + 1
+    }
+
+    return "{found} found"
+}
+
+// What a call says that takes the rows before 5 from a file with two branches under its root: from the first of them it takes the leaf in front, so that the
+// one with 5 and `last` is its only child. The other branch has the rows from 9 on.
+string RowsLeft(byte last) {
+    f = Forge()
+    one = Row([byte(1)], Bytes())
+    five = Row([byte(5)], Bytes())
+    nine = Row([byte(9)], Bytes())
+    ten = Row([byte(10)], Bytes())
+    left = f.Add(BranchOf([Row(Bytes(), Bytes()), five], [f.Add(LeafOf([one])), f.Add(LeafOf([five, Row([last], Bytes())]))]))
+    right = f.Add(BranchOf([nine, ten], [f.Add(LeafOf([nine])), f.Add(LeafOf([ten]))]))
+    pages = Pages(TestDisk(Rooted(f, f.Add(BranchOf([Row(Bytes(), Bytes()), nine], [left, right]))), Recorded()), UsualPage())
+    pages.Open() else {
+        else => return "no opening"
+    }
+    tree = Tree(pages, pages.Current.Root)
+    tree.DropRows(Bytes(), [byte(5)], 100) else {
+        IoError e => return "{e}"
+        Damaged d => return d.Why
+    }
+    rows = tree.From(Bytes(), 100) else {
+        else => return "no reading"
+    }
+    return "{rows.Count} rows"
+}
+
+test "a call that takes rows away holds the one child that a branch is left with to the range of the branch" {
+    check(RowsLeft(8) == "4 rows")
+    check(RowsLeft(12) == "keys outside what the page over it says")
+}
+
+// What a walk says of a file with two branches under its root: the first has a leaf without a name and one named 5, the second, which the root names 9, a leaf
+// named `name` and one named 10.
+string WalkedOver(Bytes one, Bytes five, byte name, Bytes nine, Bytes ten, bool back) {
+    f = Forge()
+    left = f.Add(BranchOf([Row(Bytes(), Bytes()), Row([byte(5)], Bytes())], [f.Add(LeafOf(RowsAt(one))), f.Add(LeafOf(RowsAt(five)))]))
+    right = f.Add(BranchOf([Row([name], Bytes()), Row([byte(10)], Bytes())], [f.Add(LeafOf(RowsAt(nine))), f.Add(LeafOf(RowsAt(ten)))]))
+    pages = Pages(TestDisk(Rooted(f, f.Add(BranchOf([Row(Bytes(), Bytes()), Row([byte(9)], Bytes())], [left, right]))), Recorded()), UsualPage())
+    pages.Open() else {
+        else => return "no opening"
+    }
+    walk = Walk(Tree(pages, pages.Current.Root), Bytes(), Bytes(), back)
+    mut keys = Bytes()
+    while true {
+        row = walk.Next() else {
+            Missing => return "{keys}"
+            IoError e => return "{e}"
+            Damaged d => return d.Why
+        }
+        keys.Add(row.Key[0])
+    }
+}
+
+List<Row> RowsAt(Bytes keys) {
+    mut rows = List<Row>()
+    for k in keys {
+        rows.Add(Row([k], Bytes()))
+    }
+    return rows
+}
+
+test "a walk holds each page to all branches over it, both ways" {
+    check(WalkedOver([1], [5, 8], 9, [9], [10, 200], false) == "[1, 5, 8, 9, 10, 200]")
+    check(WalkedOver([1], [5, 8], 9, [9], [10, 200], true) == "[200, 10, 9, 8, 5, 1]")
+    for back in [false, true] {
+        // behind what the next name of its own branch or of the root says, and before its own name or that of the branch over it
+        for said in [WalkedOver([1, 5], [6], 9, [9], [10], back), WalkedOver([1], [5, 9], 9, [9], [10], back), WalkedOver([1], [4, 5], 9, [9], [10], back),
+            WalkedOver([1], [5], 9, [8], [10], back), WalkedOver([1], [5], 9, [9, 10], [11], back), WalkedOver([1], [5], 9, [9], [9, 10], back),
+            WalkedOver([1], [5], 8, [9], [10], back), WalkedOver([1], [5], 9, [], [10], back)] {
+            check(said == "keys outside what the page over it says")
+        }
+    }
+}
+
+// a file whose map says that every page is in use, with this root
+Bytes Rooted(Forge f, PageRef root) {
+    mut pages = List<int>()
+    // the map's own page among them, which comes after the others
+    for page in 0..int(f.Count) {
+        pages.Add(page)
+    }
+
+    return f.Under(root, f.Map(pages))
+}
+
+test "a key asked of a forged tree is found, missing or damage" {
+    row = Row([byte(1)], [byte(1)])
+    first = Row(Bytes(), Bytes())
+    f = Forge()
+    leaf = f.Add(LeafOf([row, Row([byte(200)], Bytes())]))
+    check(Looked(Rooted(f, leaf)) == "2 found")
+    check(Looked(Rooted(f, NoPage())) == "0 found")
+    last = Row([byte(250)], Bytes())
+    behind = f.Add(LeafOf([last]))
+    check(Looked(Rooted(f, f.Add(BranchOf([first, last], [leaf, behind])))) == "3 found")
+    // one child, no page under a branch, a page of no kind, a branch that says it has no entry, more places than the page has
+    check(Looked(Rooted(f, f.Add(BranchOf([first], [leaf])))) == "damaged")
+    check(Looked(Rooted(f, f.Add(BranchOf([first, last], [NoPage(), behind])))) == "damaged")
+    mut kind = BranchOf([first, last], [leaf, behind])
+    kind[0] = 7
+    check(Looked(Rooted(f, f.Add(kind))) == "damaged")
+    mut none = BranchOf([first, last], [leaf, behind])
+    none[1] = 0
+    check(Looked(Rooted(f, f.Add(none))) == "damaged")
+    check(Looked(Rooted(f, f.Add([1, 255, 255]))) == "damaged")
+    // a place outside the page, one at its last byte, and entries whose key or value leaves it
+    check(Looked(Rooted(f, f.Add([1, 1, 0, 255, 255]))) == "damaged")
+    check(Looked(Rooted(f, f.Add([1, 1, 0, 255, 15]))) == "damaged")
+    check(Looked(Rooted(f, f.Add([1, 1, 0, 5, 0, 255, 255, 0, 0]))) == "damaged")
+    check(Looked(Rooted(f, f.Add([1, 1, 0, 5, 0, 1, 0, 255, 255]))) == "damaged")
+    // more levels than a tree has
+    mut deep = leaf
+    for i in 0..<60 {
+        deep = f.Add(BranchOf([first, last], [deep, behind]))
+    }
+
+    check(Looked(Rooted(f, deep)) == "damaged")
+}
+
+// what a walk over the keys from `from` on and before `to` gives of a file that is only read
+string Between(Bytes file, byte from, byte to) {
+    pages = Pages(TestDisk(file, Recorded()), UsualPage())
+    pages.Open() else {
+        else => return "no opening"
+    }
+    walk = Walk(ReadOnly(pages, pages.Hold()), [from], [to])
+    mut rows = 0
+    while true {
+        walk.Next() else {
+            Missing => return "{rows} rows"
+            Damaged => return "damaged"
+            IoError e => return "{e}"
+        }
+
+        rows = rows + 1
+    }
+}
+
+test "a range that ends in the leaf in which it begins is held to the keys that the pages over that leaf give" {
+    first = Row(Bytes(), Bytes())
+    one = Row([byte(1)], Bytes())
+    five = Row([byte(5)], Bytes())
+    nine = Row([byte(9)], Bytes())
+    f = Forge()
+    low = f.Add(LeafOf([one, five]))
+    high = f.Add(LeafOf([nine, Row([byte(20)], Bytes())]))
+    whole = Rooted(f, f.Add(BranchOf([first, nine], [low, high])))
+    check(Between(whole, 1, 5) == "1 rows")
+    check(Between(whole, 9, 20) == "1 rows")
+    // a leaf with a key that its parent sends to the next child, one with a key before the one that its parent names it by, and one without a key
+    check(Between(Rooted(f, f.Add(BranchOf([first, five], [low, high]))), 1, 5) == "damaged")
+    check(Between(Rooted(f, f.Add(BranchOf([first, nine], [low, f.Add(LeafOf([one, Row([byte(20)], Bytes())]))]))), 9, 10) == "damaged")
+    check(Between(Rooted(f, f.Add(BranchOf([first, nine], [low, f.Add(LeafOf([]))]))), 9, 10) == "damaged")
+    // the same behind a branch, whose last child ends where the next branch begins and whose first begins where it does itself
+    under = f.Add(BranchOf([first, five], [f.Add(LeafOf([one])), f.Add(LeafOf([five, nine]))]))
+    behind = f.Add(BranchOf([nine, Row([byte(20)], Bytes())], [f.Add(LeafOf([five, Row([byte(12)], Bytes())])), f.Add(LeafOf([Row([byte(20)], Bytes())]))]))
+    other = f.Add(BranchOf([Row([byte(10)], Bytes()), Row([byte(20)], Bytes())], [f.Add(LeafOf([Row([byte(12)], Bytes())])), f.Add(LeafOf([Row([byte(20)], Bytes())]))]))
+    check(Between(Rooted(f, f.Add(BranchOf([first, nine], [under, high]))), 5, 9) == "damaged")
+    check(Between(Rooted(f, f.Add(BranchOf([first, Row([byte(10)], Bytes())], [under, other]))), 5, 9) == "1 rows")
+    check(Between(Rooted(f, f.Add(BranchOf([first, nine], [low, behind]))), 9, 10) == "damaged")
+    // a branch that starts at another key than its parent names it by
+    check(Between(Rooted(f, f.Add(BranchOf([first, Row([byte(10)], Bytes())], [low, other]))), 10, 12) == "0 rows")
+    check(Between(Rooted(f, f.Add(BranchOf([first, nine], [low, other]))), 10, 12) == "damaged")
+    // more levels than a tree has
+    mut deep = low
+    for i in 0..<60 {
+        deep = f.Add(BranchOf([first, nine], [deep, high]))
+    }
+
+    check(Between(Rooted(f, deep), 1, 5) == "damaged")
+}
+
+test "a forged tree is found out, and a walk over it ends" within 60s {
+    row = Row([byte(1)], [byte(1)])
+    first = Row(Bytes(), Bytes())
+    nine = Row([byte(9)], [byte(9)])
+    f = Forge()
+    leaf = f.Add(LeafOf([row]))
+    empty = f.Add(LeafOf([]))
+    check(Met(Rooted(f, leaf)) == "rows")
+    check(Met(Rooted(f, f.Add(BranchOf([first, nine], [leaf, f.Add(LeafOf([nine]))])))) == "rows")
+    // a child on no page, a child under two keys, a child without a key, a key where its parent sends no one
+    check(Met(Rooted(f, f.Add(BranchOf([first, nine], [leaf, NoPage()])))) == "damaged")
+    check(Met(Rooted(f, f.Add(BranchOf([first, nine], [leaf, leaf])))) == "damaged")
+    check(Met(Rooted(f, f.Add(BranchOf([first, nine], [leaf, empty])))) == "damaged")
+    check(Met(Rooted(f, f.Add(BranchOf([first, row], [f.Add(LeafOf([nine])), leaf])))) == "damaged")
+    // a branch that starts at another key than its parent names it by
+    ten = Row([byte(10)], [byte(10)])
+    left = f.Add(BranchOf([first, row], [f.Add(LeafOf([Row([byte(0)], Bytes())])), leaf]))
+    tens = [f.Add(LeafOf([ten])), f.Add(LeafOf([Row([byte(11)], Bytes())]))]
+    check(Met(Rooted(f, f.Add(BranchOf([first, ten], [left, f.Add(BranchOf([ten, Row([byte(11)], Bytes())], tens))])))) == "rows")
+    check(Met(Rooted(f, f.Add(BranchOf([first, nine], [left, f.Add(BranchOf([ten, Row([byte(11)], Bytes())], tens))])))) == "damaged")
+    // an entry that leaves its page, more entries than a page has, a page of no kind, keys out of order, a branch without a child
+    check(Met(Rooted(f, f.Add([1, 1, 0, 255, 255]))) == "damaged")
+    check(Met(Rooted(f, f.Add([1, 1, 0, 5, 0, 255, 255, 0, 0]))) == "damaged")
+    check(Met(Rooted(f, f.Add([1, 1, 0, 5, 0, 1, 0, 255, 255]))) == "damaged")
+    check(Met(Rooted(f, f.Add([1, 255, 255]))) == "damaged")
+    check(Met(Rooted(f, f.Add([7, 1, 0]))) == "damaged")
+    check(Met(Rooted(f, f.Add(LeafOf([nine, row])))) == "damaged")
+    check(Met(Rooted(f, f.Add([2, 0, 0]))) == "damaged")
+
+    // a child on a page whose number no file has, as the place of a changed one is marked in memory
+    mut marked = BranchOf([first, nine], [leaf, f.Add(LeafOf([nine]))])
+    marked[marked.Count - RefBytes() + 7] = 255
+    check(Met(Rooted(f, f.Add(marked))) == "damaged")
+    // a branch with one child, which a delete of its last row would leave without any
+    check(Met(Rooted(f, f.Add(BranchOf([first], [leaf])))) == "damaged")
+    // leaves and branches under one branch: evening them out would put rows and children in one node
+    second = f.Add(BranchOf([ten, Row([byte(11)], Bytes())], tens))
+    check(Met(Rooted(f, f.Add(BranchOf([first, ten], [leaf, second])))) == "damaged")
+    check(Met(Rooted(f, f.Add(BranchOf([first, ten], [left, tens[0]])))) == "damaged")
+    // five values in the same bytes of the page, which are more than a page once they are taken apart
+    mut shared = [byte(1), byte(5), byte(0)]
+    for i in 0..<5 {
+        PutShort(mut shared, 13 + 5 * i)
+    }
+
+    for i in 0..<5 {
+        PutShort(mut shared, 1)
+        PutShort(mut shared, 1000)
+        shared.Add(byte(20 * i + 1))
+    }
+
+    check(Met(Rooted(f, f.Add(shared))) == "damaged")
+    // a value and keys longer than a row may have
+    much = Filled([byte(1)], 1001)
+    check(Met(Rooted(f, f.Add(LeafOf([Row([byte(1)], much)])))) == "damaged")
+    check(Met(Rooted(f, f.Add(LeafOf([Row(much, Bytes())])))) == "damaged")
+    check(Met(Rooted(f, f.Add(BranchOf([first, Row(much, Bytes())], [leaf, f.Add(LeafOf([nine]))])))) == "damaged")
+    check(Met(Rooted(f, f.Add(LeafOf([Row([byte(1)], much[0..<1000]), Row(much[0..<1000], Bytes())])))) == "rows")
+
+    // more levels than a tree has, each node with so many children that a change asks for none beside the one on its way
+    mut deep = f.Add(LeafOf([Row([byte(0)], much[0..<1000]), Row([byte(2)], much[0..<1000])]))
+    mut levels = [deep]
+    for i in 0..<60 {
+        mut names = [first]
+        mut children = [deep]
+        for k in 0..<100 {
+            names.Add(Row([byte(10 + i), byte(k)], Bytes()))
+            children.Add(leaf)
+        }
+
+        deep = f.Add(BranchOf(names, children))
+        levels.Add(deep)
+    }
+
+    for put in [false, true] {
+        check(PageNamed(Rooted(f, levels[39]), put) == 0L)
+        // the first page of the level that is one too many
+        check(PageNamed(Rooted(f, levels[60]), put) == levels[20].Page)
+    }
+
+    // 200 times the same child on each of 8 levels, more walks than a program ends
+    mut keys = [first]
+    for i in 1..<200 {
+        keys.Add(Row([byte(i)], Bytes()))
+    }
+
+    mut wide = empty
+    for level in 0..<8 {
+        wide = f.Add(BranchOf(keys, from k in keys select wide))
+    }
+
+    check(Met(Rooted(f, wide)) == "damaged")
+}
+
+// Forged by draws: the page of one node on the way from the root changed in some bytes, and every checksum over it made right.
+Tally ForgedBy(uint seed, int times, int most) {
+    grown = GrownBy(seed, most) else {
+        Stopped => return Tally(0, 0, "stopped")
+        IoError e => return Tally(0, 0, "{e}")
+        Damaged d => return Tally(0, 0, d.Why)
+    }
+
+    draws = Draws(seed * 31U)
+    mut rows = 0
+    mut damaged = 0
+    for n in 0..<times {
+        mut file = grown.File
+        s = grown.Last
+        root = Sealed(mut file, s.Root, draws) else {
+            Damaged d => return Tally(rows, damaged, d.Why)
+        }
+
+        // the head that goes over the older one, with no list, since its pages are others
+        slot = HeadOf(file[UsualPage()..<UsualPage() + HeadBytes()])
+        at = slot == null || slot.Commit < s.Commit ? 1L : 2L
+        Put(mut file, at * long(UsualPage()), Head(State(s.Commit + 1L, root, s.Map, s.MapBits, NoPage(), 0L, s.Pages)), 0, HeadBytes())
+        looked = Looked(file)
+        if looked != "damaged" && !looked.EndsWith(" found") {
+            return Tally(rows, damaged, "file {n}: {looked}")
+        }
+
+        met = Met(file)
+        if met == "rows" {
+            rows = rows + 1
+        } else if met == "damaged" {
+            damaged = damaged + 1
+        } else {
+            return Tally(rows, damaged, "file {n}: {met}")
+        }
+    }
+
+    return Tally(rows, damaged, "")
+}
+
+PageRef | Damaged Sealed(mut Bytes file, PageRef r, Draws draws) {
+    at = int(r.Page) * UsualPage()
+    mut page = file[at..<at + UsualPage()]
+    node = NodeOf(page, r.Page)
+    if node.Leaf || draws.Below(3) == 0 {
+        for i in 0..<1 + draws.Below(4) {
+            // near the front of the page, where the counts and sizes stand, in half of the draws
+            place = draws.Below(draws.Below(2) == 0 ? 60 : node.Size)
+            page[place] = byte(draws.Below(3) == 0 ? 0 : draws.Below(256))
+        }
+    } else {
+        i = draws.Below(node.Count)
+        node.SetChild(i, OnPage(Sealed(mut file, node.ChildAt(i).Ref, draws)))
+        page = Filled(node.Content(), UsualPage())
+    }
+
+    Put(mut file, long(at), page, 0, UsualPage())
+    return PageRef(r.Page, Crc32.Hash(page))
+}
+
+test "a tree forged by draws is read or found out" within 60s {
+    for seed in 1..3 {
+        ran = ForgedBy(uint(seed), 200, 200)
+        check(ran.Wrong == "")
+        check(ran.Damaged >= 100)
+        check(ran.Rows >= 30)
+    }
+}
+
+// a key of 1,000 bytes that starts with these two
+Bytes Long(int first, int second) {
+    mut key = [byte(first), byte(second)]
+    while key.Count < 1000 {
+        key.Add(0)
+    }
+
+    return key
+}
+
+// A delete that evens two leaves out puts a key of 1,000 bytes between them where one of one byte stood, and the branch over them was full.
+string | Stopped | IoError | Damaged Grew() {
+    pages = Pages(TestDisk(Bytes(), Recorded()), UsualPage())
+    pages.Open()
+    mut keys = [Row(Bytes(), Bytes())]
+    mut leaves = [pages.Write(LeafOf([Row(Long(1, 0), Long(1, 0))]))]
+    mut rows = [Row(Long(1, 0), Long(1, 0))]
+    for i in 1..3 {
+        // the first a little shorter, so that the branch fits
+        row = Row(Long(i * 10, 0)[0..<(i == 1 ? 990 : 1000)], Long(i, 0))
+        rows.Add(row)
+        keys.Add(row)
+        leaves.Add(pages.Write(LeafOf([row])))
+    }
+
+    mut full = List<Row>()
+    for i in 0..<4 {
+        full.Add(Row(Long(40, i), Bytes()))
+    }
+
+    rows.AddRange(full)
+    keys.Add(full[0])
+    leaves.Add(pages.Write(LeafOf(full)))
+    mut last = [Row([byte(50)], Bytes()), Row(Long(50, 1), Bytes()), Row(Long(50, 2), Bytes())]
+    keys.Add(last[0])
+    leaves.Add(pages.Write(LeafOf(last)))
+    branch = BranchOf(keys, leaves)
+    if branch.Count > UsualPage() || branch.Count < UsualPage() - 10 {
+        return "a branch of {branch.Count} bytes shows nothing"
+    }
+
+    pages.Commit(pages.Write(branch), true)
+    tree = Tree(pages, pages.Current.Root)
+    tree.Delete(last[2].Key)
+    rows.AddRange(last[0..1])
+    pages.Commit(tree.Save(), true)
+    if tree.From(Bytes(), 100) != rows {
+        return "the rows are others"
+    }
+
+    mut deepest = -1
+    mut count = 0
+    return Shape(pages, pages.Current.Root, Bytes(), Bytes(), true, 0, mut deepest, mut count)
+}
+
+test "a delete cuts a branch that it made longer than its page" {
+    said = Grew() else {
+        Stopped => "stopped"
+        IoError e => "{e}"
+        Damaged d => "{d.Why} at page {d.Page}"
+    }
+
+    check(said == "")
+}

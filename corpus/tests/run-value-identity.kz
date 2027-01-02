@@ -1,0 +1,11 @@
+// expect: error per-run-identity at 7
+// rules: Y15
+
+// the function is immutable, and no bytes carry it to a test's process
+data Rule(string Name, (int) => bool Holds)
+
+per run Rule rule = Rule("port", (int n) => n > 0 && n < 65536)
+
+test "reads" {
+    check rule.Holds(80)
+}

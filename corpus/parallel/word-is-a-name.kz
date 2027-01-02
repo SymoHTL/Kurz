@@ -1,0 +1,7 @@
+// expect: output
+// | 3
+// rules: Z1
+
+// `parallel` is a word only before a block where a statement starts
+parallel = 3
+print(parallel)

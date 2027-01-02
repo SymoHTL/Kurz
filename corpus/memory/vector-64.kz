@@ -1,0 +1,23 @@
+// expect: output
+// | 1 2 7
+// | 8 1
+// | 1 2 3 4
+// | 2 4
+// | -1 0
+// | 2.5
+// rules: R18
+
+// a `Vector64<T>` holds eight bytes, four shorts, two ints, one long: made of one value or of one for each lane, a half of a `Vector128<T>`, and
+// widened to one, whose upper half is zeros
+v = Vector64.Create(1, 2)
+b = Vector64.Create(byte(7))
+print("{v.GetElement(0)} {v.GetElement(1)} {b.GetElement(7)}")
+// the lanes of another type over the same bits, the lowest first
+bytes = Vector64.Create(0x0102030405060708L).AsByte()
+print("{bytes.GetElement(0)} {bytes.GetElement(7)}")
+whole = Vector128.Create(v, Vector64.Create(3, 4))
+print("{whole.GetElement(0)} {whole.GetElement(1)} {whole.GetElement(2)} {whole.GetElement(3)}")
+print("{whole.GetLower().GetElement(1)} {whole.GetUpper().GetElement(1)}")
+wide = Vector64.Create(-1L).ToVector128()
+print("{wide.GetElement(0)} {wide.GetElement(1)}")
+print(Vector64.Create(2.5).GetElement(0))

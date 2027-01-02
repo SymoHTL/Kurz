@@ -1,0 +1,105 @@
+// expect: output
+// | unknown version: $ at 0
+// | unknown version: $ at 0
+// | missing field: $.Id at 1
+// | cut short: $.Id at 2
+// | wrong width: $.Id at 2
+// | missing field: $.Names at 6
+// | cut short: $.Names[1] at 12
+// | text that is not UTF-8: $.Names[0] at 10
+// | cut short: $.Names at 8
+// | field twice: $.Id at 9
+// | bytes behind the value: $ at 2
+// | malformed: $ at 1
+// | unknown value: $ at 1
+// | key twice: $[1] at 10
+// | cut short: $[1] at 6
+// | [1, 2]
+// | malformed: $[2] at 4
+// | wrong width: $ at 1
+// | wrong width: $ at 1
+// | wrong width: $ at 1
+// | wrong width: $[0] at 3
+// | too deep
+// rules: H15
+
+data Order([DataId(Number: 1)] int Id, [DataId(Number: 2)] List<string> Names)
+
+enum Plan { Free = 1, Pro = 2 }
+
+data Nested([DataId(Number: 1)] List<Nested> Inside)
+
+string Shown<T>(string hex) {
+    bytes = Hex.Decode(hex) else {
+        HexError e => return "no bytes"
+    }
+    return match Binary.Read<T>(bytes) {
+        BinaryError e => e.Text()
+        Invalid => "invalid"
+        T read => "{read}"
+    }
+}
+
+print(Shown<Order>(""))
+print(Shown<Order>("02"))
+print(Shown<Order>("01"))
+print(Shown<Order>("010b07"))
+print(Shown<Order>("010c0700000000000000"))
+print(Shown<Order>("010b07000000"))
+print(Shown<Order>("010b070000001605060261620561"))
+print(Shown<Order>("010b0700000016030601ff"))
+print(Shown<Order>("010b070000001600"))
+print(Shown<Order>("010b070000001601060b08000000"))
+print(Shown<bool>("010101"))
+print(Shown<bool>("0102"))
+print(Shown<Plan>("0103000000"))
+print(Shown<Map<int, int>>("011b01000000020000000100000002000000"))
+
+// an item that the bytes do not hold whole, and one that is no value of its type
+print(Shown<List<int>>("010301000000020000"))
+print(Shown<List<int>>("01030100000002000000"))
+print(Shown<List<bool>>("0101010002"))
+
+// items of another width than the type's: 2 `int`s as one `long`, two texts of 8 bytes in all as two `int`s, and entries with `int` values as ones with
+// `long`; and the items of a list inside of another one
+print(Shown<List<long>>("01030100000002000000"))
+print(Shown<List<int>>("01060354656103437570"))
+print(Shown<Map<int, long>>("011b010000000a000000"))
+print(Shown<List<List<long>>>("0106050301000000"))
+
+// the bytes behind their length, as an item of a list and a field stand
+Bytes Counted(Bytes held) {
+    mut bytes = Bytes()
+    if held.Count > 127 {
+        bytes.Add(byte(held.Count % 128 + 128))
+    }
+
+    bytes.Add(byte(held.Count > 127 ? held.Count / 128 : held.Count))
+    bytes.AddRange(held)
+    return bytes
+}
+
+// 65 values inside one another, each in a list, which begins with the width of its items
+mut nested = Bytes()
+for i in 0..<65 {
+    mut around = Hex.Decode("0e") else {
+        HexError e => return
+    }
+    mut items = Hex.Decode("06") else {
+        HexError e => return
+    }
+    if i > 0 {
+        items.AddRange(Counted(nested))
+    }
+    around.AddRange(Counted(items))
+    nested = around
+}
+mut deep = Hex.Decode("01") else {
+    HexError e => return
+}
+deep.AddRange(nested)
+match Binary.Read<Nested>(deep) {
+    Nested read => print(read.Inside.Count)
+    BinaryError e => print(e.Kind == BinaryKind.TooDeep ? "too deep" : e.Text())
+    Invalid => print("invalid")
+}

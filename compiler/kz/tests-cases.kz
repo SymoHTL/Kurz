@@ -1,0 +1,156 @@
+// ---- tests of the header of a case file, and of what is wrong with a run of it (chapter 0, Y13) ---------------------------------------------
+
+// The header of a text, each part of it, or why it cannot be read.
+string HeadText(string text) {
+    match HeaderOf(text) {
+        CaseHeader h => {
+            mut marks = h.Build == "" ? "" : " {h.Build}"
+            marks = "{marks}{(h.Tests ? " tests" : "")}{(h.One ? " one" : "")}{(h.System == "" ? "" : " {h.System}")}"
+            return "{h.Expects} {h.Id} {h.At} {h.Lines}{marks} {h.Grants} {h.Rules}"
+        }
+        Fail f => return f.Text
+    }
+}
+
+// A header that expects the kind and the lines, `throws` and `error` those of `io-error` at line 4.
+CaseHeader Expecting(string kind, List<string> lines, List<string> rules) => CaseHeader(kind, kind == "output" ? "" : "io-error", kind == "output" ? 0 : 4, lines, "",
+    false, List<string>(), "", false, rules)
+
+test "the header of a case is read line by line, and its rules may be left out (Y13)" {
+    check HeadText("// expect: output\n\nprint(1)\n") == "output  0 [] [] []"
+    check HeadText("// expect: output\n// | 1\n// | \n// rules: A1, B22\n\nprint(1)\n") == "output  0 [1, ] [] [A1, B22]"
+    check HeadText("// expect: throws io-error at 12\r\n// | 1\r\n\r\nprint(1)\r\n") == "throws io-error 12 [1] [] []"
+    check HeadText("// expect: error type-mismatch at 3\n\nprint(1)\n") == "error type-mismatch 3 [] [] []"
+    check HeadText("// expect: output\n// build: release\n// command: test\n// allow: raw native\n// system: linux\n// threads: 1\n// rules: Y2\n\nx = 1\n") ==
+        "output  0 [] release tests one linux [raw, native] [Y2]"
+}
+
+test "a header out of its shape says which line is not it (Y13)" {
+    for first in ["// expect: outputs", "// expect: throws io-error", "// expect: throws IO at 3", "// expect: error a at 1234567890", "// expect: error a at x",
+        "// expect: error a at 3 ", "// expects: output"] {
+        check HeadText("{first}\n\nprint(1)\n") ==
+            "the first line is not `// expect: output`, `// expect: throws <id> at <line>` or `// expect: error <id> at <line>`"
+    }
+
+    check HeadText("// expect: output\n// command: run\n\nx = 1\n") == "the `// command:` line is not `// command: test`"
+    for grants in ["", " ", " native raw", " raw raw", " raw, native", " all"] {
+        check HeadText("// expect: output\n// allow:{grants}\n\nx = 1\n") ==
+            "the `// allow:` line is not `// allow:` and one or more of `raw`, `native` and `keywords`, in that order"
+    }
+
+    check HeadText("// expect: output\n// system: macos\n\nx = 1\n") == "the `// system:` line is not `// system: linux` or `// system: windows`"
+    check HeadText("// expect: output\n// threads: 2\n\nx = 1\n") == "the `// threads:` line is not `// threads: 1`"
+    for rules in [" ", " a1", " A", " A1,B2", " A1, "] {
+        check HeadText("// expect: output\n// rules:{rules}\n\nx = 1\n") == "the header does not end in one `// rules: A1, B2` line"
+    }
+
+    check HeadText("// expect: output\nx = 1\n") == "an empty line separates the header from the program"
+    check HeadText("// expect: output\n// rules: A1\n// threads: 1\n\nx = 1\n") == "an empty line separates the header from the program"
+    check HeadText("// expect: error a at 1\n// | 1\n\nx = 1\n") == "an empty line separates the header from the program"
+    check HeadText("// expect: output\n\n  \n") == "the case has no body"
+}
+
+test "a case goes by the longest end of its path that its header names before a colon (Y13)" {
+    header = Expecting("output", ["error: x at tests/a.kz:3", "b.kz:4 stands first"], List<string>())
+    check NamedBy(header, ["corpus", "tests", "a.kz"], "f/a.kz") == "tests/a.kz"
+    check NamedBy(header, ["corpus", "b.kz"], "f/b.kz") == "b.kz"
+    check NamedBy(header, ["corpus", "xb.kz"], "f/xb.kz") == "f/xb.kz"
+    check NamedBy(Expecting("output", ["a.kz"], List<string>()), ["a.kz"], "f/a.kz") == "f/a.kz"
+}
+
+test "the first line that is not the header's is said, with the end of either (Y13)" {
+    header = Expecting("output", ["1", "2"], List<string>())
+    check Unlike(header, "1\n2\n") == ""
+    check Unlike(header, "1\n3\n") == "output line 2: expected \"2\", got \"3\""
+    check Unlike(header, "1\n") == "output line 2: expected \"2\", got the end of the output"
+    check Unlike(header, "1\n2\n\n") == "output line 3: expected the end of the output, got \"\""
+}
+
+test "a run is held to its output, its exit code and its first error line (Y13)" {
+    output = Expecting("output", ["1"], List<string>())
+    check EndedWrong(output, "a.kz", 0, "1\n", "") == List<string>()
+    check EndedWrong(output, "a.kz", 3, "1\n", "one\ntwo\n") == ["expected exit code 0, got 3", "expected nothing on standard error, got:", "    one", "    two"]
+    thrown = Expecting("throws", ["1"], List<string>())
+    for right in ["error: io-error at a.kz:4\n", "error: io-error at a.kz:4: no file\n  at main\n", "error: io-error at a.kz:4 (seed 1)\n"] {
+        check EndedWrong(thrown, "a.kz", 1, "1\n", right) == List<string>()
+    }
+
+    check EndedWrong(thrown, "a.kz", 1, "1\n", "error: io-error at a.kz:41\n") == ["expected io-error at a.kz:4, got error: io-error at a.kz:41"]
+    check EndedWrong(thrown, "a.kz", 1, "1\n", "note\nerror: io-error at a.kz:4\n") == ["expected io-error at a.kz:4, got note"]
+    check EndedWrong(thrown, "a.kz", 0, "1\n", "") == ["expected io-error at a.kz:4, got nothing on standard error", "expected exit code 1, got 0"]
+}
+
+test "a run of a case's tests is held to its lines, its failed test and its exit code (Y2, Y3, Y13)" {
+    passed = "test \"a\" ... ok\n"
+    check TestedWrong(Expecting("output", LinesOf(passed), List<string>()), "a.kz", 0, passed) == List<string>()
+    check TestedWrong(Expecting("output", LinesOf(passed), List<string>()), "a.kz", 1, passed) == ["expected exit code 0, got 1"]
+    skipped = "test \"a\" ... skipped (no net)\n"
+    check TestedWrong(Expecting("output", LinesOf(skipped), List<string>()), "a.kz", 1, skipped) == List<string>()
+    failed = "test \"a\" ... FAILED (seed 0)\n    io-error \"no\" at a.kz:4\n"
+    check TestedWrong(Expecting("throws", LinesOf(failed), List<string>()), "a.kz", 1, failed) == List<string>()
+    check TestedWrong(Expecting("throws", LinesOf(failed), List<string>()), "b.kz", 1, failed) ==
+        ["expected io-error at b.kz:4 under a failed test, got io-error \"no\" at a.kz:4"]
+    check TestedWrong(Expecting("throws", LinesOf(passed), List<string>()), "a.kz", 1, passed) ==
+        ["expected io-error at a.kz:4 under a failed test, got no failed test"]
+}
+
+test "a case of a compile error is the one error at its line, and every other is said (Y13)" {
+    header = Expecting("error", List<string>(), List<string>())
+    right = Refusal(4, "io-error", "a.kz:4: io-error: x")
+    check RefusedWrong(header, [right], "") == List<string>()
+    check RefusedWrong(header, [right, Refusal(5, "syntax", "a.kz:5: syntax: y")], "") ==
+        ["expected: error io-error at 4", "got: a.kz:4: io-error: x", "got: a.kz:5: syntax: y"]
+    check RefusedWrong(header, [Refusal(5, "io-error", "a.kz:5: io-error: x")], "") == ["expected: error io-error at 4", "got: a.kz:5: io-error: x"]
+    check RefusedWrong(header, List<Refusal>(), "the program compiles") == ["expected: error io-error at 4", "got: the program compiles"]
+}
+
+test "a case of the other system is left out where the linker finds a name nowhere, and for no other failure of its build (R16)" {
+    for said in ["ld.lld: error: undefined symbol: GetTickCount64", "lld-link: error: undefined symbol: getpid", "a.o: undefined reference to `getpid'", "error LNK2019: unresolved external symbol getpid"] {
+        check("{said} {MissesName(said)}" == "{said} true")
+    }
+
+    for said in ["<inline asm>:2:1: error: invalid instruction", "<stdin>:9:3: error: expected instruction opcode", "ld.lld: error: unable to find library -lnope"] {
+        check("{said} {MissesName(said)}" == "{said} false")
+    }
+}
+
+test "the log line of a crash is left out for a rule whose case shows it, wherever it starts (U19, U46, Z7, P7)" {
+    line = "2026-12-31T04:05:06.789Z Error main\{chain=0123456789abcdef0123456789abcdef branch=0123456789abcdef}: Kurz.Actor: it fell\n"
+    plain = "2026-12-31T04:05:06.789Z Error main: Kurz.Actor: it fell\n"
+    for rule in ["U19", "U34", "U46", "U50", "U71", "U72", "Z7", "Z15"] {
+        check LeftOut("a{line}b\n{plain}", Expecting("output", List<string>(), [rule])) == "ab\n"
+    }
+
+    for rule in ["U18", "U35", "U45", "U51", "U7", "Z8", "UX", "Y2"] {
+        check LeftOut("a{line}", Expecting("throws", List<string>(), [rule])) == "a{line}"
+    }
+
+    for other in [line.Replace("Error", "Warn"), line.Replace("Kurz.Actor", "Shop"), line.Replace("abcdef0", "abcdeg0"), line.Replace("}", ")"), plain.Trim()] {
+        check LeftOut(other, Expecting("output", List<string>(), ["U19"])) == other
+    }
+}
+
+test "a case that expects `call-timeout` leaves out the line of a crash by it, inside its own error line too, and no other crash (E3, U37)" {
+    cuts = Expecting("throws", List<string>(), ["S28"]) with { Id = "call-timeout" }
+    line = "2026-12-31T04:05:06.789Z Error Napper\{chain=0123456789abcdef0123456789abcdef}: Kurz.Actor: Napper#1 crashed: call-timeout at a.kz:10\n"
+    check LeftOut("{line}error: call-timeout at a.kz:{line}17\n{line}", cuts) == "error: call-timeout at a.kz:17\n"
+    check LeftOut(line, Expecting("throws", List<string>(), ["S28"])) == line
+    for id in ["callee-crashed at a.kz:10", "thrown \"call-timeout at a.kz:10\" at a.kz:9", "thrown \"b: Kurz.Actor: c crashed: call-timeout at d\" at a.kz:9"] {
+        other = line.Replace("call-timeout at a.kz:10", id)
+        check LeftOut("{other}{line}{other}", cuts) == "{other}{other}"
+    }
+}
+
+test "the ids of a loop's chains are written as the header writes them, in the cases that name a loop (U17, U63, U64)" {
+    chain = "0123456789abcdef0123456789abcdef"
+    text = "a.F in chain {chain}\nb.G in chain {chain} branch 0123456789abcdef\nc in chain {chain}\\n"
+    check Chains(text) == "a.F in chain <chain>\nb.G in chain <chain> branch <branch>\nc in chain <chain>\\n"
+    check Chains("a in chain {chain}") == "a in chain <chain>"
+    for other in ["a in chain {chain}0\n", "a in chain {chain} next\n", "a in chain 0123\n", "a in chains {chain}\n"] {
+        check Chains(other) == other
+    }
+
+    waits = Expecting("throws", ["1"], ["U63"]) with { Id = "deadlock" }
+    check NamesALoop(waits) && NamesALoop(waits with { Rules = ["U64"] })
+    check !NamesALoop(waits with { Rules = ["U22", "U64"] }) && !NamesALoop(waits with { Id = "io-error" }) && !NamesALoop(waits with { Rules = ["U35"] })
+}

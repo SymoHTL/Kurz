@@ -1,0 +1,30 @@
+// expect: output
+// | 4
+// | 12
+// | 9
+// | 7
+// allow: raw
+// rules: R7, R10, F7, U47
+
+// a lambda in a `raw` block reads the code around it as any lambda does, and a place through a pointer, which it can change, and the block of an
+// `attempt` is code there too
+int Apply((int) => int g) => g(3)
+
+mut a = 3
+raw {
+    add = () => a + 1
+    print(add())
+    p = &a
+    print(Apply(n => n * *p + 3))
+    put = (int n) => {
+        *p = n
+    }
+    put(9)
+    print(*p)
+    x = attempt {
+        7
+    } else {
+        Crashed => 0
+    }
+    print(x)
+}

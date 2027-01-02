@@ -1,0 +1,22 @@
+// expect: output
+// | Bounds { From = 3, After = false, To = null }
+// | Bounds { From = null, After = false, To = z }
+// | 2
+// | 3 4
+// | 1 3
+// rules: F12
+
+// a default of a parameter whose type names a type parameter is one constant for every type: `null` where the parameter takes it
+data Bounds<K>(K? From = null, bool After = false, K? To = null)
+
+T? Or<T>(T? value = null) => value
+
+class Shelf<T>(T First, List<T>? More = null) {
+    pub int Count() => 1 + (More == null ? 0 : More.Count)
+}
+
+print(Bounds<int>(3))
+print(Bounds<string>(To: "z"))
+print(Bounds(2, true).From ?? 0)
+print("{Or(3) ?? 4} {Or<int>() ?? 4}")
+print("{Shelf(1).Count()} {Shelf("a", ["b", "c"]).Count()}")

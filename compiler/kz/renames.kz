@@ -1,0 +1,296 @@
+// ---- a copy of the tree with other names (Q10) ---------------------------------------------------------------------------------------
+
+// Q10: what a copy of an expression has in the place of its parts: by the path of fields as the program writes it, `u.Age`, the variable that holds its
+// value, or that variable and a member of it, and by the hidden name of a query the one that takes its place. `Marks` keeps the marks around the values that a
+// condition compares (ValuesMarked), `Met` holds the paths found so far and `Swaps` how many queries were, `Read` is the query whose rows give the paths their
+// names (VariableFor), none where `Paths` holds them all, and `Types` holds the types in the place of names in written code (StatementsOf).
+class Renames(mut Map<string, string> Paths, mut Map<string, KeywordValue> Queries, bool Marks, mut Map<string, string> Met, mut int Swaps, Emit? Of, TableQuery? Read, Map<string, string> Types)
+
+Renames NoRenames() => TypesNamed(Map<string, string>())
+
+Renames TypesNamed(Map<string, string> types) => Renames(Map<string, string>(), Map<string, KeywordValue>(), false, Map<string, string>(), 0, null, null, types)
+
+// The names that the rows of a query give, for a copy of one of its clauses.
+Renames RowsNamed(Emit e, TableQuery q) => Renames(Map<string, string>(), Map<string, KeywordValue>(), true, Map<string, string>(), 0, e, q, Map<string, string>())
+
+// The path of fields that an expression is, `o.Buyer?.City`, and the empty string for every other one.
+string FieldPath(Expr x) {
+    mut path = ""
+    match x {
+        Name n => path = n.Id == "null" ? "" : n.Id
+        Member m => {
+            target = FieldPath(m.Target)
+            path = target == "" ? "" : MemberPath(target, m.Id)
+        }
+        else => path = ""
+    }
+
+    return path
+}
+
+// The path of a member behind the path before it: its name starts with a `?` behind a `?.`.
+string MemberPath(string target, string id) => id.StartsWith("?") ? "{target}?.{After(id, 1)}" : "{target}.{id}"
+
+// The variable that takes the place of a path, with a member of it where the path names one (LookedAt), and the empty string for a path that stays.
+string | Fail NameInPlace(Renames r, string path, Expr x) {
+    mut to = r.Paths[path] ?? ""
+    e = r.Of
+    q = r.Read
+    if e != null && q != null && !r.Paths.ContainsKey(path) {
+        to = VariableFor(e, q, x)
+        r.Paths[path] = to
+    }
+
+    if to != "" {
+        r.Met[path] = to
+    }
+
+    return to
+}
+
+// `field$3`, or `named$4.Said` as the member of a variable.
+Expr NameOrMember(int line, string to) {
+    parts = to.Split(".")
+    return parts.Count == 1 ? Name(line, to) : Member(line, Name(line, parts[0]), parts[1])
+}
+
+// The variable for the value that a method is called on, `o.Buyer` of `o.Buyer.Said()`, where that is a row that a `Ref` names; "" for any other.
+string | Fail RowCalled(Renames r, Call c) {
+    if c.Args.Count == 0 || !(c.Callee.StartsWith(".") || c.Callee.StartsWith("?.")) {
+        return ""
+    }
+
+    path = FieldPath(c.Args[0])
+    if path == "" {
+        return ""
+    }
+
+    id = Stem(c.Callee.StartsWith("?") ? "?{After(c.Callee, 2)}" : After(c.Callee, 1))
+    to = NameInPlace(r, "{MemberPath(path, id)}()", Member(c.Line, c.Args[0], id))
+    return to.Contains(".") ? to.Split(".")[0] : ""
+}
+
+Expr | Fail Renamed(Expr x, Renames r) {
+    path = FieldPath(x)
+    to = path == "" ? "" : NameInPlace(r, path, x)
+    if to != "" {
+        return NameOrMember(LineOf(x), to)
+    }
+
+    mut made = x
+    match x {
+        Call c => {
+            if c.Callee == "typed$" && !r.Marks {
+                return Renamed(c.Args[0], r)
+            }
+
+            made = CallRenamed(c, r)
+        }
+        Unary u => made = u with { Operand = Renamed(u.Operand, r) }
+        Infix b => made = b with { Left = Renamed(b.Left, r), Right = Renamed(b.Right, r) }
+        Member m => made = m with { Target = Renamed(m.Target, r) }
+        Either c => made = c with { Condition = Renamed(c.Condition, r), Then = Renamed(c.Then, r), Else = Renamed(c.Else, r) }
+        MatchExpr m => made = m with { Subject = Renamed(m.Subject, r), Arms = ArmsRenamed(m.Arms, r) }
+        Rescue s => made = RescueRenamed(s, r)
+        Interp s => made = s with { Parts = PartsRenamed(s.Parts, r) }
+        Lambda l => made = l with { Body = AllStatements(l.Body, r) }
+        Endless l => made = l with { Body = AllStatements(l.Body, r) }
+        KeywordValue v => {
+            other = QueryInPlace(r, v)
+            made = other.Id != v.Id ? other : v with { Use = v.Use with { Body = BlockRenamed(v.Use.Body, r) }, Last = Renamed(v.Last, r) }
+        }
+        else => made = x
+    }
+
+    return made
+}
+
+Call | Fail CallRenamed(Call c, Renames r) {
+    row = RowCalled(r, c)
+    mut args = List<Expr>()
+    for i in 0..<c.Args.Count {
+        args.Add(i == 0 && row != "" ? Name(LineOf(c.Args[0]), row) : Renamed(c.Args[i], r))
+    }
+
+    if r.Types.Count == 0 || !c.Callee.Contains("<") {
+        return c with { Args = args }
+    }
+
+    mut types = List<string>()
+    for t in WrittenTypes(c.Callee) {
+        types.Add(r.Types[t] ?? t)
+    }
+
+    return c with { Callee = "{Stem(c.Callee)}<{string.Join(", ", types)}>", Args = args }
+}
+
+// The query that takes the place of one, itself where it stays.
+KeywordValue | Fail QueryInPlace(Renames r, KeywordValue v) {
+    mut other = r.Queries[v.Id] ?? v
+    e = r.Of
+    q = r.Read
+    if e != null && q != null && other.Id == v.Id {
+        other = InnerRead(e, q, v)
+        if other.Id != v.Id {
+            r.Queries[v.Id] = other
+        }
+    }
+
+    r.Swaps = r.Swaps + (other.Id == v.Id ? 0 : 1)
+    return other
+}
+
+Type TypeInPlace(Type type, Renames r) {
+    match type {
+        Named n => {
+            to = r.Types[n.Name]
+            return to == null ? type : WordType(to)
+        }
+        else => return type
+    }
+}
+
+List<Expr> | Fail AllRenamed(List<Expr> all, Renames r) {
+    mut made = List<Expr>()
+    for x in all {
+        made.Add(Renamed(x, r))
+    }
+
+    return made
+}
+
+Rescue | Fail RescueRenamed(Rescue s, Renames r) {
+    swaps = r.Swaps
+    target = CallRenamed(s.Target, r)
+    if target.Callee == AskedQuery() && r.Read != null && r.Swaps > swaps {
+        return Unsupported(LineOf(s.Target.Args[0]), "`else` behind a query within one over a table of a store: a table that cannot be read ends both, so write it behind the outer one (Q10)")
+    }
+
+    return s with { Target = target, Arms = ArmsRenamed(s.Arms, r) }
+}
+
+List<MatchArm> | Fail ArmsRenamed(List<MatchArm> arms, Renames r) {
+    mut made = List<MatchArm>()
+    for a in arms {
+        made.Add(a with { Type = TypeInPlace(a.Type, r), Value = Renamed(a.Value, r), Body = BlockRenamed(a.Body, r), Result = Renamed(a.Result, r) })
+    }
+
+    return made
+}
+
+// L6: a hole is kept as its source, so that the names to change in it stand beside the source, for each reading of it (HoleRenames). A hole in which a query
+// takes the place of another one is kept as what was read of it.
+List<Part> | Fail PartsRenamed(List<Part> parts, Renames r) {
+    mut made = List<Part>()
+    for p in parts {
+        mut part = p
+        if p.Hole {
+            mut met = r.Met
+            swaps = r.Swaps
+            r.Met = Map<string, string>()
+            whole = Renamed(ParseHole(p), r)
+            found = r.Met
+            // a hole of a string inside of a hole: the source of the outer one holds its names too
+            for path, to in found {
+                met[path] = to
+            }
+
+            r.Met = met
+            if r.Swaps > swaps || p.Read != null {
+                part = p with { Read = [whole] }
+            } else if found.Count > 0 {
+                mut names = ""
+                for path, to in found {
+                    names = "{names} {path}={to}"
+                }
+
+                kept = p.Query == "" ? ["0", "0", "", "", "", ""] : p.Query.Split("|")
+                part = p with { Query = "{string.Join("|", kept[0..<6])}|{(kept.Count > 6 ? kept[6] : "")}{names}" }
+            }
+        }
+
+        made.Add(part)
+    }
+
+    return made
+}
+
+// The names to change in a hole, by what stands beside its source, the part behind those of HoleKept.
+Renames HoleRenames(string kept) {
+    r = NoRenames()
+    all = kept.Split("|")
+    if all.Count < 7 {
+        return r
+    }
+
+    mut paths = Map<string, string>()
+    for pair in all[6].Split(" ") {
+        parts = pair.Split("=")
+        if parts.Count == 2 {
+            paths[parts[0]] = parts[1]
+        }
+    }
+
+    r.Paths = paths
+    return r
+}
+
+Block | Fail BlockRenamed(Block b, Renames r) => b with { Items = AllStatements(b.Items, r) }
+
+List<Stmt> | Fail AllStatements(List<Stmt> all, Renames r) {
+    mut made = List<Stmt>()
+    for s in all {
+        made.Add(StatementRenamed(s, r))
+    }
+
+    return made
+}
+
+Stmt | Fail StatementRenamed(Stmt s, Renames r) {
+    mut made = s
+    match s {
+        Print p => made = p with { Value = Renamed(p.Value, r) }
+        Run c => made = c with { Target = CallRenamed(c.Target, r) }
+        Assign a => made = a with { Value = Renamed(a.Value, r) }
+        SetField f => made = f with { Value = Renamed(f.Value, r) }
+        Declare d => made = d with { Type = TypeInPlace(d.Type, r), Value = Renamed(d.Value, r) }
+        If i => made = i with { Condition = Renamed(i.Condition, r), Then = BlockRenamed(i.Then, r), Else = BlockRenamed(i.Else, r) }
+        While w => made = w with { Condition = Renamed(w.Condition, r), Body = BlockRenamed(w.Body, r) }
+        For f => made = f with { From = Renamed(f.From, r), To = Renamed(f.To, r), Body = BlockRenamed(f.Body, r), Arms = ArmsRenamed(f.Arms, r) }
+        Break b => made = b with { Value = Renamed(b.Value, r) }
+        Return t => made = t with { Value = Renamed(t.Value, r) }
+        Throw t => made = t with { Value = Renamed(t.Value, r) }
+        MatchStmt m => made = m with { Subject = Renamed(m.Subject, r), Arms = ArmsRenamed(m.Arms, r) }
+        Handle h => made = h with { Value = RescueRenamed(h.Value, r) }
+        RawBlock b => made = b with { Body = BlockRenamed(b.Body, r) }
+        Expansion x => made = x with { Body = BlockRenamed(x.Body, r) }
+        Gives g => made = g with { Value = Renamed(g.Value, r) }
+        Deadline d => made = d with { Bound = Renamed(d.Bound, r), Body = BlockRenamed(d.Body, r) }
+        Together t => made = t with { Items = AllStatements(t.Items, r) }
+        else => made = s
+    }
+
+    return made
+}
+
+// The names that expressions read, those of what the statements and the holes in them read among them.
+List<string> NamesInAll(List<Expr> all) {
+    read = Untouched()
+    for x in all {
+        TouchedIn(x, read)
+    }
+
+    mut names = List<string>()
+    for name, times in read.Names {
+        names.Add(name)
+    }
+
+    return names
+}
+
+// Whether an expression reads the variable.
+bool ReadsName(Expr x, string id) {
+    read = Untouched()
+    TouchedIn(x, read)
+    return read.Names.ContainsKey(id)
+}

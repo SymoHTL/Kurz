@@ -1,0 +1,46 @@
+// expect: output
+// | first hello
+// | rest again
+// rules: U47, Z5
+
+// the block of an `attempt` takes a connection with `move` and closes it at its end, and a statement of a `parallel` block takes one too
+string | IoError Rest(TcpStream stream) {
+    mut got = Bytes()
+    mut n = 1
+    while n > 0 {
+        n = stream.Read(mut got, 100)
+    }
+
+    return string.FromUtf8Lossy(got)
+}
+
+void Say(move TcpStream stream, string text) {
+    stream.Write(text.Bytes) else {
+        IoError e => print(e)
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    first = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    own = listener.Accept()
+    second = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    other = listener.Accept()
+    attempt {
+        Say(move own, "hello")
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print("first {Rest(first)}")
+    parallel {
+        Say(move other, "again")
+        Environment.Sleep(1ms)
+    }
+
+    print("rest {Rest(second)}")
+}
+
+Main() else {
+    IoError e => print(e)
+}

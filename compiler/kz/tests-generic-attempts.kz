@@ -1,0 +1,95 @@
+// ---- `attempt` in generic code (U46, T19) and `throw` of a value of a type parameter -----------------------------
+
+// The start of a program whose function `Risky` throws a `Bad` for a number over 2.
+string Risking(string rest) => "data Bad(int Code)\nint Risky(int n) \{\n    if n > 2 \{\n        throw Bad(n)\n    }\n    return n\n}\nint Zero() => 0\n{rest}"
+
+test "an attempt in a generic function, class, `data` type or actor is one of its own in each copy (U46, T19)" {
+    check(Attempting("T Tried<T: Crosses>(T item) => attempt \{ item } else \{ Crashed => item }\nprint(Tried(3))\nprint(Tried(\"a\"))\nprint(Tried([1, 2]))\n") == "ok")
+    count = "    pub int Count(int n) => attempt \{ 10 / n } else \{ Crashed => -1 }\n}\n"
+    check(Attempting("class Holder<T: Crosses>(T Item) \{\n    pub T Read() => attempt \{ Item } else \{ Crashed => Item }\n{count}print(Holder(\"a\").Read())\nprint(Holder([3]).Count(5))\n") == "ok")
+    check(Attempting("class Holder<T>(T Item) \{\n{count}print(Holder(\"a\").Count(5))\nprint(Holder(1.5).Count(2))\n") == "ok")
+    check(Attempting("data Pair<T: Crosses>(T A, T B) \{\n{count}print(Pair(1, 2).Count(5))\nprint(Pair(\"a\", \"b\").Count(5))\n") == "ok")
+    check(Attempting("actor Table<T: Crosses>(T First) \{\n{count}t = spawn Table(\"a\")\nprint(t.Count(5))\nu = spawn Table(1)\nprint(u.Count(2))\n") == "ok")
+    check(Attempting("T? Maybe<T: Crosses>(T item, int n) \{\n    return attempt \{ n > 1 ? item : null } else \{ Crashed => null }\n}\nprint(Maybe(\"a\", 2) ?? \"none\")\nprint(Maybe(4, 2) ?? 0)\n") == "ok")
+}
+
+test "attempts of one generic function stand beside, in and around each other, and in a lambda (U46, U47)" {
+    check(Attempting("int Twice<T: Crosses>(T item, int n) \{\n    a = attempt \{ 10 / n } else \{ Crashed => -1 }\n    b = attempt \{ 20 / (n - 1) } else \{ Crashed => -2 }\n    return a + b\n}\nprint(Twice(\"a\", 1))\nprint(Twice(1, 2))\n") == "ok")
+    check(Attempting("int Nested<T: Crosses>(T item, int n) \{\n    return attempt \{\n        inner = attempt \{ 10 / n } else \{ Crashed => 7 }\n        return 70 / (inner - 7)\n    } else \{ Crashed => -2 }\n}\nprint(Nested(\"a\", 5))\nprint(Nested(1, 0 + 2))\n") == "ok")
+    check(Attempting("int Depth<T: Crosses>(T item, int n) \{\n    if n == 0 \{\n        return 0\n    }\n    return attempt \{ 1 + Depth(item, n - 1) } else \{ Crashed => -1 }\n}\nprint(Depth(\"a\", 3))\n") == "ok")
+    check(Attempting("int Within<T: Crosses>(T item, int n) \{\n    f = () => attempt \{ 10 / n } else \{ Crashed => -1 }\n    return f()\n}\nprint(Within(\"a\", 5))\n") == "ok")
+}
+
+test "a value of a generic `data` type that a child throws is a case of the `Reason`, an instance that no code before the block makes (U30, T19)" {
+    lost = "data Box<T>(T In)\ndata Lost<T>(T Who)\nvoid Fail() \{\n    throw GONE\n}\nattempt \{\n    Fail()\n} else \{\n    Crashed c => match c.Reason \{\n        ARM => print(\"lost\")\n        RuntimeError => print(\"other\")\n    }\n}\n"
+    whole = lost.Replace("GONE", "Lost<int>(3)")
+    check(Attempting(whole.Replace("ARM", "Lost<int> l").Replace("(\"lost\")", "(l.Who)")) == "ok")
+    check(Attempting(lost.Replace("GONE", "Lost(Box(\"a\"))").Replace("ARM", "Lost<Box<string>> l").Replace("(\"lost\")", "(l.Who.In)")) == "ok")
+    check(Attempting(whole.Replace("ARM", "Lost<string>")) == "a.kz 10 type-mismatch")
+    check(Attempting(whole.Replace("        ARM => print(\"lost\")\n", "")) == "a.kz 9 match-not-exhaustive")
+    check(Attempting("data Lost<T>(T Who)\nactor Desk \{\n    pub void Fail() \{\n        throw Lost(3)\n    }\n}\nd = spawn Desk() on crash (c) \{\n    match c.Reason \{\n        Lost<int> l => print(l.Who)\n        RuntimeError => print(\"other\")\n    }\n    restart\n}\nsend d.Fail()\n") == "ok")
+}
+
+test "the `Reason` of an attempt in generic code holds what its block can throw, the same in each copy (U30, U46)" {
+    sure = Risking("int Sure<T: Crosses>(T item, int n) \{\n    return attempt \{ Risky(n) } else \{\n        Crashed c => match c.Reason \{\n            Bad b => b.Code + 100\n            RuntimeError => -1\n        }\n    }\n}\n")
+    check(Attempting("{sure}print(Sure(\"a\", 1))\nprint(Sure(2, 5))\n") == "ok")
+    check(Attempting("{sure}print(\"nobody calls it\")\n") == "ok")
+    check(Attempting("{sure.Replace("            Bad b => b.Code + 100\n", "")}print(Sure(\"a\", 1))\n") == "a.kz 11 match-not-exhaustive")
+    thrown = Risking("int Sure<T: Crosses>(T item, int n) \{\n    return attempt \{\n        if n > 2 \{\n            throw Bad(n)\n        }\n        return n\n    } else \{\n        Crashed c => match c.Reason \{\n            Bad b => b.Code + 100\n            RuntimeError => -1\n        }\n    }\n}\nprint(Sure(\"a\", 1))\nprint(Sure(1.5, 5))\n")
+    check(Attempting(thrown) == "ok")
+}
+
+test "a block that calls a member of a limit can throw what each class that meets it throws there (U30, T19, K6)" {
+    odd = "interface Shape \{\n    int Area()\n}\ndata Odd(int N)\ndata Even(int N)\nclass Square(int Side) : Shape \{\n    pub int Area() \{\n        if Side == 3 \{\n            throw Odd(Side)\n        }\n        return Side * Side\n    }\n}\n"
+    round = "class Round(int R) : Shape \{\n    pub int Area() \{\n        if R == 4 \{\n            throw Even(R)\n        }\n        return R\n    }\n}\n"
+    measured = "int Measured<T: Shape + Crosses>(T item) => attempt \{ item.Area() } else \{\n    Crashed c => match c.Reason \{\n        Odd o => o.N + 100\n        RuntimeError => -1\n    }\n}\nprint(Measured(Square(4)))\n"
+    check(Attempting("{odd}{measured}") == "ok")
+    check(Attempting("{odd}{round}{measured}") == "a.kz 23 match-not-exhaustive")
+    check(Attempting("{odd}{round}{measured.Replace("        Odd o", "        Even v => v.N + 200\n        Odd o")}print(Measured(Round(4)))\n") == "ok")
+    // no call of the member in the block: what the classes throw is none of its
+    check(Attempting("{odd}int Measured<T: Shape>(T item, int n) => attempt \{ 10 / n } else \{ Crashed => item.Area() }\nprint(Measured(Square(4), 5))\n") == "ok")
+    over = "data Loud(string By)\nclass Animal(string Name) \{\n    pub virtual string Say() => \"...\"\n}\nclass Dog(string N) : Animal(N) \{\n    pub override string Say() \{\n        if Name == \"Rex\" \{\n            throw Loud(Name)\n        }\n        return \"woof\"\n    }\n}\nstring Heard<T: Animal + Crosses>(T item) => attempt \{ item.Say() } else \{\n    Crashed c => match c.Reason \{\n        Loud l => l.By\n        RuntimeError => \"error\"\n    }\n}\nprint(Heard(Dog(\"Rex\")))\nprint(Heard(Animal(\"x\")))\n"
+    check(Attempting(over) == "ok")
+}
+
+test "an attempt in a function that reads its type is checked for each type it is called with (T33, U46, U47)" {
+    check(Attempting("int Kinds<T>(T item, int n) \{\n    v = attempt \{ 10 / n } else \{ Crashed => -1 }\n    print(T.Kind)\n    return v\n}\nprint(Kinds(\"a\", 5))\nprint(Kinds([3], 2))\n") == "ok")
+    kept = "T Kept<T>(T item) \{\n    print(T.Kind)\n    return attempt \{ item } else \{ Crashed => item }\n}\nclass Box(mut int N)\n"
+    check(Attempting("{kept}print(Kept(3))\nprint(Kept(\"a\"))\n") == "ok")
+    check(Attempting("{kept}print(Kept(3))\nprint(Kept(Box(4)).N)\n") == "a.kz 3 capture-needs-word")
+    // the `Reason` of the text holds what an arm for another type throws
+    arms = "data Bad(int Code)\nint Read<T>(T item, int n) \{\n    return attempt \{\n        match T.Kind \{\n            TypeKind.Int => throw Bad(n)\n            else => print(\"no int\")\n        }\n        return n\n    } else \{ Crashed => -1 }\n}\nprint(Read(\"a\", 1))\nprint(Read(4, 1))\n"
+    check(Attempting(arms) == "ok")
+}
+
+test "an error in or beside an attempt of generic code is told once, called or not (U46, V10, A4)" {
+    never = "int Never<T: Crosses>(T item, int n) \{\n    a = attempt \{ nope } else \{ Crashed => 1 }\n    b = attempt \{ 1 } else \{ Crashed => nope2 }\n    return a + b + nope3\n}\n"
+    check(Attempting("{never}print(1)\n") == "a.kz 2 unknown-name")
+    check(Attempting("{never}print(Never(1, 2) + Never(\"a\", 2))\n") == "a.kz 2 unknown-name")
+    check(Attempting("int Tried<T: Crosses>(T item) \{\n    v = attempt \{ item } else \{ Crashed => item }\n    print(v)\n    return 1\n}\nprint(Tried(3))\n") == "a.kz 3 no-text")
+    check(Attempting("int Lines<T: Crosses>(T item, int n) \{\n    return attempt \{ 10 / n } else \{\n        Crashed c => c.Line\n    }\n}\nprint(Lines(3, 1))\n") == "a.kz 3 unknown-name")
+}
+
+test "an attempt in generic code reaches what other generic code throws, and takes no field of a type parameter without `Crosses` (U46, U47, U12)" {
+    check(Attempting("class Holder<T>(T Item) \{\n    pub T Read() => attempt \{ Item } else \{ Crashed => Item }\n}\nprint(Holder(\"a\").Read())\n") == "a.kz 2 not supported")
+    risky = "data Bad(int Code)\nint Risky<T: Crosses>(T item, int n) \{\n    if n > 2 \{\n        throw Bad(n)\n    }\n    return n\n}\n"
+    check(Attempting("{risky}int Sure<T: Crosses>(T item, int n) => attempt \{ Risky(item, n) } else \{\n    Crashed c => match c.Reason \{\n        Bad b => b.Code\n        RuntimeError => -1\n    }\n}\nprint(Sure(\"a\", 1))\n") == "ok")
+    check(Attempting("data Boxed<T>(T V)\nint Sure<T: Crosses>(T item, int n) \{\n    return attempt \{\n        if n > 2 \{\n            throw Boxed(item)\n        }\n        return n\n    } else \{ Crashed => -1 }\n}\nprint(Sure(\"a\", 1))\n").EndsWith("not supported"))
+}
+
+test "generic code throws a value of a type parameter, whose text each copy has (O7, T19)" {
+    check(Attempting("void Out<T>(T item) \{\n    throw item\n}\nclass Box(int N)\nOut(3)\nOut(Box(3))\n") == "ok")
+    for thrown in ["Boxed(item)", "Boxed([item])", "[item, item]"] {
+        check(Attempting("data Boxed<T>(T V)\nvoid Out<T>(T item, bool b) \{\n    if b \{\n        throw {thrown}\n    }\n    print(\"fine\")\n}\nOut(\"a\", false)\nOut(3, true)\n") == "ok")
+    }
+
+    check(Attempting("void Out<T>(T? item) \{\n    throw item\n}\nOut(3)\n") == "ok")
+    check(Attempting("data Boxed<T>(T V) \{\n    pub void Whole() \{\n        throw this\n    }\n}\nBoxed(\"x\").Whole()\n") == "ok")
+}
+
+test "`this` alone is the value of an arm of `else`, as its fields and calls are (O5, K7)" {
+    plain = "class Plain(int Item) \{\n    pub Plain Self() => attempt \{ Plain(Item) } else \{ Crashed => this }\n    pub int Own() => attempt \{ 10 / Item } else \{ Crashed => this.Item }\n    pub int Sum() => attempt \{ 10 / Item } else \{ Crashed => this.Own() + 1 }\n    pub bool Same() => attempt \{ 1 / Item > 0 } else \{ Crashed => this == this }\n}\np = Plain(0)\n"
+    check(Attempting("{plain}print(p.Self().Item + p.Own() + p.Sum())\nprint(p.Same())\n") == "ok")
+    check(Verdict("data Bad(int N)\nint | Bad F(int n) => n > 1 ? Bad(n) : n\nclass Plain(int Item) \{\n    pub Plain Self() \{\n        F(Item) else \{ Bad => return this }\n        return Plain(9)\n    }\n}\nprint(Plain(1).Self().Item)\n") == "ok true")
+    check(Attempting("class Plain(int Item) \{\n    pub int Self() => attempt \{ Item } else \{ Crashed => this }\n}\nprint(Plain(1).Self())\n") == "a.kz 2 type-mismatch")
+}

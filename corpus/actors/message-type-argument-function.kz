@@ -1,0 +1,10 @@
+// expect: error type-mismatch at 9
+// rules: T19
+
+actor Worker() {
+    pub R Run<R: Crosses>((int) => R block) => block(3)
+}
+
+w = spawn Worker()
+f = w.Run<(int) => int>(n => (m => n + m))
+print(1)

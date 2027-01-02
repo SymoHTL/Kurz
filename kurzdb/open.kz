@@ -1,0 +1,216 @@
+// How a program gets its store.
+pub class KurzDb {
+    // The store in the file at `path`, made where there is none, with the tables that the type `S` lists. `key` encrypts it, or `Plain` says that anybody who
+    // has the file may read it. A failure of the power can take the changes of the last `mostUnforced` that did not wait for the disk, from 10 ms to 1
+    // minute; a shorter time forces the disk more often. The pages that the store keeps in memory take `mostMemory` bytes together, 64 MiB where it is not said.
+    pub static Store<S> | Misfit | StoreFailed | WrongKey | NotEncrypted | KeyNeeded Open<S>(string path, Secret<Bytes> | Plain key,
+        duration mostUnforced = 1s, long mostMemory = 64L * 1024L * 1024L) {
+        if mostUnforced < 10ms || mostUnforced > 60s {
+            throw "`mostUnforced` is {mostUnforced}: a change that waits for no force is on the disk within 10 ms to 1 minute"
+        }
+        if mostMemory < 0L {
+            throw "`mostMemory` is {mostMemory}: the pages of a store take 0 bytes of memory or more"
+        }
+
+        parts = spawn Parts()
+        ring = spawn KeyRing()
+        keeper = spawn Keeper(() => ToKeep(path, ring, key, mostMemory, mostUnforced), () => FieldAdder(), Budget(mostMemory, parts))
+        forcer = spawn Forcer(keeper, () => FileToForce(path))
+        Opened(keeper)
+
+        // What the indexes are is known once the file said which layouts it has. This one makes way for the first of those behind it, which has its number.
+        first = spawn Single(keeper, MostBlocks(), () => ToRead(path, ring, key), () => Map<string, List<RowIndex>>(), Map<string, TableLayouts>(), forcer)
+        kept = RegisteredBy(first, WantedBy<S>(), false) else {
+            StoreFailed f => {
+                LetGo(keeper, first, forcer)
+                return f
+            }
+        }
+        wrong = kept.Wrong
+        if wrong != null {
+            LetGo(keeper, first, forcer)
+            return wrong
+        }
+
+        first.Leave() within (Patience())
+        layouts = kept.Tables
+        mut singles = List<Single>()
+        for i in 0..<MostSingles() {
+            singles.Add(spawn Single(keeper, MostBlocks() + i, () => ToRead(path, ring, key), () => IndexesOf<S>(TableWays(layouts)), layouts, forcer))
+        }
+
+        // The rows stand in the file as they did, and so do their layouts, where an index does not fit them: a program with the type of before opens it.
+        unfit = Tended(Tending(keeper, singles[0], MostInUpkeep())) else {
+            StoreFailed f => {
+                LetGo(keeper, singles[0], forcer)
+                return f
+            }
+        }
+        if unfit != null {
+            LetGo(keeper, singles[0], forcer)
+            return unfit
+        }
+
+        RegisteredBy(singles[0], WantedBy<S>()) else {
+            StoreFailed f => {
+                LetGo(keeper, singles[0], forcer)
+                return f
+            }
+        }
+        freeWorkers = spawn FreeWorkers(MostBlocks())
+        mut workers = List<StoreWorker<S>>()
+        for i in 0..<MostBlocks() {
+            workers.Add(spawn StoreWorker<S>(keeper, freeWorkers, i, layouts, () => ToRead(path, ring, key), (on, ways) => TablesOf<S>(on, ways),
+                () => IndexesOf<S>(TableWays(layouts)), forcer))
+        }
+
+        parts.Of(MostBlocks() + MostSingles(), (who, part) => {
+            if who < MostBlocks() {
+                if part == null {
+                    send workers[who].LetGo()
+                } else {
+                    send workers[who].Keep(part)
+                }
+            } else if part == null {
+                send singles[who - MostBlocks()].LetGo()
+            } else {
+                send singles[who - MostBlocks()].Keep(part)
+            }
+        })
+        clock = spawn Clock(keeper, spawn Lives(), mostUnforced < 1s ? mostUnforced : 1s, forcer)
+        send clock.Run()
+        encrypted = match key {
+            Plain => false
+            Secret<Bytes> => true
+        }
+        return Store<S>(keeper, singles, workers, freeWorkers, layouts, forcer, encrypted)
+    }
+}
+
+// Has the store's own key once the program's key opened the file. The keeper opens the file again after a crash, and each worker at its first block: by this
+// key, so that the open store goes on where the program takes away the one that it was opened with.
+actor KeyRing {
+    mut StoreKey? own = null
+
+    pub void Keep(StoreKey k) {
+        own = k
+    }
+
+    pub StoreKey? Own() => own
+}
+
+// what opens the store's file now
+Secret<Bytes> | Plain | StoreKey KeyNow(KeyRing ring, Secret<Bytes> | Plain key) {
+    own = ring.Own() within (Patience())
+    if own != null {
+        return own
+    }
+
+    return key
+}
+
+Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded ToKeep(string path, KeyRing ring, Secret<Bytes> | Plain key, long mostMemory, duration mostUnforced) {
+    pages = Pages(FileAt(path, UsualPage()), UsualPage(), mostMemory, UsualRoom(), MostWait: mostUnforced)
+    pages.OpenAs(KeyNow(ring, key))
+    own = pages.Key()
+    if own != null {
+        ring.Keep(own) within (Patience())
+    }
+
+    return pages
+}
+
+Pages | IoError | Damaged | WrongKey | NotEncrypted | KeyNeeded ToRead(string path, KeyRing ring, Secret<Bytes> | Plain key) {
+    // the keeper says at each block what these pages may take
+    pages = Pages(FileToRead(path), UsualPage(), 0L)
+    pages.OpenToRead(KeyNow(ring, key))
+    return pages
+}
+
+void | StoreFailed | WrongKey | NotEncrypted | KeyNeeded Opened(Keeper keeper) {
+    pause = Pause()
+    while true {
+        keeper.Open() within (Patience()) else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+            IoError e => return OfDisk(e)
+            Damaged d => return OfDamage(d)
+        }
+        return
+    }
+}
+
+// An opening that fails keeps nobody from the file, this program among them. Its actors are there up to the end of the program, as every actor is.
+void LetGo(Keeper keeper, Single one, Forcer? forcer = null) {
+    one.Leave() within (Patience())
+    if forcer != null {
+        forcer.Leave() within (Patience())
+    }
+
+    pause = Pause()
+    mut held = true
+    while held {
+        held = false
+        keeper.Leave() within (Patience()) else {
+            Waits => {
+                held = true
+                pause.Once()
+            }
+        }
+    }
+}
+
+// Has the file's indexes made those of the type, step after step, and gives what does not fit.
+Misfit? | StoreFailed Tended(Tending t) {
+    pause = Pause()
+    mut unsure = 0
+    while !t.Over {
+        t.Step() else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+            // Where it went in the step after it goes on behind it, and where it did not it is done again.
+            Unsure => {
+                unsure = unsure + 1
+                if unsure == 3 {
+                    return StoreFailed(StoreFault.Disk, "nobody can say whether the entries of an index went in: open the store again")
+                }
+
+                pause.Once()
+                continue
+            }
+            StoreFailed f => return f
+        }
+        // three in a row, however many rounds there are
+        unsure = 0
+    }
+
+    return t.Wrong
+}
+
+Registered | StoreFailed RegisteredBy(Single one, List<TableWanted> all, bool keep = true) {
+    pause = Pause()
+    mut unsure = 0
+    while true {
+        return one.Register(all, keep) within (Patience()) else {
+            Waits => {
+                pause.Once()
+                continue
+            }
+            // They may be in. Asked for once more they change nothing where they are.
+            Unsure => {
+                unsure = unsure + 1
+                if unsure == 3 {
+                    return StoreFailed(StoreFault.Disk, "nobody can say whether the layouts of the tables went in: open the store again")
+                }
+
+                pause.Once()
+                continue
+            }
+            StoreFailed f => return f
+        }
+    }
+}

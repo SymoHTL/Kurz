@@ -1,0 +1,26 @@
+// expect: error not-pure at 25
+// rules: F19
+
+interface Priced {
+    int Price(int n)
+}
+
+class Plain : Priced {
+    pub int Price(int n) => n * 2
+}
+
+class Loud : Priced {
+    pub int Price(int n) {
+        print("asked")
+        return n
+    }
+}
+
+int Both(pure (int) => int f) => f(1) + f(2)
+
+print(Loud().Price(1))
+Priced p = Plain()
+// any class of the program that is a `Priced` can stand for it
+print(Both(x => {
+    return p.Price(x)
+}))

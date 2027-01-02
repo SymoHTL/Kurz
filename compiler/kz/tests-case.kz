@@ -1,0 +1,34 @@
+// ---- tests of the change of case by Unicode's mapping (X3) -------------------------------------------------------------------------
+
+test "ToLower and ToUpper are the string the standard library's UnicodeCase makes with the table of the direction (X3)" {
+    lower = "print(\"aB\".ToLower())\n"
+    upper = "print(\"aB\".ToUpper())\n"
+    check(Writes(lower, " = call ptr @\"std.UnicodeCase.\"(ptr ") && Writes(lower, ", i1 false, ptr @\"stage1.case.lower\", ptr "))
+    check(Writes(upper, " = call ptr @\"std.UnicodeCase.\"(ptr ") && Writes(upper, ", i1 true, ptr @\"stage1.case.upper\", ptr "))
+    check(Verdict("s = \"Ab\"\nprint(s.ToLower(1))\n") == "2 argument-mismatch")
+    check(Verdict("s = \"Ab\"\nprint(s.ToUpper(1))\n") == "2 argument-mismatch")
+    check(Verdict("s = \"Ab\"\nn = s.ToUpper().Bytes.Count\nprint(\"\{s.ToLower()}\{n}\")\n") == "ok true")
+}
+
+test "a program holds the table of each direction it uses, once, and of no other (X3)" {
+    lower = "print(\"aB\".ToLower())\nprint(\"C\".ToLower())\n"
+    upper = "print(\"aB\".ToUpper())\n"
+    // the counts: the blocks of deltas, the mappings to several code points, the ranges of Cased and of Case_Ignorable
+    low = "@\"stage1.case.lower\" = private unnamed_addr constant <\{ [4 x i32], [4096 x i8], [2208 x i16], [1248 x i32] }> <\{ [4 x i32] [i32 69, i32 1, i32 158, i32 464], "
+    up = "@\"stage1.case.upper\" = private unnamed_addr constant <\{ [4 x i32], [4096 x i8], [2624 x i16], [408 x i32] }> <\{ [4 x i32] [i32 82, i32 102, i32 0, i32 0], "
+    check(Writes(lower, low) && Writes(upper, up))
+    check(Verdict(lower) == "ok true" && !Writes(lower, "stage1.case.upper"))
+    check(Verdict(upper) == "ok true" && !Writes(upper, "stage1.case.lower"))
+    check(Writes("{lower}{upper}", low) && Writes("{lower}{upper}", up))
+    check(Verdict("print(\"aB\".ToLowerAscii())\n") == "ok true" && !Writes("print(\"aB\".ToLowerAscii())\n", "stage1.case."))
+}
+
+test "a number of a table is written as the signed value of its bits" {
+    check(CaseConstants([1, 127, 128, 255], 8) == "i8 1, i8 127, i8 -128, i8 -1")
+    check(CaseConstants([1, 32767, 32768, 65535], 16) == "i16 1, i16 32767, i16 -32768, i16 -1")
+    check(CaseConstants([128, 32768, 65536], 32) == "i32 128, i32 32768, i32 65536")
+    // U+00C0 is of block 6, whose deltas follow those of the blocks before it: 32 to its small letter
+    index = CaseNumbers(LowerIndex())
+    deltas = CaseNumbers(LowerDeltas())
+    check(index.Count == 4096 && deltas[index[6] * 32] == 32 && deltas[index[2] * 32] == 0)
+}

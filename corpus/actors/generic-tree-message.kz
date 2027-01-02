@@ -1,0 +1,38 @@
+// expect: output
+// | Node { Value = b, Rest = Node { Value = a, Rest = null } }
+// | 2 3
+// | Node { Value = z, Rest = Node { Value = a, Rest = null } }
+// | Node { Value = b, Rest = Node { Value = a, Rest = null } }
+// rules: U12
+
+data Node<T>(T Value, Node<T>? Rest)
+
+int Count<T>(Node<T>? n) => n == null ? 0 : 1 + Count(n.Rest)
+
+actor Keeper {
+    mut Node<string>? held = null
+
+    pub int Push(string value) {
+        held = Node<string>(value, held)
+        return Count(held)
+    }
+
+    pub Node<string>? All() => held
+
+    pub int Under(Node<string> top) => Count(Node<string>("c", top))
+}
+
+keeper = spawn Keeper()
+keeper.Push("a")
+count = keeper.Push("b")
+all = keeper.All()
+print(all)
+if all != null {
+    print("{count} {keeper.Under(all)}")
+    // a write into the value that crossed leaves the one the actor holds as it was
+    mut top = all
+    top.Value = "z"
+    print(top)
+}
+
+print(keeper.All())

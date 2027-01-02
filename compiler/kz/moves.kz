@@ -1,0 +1,1161 @@
+// ---- `move` before an argument (U12, U16, section 6) --------------------------------------------------------------------------
+
+// U12: what a `move` ends, read as the C# checker's `MoveState` keeps it, beside what is known not null (`Known`), under keys that start
+// with `>` and that a join keeps where either way holds them (Common), since a use is `used-after-move` where any path moved the value:
+// `>v SLOT` a variable the function made, whose region is known; `>t SLOT TAG` a tag of its region, where 0 is the region outside the
+// function and -1 one this compiler does not know; `>l TAG TAG` two regions a call or a field's assignment merged; `>m SLOT LINE TEXT` a
+// `move` that may have ended it, and `>h SLOT HALF LINE TEXT` one that may have ended the one half of a `TcpHalves` (S9); `>i SLOT ...` a
+// loop's variable, whose list its `move` takes (ListWalked). A program with no `move` has none of them.
+bool HasMoves(Emit e) => e.CountAt.ContainsKey("moves")
+
+// U12: whether the tokens of a file name `move`, a hole of a string's among them.
+bool | Fail NamesMove(Cursor c) {
+    for t in c.Tokens {
+        if IsWord(t, "move") {
+            return true
+        }
+
+        if t.Kind == Tk.Template {
+            words = HoleWords(t)
+            if words.Contains("move") {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// U12: whether a callee is the word `move` before an argument (ArgumentsRead), `moved ` where the call's place for it was read (Arranged).
+bool IsMoving(string callee) => callee == "move " || callee == "moved "
+
+bool IsMove(Expr x) => match x {
+    Call k => IsMoving(k.Callee)
+    else => false
+}
+
+// U12: an argument without the `move` before it.
+Expr Unsent(Expr x) {
+    mut bare = x
+    if IsMove(x) {
+        bare = CallIn(x).Args[0]
+    }
+
+    return bare
+}
+
+// U12: the arguments of a message, where `move` stands before one whether its parameter is written with it or not.
+List<Expr> MovesSent(List<Expr> args) {
+    mut sent = List<Expr>()
+    for a in args {
+        bare = Nameless(a)
+        if !IsMove(bare) {
+            sent.Add(a)
+        } else if ArgumentName(a) == "" {
+            sent.Add(Call(LineOf(a), "moved ", CallIn(bare).Args))
+        } else {
+            sent.Add(Unary(LineOf(a), ":{ArgumentName(a)}", Call(LineOf(a), "moved ", CallIn(bare).Args)))
+        }
+    }
+
+    return sent
+}
+
+// What follows `start` in each key of what is known that starts with it.
+List<string> Marks(Emit e, string start) {
+    mut found = List<string>()
+    for k, v in e.Known {
+        if k.StartsWith(start) {
+            found.Add(After(k, start.Bytes.Count))
+        }
+    }
+
+    return found
+}
+
+void Gathered(mut List<string> to, List<string> from) {
+    for t in from {
+        if !to.Contains(t) {
+            to.Add(t)
+        }
+    }
+}
+
+// U12: whether a value of the type joins a region: one that needs a word to cross into an actor, or that no word lets cross (Crossing). It is asked for every value
+// a statement reads, so that the answer is kept for each type (`CountAt`), but in a template and its copies, where the name of a type
+// parameter stands for another type in each.
+bool JoinsRegion(Emit e, Type type) {
+    if type == VoidType() || type == NoType() {
+        return false
+    }
+
+    key = "joins {TypeName(type)}"
+    known = e.CountAt[key] ?? -1
+    if known >= 0 && e.Drafting == "" && e.Bound.Count == 0 {
+        return known == 1
+    }
+
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, type, mut walked, mut found)
+    mut joins = false
+    for part in found {
+        // a pointer, and what this compiler does not copy between two actors, needs no word
+        joins = joins || part.StartsWith("word") || part.StartsWith("never") || part.StartsWith("alone")
+    }
+
+    if e.Drafting == "" && e.Bound.Count == 0 {
+        e.CountAt[key] = joins ? 1 : 0
+    }
+
+    return joins
+}
+
+// U12: the tags of a variable's region: none for a value that crosses with no word, 0 for a parameter not written `move` and for what a
+// lambda holds.
+List<string> RegionTags(Emit e, Var v) {
+    mut tags = List<string>()
+    if !JoinsRegion(e, v.Type) {
+        return tags
+    }
+
+    if e.Known.ContainsKey(">v {v.Slot}") {
+        return Marks(e, ">t {v.Slot} ")
+    }
+
+    tags.Add(v.Kind == 0 || v.Kind == 2 ? "-1" : "0")
+    return tags
+}
+
+// S9: whether the type is the `TcpHalves` a stream's `Split()` gives, the one value whose fields do not end together: `Split()` made the
+// halves apart, neither reaches the other, so that each moves by itself (assumed: issue K1177).
+bool IsHalves(Type type) => type == RecordType("TcpHalves")
+
+// S9: the half a member of a variable that holds a `TcpHalves` names, `halves.Reader`, and "" for any other.
+string HalfNamed(Emit e, string id, string member) {
+    at = Find(e, id)
+    if at < 0 || !(member == "Reader" || member == "Writer") || !IsHalves(e.Vars[at].Type) {
+        return ""
+    }
+
+    return member
+}
+
+// S9: the half that the member around the name being read reads, which the read of that member noted; "" for one that reads the whole value.
+string HalfRead(Emit e) {
+    half = e.CountAt["half read"] ?? 0
+    if half != 0 {
+        e.CountAt["half read"] = 0 // no write at another name, since the state before a loop holds the map and the first write copies it whole (Settle)
+    }
+
+    return half == 1 ? "Reader" : half == 2 ? "Writer" : ""
+}
+
+// S9: the half a tag stands for, "" for one that stands for a whole value. A tag an earlier round of a loop made has marks after its name.
+string HalfOf(string tag) {
+    bare = tag.Split("'")[0]
+    return bare.EndsWith(".Reader") ? "Reader" : bare.EndsWith(".Writer") ? "Writer" : ""
+}
+
+// S9: of the tags of a `TcpHalves`, those the half may reach: its own, and each that stands for no half.
+List<string> OfHalf(List<string> tags, string half) {
+    mut kept = List<string>()
+    for t in tags {
+        if half == "" || HalfOf(t) == "" || HalfOf(t) == half {
+            kept.Add(t)
+        }
+    }
+
+    return kept
+}
+
+// U12: the marks of a variable whose scope ended, `>e SLOT TAG`, kept with the tags its region has there, since the value of an arm or of a
+// `break` can name one, as the C# checker's `endedTags` keeps them.
+void RegionEnds(Emit e, Var v) {
+    tags = v.Id == "" ? List<string>() : RegionTags(e, v)
+    Forgotten(e, v.Slot)
+    for t in tags {
+        e.Known[">e {v.Slot} {t}"] = 1
+    }
+}
+
+// U12: the region of a value once its statement ran: what its arms and its breaks give is known then, by the variables they declared from the
+// line `from` on (NamedRegion).
+List<string> RegionRan(Emit e, Expr x, int from) {
+    before = e.CountAt["arms ran"] ?? 0
+    // of an arm inside another, the start of the one around it, a line before its own
+    key = "arms ran {from}"
+    around = e.CountAt[key] ?? 0
+    e.CountAt["arms ran"] = from
+    if before < from {
+        e.CountAt[key] = before
+    }
+
+    tags = RegionOf(e, x)
+    e.CountAt["arms ran"] = before
+    e.CountAt[key] = around
+    return tags
+}
+
+// U12: the regions of what a name at the line stands for: those of a variable in sight, and where the arms around it ran (RegionRan) those of
+// the variable of it they declared, the innermost arm's first, -1 for one another scope did; `none` where it names no variable.
+List<string> NamedRegion(Emit e, string id, int line, List<string> none) {
+    at = Find(e, id)
+    if at >= 0 {
+        return RegionTags(e, e.Vars[at])
+    }
+
+    mut tags = List<string>()
+    mut from = e.CountAt["arms ran"] ?? 0
+    mut other = false
+    while from > 0 && id != "" {
+        mut met = false
+        for v in e.Vars {
+            if !v.Live && v.Id == id && v.Line >= from && v.Line <= line {
+                met = true
+                if JoinsRegion(e, v.Type) {
+                    // the way out of an arm keeps the marks a variable of the arm had, since its scope ends after them (ArmsTaken)
+                    mut kept = Marks(e, ">e {v.Slot} ")
+                    Gathered(mut kept, Marks(e, ">t {v.Slot} "))
+                    Gathered(mut tags, kept.Count == 0 ? ["-1"] : kept)
+                }
+            } else if v.Id == id {
+                other = true
+            }
+        }
+
+        if met {
+            return tags
+        }
+
+        from = e.CountAt["arms ran {from}"] ?? 0
+    }
+
+    return other ? ["-1"] : none
+}
+
+// U12: the region of a value that arms give, before they ran one this compiler does not know, and after them that of each arm's value, as the C#
+// checker's `ArmRegion` reads it; an arm that leaves gives none. With `given`, for a postfix `else`, the region of its target joins them, which is the
+// value where the call ends well; the subject of a `match` is no value of it.
+List<string> ArmsRegion(Emit e, Expr from, List<MatchArm> arms, bool given) {
+    if (e.CountAt["arms ran"] ?? 0) == 0 || TriedCall(from) {
+        return ["-1"]
+    }
+
+    mut tags = given ? RegionOf(e, from) : List<string>()
+    for arm in arms {
+        count = arm.Body.Items.Count
+        if count == 0 {
+            Gathered(mut tags, RegionRan(e, arm.Result, arm.Line))
+        } else {
+            match arm.Body.Items[count - 1] {
+                Run x => Gathered(mut tags, RegionRan(e, x.Target, arm.Line))
+                Gives g => Gathered(mut tags, RegionRan(e, g.Value, arm.Line))
+                Handle h => Gathered(mut tags, RegionRan(e, h.Value, arm.Line))
+                Return => {
+                }
+                Throw => {
+                }
+                Break => {
+                }
+                Continue => {
+                }
+                else => tags.Add("-1")
+            }
+        }
+    }
+
+    return tags
+}
+
+// Whether the value is what an `attempt` gives, whose region neither compiler keeps.
+bool TriedCall(Expr x) => match x {
+    Call c => IsAttempt(c.Callee)
+    else => false
+}
+
+// U12: the region a `break` of a `loop` used as a value gives it, under the place of the loop's value, `>b SLOT TAG`, and at the loop's end
+// under its line, `>g LINE TAG`: read where the `break` stands, as the C# checker's `loopExits` has it.
+void BreakRegion(Emit e, Expr x, string slot, int line) {
+    if HasMoves(e) {
+        for t in RegionRan(e, x, line) {
+            e.Known[">b {slot} {t}"] = 1
+        }
+    }
+}
+
+void LoopRegion(Emit e, int line, string slot) {
+    if HasMoves(e) {
+        given = Marks(e, ">b {slot} ")
+        Forgotten(e, slot)
+        for t in given {
+            e.Known[">g {line} {t}"] = 1
+        }
+    }
+}
+
+// U12: the type of an expression inside an arm that ran (RegionRan), whose names stand for the variables the arms around it declared, as they do
+// while it runs: a number read of one joins no region.
+Type EndedType(Emit e, Expr x) {
+    mut first = e.CountAt["arms ran"] ?? 0
+    while (e.CountAt["arms ran {first}"] ?? 0) > 0 {
+        first = e.CountAt["arms ran {first}"] ?? 0
+    }
+
+    sight = e.VarAt
+    for i in 0..<e.Vars.Count {
+        v = e.Vars[i]
+        if !v.Live && v.Id != "" && v.Line >= first && v.Line <= LineOf(x) && !sight.ContainsKey(v.Id) {
+            e.VarAt[v.Id] = i
+        }
+    }
+
+    type = WeighedType(e, x)
+    e.VarAt = sight
+    return type
+}
+
+// U12: the tags of the region an expression's value is in, as the C# checker's `RegionOf` reads them; a value of arms and of a `loop` is known
+// once the statement ran alone (ArmsRegion, LoopRegion), and that of an `attempt`, of a keyword's use and of a method of the instance's own class
+// is not known.
+List<string> RegionOf(Emit e, Expr x) {
+    mut type = WeighedType(e, x)
+    if type == NoType() && (e.CountAt["arms ran"] ?? 0) > 0 {
+        type = EndedType(e, x)
+    }
+
+    mut tags = List<string>()
+    if IsNull(x) || (type != NoType() && !JoinsRegion(e, type)) {
+        return tags
+    }
+
+    match x {
+        Name n => tags = NamedRegion(e, n.Id, n.Line, ["0"])
+        Call c => tags = CallRegion(e, c)
+        Either c => {
+            way = FieldDecides(e, c.Condition) // T33: the side the pass reads alone
+            if way != 0 {
+                tags = RegionOf(e, c.Then)
+            }
+
+            if way != 1 {
+                Gathered(mut tags, RegionOf(e, c.Else))
+            }
+        }
+        Member m => {
+            if !IsFieldDefault(e, m) { // T33: a default is made at its read, and its value joins nothing
+                tags = OfHalf(RegionOf(e, m.Target), HalfNamed(e, NameOf(m.Target), m.Id))
+            }
+        }
+        MatchExpr m => tags = ArmsRegion(e, m.Subject, m.Arms, false)
+        Rescue r => tags = ArmsRegion(e, r.Target, r.Arms, true)
+        Endless l => {
+            if (e.CountAt["arms ran"] ?? 0) == 0 {
+                tags.Add("-1")
+            } else {
+                tags = Marks(e, ">g {l.Line} ")
+            }
+        }
+        KeywordValue v => tags.Add(IsQueryValue(v) ? v.Id : "-1") // a query's value, under a tag that its end links (QueryValue)
+        Lambda l => tags = CapturedRegions(e, l)
+        else => {
+            for part in InnerParts(x) {
+                Gathered(mut tags, RegionOf(e, part))
+            }
+        }
+    }
+
+    return tags
+}
+
+// U12: the regions of the variables a lambda takes, which its value joins, a member of the instance's own class by its bare name among them,
+// which takes the instance.
+List<string> CapturedRegions(Emit e, Lambda l) {
+    mut tags = List<string>()
+    for n in l.Names.Split("\n") {
+        id = NameWritten(n)
+        mut at = Find(e, id)
+        if at < 0 && id != "" && e.Class != "" && IsMember(e, id) {
+            at = Find(e, "this")
+            if at < 0 {
+                Gathered(mut tags, ["-1"])
+            }
+        }
+
+        if id != "" && at >= 0 {
+            Gathered(mut tags, RegionTags(e, e.Vars[at]))
+        } else if id != "" && (e.CountAt["arms ran"] ?? 0) > 0 {
+            Gathered(mut tags, NamedRegion(e, id, l.Line, List<string>()))
+        }
+    }
+
+    return tags
+}
+
+// U12: the regions a call joins: of each argument with no `copy` and no `move` before it, and of what it is called on.
+List<string> CallRegion(Emit e, Call c) {
+    mut tags = List<string>()
+    if IsMoving(c.Callee) || c.Callee.StartsWith("copy ") || MakesHandle(e, c) || IsAttributeRead(e, c) { // T33: an attribute is made at its read
+        return tags
+    }
+
+    for i in 0..<c.Args.Count {
+        a = c.Args[i]
+        marked = AfterMut(a)
+        if marked != null {
+            Gathered(mut tags, RegionOf(e, marked))
+        } else if i > 0 || !c.Callee.StartsWith(".") || !NamesNoValue(e, NameOf(a)) {
+            Gathered(mut tags, RegionOf(e, Nameless(a)))
+        }
+    }
+
+    // a field by its bare name is a variable in sight here, `this`'s, whose region is the one outside; a `static` field holds no instance
+    root = c.Callee.Split(".")[0]
+    at = Find(e, root)
+    if root != "" && at < 0 && (e.CountAt["arms ran"] ?? 0) > 0 {
+        Gathered(mut tags, NamedRegion(e, root, c.Line, List<string>()))
+    }
+
+    if root != "" && at >= 0 {
+        Gathered(mut tags, RegionTags(e, e.Vars[at]))
+    } else if e.Class != "" && FindFunction(e, "{e.Class}.{c.Callee}") >= 0 {
+        tags.Add("-1")
+    }
+
+    return tags
+}
+
+// K7, V1: whether the name before the `.` of a call is a type's or a folder's, which holds no value: neither a variable nor a field.
+bool NamesNoValue(Emit e, string id) => id != "" && Find(e, id) < 0 && InReach(e, id) < 0
+
+// U12 (assumed), S9: whether the call is a listener's `Accept()` or a stream's `Split()`, whose handles reach nothing of the one it is called on, so
+// that what it gives is a region of its own.
+bool MakesHandle(Emit e, Call c) =>
+    (c.Callee == ".Accept" || c.Callee == ".Split") && c.Args.Count == 1 && IsHandle(WeighedType(e, c.Args[0]))
+
+// U12: the regions merged, so that a `move` of one ends the others.
+void Merged(Emit e, List<string> tags) {
+    for t in tags {
+        if t != tags[0] {
+            e.Known[">l {tags[0]} {t}"] = 1
+        }
+    }
+}
+
+// U12: every tag the merges reach from the tags.
+List<string> Reaching(Emit e, List<string> tags) {
+    links = Marks(e, ">l ")
+    mut reached = tags
+    mut grew = true
+    while grew {
+        grew = false
+        for l in links {
+            ends = l.Split(" ")
+            if reached.Contains(ends[0]) != reached.Contains(ends[1]) {
+                Gathered(mut reached, ends)
+                grew = true
+            }
+        }
+    }
+
+    return reached
+}
+
+// U12: the parts of an expression whose names stand for what they do around it: the value of an arm, which can name what the arm binds, is
+// read where the arm runs (ArmMoves).
+List<Expr> PartsAround(Expr x) {
+    mut parts = List<Expr>()
+    match x {
+        MatchExpr m => parts.Add(m.Subject)
+        Rescue r => parts.Add(r.Target)
+        else => parts = InnerParts(x)
+    }
+
+    return parts
+}
+
+// U12: before the value of an arm or of a lambda's body runs, which no statement states: its uses of what a `move` ended, and the regions its calls merge.
+void | Fail ArmMoves(Emit e, Expr x) {
+    if HasMoves(e) {
+        QueriesFresh(e, x)
+        UsesEnded(e, x)
+        NamesRead(e, x)
+        MergeCalls(e, x)
+    }
+}
+
+// U12: the values that the queries of an expression gave in an earlier round of a loop keep their links under another tag, as those of a variable do
+// (BindRegion).
+void QueriesFresh(Emit e, Expr x) {
+    for part in PartsAround(x) {
+        QueriesFresh(e, part)
+    }
+
+    match x {
+        KeywordValue v => {
+            if IsQueryValue(v) {
+                mut known = Map<string, int>()
+                for k, kind in e.Known {
+                    known[Renamed(k, [v.Id])] = kind
+                }
+
+                e.Known = known
+            }
+        }
+        else => return
+    }
+}
+
+// U12: the name of an arm joins the region of what the arms take a case of.
+void BindArm(Emit e, MatchArm arm, List<string> made) {
+    if HasMoves(e) {
+        BindNamed(e, arm.Bind, made, arm.Line)
+    }
+}
+
+// U12: each call inside an expression merges the regions it joins, and so does the write of an item or of a field past one, whose value and key join the region of
+// its list or its map; a list literal, an item's read and a `with` are no call.
+void MergeCalls(Emit e, Expr x) {
+    for part in PartsAround(x) {
+        MergeCalls(e, part)
+    }
+
+    match x {
+        Call c => {
+            if IsPlaceWrite(c.Callee) || (!c.Callee.StartsWith("[") && !IsWith(c.Callee)) {
+                Merged(e, CallRegion(e, c))
+                PutByCall(e, c)
+            }
+        }
+        else => {
+        }
+    }
+}
+
+// What is known without the marks of a variable, what it holds and what is held of it among them (PutInto).
+void Forgotten(Emit e, string slot) {
+    mut kept = Map<string, int>()
+    for k, v in e.Known {
+        if !(k.StartsWith(">") && k.Split(" ")[1] == slot && !k.StartsWith(">l")) && !(k.StartsWith("=h ") && (k.Split(" ")[1] == slot || k.Split(" ")[2] == slot)) {
+            kept[k] = v
+        }
+    }
+
+    e.Known = kept
+}
+
+// U12: the variable holds a value of the regions `made` from here on, and a region of its own, the tag of this line's assignment of it, and
+// no `move` ends it. The value an earlier round of a loop made here keeps its links under another tag, as the C# checker's `BindRegion`
+// renames it.
+void BindRegion(Emit e, Var v, List<string> made, int line) {
+    // a parameter written `mut` is the caller's variable, which holds what it is assigned outside the function
+    lent = v.Kind == 1 && v.Mut
+    Forgotten(e, v.Slot)
+    if IsUnfed(v) || JoinsRegion(e, v.Type) { // Q1: one in front of a query's loops has its region before its type
+        // S9: a tag for each half of a `TcpHalves`
+        tag = "{v.Slot}.{line}"
+        mut fresh = [tag]
+        if IsHalves(v.Type) {
+            fresh = ["{tag}.Reader", "{tag}.Writer"]
+        }
+
+        mut known = Map<string, int>()
+        for k, kind in e.Known {
+            known[Renamed(k, fresh)] = kind
+        }
+
+        for t in fresh {
+            known[">t {v.Slot} {t}"] = 1
+        }
+
+        for t in made {
+            known[">t {v.Slot} {(fresh.Contains(t) ? "{t}'" : t)}"] = 1
+        }
+
+        if lent {
+            for t in fresh {
+                known[">l 0 {t}"] = 1
+            }
+
+            for t in made {
+                if t != "0" {
+                    known[">l 0 {(fresh.Contains(t) ? "{t}'" : t)}"] = 1
+                }
+            }
+        }
+
+        e.Known = known
+    } else if lent {
+        return
+    }
+
+    e.Known[">v {v.Slot}"] = 1
+}
+
+// A mark with the tags of `fresh` as an earlier round's.
+string Renamed(string key, List<string> fresh) {
+    if !(key.StartsWith(">t ") || key.StartsWith(">l ")) {
+        return key
+    }
+
+    words = key.Split(" ")
+    mut one = words[1]
+    mut two = words[2]
+    if fresh.Contains(one) {
+        one = "{one}'"
+    }
+
+    if fresh.Contains(two) {
+        two = "{two}'"
+    }
+
+    return "{words[0]} {one} {two}"
+}
+
+// U12: whether a `move` may have emptied the variable's place.
+bool MayBeMoved(Emit e, string slot) => HasMoves(e) && Marks(e, ">m {slot} ").Count > 0
+
+// U12, U47, Z5: where the `move` of the site stands that ended the variable, as the error of a read at the line says it: in a round of the loop before
+// this one, which a site behind the read tells, or one at its line that the loop's head holds, or before the block of an `attempt` or a statement
+// of a `parallel` block, which takes the variable where it starts; "" for any other.
+string MovedWhere(Emit e, Var v, int line, string site) {
+    at = NodeOf(site.Split(" ")[0])
+    if e.Loops.Count > 0 && (at > line || (at == line && e.Head.ContainsKey(">m {v.Slot} {site}"))) {
+        return " in an earlier round of the loop"
+    }
+
+    taker = e.CountAt["taken {site}"] ?? 0
+    if taker != 1 {
+        return ""
+    }
+
+    text = After(site, site.Split(" ")[0].Bytes.Count + 1)
+    return ", in the block of an `attempt`, which takes `{text}` where the block starts"
+}
+
+// U12: a read of a variable a `move` may have ended is `used-after-move`, and of a `TcpHalves` a read of the `half` that one may have ended, or, with
+// "" for it, of the whole, which one of either half ends (S9).
+void | Fail Unended(Emit e, Var v, int line, string half) {
+    mut sites = Marks(e, ">m {v.Slot} ")
+    for name in ["Reader", "Writer"] {
+        if half == "" || half == name {
+            Gathered(mut sites, Marks(e, ">h {v.Slot} {name} "))
+        }
+    }
+
+    if sites.Count > 0 {
+        at = sites[0].Split(" ")[0]
+        text = After(sites[0], at.Bytes.Count + 1)
+        mut through = MovedWhere(e, v, line, sites[0])
+        if text != v.Id && !JoinsRegion(e, v.Type) {
+            through = "{through}, which ended the list a loop takes"
+        } else if text != v.Id {
+            through = "{through}, which ended every path into the value `{v.Id}` reaches"
+        }
+
+        kept = AloneIn(e, v.Type) != "" ? "it has no copy, so" : "`copy` in place of `move` keeps `{v.Id}`, or"
+        return Fail(line, "used-after-move", "`{v.Id}` is used after `move {text}` at {Lined(e.Files, NodeOf(at))}{through}; {kept} `{v.Id}` is assigned again before this use ({(through.Contains("`attempt`") ? "U47, " : "")}U12)")
+    }
+}
+
+// U12: a use of a variable a `move` before this statement may have ended, by its name, before a `.` of a callee or after `mut`.
+void | Fail UsesEnded(Emit e, Expr x) {
+    match x {
+        Name n => UseEnded(e, n.Id, n.Line, "")
+        Member m => {
+            half = HalfNamed(e, NameOf(m.Target), m.Id)
+            if half != "" {
+                UseEnded(e, NameOf(m.Target), m.Line, half)
+                return
+            }
+        }
+        Call c => {
+            UseEnded(e, c.Callee.Split(".")[0], c.Line, "")
+            for a in c.Args {
+                marked = AfterMut(a)
+                if marked != null {
+                    UseEnded(e, Root(marked), LineOf(a), "")
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    for part in PartsAround(x) {
+        UsesEnded(e, part)
+    }
+}
+
+void | Fail UseEnded(Emit e, string id, int line, string half) {
+    at = Find(e, id)
+    if id != "" && at >= 0 {
+        Unended(e, e.Vars[at], line, half)
+    }
+}
+
+// U12: before a statement runs: the uses of what an earlier `move` ended, the regions its calls and its assignment of a field merge, and
+// the region of the value it gives a variable.
+List<string> | Fail BeforeMoves(Emit e, Stmt s) {
+    mut made = List<string>()
+    match s {
+        Run r => {
+            if IsSignatureWord(r.Target.Callee) {
+                return made // I2, U67: read where the function starts
+            }
+        }
+        else => {
+        }
+    }
+
+    mut stated = StatedBy(s)
+    QueriesFresh(e, stated)
+    match s {
+        Assign a => {
+            stated = a.Value
+            made = RegionOf(e, a.Value)
+        }
+        Declare d => made = RegionOf(e, d.Value)
+        SetField f => {
+            UseEnded(e, f.Root, f.Line, "")
+            NamedAgain(e, f.Root)
+            stated = f.Value
+        }
+        else => {
+        }
+    }
+
+    UsesEnded(e, stated)
+    NamesRead(e, stated)
+    MergeCalls(e, stated)
+    match s {
+        SetField f => {
+            mut joined = RegionOf(e, AssignedPath(f, f.Path.Count - 1))
+            Gathered(mut joined, RegionOf(e, f.Value))
+            if joined.Contains("-1") {
+                made = ["-1"] // merged once the statement ran, as the C# checker merges it (AfterMoves)
+            } else {
+                Merged(e, joined)
+            }
+        }
+        else => {
+        }
+    }
+
+    return made
+}
+
+// U12: after a statement ran: the region of the variable it gave a value, a field by its name alone among them, which stands outside the
+// function, and what it moved while it changed it.
+void | Fail AfterMoves(Emit e, Stmt s, List<string> made) {
+    waits = made.Contains("-1")
+    match s {
+        Assign a => {
+            MovedChanged(e, a.Value)
+            given = waits ? RegionRan(e, a.Value, a.Line) : made
+            BindNamed(e, a.Id, given, a.Line)
+            PutInto(e, a.Id, a.Value, a.Line)
+            if Find(e, a.Id) < 0 {
+                mut joined = ["0"]
+                Gathered(mut joined, given)
+                Merged(e, joined)
+            }
+        }
+        Declare d => {
+            MovedChanged(e, d.Value)
+            BindNamed(e, d.Id, waits ? RegionRan(e, d.Value, d.Line) : made, d.Line)
+            PutInto(e, d.Id, d.Value, d.Line)
+        }
+        SetField f => {
+            MovedChanged(e, f.Value)
+            if waits {
+                mut joined = RegionOf(e, AssignedPath(f, f.Path.Count - 1))
+                Gathered(mut joined, RegionRan(e, f.Value, f.Line))
+                Merged(e, joined)
+            }
+
+            if f.Path.Count == 1 {
+                PutInto(e, f.Root, f.Value, f.Line)
+            }
+            if Find(e, f.Root) >= 0 && MayBeMoved(e, e.Vars[Find(e, f.Root)].Slot) {
+                return Unsupported(f.Line, "`move` of a variable in the value of a field it holds (U12)")
+            }
+        }
+        else => MovedChanged(e, StatedBy(s))
+    }
+}
+
+void BindNamed(Emit e, string id, List<string> made, int line) {
+    at = Find(e, id)
+    if at >= 0 {
+        BindRegion(e, e.Vars[at], made, line)
+    }
+}
+
+void | Fail MovedChanged(Emit e, Expr x) {
+    match x {
+        Call c => {
+            for a in c.Args {
+                marked = AfterMut(a)
+                if marked != null && Find(e, Root(marked)) >= 0 && MayBeMoved(e, e.Vars[Find(e, Root(marked))].Slot) {
+                    return Unsupported(LineOf(a), "`move` of a variable in a call that takes it after `mut` (U12)")
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    for part in InnerParts(x) {
+        MovedChanged(e, part)
+    }
+}
+
+// U12: whether a path starts outside the function: at a parameter not written `move`, at what a lambda holds, `this`, a field of it or a
+// `static` field. The variable of a loop has its region from the loop's list (BindNamed), and `null` is no variable.
+bool StartsOutside(Emit e, Expr x) {
+    root = PathRoot(x)
+    if root == "" || IsNull(x) {
+        return false
+    }
+
+    at = Find(e, root)
+    return at < 0 || (e.Vars[at].Kind != 0 && !e.Known.ContainsKey(">v {e.Vars[at].Slot}"))
+}
+
+// The name a path of fields, items and parts starts from, empty for a value no path reads.
+string PathRoot(Expr x) {
+    mut name = ""
+    match x {
+        Name n => name = n.Id
+        Member m => name = PathRoot(m.Target)
+        Call c => {
+            if ReadsItems(c) {
+                name = PathRoot(c.Args[0])
+            }
+        }
+        else => name = ""
+    }
+
+    return name
+}
+
+// U12: the regions of what a loop walks, read before its first round, which its variables join (LoopBound).
+List<string> LoopRegions(Emit e, For f) => HasMoves(e) ? RegionOf(e, f.From) : List<string>()
+
+void LoopBound(Emit e, string id, List<string> walked, int line) {
+    if HasMoves(e) {
+        BindNamed(e, id, walked, line)
+    }
+}
+
+// U12: the variable of a loop over a list, whose `move` takes the list, as the C# checker's `TakesItsList` allows it: under `>i SLOT` the
+// loop's counter and items, the slot of a variable that holds a count of the list, whether the items join a region, the name the list's path
+// starts from, whether that stands outside the function, and the list. A loop over a list of `weak` references has none, nor one on a generic
+// function's text over values of a type parameter in a list of the function's own.
+void ListWalked(Emit e, For f, string slot, string counter, string items, Value list) {
+    item = ItemType(e, list.Type)
+    open = e.Drafting != "" && e.Opaque.ContainsKey(TypeName(item))
+    if !HasMoves(e) || IsWeak(item) || (open && !StartsOutside(e, f.From)) {
+        return
+    }
+
+    mut owner = "-"
+    at = Find(e, NameOf(f.From))
+    if NameOf(f.From) != "" && at >= 0 && (e.Vars[at].Kind == 0 || e.Vars[at].Kind == 7) && !IsState(e.Vars[at]) && !IsNaming(e.Vars[at]) {
+        owner = e.Vars[at].Slot
+    }
+
+    root = PathRoot(f.From)
+    joins = !open && JoinsRegion(e, item) ? "joins" : "-"
+    outside = StartsOutside(e, f.From) ? "outside" : "-"
+    e.Known[">i {slot} {counter} {items} {owner} {joins} {(root == "" ? "-" : root)} {outside} {list.Ir}"] = 1
+}
+
+// U12: a `move` of a loop's variable at the line held to what its loop walks, before what it ends: a list that no caller holds, where the
+// item crosses with no word; an item that joins a region is held to its region (RegionsEnded). It ends the list's variable too, where the
+// item's region does not (MovesEnd).
+void | Fail ListEnds(Emit e, Var v, int line, string text) {
+    marks = Marks(e, ">i {v.Slot} ")
+    if marks.Count == 0 {
+        return Unsupported(line, "`move` of the variable of a loop over anything but a list, or in generic code, which the loop would take (U12)")
+    }
+
+    words = marks[0].Split(" ")
+    if words[3] == "joins" {
+        return
+    }
+
+    if words[5] == "outside" {
+        return Fail(line, "move-reachable", "`move {text}` cannot end what it sends: the list the loop takes, of `{words[4]}`, is held outside the function; {CopyInPlace()} (U12)")
+    }
+
+    at = Find(e, words[4])
+    if words[4] != "-" && at >= 0 {
+        e.Known[">m {e.Vars[at].Slot} {line} {text}"] = 1
+    }
+}
+
+// U12, M3: the item a loop's variable names given to the place its `move` hands it to, as the C# emitter's `MovedValue` gives it: its place in
+// the list is emptied, and the list lets go of every item it still holds (ItemGone). An item that crosses with no word leaves its place where
+// the loop's count, with that of the variable that still names the list, is every count of the block; another value that holds the block keeps
+// its items, and the item is counted once more (issue K999), as one whose place has no empty value is.
+Value | Fail ItemMoved(Emit e, Var v, Value given, int line) {
+    ir = Ir(v.Type)
+    if !Counted(e, v.Type) || ir != Ir(given.Type) || !(IsOneAddress(e, v.Type) || ir == "%kz.str") {
+        return Loose(e, Owned(e, given))
+    }
+
+    if v.Depth < e.Kept {
+        return Unsupported(line, ArmAssigns())
+    }
+
+    e.CountAt["taken {TypeName(v.Type)}"] = 1
+    mark = Marks(e, ">i {v.Slot} ")[0]
+    words = mark.Split(" ")
+    if words[3] == "joins" {
+        ItemLeaves(e, ir, words[0], words[1])
+        e.Held.Add(given)
+        return given
+    }
+
+    list = After(mark, "{words[0]} {words[1]} {words[2]} {words[3]} {words[4]} {words[5]} ".Bytes.Count)
+    mut own = "1"
+    if words[2] != "-" {
+        names = Got(e, "icmp eq ptr {Got(e, "load ptr, ptr {words[2]}")}, {list}")
+        own = Got(e, "select i1 {names}, i64 2, i64 1")
+    }
+
+    alone = Label(e)
+    shared = Label(e)
+    left = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {Got(e, "load i64, ptr {list}")}, {own}")}, label %{alone}, label %{shared}")
+    Open(e, alone)
+    ItemLeaves(e, ir, words[0], words[1])
+    Line(e, "  br label %{left}")
+    Open(e, shared)
+    Retained(e, given)
+    Line(e, "  br label %{left}")
+    Open(e, left)
+    e.Held.Add(given)
+    return given
+}
+
+// U12: the place of the item the loop stands at emptied.
+void ItemLeaves(Emit e, string ir, string counter, string items) {
+    at = Got(e, "sext i32 {Got(e, "load i32, ptr {counter}")} to i64")
+    Line(e, "  store {ir} {(ir == "%kz.str" ? "zeroinitializer" : "null")}, ptr {Got(e, "getelementptr {ir}, ptr {items}, i64 {at}")}")
+}
+
+// U12: whether a loop of the program takes a list of the item type, so that the list's end tests each item for the empty address, as the C#
+// emitter's `TakenItems` tells it. The functions that end lists are written after the code of the program (CountHelpers).
+bool ItemGone(Emit e, Type item) => e.CountAt.ContainsKey("taken {TypeName(ReadType(e, item))}")
+
+// U12: what a `move` ends, as its errors name it: a variable, or the path to a value.
+string MovedText(Expr x) => NameOf(x) != "" ? NameOf(x) : PathWritten(x)
+
+// U12, U16: the value of an argument after `move`, which its place takes, a loose value of the region: a variable's leaves its place empty,
+// with the count it held; any other value is taken over or counted once more, as the C# emitter's `MovedValue` gives it. It ends the
+// variable it names, and every variable whose region its value's reaches, and is `move-reachable` where the region outside the function
+// reaches it.
+Value | Fail MovedApart(Emit e, Call c, Type want) {
+    x = c.Args[0]
+    given = Given(e, x, want)
+    at = Find(e, NameOf(x))
+    named = NameOf(x) != "" && at >= 0
+    text = MovedText(x)
+    if named && IsNaming(e.Vars[at]) {
+        return Fail(c.Line, "move-reachable", "`move {text}` cannot end what it sends: `{text}` is declared by {UseNaming(e, text)}, an immutable value of the top level (J17); {CopyInPlace()} (U12)")
+    }
+
+    if named && (IsWeak(e.Vars[at].Type) || IsState(e.Vars[at])) {
+        return Unsupported(c.Line, "`move` of a `weak` variable or of state outside a function (U12)")
+    }
+
+    if named && e.Vars[at].Kind == 2 {
+        ListEnds(e, e.Vars[at], c.Line, text)
+        MovesEnd(e, at, RegionsEnded(e, x, given.Type, c.Line, text), c.Line, text)
+        return ItemMoved(e, e.Vars[at], given, c.Line)
+    }
+
+    MovesEnd(e, named ? at : -1, RegionsEnded(e, x, given.Type, c.Line, text), c.Line, text)
+    if named && Ir(e.Vars[at].Type) == Ir(given.Type) && Emptied(e, e.Vars[at], given, c.Line) {
+        return given
+    }
+
+    return Loose(e, Owned(e, given))
+}
+
+// U12: whether the place of the variable, which holds the value, is empty now, and the count it held the statement's to let go of: that of one
+// that owns its value, whose empty place a test tells.
+bool | Fail Emptied(Emit e, Var v, Value held, int line) {
+    ir = Ir(v.Type)
+    if !(v.Kind == 0 || v.Kind == 7) || !Counted(e, v.Type) || !(IsOneAddress(e, v.Type) || ir == "%kz.str") {
+        return false
+    }
+
+    if v.Depth < e.Kept {
+        return Unsupported(line, ArmAssigns())
+    }
+
+    Line(e, "  store {ir} {(ir == "%kz.str" ? "zeroinitializer" : "null")}, ptr {v.Slot}")
+    e.Held.Add(held)
+    return true
+}
+
+// U12: what outside the function still holds the value a `move` names, of the text `text`: a parameter of its caller, `this`, the code around
+// a lambda, or, of a path or a variable that leads into such a value, any of the places that can.
+string WhoHolds(Emit e, Expr x, string text) {
+    at = Find(e, NameOf(x))
+    mut held = "`{text}` reaches into a value held outside the function, through a parameter not written `move`, `this`, a captured variable or a static"
+    if NameOf(x) != "" && at >= 0 && e.Vars[at].Kind == 1 {
+        held = NameOf(x) == "this" ? "`{text}` is `this`" : "`{text}` is a parameter not written `move`"
+    } else if NameOf(x) != "" && at >= 0 && IsTaken(e.Vars[at]) {
+        held = "`{text}` is a variable of the code around the lambda"
+    }
+
+    return "{held}, which the function's caller still holds"
+}
+
+// U12: the words for the copy in place of a `move` that a plain call writes.
+string CopyInPlace() => "`copy` in place of `move` gives the parameter a copy"
+
+// U12: the tags of every region a `move` of the value, of the type and the text, ends: `move-reachable` where the region outside the
+// function reaches it.
+List<string> | Fail RegionsEnded(Emit e, Expr x, Type type, int line, string text) {
+    mut ends = List<string>()
+    if JoinsRegion(e, type) {
+        for v in e.Vars {
+            if v.Live && v.Id != "" && Reaching(e, RegionTags(e, v)).Contains("-1") {
+                return Unsupported(line, "`move` where the region of `{v.Id}` is not known (U12)")
+            }
+        }
+
+        ends = Reaching(e, RegionOf(e, x))
+        if ends.Contains("0") {
+            other = AloneIn(e, type) != "" ? "it has no copy, so a function moves a handle that it opened, or that a parameter written `move` gives it" : CopyInPlace()
+            return Fail(line, "move-reachable", "`move {text}` cannot end what it sends: {WhoHolds(e, x, text)}; {other} (U12)")
+        }
+
+        if ends.Contains("-1") {
+            return Unsupported(line, "`move` of a value whose region is not known (U12)")
+        }
+    } else if StartsOutside(e, x) {
+        return Fail(line, "move-reachable", "`move {text}` cannot end what it sends: {WhoHolds(e, x, text)}; {CopyInPlace()} (U12)")
+    }
+
+    return ends
+}
+
+// U12: a `move` at the line, of the text, ends the variable at `at`, where it names one, and every one a region of `ends` holds.
+void MovesEnd(Emit e, int at, List<string> ends, int line, string text) {
+    for i in 0..<e.Vars.Count {
+        v = e.Vars[i]
+        mut ended = i == at
+        mut half = "" // S9: the one half of a `TcpHalves` that every tag the `move` ends stands for
+        if v.Live && v.Id != "" && !ended {
+            mut whole = !IsHalves(v.Type)
+            for t in RegionTags(e, v) {
+                if ends.Contains(t) {
+                    whole = whole || HalfOf(t) == "" || (ended && HalfOf(t) != half)
+                    half = HalfOf(t)
+                    ended = true
+                }
+            }
+
+            half = whole ? "" : half
+        }
+
+        if ended && half != "" {
+            e.Known[">h {v.Slot} {half} {line} {text}"] = 1
+        } else if ended {
+            e.Known[">m {v.Slot} {line} {text}"] = 1
+        }
+    }
+}
+
+// U12: what the `move`s among the arguments ended (MovesEnd) stands again, for a second reading of them.
+void MovesUndone(Emit e, List<Expr> args) {
+    for a in args {
+        if IsMove(Nameless(a)) {
+            for m in Marks(e, ">m ") {
+                if m.EndsWith(" {LineOf(a)} {MovedText(Unsent(Nameless(a)))}") {
+                    e.Known.Remove(">m {m}")
+                }
+            }
+        }
+    }
+}
+
+// U12: whether a value of the type is the address of its block and nothing else, whose emptied place holds null; a value of an interface or of
+// a class another derives from is a pair (Fat), which stays in its place, counted once more.
+bool IsOneAddress(Emit e, Type type) => Ir(type) == "ptr" || (IsClass(e, type) && !Fat(e, type)) || (IsWeak(type) && !IsWeakPair(e, type))
+
+// U12: a value let go of whose place a `move` may have emptied, through a test for the empty address, as the C# emitter's `ReleaseHeld`
+// tests it; a string of no block holds nothing.
+void ReleasedMoved(Emit e, Value v) {
+    if !IsOneAddress(e, v.Type) {
+        Released(e, v)
+        return
+    }
+
+    held = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {v.Ir}, null")}, label %{done}, label %{held}")
+    Open(e, held)
+    Released(e, v)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// U12: a value stored into a variable whose place a `move` may have emptied (StoreOver).
+void StoreMoved(Emit e, Value v, string slot) {
+    if !Counted(e, v.Type) || !MayBeMoved(e, slot) {
+        StoreOver(e, v, slot)
+        return
+    }
+
+    old = Got(e, "load {Ir(v.Type)}, ptr {slot}")
+    Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {slot}")
+    ReleasedMoved(e, Value(v.Type, old, false))
+}
+
+// U3, U12: whether a function is an actor's, whose arguments a message holds until it ran, so that its parameters written `move` own no
+// count of their own.
+bool RunsByMessage(Emit e, Function f) {
+    owner = f.Id.Split(".")[0]
+    return f.Id.Contains(".") && e.RecordAt.ContainsKey(owner) && TheRecord(e, owner).Kin.Actor
+}
+
+// An argument as an error names it: by its name or its path, else by its place.
+string ArgumentText(Expr x, int i) {
+    text = MovedText(x)
+    return text == "" || text == "..." ? "the argument {i + 1}" : "the argument `{text}`"
+}
+
+// U12: the parameter's kind as a variable (Var): 7 where it is written `move` and owns its count.
+int ParameterKind(Emit e, Function f, Param p) {
+    if p.Moves && !RunsByMessage(e, f) {
+        return 7
+    }
+
+    return 1
+}
+
+// U12: an argument of a plain call, `moved ` in place of its `move` where its parameter is written `move`, or where it names what the block of
+// an `attempt` takes with `move` (U47), else `move-at-call`, after the argument's own errors.
+Expr | Fail MoveRead(Emit e, Expr operand, Param p, int line, int i = 0, string callee = "") {
+    if !IsMove(operand) || CallIn(operand).Callee == "moved " {
+        return operand
+    }
+
+    at = Find(e, NameOf(Unsent(operand)))
+    if !p.Moves && !(at >= 0 && IsTaken(e.Vars[at]) && e.Known.ContainsKey(">v {e.Vars[at].Slot}")) {
+        Given(e, Unsent(operand), p.Type)
+        named = callee == "" ? "the parameter `{p.Id}`" : "{ArgumentText(Unsent(operand), i)} of `{callee}` is written `move`, whose parameter"
+        says = callee == "" ? "is not written `move`" : "is not"
+        return Fail(line, "move-at-call", "{named} {says}; at a call that is no message, `move` stands before an argument of a parameter written `move` alone (U12)")
+    }
+
+    return Call(line, "moved ", CallIn(operand).Args)
+}

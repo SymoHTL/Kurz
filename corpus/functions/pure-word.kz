@@ -1,0 +1,19 @@
+// expect: output
+// | 12
+// | 5
+// | 9
+// rules: F19
+
+pure int Area(int a, int b) => a * b
+
+data Box(int Side) {
+    pub pure int Size() => Area(Side, Side)
+}
+
+int Of(pure (Box) => int f, Box b) => f(b)
+
+print(Area(3, 4))
+// a name everywhere else
+pure = 5
+print(pure)
+print(Of(b => b.Size(), Box(3)))

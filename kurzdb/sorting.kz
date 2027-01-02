@@ -1,0 +1,374 @@
+// The build of an index in the order of its entries. Put as the rows come, about each entry would go to another page, which is read, made anew and written for
+// it, and all these pages stand in memory up to the commit. So the entries of a round are sorted and stand as one part of a table beside the index. Where the
+// rows are through, the parts are gone over side by side, and the smallest entry of all goes in behind the last one that the index has, which fills its pages.
+// Each entry is written twice so, and a page of the index once.
+
+// no field of a program's type can have such a name, nor can a type have a field with one
+string SortingName(string index) => "{index}, in parts"
+
+// under which key an entry stands there
+Bytes PlaceInPart(int part, int place) {
+    mut b = Bytes()
+    AddNumber(mut b, ulong(part), 4)
+    AddNumber(mut b, ulong(place), 4)
+    return b
+}
+
+Bytes EntryBytes(IndexEntry e) {
+    mut b = Bytes()
+    AddNumber(mut b, ulong(e.Key.Count), 2)
+    b.AddRange(e.Key)
+    b.AddRange(e.Value)
+    return b
+}
+
+// These in the order of their keys. What they begin with tells most of them apart, and is a number, which a list sorts by faster than by bytes.
+List<IndexEntry> InOrder(List<IndexEntry> all) {
+    mut sorted = all
+    sorted.SortBy(e => BeginsWith(e.Key))
+    mut from = 0
+    while from < sorted.Count {
+        first = BeginsWith(sorted[from].Key)
+        mut to = from + 1
+        while to < sorted.Count && BeginsWith(sorted[to].Key) == first {
+            to = to + 1
+        }
+
+        if to - from > 1 {
+            same = Merged(sorted[from..<to])
+            for i in from..<to {
+                sorted[i] = same[i - from]
+            }
+        }
+
+        from = to
+    }
+
+    return sorted
+}
+
+// the first eight bytes as a number, zeros behind a key that is shorter
+ulong BeginsWith(Bytes key) {
+    mut n = 0UL
+    for i in 0..<8 {
+        n = n << 8 | (i < key.Count ? ulong(key[i]) : 0UL)
+    }
+
+    return n
+}
+
+// sorted by all of their keys, the halves of the list one after the other
+List<IndexEntry> Merged(List<IndexEntry> all) {
+    if all.Count < 2 {
+        return all
+    }
+
+    half = all.Count / 2
+    a = Merged(all[0..<half])
+    b = Merged(all[half..<all.Count])
+    mut into = List<IndexEntry>()
+    mut i = 0
+    mut j = 0
+    while i < a.Count || j < b.Count {
+        if j == b.Count || i < a.Count && KeyOrder(a[i].Key, b[j].Key) <= 0 {
+            into.Add(a[i])
+            i = i + 1
+        } else {
+            into.Add(b[j])
+            j = j + 1
+        }
+    }
+
+    return into
+}
+
+// How far an index is after a round, or why the rows do not fit it.
+data IndexStep(IndexState State, Misfit? Wrong)
+
+Misfit TwoRows(RowIndex x, Bytes one, Bytes other) =>
+    Misfit(x.Table, x.Field, "two rows, with the keys {x.Says(one)} and {x.Says(other)}, have the same one, and it is [Unique] now")
+
+// The entries of the rows from `s.Next` on, as many as the round has room for, as a part of their own, or in the index at once where these are all.
+IndexStep | Stopped | IoError | Damaged PartMade(Tx tx, RowIndex x, IndexState s, mut int left) {
+    walk = tx.In(x.Table).Walk(s.Next, Bytes())
+    index = tx.In(x.Name)
+    mut all = List<IndexEntry>()
+    mut next = s.Next
+    mut over = false
+    while left > 0 && !over {
+        row = walk.Next() else {
+            Missing => {
+                over = true
+                continue
+            }
+        }
+        e = x.Had(row.Value, row.Key)
+        if e.Key.Count > index.Rows.MostInKey {
+            return IndexStep(s, Misfit(x.Table, x.Field,
+                "the row with the key {x.Says(row.Key)} takes {e.Key.Count} bytes in the index, where an entry has at most {index.Rows.MostInKey}"))
+        }
+
+        all.Add(e)
+        left = left - e.Key.Count - e.Value.Count - BesideAnEntry()
+        next = row.Key
+        // no key stands between that one and this
+        next.Add(0)
+    }
+
+    sorted = InOrder(all)
+    for i in 0..<sorted.Count {
+        // the key of a row stands behind every value that two may have
+        if i > 0 && sorted[i].Key == sorted[i - 1].Key {
+            return IndexStep(s, TwoRows(x, sorted[i - 1].Value, sorted[i].Value))
+        }
+    }
+
+    // in the order of the rows that are named, and each of these once
+    table = x.Names
+    mut Bytes? found = null
+    for e in sorted {
+        named = e.Named
+        if table == null || named == null || named == found {
+            continue
+        }
+
+        if !IsThere(tx.In(table), named) {
+            row = x.RowOf(e.Key, e.Value, named)
+            return IndexStep(s, Misfit(x.Table, x.Field, "the row with the key {x.Says(row)} names a row of {table} that is not there"))
+        }
+
+        found = named
+    }
+
+    parts = tx.In(SortingName(x.Name))
+    count = PartsIn(parts)
+    if count == 0 && s.Next.Count > 0 {
+        return NotOfABuild("goes on without the parts before it")
+    }
+
+    if over && count == 0 {
+        for e in sorted {
+            index.Put(e.Key, e.Value)
+        }
+
+        return IndexStep(s with { Stage = Stage.Whole, Next = Bytes() }, null)
+    }
+
+    for i in 0..<sorted.Count {
+        parts.Put(PlaceInPart(count, i), EntryBytes(sorted[i]))
+    }
+
+    if !over {
+        return IndexStep(s with { Next = next }, null)
+    }
+
+    // from the first entry of each part on, and each has one, however many the last key counts
+    mut places = List<int>()
+    for i in 0..<count + (sorted.Count > 0 ? 1 : 0) {
+        if !IsThere(parts, PlaceInPart(i, 0)) {
+            return NotOfABuild("has no part {i}")
+        }
+
+        places.Add(0)
+    }
+
+    return IndexStep(s with { Stage = Stage.Merging, Next = PlacesBytes(places) }, null)
+}
+
+// The file says something of the parts of an index that no build of one says.
+Damaged NotOfABuild(string what) => Damaged(-1L, "an index that is under way {what}")
+
+int | Stopped | IoError | Damaged PartsIn(TxRows parts) {
+    last = parts.Walk(Bytes(), Bytes(), true).Next() else {
+        Missing => return 0
+    }
+    return PlaceAt(last.Key, 0) + 1
+}
+
+// the number in the four bytes from `at` on
+int | Damaged PlaceAt(Bytes from, int at) {
+    if at + 4 > from.Count || from[at] > 63 {
+        return Damaged(-1L, "a place in the parts of an index that no build writes")
+    }
+
+    mut n = 0
+    for i in 0..<4 {
+        n = n << 8 | int(from[at + i])
+    }
+
+    return n
+}
+
+// A part on the way through it, and the entry that it has next, before which `Place` of its entries went. No entry and no key of a row takes more than `Most`.
+class PartWalk(BlockWalk Of, int Part, int From, int Most) {
+    pub mut Ahead Next = Ahead(Bytes(), Bytes(), Part)
+    mut int place = From - 1
+
+    pub int Place => place
+
+    // `false` behind its last one
+    pub bool | IoError | Damaged Move() {
+        place = place + 1
+        row = Of.Next() else {
+            Missing => return false
+        }
+        count = row.Value.Count < 2 ? int.MaxValue - 2 : int(row.Value[0]) << 8 | int(row.Value[1])
+        if count + 2 > row.Value.Count {
+            return Damaged(-1L, "an entry of a part that is cut short")
+        }
+
+        if row.Key != PlaceInPart(Part, place) {
+            return NotOfABuild("has a gap in part {Part}, at {place}")
+        }
+
+        if count > Most || row.Value.Count - 2 - count > Most {
+            return NotOfABuild("has an entry in part {Part}, at {place}, that is longer than a key")
+        }
+
+        Next = Ahead(row.Value[2..<2 + count], row.Value[2 + count..<row.Value.Count], Part)
+        return true
+    }
+}
+
+// the entry that a part has next
+data Ahead(Bytes Key, Bytes Value, int Part)
+
+// of two parts with the same entry the first one, which has the rows with the smaller keys
+bool Before(Ahead a, Ahead b) {
+    order = KeyOrder(a.Key, b.Key)
+    return order < 0 || order == 0 && a.Part < b.Part
+}
+
+// What the parts have next, the smallest first: each stands before the two at twice its place.
+class Smallest {
+    mut List<Ahead> all = []
+
+    pub Ahead? First => all.Count == 0 ? null : all[0]
+
+    pub void Add(Ahead p) {
+        mut i = all.Count
+        all.Add(p)
+        while i > 0 && Before(p, all[(i - 1) / 2]) {
+            all[i] = all[(i - 1) / 2]
+            i = (i - 1) / 2
+        }
+
+        all[i] = p
+    }
+
+    // the part of the first one has this one next
+    pub void Then(Ahead p) requires all.Count > 0 {
+        Sink(p)
+    }
+
+    // the part of the first one has none any more
+    pub void Drop() {
+        last = all[all.Count - 1]
+        all.RemoveAt(all.Count - 1)
+        if all.Count > 0 {
+            Sink(last)
+        }
+    }
+
+    // puts this one in the place of the first, and down to where it belongs
+    void Sink(Ahead p) {
+        mut i = 0
+        while 2 * i + 1 < all.Count {
+            mut below = 2 * i + 1
+            if below + 1 < all.Count && Before(all[below + 1], all[below]) {
+                below = below + 1
+            }
+
+            if Before(p, all[below]) {
+                break
+            }
+
+            all[i] = all[below]
+            i = below
+        }
+
+        all[i] = p
+    }
+}
+
+// Puts the smallest entries of all parts behind those that the index has, as many as the round has room for. `s.Next` says how many of each part went.
+IndexStep | Stopped | IoError | Damaged PartsJoined(Tx tx, RowIndex x, IndexState s, mut int left) {
+    parts = tx.In(SortingName(x.Name))
+    index = tx.In(x.Name)
+    mut places = List<int>()
+    mut walks = List<PartWalk>()
+    smallest = Smallest()
+    count = PartsIn(parts)
+    if count == 0 {
+        // where all entries stand in one round, they go into the index at once
+        return NotOfABuild("joins parts, of which the file has none")
+    }
+
+    if s.Next.Count % 4 != 0 || s.Next.Count / 4 != count {
+        return NotOfABuild("counts {s.Next.Count / 4} parts, where the file has {count}")
+    }
+
+    for part in 0..<count {
+        from = PlaceAt(s.Next, 4 * part)
+        // the last key alone says how many parts there are, and one before it can have no entry
+        if !IsThere(parts, PlaceInPart(part, from == 0 ? 0 : from - 1)) {
+            return NotOfABuild(from == 0 ? "has no part {part}" : "goes on at {from} in part {part}, which has fewer")
+        }
+
+        places.Add(from)
+        walk = PartWalk(parts.Walk(PlaceInPart(part, from), PlaceInPart(part + 1, 0)), part, from, index.Rows.MostInKey)
+        walks.Add(walk)
+        if walk.Move() {
+            smallest.Add(walk.Next)
+        }
+    }
+
+    mut last = LastIn(index)
+    mut p = smallest.First
+    while p != null && left > 0 {
+        order = last == null ? 1 : KeyOrder(p.Key, last.Key)
+        if order < 0 {
+            return NotOfABuild("has entries in part {p.Part} that are out of order")
+        }
+
+        if last != null && order == 0 {
+            // what went in stays, and the opening after this one meets the two again
+            return IndexStep(s with { Next = PlacesBytes(places) }, TwoRows(x, last.Value, p.Value))
+        }
+
+        last = Row(p.Key, p.Value)
+        index.Put(p.Key, p.Value)
+        left = left - p.Key.Count - p.Value.Count - BesideAnEntry()
+        walk = walks[p.Part]
+        if walk.Move() {
+            smallest.Then(walk.Next)
+        } else {
+            smallest.Drop()
+        }
+
+        places[p.Part] = walk.Place
+        p = smallest.First
+    }
+
+    if p == null {
+        return IndexStep(s with { Stage = Stage.Emptying, Next = Bytes() }, null)
+    }
+
+    return IndexStep(s with { Next = PlacesBytes(places) }, null)
+}
+
+Bytes PlacesBytes(List<int> places) {
+    mut b = Bytes()
+    for at in places {
+        AddNumber(mut b, ulong(at), 4)
+    }
+
+    return b
+}
+
+// the last entry of the index, which the round before put there, `null` where it has none
+Row? | Stopped | IoError | Damaged LastIn(TxRows index) {
+    return index.Walk(Bytes(), Bytes(), true).Next() else {
+        Missing => return null
+    }
+}

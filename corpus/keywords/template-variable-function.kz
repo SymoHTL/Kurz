@@ -1,0 +1,14 @@
+// expect: error redeclared at 9
+// allow: keywords
+// rules: J7
+
+int held() => 1
+
+// a function of the file is visible in a template, so a variable of the template takes another name, as one of a function does
+keyword keep <int n> {
+    held = n
+    print(held)
+}
+
+keep 2
+print(held())

@@ -1,0 +1,11 @@
+// expect: output
+// | 4
+// | 2
+// rules: Q1
+
+// a word of a clause is a name wherever no clause can stand
+take = [1, 2]
+sum = take.Count + 2
+first = from x in take where x > 1 first
+print(sum)
+print(first)

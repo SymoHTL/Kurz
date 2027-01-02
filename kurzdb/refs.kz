@@ -1,0 +1,134 @@
+// How a row names another one: `Ref<User> Buyer`. The store keeps the row that is named as long as a row names it, and has an index of the rows by each
+// such field, by which `Delete` finds one.
+
+// marks the field of `Ref` that holds the key, so that code for any type knows a `Ref`
+data OfRefAttribute : Attribute
+
+// The key of a row in the table of `V`, of the type that this table has. It stands in a field of a row itself, `Ref<User>? Boss` where there may be none,
+// and is the key wherever it is written.
+pub data Ref<V>([OfRef] V.FieldType<KeyAttribute> Key) {
+    pub static Ref<V> To(V row) {
+        for f in V.Fields {
+            match f.Has<KeyAttribute>() {
+                true => return Ref<V>(f.Get(row))
+                false => { }
+            }
+        }
+
+        throw "a row without its key"
+    }
+
+    pub static Ref<V> To(V.FieldType<KeyAttribute> key) => Ref<V>(key)
+}
+
+// No row has the key that this field names, and nothing of the change was made.
+pub data NoSuchRow(string Field)
+
+// A row of this table names the row in this field, so the row stays, and nothing of the change was made.
+pub data StillUsed(string Table, string Field)
+
+// Whose rows a `Ref` names, and whether these have a text as their key.
+data RefTo(string Table, bool ByText)
+
+// The table whose row a field of the type `P` names, or null where it is no `Ref`. The second value says the type, `P` without its `null`, and is not read.
+RefTo? TableNamed<S, P>(S tables, P? none) {
+    match P.Kind {
+        TypeKind.Data => return TableOfRef(tables, List<P>())
+        else => return null
+    }
+}
+
+RefTo? TableOfRef<S, P>(S tables, List<P> none) {
+    match P.Fields.Count(f => f.Has<OfRefAttribute>()) > 0 {
+        true => return TableOfRows(tables, none)
+        false => return null
+    }
+}
+
+RefTo TableOfRows<S, V>(S tables, List<Ref<V>> none) {
+    const assert(S.Fields.Count(f => f.Is<Table<V.FieldType<KeyAttribute>, V>>()) > 0, "{S} has no table of {V}, whose rows a Ref<{V}> names")
+    const assert(S.Fields.Count(f => f.Is<Table<V.FieldType<KeyAttribute>, V>>()) < 2, "{S} has more than one table of {V}, and a Ref<{V}> does not say whose row it names")
+    for f in S.Fields {
+        match f.Is<Table<V.FieldType<KeyAttribute>, V>>() {
+            true => return RefTo(f.Name, IsText(List<V.FieldType<KeyAttribute>>()))
+            false => { }
+        }
+    }
+
+    throw "a Ref that names a row of no table"
+}
+
+bool IsText<K>(List<K> none) => K.Kind == TypeKind.String
+
+// The key of the row that a value names, as the table of that row has it, or null where the value is no `Ref` or names none.
+Bytes? NamedKey<P>(P value) {
+    match P.Kind {
+        TypeKind.Nullable => {
+            v = value
+            if v == null {
+                return null
+            }
+
+            return NamedKey(v)
+        }
+        TypeKind.Data => return KeyOfRef(value)
+        else => return null
+    }
+}
+
+Bytes? KeyOfRef<P>(P value) {
+    for f in P.Fields {
+        match f.Has<OfRefAttribute>() {
+            true => return KeyBytes(f.Get(value))
+            false => { }
+        }
+    }
+
+    return null
+}
+
+// Holds that no `Ref` stands deeper in a row than in a field of its own, where no index has it: `row` and `of` say which types these are, `P` without its
+// `null`. The build looks into each type that it meets, and as the program runs `depth` ends it at once, since a type may hold itself.
+void HoldRefsIn<V, P>(V? row, P? of, int depth) {
+    if depth > 0 {
+        return
+    }
+
+    match P.Kind {
+        TypeKind.List => HoldNoRefInItems(row, List<P>(), depth)
+        TypeKind.Data => {
+            match P.Fields.Count(f => f.Has<OfRefAttribute>()) > 0 {
+                true => { }
+                false => HoldNoRefInFields(row, of, depth)
+            }
+        }
+        else => { }
+    }
+}
+
+void HoldNoRef<V, P>(V? row, P? of, int depth) {
+    if depth > 0 {
+        return
+    }
+
+    match P.Kind {
+        TypeKind.List => HoldNoRefInItems(row, List<P>(), depth)
+        TypeKind.Data => {
+            const assert(P.Fields.Count(f => f.Has<OfRefAttribute>()) == 0, "{V} has a {P} where the store does not look for it: a Ref is a field of the row of a table, and stands in no other value and in no journal")
+            HoldNoRefInFields(row, of, depth)
+        }
+        else => { }
+    }
+}
+
+void HoldNoRefInItems<V, I>(V? row, List<List<I>> of, int depth) {
+    I? item = null
+    HoldNoRef(row, item, depth + 1)
+}
+
+void HoldNoRefInFields<V, P>(V? row, P? of, int depth) {
+    for f in P.Fields {
+        f.Type? field = null
+        HoldNoRef(row, field, depth + 1)
+    }
+}

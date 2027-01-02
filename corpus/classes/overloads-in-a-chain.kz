@@ -1,0 +1,35 @@
+// expect: output
+// | 12 24
+// | 0 100
+// | 100
+// | 3
+// | 36
+// | 100
+// rules: F12
+
+interface Shape {
+    int Area()
+    int Area(int times)
+}
+
+class Plate(int W, int H) : Shape {
+    pub virtual int Area() => W * H
+    pub virtual int Area(int times) => W * H * times
+    pub string Both() => "{Area()} {Area(2)}"
+}
+
+class Hole() : Plate(0, 0) {
+    pub override int Area(int times) => 50 * times
+    pub int Area(string of) => of.Bytes.Count
+}
+
+int Thrice<T: Shape>(T shape) => shape.Area() * 3
+int Twice<T: Shape>(T shape) => shape.Area(2)
+
+print(Plate(3, 4).Both())
+print(Hole().Both())
+Shape s = Hole()
+print(s.Area(2))
+print(Hole().Area("rim"))
+print(Thrice(Plate(3, 4)))
+print(Twice(Hole()))
