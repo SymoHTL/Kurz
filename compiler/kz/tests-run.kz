@@ -200,10 +200,12 @@ test "the versioned name of a clang anywhere on the path comes before the bare o
         IoError e => throw "{e}"
     }
     check(made == 4)
-    check(FoundAmong(root, "{root}/a:{root}/b", "", false) == "b/clang-23 true; clang-23 and clang on the path")
-    check(FoundAmong(root, "{root}/none::{root}/a", "", false) == "a/clang true; clang-23 and clang on the path")
-    check(FoundAmong(root, "{root}/none:{root}/c", "{root}/p", false) == " false; clang-23 and clang on the path") // its folder is one of Windows alone
-    if HostIsWindows() {
+    if !HostIsWindows() {
+        // on Windows the folder's own path holds the `:` of its drive, at which this search splits
+        check(FoundAmong(root, "{root}/a:{root}/b", "", false) == "b/clang-23 true; clang-23 and clang on the path")
+        check(FoundAmong(root, "{root}/none::{root}/a", "", false) == "a/clang true; clang-23 and clang on the path")
+        check(FoundAmong(root, "{root}/none:{root}/c", "{root}/p", false) == " false; clang-23 and clang on the path") // its folder is one of Windows alone
+    } else {
         check(FoundAmong(root, "{root}/none;{root}/c", "{root}/p", true).StartsWith("c\\clang.exe true; ") || FoundAmong(root, "{root}/none;{root}/c", "{root}/p", true).StartsWith("c/clang.exe true; "))
         check(FoundAmong(root, "{root}/none", "{root}/p", true).Contains(" false; clang-23.exe and clang.exe on the path and in the LLVM installer directory, p\\LLVM\\bin"))
     }
