@@ -120,8 +120,8 @@ int CodeOf(ChildProcess child) {
 }
 
 // The folder under which each run has its own, the one the C# compiler's command takes: `kurz` in `XDG_CACHE_HOME` where that names a path
-// from the root, else in `.cache` of the home directory, on Windows in the folder `LOCALAPPDATA` names; "" with the failure written where the
-// environment names none.
+// from the root, else in `.cache` of the home directory, which `HOME` names or else the user database, on Windows in the folder `LOCALAPPDATA`
+// names; "" with the failure written where none is found.
 string CacheFolder(bool windows) {
     if windows {
         local = EnvironmentText("LOCALAPPDATA")
@@ -138,14 +138,42 @@ string CacheFolder(bool windows) {
         return "{kept}/kurz"
     }
 
-    home = EnvironmentText("HOME")
+    named = EnvironmentText("HOME")
+    home = named == "" ? AccountHome(TextOrNone("/etc/passwd"), AccountIn(TextOrNone("/proc/self/status"))) : named
     if home == "" {
-        Failure("no directory for the command's places", "XDG_CACHE_HOME is not set to an absolute path, and HOME is not set", "set HOME, or XDG_CACHE_HOME to an absolute path")
+        Failure("no directory for the command's places", "XDG_CACHE_HOME is not set to an absolute path, and no home directory is found in HOME or the user database", "set HOME, or XDG_CACHE_HOME to an absolute path")
         return ""
     }
 
     return "{home}/.cache/kurz"
 }
+
+// The number of the account that a process acts as, by what Linux says of the process, the second number of its line `Uid:`; "" where that has none.
+string AccountIn(string status) {
+    for line in status.Split("\n") {
+        fields = line.Split("\t")
+        if fields[0] == "Uid:" && fields.Count > 2 {
+            return fields[2]
+        }
+    }
+
+    return ""
+}
+
+// The home directory that the user database gives an account, the sixth of the fields of its line; "" where it names none.
+string AccountHome(string users, string account) {
+    for line in users.Split("\n") {
+        fields = line.Split(":")
+        if fields.Count == 7 && fields[2] == account {
+            return fields[5]
+        }
+    }
+
+    return ""
+}
+
+// The text of a file, "" where it cannot be read.
+string TextOrNone(string path) => string.FromUtf8Lossy(File.ReadAll(path) else { IoError => Bytes() })
 
 // The value of a variable of the environment, "" where it is not set or no text.
 string EnvironmentText(string name) => Environment.Variable(name) else {

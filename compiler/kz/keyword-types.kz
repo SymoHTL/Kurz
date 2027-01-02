@@ -162,12 +162,56 @@ bool IsUse(Generic g) => g.Of.Id.StartsWith("use ")
 // The keyword of a use, by the function that stands for its slots (UseId).
 string UsedWord(Generic g) => After(g.Of.Id, 4)
 
-// J5: two values that give one type slot two types.
-Fail TwoTypes(int line) => Fail(line, "type-mismatch", "the values of this use give one type slot of its keyword two types (J5, T1)")
+// J5: two values of a use that give its type slot `t` two types.
+Fail TwoTypes(Generic g, string t, Type one, Type other, int line) => Fail(line, "type-mismatch", "the expression slots of this use of `{UsedWord(g)}` give its type slot `{t}` two types, `{Written(one)}` and `{Written(other)}`, where it takes one: give them values of one type (J5)")
+
+// J5: the same of a use whose values stage 1 found to differ, by the first type slot that they give two types, or that one value does in the parts of
+// its own type.
+Fail SlotDiffers(Emit e, Call c, Generic g) {
+    for t in g.Types {
+        mut own = List<Type>()
+        mut clash = Fail(0, "", "")
+        for k in 0..<c.Args.Count {
+            slot = g.Of.Params[k]
+            x = Unmarked(c.Args[k])
+            mut type = NamesType(TypeName(slot.Type), t) ? WeighedType(e, x) : NoType()
+            if IsListLiteral(x) && type == NoType() && NamesType(TypeName(slot.Type), t) {
+                item = ItemsGive(e, x, true, c.Line) else {
+                    Fail f => return f
+                }
+                type = item == NoType() ? item : ItemList(item)
+            }
+
+            if type == NoType() {
+                continue
+            }
+
+            mut alone = Map<string, string>()
+            if !Unify(e, g.Types, mut alone, TypeName(slot.Type), type) && clash.Id == "" {
+                clash = Fail(c.Line, "type-mismatch", "the value of the expression slot `{slot.Id}` of this use of `{UsedWord(g)}` is {Article(type)}, which gives its type slot `{t}` two types in `{Written(slot.Type)}`, where it takes one: give the slot a value whose parts that `{t}` types are of one type (J5)")
+            }
+
+            given = alone[t] ?? ""
+            if given != "" && !HasType(own, KeyType(e, given)) {
+                own.Add(KeyType(e, given))
+            }
+        }
+
+        if own.Count > 1 {
+            return TwoTypes(g, t, own[0], own[1], c.Line)
+        }
+
+        if clash.Id != "" {
+            return clash
+        }
+    }
+
+    return Fail(c.Line, "type-mismatch", "the expression slots of this use of `{UsedWord(g)}` give one of its type slots two types, where it takes one: give them values of one type (J5)")
+}
 
 // J8, T19: the templates with type slots, each read once on its text with a type parameter for every type slot, those before the line, or
 // all that are left where it is 0; `drafted` counts them.
-void | Fail DraftTemplates(Emit e, mut int drafted, int line) {
+void | Fail DraftTemplates(Emit e, mut int drafted, int line, bool recovers) {
     mut at = 0
     for g in e.Generics {
         if !IsTemplate(g.Of) {
@@ -175,7 +219,20 @@ void | Fail DraftTemplates(Emit e, mut int drafted, int line) {
         }
 
         if at >= drafted && (line == 0 || g.Of.Line < line) {
-            Draft(e, g)
+            if recovers {
+                met = e.Wrongs.Count
+                DraftReread(e, g)
+                e.Recovers = 0
+                UseDoubted(e, g.Of, met)
+            } else {
+                Draft(e, g) else {
+                    Fail f => {
+                        e.CountAt["code read"] = 1 // the errors of the code are said beside it (Erring)
+                        return f
+                    }
+                }
+            }
+
             drafted = drafted + 1
         }
 

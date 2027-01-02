@@ -63,6 +63,57 @@ test "clang takes the CPU by the option of its architecture" {
     check(without == "-O2 -lm")
 }
 
+// A CPU as the clang of this machine describes it for Linux.
+NamedCpu Described(string name, bool arm = false) =>
+    CpuNamed(SearchClang().Path, name, arm, arm ? "--target=aarch64-unknown-linux-gnu" : "--target=x86_64-unknown-linux-gnu")
+
+test "a CPU has the classes of the macros that clang defines for it, and the features of its driver only where they are the machine's (R18)" {
+    check(string.Join(" ", Described("x86-64").Classes) == "X86.X86Base X86.Sse X86.Sse2")
+    second = Described("x86-64-v2")
+    check(string.Join(" ", second.Classes) == "X86.X86Base X86.Sse X86.Sse2 X86.Sse3 X86.Ssse3 X86.Sse41 X86.Sse42 X86.Popcnt")
+    check(second.Features.Count == 0)
+    goldmont = Described("goldmont").Classes
+    check(goldmont.Contains("X86.Sha") && goldmont.Contains("X86.Aes") && !goldmont.Contains("X86.Avx"))
+    for unknown in ["pentium9", "cortex-a72"] {
+        check(Described(unknown).Fault.StartsWith("error: clang 23.") && Described(unknown).Fault.Contains(" knows no x86-64 CPU named `{unknown}`\n"))
+    }
+}
+
+test "a build for 64-bit Arm knows the CPUs of its clang that have the baseline alone (R18, section 2, issue K1256)" {
+    unknown = Described("pentium9", true).Fault.Split("\n")
+    check(unknown[0].StartsWith("error: clang 23.") && unknown[0].EndsWith(" knows no 64-bit Arm CPU named `pentium9`"))
+    check(unknown[1] == "  note: `clang --target=aarch64-unknown-linux-gnu --print-supported-cpus` lists the ones it knows" && unknown[2] == "  help: name one of those")
+    check(unknown.Count == 3 && Described("generic", true).Fault == "")
+    check(Described("neoverse-v2", true).Fault == "error: not supported: `neoverse-v2`, a 64-bit Arm CPU with sets beyond the baseline, which no start check reads (R18)\n  help: build without --cpu")
+}
+
+test "each x86-64 CPU that clang knows has only sets that the start check reads (R18)" within 120s {
+    clang = SearchClang().Path
+    target = "--target=x86_64-unknown-linux-gnu"
+    listed = ClangAsked(clang, [target, "--print-supported-cpus"])
+    check(listed.Code == 0)
+    baseline = ClangAsked(clang, [target, "-march=x86-64", "-E", "-dM", "-x", "c", "-"]).Out
+    mut read = 0
+    for line in "{listed.Out}{listed.Error}".Replace("\r\n", "\n").Split("\n") {
+        name = line.StartsWith("\t") ? line.Substring(1, line.Bytes.Count - 1) : ""
+        if name == "" || name.Contains(" ") || name.Contains("\t") {
+            continue
+        }
+
+        asked = ClangAsked(clang, [target, "-march={name}", "-E", "-dM", "-x", "c", "-"])
+        if asked.Code != 0 {
+            continue // a CPU of 32 bits, which a build for x86-64 does not know
+        }
+
+        cpu = CpuFrom(name, false, "", "", asked.Out, baseline)
+        check(cpu.Fault == "")
+        check(name != "x86-64-v4" || cpu.Sets.Contains("__AVX512F__"))
+        read = read + 1
+    }
+
+    check(read >= 70)
+}
+
 test "a test of a class the build's CPU has is a constant, one it lacks reads the word (R18)" {
     rt = BuiltFor(MadeCpu("", UpToSse42()))
     known = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")

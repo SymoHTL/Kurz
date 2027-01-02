@@ -46,7 +46,7 @@ void | Fail EmitFunction(Emit e, Function f) {
     }
 
     if IsTemplate(f) || InStd(e.Files, f.Line) {
-        NamesHidden(e)
+        NamesHidden(e, InStd(e.Files, f.Line))
     }
 
     e.Known = Map<string, int>()
@@ -342,6 +342,7 @@ Value | Fail Chain(Emit e, Call c) {
     at = Find(e, "this")
     line = c.Line
     e.VarAt.Remove("this")
+    e.Chains[""] = ": this(...)"
     f = Constructed(e, c, r, !HasPrimary(r))
     if f.Id.EndsWith(".new 0") {
         Filled(e, c, r, Placement(e, self.Type, self.Ir))
@@ -361,6 +362,7 @@ Value | Fail Chain(Emit e, Call c) {
     }
 
     e.VarAt["this"] = at
+    e.Chains.Remove("")
     return Value(VoidType(), "", false)
 }
 

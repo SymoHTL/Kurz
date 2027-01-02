@@ -7,7 +7,7 @@ namespace Kurz.Compiler.Tests;
 public sealed class SessionTests(Stage1 stage1) : IClassFixture<Stage1>
 {
     /// <summary>The fewest sessions the files hold together: a file that lost its sessions is no clean run.</summary>
-    private const int SessionsFloor = 430;
+    private const int SessionsFloor = 598;
 
     /// <summary>How many processes replay the files beside one another: each start builds and runs a program of its own.</summary>
     private static readonly int Parts = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);

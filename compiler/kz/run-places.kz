@@ -24,7 +24,7 @@ Place | IoError PlaceIn(string root, bool windows) {
     OwnFolder(root, windows)
     folder = "{root}/place-{RandomHex(16)}"
     OwnFolder(folder, windows)
-    match LockedIn(folder) {
+    match LockedIn(folder, windows) {
         File held => return Place(folder, held)
         IoError x => {
             PlaceRemoved(folder, windows)
@@ -42,8 +42,13 @@ void | IoError OwnFolder(string folder, bool windows) {
     Opened(folder, windows)
 }
 
-File | IoError LockedIn(string folder) {
-    held = File.Create("{folder}/{PlaceLock()}")
+File | IoError LockedIn(string folder, bool windows) {
+    path = "{folder}/{PlaceLock()}"
+    held = File.Create(path)
+    if !windows {
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite)
+    }
+
     held.Lock()
     held.Write(PlaceMark().Bytes)
     return held
@@ -99,6 +104,9 @@ bool | IoError Marked(string path) {
 
 // Removes what stands in a place, its lock file last, since a command finds a place by it, and then the folder; where something stays, the lock file does too.
 void PlaceRemoved(string folder, bool windows) {
+    Opened(folder, windows) else {
+        IoError => {} // another account's
+    }
     mut names = List<string>()
     match Directory.List(folder) {
         List<string> found => names = found

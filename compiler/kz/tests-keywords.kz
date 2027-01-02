@@ -243,7 +243,7 @@ test "a name that a template gives to another keyword's name slot is the templat
     // a name slot that it gives on is one it declares, so that the use's name has to be new where it stands
     passed = "{named}keyword passed as <name x> <block body> \{\n    named as x \{\n        body\n    }\n}\n"
     check(Verdict("{passed}passed as q \{\n    print(q)\n}\n") == "ok true")
-    check(ErrorText("{passed}if true \{\n    q = 7\n    passed as q \{\n        print(q)\n    }\n}\n").StartsWith("`q` is declared already where this use of `named` stands, "))
+    check(ErrorText("{passed}if true \{\n    q = 7\n    passed as q \{\n        print(q)\n    }\n}\n").StartsWith("`q` is visible already where this use of `named` stands, and its template declares the slot `v`, "))
 }
 
 test "what a template declares is read from the place of a name: a field of `with`, a write through a pointer, a brace that closed (J7)" {

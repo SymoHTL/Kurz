@@ -181,7 +181,7 @@ test "the texts of static-mismatch in a data type speak of a value and say what 
     check(Said("{a}}\nprint(A(1).M(2))\n") == "`M` is a `static` method of `A`: call it as `A.M(...)` (D16, K19)")
     check(Said("data A(int X) \{\n    static int M() => 1\n}\nprint(A.M())\n").Contains("private to its type"))
     // a class keeps its own words
-    check(Said("class C \{\n    int n = 1\n    pub static int F() => n\n}\nprint(1)\n").Contains("is a member of an instance of `C`"))
+    check(Said("class C \{\n    int n = 1\n    pub static int F() => n\n}\nprint(1)\n") == "a `static` member has no instance: `n` is a field of an instance of `C` (K7, K19)")
     check(Said("class C \{\n    pub static int F() => 1\n}\nprint(C().F())\n").Contains("call it as `C.F(...)` (K7, K19)"))
 }
 

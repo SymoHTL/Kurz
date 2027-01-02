@@ -662,24 +662,19 @@ List<Token> | Fail Lex(Bytes source, int first, int from = 0, Mistakes? told = n
             tokens.Add(number.Token with { Gap = gap, Raw = Spelling(Cut(source, at, number.End)), At = at })
             at = number.End
         } else if (c == 34 && !AtTemplate(tokens)) || (c == 114 && AtRaw(source, at + 1)) {
-            if c == 114 && AtTemplate(tokens) {
-                return Unsupported(line, "a raw literal as a template of an `asm` (R11)")
-            }
-
+            template = c == 114 && AtTemplate(tokens) // R11: its braces name operands, and no character of it is special (L20)
             quoted = LexLiteral(source, at, line) else {
                 Fail f => {
                     at = PastWrong(told, f, source, at, mut line, mut tokens)
                     continue
                 }
             }
-            if quoted.Holes {
+            if template {
+                tokens.Add(Token(Tk.Asm, string.FromUtf8Lossy(TextsOf(quoted)), line, false, false, Spelling(Cut(source, at, quoted.End + 1))))
+            } else if quoted.Holes {
                 tokens.Add(Token(Tk.Template, Cut(source, at, quoted.End + 1), line, false, gap) with { At = at })
             } else {
-                mut text = Bytes()
-                for part in quoted.Parts {
-                    text.AddRange(part.Text)
-                }
-
+                text = TextsOf(quoted)
                 if heading && IsSign(tokens[tokens.Count - 1], "[") {
                     parted.Add(string.FromUtf8Lossy(text))
                 }
@@ -906,7 +901,7 @@ data Quoted(List<Part> Parts, bool Holes, int End, int Lines)
 
 // The string literal whose `"` stands at `at`, read as the C# lexer reads it: a text, each escape read (Escape, L7, L16); a hole
 // from its `{` to the `}` that closes it (HoleEnd, L6); a `}` outside a hole an ordinary character (L7); `"""` opens a block
-// (LexBlock). One that does not end on its line and a byte of control in it are not read.
+// (LexBlock). A byte of control in it is not read.
 Quoted | Fail LexString(Bytes source, int at, int line) {
     n = source.Count
     if AtQuotes(source, at, n) {
@@ -934,7 +929,7 @@ Quoted | Fail LexString(Bytes source, int at, int line) {
             holes = true
             i = hole.End + 1
         } else if d == 10 || d == 92 {
-            return Fail(line, "syntax", "a string literal ends with `\"` on its line; a string over several lines opens with `\"\"\"`")
+            return d == 92 ? Unescaped(line) : Unended(line)
         } else {
             text.Add(d)
             i = i + 1
@@ -942,7 +937,7 @@ Quoted | Fail LexString(Bytes source, int at, int line) {
     }
 
     if i >= n {
-        return Fail(line, "syntax", "a string literal ends with `\"` on its line; a string over several lines opens with `\"\"\"`")
+        return Unended(line)
     }
 
     if text.Count > 0 {
@@ -1013,6 +1008,20 @@ Quoted | Fail LexRaw(Bytes source, int at, int line) {
     }
 
     return Fail(line, "syntax", "a raw literal ends with `{closing}` on its line; a raw string over several lines opens with `r\"\"\"`")
+}
+
+// L7: a string without its closing `"` on its line, and a `\` with nothing behind it on its line.
+Fail Unended(int line) => Fail(line, "syntax", "a string literal ends with `\"` on its line; a string over several lines opens with `\"\"\"`")
+Fail Unescaped(int line) => Fail(line, "unknown-escape", "`\\` is not an escape")
+
+// The bytes of a literal without a hole.
+Bytes TextsOf(Quoted quoted) {
+    mut text = Bytes()
+    for part in quoted.Parts {
+        text.AddRange(part.Text)
+    }
+
+    return text
 }
 
 // Whether three `"` stand at the place, before `stop`.
@@ -1206,7 +1215,7 @@ Esc | Fail LexChar(Bytes source, int at, int line) {
         d = source[i]
         if d == 92 {
             if i + 1 >= n || source[i + 1] == 10 {
-                return Fail(line, "unknown-escape", "a `\\` at the end of a line is not an escape")
+                return Unescaped(line)
             }
 
             escape = Escape(source, i, line)

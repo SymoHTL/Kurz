@@ -175,6 +175,7 @@ void TouchedByArms(List<MatchArm> arms, Touched into) {
 // The names of a use of a keyword and of its code, which stands at other lines than the file's (TellUnknown).
 void TouchedByUse(Expansion x, Touched into) {
     into.Made[HeldUse()] = 1
+    into.Names[DoubtedUse(x.Word)] = 1
     TouchedByCode(x, into)
 }
 
@@ -821,8 +822,55 @@ List<Fail> OnceEach(List<Fail> met) {
     return once
 }
 
-// D16, T19: an error met after a method's signature that was not read, whose call finds no method then.
-Fail Meant(Emit e, Fail f) => f.Id != "" && e.CountAt.ContainsKey(UnreadMethod()) ? Unmethoded(e) : f
+// D16, T19: an error met after a method's signature that was not read, whose call finds no method then; any other with the cases of each union it names
+// in the order the program writes them (InWrittenOrder), and in a template read with parts left out with the words for those (OfSet).
+Fail Meant(Emit e, Fail f) {
+    if f.Id != "" && e.CountAt.ContainsKey(UnreadMethod()) {
+        return Unmethoded(e)
+    }
+
+    return OfSet(e, f.Text.Contains(" | ") ? f with { Text = InWrittenOrder(e, f.Text) } : f)
+}
+
+// D9, O4: the text of an error, which names an unnamed union by its name among the types, whose cases after the first stand in the order of their names
+// (UnionType), with the cases of each in the order that the program writes them in first.
+string InWrittenOrder(Emit e, string text) {
+    mut said = text
+    for u in e.Unions {
+        if u.Name == "" && u.Cases.Count > 2 {
+            mut names = List<string>()
+            for c in u.Cases {
+                names.Add(TypeName(c))
+            }
+
+            first = names[0]
+            names.RemoveAt(0)
+            sorted = Written(UnionOf(u.Key))
+            head = u.Key.StartsWith("({first})|") ? "({first})" : first
+            written = Written(UnionOf("{head}|{string.Join("|", names)}"))
+            said = sorted == written ? said : ReplacedWhole(said, sorted, written)
+        }
+    }
+
+    return said
+}
+
+// The text with `put` in the place of `old` where that stands as a whole type, no part of a longer union's cases or of a longer name.
+string ReplacedWhole(string text, string old, string put) {
+    parts = text.Split(old)
+    mut said = parts[0]
+    for i in 1..<parts.Count {
+        before = said.Bytes
+        after = parts[i].Bytes
+        inside = said.EndsWith("| ") || parts[i].StartsWith(" |") || (before.Count > 0 && IsNameByte(before[before.Count - 1])) ||
+            (after.Count > 0 && (IsNameByte(after[0]) || after[0] == 60))
+        said = "{said}{(inside ? old : put)}{parts[i]}"
+    }
+
+    return said
+}
+
+bool IsNameByte(byte b) => IsLetter(b) || IsDigit(b)
 
 // The state before what failed, with the errors met since.
 void Rewound(Emit e, Emit before, bool said = true) {

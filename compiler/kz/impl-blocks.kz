@@ -152,7 +152,7 @@ Record | Fail FaceAbove(Emit e, Record r) {
 // V10: `unknown-name` for the name of a type that is none a file sees.
 void | Fail KnownType(Emit e, string id, int line) {
     if !e.RecordAt.ContainsKey(id) && !e.EnumAt.ContainsKey(id) && !e.UnionAt.ContainsKey(id) && !e.GenericAt.ContainsKey(id) && !e.Opaque.ContainsKey(id) && !e.Sees.ContainsKey(id) && !e.CAt.ContainsKey(id) {
-        return Fail(line, "unknown-name", "no type `{id}` is visible here (V10)")
+        return Fail(line, "unknown-name", "no type named `{id}` is visible here (V10)")
     }
 }
 

@@ -1,0 +1,478 @@
+// What the files of the repository promise each other, in code that no program runs: tables that have to name the same things in two files, texts that stand
+// twice, numbers that may stand once. They are read from the folder the tests start in, the root of the repository, as `compiler/programs/` is.
+
+string TreeText(string path) => string.FromUtf8Lossy(RepositoryFile(path))
+
+List<string> TreeLines(string path) => TreeText(path).Split("\n")
+
+// The code of a function that a file declares at the start of a line, with the `//` comments cut off and each run of white space as one blank; "" where
+// the file declares none.
+string CodeOf(string text, string function) {
+    lines = text.Split("\n")
+    mut code = List<string>()
+    mut inside = false
+    for line in lines {
+        if inside && line == "}" {
+            return string.Join(" ", code)
+        }
+
+        if inside {
+            words = from w in line.Split("//")[0].Split(" ") where w != "" select w
+            code.AddRange(words)
+        }
+
+        inside = inside || (!line.StartsWith(" ") && !line.StartsWith("//") && line.EndsWith("\{") && line.Contains(" {function}("))
+    }
+
+    return ""
+}
+
+// The arms `    "NAME" => ...` or `    NAME => ...` of the function of a file whose first line starts so, without their blanks; the last, `else`, is none.
+List<string> ArmsOf(string path, string start) {
+    mut arms = List<string>()
+    mut inside = false
+    for line in TreeLines(path) {
+        if inside && line == "}" {
+            return arms
+        }
+
+        if inside && !line.Trim().StartsWith("else => ") {
+            arms.Add(line.Trim())
+        }
+
+        inside = inside || line.StartsWith(start)
+    }
+
+    return arms
+}
+
+test "the code of a function is its text without comments, one blank between two words" {
+    text = "// int F() \{\nint F() \{\n    a = 1 // b = 2\n\n    c  = 3\n}\npub long G(int n) \{\n    return n\n}\n"
+    check(CodeOf(text, "F") == "a = 1 c = 3")
+    check(CodeOf(text, "G") == "return n")
+    check(CodeOf(text, "H") == "")
+}
+
+test "the sockets of both systems and a call without a bound have one default of 5 seconds (S9, U36)" {
+    for path in ["runtime/linux/linux.kz", "runtime/windows/windows.kz"] {
+        bounds = from l in TreeLines(path) where l.StartsWith("pub long DefaultBound()") select l
+        check(bounds == ["pub long DefaultBound() => 5000000000"])
+    }
+    check(TreeText("runtime/common/runtime.kz").Contains("own = Due(now, sys.DefaultBound())"))
+}
+
+// A type of another package that derives from a `closed` type would have to be refused; `std/` is the one package beside a program, and no check of it is built.
+test "no type of the library is closed (K21)" {
+    types = from l in TreeLines("std/std.kz") where l.StartsWith("pub ") && (l.Contains(" interface ") || l.Contains(" class ") || l.Contains(" data ") || l.Contains(" union ")) select l
+    check(types.Count > 30)
+    check((from l in TreeLines("std/std.kz") where l.StartsWith("closed ") || l.StartsWith("pub closed ") select l) == List<string>())
+}
+
+test "each name that every file sees without the library's is a `pub` type of it, and stands once (W1)" {
+    names = from a in ArmsOf("compiler/kz/prelude.kz", "bool InPrelude(") select a.Split("\"")[1]
+    check(names.Count > 30)
+    lines = from l in TreeLines("std/std.kz") where l.StartsWith("pub ") select l
+    for name in names {
+        check((from n in names where n == name select n).Count == 1)
+        found = from l in lines where (from k in ["interface", "class", "data", "union", "enum", "actor", "flags"] any l.Contains(" {k} {name}(") || l.Contains(" {k} {name}<") || l.EndsWith(" {k} {name}") || l.Contains(" {k} {name} ")) select l
+        check(found.Count > 0)
+    }
+}
+
+// The names that a comment of the library gives are read with the calls. A call of a function without a line there counts as one that reaches outside, and an instance made through it as no pure code.
+test "the calls of the runtime that the library makes are the ones whose reach is known (F19)" {
+    mut called = Map<string, int>()
+    for m in Regex.New(r"\bsys\.([A-Z]\w*)").Matches(TreeText("std/std.kz")) {
+        called[m.Group(1)?.Value ?? ""] = 1
+    }
+    check(called.Count >= 5)
+    for name, n in called {
+        check("{name} {PureOfTheRuntime(name)}" != "{name} calls `{name}` of the runtime")
+    }
+
+    known = TreeText("compiler/kz/pure-calls.kz").Split("string PureOfTheRuntime(")[1].Split("\n}\n")[0]
+    quoted = known.Split("\"")
+    mut named = List<string>()
+    for i in 0..<quoted.Count {
+        if i % 2 == 1 && quoted[i].Bytes.Count > 0 && !quoted[i].Contains(" ") {
+            named.Add(quoted[i])
+        }
+    }
+    check(named.Count >= 15)
+    check((from n in named where !called.ContainsKey(n) select n) == List<string>())
+}
+
+// LLVM puts a function in line at its sole caller, and one scan of two callers would stay a call with its results in memory.
+test "the scan of a `float` is the scan of a `double` under its own name (X7)" {
+    text = TreeText("std/std.kz")
+    scans = from name in ["ScanFloating", "ScanFloatingFloat"] select text.Split("\nint {name}(")[1].Split("\n}\n")[0]
+    check(scans[0].Bytes.Count > 4000)
+    check(scans[0] == scans[1])
+}
+
+// A wait for the lock of a reader and Windows' answer to a lock that another opening holds were both -4104 once: on Linux nothing showed it.
+test "no two results that a function of the runtime names are one number on a system (S22, S32)" {
+    for system in ["linux", "windows"] {
+        mut names = Map<string, string>()
+        mut twice = List<string>()
+        for path in ["runtime/common/runtime.kz", "runtime/{system}/{system}.kz"] {
+            for m in Regex.New(r"(?m)^(?:pub )?(?:long|int) (\w+)\(\) => (-\d+)$").Matches(TreeText(path)) {
+                name = m.Group(1)?.Value ?? ""
+                number = m.Group(2)?.Value ?? ""
+                if names.ContainsKey(number) {
+                    twice.Add("{name} and {names[number] ?? ""}: {number}")
+                }
+                names[number] = name
+            }
+        }
+        check(twice == List<string>())
+        mut held = List<string>()
+        for number, name in names {
+            held.Add(name)
+        }
+        for name in ["ReaderLooped", "DeadlineCut", "JobUnmade", "LockHeld"] {
+            check((from n in held any n == name))
+        }
+    }
+}
+
+// The table of Rust 1.82's `decode_error_kind` for Windows, each code of `winerror.h` and `winsock2.h`, and from 4096 on the numbers of the runtime.
+test "a code of Windows has the kind that Rust gives it, and every other one is `Other` (S1)" {
+    kinds = """
+        PermissionDenied 5 10013
+        AlreadyExists 80 183
+        BrokenPipe 109 232
+        NotFound 2 3 15 53 67
+        InvalidFilename 123 161 206
+        InvalidInput 87 10022 4097
+        OutOfMemory 8 14
+        TimedOut 121 258 594 995 1053 1121 1460 5910 7012 7040 8014 8226 9705 13805 15402 15403 10060 4100
+        Unsupported 120 4106 4107
+        HostUnreachable 1232 10065
+        NetworkUnreachable 1231 10051
+        NetworkDown 10050
+        NotADirectory 267
+        IsADirectory 336
+        DirectoryNotEmpty 145
+        ReadOnlyFilesystem 19
+        StorageFull 39 112
+        NotSeekable 132
+        FilesystemQuotaExceeded 1295
+        FileTooLarge 223
+        ResourceBusy 170
+        Deadlock 1131
+        CrossesDevices 17
+        TooManyLinks 1142
+        AddressInUse 10048
+        AddressNotAvailable 10049
+        ConnectionAborted 10053
+        ConnectionRefused 10061
+        ConnectionReset 10054
+        NotConnected 10057
+        WouldBlock 10035 4104
+        InvalidData 4096
+        """
+    mut told = List<string>()
+    for line in kinds.Trim().Split("\n") {
+        words = line.Trim().Split(" ")
+        for i in 1..<words.Count {
+            told.Add("{words[i]} => IoKind.{words[0]}")
+        }
+    }
+    told.Sort()
+    mut arms = ArmsOf("runtime/windows/windows.kz", "pub IoKind ErrorKind(long failure) => match -failure \{")
+    arms.Sort()
+    check(arms == told)
+    check(TreeText("runtime/windows/windows.kz").Split("pub IoKind ErrorKind(long failure)")[1].Split("\n}\n")[0].EndsWith("\n    else => IoKind.Other"))
+}
+
+test "the compiler holds each file of the runtime and of the library as it stands in the repository (S43)" {
+    mut held = Map<string, int>()
+    for m in Machines() {
+        for file in RuntimeFiles(m.To) {
+            held[file.Path] = 1
+            check((file.Own == "std" ? StdHeld() : file.Text) == RepositoryFile(file.Path)) // the runtime is built without the numbered form (H15)
+        }
+    }
+
+    mut stand = List<string>()
+    for root in ["runtime", "std"] {
+        for path in TreeFiles(root) {
+            check(held.ContainsKey(path))
+            stand.Add(path)
+        }
+    }
+    check(stand.Count == held.Count && held.Count == 8)
+}
+
+// The files in a folder and in those inside it, by their paths.
+List<string> TreeFiles(string folder) {
+    mut found = List<string>()
+    names = Directory.List(folder) else {
+        IoError e => throw "{folder} cannot be read from the root of the repository: {e}"
+    }
+    for name in names {
+        path = "{folder}/{name}"
+        if (File.Kind(path) else { IoError => FileKind.Other }) == FileKind.Directory {
+            found.AddRange(TreeFiles(path))
+        } else {
+            found.Add(path)
+        }
+    }
+
+    return found
+}
+
+// One act of the runtime that another thread may not see half done: the function, the take, the act and the end of the hold, in this order.
+data HeldAct(string Function, string Take, string Act, string End)
+
+// The ones of a list whose act does not stand between the take and the end.
+List<string> Unheld(List<HeldAct> acts) {
+    text = TreeText("runtime/common/runtime.kz")
+    mut wrong = List<string>()
+    for a in acts {
+        code = CodeOf(text, a.Function)
+        taken = code.IndexOf(a.Take) ?? -1
+        at = code.IndexOf(a.Act) ?? -1
+        ended = taken < 0 ? -1 : (code.Substring(taken, code.Bytes.Count - taken).IndexOf(a.End) ?? -1)
+        if taken < 0 || at <= taken || ended < 0 || taken + ended <= at {
+            wrong.Add("`{a.Function}` holds no `{a.Act}` between `{a.Take}` and `{a.End}`")
+        }
+    }
+
+    return wrong
+}
+
+// The end of a supervisor ends its child or clears the child's policy and supervisor, and a block's decision restarts or ends the child.
+test "each act of one actor on another stands between the hold of the other and its end (section 6)" {
+    check(Unheld([
+        HeldAct("EndChildren", "HeldAlone(at)", "EndActor(at)", "LetGo(at, false)"),
+        HeldAct("EndChildren", "HeldAlone(at)", "*Ptr<byte*>(at - 80) = null", "LetGo(at, false)"),
+        HeldAct("EndChildren", "HeldAlone(at)", "*Ptr<byte*>(at - 72) = null", "LetGo(at, false)"),
+        HeldAct("Decided", "HeldAlone(child)", "Pause(child)", "LetGo(child, false)"),
+        HeldAct("Decided", "HeldAlone(child)", "EndActor(child)", "LetGo(child, false)"),
+    ]) == List<string>())
+    check(Unheld([HeldAct("Decided", "LetGo(child, false)", "Pause(child)", "HeldAlone(child)")]).Count == 1)
+}
+
+// The table of slots, the queue of the pauses, the blocks that the wait of the top-level code runs, and the streams of `print` and of the log.
+test "each word that the threads share is read and written under its lock (section 6)" {
+    check(Unheld([
+        HeldAct("LineOut", "StreamLock(fd)", "StreamSoon(fd, buffer + done, total - done)", "StreamUnlock(fd)"),
+        HeldAct("LineOut", "StreamLock(fd)", "sys.WriteWaiting(fd, buffer + done, total - done)", "StreamUnlock(fd)"),
+        HeldAct("LogSpanned", "StreamLock(2)", "sys.Write(2, logBuffer + done, n - done)", "StreamUnlock(2)"),
+        HeldAct("LogSpanned", "StreamLock(2)", "LogsOut(false, LogsRound())", "StreamUnlock(2)"),
+        HeldAct("LogsRun", "StreamLock(2)", "LogsTaken(logs)", "StreamUnlock(2)"),
+        HeldAct("LogsRun", "StreamLock(2)", "AtomicInt.FromPtr(StreamPart(2)).Store(1, MemoryOrder.Relaxed)", "StreamUnlock(2)"),
+        HeldAct("LogsAsleep", "StreamLock(2)", "LogsTaken(logs)", "StreamUnlock(2)"),
+        HeldAct("LogsWoken", "StreamLock(2)", "LogsOut(false, LogsRound())", "StreamUnlock(2)"),
+        HeldAct("LogsBefore", "StreamLock(2)", "LogsOut(asks, round)", "StreamUnlock(2)"),
+        HeldAct("SlotsUsed", "Lock(SlotLock())", "used = slotsUsed", "Unlock(SlotLock())"),
+        HeldAct("SlotTake", "Lock(SlotLock())", "mut long index = slotFree", "Unlock(SlotLock())"),
+        HeldAct("SlotFree", "Lock(SlotLock())", "slotFree = index", "Unlock(SlotLock())"),
+        HeldAct("Pause", "Lock(PauseLock())", "paused = state", "Unlock(PauseLock())"),
+        HeldAct("Unpause", "Lock(PauseLock())", "paused = after", "Unlock(PauseLock())"),
+        HeldAct("PauseDue", "Lock(PauseLock())", "due = *Ptr<long>(*Ptr<byte*>(paused - 80) + 32)", "Unlock(PauseLock())"),
+        HeldAct("PauseEnded", "Lock(PauseLock())", "paused = *Ptr<byte*>(*Ptr<byte*>(paused - 80) + 40)", "Unlock(PauseLock())"),
+        HeldAct("Post", "Lock(RootLock())", "Append(rootBlocks, message)", "Unlock(RootLock())"),
+        HeldAct("RootTaken", "Lock(RootLock())", "message = Taken(rootBlocks)", "Unlock(RootLock())"),
+    ]) == List<string>())
+}
+
+// An operation that LLVM writes as a call of a function no IR declares would end a program for another machine in an undefined name of the linker.
+test "each operation on real numbers that the compiler writes has its C function in the link for another machine (section 2, T44)" {
+    mut written = Map<string, int>()
+    files = from f in TreeFiles("compiler/kz") where f.EndsWith(".kz") && !f.Contains("/tests") select f
+    check(files.Count > 20)
+    for path in files {
+        for m in Regex.New(r"@llvm\.[a-z0-9.]+\.(?:f16|f32|f64)\(").Matches(TreeText(path)) {
+            written[m.Value] = 1
+        }
+    }
+    mut names = List<string>()
+    for name, one in written {
+        names.Add(name)
+    }
+    names.Sort()
+    check(names == ["@llvm.fma.f64(", "@llvm.rint.f64(", "@llvm.trunc.f64("])
+
+    // those of the functions on a `double` or a `float` that are one operation, without the ones that LLVM writes as instructions on both processors
+    mut called = ["fmod", "fmodf"]
+    for m in Regex.New("\"([a-z]+)\"").Matches(string.Join("\n", ArmsOf("compiler/kz/math.kz", "string MathOperation("))) {
+        operation = m.Group(1)?.Value ?? ""
+        if !(from i in ["copysign", "fabs", "maximum", "minimum", "sqrt"] any i == operation) {
+            called.Add(operation)
+            called.Add("{operation}f")
+        }
+    }
+    called.Sort()
+    quoted = from c in called select "\"{c}\""
+    check(called.Count == 12)
+    check(TreeText("compiler/kz/cross.kz").Contains("for name in [{string.Join(", ", quoted)}]"))
+}
+
+// The functions that a file declares at the start of a line and whose own code has a `throw`, in their order.
+List<string> Throwing(string path) {
+    mut names = List<string>()
+    mut last = ""
+    for line in TreeLines(path) {
+        code = line.Split("//")[0]
+        if !line.StartsWith(" ") && !line.StartsWith("//") && code.Contains("(") {
+            words = code.Split("(")[0].Split(" ")
+            last = words.Count > 1 ? words[words.Count - 1] : "" // a type's line has a word before its name too, and a method's stands further in
+            if code.StartsWith("pub class ") || code.StartsWith("class ") || code.StartsWith("pub data ") || code.StartsWith("data ") {
+                last = ""
+            }
+        } else if line != "" && !line.StartsWith(" ") && !line.StartsWith("}") && !line.StartsWith("//") {
+            last = ""
+        }
+
+        if last != "" && code.Contains(" throw ") && !names.Contains(last) {
+            names.Add(last)
+        }
+    }
+
+    return names
+}
+
+test "the functions of the library that throw by themselves are the ones named here, and the runtime throws and calls none of them (U30, W1)" {
+    // the module calls such a function by its name, so the sets have a line of its own for it: a further one here is a throw that no `Reason` holds
+    throws = Throwing("std/std.kz")
+    check(throws == ["SecureBytes", "GcmTakes", "RegexChecked", "RuntimeErrorOf", "Deeper", "BenchBegun"]) // `Deeper` in the numbered form (H15)
+    for path in TreeFiles("runtime") {
+        mut text = List<string>()
+        for line in TreeLines(path) {
+            pieces = line.Split("//")[0].Split("\"")
+            for i in 0..<pieces.Count {
+                if i % 2 == 0 {
+                    text.Add(pieces[i])
+                }
+            }
+        }
+
+        code = " {string.Join(" ", text)} "
+        check(!code.Contains(" throw "))
+        for name in throws {
+            check(!code.Contains("std.{name}("))
+        }
+    }
+}
+
+// `divide-by-zero` as the name of a kind, `DivideByZero`.
+string KindOf(string id) => string.Join("", from w in id.Split("-") select "{w.Substring(0, 1).ToUpper()}{w.Substring(1, w.Bytes.Count - 1)}")
+
+test "the runtime's error has a kind for each row of the table of run-time errors (U30)" {
+    mut ids = List<string>()
+    mut inside = false
+    for line in TreeLines("reference/12-errors.md") {
+        if line.StartsWith("## ") {
+            inside = line == "## Run-time errors"
+        } else if inside && line.StartsWith("| `") && !line.StartsWith("| `thrown`") {
+            ids.Add(line.Split("`")[1])
+        }
+    }
+
+    ids.AddRange(["invalid-argument", "unknown-name"]) // two that an API's own failure has
+    library = TreeText("std/std.kz")
+    declared = library.Split("pub enum RuntimeKind \{\n")[1].Split("\n}")[0]
+    kinds = from w in declared.Replace("\n", " ").Replace(",", " ").Split(" ") where w != "" select w
+    check(kinds == (from id in ids select KindOf(id)))
+    check(library.Contains("\npub data RuntimeError(RuntimeKind Kind, string Detail)"))
+    told = from a in library.Split("RuntimeKind.") where a.Contains("\n") select a
+    check(told.Count >= ids.Count)
+    for id in ids {
+        check(library.Contains("\"{id}\" => RuntimeKind.{KindOf(id)}\n"))
+    }
+}
+
+test "the library lets go of a secret at these places (H8)" {
+    mut at = ""
+    mut places = List<string>()
+    for line in TreeLines("std/std.kz") {
+        if line.StartsWith("//") || line.Trim().StartsWith("//") {
+            continue
+        }
+
+        if !line.StartsWith(" ") && line.Contains("(") {
+            words = line.Split("(")[0].Split(" ")
+            at = words[words.Count - 1]
+        }
+
+        if line.Contains(".Declassify()") {
+            places.Add(at)
+        }
+    }
+
+    check(string.Join(" ", places) == "Crc32Folded HmacFinish HmacVerifySha256 FixedTimeEqual GcmEncrypted GcmEncrypted GcmEncrypted GcmDecrypted GcmDecrypted HexDecodeHidden")
+}
+
+// The functions that a file declares for the others, each by its name: the types of its parameters and its result, "" before the first of a name.
+Map<string, string> Signatures(List<string> paths) {
+    mut all = Map<string, string>()
+    for path in paths {
+        for line in TreeLines(path) {
+            if !line.StartsWith("pub ") || !line.Contains("(") || line.StartsWith("pub data ") || line.StartsWith("pub class ") {
+                continue
+            }
+
+            words = line.Split("(")[0].Split(" ")
+            name = words[words.Count - 1]
+            listed = After(line.Split(")")[0], line.Split("(")[0].Bytes.Count + 1)
+            types = from p in listed.Split(", ") select string.Join(" ", p.Split(" ")[0..<p.Split(" ").Count - 1])
+            all[name] = "{all[name] ?? ""}{string.Join(" ", words[1..<words.Count - 1])} {name}({string.Join(", ", types)}); "
+        }
+    }
+
+    return all
+}
+
+// The names behind `sys.` in the code of a file, each once.
+List<string> AskedOfSystem(string path) {
+    mut names = Map<string, int>()
+    for line in TreeLines(path) {
+        parts = line.Split("//")[0].Split("sys.")
+        for i in 1..<parts.Count {
+            if !parts[i - 1].EndsWith("\"") && parts[i].Contains("(") {
+                names[parts[i].Split("(")[0]] = 1
+            }
+        }
+    }
+
+    return from n in (from name, one in names select name) order by n select n
+}
+
+test "each function of the system that the runtime and the library call has the same parameters and the same result on the four machines (section 2)" {
+    mut machines = Map<string, Map<string, string>>()
+    for system in ["linux", "windows"] {
+        for processor in ["x86-64", "arm64"] {
+            machines["{system}/{processor}"] = Signatures(["runtime/{system}/{system}.kz", "runtime/{system}/{processor}/{processor}.kz"])
+        }
+    }
+
+    mut asked = AskedOfSystem("runtime/common/runtime.kz")
+    asked.AddRange(AskedOfSystem("std/std.kz"))
+    check(asked.Count >= 97)
+    for name in asked {
+        first = (machines["linux/x86-64"] ?? Map<string, string>())[name] ?? "none"
+        for machine, declared in machines {
+            check("{machine}: {declared[name] ?? ""}" == "{machine}: {first}")
+        }
+    }
+}
+
+test "a declaration of a name that the library has is told the kind of type that the library makes it (W1, V9)" {
+    mut told = 0
+    for line in TreeLines("std/std.kz") {
+        words = line.Split(" ")
+        if words.Count > 2 && words[0] == "pub" && Has(["class", "enum", "data"], words[1]) {
+            id = words[2].Split("(")[0].Split("<")[0]
+            if InPrelude(id) {
+                told = told + 1
+                kind = words[1] == "class" ? "a class" : words[1] == "enum" ? "an enum" : "a data type"
+                check(SeenAlready(id) == "`{id}` is {kind} of `std/` every file sees, declared before the file's own types (W1, V9)")
+            }
+        }
+    }
+
+    check(told >= 37)
+}

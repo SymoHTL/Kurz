@@ -582,7 +582,7 @@ Function | Fail Overload(Emit e, Call c) {
             Fail x => {
                 g = e.Generics[e.GenericAt[key] ?? 0]
                 unmet.Add(UnmetBy(e, g.Of, g.Types, 0, x))
-                if x.Id == "" || (x.Id == "syntax" && !written) {
+                if (x.Id == "" && !IsPastLimit(x)) || (x.Id == "syntax" && !written) {
                     ArgumentErrors(e, c.Args) // an argument's own error is the call's before any function is left out
                     return Unsupported(c.Line, "a call of a name a generic function has beside others, which stage 1 does not weigh (F13)")
                 }
@@ -1704,7 +1704,7 @@ List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int 
     }
 
     shared = SharedBy(e, given, found.Places, f.Params)
-
+    mut moved = List<Value>()
     for k in 0..<given.Count {
         p = f.Params[found.Places[k]]
         mut operand = given[k]
@@ -1764,7 +1764,8 @@ List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int 
 
             // the callee owns its count (ParameterKind), but an actor's, whose argument the statement holds as a message does (U11)
             if !IsLate(value) && !RunsByMessage(e, f) {
-                value = Owned(e, value)
+                value = Loose(e, Owned(e, value)) // until the call, since an argument behind this one may leave the function
+                moved.Add(value)
             }
         }
 
@@ -1797,6 +1798,7 @@ List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int 
         placed[k] = "{Passed(e, f, p.Type)} {converted.Ir}"
     }
 
+    TakenOver(e, moved)
     within = Grounds((on != null || lies != null || routes.Count > 0) && LeadsBack(e, f), List<Value>())
     if on != null {
         placed[0] = "ptr {ReceivedAt(e, on, line, within)}"

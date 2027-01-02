@@ -1,8 +1,11 @@
 // The programs of the C# tests, held against this compiler: `compiler/programs/NN.txt` holds one program under the other, and before each the line
 // `//// KURZ` or `//// KURZ | kz: OWN`: KURZ the errors of the C# compiler, `LINE ID` each, or `ok`, and OWN what this compiler says where that is
 // something else, `LINE not supported` for a form it does not read. The C# suite holds KURZ (ProgramTests), the tests here hold OWN, for equality in
-// both directions, so that a program this compiler learns to read turns its line red too.
-data GatheredProgram(int Line, string Kurz, string Own, string Text)
+// both directions, so that a program this compiler learns to read turns its line red too. The lines behind `//// head` are no program: they stand before
+// each one behind them, up to the next `//// head`, so that many programs of one test have them once, and its errors count their lines too.
+data GatheredProgram(int Line, string Kurz, string Own, string Text, string Head = "")
+
+bool IsHead(GatheredProgram p) => p.Kurz == "head"
 
 string ProgramMark() => "//// "
 
@@ -11,13 +14,20 @@ List<GatheredProgram> GatheredIn(string file) {
     mut programs = List<GatheredProgram>()
     mut text = List<string>()
     mut said = ""
+    mut head = ""
     mut first = 0
     lines = file.Split("\n")
     for i in 0..<lines.Count {
         if lines[i].StartsWith(ProgramMark()) || i == lines.Count - 1 {
             if first > 0 {
                 parts = said.Split(" | kz: ")
-                programs.Add(GatheredProgram(first, parts[0], parts[parts.Count - 1], "{string.Join("\n", text)}\n"))
+                whole = text.Count == 0 ? "" : "{string.Join("\n", text)}\n"
+                if parts[0] == "head" {
+                    head = whole
+                    programs.Add(GatheredProgram(first, "head", "head", whole))
+                } else {
+                    programs.Add(GatheredProgram(first, parts[0], parts[parts.Count - 1], whole, head))
+                }
             }
 
             said = lines[i].Replace(ProgramMark(), "")
@@ -87,8 +97,8 @@ string Parted(string name) {
     mut count = 0
     mut crashed = false
     for p in GatheredIn(string.FromUtf8Lossy(RepositoryFile(path))) {
-        own = OwnErrors(reader, p.Text)
-        anew.Add(GatheredProgram(p.Line, p.Kurz, own, p.Text))
+        own = IsHead(p) ? p.Own : OwnErrors(reader, "{p.Head}{p.Text}")
+        anew.Add(p with { Own = own })
         crashed = crashed || own.StartsWith("a crash: ")
         if own != p.Own {
             count = count + 1
@@ -106,7 +116,7 @@ string Parted(string name) {
         return ""
     }
 
-    shown = "{string.Join("\n", told)}\n{count} of {anew.Count}"
+    shown = "{string.Join("\n", told)}\n{count} of {(from p in anew where !IsHead(p) count)}"
     if crashed || EnvironmentText("KURZ_PROGRAMS") != "write" {
         return "{shown}; KURZ_PROGRAMS=write in the environment writes the lines anew, where no program crashes the compiler (compiler/README.md)"
     }
@@ -124,6 +134,10 @@ test "a file of programs is read and written back, with the errors of each compi
     check(programs[0] == GatheredProgram(2, "ok", "ok", "print(1)\n") && programs[1] == GatheredProgram(4, "1 type-mismatch", "1 type-mismatch", "int n = \"a\"\n\nprint(n)\n"))
     check(programs[2] == GatheredProgram(8, "2 syntax", "2 not supported", "\nx\n"))
     check(GatheredIn("").Count == 0)
+    headed = "//// head\nx = 1\n//// ok\nprint(x)\n//// 2 unknown-name\nprint(y)\n//// head\n//// ok\nprint(2)\n"
+    behind = GatheredIn(headed)
+    check(GatheredText(behind) == headed && (from p in behind where !IsHead(p) count) == 3)
+    check(behind[2] == GatheredProgram(6, "2 unknown-name", "2 unknown-name", "print(y)\n", "x = 1\n") && behind[4].Head == "")
 }
 
 test "every error of a program beside the library is told (issue 31)" {
@@ -180,4 +194,24 @@ test "the programs of 11 have the errors their lines name (issue 31)" {
 
 test "the programs of 12 have the errors their lines name (issue 31)" {
     check(Parted("12") == "")
+}
+
+test "the programs of 13 have the errors their lines name (issue 31)" {
+    check(Parted("13") == "")
+}
+
+test "the programs of 14 have the errors their lines name (issue 31)" {
+    check(Parted("14") == "")
+}
+
+test "the programs of 15 have the errors their lines name (issue 31)" {
+    check(Parted("15") == "")
+}
+
+test "the programs of 16 have the errors their lines name (issue 31)" {
+    check(Parted("16") == "")
+}
+
+test "the programs of 17 have the errors their lines name (issue 31)" {
+    check(Parted("17") == "")
 }

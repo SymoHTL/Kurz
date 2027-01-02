@@ -85,3 +85,28 @@ test "the first line that differs is told, a line that is missing among them" {
     check(FirstOther(["| a", "| b"], ["| a", "| c"]) == "said | b\n    seen | c")
     check(FirstOther(["| a"], ["| a", "? 1"]) == "said (no line)\n    seen ? 1")
 }
+
+test "a line for a shell makes what no file of a session can be, and one that does not end with 0 is said" {
+    if HostIsWindows() {
+        return // the sessions are replayed on Linux
+    }
+
+    root = PlacesFolder("sessions")
+    lines = ["-- a/b.txt", "x", "% ln -s b.txt a/c && printf '1\\n2\\n' > a/b.txt && git init -q && mkfifo a/pipe", "$ kurz a/c", "% exit 3", "$ sh \"$KURZ a/b.txt; exit 4\""]
+    shown = Replayed(["/bin/cat"], "{root}/one", SessionText(1, "one", lines)) else {
+        IoError e => ["{e}"]
+    }
+    // a line of several words is refused and not run by its last one, which no recorded answer can hold
+    unquoted = Replayed(["/bin/cat"], "{root}/two", SessionText(1, "two", ["-- b.txt", "x", "$ sh echo a", "| a", "$ sh", "$ A=1 sh 'exit 3'"])) else {
+        IoError e => ["{e}"]
+    }
+    refused = "NOT RUN: the line behind `sh` is one word, in quotes where it has spaces"
+    check(unquoted == ["-- b.txt", "x", "$ sh echo a", refused, "$ sh", refused, "$ A=1 sh 'exit 3'", refused])
+    FolderGone(root, false)
+    check(shown.Count == 12)
+    check(shown[0..<6] == ["-- a/b.txt", "x", lines[2], "$ kurz a/c", "| 1", "| 2"])
+    check(shown[6] == "% exit 3" && shown[7].StartsWith("NOT PREPARED: ") && shown[8] == lines[5])
+    check(shown[9..<12] == ["| 1", "| 2", "? 4"])
+    check(ShellWords(["/a b/kurz", "it's"]) == "'/a b/kurz' 'it'\\''s'")
+    check(ShellLine("$KURZ run a.kz; echo $KURZ_LOG $KURZ2; $KURZ", ["/a b/kurz"]) == "'/a b/kurz' run a.kz; echo $KURZ_LOG $KURZ2; '/a b/kurz'")
+}

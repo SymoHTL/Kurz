@@ -426,7 +426,7 @@ Expr? InstanceBefore(Emit e, Expr way) => match way {
 // instance `from` is read from another instance: a field of an instance and a `mut` parameter by any code, another `mut` variable by code that
 // can change it (MayChange), and a variable without `mut` and `this` by none.
 bool InstanceMoves(Emit e, Expr from, Call m) {
-    root = RootName(from)
+    root = RootName(FromThis(e, from)) // `this`, which the caller's place is, for a field that a method of a `data` type names alone
     at = Find(e, root)
     through = InstanceOnWay(e, from)
     if !through && at >= 0 && !e.Vars[at].Mut {
@@ -860,7 +860,7 @@ void | Fail AssignInto(Emit e, Expr place, Expr given, int line) {
     kept = ValueHeld(e, value, given, type, LineOf(given), line)
     WayKnown(e, target, line)
     if MayBeNull(e, target) {
-        return Fail(line, "nullable-unchecked", "`{id}` is written through {Article(WayType(e, target))} without a check (N2)")
+        return Fail(line, "nullable-unchecked", "`{id}` is written through {Article(ReadType(e, WayType(e, target)))} without a check (N2)")
     }
 
     from = RunsNoneOnWay(e, target) ? FromThis(e, target) : KeptWay(e, FromThis(e, target), false)

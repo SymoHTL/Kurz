@@ -347,16 +347,43 @@ List<Intrinsic> IntrinsicsOf(string owner) {
     }
 
     if owner == "Arm.AdvSimd" {
+        // the forms of one name stand in the order in which the C# compiler tells them
         for lane in LaneWords() {
             all.Add(Plain("Add", [V128(lane), V128(lane)], V128(lane), "add"))
             all.Add(Plain("LoadVector128", [PtrOf(lane)], V128(lane), "load"))
             all.Add(Plain("Store", [PtrOf(lane), V128(lane)], VoidType(), "store"))
             all.Add(Intrinsic("ExtractVector128", [V128(lane), V128(lane), IntType()], V128(lane), "ext", 2, true))
+        }
+
+        for lane in LaneWords() {
             all.Add(Plain("LoadVector64", [PtrOf(lane)], V64(lane), "load"))
             all.Add(Plain("Store", [PtrOf(lane), V64(lane)], VoidType(), "store"))
             if LanesOf(V64(lane)).Count > 1 {
                 all.Add(Plain("Add", [V64(lane), V64(lane)], V64(lane), "add"))
                 all.Add(Intrinsic("ExtractVector64", [V64(lane), V64(lane), IntType()], V64(lane), "ext", 2, true))
+            }
+        }
+
+        for lane in WholeLanes() {
+            all.Add(Plain("And", [V64(lane), V64(lane)], V64(lane), "and"))
+            all.Add(Plain("Or", [V64(lane), V64(lane)], V64(lane), "or"))
+            all.Add(Plain("Xor", [V64(lane), V64(lane)], V64(lane), "xor"))
+            if LanesOf(V128(lane)).Count < 16 {
+                all.Add(Plain("ReverseElement8", [V64(lane)], V64(lane), "rev"))
+            }
+
+            wide = WiderLane(lane)
+            if wide != "" {
+                all.Add(Plain("AddPairwise", [V64(lane), V64(lane)], V64(lane), "addp"))
+                all.Add(Plain("MaxPairwise", [V64(lane), V64(lane)], V64(lane), IsSigned(Prim(lane)) ? "smaxp" : "umaxp"))
+                all.Add(Plain("CompareEqual", [V64(lane), V64(lane)], V64(lane), "cmpeq"))
+                // between the two widths: the lower half of a vector is one of 64 bits, the upper half stays in the one of 128
+                all.Add(Plain("MultiplyWideningLower", [V64(lane), V64(lane)], V128(wide), "mull"))
+                all.Add(Plain("MultiplyWideningUpper", [V128(lane), V128(lane)], V128(wide), "mull2"))
+                all.Add(Plain("ZeroExtendWideningLower", [V64(lane)], V128(wide), "xtl"))
+                all.Add(Plain("ZeroExtendWideningUpper", [V128(lane)], V128(wide), "xtl2"))
+                all.Add(Plain("ExtractNarrowingLower", [V128(wide)], V64(lane), "xtn"))
+                all.Add(Plain("ExtractNarrowingUpper", [V64(lane), V128(wide)], V128(lane), "xtn2"))
             }
         }
 
@@ -373,24 +400,6 @@ List<Intrinsic> IntrinsicsOf(string owner) {
             all.Add(Plain("Or", [V128(lane), V128(lane)], V128(lane), "or"))
             if LanesOf(V128(lane)).Count < 16 {
                 all.Add(Plain("ReverseElement8", [V128(lane)], V128(lane), "rev"))
-                all.Add(Plain("ReverseElement8", [V64(lane)], V64(lane), "rev"))
-            }
-
-            all.Add(Plain("And", [V64(lane), V64(lane)], V64(lane), "and"))
-            all.Add(Plain("Or", [V64(lane), V64(lane)], V64(lane), "or"))
-            all.Add(Plain("Xor", [V64(lane), V64(lane)], V64(lane), "xor"))
-            wide = WiderLane(lane)
-            if wide != "" {
-                all.Add(Plain("AddPairwise", [V64(lane), V64(lane)], V64(lane), "addp"))
-                all.Add(Plain("MaxPairwise", [V64(lane), V64(lane)], V64(lane), IsSigned(Prim(lane)) ? "smaxp" : "umaxp"))
-                all.Add(Plain("CompareEqual", [V64(lane), V64(lane)], V64(lane), "cmpeq"))
-                // between the two widths: the lower half of a vector is one of 64 bits, the upper half stays in the one of 128
-                all.Add(Plain("MultiplyWideningLower", [V64(lane), V64(lane)], V128(wide), "mull"))
-                all.Add(Plain("MultiplyWideningUpper", [V128(lane), V128(lane)], V128(wide), "mull2"))
-                all.Add(Plain("ZeroExtendWideningLower", [V64(lane)], V128(wide), "xtl"))
-                all.Add(Plain("ZeroExtendWideningUpper", [V128(lane)], V128(wide), "xtl2"))
-                all.Add(Plain("ExtractNarrowingLower", [V128(wide)], V64(lane), "xtn"))
-                all.Add(Plain("ExtractNarrowingUpper", [V64(lane), V128(wide)], V128(lane), "xtn2"))
             }
         }
     }
@@ -627,7 +636,7 @@ Value | Fail VectorCall(Emit e, Call c, Value given) {
     vector = Bared(e, given)
     among = IntrinsicsNamed(TypeName(vector.Type), id)
     if among.Count == 0 {
-        return Unsupported(c.Line, "`{id}` of a vector, which the compiler does not build (R18)")
+        return Unsupported(c.Line, "`{id}` of {Article(vector.Type)}, which the compiler does not build (R18)")
     }
 
     return Picked(e, c, TypeName(vector.Type), among, vector.Ir, IsSecret(given.Type))
@@ -691,7 +700,7 @@ Value | Fail Performed(Emit e, Call c, string owner, int at, Intrinsic x, List<V
             }
 
             if taken.Ir.StartsWith("-") || NumberAt(taken.Ir.Bytes, 0) > 255 {
-                return Fail(line, "constant-overflow", "{taken.Ir} does not fit a `byte`, the type of the constant of `{owner}.{x.Name}` (L10, R18)")
+                return Fail(line, "constant-overflow", "{taken.Ir} does not fit a `byte`, the type of `{TakenNames(x)[x.Constant]}` of `{owner}.{x.Name}` (L10, R18)")
             }
 
             held = int(NumberAt(taken.Ir.Bytes, 0))
@@ -744,7 +753,10 @@ Value | Fail Performed(Emit e, Call c, string owner, int at, Intrinsic x, List<V
 int | Fail Chosen(Emit e, Call c, string name, List<Intrinsic> among, List<Value> given) {
     if among.Count == 1 {
         if among[0].Takes.Count != given.Count {
-            return Fail(c.Line, "argument-mismatch", "`{name}` is given another count of arguments than it takes (D11, R18)")
+            why = WhyUnfit(e, Call(c.Line, c.Callee, RestOf(c)), AsFunction(c.Line, among[0]), 0, WeighedBy(given)) else {
+                Fail f => return f
+            }
+            return Fail(c.Line, "argument-mismatch", why)
         }
 
         return 0
@@ -784,7 +796,101 @@ int | Fail Chosen(Emit e, Call c, string name, List<Intrinsic> among, List<Value
         return Fail(c.Line, "ambiguous-call", "the call fits more than one function, none of them exactly (F13)")
     }
 
-    return Fail(c.Line, "argument-mismatch", "the call fits none of the functions named `{name}` (F13, R18)")
+    return NoIntrinsic(e, c, name, among, given)
+}
+
+// F13: the error of a call that fits none of the intrinsics of a name, `name` with the class or the vector type it is a member of, in the words of
+// the C# checker's `ReportNoFit`: a line for each form with why the call does not fit it.
+Fail NoIntrinsic(Emit e, Call c, string name, List<Intrinsic> among, List<Value> given) {
+    call = Call(c.Line, c.Callee, RestOf(c))
+    mut unfit = List<Unfit>()
+    for i in 0..<among.Count {
+        x = among[i]
+        as = AsFunction(c.Line, x)
+        mut shown = List<string>()
+        for k in 0..<as.Params.Count {
+            p = as.Params[k]
+            shown.Add("{(k == x.Constant ? "byte" : Written(p.Type))} {p.Id}") // a constant's own C# type: for the pick it is the `int` that a literal is
+        }
+
+        why = WhyUnfit(e, call, as, 0, WeighedBy(given)) else {
+            Fail f => return f
+        }
+        unfit.Add(Unfit(i, "`{name}({string.Join(", ", shown)})`", why))
+    }
+
+    return Fail(c.Line, "argument-mismatch", NoneFits("the forms of `{among[0].Name}`", unfit))
+}
+
+// R18, D11: the intrinsic as a function without a body, whose parameters a call is held to.
+Function AsFunction(int line, Intrinsic x) {
+    names = TakenNames(x)
+    mut params = List<Param>()
+    for k in 0..<names.Count {
+        params.Add(Param(line, x.Takes[k], names[k], false))
+    }
+
+    return Function(line, NoType(), "", params, Block(List<Stmt>()), true, false)
+}
+
+// R18, D11: C#'s names of the parameters of an intrinsic.
+List<string> TakenNames(Intrinsic x) {
+    if x.Op == "create" {
+        mut each = List<string>()
+        for i in 0..<x.Takes.Count {
+            each.Add("e{i}")
+        }
+
+        return each
+    }
+
+    if x.Op == "join" {
+        return ["lower", "upper"]
+    }
+
+    if x.Takes.Count == 0 {
+        return []
+    }
+
+    three = x.Takes.Count == 3
+    return match x.Name {
+        "GetElement" => ["index"]
+        "LoadVector128" => ["address"]
+        "LoadVector64" => ["address"]
+        "Store" => ["address", "source"]
+        "Extract" => ["value", "index"]
+        "ExtractVector128" => ["upper", "lower", "index"]
+        "ExtractVector64" => ["upper", "lower", "index"]
+        "ExtractNarrowingUpper" => ["lower", "value"]
+        "ShiftLeftLogical128BitLane" => ["value", "numBytes"]
+        "ShiftRightLogical128BitLane" => ["value", "numBytes"]
+        "Shuffle" => ["value", x.Constant < 0 ? "mask" : "control"]
+        "KeygenAssist" => ["value", "control"]
+        "AlignRight" => ["left", "right", "mask"]
+        "ComputeCrc32" => ["crc", "data"]
+        "ComputeCrc32C" => ["crc", "data"]
+        "Encrypt" => ["value", "roundKey"]
+        "EncryptLast" => ["value", "roundKey"]
+        "Decrypt" => ["value", "roundKey"]
+        "DecryptLast" => ["value", "roundKey"]
+        "Sha1FourRounds" => ["state1", "state2", "func"]
+        "Sha256TwoRounds" => ["state1", "state2", "message"]
+        "Sha1NextE" => ["a", "b"]
+        "Sha1MessageSchedule1" => ["a", "b"]
+        "Sha1MessageSchedule2" => ["a", "b"]
+        "Sha256MessageSchedule1" => ["a", "b"]
+        "Sha256MessageSchedule2" => ["a", "b"]
+        "FixedRotate" => ["hash_e"]
+        "HashUpdateChoose" => ["hash_abcd", "hash_e", "wk"]
+        "HashUpdateMajority" => ["hash_abcd", "hash_e", "wk"]
+        "HashUpdateParity" => ["hash_abcd", "hash_e", "wk"]
+        "HashUpdate1" => ["hash_abcd", "hash_efgh", "wk"]
+        "HashUpdate2" => ["hash_efgh", "hash_abcd", "wk"]
+        // the class of SHA-1 and that of SHA-256 have both, each with parameters of its own
+        "ScheduleUpdate0" => three ? ["w0_3", "w4_7", "w8_11"] : ["w0_3", "w4_7"]
+        "ScheduleUpdate1" => three ? ["w0_3", "w8_11", "w12_15"] : ["tw0_3", "w12_15"]
+        else => three ? ["left", "right", "control"] : x.Takes.Count == 1 ? ["value"] : ["left", "right"]
+    }
 }
 
 // R18: the function of an intrinsic past the baseline, written once after the program's functions (OtherBody); its key joins the class,

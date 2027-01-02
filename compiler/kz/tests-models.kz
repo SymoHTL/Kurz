@@ -1,0 +1,1345 @@
+// The protocols by which actors run on any number of threads, each written as a model of two or three threads whose moves are explored in every order: the state
+// word of an actor, the reply of a call, the queue of many senders, the lock, the lookup of a slot, the end of a supervisor and a write of a file that lasts.
+// A move of a model is one atomic operation of `runtime/common/runtime.kz`, or a plain read or write that no other thread races; the run queue and the inbox
+// alone are queues here whose append and take are one move each. A move names its function there, the text it is and the texts it decides by, and the last test
+// holds each of them to that file, so that a change of such a line, which one thread cannot show, turns it red. The moves are sequentially consistent: whether an
+// order of an atomic operation, acquire or release, is enough is nothing that the models show.
+
+// The faults that the explorer has to find, each a change of the moves of a model.
+enum ModelBreak {
+    // the models as the runtime is
+    None,
+    // the call stores the waiter of the reply behind the queueing of its message
+    WaiterAfterEnqueue,
+    // the callee and the crash take the reply by a plain read and then a plain write of null, not by one swap
+    ReadThenWrite,
+    // a take that finds the actor held drops its entry and sets no NOTIFIED
+    NotifiedDropped,
+    // a wake on the worker threads turns QUEUED into NOTIFIED whether a thread still holds the actor or not
+    LeftUnheld,
+    // the end of a hold queues the actor again where it can go on alone, NOTIFIED left out
+    RequeueLeftOut,
+    // the end of a hold queues the actor again whether it can go on or not, so that a thread takes it without end
+    RequeueAlways,
+    // a take reads the actor as held by BUILDING alone, RUNNING left out
+    RunningNotHeld,
+    // a take reads the actor as held by RUNNING alone, BUILDING left out
+    BuildingNotHeld,
+    // `ActorBuilt` clears NOTIFIED and queues nothing
+    BuiltQueuesNothing,
+    // `Replied` reads the waiter of the reply after its store of the reply's word
+    WaiterReadAfterStore,
+    // the crash gives the stack of the waiter back at once where the callee took the reply first
+    CrashLeavesAtOnce,
+    // a restart holds the actor by its compare-exchange whether a take holds it or not
+    RestartHoldsNothing,
+    // a take starts the message of an actor that waits for its restart, its life left out
+    RestartRunsEarly,
+    // `Dropped` takes the reply of a message past its deadline, sets no word and wakes nothing
+    DropSignalsNothing,
+    // `Fire` takes the reply off the timers at its deadline and wakes nothing
+    TimerWakesNothing,
+    // a wait that its deadline ended gives the stack of the waiter back at once, its reply still hooked
+    TimeoutLeavesAtOnce,
+    // `Fall` gives the stack of the waiter back with its reply still among the timers
+    TimerKeptPastFrame,
+    // a timed wait that read a set word goes on at `Ready`, which reads the reply, not at the end of the hold
+    ReadyAfterReturn,
+    // a sender wakes the actor after its swap of the queue's end and before it links its message
+    WakeBeforeLink,
+    // `Popped` returns null once it pushed the stub, with no second load of the link of the message it holds
+    StubPushedNotRead,
+    // `Unlock` lets go of the lock and wakes no thread that sleeps on its word
+    UnlockWakesNothing,
+    // a contended `Lock` sleeps while the word holds 1, for which the end of a hold wakes no thread
+    WaitsOnOne,
+    // `Lookup` loads the number of the slot once, before the state, and not again after it
+    LookupReadsOnce,
+    // `SlotFree` stores the link of the free slots before it clears the number of the slot
+    LinkBeforeNumber,
+    // `Run` lets go of a child whose last activation ended with no read of its ENDING bit
+    RunIgnoresEnding,
+    // `EndChildren` ends or clears the child once its bit is set, with no hold of it
+    EndWithoutHold,
+    // `MonitorMain` sleeps once it stored that it does, with no look at the writes after that store
+    SleepsUnlooked,
+    // `WriteEnded` takes the end of a long write back without the lock under which the monitor marks it
+    EndTakesNoLock,
+}
+
+// The bits of the state word of an actor (`StateWord`). RECLAIMED (64), which the runtime's wake tests beside QUEUED, is set by no move here (U35, T16).
+class WordBit {
+    pub static int Running = 1
+    pub static int Queued = 2
+    pub static int Notified = 4
+    pub static int Building = 8
+    pub static int Ending = 16
+}
+
+// Where the words of an actor and of a reply stand in a state.
+class ActorAt {
+    pub static int Word = 0
+    pub static int Entries = 1 // the actor's in the run queue
+    pub static int Mail = 2
+    pub static int Holders = 3
+    pub static int Built = 4
+    pub static int Early = 5 // 1 where a message started while the constructor ran, 2 where one did before the restart
+    pub static int Hook = 6 // whether the message names the reply
+    pub static int Published = 7 // whether the message is queued
+    pub static int Waiter = 8 // whether the reply names its waiter
+    pub static int Answer = 9 // the word of the reply
+    pub static int Owners = 10 // of the reply
+    pub static int Gone = 11 // whether the frame of the waiter is
+    pub static int Parked = 12
+    pub static int Returned = 13
+    pub static int Crashed = 14
+    pub static int Touched = 15 // whether an owner of the reply read or wrote the frame once it was gone
+    pub static int Life = 16 // 1 while the actor waits for its restart
+    pub static int Listed = 17 // whether the reply stands among the timers
+    pub static int Due = 18 // whether the deadline of the call passed at the scheduler's turn
+    pub static int ReadLate = 19 // whether the waiter's `Ready` read the reply once its wait had returned
+    pub static int Fresh = 20 // whether the message of the restart has not started
+    pub static int Shared = 21
+
+    // The words of a strand, in every model: its place, and three more, here the word it read, what `Ready` gave, and a register.
+    pub static int Own = 4
+
+    pub static int Place(int strand) => Shared + strand * Own
+}
+
+// The words of a child whose supervisor ends, where a model of the reply has others.
+class ChildAt {
+    pub static int Waits = 4 // whether its activation waits in its message
+    pub static int Ends = 5 // how often it ended
+    pub static int Trespass = 6 // whether the end of the supervisor wrote its record while another thread held it
+}
+
+// The words of a queue of many senders. A node is named by its number, the stub 0, null -1.
+class QueueAt {
+    pub static int In = 0 // the end that the senders swap
+    pub static int Out = 1 // the message that the holder takes first
+    pub static int Link = 2 // the link of each of the four nodes
+    pub static int Moves = 6 // how often each node was moved out
+    pub static int Wakes = 10 // the ones that no take answered
+    pub static int Shared = 11
+    pub static int Stub = 0
+    pub static int Null = -1
+
+    pub static int Place(int strand) => Shared + strand * ActorAt.Own
+}
+
+class LockAt {
+    pub static int Word = 0
+    pub static int Holders = 1
+    pub static int Sleeping = 2 // the threads asleep on the word
+    pub static int Given = 3 // the wakes given to them and not taken
+    pub static int Shared = 4
+
+    pub static int Place(int strand) => Shared + strand * ActorAt.Own
+}
+
+class SlotAt {
+    pub static int Word = 0 // the state of the actor 1 or 2, or the link of the free slots, -1
+    pub static int Number = 1 // the actor's, 0 where the slot is free
+    pub static int Wrong = 2 // whether a lookup gave a state that is not its actor's
+    pub static int Shared = 3
+
+    pub static int Place(int strand) => Shared + strand * ActorAt.Own
+}
+
+// The words of a write that a worker makes itself and of the monitor that looks at it.
+class WriteAt {
+    pub static int Word = 0 // the write in the record of the worker, an even number, or that number and 1 once the monitor found it long
+    pub static int Long = 1 // the count of the long writes
+    pub static int IdleHeld = 2 // the lock of the parked threads
+    pub static int Monitor = 3 // 1 while the monitor looks, 2 while it sleeps
+    pub static int Asleep = 4 // whether it is asleep on that word
+    pub static int Given = 5 // the wakes given to it
+    pub static int InWorld = 6 // the worker's word of the world
+    pub static int Pinned = 7 // whether the worker's epoch is
+    pub static int Writer = 8 // the worker's place
+    pub static int Ended = 9 // how many of its writes did
+    pub static int Looker = 10 // the monitor's place
+    pub static int Read = 11 // the write it read
+    pub static int Last = 12 // the one it saw at its last look
+}
+
+// The words of a model while a move changes them: a lambda changes no list that it is given, and what an instance holds it does (F11).
+class ModelState(mut List<int> Now) {
+    // Each of the three ends with the place at which the strand goes on.
+    pub void Go(int at, int place) {
+        Now[at] = place
+    }
+
+    pub void Set(int word, int value, int at, int place) {
+        Now[word] = value
+        Now[at] = place
+    }
+
+    pub void Add(int word, int more, int at, int place) {
+        Now[word] += more
+        Now[at] = place
+    }
+
+    // Whether a compare-exchange of the state word finds another one than the strand read, which the strand then has read, its place kept.
+    pub bool Missed(int at) {
+        if Now[ActorAt.Word] == Now[at + 1] {
+            return false
+        }
+
+        Now[at + 1] = Now[ActorAt.Word]
+        return true
+    }
+
+    // Notes an owner of the reply that reads or writes the frame of a waiter that is gone.
+    pub void Touch() {
+        Now[ActorAt.Touched] |= Now[ActorAt.Gone]
+    }
+}
+
+// A move of a strand: the function of the runtime it stands for, the text of that function it is, null where the name alone is held, what it does, the texts of
+// the function that decide what it does, and the states in which it can be made, null for every one.
+data ModelMove(string Function, string? Text, (ModelState) => void Make, List<string>? Rules = null, ((List<int>) => bool)? Can = null)
+
+// A thread of a model: its name, the word that holds its place, -1 once it ended, and its moves by place.
+data ModelStrand(string Name, int Place, List<ModelMove> Moves)
+
+// A model: what every state of it keeps, and what one in which no strand can move keeps, each null or what is broken.
+data Model(string Name, List<int> Start, List<ModelStrand> Strands, (List<int>) => string? Always, (List<int>) => string? AtRest)
+
+data ModelBroken(string What, List<string> Path)
+
+// Every order of the moves of a model, depth first, each state once, since what follows a state depends on that state alone. A state met again on the path that
+// reached it closes a cycle, in which the strands move without end while a message waits, and a path of more than 200 moves is a break too, so that a model that
+// does not end is never read as one that keeps everything.
+class ModelWalk(Model Walked) {
+    // 1 for a state on the path, 2 for one whose every order is walked.
+    pub mut Map<List<int>, int> Seen = Map<List<int>, int>()
+    mut List<string> path = []
+
+    // The first state from this one on that breaks what the model keeps.
+    pub ModelBroken? Visit(List<int> state) {
+        seen = Seen[state]
+        if seen == 1 {
+            return ModelBroken("a cycle of moves back to a state on its own path, a model that does not end", path)
+        }
+
+        if seen != null {
+            return null
+        }
+
+        Seen[state] = 1
+        what = Walked.Always(state)
+        if what != null {
+            return ModelBroken(what, path)
+        }
+
+        if path.Count > 200 {
+            return ModelBroken("a path of more than 200 moves", path)
+        }
+
+        mut moved = false
+        for strand in Walked.Strands {
+            place = state[strand.Place]
+            if place < 0 {
+                continue
+            }
+
+            made = strand.Moves[place]
+            can = made.Can
+            if can != null && !can(state) {
+                continue
+            }
+
+            moved = true
+            after = ModelState(state)
+            made.Make(after)
+            path.Add("{strand.Name}: {made.Function}")
+            found = Visit(after.Now)
+            path.RemoveAt(path.Count - 1)
+            if found != null {
+                return found
+            }
+        }
+
+        Seen[state] = 2
+        rest = moved ? null : Walked.AtRest(state)
+        return rest == null ? null : ModelBroken(rest, path)
+    }
+}
+
+data ModelSet(int Word, int Value)
+
+// A first state: so many words, each 0 but the ones given.
+List<int> ModelStart(int words, List<ModelSet> given) {
+    mut state = List<int>()
+    for i in 0..<words {
+        state.Add(0)
+    }
+    for g in given {
+        state[g.Word] = g.Value
+    }
+
+    return state
+}
+
+// The moves of a strand out of its parts, in their order.
+List<ModelMove> ModelMoves(List<List<ModelMove>> parts) {
+    mut moves = List<ModelMove>()
+    for part in parts {
+        moves.AddRange(part)
+    }
+
+    return moves
+}
+
+// The state word.
+
+// A message put into the inbox, one move, and the plain read of the actor's life. On one thread it passes the wake over where the actor waits for its restart,
+// whose end reads the inbox (`Ready`); on worker threads it decides nothing, since the restart's write of the life and its read of the queue are a store and a
+// load that no fence orders, and a take that finds the actor waiting lets go of the entry (`RunTake`). The life 5, an actor that waits for what the `on crash` of
+// its supervisor decides, is set by no move here.
+ModelStrand ModelSender(string name, int at, bool workers, ModelBreak broken) => ModelStrand(name, at, ModelMoves([
+    [
+        ModelMove("Queued", "Pushed(state - 144, message)", s => s.Add(ActorAt.Mail, 1, at, 1)),
+        ModelMove("Queued", "int life = *Ptr<int>(state - 88)", s => s.Go(at, workers || s.Now[ActorAt.Life] != 1 ? 2 : -1),
+            ["if Threaded() || (life != 1 && life != 5) \{"]),
+    ],
+    ModelWoken(at, 2, -1, workers, broken),
+]))
+
+// The wake of an actor: one atomic `or` of QUEUED, and the entry in the run queue where the mark was clear, which on one thread an actor that is held gets too. On
+// worker threads the mark on an actor that is held or whose constructor runs is turned into NOTIFIED with no entry, by a compare-exchange made again on what it
+// found while the actor is held, and the entry is put where the holder let go of it meanwhile (`LeftToHolder`).
+List<ModelMove> ModelWoken(int at, int from, int then, bool workers, ModelBreak broken) {
+    if !workers {
+        return [
+            ModelMove("Wake", ".FetchOr(2, MemoryOrder.AcqRel)", s => {
+                before = s.Now[ActorAt.Word]
+                s.Set(ActorAt.Word, before | WordBit.Queued, at, (before & WordBit.Queued) == 0 ? from + 1 : then)
+            }, ["if (before & 66) == 0 \{"]),
+            ModelMove("Queue", "runLast = state", s => s.Add(ActorAt.Entries, 1, at, then)),
+        ]
+    }
+
+    return [
+        ModelMove("Wake", ".FetchOr(2, MemoryOrder.AcqRel)", s => {
+            before = s.Now[ActorAt.Word]
+            free = (before & (WordBit.Running | WordBit.Building)) == 0
+            s.Set(ActorAt.Word, before | WordBit.Queued, at, (before & WordBit.Queued) != 0 ? then : (free ? from + 1 : from + 2))
+        }, ["if (before & 66) == 0 \{", "} else if (before & 9) == 0 || !LeftToHolder(state) \{"]),
+        ModelMove("QueueLocal", "InjectPush(state)", s => s.Add(ActorAt.Entries, 1, at, then)),
+        ModelMove("LeftToHolder", "word.Load(MemoryOrder.Acquire)", s => s.Set(at + 1, s.Now[ActorAt.Word], at, from + 3)),
+        ModelMove("LeftToHolder", "Exchanged(word, seen, (seen & ~2) | 4)", s => {
+            seen = s.Now[at + 1]
+            if broken != ModelBreak.LeftUnheld && (seen & (WordBit.Running | WordBit.Building)) == 0 {
+                s.Go(at, from + 1)
+                return
+            }
+
+            if !s.Missed(at) {
+                s.Set(ActorAt.Word, (seen & ~WordBit.Queued) | WordBit.Notified, at, then)
+            }
+        }, ["while (seen & 9) != 0 \{"]),
+    ]
+}
+
+// The take of an entry off the run queue, by the one thread (`RunOne`) or by the turn of a worker thread, and the hold of the actor (`Claimed`): RUNNING where
+// neither RUNNING nor BUILDING is set, the strand going on at `held`, else NOTIFIED, the strand back at `from`; QUEUED is cleared either way.
+List<ModelMove> ModelTaken(int at, int from, int held, ModelBreak broken, bool workers = false) {
+    holds = match broken {
+        ModelBreak.RunningNotHeld => WordBit.Building
+        ModelBreak.BuildingNotHeld => WordBit.Running
+        else => WordBit.Running | WordBit.Building
+    }
+    taken = workers ? "byte* state = NextActor(record, shared)" : "runFirst = *Ptr<byte*>(state - 16)"
+    return [
+        ModelMove(workers ? "WorkerTurn" : "RunOne", taken, s => s.Add(ActorAt.Entries, -1, at, from + 1), Can: s => s[ActorAt.Entries] > 0),
+        ModelMove("Claimed", "word.Load(MemoryOrder.Acquire)", s => s.Set(at + 1, s.Now[ActorAt.Word], at, from + 2)),
+        ModelMove("Claimed", "Exchanged(word, seen, wanted)", s => {
+            seen = s.Now[at + 1]
+            if s.Missed(at) {
+                return
+            }
+
+            if (seen & holds) != 0 {
+                s.Set(ActorAt.Word, (seen & ~WordBit.Queued) | (broken == ModelBreak.NotifiedDropped ? 0 : WordBit.Notified), at, from)
+                return
+            }
+
+            s.Now[ActorAt.Holders] += 1
+            s.Set(ActorAt.Word, (seen & ~WordBit.Queued) | WordBit.Running, at, held)
+        }, ["held = (seen & 9) != 0", "mut int wanted = (seen & ~2) | 1", "wanted = (seen & ~2) | 4"]),
+    ]
+}
+
+// The end of a hold, with what `Ready` gave in the strand's third word: RUNNING and NOTIFIED cleared, and the actor queued again where no entry stands while
+// NOTIFIED was set or the actor can go on. The strand goes on at the place that `then` gives.
+List<ModelMove> ModelLetGone(int at, int from, (ModelState) => int then, ModelBreak broken) => [
+    ModelMove("LetGo", "word.Load(MemoryOrder.Acquire)", s => s.Set(at + 1, s.Now[ActorAt.Word], at, from + 1)),
+    ModelMove("LetGo", "Exchanged(word, seen, wanted)", s => {
+        seen = s.Now[at + 1]
+        if s.Missed(at) {
+            return
+        }
+
+        notified = broken != ModelBreak.RequeueLeftOut && (seen & WordBit.Notified) != 0
+        queued = (seen & WordBit.Queued) == 0 && (notified || s.Now[at + 2] != 0 || broken == ModelBreak.RequeueAlways)
+        s.Now[ActorAt.Holders] -= 1
+        s.Set(ActorAt.Word, (seen & ~(WordBit.Running | WordBit.Notified)) | (queued ? WordBit.Queued : 0), at, queued ? from + 2 : then(s))
+    }, ["queue = (seen & 2) == 0 && ((seen & 4) != 0 || ready)", "mut int wanted = seen & ~5", "wanted = wanted | 2"]),
+    ModelMove("Queue", "runLast = state", s => s.Add(ActorAt.Entries, 1, at, then(s))),
+]
+
+// A thread of the scheduler, one entry after another: the first message started where the actor does not wait for its restart, `Ready` read after the switch back,
+// and the end of the hold. One that starts at the place 4 holds the actor already, its message ran.
+ModelStrand ModelRunner(string name, int at, bool workers, ModelBreak broken) {
+    started = workers ? "Start(state, message, null, Adopted(state, message))" : "Start(state, message, null, null)"
+    return ModelStrand(name, at, ModelMoves([
+        ModelTaken(at, 0, 3, broken, workers),
+        [
+            ModelMove(workers ? "RunTake" : "RunOne", started, s => {
+                if s.Now[ActorAt.Mail] > 0 && (broken == ModelBreak.RestartRunsEarly || s.Now[ActorAt.Life] == 0) {
+                    s.Now[ActorAt.Early] |= (s.Now[ActorAt.Built] == 0 ? 1 : 0) | (s.Now[ActorAt.Fresh] != 0 ? 2 : 0)
+                    s.Add(ActorAt.Mail, -1, at, 4)
+                    return
+                }
+
+                s.Set(at + 2, 0, at, 5)
+            }, ["if life == 1 || life == 5 \{"]),
+            ModelMove("Ready", "byte* first = *Ptr<byte*>(state - 32)", s => s.Set(at + 2, s.Now[ActorAt.Mail] > 0 ? 1 : 0, at, 5)),
+        ],
+        ModelLetGone(at, 5, s => 0, broken),
+    ]))
+}
+
+// The restart of an actor whose pause ended: the hold outside the run queue (`HeldAlone`), which waits while a take holds the actor, the load in that wait being
+// the move of the compare-exchange that reads the word anew; the life set to 0, and the message of the restart started.
+ModelStrand ModelRestarter(int at, ModelBreak broken) => ModelStrand("restarter", at, ModelMoves([
+    [
+        ModelMove("Restart", "HeldAlone(state)", s => s.Go(at, 1)),
+        ModelMove("HeldAlone", "seen = word.Load(MemoryOrder.Acquire) } mut bool stored", s => s.Set(at + 1, s.Now[ActorAt.Word], at, 2)),
+        ModelMove("HeldAlone", "Exchanged(word, seen, seen | 1)", s => {
+            if !s.Missed(at) {
+                s.Now[ActorAt.Holders] += 1
+                s.Set(ActorAt.Word, s.Now[at + 1] | WordBit.Running, at, 3)
+            }
+        }, ["if (seen & 1) == 0 \{"],
+            Can: s => broken == ModelBreak.RestartHoldsNothing || (s[at + 1] & WordBit.Running) == 0 || s[ActorAt.Word] != s[at + 1]),
+        ModelMove("Restart", "*Ptr<int>(state - 88) = 0", s => s.Set(ActorAt.Life, 0, at, 4)),
+        ModelMove("Restart", "Start(state, message, null, null)", s => s.Set(ActorAt.Fresh, 0, at, 5)),
+        ModelMove("Ready", "byte* first = *Ptr<byte*>(state - 32)", s => s.Set(at + 2, s.Now[ActorAt.Mail] > 0 ? 1 : 0, at, 6)),
+    ],
+    ModelLetGone(at, 6, s => -1, broken),
+]))
+
+// The end of the constructor: BUILDING and NOTIFIED cleared, and the actor queued where NOTIFIED was set and no entry stands.
+ModelStrand ModelBuilder(int at, ModelBreak broken) => ModelStrand("builder", at, [
+    ModelMove("ActorBuilt", "word.Load(MemoryOrder.Acquire)", s => s.Set(at + 1, s.Now[ActorAt.Word], at, 1)),
+    ModelMove("ActorBuilt", "Exchanged(word, seen, wanted)", s => {
+        seen = s.Now[at + 1]
+        if s.Missed(at) {
+            return
+        }
+
+        queued = broken != ModelBreak.BuiltQueuesNothing && (seen & (WordBit.Queued | WordBit.Notified)) == WordBit.Notified
+        s.Now[ActorAt.Built] = 1
+        s.Set(ActorAt.Word, (seen & ~(WordBit.Building | WordBit.Notified)) | (queued ? WordBit.Queued : 0), at, queued ? 2 : -1)
+    }, ["queue = (seen & 6) == 4", "mut int wanted = seen & ~12", "wanted = wanted | 2"]),
+    ModelMove("Queue", "runLast = state", s => s.Add(ActorAt.Entries, 1, at, -1)),
+])
+
+string? ModelAlways(List<int> s) {
+    if s[ActorAt.Holders] > 1 {
+        return "two threads hold the actor"
+    }
+
+    if (s[ActorAt.Early] & 1) != 0 {
+        return "a message started while the actor's constructor ran"
+    }
+
+    if (s[ActorAt.Early] & 2) != 0 {
+        return "a message started before the actor's restart"
+    }
+
+    if s[ActorAt.Owners] > 1 {
+        return "two owners of the reply"
+    }
+
+    if s[ActorAt.Touched] != 0 {
+        return "an owner of the reply read or wrote the waiter's frame once it was gone"
+    }
+
+    return s[ActorAt.ReadLate] != 0 ? "Ready read the reply once its wait had returned, which Answer took off the activation" : null
+}
+
+string? ModelWordAtRest(List<int> s) {
+    if s[ActorAt.Mail] > 0 {
+        return "{s[ActorAt.Mail]} message(s) wait in the inbox and nothing runs the actor: a lost wake"
+    }
+
+    return s[ActorAt.Word] != 0 ? "the state word is {s[ActorAt.Word]} with no thread moving, not idle" : null
+}
+
+// The models of the state word, with the wake, the sender's read of the life and the take in the form of one thread or in that of the worker threads.
+List<Model> ModelsOfWord(ModelBreak broken, bool workers) {
+    on = workers ? " on worker threads" : ""
+    first = ActorAt.Place(0)
+    second = ActorAt.Place(1)
+    third = ActorAt.Place(2)
+    builder = ModelBuilder(first, broken)
+    return [
+        // the message starts once `ActorBuilt` ran (U17)
+        Model("a wake while the constructor runs{on}", ModelStart(ActorAt.Place(3), [ModelSet(ActorAt.Word, WordBit.Building)]),
+            [builder, ModelSender("sender", second, workers, broken), ModelRunner("runner", third, workers, broken)], s => ModelAlways(s), s => ModelWordAtRest(s)),
+
+        // a second thread takes the entry, and the holder queues the actor again; on worker threads the holder does so with no entry
+        Model("a wake while a thread holds the actor{on}",
+            ModelStart(ActorAt.Place(3), [ModelSet(ActorAt.Word, WordBit.Running), ModelSet(ActorAt.Holders, 1), ModelSet(ActorAt.Built, 1), ModelSet(first, 4)]),
+            [ModelRunner("holder", first, workers, broken), ModelRunner("runner", second, workers, broken), ModelSender("sender", third, workers, broken)],
+            s => ModelAlways(s), s => ModelWordAtRest(s)),
+
+        Model("two wakes{on}", ModelStart(ActorAt.Place(3), [ModelSet(ActorAt.Built, 1)]),
+            [ModelSender("first", first, workers, broken), ModelSender("second", second, workers, broken), ModelRunner("runner", third, workers, broken)],
+            s => ModelAlways(s), s => ModelWordAtRest(s)),
+
+        // an entry queued before the crash stands in the run queue with a message in the inbox, and another message is sent meanwhile: a take passes the actor
+        // over while it waits for its restart, and the restart waits for that take
+        Model("a take while a restart starts{on}", ModelStart(ActorAt.Place(3), [ModelSet(ActorAt.Built, 1), ModelSet(ActorAt.Life, 1),
+            ModelSet(ActorAt.Fresh, 1), ModelSet(ActorAt.Word, WordBit.Queued), ModelSet(ActorAt.Entries, 1), ModelSet(ActorAt.Mail, 1)]),
+            [ModelRestarter(first, broken), ModelRunner("runner", second, workers, broken), ModelSender("sender", third, workers, broken)],
+            s => ModelAlways(s), s => ModelWordAtRest(s)),
+    ]
+}
+
+// The reply.
+
+// The waiter of a call, whose thread holds its actor at the start: the waiter stored in the reply, the message queued, the word of the reply read, and where it is
+// 0 the activation parked; then the takes of the actor's entries, each of which resumes the activation where the word is set. The mark of a loop that a crash
+// closes (`Marked`) is no input here: it resumes the activation only to walk the line again, which parks it where no loop stands, and where one stands the raise
+// of `deadlock` is the crash of the actor while its reply has no answer (`ModelCrash`).
+ModelStrand ModelWaiting(int at, ModelBreak broken) {
+    late = broken == ModelBreak.WaiterAfterEnqueue
+    stored = ModelMove("ReplyWaiter", "*Ptr<byte*>(reply + 8) = running", s => s.Set(ActorAt.Waiter, 1, at, late ? 2 : 1))
+    queued = ModelMove("Queued", "Pushed(state - 144, message)", s => s.Set(ActorAt.Published, 1, at, late ? 1 : 2))
+    return ModelStrand("waiter", at, ModelMoves([
+        [
+            late ? queued : stored,
+            late ? stored : queued,
+            ModelMove("Answer", "while ReplyState(reply) == 0 && !Waited(reply) \{ long entries = sys.Inside(0)", s => {
+                if s.Now[ActorAt.Answer] != 0 {
+                    s.Now[ActorAt.Returned] = 1
+                    s.Now[ActorAt.Gone] = 1
+                    s.Set(at + 2, 0, at, 4)
+                    return
+                }
+
+                s.Set(ActorAt.Parked, 1, at, 3)
+            }),
+            ModelMove("Ready", "ReplyState(reply) != 0", s => s.Set(at + 2, s.Now[ActorAt.Answer] != 0 ? 1 : 0, at, 4)),
+        ],
+        ModelLetGone(at, 4, s => s.Now[ActorAt.Returned] != 0 || s.Now[ActorAt.Crashed] != 0 ? -1 : 7, broken),
+        ModelTaken(at, 7, 10, broken),
+        [
+            // `WaitEnds` is true of a wait for a connection alone, never of this wait for an answer
+            ModelMove("RunTake", "if reply != null && (ReplyState(reply) != 0 || Waited(reply) || Marked(top, reply) || WaitEnds(state, top))", s => {
+                if s.Now[ActorAt.Crashed] == 0 && s.Now[ActorAt.Answer] != 0 {
+                    s.Now[ActorAt.Returned] = 1
+                    s.Now[ActorAt.Gone] = 1
+                }
+
+                s.Set(at + 2, 0, at, 4)
+            }),
+        ],
+    ]))
+}
+
+// How many moves `ModelTook` has.
+int ModelTakes(ModelBreak broken) => broken == ModelBreak.ReadThenWrite ? 2 : 1
+
+// The take of the reply that a message names, one swap: the strand goes on at `owned` where it took the reply, and at `lost` where another took it first.
+List<ModelMove> ModelTook(int at, int from, int owned, int lost, ((List<int>) => bool)? can, ModelBreak broken) {
+    took = (ModelState s, bool reply) => {
+        s.Now[ActorAt.Owners] += reply ? 1 : 0
+        s.Set(ActorAt.Hook, 0, at, reply ? owned : lost)
+    }
+    if ModelTakes(broken) == 2 {
+        return [
+            ModelMove("ReplyTaken", null, s => s.Set(at + 3, s.Now[ActorAt.Hook], at, from + 1), Can: can),
+            ModelMove("ReplyTaken", null, s => took(s, s.Now[at + 3] != 0)),
+        ]
+    }
+
+    return [ModelMove("ReplyTaken", ".Swap(null, MemoryOrder.AcqRel)", s => took(s, s.Now[ActorAt.Hook] != 0), Can: can)]
+}
+
+// The callee, once its message is queued: the take of the reply, and where it owns it, the waiter read, the word of the reply stored with release, and the waiter's
+// actor woken.
+ModelStrand ModelCallee(int at, ModelBreak broken, bool workers) {
+    first = ModelTakes(broken)
+    late = broken == ModelBreak.WaiterReadAfterStore
+    read = ModelMove("Replied", "byte* waiter = *Ptr<byte*>(reply + 8)", s => {
+        s.Touch()
+        s.Set(at + 1, s.Now[ActorAt.Waiter], at, late ? first + 2 : first + 1)
+    })
+    store = ModelMove("Replied", ".Store(1, MemoryOrder.Release)", s => {
+        s.Touch()
+        s.Set(ActorAt.Answer, 1, at, late ? first + 1 : first + 2)
+    })
+    return ModelStrand("callee", at, ModelMoves([
+        ModelTook(at, 0, first, -1, s => s[ActorAt.Published] != 0, broken),
+        [
+            late ? store : read,
+            late ? read : store,
+            ModelMove("Replied", "Wake(state)", s => s.Go(at, s.Now[at + 1] != 0 ? first + 3 : -1)),
+        ],
+        ModelWoken(at, first + 3, -1, workers, broken),
+    ]))
+}
+
+// The crash of the waiter's actor while its activation is parked. Its hold (`Fell`) names no text and is an assumption of the model: the runtime holds the actor by
+// `Claimed`, in the take of the entry of the activation that crashes, or by no take, where the actor is a supervisor that falls on the way up from the crash of a
+// child, which no other thread can take meanwhile on a build's one thread. Then the reply is taken off the timers, and where its word is 0, taken as the callee
+// takes it, with a wait for the word where the callee took it first; then the stack is given back and the activation gone.
+ModelStrand ModelCrash(int at, ModelBreak broken) {
+    wait = 3 + ModelTakes(broken)
+    lost = broken == ModelBreak.CrashLeavesAtOnce ? wait + 1 : wait
+    return ModelStrand("crash", at, ModelMoves([
+        [
+            ModelMove("Fell", null, s => {
+                s.Now[ActorAt.Word] |= WordBit.Running
+                s.Add(ActorAt.Holders, 1, at, 1)
+            }, Can: s => s[ActorAt.Parked] != 0 && s[ActorAt.Returned] == 0 && s[ActorAt.Crashed] == 0
+                && (s[ActorAt.Word] & (WordBit.Running | WordBit.Building)) == 0),
+            ModelMove("FallAnswering", "TimerRemove(waited)",
+                s => s.Set(ActorAt.Listed, broken == ModelBreak.TimerKeptPastFrame ? s.Now[ActorAt.Listed] : 0, at, 2)),
+            ModelMove("FallAnswering", "waited != null && ReplyState(waited) == 0", s => s.Go(at, s.Now[ActorAt.Answer] != 0 ? wait + 1 : 3)),
+        ],
+        ModelTook(at, 3, wait + 1, lost, null, broken),
+        [
+            ModelMove("FallAnswering", "while ReplyState(waited) == 0", s => s.Go(at, wait + 1), Can: s => s[ActorAt.Answer] != 0),
+            ModelMove("FallAnswering", "Give(at)", s => {
+                s.Now[ActorAt.Crashed] = 1
+                s.Now[ActorAt.Gone] = 1
+                s.Set(at + 2, 0, at, wait + 2)
+            }),
+        ],
+        ModelLetGone(at, wait + 2, s => -1, broken),
+    ]))
+}
+
+// The waiter of a call with a deadline: as `ModelWaiting`, with the reply among the timers, and a loop that tests the word of the reply and the deadline. Out of the
+// loop the reply is taken off the timers and its word read once. Where it is set the wait returns, the activation naming the reply no more, and the strand goes on
+// at the end of the hold, not at `Ready`; else `call-timeout` is the crash of the actor, whose fall unhooks the reply as `ModelCrash` does, the waiter's thread
+// holding the actor.
+ModelStrand ModelTimedWaiting(int at, ModelBreak broken) {
+    wait = 15 + ModelTakes(broken)
+    give = wait + 1
+    return ModelStrand("waiter", at, ModelMoves([
+        [
+            ModelMove("ReplyWaiter", "*Ptr<byte*>(reply + 8) = running", s => s.Set(ActorAt.Waiter, 1, at, 1)),
+            ModelMove("Queued", "Pushed(state - 144, message)", s => s.Set(ActorAt.Published, 1, at, 2)),
+            ModelMove("Answer", "TimerAdd(reply)", s => s.Set(ActorAt.Listed, 1, at, 3)),
+            ModelMove("Answer", "while ReplyState(reply) == 0 && !Waited(reply)", s => {
+                if s.Now[ActorAt.Answer] != 0 || s.Now[ActorAt.Due] != 0 {
+                    s.Go(at, 12)
+                    return
+                }
+
+                s.Set(ActorAt.Parked, 1, at, 4)
+            }),
+            ModelMove("Ready", "ReplyState(reply) != 0 || Waited(reply)", s => {
+                s.Now[ActorAt.ReadLate] |= s.Now[ActorAt.Returned]
+                s.Set(at + 2, s.Now[ActorAt.Answer] != 0 || s.Now[ActorAt.Due] != 0 ? 1 : 0, at, 5)
+            }),
+        ],
+        ModelLetGone(at, 5, s => s.Now[ActorAt.Returned] != 0 || s.Now[ActorAt.Crashed] != 0 ? -1 : 8, broken),
+        ModelTaken(at, 8, 11, broken),
+        [
+            ModelMove("RunTake", "if reply != null && (ReplyState(reply) != 0 || Waited(reply) || Marked(top, reply) || WaitEnds(state, top))", s => {
+                if s.Now[ActorAt.Crashed] == 0 && (s.Now[ActorAt.Answer] != 0 || s.Now[ActorAt.Due] != 0) {
+                    s.Go(at, 3)
+                    return
+                }
+
+                s.Set(at + 2, 0, at, 5)
+            }),
+            ModelMove("Answer", "TimerRemove(reply)", s => s.Set(ActorAt.Listed, 0, at, 13)),
+            ModelMove("Answer", "int kind = ReplyState(reply)", s => {
+                if s.Now[ActorAt.Answer] != 0 {
+                    s.Now[ActorAt.Returned] = 1
+                    s.Set(ActorAt.Gone, 1, at, broken == ModelBreak.ReadyAfterReturn ? 4 : 5)
+                    return
+                }
+
+                s.Go(at, broken == ModelBreak.TimeoutLeavesAtOnce ? give : 14)
+            }, ["WaitEnded(running)"]),
+            ModelMove("FallAnswering", "waited != null && ReplyState(waited) == 0", s => s.Go(at, s.Now[ActorAt.Answer] != 0 ? give : 15)),
+        ],
+        ModelTook(at, 15, give, wait, null, broken),
+        [
+            ModelMove("FallAnswering", "while ReplyState(waited) == 0", s => s.Go(at, give), Can: s => s[ActorAt.Answer] != 0),
+            ModelMove("FallAnswering", "Give(at)", s => {
+                s.Now[ActorAt.Crashed] = 1
+                s.Now[ActorAt.Gone] = 1
+                s.Set(at + 2, 0, at, 5)
+            }),
+        ],
+    ]))
+}
+
+// The callee of a call with a deadline, once its message is queued: the test of the message's deadline at its take, the run and the answer before it, and past it the
+// drop, which takes the reply and where it owns it reads the waiter, stores the clock in the reply, then the word `dropped` with release, and wakes the actor.
+ModelStrand ModelTimedCallee(int at, ModelBreak broken, bool workers) {
+    answer = 1 + ModelTakes(broken)
+    drop = answer + 3 + ModelWoken(at, 0, -1, workers, broken).Count
+    signal = drop + ModelTakes(broken)
+    return ModelStrand("callee", at, ModelMoves([
+        [
+            ModelMove("RunTake", "byte* message = Taken(state - 32) if DropDeadline(state, message) > tick", s => s.Go(at, s.Now[ActorAt.Due] != 0 ? drop : 1),
+                ["Dropped(message) } } else \{"], s => s[ActorAt.Published] != 0),
+        ],
+        ModelTook(at, 1, answer, -1, null, broken),
+        [
+            ModelMove("Replied", "byte* waiter = *Ptr<byte*>(reply + 8)", s => {
+                s.Touch()
+                s.Set(at + 1, s.Now[ActorAt.Waiter], at, answer + 1)
+            }),
+            ModelMove("Replied", ".Store(1, MemoryOrder.Release)", s => {
+                s.Touch()
+                s.Set(ActorAt.Answer, 1, at, answer + 2)
+            }),
+            ModelMove("Replied", "Wake(state)", s => s.Go(at, s.Now[at + 1] != 0 ? answer + 3 : -1)),
+        ],
+        ModelWoken(at, answer + 3, -1, workers, broken),
+        ModelTook(at, drop, broken == ModelBreak.DropSignalsNothing ? -1 : signal, -1, null, broken),
+        [
+            ModelMove("Unanswered", "byte* waiter = *Ptr<byte*>(reply + 8)", s => {
+                s.Touch()
+                s.Set(at + 1, s.Now[ActorAt.Waiter], at, signal + 1)
+            }),
+            ModelMove("Unanswered", "*Ptr<long>(reply + 40) = PauseClock()", s => {
+                s.Touch()
+                s.Go(at, signal + 2)
+            }),
+            ModelMove("Unanswered", ".Store(kind, MemoryOrder.Release)", s => {
+                s.Touch()
+                s.Set(ActorAt.Answer, 4, at, signal + 3)
+            }),
+            ModelMove("Unanswered", "Wake(state)", s => s.Go(at, s.Now[at + 1] != 0 ? signal + 4 : -1)),
+        ],
+        ModelWoken(at, signal + 4, -1, workers, broken),
+    ]))
+}
+
+// The timer of a call's deadline: the clock past it at a turn of the scheduler, then the timers fired, where a reply that stands among them is taken off and its
+// waiter read, one move under the owner of the timers, and the waiter's actor woken; the timer owns no reply.
+ModelStrand ModelTimer(int at, ModelBreak broken, bool workers) => ModelStrand("timer", at, ModelMoves([
+    [
+        ModelMove("RootLoop", "tick = now", s => s.Set(ActorAt.Due, 1, at, 1)),
+        ModelMove("Fire", "TimerRemove(reply)", s => {
+            if s.Now[ActorAt.Listed] == 0 {
+                s.Go(at, -1)
+                return
+            }
+
+            s.Touch()
+            s.Set(ActorAt.Listed, 0, at, broken == ModelBreak.TimerWakesNothing ? -1 : 2)
+        }, ["while timers != null && *Ptr<long>(timers + 16) <= now"]),
+    ],
+    ModelWoken(at, 2, -1, workers, broken),
+]))
+
+string? ModelReplyAtRest(List<int> s) => s[ActorAt.Returned] == 0 && s[ActorAt.Crashed] == 0 ? "the waiter waits and nothing wakes it: a lost wake" : null
+
+// The models of the reply, with the wakes in the form of one thread or in that of the worker threads.
+List<Model> ModelsOfReply(ModelBreak broken, bool workers) {
+    on = workers ? " on worker threads" : ""
+    first = ActorAt.Place(0)
+    second = ActorAt.Place(1)
+    third = ActorAt.Place(2)
+    called = [ModelSet(ActorAt.Word, WordBit.Running), ModelSet(ActorAt.Holders, 1), ModelSet(ActorAt.Built, 1), ModelSet(ActorAt.Hook, 1)]
+    two = ModelStart(ActorAt.Place(2), called)
+    three = ModelStart(ActorAt.Place(3), called)
+    return [
+        Model("a call and its answer{on}", two, [ModelWaiting(first, broken), ModelCallee(second, broken, workers)], s => ModelAlways(s), s => ModelReplyAtRest(s)),
+
+        // the callee answers meanwhile
+        Model("a call, its answer and the crash of its waiter{on}", three,
+            [ModelWaiting(first, broken), ModelCallee(second, broken, workers), ModelCrash(third, broken)], s => ModelAlways(s), s => ModelReplyAtRest(s)),
+
+        // the callee answers, or drops its message past the deadline, while the timer fires (U36, U37)
+        Model("a call, its answer or its drop, and its deadline{on}", three,
+            [ModelTimedWaiting(first, broken), ModelTimedCallee(second, broken, workers), ModelTimer(third, broken, workers)],
+            s => ModelAlways(s), s => ModelReplyAtRest(s)),
+
+        // the timer alone wakes the waiter (U36)
+        Model("a call no callee takes, and its deadline{on}", two,
+            [ModelTimedWaiting(first, broken), ModelTimer(second, broken, workers)], s => ModelAlways(s), s => ModelReplyAtRest(s)),
+
+        // the timer fires meanwhile (U20, U36)
+        Model("a deadline and the crash of the waiter's actor{on}", three,
+            [ModelTimedWaiting(first, broken), ModelTimer(second, broken, workers), ModelCrash(third, broken)], s => ModelAlways(s), s => ModelReplyAtRest(s)),
+    ]
+}
+
+// The queue of many senders.
+
+// A sender of messages: the link of each cleared and the end of the queue swapped for it, the end it found kept, then the link of that end set to it, and the wake
+// of the actor, here one count of the takes it asks for.
+ModelStrand ModelQueueSender(string name, int at, ModelBreak broken, List<int> messages) {
+    early = broken == ModelBreak.WakeBeforeLink
+    mut moves = List<ModelMove>()
+    for message in messages {
+        place = moves.Count
+        after = place + 3 == messages.Count * 3 ? -1 : place + 3
+        swapped = ModelMove("Pushed", "Swap(message, MemoryOrder.AcqRel)", s => {
+            s.Now[QueueAt.Link + message] = QueueAt.Null
+            s.Now[at + 1] = s.Now[QueueAt.In]
+            s.Set(QueueAt.In, message, at, place + 1)
+        })
+        linked = ModelMove("Pushed", ".Store(message, MemoryOrder.Release)", s => s.Set(QueueAt.Link + s.Now[at + 1], message, at, early ? after : place + 2))
+        woken = ModelMove("Queued", "Wake(state)", s => s.Add(QueueAt.Wakes, 1, at, early ? place + 2 : after))
+        moves.AddRange(early ? [swapped, woken, linked] : [swapped, linked, woken])
+    }
+
+    return ModelStrand(name, at, moves)
+}
+
+// The holder of the actor: at each take that a wake asked for, the messages moved out one by one until `Popped` gives null. The link of the node at the front is
+// loaded with acquire and the stub passed over; where the node has no link, the end is loaded, null where the swap of a sender stands before its link, else the
+// stub pushed behind the last message and the link loaded again. A message taken leaves its link at the front, and its own is cleared.
+ModelStrand ModelQueueHolder(int at, ModelBreak broken) => ModelStrand("holder", at, [
+    ModelMove("RunTake", "Moved(state) if life == 1 || life == 5", s => s.Add(QueueAt.Wakes, -1, at, 1), Can: s => s[QueueAt.Wakes] > 0),
+    ModelMove("Popped", "mut byte* next = AtomicPtr<byte>.FromPtr(Ptr<byte*>(first)).Load(MemoryOrder.Acquire)", s => {
+        first = s.Now[QueueAt.Out]
+        link = s.Now[QueueAt.Link + first]
+        s.Now[at + 1] = first
+        s.Set(at + 2, link, at, first == QueueAt.Stub ? (link == QueueAt.Null ? 0 : 2) : (link == QueueAt.Null ? 3 : 7))
+    }, ["if first == stub \{"]),
+    // the load of the new first node's link is the move before this one again, which reads the front anew, a word of the one holder, so that this store of the
+    // front is the `first = next` of the text too
+    ModelMove("Popped", "*Ptr<byte*>(queue + 8) = next first = next", s => s.Set(QueueAt.Out, s.Now[at + 2], at, 1)),
+    ModelMove("Popped", "if first != AtomicPtr<byte>.FromPtr(Ptr<byte*>(queue)).Load(MemoryOrder.Acquire) \{",
+        s => s.Go(at, s.Now[at + 1] != s.Now[QueueAt.In] ? 0 : 4), ["Pushed(queue, stub)"]),
+    ModelMove("Pushed", "Swap(message, MemoryOrder.AcqRel)", s => {
+        s.Now[QueueAt.Link + QueueAt.Stub] = QueueAt.Null
+        s.Now[at + 3] = s.Now[QueueAt.In]
+        s.Set(QueueAt.In, QueueAt.Stub, at, 5)
+    }),
+    ModelMove("Pushed", ".Store(message, MemoryOrder.Release)", s => s.Set(QueueAt.Link + s.Now[at + 3], QueueAt.Stub, at, 6)),
+    ModelMove("Popped", "next = AtomicPtr<byte>.FromPtr(Ptr<byte*>(first)).Load(MemoryOrder.Acquire) if next == null \{", s => {
+        link = s.Now[QueueAt.Link + s.Now[at + 1]]
+        s.Set(at + 2, link, at, broken == ModelBreak.StubPushedNotRead || link == QueueAt.Null ? 0 : 7)
+    }),
+    ModelMove("Popped", "*Ptr<byte*>(queue + 8) = next *Ptr<byte*>(first) = null", s => {
+        first = s.Now[at + 1]
+        s.Now[QueueAt.Out] = s.Now[at + 2]
+        s.Now[QueueAt.Link + first] = QueueAt.Null
+        s.Add(QueueAt.Moves + first, 1, at, 1)
+    }),
+])
+
+string? ModelQueueAlways(List<int> s) {
+    if s[QueueAt.Moves + QueueAt.Stub] != 0 {
+        return "the stub moved as a message"
+    }
+
+    if (from m in [1, 2, 3] any s[QueueAt.Moves + m] > 1) {
+        return "a message moved twice"
+    }
+
+    return s[QueueAt.Moves + 2] != 0 && s[QueueAt.Moves + 1] == 0 ? "a sender's second message moved before its first" : null
+}
+
+string? ModelQueueAtRest(List<int> s) => (from m in [1, 2, 3] any s[QueueAt.Moves + m] == 0) ? "a message pushed and never moved: a lost message" : null
+
+// The messages 1 and 2 of one sender and the message 3 of another, put on the queue while its holder moves them out (U5).
+List<Model> ModelsOfQueue(ModelBreak broken) {
+    links = from node in [0, 1, 2, 3] select ModelSet(QueueAt.Link + node, QueueAt.Null)
+    senders = [ModelQueueSender("first", QueueAt.Place(0), broken, [1, 2]), ModelQueueSender("second", QueueAt.Place(1), broken, [3])]
+    return [
+        Model("a queue of many senders and its holder", ModelStart(QueueAt.Place(3), links),
+            [senders[0], senders[1], ModelQueueHolder(QueueAt.Place(2), broken)], s => ModelQueueAlways(s), s => ModelQueueAtRest(s)),
+    ]
+}
+
+// The lock and the lookup of a slot.
+
+// A thread that takes the lock once and lets go of it: the compare-exchange from 0 to 1, the spin, here one load, a second compare-exchange where the spin found 0,
+// then the swap of 2 where the word found is not 2, the sleep on the word while it holds 2, and the spin and the swap again. The end of the hold swaps 0 in and
+// wakes one sleeper where it found 2, a wake that is lost where none sleeps.
+ModelStrand ModelLocker(string name, int at, ModelBreak broken) {
+    tried = (int other) => ModelMove("LockTried", "lock.CompareExchange(0, 1, MemoryOrder.Acquire, MemoryOrder.Relaxed)", s => {
+        if s.Now[LockAt.Word] == 0 {
+            s.Now[LockAt.Word] = 1
+            s.Add(LockAt.Holders, 1, at, 7)
+            return
+        }
+
+        s.Set(at + 1, s.Now[LockAt.Word], at, other)
+    })
+    return ModelStrand(name, at, [
+        tried(1),
+        ModelMove("LockSpun", "mut int state = lock.Load(MemoryOrder.Relaxed)", s => s.Set(at + 1, s.Now[LockAt.Word], at, s.Now[LockAt.Word] == 0 ? 2 : 3),
+            ["while state == 1 && spins > 0 \{"]),
+        tried(3),
+        ModelMove("Lock", "lock.Swap(2, MemoryOrder.Acquire)", s => {
+            if s.Now[at + 1] == 2 {
+                s.Go(at, 4)
+                return
+            }
+
+            before = s.Now[LockAt.Word]
+            s.Now[LockAt.Word] = 2
+            if before == 0 {
+                s.Add(LockAt.Holders, 1, at, 7)
+                return
+            }
+
+            s.Go(at, 4)
+        }, ["while state == 2 || lock.Swap(2, MemoryOrder.Acquire) != 0 \{"]),
+        ModelMove("Lock", "sys.LockWait(word, 2)", s => {
+            if s.Now[LockAt.Word] == (broken == ModelBreak.WaitsOnOne ? 1 : 2) {
+                s.Add(LockAt.Sleeping, 1, at, 5)
+                return
+            }
+
+            s.Go(at, 6)
+        }),
+        ModelMove("Lock", "sys.LockWait(word, 2)", s => s.Add(LockAt.Given, -1, at, 6), Can: s => s[LockAt.Given] > 0),
+        ModelMove("LockSpun", "mut int state = lock.Load(MemoryOrder.Relaxed)", s => s.Set(at + 1, s.Now[LockAt.Word], at, 3)),
+        ModelMove("Unlock", "Swap(0, MemoryOrder.Release) == 2 \{", s => {
+            before = s.Now[LockAt.Word]
+            s.Now[LockAt.Word] = 0
+            s.Add(LockAt.Holders, -1, at, before == 2 && broken != ModelBreak.UnlockWakesNothing ? 8 : -1)
+        }),
+        ModelMove("Unlock", "sys.LockWake(word)", s => {
+            if s.Now[LockAt.Sleeping] > 0 {
+                s.Now[LockAt.Sleeping] -= 1
+                s.Now[LockAt.Given] += 1
+            }
+
+            s.Go(at, -1)
+        }),
+    ])
+}
+
+string? ModelLockAtRest(List<int> s) {
+    if (from n in [0, 1, 2] any s[LockAt.Place(n)] != -1) {
+        return "a thread sleeps on the lock and nothing wakes it: a lost wake"
+    }
+
+    return s[LockAt.Word] != 0 ? "the lock's word is {s[LockAt.Word]} with no thread holding it" : null
+}
+
+// The end of the actor 1 (`SlotFree`) and the spawn of the actor 2 into the same slot (`SlotTake`), which the lock of the table orders.
+ModelStrand ModelRecycler(int at, ModelBreak broken) {
+    late = broken == ModelBreak.LinkBeforeNumber
+    cleared = ModelMove("SlotFree", "AtomicLong.FromPtr(Ptr<long>(slot + 8)).Store(0, MemoryOrder.Release)", s => s.Set(SlotAt.Number, 0, at, late ? 2 : 1))
+    linked = ModelMove("SlotFree", "AtomicLong.FromPtr(Ptr<long>(slot)).Store(slotFree, MemoryOrder.Release)", s => s.Set(SlotAt.Word, -1, at, late ? 1 : 2))
+    return ModelStrand("recycler", at, [
+        late ? linked : cleared,
+        late ? cleared : linked,
+        ModelMove("SlotTake", "AtomicPtr<byte>.FromPtr(Ptr<byte*>(slot)).Store(state, MemoryOrder.Release)", s => s.Set(SlotAt.Word, 2, at, 3)),
+        ModelMove("SlotTake", "AtomicLong.FromPtr(Ptr<long>(slot + 8)).Store(number, MemoryOrder.Release)", s => s.Set(SlotAt.Number, 2, at, -1)),
+    ])
+}
+
+// A lookup of an actor by its number, which takes no lock: the number loaded, null where it is another, the state loaded, the number loaded again, null where it
+// changed, else the state.
+ModelStrand ModelLooker(string name, int at, int number, ModelBreak broken) {
+    gave = (ModelState s, int state) => {
+        s.Now[SlotAt.Wrong] |= state != number ? 1 : 0
+        s.Go(at, -1)
+    }
+    return ModelStrand(name, at, [
+        ModelMove("Lookup", "if held.Load(MemoryOrder.Acquire) != number \{ return null } byte* state", s => s.Go(at, s.Now[SlotAt.Number] == number ? 1 : -1)),
+        ModelMove("Lookup", "byte* state = AtomicPtr<byte>.FromPtr(Ptr<byte*>(slot)).Load(MemoryOrder.Acquire)", s => {
+            s.Set(at + 1, s.Now[SlotAt.Word], at, 2)
+            if broken == ModelBreak.LookupReadsOnce {
+                gave(s, s.Now[at + 1])
+            }
+        }),
+        ModelMove("Lookup", "if held.Load(MemoryOrder.Acquire) != number \{ return null } return state", s => {
+            if s.Now[SlotAt.Number] != number {
+                s.Go(at, -1)
+                return
+            }
+
+            gave(s, s.Now[at + 1])
+        }),
+    ])
+}
+
+List<Model> ModelsOfShared(ModelBreak broken) => [
+    Model("three threads on one lock", ModelStart(LockAt.Place(3), []),
+        [ModelLocker("first", LockAt.Place(0), broken), ModelLocker("second", LockAt.Place(1), broken), ModelLocker("third", LockAt.Place(2), broken)],
+        s => s[LockAt.Holders] > 1 ? "two threads hold the lock" : null, s => ModelLockAtRest(s)),
+
+    // the actor 1 in its slot ends and the actor 2 takes the slot, while a lookup of each runs
+    Model("a lookup while its slot is freed and taken again", ModelStart(SlotAt.Place(3), [ModelSet(SlotAt.Word, 1), ModelSet(SlotAt.Number, 1)]),
+        [ModelRecycler(SlotAt.Place(0), broken), ModelLooker("lookup of 1", SlotAt.Place(1), 1, broken), ModelLooker("lookup of 2", SlotAt.Place(2), 2, broken)],
+        s => s[SlotAt.Wrong] != 0 ? "a lookup gave a state that is not its actor's" : null, s => null),
+]
+
+// The end of a supervisor.
+
+// The end of the child's supervisor: the hold of the child outside the run queue, then, where the child did not end meanwhile, its ENDING bit set and the child
+// ended where it has no activation, else its policy and supervisor cleared, and the end of the hold.
+ModelStrand ModelEnder(int at, ModelBreak broken) => ModelStrand("ender", at, ModelMoves([
+    [
+        ModelMove("HeldAlone", "seen = word.Load(MemoryOrder.Acquire) } mut bool stored",
+            s => s.Set(at + 1, s.Now[ActorAt.Word], at, broken == ModelBreak.EndWithoutHold ? 2 : 1)),
+        ModelMove("HeldAlone", "Exchanged(word, seen, seen | 1)", s => {
+            if !s.Missed(at) {
+                s.Now[ActorAt.Word] = s.Now[at + 1] | WordBit.Running
+                s.Now[ActorAt.Holders] += 1
+                s.Set(at + 3, 1, at, 2)
+            }
+        }, ["if (seen & 1) == 0 \{"], s => (s[at + 1] & WordBit.Running) == 0 || s[ActorAt.Word] != s[at + 1]),
+        ModelMove("EndChildren", "StateWord(at).FetchOr(16, MemoryOrder.AcqRel)", s => {
+            if s.Now[ChildAt.Ends] != 0 {
+                s.Go(at, s.Now[at + 3] != 0 ? 4 : -1)
+                return
+            }
+
+            s.Set(ActorAt.Word, s.Now[ActorAt.Word] | WordBit.Ending, at, 3)
+        }, ["HeldAlone(at) } if *Ptr<byte*>(at - 72) == state && *Ptr<int>(at - 88) != 3 \{"]),
+        ModelMove("EndChildren", "if *Ptr<byte*>(at - 8) == null \{", s => {
+            s.Now[ChildAt.Trespass] |= s.Now[ActorAt.Holders] - s.Now[at + 3] > 0 ? 1 : 0
+            s.Now[ChildAt.Ends] += s.Now[ChildAt.Waits] == 0 ? 1 : 0
+            s.Set(at + 2, 0, at, s.Now[at + 3] != 0 ? 4 : -1)
+        }),
+    ],
+    ModelLetGone(at, 4, s => {
+        s.Now[at + 3] = 0
+        return -1
+    }, broken),
+]))
+
+// A thread that takes the child's entry and resumes its activation, whose message then ends: the child ends where its ENDING bit is set.
+ModelStrand ModelResumer(int at, ModelBreak broken) => ModelStrand("child", at, ModelMoves([
+    ModelTaken(at, 0, 3, broken),
+    [
+        ModelMove("Run", "if below == null && Ending(state) \{", s => {
+            s.Now[ChildAt.Waits] = 0
+            s.Now[ChildAt.Ends] += (s.Now[ActorAt.Word] & WordBit.Ending) != 0 && broken != ModelBreak.RunIgnoresEnding ? 1 : 0
+            s.Set(at + 2, 0, at, 4)
+        }),
+    ],
+    ModelLetGone(at, 4, s => -1, broken),
+]))
+
+string? ModelEndAlways(List<int> s) {
+    if s[ActorAt.Holders] > 1 {
+        return "two threads hold the actor"
+    }
+
+    if s[ChildAt.Ends] > 1 {
+        return "the child ended twice"
+    }
+
+    return s[ChildAt.Trespass] != 0 ? "the end of the supervisor wrote the child's record while another thread held it" : null
+}
+
+// The child's activation waits in a message whose answer queued the child.
+List<Model> ModelsOfEnd(ModelBreak broken) => [
+    Model("the end of a supervisor while its child waits in a message",
+        ModelStart(ActorAt.Place(2), [ModelSet(ActorAt.Word, WordBit.Queued), ModelSet(ActorAt.Entries, 1), ModelSet(ChildAt.Waits, 1)]),
+        [ModelEnder(ActorAt.Place(0), broken), ModelResumer(ActorAt.Place(1), broken)], s => ModelEndAlways(s),
+        s => s[ChildAt.Ends] == 0 ? "a child whose supervisor ended did not end" : null),
+]
+
+// A write of a file that lasts.
+
+// A worker that makes two writes of a file itself, the second of which lasts: its begin, the number of the write swapped into the record before the state of the
+// monitor is read, and the monitor woken where it sleeps; its end, the number swapped out, and where the monitor marked it, the count lowered under the lock of the
+// parked threads, the thread's word of the world set (`WorldEntered`, here its store) and its epoch pinned; then one move for the code of the actor behind the write.
+ModelStrand ModelWriter(ModelBreak broken) {
+    at = WriteAt.Writer
+    unlocked = broken == ModelBreak.EndTakesNoLock
+    return ModelStrand("writer", at, [
+        ModelMove("WriteBegan", "Swap(ownWrites * 2, MemoryOrder.SeqCst)", s => s.Set(WriteAt.Word, 2 * (s.Now[WriteAt.Ended] + 1), at, 1)),
+        ModelMove("WriteBegan", "monitor.Load(MemoryOrder.SeqCst) == 2 \{", s => s.Go(at, s.Now[WriteAt.Monitor] == 2 ? 2 : 4)),
+        ModelMove("MonitorWoken", "CompareExchange(2, 1, MemoryOrder.SeqCst, MemoryOrder.Relaxed)",
+            s => s.Set(WriteAt.Monitor, 1, at, s.Now[WriteAt.Monitor] == 2 ? 3 : 4)),
+        ModelMove("MonitorWoken", "sys.LockWake(Ptr<int>(scheduler + 60))", s => {
+            s.Now[WriteAt.Given] += s.Now[WriteAt.Asleep]
+            s.Set(WriteAt.Asleep, 0, at, 4)
+        }),
+        ModelMove("WriteEnded", "Swap(0, MemoryOrder.SeqCst)", s => {
+            whole = s.Now[WriteAt.Word] % 2 == 0
+            s.Now[WriteAt.Word] = 0
+            s.Add(WriteAt.Ended, whole ? 1 : 0, at, whole ? 0 : (unlocked ? 6 : 5))
+        }, ["if was % 2 == 0 \{"], s => s[WriteAt.Ended] == 0),
+        ModelMove("WriteEnded", "Lock(IdleLock())", s => s.Set(WriteAt.IdleHeld, 1, at, 6), Can: s => s[WriteAt.IdleHeld] == 0),
+        ModelMove("WriteEnded", "FetchSub(1, MemoryOrder.SeqCst)", s => s.Add(WriteAt.Long, -1, at, unlocked ? 8 : 7)),
+        ModelMove("WriteEnded", "Unlock(IdleLock())", s => s.Set(WriteAt.IdleHeld, 0, at, 8)),
+        ModelMove("WriteEnded", "WorldEntered(record)", s => s.Set(WriteAt.InWorld, 1, at, 9)),
+        ModelMove("WriteEnded", "Store(epoch, MemoryOrder.SeqCst)", s => s.Set(WriteAt.Pinned, 1, at, 10)),
+        ModelMove("RunTake", null, s => s.Set(WriteAt.Ended, 1, at, 0)),
+    ])
+}
+
+// The monitor of the writes: a look at the record of the worker, left out where it changes nothing, at a write it marked that lasts still; the mark of a write that
+// its last look saw too, with the count, the word of the world and the epoch under the lock of the parked threads; and after a look that found no write, here one
+// for the hundred of the runtime, the store that it sleeps, a second look, and the sleep on that word while it says so.
+ModelStrand ModelMonitor(ModelBreak broken) {
+    at = WriteAt.Looker
+    return ModelStrand("monitor", at, [
+        ModelMove("WritesSeen", "Load(MemoryOrder.SeqCst)", s => {
+            write = s.Now[WriteAt.Word]
+            lasts = write != 0 && write == s.Now[WriteAt.Last]
+            s.Now[WriteAt.Read] = lasts ? write : 0
+            s.Set(WriteAt.Last, write, at, write == 0 ? 7 : (lasts ? 1 : 0))
+        }, ["if marks && write == *Ptr<long>(record + 120) && write % 2 == 0 \{"], s => s[WriteAt.Word] != s[WriteAt.Last] || s[WriteAt.Word] % 2 == 0),
+        ModelMove("WriteLong", "Lock(IdleLock())", s => s.Set(WriteAt.IdleHeld, 1, at, 2), Can: s => s[WriteAt.IdleHeld] == 0),
+        ModelMove("WriteLong", "CompareExchange(write, write + 1, MemoryOrder.AcqRel, MemoryOrder.Relaxed)", s => {
+            stands = s.Now[WriteAt.Word] == s.Now[WriteAt.Read]
+            s.Add(WriteAt.Word, stands ? 1 : 0, at, stands ? 3 : 6)
+        }),
+        ModelMove("WriteLong", "FetchAdd(1, MemoryOrder.SeqCst)", s => s.Add(WriteAt.Long, 1, at, 4)),
+        ModelMove("WriteLong", "WorldOut(record)", s => s.Set(WriteAt.InWorld, 0, at, 5)),
+        ModelMove("WriteLong", "Store(Never(), MemoryOrder.Release)", s => s.Set(WriteAt.Pinned, 0, at, 6)),
+        ModelMove("WriteLong", "Unlock(IdleLock())", s => {
+            s.Now[WriteAt.IdleHeld] = 0
+            s.Set(WriteAt.Read, 0, at, 0)
+        }),
+        ModelMove("MonitorMain", "state.Store(2, MemoryOrder.SeqCst)", s => s.Set(WriteAt.Monitor, 2, at, broken == ModelBreak.SleepsUnlooked ? 10 : 8)),
+        ModelMove("MonitorMain", "if WritesSeen(false) \{", s => s.Go(at, s.Now[WriteAt.Word] != 0 ? 9 : 10)),
+        ModelMove("MonitorMain", "state.Store(1, MemoryOrder.SeqCst)", s => s.Set(WriteAt.Monitor, 1, at, 0)),
+        ModelMove("MonitorMain", "while state.Load(MemoryOrder.SeqCst) == 2 \{", s => s.Go(at, s.Now[WriteAt.Monitor] == 2 ? 11 : 0)),
+        ModelMove("MonitorMain", "sys.LockWait(Ptr<int>(block + 60), 2)", s => {
+            sleeps = s.Now[WriteAt.Monitor] == 2
+            s.Set(WriteAt.Asleep, sleeps ? 1 : 0, at, sleeps ? 12 : 10)
+        }),
+        ModelMove("MonitorMain", "sys.LockWait(Ptr<int>(block + 60), 2)", s => s.Add(WriteAt.Given, -1, at, 10), Can: s => s[WriteAt.Given] > 0),
+    ])
+}
+
+string? ModelWriteAlways(List<int> s) {
+    runs = s[WriteAt.Writer] == 0 || s[WriteAt.Writer] == 10
+    return runs && (s[WriteAt.InWorld] == 0 || s[WriteAt.Pinned] == 0) ? "a thread that runs its actor stands as one that waits for the disk" : null
+}
+
+string? ModelWriteAtRest(List<int> s) {
+    found = s[WriteAt.Word] == 5 && s[WriteAt.Long] == 1 && s[WriteAt.InWorld] == 0 && s[WriteAt.Pinned] == 0
+    return found ? null : "a write that lasts is not found: a lost wake"
+}
+
+List<Model> ModelsOfWrite(ModelBreak broken) => [
+    Model("two writes a worker makes itself and their monitor",
+        ModelStart(WriteAt.Last + 1, [ModelSet(WriteAt.Monitor, 1), ModelSet(WriteAt.InWorld, 1), ModelSet(WriteAt.Pinned, 1)]),
+        [ModelWriter(broken), ModelMonitor(broken)], s => ModelWriteAlways(s), s => ModelWriteAtRest(s)),
+]
+
+// The models of the state word and of the reply, each in its form of one thread and in its form on the worker threads.
+List<Model> ModelsOfActors(ModelBreak broken) {
+    mut models = ModelsOfWord(broken, false)
+    models.AddRange(ModelsOfWord(broken, true))
+    models.AddRange(ModelsOfReply(broken, false))
+    models.AddRange(ModelsOfReply(broken, true))
+    return models
+}
+
+List<Model> ModelsAll(ModelBreak broken) {
+    mut models = ModelsOfActors(broken)
+    models.AddRange(ModelsOfQueue(broken))
+    models.AddRange(ModelsOfShared(broken))
+    models.AddRange(ModelsOfEnd(broken))
+    models.AddRange(ModelsOfWrite(broken))
+    return models
+}
+
+// What the models do not keep, with the moves that reach it. One that reaches fewer than 40 states is told too, so that a model whose threads do not move is not
+// read as one that keeps everything.
+List<string> ModelFaults(List<Model> models) {
+    mut faults = List<string>()
+    for model in models {
+        walk = ModelWalk(model)
+        broken = walk.Visit(model.Start)
+        if broken != null {
+            faults.Add("{model.Name}: {broken.What} after {string.Join(", ", broken.Path)}")
+        }
+        if walk.Seen.Count < 40 {
+            faults.Add("{model.Name}: {walk.Seen.Count} states")
+        }
+    }
+
+    return faults
+}
+
+test "the state word and the reply keep what they promise in every order of their threads (section 6)" {
+    check(ModelFaults(ModelsOfActors(ModelBreak.None)) == List<string>())
+}
+
+// Each message is moved once, none is lost while the swap of a sender stands before its link, and the stub is never moved.
+test "the queue of many senders moves every message once and in its sender's order in every order of its threads (section 6, U5)" {
+    check(ModelFaults(ModelsOfQueue(ModelBreak.None)) == List<string>())
+}
+
+// One holder at a time and no thread asleep on a free lock; no lookup gives the state of another actor or the link of the free slots.
+test "the lock and the lookup of a slot keep what they promise in every order of their threads (section 6)" {
+    check(ModelFaults(ModelsOfShared(ModelBreak.None)) == List<string>())
+}
+
+// The child ends by the end of its supervisor or where its last activation ends, and nothing writes its record while another thread holds it.
+test "a child whose supervisor ended ends once, after its current message, in every order of their threads (section 6, U13)" {
+    check(ModelFaults(ModelsOfEnd(ModelBreak.None)) == List<string>())
+}
+
+// A monitor that falls asleep as a write begins sees it or is woken by it, and a write that ends as the monitor marks it leaves its thread in the world, its epoch
+// pinned, before the code of the actor goes on.
+test "a write that lasts is found, and its worker goes on as one that runs, in every order of the two threads (section 12)" {
+    check(ModelFaults(ModelsOfWrite(ModelBreak.None)) == List<string>())
+}
+
+// A break, the model in which the explorer finds it, and words of what it finds.
+data ModelFound(ModelBreak Break, string Name, string What)
+
+test "the explorer finds each break of a model in the model it breaks (section 6)" {
+    rows = [
+        ModelFound(ModelBreak.WaiterAfterEnqueue, "a call and its answer", "a lost wake"),
+        ModelFound(ModelBreak.ReadThenWrite, "a call, its answer and the crash of its waiter", "two owners of the reply"),
+        ModelFound(ModelBreak.NotifiedDropped, "a wake while a thread holds the actor", "a lost wake"),
+        ModelFound(ModelBreak.LeftUnheld, "a wake while a thread holds the actor on worker threads", "a lost wake"),
+        ModelFound(ModelBreak.RequeueLeftOut, "a wake while a thread holds the actor", "a lost wake"),
+        ModelFound(ModelBreak.RequeueAlways, "two wakes", "a cycle of moves"),
+        ModelFound(ModelBreak.RunningNotHeld, "a wake while a thread holds the actor", "two threads hold the actor"),
+        ModelFound(ModelBreak.BuildingNotHeld, "a wake while the constructor runs", "a message started while the actor's constructor ran"),
+        ModelFound(ModelBreak.BuiltQueuesNothing, "a wake while the constructor runs", "a lost wake"),
+        ModelFound(ModelBreak.WaiterReadAfterStore, "a call and its answer", "once it was gone"),
+        ModelFound(ModelBreak.CrashLeavesAtOnce, "a call, its answer and the crash of its waiter", "once it was gone"),
+        ModelFound(ModelBreak.RestartHoldsNothing, "a take while a restart starts", "two threads hold the actor"),
+        ModelFound(ModelBreak.RestartRunsEarly, "a take while a restart starts", "a message started before the actor's restart"),
+        ModelFound(ModelBreak.DropSignalsNothing, "a call, its answer or its drop, and its deadline", "a lost wake"),
+        ModelFound(ModelBreak.TimeoutLeavesAtOnce, "a call, its answer or its drop, and its deadline", "once it was gone"),
+        ModelFound(ModelBreak.TimerWakesNothing, "a call no callee takes, and its deadline", "a lost wake"),
+        ModelFound(ModelBreak.TimerKeptPastFrame, "a deadline and the crash of the waiter's actor", "once it was gone"),
+        ModelFound(ModelBreak.ReadyAfterReturn, "a call, its answer or its drop, and its deadline", "once its wait had returned"),
+        ModelFound(ModelBreak.WakeBeforeLink, "a queue of many senders and its holder", "a lost message"),
+        ModelFound(ModelBreak.StubPushedNotRead, "a queue of many senders and its holder", "a lost message"),
+        ModelFound(ModelBreak.UnlockWakesNothing, "three threads on one lock", "a lost wake"),
+        ModelFound(ModelBreak.WaitsOnOne, "three threads on one lock", "a cycle of moves"),
+        ModelFound(ModelBreak.LookupReadsOnce, "a lookup while its slot is freed and taken again", "not its actor's"),
+        ModelFound(ModelBreak.LinkBeforeNumber, "a lookup while its slot is freed and taken again", "not its actor's"),
+        ModelFound(ModelBreak.RunIgnoresEnding, "the end of a supervisor while its child waits in a message", "did not end"),
+        ModelFound(ModelBreak.EndWithoutHold, "the end of a supervisor while its child waits in a message", "while another thread held it"),
+        ModelFound(ModelBreak.SleepsUnlooked, "two writes a worker makes itself and their monitor", "a lost wake"),
+        ModelFound(ModelBreak.EndTakesNoLock, "two writes a worker makes itself and their monitor", "as one that waits for the disk"),
+    ]
+    mut wrong = List<string>()
+    for row in rows {
+        models = from m in ModelsAll(row.Break) where m.Name == row.Name select m
+        check(models.Count == 1)
+        found = ModelWalk(models[0]).Visit(models[0].Start)
+        if found == null || !found.What.Contains(row.What) || found.Path.Count == 0 {
+            wrong.Add("{row.Name}: {row.Break} gives {found?.What ?? "no break"}")
+        }
+    }
+    check(wrong == List<string>())
+}
+
+// How many places of a code a text stands at.
+int ModelPlaces(string code, string text) {
+    mut count = 0
+    mut rest = code
+    mut at = rest.IndexOf(text)
+    while at != null {
+        count += 1
+        rest = After(rest, at + 1)
+        at = rest.IndexOf(text)
+    }
+
+    return count
+}
+
+// A text that stands in the code of a function of the runtime.
+data ModelText(string Function, string Text)
+
+// The texts that the moves of a strand are in a function, each once, in the order of the moves.
+List<string> ModelTextsOf(ModelStrand strand, string function) {
+    mut texts = List<string>()
+    for m in strand.Moves {
+        text = m.Text
+        if text != null && m.Function == function && !Has(texts, text) {
+            texts.Add(text)
+        }
+    }
+
+    return texts
+}
+
+// Each text stands in the code of its function once, so that the order of two moves is the order of the one place of each.
+test "each move of the models names a function of the runtime and the text it stands for, in the order of the code (section 6)" {
+    // a text in a comment stands nowhere, and one written twice stands twice
+    cut = (string body) => ModelPlaces(CodeOf("int F() \{\n{body}}\n", "F"), "a = 1")
+    check([cut("    // a = 1\n"), cut("    a = 1 // a = 2\n"), cut("    a = 1\n    a = 1\n"), cut("    a  =\n 1\n")] == [0, 1, 2, 1])
+
+    runtime = TreeText("runtime/common/runtime.kz")
+    mut codes = Map<string, string>()
+    mut moved = Map<ModelText, int>()
+    mut ruled = Map<ModelText, int>()
+    mut wrong = List<string>()
+    mut ordered = 0
+    for model in ModelsAll(ModelBreak.None) {
+        for strand in model.Strands {
+            mut functions = List<string>()
+            for m in strand.Moves {
+                if !codes.ContainsKey(m.Function) {
+                    codes[m.Function] = CodeOf(runtime, m.Function)
+                }
+                text = m.Text
+                if text != null {
+                    moved[ModelText(m.Function, text)] = 1
+                    if !Has(functions, m.Function) {
+                        functions.Add(m.Function)
+                    }
+                }
+                for rule in m.Rules ?? [] {
+                    ruled[ModelText(m.Function, rule)] = 1
+                }
+            }
+
+            for function in functions {
+                code = codes[function] ?? ""
+                texts = ModelTextsOf(strand, function)
+                for k in 1..<texts.Count {
+                    ordered += 1
+                    if (code.IndexOf(texts[k - 1]) ?? -1) >= (code.IndexOf(texts[k]) ?? -1) {
+                        wrong.Add("`{function}` holds `{texts[k]}` before `{texts[k - 1]}`, against the order of the moves of {strand.Name}")
+                    }
+                }
+            }
+        }
+    }
+
+    for function, code in codes {
+        if code == "" {
+            wrong.Add("the runtime declares no `{function}`")
+        }
+    }
+    for held in [moved, ruled] {
+        for t, one in held {
+            places = ModelPlaces(codes[t.Function] ?? "", t.Text)
+            if places != 1 {
+                wrong.Add("`{t.Function}` holds `{t.Text}` {places} times, not once")
+            }
+        }
+    }
+    check(wrong == List<string>())
+
+    mut atomic = 0
+    for t, one in moved {
+        atomic += t.Text.Contains("MemoryOrder") ? 1 : 0
+    }
+    mut rules = Map<string, int>()
+    for t, one in ruled {
+        rules[t.Text] = 1
+    }
+    check(codes.Count >= 12)
+    check(atomic >= 6)
+    check(rules.Count >= 12)
+    check(ordered >= 12)
+}

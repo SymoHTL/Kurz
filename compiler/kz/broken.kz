@@ -140,13 +140,13 @@ bool RestsOn(ProgramRead r, Map<string, int> doubted, Fail f) {
 string InOne(int line, string name) => "{line} {name}"
 
 // What is in doubt where the code of the function of the line begins, 0 for the code outside every function: the values for the run without a type
-// (RunsInDoubt), and the names of the declarations that have a stand-in.
+// (RunsInDoubt), the names of the declarations that have a stand-in, and the keywords whose template has an error (UseDoubted).
 Map<string, int> DoubtAtStart(Emit e, int line) {
     mut doubt = RunsInDoubt(e)
     doubted = e.Bodies.Doubted
     if doubted != null {
         for name, one in doubted {
-            if !name.Contains(" ") {
+            if !name.Contains(" ") || name.StartsWith(DoubtedUse("")) {
                 doubt[name] = 0
             } else if name.StartsWith(InOne(line, "")) {
                 doubt[After(name, InOne(line, "").Bytes.Count)] = 0

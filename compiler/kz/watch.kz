@@ -268,7 +268,8 @@ string HeldBy(string path) {
     return Hex.Encode(Sha256.Hash(bytes))
 }
 
-// Those of the paths, relative to the folder, that Git ignores; none where it cannot say. A path in a repository inside the folder is asked there.
+// Those of the paths, relative to the folder, that Git ignores; none where it cannot say. A path in a repository inside the folder is asked there, and one
+// behind a link by the link alone.
 Map<string, int> IgnoredByGit(string home, List<string> paths, bool windows) {
     mut ignored = Map<string, int>()
     git = FoundGit(windows)
@@ -290,6 +291,10 @@ Map<string, int> IgnoredByGit(string home, List<string> paths, bool windows) {
         place = inner == "" ? g : GitRepository(git, Map<string, string>(), windows)
         above = inner != "" && IgnoredNames(g, home, [inner]).Count > 0
         folder = inner == "" ? home : PathWithin(home, inner, windows)
+        if inner != "" && !above && IsLinkPath(folder) {
+            continue
+        }
+
         mut asked = List<string>()
         for path in held {
             asked.Add(inner == "" ? path : After(path, inner.Bytes.Count + 1))
@@ -304,12 +309,12 @@ Map<string, int> IgnoredByGit(string home, List<string> paths, bool windows) {
     return ignored
 }
 
-// The first folder on the way to the path that is a repository of its own, "" where none is.
+// The first folder on the way to the path that is a link or a repository of its own, "" where none is.
 string InnerRepository(string home, string path, bool windows) {
     parts = path.Split("/")
     for k in 1..<parts.Count {
         folder = string.Join("/", parts[0..<k])
-        if IsThere(PathWithin(home, "{folder}/.git", windows)) {
+        if IsLinkPath(PathWithin(home, folder, windows)) || IsThere(PathWithin(home, "{folder}/.git", windows)) {
             return folder
         }
     }
@@ -318,23 +323,28 @@ string InnerRepository(string home, string path, bool windows) {
 }
 
 // The names of a folder that Git ignores, asked on its standard input. It refuses GIT_LITERAL_PATHSPECS here, and `./` in front keeps a name that starts
-// with `:` from being read as more than a name.
+// with `:` from being read as more than a name. Git ends at a path that it refuses, one of a submodule that is not checked out, and says nothing of those
+// after it: it is asked again without the paths that its error names.
 List<string> IgnoredNames(GitRepository g, string folder, List<string> names) {
-    mut said = List<string>()
-    for name in names {
-        said.Add("./{name}\0")
+    mut left = names
+    while left.Count > 0 {
+        said = from name in left select "./{name}\0"
+        mut error = ""
+        match GitCommand(g, folder, ["check-ignore", "-z", "--stdin"]).EnvRemove("GIT_LITERAL_PATHSPECS").Input(string.Join("", said).Bytes).Output() {
+            ProcessOutput answer => return from name in GitNames(answer.Stdout) select After(name, 2)
+            ExitError x => error = x.Output.Status.Code == 1 ? "" : string.FromUtf8Lossy(x.Output.Stderr) // 1 where it ignores none of them
+            IoError => return List<string>()
+        }
+
+        rest = from name in left where !error.Contains("'./{name}'") select name
+        if rest.Count == left.Count {
+            return List<string>()
+        }
+
+        left = rest
     }
 
-    answer = GitCommand(g, folder, ["check-ignore", "-z", "--stdin"]).EnvRemove("GIT_LITERAL_PATHSPECS").Input(string.Join("", said).Bytes).Output() else {
-        IoError => return List<string>()
-        ExitError => return List<string>()
-    }
-    mut found = List<string>()
-    for name in GitNames(answer.Stdout) {
-        found.Add(After(name, 2))
-    }
-
-    return found
+    return List<string>()
 }
 
 // ---- the run ----

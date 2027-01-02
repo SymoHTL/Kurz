@@ -821,14 +821,21 @@ void | Fail NamesFree(Emit e, Expansion x) {
                     return f
                 }
 
-                return Fail(f.Line, f.Id, "`{id}` is declared already where this use of `{x.Word}` stands, whose template declares a slot by that name: give a name that is not visible here (J7, V9)")
+                return Fail(f.Line, f.Id, "`{id}` is visible already where this use of `{x.Word}` stands, and its template declares the slot `{SlotOf(x, id)}`, which takes that name: give a name that is not visible there (J7, V9)")
             }
         }
     }
 }
 
-// J17: the names hidden from a keyword's template, which reads none of them (J7), and from the code of `std/`.
-void NamesHidden(Emit e) {
+// J17: the names hidden from a keyword's template, which reads none of them (J7), and from the code of `std/`, which sees no state of the program
+// either (W1, R13): a local of its own by that name is no write of it.
+void NamesHidden(Emit e, bool library) {
+    for v in e.StateVars {
+        if library && IsState(v) && !InStd(e.Files, v.Line) {
+            e.VarAt.Remove(v.Id)
+        }
+    }
+
     for id, owner in e.Names.Made {
         at = Find(e, id)
         if at >= 0 && IsNaming(e.Vars[at]) {

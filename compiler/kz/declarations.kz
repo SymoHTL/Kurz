@@ -40,7 +40,9 @@ void | Fail Declarations(Emit e) {
         }
     }
 
-    Lineages(e)
+    Lineages(e) else {
+        Fail f => return f.Id == "unknown-name" ? FirstLacking(e, f) : f
+    }
     CNamed(e)
     GenericNames(e)
     Limits(e)
@@ -1334,6 +1336,24 @@ Type SetType(Emit e, Expr x) {
     return parts.Count > 0 ? SetType(e, parts[0]) : WeighedType(e, x)
 }
 
+// The error of a name that nobody declares beside one that reads state: it stands before the one of the state, as the C# checker reads a number.
+Fail? UnknownBeside(Emit e, Expr x) {
+    if !NamesState(e, x) {
+        mut draft = Saved(e)
+        match Evaluate(draft, x, IntType()) {
+            Fail f => return f.Id == "unknown-name" ? f : null
+            else => return null
+        }
+    }
+
+    match x {
+        Unary u => return UnknownBeside(e, u.Operand)
+        Infix b => return UnknownBeside(e, b.Left) ?? UnknownBeside(e, b.Right)
+        Either c => return UnknownBeside(e, c.Condition) ?? UnknownBeside(e, c.Then) ?? UnknownBeside(e, c.Else)
+        else => return null
+    }
+}
+
 // D19, D20: a name whose number the parser does not know (ParseChoice), with it: the expression's own error, then `error` where it is no constant, then
 // that of a constant that is no `int`, as the C# checker reads a number, in an order of its own.
 Choice | Fail NumberRead(Emit e, Choice v, string rule, string error) {
@@ -1344,6 +1364,11 @@ Choice | Fail NumberRead(Emit e, Choice v, string rule, string error) {
 
     x = read[0]
     if NamesState(e, x) {
+        unknown = UnknownBeside(e, x)
+        if unknown != null {
+            return unknown
+        }
+
         return Fail(v.At, error, "the number of `{v.Id}` is no constant: a name's number is a constant expression of type `int`, a literal or literals that T6 folds ({rule})")
     }
 
@@ -2197,7 +2222,13 @@ bool IsMemberOf(Emit e, string type, string id) => FieldIndex(TheRecord(e, type)
 bool InStatic(Emit e) => e.Class != "" && Find(e, "this") < 0
 
 // K7, K14, D16, K19: the words of `static-mismatch` for `this` where InStatic holds, read or assigned through, in a class and in a `data` type.
-string NoThis(Emit e) => e.Amid != null ? NoThisInBlock() : !TheRecord(e, e.Class).Class ? "a `static` member has no value, and so no `this`; take the value as a parameter, or leave out `static` (D16, K19)" : "a `static` member and the arguments of `: this(...)` and `: base(...)` have no instance, and so no `this` (K7, K14, K19)"
+string NoThis(Emit e) => e.Amid != null ? NoThisInBlock() : !TheRecord(e, e.Class).Class ? "a `static` member has no value, and so no `this`; take the value as a parameter, or leave out `static` (D16, K19)" : "{WhyNoInstance(e)}, and so no `this` ({NoInstanceRules(e)})"
+
+// K7, K14, K19: why no instance of a class is where the code read stands, a `static` member or the arguments of `: this(...)` or of `: base(...)`,
+// which read the constructor's parameters, and the rules of it, as the C# checker's `NoInstance` tells them apart.
+string WhyNoInstance(Emit e) => e.Chains.ContainsKey("") ? "the arguments of `{e.Chains[""] ?? ""}` read the constructor's parameters, and no instance exists yet" : "a `static` member has no instance"
+
+string NoInstanceRules(Emit e) => e.Chains.ContainsKey("") ? "K14" : "K7, K19"
 
 // K7, K19, D16: whether a function of the file is a `static` method of a class or of a `data` type, which takes no `this`.
 bool IsStatic(Function f) => f.Id.Contains(".") && (f.Params.Count == 0 || f.Params[0].Id != "this")
@@ -2376,7 +2407,9 @@ string NoInstance(Emit e, string id) {
     }
 
     if r.Class {
-        return "a `static` member and the arguments of `: this(...)` and `: base(...)` have no instance: `{id}` is a member of an instance of `{e.Class}` (K7, K14, K19)"
+        at = FindFunction(e, "{e.Class}.{id}")
+        what = FieldIndex(r, id) >= 0 ? "field" : at >= 0 && e.Functions[at].Property ? "property" : "method"
+        return "{WhyNoInstance(e)}: `{id}` is a {what} of an instance of `{e.Class}` ({NoInstanceRules(e)})"
     }
 
     kind = FieldIndex(r, id) >= 0 ? "field" : "method"

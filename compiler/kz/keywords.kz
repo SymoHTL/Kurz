@@ -5,7 +5,7 @@
 data PatternPart(int Line, int Kind, string Id, Type Type, int Part, bool Detached)
 
 // J1: a keyword a file declares: its word, the line of it, its pattern, the tokens between the braces of its template and the place of
-// the token after them; `State` says whether its template is unread (0), being read (1) or read (2), and `Wrong` holds the error of its
+// the token after them; `State` says whether its template is unread (0), being read (1), read (2) or read with a mistake that is told (3), and `Wrong` holds the error of its
 // declaration, at line 0 where it has none. `Own` holds the names its template declares (J7), and `Looped` the block slots that stand
 // in a loop of it (J6); `Free` holds the names it leaves free (J7), one that may be no reading of a name after a `?`, and `Reads` the name
 // slots it reads and does not declare. `Groups` holds its groups, `Moving` the optional parts whose sets are read (MovingParts), `Checks` the
@@ -864,13 +864,12 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
             opens = i == 0 || arm || Ends(body[i - 1]) || IsSign(body[i - 1], "\{")
             alone = opens && (i + 1 == body.Count || Ends(body[i + 1]) || IsSign(body[i + 1], "}"))
             if !alone {
-                return Fail(slot.Line, "syntax", "the block `{t.Text}` stands alone as a statement of the template, where it runs (J2)")
+                return Fail(slot.Line, "syntax", "the block `{t.Text}` is named in the template of `{k.Word}` other than as a statement of its own; a block slot stands alone as a statement, where it runs (J2)")
             }
 
             for kind in around {
                 if (kind == 3 || kind == 4) && !slot.Detached {
-                    where = kind == 3 ? "`attempt`" : "lambda"
-                    return Fail(slot.Line, "keyword-jump", "a `return` in the block `{t.Text}` would leave the {where} of the template that runs it: a block the template runs apart is `<detached block {t.Text}>` (J6)")
+                    return RunApart(slot.Line, t.Text, k.Word)
                 }
 
                 if kind == 1 && !k.Looped.Contains(t.Text) {
@@ -1548,7 +1547,7 @@ void EmptySlots(Cursor c, Keyword k, mut Map<string, string> renames, mut Map<st
 List<Function> | Fail DeclareKeyword(Cursor c, mut List<Generic> drafts) {
     k = c.Words.All[c.Words.Starts["{c.Pos}"] ?? 0]
     ReadTemplate(c, k)
-    if k.Wrong.Line != 0 {
+    if k.Wrong.Line != 0 && k.State != 3 {
         return k.Wrong
     }
 
@@ -1563,7 +1562,7 @@ List<Function> | Fail DeclareKeyword(Cursor c, mut List<Generic> drafts) {
 // at its uses as they are written, with their lines (OwnNameAllowed, OwnNames). Each stands under the place of its file among `parts`.
 void KeepSlots(Keywords words, List<FilePart> parts, mut Map<string, int> uses) {
     for name, line in words.Fixed {
-        if name.StartsWith("slot ") || name.StartsWith("own ") || name.StartsWith("lacks ") || name.StartsWith("reads ") || name.StartsWith("left ") || name.StartsWith("inner left ") {
+        if name.StartsWith("slot ") || name.StartsWith("own ") || name.StartsWith("lacks ") || name.StartsWith("reads ") || name.StartsWith("left ") || name.StartsWith("inner left ") || name.StartsWith("leaves ") {
             uses["{PartAt(parts, line)} {name}"] = 1
         }
     }
@@ -1684,7 +1683,7 @@ Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
         return KeywordNamed(c.Words, word, "a variable's name")
     }
 
-    if k.Wrong.Line != 0 {
+    if k.Wrong.Line != 0 && k.State != 3 {
         return k.Wrong
     }
 
@@ -1756,8 +1755,8 @@ Expansion | Fail FilledUse(Cursor c, Keyword k, int line, bool valued, bool top,
     NamesFolded(c.Words, k, line)
     mut items = front
     mut renames = renamed
-    tokens = UseTokens(c, k, line, fills, left, mut renames)
-    names = NamesGiven(k, renames)
+    tokens = UseTokens(c, k, line, valued, fills, left, mut renames)
+    names = k.State == 3 ? List<string>() : NamesGiven(k, renames)
     if names.Count > 0 && !top && !valued && !HasBlockSlot(k) {
         return DeclaresElsewhere(c, line, k.Word, names[0])
     }
@@ -1779,14 +1778,20 @@ Expansion | Fail FilledUse(Cursor c, Keyword k, int line, bool valued, bool top,
         return NoEntryHere(line, k)
     }
 
-    return Expansion(line, Block(items), k.Free, NamesRead(k, left, renames), SlotTypes(k, renames), slots, names, top && names.Count > 0, CallsThrough(k, left, renames), Template: k.Counted, Word: k.Word)
+    return Expansion(line, Block(items), k.Free, NamesRead(k, left, renames), SlotTypes(k, renames), slots, names, top && names.Count > 0, CallsThrough(k, left, renames), Template: k.Counted, Word: k.Word, Slots: SlotNames(k, left, renames))
 }
 
 // Y26: the tokens of the template as its declaration writes them, which say where its texts stand, in a build that counts them; none for a keyword of the library.
-List<Token>? WrittenTokens(Cursor c, Keyword k, Map<string, int> fills, List<int> left) => c.Words.Counting == null || fills.ContainsKey(Std()) ? null : Grouped(k, left)
+List<Token>? WrittenTokens(Cursor c, Keyword k, Map<string, int> fills, List<int> left) => c.Words.Counting == null || k.State == 3 || fills.ContainsKey(Std()) ? null : Grouped(k, left)
 
-// The template's tokens for the use on `line` that leaves the parts `left` out, once the template is read, with fresh names of its own.
-List<Token> | Fail UseTokens(Cursor c, Keyword k, int line, Map<string, int> fills, List<int> left, mut Map<string, string> renames) {
+// The template's tokens for the use on `line` that leaves the parts `left` out, once the template is read, with fresh names of its own. A use of one with a mistake, which is
+// told where it stands, is read for its own mistakes alone (E1): it stands for nothing, or for a number where it is an expression.
+List<Token> | Fail UseTokens(Cursor c, Keyword k, int line, bool valued, Map<string, int> fills, List<int> left, mut Map<string, string> renames) {
+    if k.State == 3 {
+        end = Token(Tk.End, "", line)
+        return valued ? [Token(Tk.Number, "0", line), end] : [end]
+    }
+
     if k.Wrong.Line != 0 {
         return k.Wrong
     }

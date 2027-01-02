@@ -46,7 +46,7 @@ Record | Fail Facing(Emit e, Record r) {
                 return Unsupported(u.Line, "a type of another kind after the name of the actor `{r.Id}` (U1)")
             }
 
-            return Fail(u.Line, "unknown-name", "no type `{u.Id}` is visible here (V10)")
+            return Fail(u.Line, "unknown-name", "no type named `{u.Id}` is visible here (V10)")
         }
 
         if IsActor(e, u.Id) {

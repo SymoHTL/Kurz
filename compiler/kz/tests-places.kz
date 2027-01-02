@@ -194,6 +194,11 @@ test "a member that changes what an instance holds takes the instance before its
         check(WritesWithin(program, of, "stage1.retain.Cell"))
     }
 
+    // a field that a `mut` method of a `data` type names alone is a place of `this`, which another such method, called in the arguments, gives another instance
+    desk = "class Bag(mut List<int> Ns)\ndata Desk(Bag Held) \{\n    mut int Reset() \{\n        Held = Bag([9])\n        return 5\n    }\n\n    pub mut void Go() \{\n        Held.Ns.Add(Reset())\n    }\n}\nmut d = Desk(Bag([1]))\nd.Go()\n"
+    check(WritesWithin(desk, "define internal void @\"f.Desk.Go.", "alloca %\"stage1.d.Bag\""))
+    check(!WritesWithin(desk.Replace("Add(Reset())", "Add(5)"), "define internal void @\"f.Desk.Go.", "alloca %\"stage1.d.Bag\""))
+
     // what was known not to be `null` before the call is asked for as the program names it once the arguments ran (N9)
     maybe = "class Cell(mut List<int>? Ns)\nint Said(Cell of) => 0\nmut c = Cell([1])\n"
     check(Verdict("{maybe}if c.Ns != null \{\n    c.Ns.Add(\"\{c.Ns.Count}\".Bytes.Count)\n}\n") == "ok true")

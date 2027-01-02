@@ -1,6 +1,6 @@
-// Tests of what the text of an error names: the name, the place or the way out a person needs to mend the program (issue K1333). The corpus holds
-// the ids and the lines, and no text (E2), so that nothing else would go red where a text stops naming one of these: a check asks for those words
-// alone, and no test compares a whole text with the C# compiler's, which may use other words.
+// Tests of what the text of an error names: the name, the place or the way out a person needs to mend the program (issue K1333). The words of a case
+// of the corpus are held to the C# compiler's by the C# test that reads every case with both (issue 69); a check here holds those of an error that
+// no case shows, whose header names its id and its line alone (E2).
 
 // A keyword with an expression slot and a block, and one with an optional part.
 string Repeat(string rest) => "keyword repeat <int times> <block body> \{\n    for i in 0..<times \{\n        body\n    }\n}\n{rest}"
@@ -15,7 +15,119 @@ test "an error of a use names the keyword, and one of a template the slot's part
     check(ErrorText("keyword one <int a> \{\n    print(1)\n}\none 1\n").Contains("the slot `a` is named nowhere in the template of `one`"))
     check(ErrorText("keyword one <int a> \{\n    print(a)\n}\nkeyword one <int b> \{\n    print(b)\n}\none 1\n").Contains("`one` is a keyword already"))
     check(ErrorText("keyword match <int a> \{\n    print(a)\n}\n").Contains("`match` is a word of the language"))
-    check(ErrorText("keyword k <name c> <block body> \{\n    c = 1\n    body\n}\nvoid Run() \{\n    x = 5\n    print(x)\n    k x \{\n        print(1)\n    }\n}\nRun()\n").Contains("`x` is declared already where this use of `k` stands"))
+    check(ErrorText("keyword k <name c> <block body> \{\n    c = 1\n    body\n}\nvoid Run() \{\n    x = 5\n    print(x)\n    k x \{\n        print(1)\n    }\n}\nRun()\n").Contains("`x` is visible already where this use of `k` stands, and its template declares the slot `c`, which takes that name: give a name that is not visible there (J7, V9)"))
+}
+
+string WithNotes(string body) => "void note(int n) \{\n    print(n)\n}\nvoid tail(int n) \{\n    print(n)\n}\nkeyword act <int n> [note <int a>] [tail <int b>] \{\n{body}}\nact 1 note 2 tail 3\n"
+
+test "an error of a template read with parts left out names them, and one that every use has names none (J2, E1)" {
+    check(ErrorText(WithNotes("    [note(a)\n    total = 2]\n    [tail(b)]\n    print(n + total)\n")) == "no `total` is visible here (V10), where a use leaves out the part `note` (J2)")
+    check(ErrorText(WithNotes("    [note(a)]\n    [tail(b)]\n    print(n + total)\n")) == "no `total` is visible here (V10)")
+    // and of a keyword with a type slot, whose template is checked as generic code is
+    typed = "void note(int n) \{\n    print(n)\n}\nkeyword fill <type K> <K one> [note <int a>] \{\n    [note(a)\n    total = 2]\n    List<K> xs = [one]\n    print(xs.Count + total)\n}\nfill \"a\" note 2\n"
+    check(ErrorText(typed) == "no `total` is visible here (V10), where a use leaves out the part `note` (J2)")
+}
+
+test "a template that changes the value behind a slot names the slot, the kind of the value and the use (J7, M5)" {
+    start = "the template of `push` changes `c`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: "
+    check(ErrorText("keyword push <name c> \{\n    c.Remove(\"a\")\n}\nmut m = Map<string, int>()\npush m\n") == "{start}`Remove` changes the map it is called on, as the use of `push` at line 5 shows (J7, M5)")
+    check(ErrorText("keyword push <name c> \{\n    c.Append(\"a\")\n}\nmut b = TextBuilder()\npush b\n") == "{start}`Append` changes the builder it is called on, as the use of `push` at line 5 shows (J7, M5)")
+    // through the use in another template too, at the line of the use in the program
+    check(ErrorText("keyword push <name c> \{\n    c.Add(1)\n}\nkeyword twice <name d> \{\n    push d\n}\nmut xs = [7]\ntwice xs\nprint(xs)\n") == "{start}`Add` changes the list it is called on, as the use of `push` at line 8 shows (J7, M5)")
+}
+
+test "a loop whose `break` gives the value of a block without one says so, and a `retry`, which is such a loop (U46, O10, J14)" {
+    check(StdVerdict("x = retry 2 \{\n    print(1)\n} else \{\n    5\n}\nprint(x)\n", RetryLibrary(), "") == "a.kz 1 syntax: an `attempt` whose block gives no value, used as a value (U46, O10)")
+    check(ErrorText("void Note() \{\n    print(1)\n}\nx = loop \{\n    break attempt \{\n        Note()\n    } else \{\n        Crashed => print(2)\n    }\n}\nprint(x)\n") == "an `attempt` whose block gives no value, used as a value (U46, O10)")
+    check(ErrorText("void Note() \{\n    print(1)\n}\nx = loop \{\n    break Note()\n}\nprint(x)\n") == "a call with a `void` success used as a value (O10)")
+}
+
+test "a block that a template runs apart, or names elsewhere than alone, is told with the keyword (J6, J2)" {
+    apart = " stands in a lambda, a function or an `attempt` of the template of `run`, where a `return` in it would leave that code: a block the template runs apart is `<detached block body>` (J6)"
+    check(ErrorText("keyword run <block body> \{\n    attempt \{\n        body\n    } else \{\n        Crashed => print(2)\n    }\n}\nrun \{\n    print(1)\n}\n") == "the block `body`{apart}")
+    check(StdVerdict("keyword run <block body> \{\n    every 5ms \{\n        body\n    }\n}\nrun \{\n    print(1)\n}\n", EveryLibrary(), "") == "a.kz 1 keyword-jump: the block `body`{apart}")
+    check(ErrorText("keyword run <block body> \{\n    print(body)\n}\nrun \{\n    print(1)\n}\n") == "the block `body` is named in the template of `run` other than as a statement of its own; a block slot stands alone as a statement, where it runs (J2)")
+}
+
+test "a name after `:` that is no type is told in one text, whatever names it (V10)" {
+    lacks = "no type named `Base` is visible here (V10)"
+    check(ErrorText("data A(int N) : Base\nprint(1)\n") == lacks)
+    check(ErrorText("class A(int N) : Base \{\n}\nprint(1)\n") == lacks)
+    check(ErrorText("interface A : Base \{\n    int Count()\n}\nprint(1)\n") == lacks)
+    check(ErrorText("actor A : Base \{\n    pub void Go() \{\n        print(1)\n    }\n}\nprint(1)\n") == lacks)
+    check(ErrorText("data A(int N)\nimpl Base for A \{\n    int Count() => 1\n}\nprint(1)\n") == lacks)
+}
+
+test "two lists that give a type slot two types are named by their types (J5)" {
+    both = "keyword both <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\n"
+    told = "the expression slots of this use of `both` give its type slot `K` two types, "
+    check(ErrorText("{both}both [1] and [\"a\"]\n") == "{told}`List<int>` and `List<string>`, where it takes one: give them values of one type (J5)")
+    check(ErrorText("{both}both [1] and [2L]\n") == "{told}`List<int>` and `List<long>`, where it takes one: give them values of one type (J5)")
+}
+
+test "one value that gives a type slot two types in its own parts is told as that (J5)" {
+    check(ErrorText("data Two<A, B>(A First, B Second)\nkeyword fill <type K> <Two<K, K> m> \{\n    List<K> xs = [m.First]\n    print(xs.Count)\n}\nfill Two(1, \"a\")\n")
+        == "the value of the expression slot `m` of this use of `fill` is a `Two<int, string>`, which gives its type slot `K` two types in `Two<K, K>`, where it takes one: give the slot a value whose parts that `K` types are of one type (J5)")
+}
+
+test "the name of a type where a value stands says how a value of it is written (K1, D2, D12, D13, E4)" {
+    made = " is a class, and no value stands here: an instance is made by "
+    check(ErrorText("class Box(int N)\nx = Box\n") == "`Box`{made}`Box(...)` (K1; E4)")
+    check(ErrorText("class Box<T>(T N)\nx = Box\n") == "`Box`{made}`Box(...)` (K1; E4)")
+    check(ErrorText("actor Shop \{\n    pub void Go() \{\n        print(1)\n    }\n}\nx = Shop\n") == "`Shop` is an actor, and no value stands here: one is started by `spawn Shop(...)`, which gives a reference to it (U2; E4)")
+    check(ErrorText("enum Tint \{ Red, Blue }\nx = Tint\n") == "`Tint` is a type, and no value stands here: a value of it is written `Tint.Red` (D12; E4)")
+    check(ErrorText("flags Bits \{ Read, Write }\nx = Bits\n") == "`Bits` is a type, and no value stands here: a set of it is written `Bits.None` or with the name it holds, a dot before it (D13, D17; E4)")
+    check(ErrorText("data Pair(int A, int B)\nx = Pair\n") == "`Pair` is a type, and no value stands here (D2; E4)")
+}
+
+test "a call that fits no form of an intrinsic lists them with C#'s names of the parameters (F13, R18)" {
+    lacks = ": the parameter `index` gets no argument and has no default (D11)"
+    told = "the call fits none of the forms of `Extract` (F13):\n  `X86.Sse41.Extract(Vector128<byte> value, byte index)`{lacks}\n  `X86.Sse41.Extract(Vector128<int> value, byte index)`{lacks}\n  `X86.Sse41.Extract(Vector128<uint> value, byte index)`{lacks}\n  `X86.Sse41.Extract(Vector128<float> value, byte index)`{lacks}"
+    check(ErrorText("v = Vector128.Create(1, 2, 3, 4)\nprint(X86.Sse41.Extract(v))\n") == told)
+    shuffle = ErrorText("v = Vector128.Create(1, 2, 3, 4)\nprint(X86.Sse2.Shuffle(v, 1.5).GetElement(0))\n")
+    check(shuffle.Contains("  `X86.Sse2.Shuffle(Vector128<int> value, byte control)`: argument 2 is a `double`, the literal's own type for the pick (F14), where an `int` is required: a value of another type (T1)\n"))
+    check(ErrorText("print(Arm.Crc32.ComputeCrc32(1, 2))\n").Contains("  `Arm.Crc32.ComputeCrc32(uint crc, ushort data)`: argument 1 is an `int`, the literal's own type for the pick (F14), where a `uint` is required: a type of the other signedness (T23)\n"))
+}
+
+test "a call of a vector that the compiler does not build names the vector's type (R18)" {
+    check(ErrorText("v = Vector64.Create(1, 1)\nprint(v.GetLower())\n") == "`GetLower` of a `Vector64<int>`, which the compiler does not build (R18)")
+}
+
+test "every intrinsic has C#'s names of its parameters, and its forms stand in the order that the C# compiler tells them in (D11, F13, R18)" {
+    mut named = List<string>()
+    for owner in ["X86.Sse2", "X86.Ssse3", "X86.Sse41", "X86.Aes", "X86.Pclmulqdq", "X86.Sha", "Arm.AdvSimd", "Arm.Aes", "Arm.Crc32", "Arm.Sha1", "Arm.Sha256"] {
+        mut forms = List<string>()
+        for x in IntrinsicsOf(owner) {
+            form = "{x.Name}({string.Join(", ", TakenNames(x))})"
+            if !(from f in forms any f == form) {
+                forms.Add(form)
+            }
+        }
+
+        forms.Sort()
+        named.Add("{owner}: {string.Join(" ", forms)}")
+    }
+
+    check(named == [
+        "X86.Sse2: Add(left, right) And(left, right) CompareEqual(left, right) LoadVector128(address) MoveMask(value) ShiftLeftLogical128BitLane(value, numBytes) ShiftRightLogical128BitLane(value, numBytes) Shuffle(value, control) Store(address, source) Xor(left, right)",
+        "X86.Ssse3: AlignRight(left, right, mask) Shuffle(value, mask)",
+        "X86.Sse41: Blend(left, right, control) Extract(value, index)",
+        "X86.Aes: Decrypt(value, roundKey) DecryptLast(value, roundKey) Encrypt(value, roundKey) EncryptLast(value, roundKey) InverseMixColumns(value) KeygenAssist(value, control)",
+        "X86.Pclmulqdq: CarrylessMultiply(left, right, control)",
+        "X86.Sha: Sha1FourRounds(state1, state2, func) Sha1MessageSchedule1(a, b) Sha1MessageSchedule2(a, b) Sha1NextE(a, b) Sha256MessageSchedule1(a, b) Sha256MessageSchedule2(a, b) Sha256TwoRounds(state1, state2, message)",
+        "Arm.AdvSimd: Add(left, right) AddPairwise(left, right) And(left, right) CompareEqual(left, right) ExtractNarrowingLower(value) ExtractNarrowingUpper(lower, value) ExtractVector128(upper, lower, index) ExtractVector64(upper, lower, index) LoadVector128(address) LoadVector64(address) MaxPairwise(left, right) MultiplyWideningLower(left, right) MultiplyWideningUpper(left, right) Or(left, right) ReverseElement8(value) Store(address, source) Xor(left, right) ZeroExtendWideningLower(value) ZeroExtendWideningUpper(value)",
+        "Arm.Aes: Decrypt(value, roundKey) Encrypt(value, roundKey) InverseMixColumns(value) MixColumns(value) PolynomialMultiplyWideningLower(left, right) PolynomialMultiplyWideningUpper(left, right)",
+        "Arm.Crc32: ComputeCrc32(crc, data) ComputeCrc32C(crc, data)",
+        "Arm.Sha1: FixedRotate(hash_e) HashUpdateChoose(hash_abcd, hash_e, wk) HashUpdateMajority(hash_abcd, hash_e, wk) HashUpdateParity(hash_abcd, hash_e, wk) ScheduleUpdate0(w0_3, w4_7, w8_11) ScheduleUpdate1(tw0_3, w12_15)",
+        "Arm.Sha256: HashUpdate1(hash_abcd, hash_efgh, wk) HashUpdate2(hash_efgh, hash_abcd, wk) ScheduleUpdate0(w0_3, w4_7) ScheduleUpdate1(w0_3, w8_11, w12_15)",
+    ])
+    add = ErrorText("v = Vector128.Create(1, 2, 3, 4)\nprint(Arm.AdvSimd.Add(v))\n")
+    check(add.Contains("`Arm.AdvSimd.Add(Vector128<double> left, Vector128<double> right)`: the parameter `right` gets no argument and has no default (D11)\n  `Arm.AdvSimd.Add(Vector64<byte> left,"))
+    check(ErrorText("print(Vector128.Create(1, 2, 3).GetElement(0))\n").Contains("`Vector128.Create(Vector64<int> lower, Vector64<int> upper)`: the call passes 3 arguments to 2 parameters (D11)"))
+    // a name with one form has the error of a call of one function
+    check(ErrorText("v = Vector128.Create(1, 2, 3, 4)\nprint(v.GetElement())\n") == "the parameter `index` gets no argument and has no default (D11)")
+    check(ErrorText("v = Vector128.Create(1, 2, 3, 4)\nprint(v.GetLower(1).GetElement(0))\n") == "the call passes 1 argument to 0 parameters (D11)")
+    check(ErrorText("b = Vector128.Create(byte(1))\nprint(X86.Sse2.ShiftLeftLogical128BitLane(b, 300).GetElement(0))\n").Contains("the type of `numBytes` of `X86.Sse2.ShiftLeftLogical128BitLane`"))
 }
 
 test "a use after `move` says where the `move` stands, and a `move` that cannot end its value who holds it (U12)" {
@@ -32,6 +144,8 @@ test "a type that takes no `==` names the way to the part that takes none, and a
     check(ErrorText("{wrap}m = Map<Wrap<Map<int, int>>, int>()\nprint(m.Count)\n").Contains("its field `Value`"))
     check(ErrorText("class Tag(mut string Name) equal by Name\nm = Map<Tag, int>()\nprint(m.Count)\n").Contains("key the map by a copy of the field"))
     check(ErrorText("class Node(mut Node? Next)\nprint(Node(null).Next == null)\n").Contains("`Node.Next` (mut)"))
+    // through the values of `data` types, one of them a copy of the type of the other
+    check(ErrorText("data Box<T>(T Value)\nclass Node(mut Box<Box<Node>>? Next)\nprint(Node(null).Next == null)\n").Contains("`Node.Next` (mut), `Box<Box<Node>>.Value`, `Box<Node>.Value`, one of them"))
 }
 
 test "a case that no return type lists, an enum called and a union of one case name the case and the way out (O3, O9, D18, D22)" {
@@ -43,12 +157,18 @@ test "a case that no return type lists, an enum called and a union of one case n
 
 test "a field's default names the field declared after it, and a cache what its values reach (K7, J16)" {
     check(ErrorText("data Order(int Price) \{\n    pub int Total = Price + Fee\n    pub int Fee = 1\n}\nprint(Order(3))\n").Contains("`Fee` is not declared above `Total`"))
-    check(ErrorText("cache handlers<int, () => int> for 5min\nprint(1)\n").Contains("are `() => int`, which crosses into no other heap"))
+    check(ErrorText("cache handlers<int, () => int> for 5min\nprint(1)\n").Contains("are `() => int`, which holds a function value, `() => int`, which crosses only as a lambda"))
 }
 
 test "an argument that gives a type parameter nothing is named, and `[]` and the type slot of a use by their own words (T27, M11, J5)" {
     check(ErrorText("int Count<T>(List<T> xs) => xs.Count\nn = 5\nprint(Count(n))\n").Contains("argument 1 is an `int` where a `List<T>` is required, and gives `T` nothing (T27)"))
     check(ErrorText("string Say<T>(T | string x) => \"a\"\nprint(Say(\"b\"))\n").Contains("argument 1 is a `string` where a `T | string` is required, and gives `T` nothing"))
+    // and a call by its whole result
+    check(ErrorText("int? Maybe(int id) => id == 1 ? null : id\nint Count<T>(List<T> xs) => xs.Count\nprint(Count(Maybe(1)))\n").Contains("argument 1 is an `int?` where a `List<T>` is required, and gives `T` nothing (T27)"))
+    // its success alone where the parameter keeps none of its cases, all of them where it names one (O4)
+    found = "data Gone\nint | Gone Find(int id) => id == 1 ? Gone : id\n"
+    check(ErrorText("{found}int Count<T>(List<T> | string xs) => 1\nprint(Count(Find(1)))\n").Contains("argument 1 is an `int` where a `List<T> | string` is required, and gives `T` nothing (T27)"))
+    check(ErrorText("{found}int Count<T>(List<T> | Gone xs) => 1\nprint(Count(Find(1)))\n").Contains("argument 1 is an `int | Gone` where a `List<T> | Gone` is required, and gives `T` nothing (T27)"))
     check(ErrorText("int Count<T>(List<T> xs) => xs.Count\nprint(Count([]))\n").Contains("`[]` has no item type, and no list type stands where it does"))
     check(ErrorText("T Pick<T>(T a, T b) => a\nn = 5\ns = \"a\"\nprint(Pick(n, s))\n").Contains("the type arguments are neither written nor inferable from the arguments"))
     count = "keyword count <type K> <List<K> keys> \{\n    List<K> all = keys\n    all.Count\n}\n"
@@ -97,4 +217,14 @@ test "a type stands in a text as a program writes it, and two limits, a ring and
     check(ErrorText("interface A \{\n    int M(int x)\n}\ninterface B \{\n    int M(int x)\n}\nint F<T: A + B>(T v) => v.M(1)\nprint(1)\n").Contains("by the limits `A` and `B` of `T`"))
     check(ErrorText("class Node<T>(mut Node<T>? Next, T Value)\nprint(Node<int>(null, 1).Value)\n").Contains("`Node.Next` (mut)"))
     check(ErrorText("xs = [Map<string, int>()]\nys = from x in xs distinct select x\nprint(ys.Count)\n").Contains("between two `Map<string, int>` is `type-mismatch`"))
+}
+
+test "a type in a message has `an` before a vowel letter but u, whoever names the type (T1)" {
+    for told in ["apple an", "elem an", "object1 an", "iota an", "Array1 an", "Order an", "user a", "User a", "Byte1 a"] {
+        parts = told.Split(" ")
+        check(ErrorText("class {parts[0]}(int N)\nint x = {parts[0]}(1)\nprint(x)\n") == "{parts[1]} `{parts[0]}` where an `int` is required (T1)")
+    }
+
+    check(ErrorText("int x = uint(1)\nprint(x)\n") == "a `uint` where an `int` is required (T23)")
+    check(ErrorText("string x = 1\nprint(x)\n") == "an `int` where a `string` is required (T1)")
 }

@@ -93,8 +93,12 @@ void | IoError DeletedOnce(string path, bool folder) {
 // and past no link, as the C# compiler's `Place.Remove` does by calls of its own (issue 77).
 bool HoldsOddName(IoError e, bool windows) => !windows && e.Kind == IoKind.InvalidData
 
-// Removes a folder with what is in it: the program's own directory, where it may have left files and folders. What the system still holds stays.
+// Removes a folder with what is in it: the program's own directory, where it may have left files and folders. A folder that the program closed to everyone is
+// given back to its owner first, since the system removes nothing in it otherwise. What the system still holds stays.
 void Removed(string folder, bool windows) {
+    Opened(folder, windows) else {
+        IoError => {} // another account's
+    }
     names = Directory.List(folder) else {
         IoError e => {
             if HoldsOddName(e, windows) {

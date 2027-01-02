@@ -274,7 +274,7 @@ Fail Unkeyed(Emit e, Generic g, Param l, Type type, int line) {
                 return x
             }
 
-            return Fail(line, "type-mismatch", "`{Written(type)}` does not meet `Key`, the limit of `{l.Id}` of `{Unnumbered(g.Of.Id)}`: {x.Text}")
+            return Fail(line, "type-mismatch", "`{Written(type)}` does not meet `Key`, the limit of `{l.Id}` of `{Unnumbered(g.Of.Id)}`: {x.Text.Replace(NoKey(type), "")}")
         }
     }
     return Fail(0, "", "")
@@ -298,7 +298,7 @@ Fail Uncrossable(Emit e, Generic g, Param l, Type type, int line) {
             }
 
             if kind == "limit" {
-                return Unsupported(line, "{After(part, 6)}, given to `{l.Id}` of `{g.Of.Id}`, whose limit is `Crosses` (U12, T19)")
+                return Unsupported(line, "{After(part, 6)}, given to `{l.Id}` of `{g.Of.Id}`, {PastCrosses()}")
             }
 
             mut why = "{After(part, 8)}, which crosses into no actor (U12, R19, T19)"
@@ -320,6 +320,11 @@ Fail Uncrossable(Emit e, Generic g, Param l, Type type, int line) {
 
     return Fail(0, "", "")
 }
+
+// U12, F13: whether a type meets the limit `Crosses` only past what this compiler copies, which one function alone is not built for and which leaves
+// one of several functions out.
+bool IsPastLimit(Fail f) => f.Id == "" && f.Text.EndsWith(PastCrosses())
+string PastCrosses() => "whose limit is `Crosses` (U12, T19)"
 
 // V10: the errors of a name and of a call that nothing declares.
 string NoneInSight(string id) => "no `{id}` is visible here (V10)"

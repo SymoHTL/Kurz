@@ -148,10 +148,6 @@ void | Fail SettleGifts(Emit e, Call c, Generic g, mut Map<string, string> bound
 
 // T27, F7: two lambdas that give one type parameter two types, by a text that names the first type and the first that differs from it.
 Fail GiftsDiffer(Emit e, Call c, Generic g, string t, List<Type> types, bool literal) {
-    if IsUse(g) {
-        return TwoTypes(c.Line)
-    }
-
     mut other = NoType()
     for x in types {
         both = literal ? LiteralBoth(types[0], x) : CommonOf(e, [types[0], x])
@@ -162,6 +158,10 @@ Fail GiftsDiffer(Emit e, Call c, Generic g, string t, List<Type> types, bool lit
 
     if other == NoType() {
         other = types[types.Count - 1]
+    }
+
+    if IsUse(g) {
+        return TwoTypes(g, t, types[0], other, c.Line)
     }
 
     return NotInferable(c.Line, ": the lambdas give `{t}` {Article(types[0])} and {Article(other)}; write the type arguments")
@@ -207,13 +207,37 @@ Fail GivenNothing(Emit e, Call c, Generic g, List<int> places, string t, Fail fa
             return Fail(LineOf(x), "cannot-infer", "`[]` has no item type, and no list type stands where it does: `List<int> xs = []` (M11, T27)")
         }
 
-        own = WeighedType(e, x)
-        if own != NoType() {
+        mut own = NoType()
+        match Lowered(e, x) {
+            Call inner => {
+                // O4: a call's whole result where the parameter keeps its cases, its success elsewhere
+                own = CallGives(e, inner)
+                if IsUnnamed(e, own) && !IsNullable(e, own) && !NamesACase(e, type, own) {
+                    own = CasesOf(e, own)[0]
+                }
+            }
+            else => own = WeighedType(e, x)
+        }
+        if own != NoType() && own != VoidType() {
             return NotInferable(c.Line, ": argument {k + 1} is {Article(own)} where {Article(type)} is required, and gives `{t}` nothing")
         }
     }
 
     return failed
+}
+
+// O4: whether the type of a parameter, whose text holds a type parameter and is no union that the program has yet, names a case of the call's result after
+// its first, as KeepsCases reads it for a type without one.
+bool NamesACase(Emit e, Type written, Type whole) {
+    mine = Cases(TypeName(written))
+    cases = CasesOf(e, whole)
+    for i in 1..<cases.Count {
+        if Has(mine, TypeName(cases[i])) {
+            return true
+        }
+    }
+
+    return false
 }
 
 // J5, T27, M11: a use of a keyword whose values give its type slot `t` nothing, by the first value of a type that does not fit its slot's, else by a lambda

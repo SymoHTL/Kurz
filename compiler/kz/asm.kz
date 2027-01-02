@@ -61,12 +61,7 @@ Templated | Fail LexTemplate(Bytes source, int at, int line) {
     n = source.Count
     if AtQuotes(source, at, n) {
         block = LexBlock(source, at, line, false, true)
-        mut held = Bytes()
-        for part in block.Parts {
-            held.AddRange(part.Text)
-        }
-
-        return Templated(string.FromUtf8Lossy(held), block.End, block.Lines)
+        return Templated(string.FromUtf8Lossy(TextsOf(block)), block.End, block.Lines)
     }
 
     mut text = Bytes()
@@ -78,7 +73,7 @@ Templated | Fail LexTemplate(Bytes source, int at, int line) {
             text.AddRange(Utf8Of(escape.Point))
             i = escape.End
         } else if d == 10 || d == 92 {
-            return Unsupported(line, "a string that does not end on its line")
+            return d == 92 ? Unescaped(line) : Unended(line)
         } else {
             text.Add(d)
             i = i + 1
@@ -86,7 +81,7 @@ Templated | Fail LexTemplate(Bytes source, int at, int line) {
     }
 
     if i >= n {
-        return Unsupported(line, "a string that does not end on its line")
+        return Unended(line)
     }
 
     return Templated(string.FromUtf8Lossy(text), i)
@@ -115,7 +110,8 @@ Stmt | Fail ParseAsm(Cursor c) {
         t = Peek(c)
         if t.Kind == Tk.Asm {
             Take(c)
-            templates.Add(AsmPiece(t.Line, t.Text, (t.Raw?.Text ?? "").StartsWith("\"\"\"")))
+            written = t.Raw?.Text ?? ""
+            templates.Add(AsmPiece(t.Line, t.Text, written.StartsWith("\"\"\"") || written.StartsWith("r\"\"\"")))
         } else {
             operand = ParseOperand(c)
             operands.Add(operand)

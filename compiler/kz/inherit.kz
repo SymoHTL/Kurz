@@ -205,6 +205,45 @@ string TopOf(Emit e, string id) {
     return at
 }
 
+// V10, E1: where a type names one that is not there after its `:`, every such name of the file is told, and the first of them is the error, as the C#
+// checker reads them; of an actor the first name alone. `met` is the one that the bases were read up to.
+Fail FirstLacking(Emit e, Fail met) {
+    mut types = List<Record>()
+    types.AddRange(e.Records)
+    for g in e.Generics {
+        types.Add(g.Whole)
+    }
+
+    mut lacking = List<Fail>()
+    for r in types {
+        if r.Kin.Base == "" || r.Kin.Base.Contains(" : ") {
+            continue
+        }
+
+        mut named = [Upper(r.Kin.Base, r.Kin.Line, r.Kin.Given)]
+        named.AddRange(r.Kin.Actor ? List<Upper>() : r.Kin.Faces)
+        for u in named {
+            id = u.Id.Split("<")[0]
+            if id != "List" && id != "Map" {
+                KnownType(e, id, u.Line) else {
+                    Fail f => lacking.Add(f)
+                }
+            }
+        }
+    }
+
+    if !(from f in lacking any f.Line == met.Line && f.Text == met.Text) {
+        return met
+    }
+
+    told = from f in lacking order by f.Line select f
+    for f in told {
+        Noted(e, f)
+    }
+
+    return told[0]
+}
+
 // K6, K10: the base each class names, a class of the file, and its interfaces (Resolved); a cycle of bases, and in a class with a base or with classes derived from it a field in the body or a `static` member, which the C# checker says `not
 // supported` to too, are not read. R3: the block of every class of a chain holds a weak count where a `weak` reference can point at one
 // of them (CountsWeak), since the code of the base reads the fields of each.
@@ -660,6 +699,7 @@ Value | Fail BaseCall(Emit e, Call c) {
     at = Find(e, "this")
     line = c.Line
     e.VarAt.Remove("this")
+    e.Chains[""] = ": base(...)"
     if c.Callee == ": from" {
         e.Class = ""
     }
@@ -687,6 +727,7 @@ Value | Fail BaseCall(Emit e, Call c) {
     }
 
     e.Class = owner
+    e.Chains.Remove("")
     e.VarAt["this"] = at
     return Value(VoidType(), "", false)
 }

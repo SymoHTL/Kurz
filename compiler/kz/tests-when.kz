@@ -71,6 +71,10 @@ test "a condition that does more than read is when-effect at its line, in a func
     check(ErrorText(Roomy("pub int Take() when Asks() => 1\n    bool Asks() \{\n        free = 2\n        return true\n    }")).Contains("`Room.Asks`, which it reaches, writes the field `free` at line 5"))
     check(ErrorText(Roomy("pub int Take() when Asks() => 1\n    bool Asks() => Environment.NextSignal() == Signal.HangUp")).Contains("`Room.Asks`, which it reaches, waits for a signal at line 4"))
     check(ErrorText(Roomy("pub int Take() when Stdout.IsTerminal => 1")).Contains("only reads (U69): it asks the system"))
+    // a message to a `per node` actor, whose name starts it too
+    node = "actor Counter per node \{\n    pub int Next() => 1\n    pub void Go() \{\n        print(1)\n    }\n}\n"
+    check(ErrorText("{node}{Roomy("pub int Take() when Counter.Next() > 0 => 1")}").Contains("only reads (U69): it waits for the actor `Counter` in `Counter.Next`;"))
+    check(ErrorText("{node}{Roomy("pub int Take() when Asks() => 1\n    bool Asks() \{\n        send Counter.Go()\n        return true\n    }")}").Contains("sends to the actor `Counter` in `Counter.Go` at line "))
     check(ErrorText(Roomy("pub int Take() when Asks() => 1\n    bool Asks() \{\n        Stdout.ClearScreen()\n        return true\n    }")).Contains("`Room.Asks`, which it reaches, clears the screen at line 5"))
     check(VerdictOfAll(["int One() => 1\n\nbool Ready() \{\n    print(1)\n    return true\n}\n", "actor Room() \{\n    pub int Take() when Ready() => 1\n}\n"]).Contains("`Ready`, which it reaches, prints at line 4 of a.kz; "))
 }

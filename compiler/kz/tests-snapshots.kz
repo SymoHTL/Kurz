@@ -59,6 +59,14 @@ test "the build of the tests holds each text to its stored one, and no other bui
 test "the name of a file of a text holds a letter or a digit of any script, a space, a `-` and a `_` as it is, and every other character as its bytes (Y20)" {
     check SnapshotFile("shop/a.b.kz", "report: a/b", 1) == "a%2Eb.report%3A a%2Fb.snap" && SnapshotFile("users.kz", "x-y_z.", 3) == "users.x-y_z%2E.3.snap"
     check SafeName("Gr\u00F6\u00DFe \u6F22 \u0663") == "Gr\u00F6\u00DFe \u6F22 \u0663" && SafeName("\u00BD e\u0301 \U0001F642") == "%C2%BD e%CC%81 %F0%9F%99%82"
+    check SnapshotFile("shop/a.b.kz", "\uA7CE\u0663z9 -_\u20C1\u0378\u00BD", 2) == "a%2Eb.\uA7CE\u0663z9 -_%E2%83%81%CD%B8%C2%BD.2.snap" && !SameButCase("a", "ab")
+    mut kept = ""
+    for b in 0..<128 { // U+0001, which starts a name of a folder in the compiler, among them
+        one = string.FromUtf8Lossy([byte(b)])
+        kept = SafeName(one) == one ? "{kept}{one}" : kept
+    }
+
+    check kept == " -0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz"
     check SnapshotFolder("a\\b.kz") == "a\\snapshots" && SnapshotFolder("b.kz") == "snapshots"
     check SameButCase("a/STRASSE", "a/strasse") && SameButCase("\u00C9", "\u00E9") && !SameButCase("stra\u00DFe", "strasse") && !SameButCase("a", "b")
     check IsRead(["a.B.snap"], "a.b.snap", true) && !IsRead(["a.B.snap"], "a.b.snap", false) && !IsRead(["a.\u00DF.snap"], "a.ss.snap", true)

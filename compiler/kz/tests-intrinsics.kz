@@ -390,3 +390,64 @@ test "a line use names a folder by a path of names (F10)" {
     check(Verdict("use = 1\nprint(1)\n") == "1 reserved-word" && Verdict("use shop/data\nprint(1)\n") == "1 reserved-word" && ErrorText("if 1 < 2 \{\n    use sys\n}\n") == "a `use` stands at the top level of a file, outside every block (F20, F10)")
     check(Verdict("use shop/orders\nprint(1)\n") == "1 unknown-name" && Verdict("print(1)\nuse sys\n") == "2 unknown-name")
 }
+
+string LanesOf(Vector128<byte> v) => string.Join(" ", from i in 0..<16 select "{v.GetElement(i)}")
+
+// The lanes are calculated from the definitions of the instructions. On x86-64 no test of a class under `Arm` holds, so that the suite's run on Arm is the one that reads them.
+test "each intrinsic of 64-bit Arm gives what its instruction does (R18)" {
+    a = Vector128.Create(byte(11), byte(48), byte(85), byte(122), byte(159), byte(196), byte(233), byte(14), byte(51), byte(88), byte(125), byte(162), byte(199), byte(236), byte(17), byte(54))
+    b = Vector128.Create(byte(200), byte(253), byte(50), byte(103), byte(156), byte(209), byte(6), byte(59), byte(112), byte(165), byte(218), byte(15), byte(68), byte(121), byte(174), byte(227))
+
+    if Arm.AdvSimd.IsSupported {
+        check(LanesOf(Arm.AdvSimd.Add(a, b)) == "211 45 135 225 59 149 239 73 163 253 87 177 11 101 191 25")
+        check(LanesOf(Arm.AdvSimd.Add(a.AsInt64(), b.AsInt64()).AsByte()) == "211 45 136 225 59 150 240 73 163 253 87 178 11 102 192 25")
+        check(LanesOf(Arm.AdvSimd.Add(Vector128.Create(float(1.5)), Vector128.Create(float(0.25))).AsByte()) == "0 0 224 63 0 0 224 63 0 0 224 63 0 0 224 63")
+        check(LanesOf(Arm.AdvSimd.And(a, b)) == "8 48 16 98 156 192 0 10 48 0 88 2 68 104 0 34")
+        check(LanesOf(Arm.AdvSimd.And(a.AsUInt64(), b.AsUInt64()).AsByte()) == "8 48 16 98 156 192 0 10 48 0 88 2 68 104 0 34")
+        check(LanesOf(Arm.AdvSimd.Xor(a, b)) == "195 205 103 29 3 21 239 53 67 253 167 173 131 149 191 213")
+        check(LanesOf(Arm.AdvSimd.Xor(a.AsInt32(), b.AsInt32()).AsByte()) == "195 205 103 29 3 21 239 53 67 253 167 173 131 149 191 213")
+        check(LanesOf(Arm.AdvSimd.Or(a, b)) == "203 253 119 127 159 213 239 63 115 253 255 175 199 253 191 247")
+        check(LanesOf(Arm.AdvSimd.CompareEqual(a, Vector128.Create(byte(85)))) == "0 0 255 0 0 0 0 0 0 0 0 0 0 0 0 0")
+        check(LanesOf(Arm.AdvSimd.CompareEqual(Vector128.Create(5L, 6L), Vector128.Create(5L, 7L)).AsByte()) == "255 255 255 255 255 255 255 255 0 0 0 0 0 0 0 0")
+        check(LanesOf(Arm.AdvSimd.AddPairwise(a, b)) == "59 207 99 247 139 31 179 71 197 153 109 65 21 233 189 145")
+        check(LanesOf(Arm.AdvSimd.AddPairwise(a.AsInt64(), b.AsInt64()).AsByte()) == "62 136 210 28 103 177 251 68 56 163 13 119 224 74 181 30")
+        check(LanesOf(Arm.AdvSimd.MaxPairwise(a, b)) == "48 122 196 233 88 162 236 54 253 103 209 59 165 218 121 227")
+        check(LanesOf(Arm.AdvSimd.MaxPairwise(a.AsInt16(), b.AsInt16()).AsByte()) == "85 122 233 14 51 88 17 54 50 103 6 59 218 15 68 121")
+        check(LanesOf(Arm.AdvSimd.ExtractVector128(a, b, 0)) == "11 48 85 122 159 196 233 14 51 88 125 162 199 236 17 54")
+        check(LanesOf(Arm.AdvSimd.ExtractVector128(a, b, 5)) == "196 233 14 51 88 125 162 199 236 17 54 200 253 50 103 156")
+        check(LanesOf(Arm.AdvSimd.ExtractVector128(a.AsUInt32(), b.AsUInt32(), 3).AsByte()) == "199 236 17 54 200 253 50 103 156 209 6 59 112 165 218 15")
+        check(LanesOf(Arm.AdvSimd.ExtractVector128(a.AsDouble(), b.AsDouble(), 1).AsByte()) == "51 88 125 162 199 236 17 54 200 253 50 103 156 209 6 59")
+        check(LanesOf(Arm.AdvSimd.ReverseElement8(a.AsInt16()).AsByte()) == "48 11 122 85 196 159 14 233 88 51 162 125 236 199 54 17")
+        check(LanesOf(Arm.AdvSimd.ReverseElement8(a.AsUInt32()).AsByte()) == "122 85 48 11 14 233 196 159 162 125 88 51 54 17 236 199")
+        check(LanesOf(Arm.AdvSimd.ReverseElement8(a.AsUInt64()).AsByte()) == "14 233 196 159 122 85 48 11 54 17 236 199 162 125 88 51")
+    }
+
+    if Arm.Aes.IsSupported {
+        check(LanesOf(Arm.Aes.Encrypt(a, b)) == "46 89 92 3 123 84 8 164 26 42 133 150 236 189 223 149")
+        check(LanesOf(Arm.Aes.Decrypt(a, b)) == "51 173 137 217 213 128 244 24 100 47 10 181 65 33 97 222")
+        check(LanesOf(Arm.Aes.MixColumns(a)) == "105 238 31 140 149 34 128 139 81 166 108 47 157 1 83 195")
+        check(LanesOf(Arm.Aes.InverseMixColumns(a)) == "170 125 220 31 193 176 212 25 165 180 152 61 136 36 70 230")
+        check(LanesOf(Arm.Aes.PolynomialMultiplyWideningUpper(a.AsUInt64(), b.AsUInt64()).AsByte()) == "144 150 129 158 70 135 16 34 90 177 116 233 115 69 8 16")
+        check(LanesOf(Arm.Aes.PolynomialMultiplyWideningUpper(b.AsInt64(), b.AsInt64()).AsByte()) == "0 21 17 68 68 81 85 0 16 16 65 21 84 68 5 84")
+    }
+
+    if Arm.Crc32.IsSupported {
+        r = uint(4000000000)
+        check("{Arm.Crc32.ComputeCrc32(r, byte(200))}" == "2505122218")
+        check("{Arm.Crc32.ComputeCrc32(r, ushort(50000))}" == "2372110543")
+        check("{Arm.Crc32.ComputeCrc32(r, uint(3000000000))}" == "898661966")
+        check("{Arm.Crc32.ComputeCrc32(r, 12345678901234567890UL)}" == "2864452655")
+        check("{Arm.Crc32.ComputeCrc32C(r, byte(200))}" == "1236931875")
+        check("{Arm.Crc32.ComputeCrc32C(r, ushort(50000))}" == "3127630543")
+        check("{Arm.Crc32.ComputeCrc32C(r, uint(3000000000))}" == "2301257224")
+        check("{Arm.Crc32.ComputeCrc32C(r, 12345678901234567890UL)}" == "1763712176")
+    }
+
+    if Arm.Sha256.IsSupported {
+        c = Vector128.Create(uint(7), uint(1), uint(4000000000), uint(9))
+        check(LanesOf(Arm.Sha256.HashUpdate1(a.AsUInt32(), b.AsUInt32(), c).AsByte()) == "36 129 145 149 167 241 138 78 19 9 181 161 251 23 244 69")
+        check(LanesOf(Arm.Sha256.HashUpdate2(a.AsUInt32(), b.AsUInt32(), c).AsByte()) == "190 84 230 220 80 87 227 155 199 69 158 165 40 202 71 170")
+        check(LanesOf(Arm.Sha256.ScheduleUpdate0(a.AsUInt32(), b.AsUInt32()).AsByte()) == "171 88 60 201 200 125 241 51 248 43 29 150 85 16 108 89")
+        check(LanesOf(Arm.Sha256.ScheduleUpdate1(a.AsUInt32(), b.AsUInt32(), c).AsByte()) == "217 241 151 166 15 10 202 30 220 19 42 141 12 203 83 122")
+    }
+}

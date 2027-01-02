@@ -129,3 +129,22 @@ test "an error in a block is told, and a block needs the library (U30)" {
     check(Judged("v = spawn W() on crash (d) \{ stop }\nsend v.Lose()\nw = spawn W() on crash (c) \{ stop }\nsend w.Lose()\nint n = \"s\"\nprint(n)\n") == "a.kz 15 type-mismatch")
     check(Verdict(Losing("w = spawn W() on crash (c) \{ stop }\nsend w.Lose()\n")) == "11 not supported")
 }
+
+// What a block of `on crash` misses whose `match` has the one arm `RuntimeError`, as MissedOf reads it, behind which `call` uses the actor.
+string MissedBlock(string declared, string spawned, string call) =>
+    MissedOf(StdVerdict("{declared}w = {spawned} on crash (c) \{\n    match c.Reason \{\n        RuntimeError r => print(r.Detail)\n    }\n\n    stop\n}\n{call}\n", CrashLibrary(), ""))
+
+test "the `Reason` holds what the construction and every method of the actor throw, one that is not `pub` too (U30)" {
+    declared = "data ESeed\ndata EHelper\ndata EPrivate\nint WorkerSeed(int n) \{\n    throw ESeed\n}\nvoid Helper() \{\n    throw EHelper\n}\nactor Worker(int N) \{\n    int seed = WorkerSeed(N)\n\n    pub int Run() \{\n        Helper()\n        return seed\n    }\n\n    void Quiet() \{\n        throw EPrivate\n    }\n}\n"
+    check(MissedBlock(declared, "spawn Worker(1)", "print(w.Run())") == "`ESeed`, `EHelper` and `EPrivate`")
+}
+
+test "the `Reason` holds what the children throw that pass their crash on, by the policy of the `spawn` or of the type (U25, U30)" {
+    mut declared = ""
+    for name in ["Escalated", "Restarted", "ByType"] {
+        declared = "{declared}data E{name}\nactor {name}{(name == "ByType" ? " on crash escalate" : "")} \{\n    pub void Fail() \{\n        throw E{name}\n    }\n}\n"
+    }
+
+    declared = "{declared}actor Parent \{\n    pub void Make() \{\n        e = spawn Escalated() on crash escalate\n        r = spawn Restarted()\n        t = spawn ByType()\n        send e.Fail()\n        send r.Fail()\n        send t.Fail()\n    }\n}\n"
+    check(MissedBlock(declared, "spawn Parent()", "send w.Make()") == "`EEscalated` and `EByType`")
+}

@@ -14,6 +14,9 @@ void ShowsLambda(Emit e, Expr given, string ir, string id, int line) {
     }
 }
 
+// U12: the key in `Chains` of the names of the variables a lambda takes, each on a line of its own, in the order of its parts (MadeLambda).
+string NamesTaken(string number) => "lambda names {number}"
+
 // U12: the error of a function value of the type `type` that crosses as the `subject`, `ir` its value, of line 0 where it crosses: it does where the
 // function around shows its lambda, the argument itself or the one an immutable local variable was declared with, and each variable that
 // lambda takes crosses with no word, since none makes a function value cross.
@@ -37,28 +40,31 @@ Fail LambdaCrossing(Emit e, Type type, Expr given, string ir, string subject, in
     }
 
     mut found = List<string>()
+    mut refused = ""
     if number > 0 {
         parts = e.Others[e.CountAt["lambda parts {number}"] ?? 0].Split("\n")
+        names = (e.Chains[NamesTaken("{number}")] ?? "").Split("\n")
         for i in 1..<parts.Count {
             mut walked = Map<string, int>()
-            Crossing(e, KeyType(e, parts[i]), mut walked, mut found)
+            mut own = List<string>()
+            Crossing(e, KeyType(e, parts[i]), mut walked, mut own)
+            for part in own {
+                if part.StartsWith("pointer") {
+                    return Fail(line, "pointer-crosses", "{subject} reaches a lambda that captures `{names[i - 1]}`, which reaches {After(part, 8)}, which crosses into no actor, with a word or with none: a pointer and a view stand on memory the language does not follow (U12, R19)")
+                }
+            }
+
+            why = Strictest(own)
+            if refused == "" && why != "" {
+                refused = "a lambda that captures `{names[i - 1]}`, {why}"
+            }
+
+            found.AddRange(own)
         }
     }
 
-    for part in found {
-        if part.StartsWith("pointer") {
-            return Fail(line, "pointer-crosses", "{subject} is a lambda that takes a pointer or a view, which crosses into no actor, with a word or with none: it stands on memory the language does not follow (U12, R19)")
-        }
-    }
-
-    for part in found {
-        if part.StartsWith("word") {
-            return Fail(line, "send-needs-word", "{subject} is a lambda that takes an instance of{After(part, 4)}, and no word makes it cross into an actor: {InItsPlace(false)} (U12)")
-        }
-
-        if part.StartsWith("never") || part.StartsWith("alone") {
-            return Fail(line, "send-needs-word", "{subject} is a lambda that takes{After(part, 5)}, and no word makes it cross into an actor: {InItsPlace(false)} (U12)")
-        }
+    if refused != "" {
+        return Fail(line, "send-needs-word", "{subject} reaches {refused}, and no word makes it cross into an actor: {InItsPlace(false)} (U12)")
     }
 
     for part in found {
@@ -76,6 +82,20 @@ Fail LambdaCrossing(Emit e, Type type, Expr given, string ir, string subject, in
     }
 
     return Fail(0, "", "")
+}
+
+// U12: what of the parts that a type reaches (Crossing) keeps its value the most from crossing with no word, a part no word makes cross before one that
+// `move` alone does and that before one that needs a word, "" where none of the three is among them.
+string Strictest(List<string> parts) {
+    for kind in ["never", "alone", "word"] {
+        for part in parts {
+            if part.StartsWith(kind) {
+                return kind == "never" ? NeverWhy(part) : kind == "alone" ? After(part, 6) : "an instance of{After(part, 4)}"
+            }
+        }
+    }
+
+    return ""
 }
 
 // U12: the function value at `%a1` put at `%a0`: one with no block as it stands, any other with a copy of what its lambda takes. The block names

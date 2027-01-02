@@ -1,0 +1,562 @@
+//// A message runs on a stack of 2 MiB with a guard page, and the top-level code on the thread's own (ActorTests)
+-- program.kz
+long Top(long n) {
+    if n == 0 {
+        return 0
+    }
+
+    return Top(n - 1) + 1
+}
+
+actor Deep {
+    pub long Down(long n) {
+        if n == 0 {
+            return 0
+        }
+
+        return Down(n - 1) + 1
+    }
+}
+print(Top(100000))
+d = spawn Deep()
+print(d.Down(20000))
+print(d.Down(100000))
+$ KURZ_THREADS=1 kurz run program.kz
+| 100000
+| 20000
+! <time> Error Deep{chain=<id>}: Kurz.Actor: Deep#1 crashed: stack-overflow at program.kz:15
+! error: callee-crashed at program.kz:21
+!   at main in program.kz:21
+? 1
+//// An overflow in a call of the chain is a stack overflow whose trace ends at that call's method: of a method that the top level calls (ActorTests)
+-- program.kz
+actor Store(Checker Check) {
+    pub long Save(long n) => Check.Valid(this, n)
+
+    pub long Load(long n) => Down(n)
+
+    long Down(long n) {
+        if n == 0 {
+            return 0
+        }
+
+        return Down(n - 1) + 1
+    }
+}
+
+actor Checker {
+    pub long Valid(Store store, long n) => store.Load(n)
+}
+
+c = spawn Checker()
+s = spawn Store(c)
+print(s.Save(1000))
+print(s.Load(100000))
+$ KURZ_THREADS=1 kurz run program.kz
+| 1000
+! <time> Error Store{chain=<id>}: Kurz.Actor: Store#2 crashed: stack-overflow at program.kz:11
+! error: callee-crashed at program.kz:22
+!   at main in program.kz:22
+? 1
+//// An overflow in a call of the chain is a stack overflow whose trace ends at that call's method: of one behind two calls (ActorTests)
+-- program.kz
+actor Store(Checker Check) {
+    pub long Save(long n) => Check.Valid(this, n)
+
+    pub long Load(long n) => Down(n)
+
+    long Down(long n) {
+        if n == 0 {
+            return 0
+        }
+
+        return Down(n - 1) + 1
+    }
+}
+
+actor Checker {
+    pub long Valid(Store store, long n) => store.Load(n)
+}
+
+c = spawn Checker()
+s = spawn Store(c)
+print(s.Save(1000))
+print(s.Save(100000))
+$ KURZ_THREADS=1 kurz run program.kz
+| 1000
+! <time> Error Store{chain=<id>}: Kurz.Actor: Store#2 crashed: stack-overflow at program.kz:11
+! error: callee-crashed at program.kz:22
+!   at main in program.kz:22
+? 1
+//// A fault in a message outside its guard page ends the process as the system ends it (ActorTests)
+-- project.kz
+allow raw
+-- program.kz
+actor Reader {
+    pub int Read() {
+        raw {
+            int* p = Ptr<int>(8)
+            return *p
+        }
+    }
+}
+
+r = spawn Reader()
+print(r.Read())
+$ KURZ_THREADS=1 kurz run .
+? 139
+//// The log line carries the actor, the id, the place and the thrown text, and KURZ_LOG turns it off (ActorTests)
+-- program.kz
+actor Shop {
+    pub void Buy(string item) {
+        throw "no \"{item}\""
+    }
+
+    pub int Ping() => 1
+}
+
+s = spawn Shop()
+send s.Buy("stock")
+print(s.Ping())
+$ KURZ_TRACE=0 KURZ_THREADS=1 kurz run program.kz
+| 1
+! <time> Error Shop{chain=<id>}: Kurz.Actor: Shop#1 crashed: thrown "no \"stock\"" at program.kz:3
+$ KURZ_TRACE=0 KURZ_LOG=Kurz.Actor=None KURZ_THREADS=1 kurz run program.kz
+| 1
+//// A refused KURZ_THREADS ends the start of a program that makes an actor of the node (ThreadsTests)
+-- program.kz
+actor A per node {
+    pub int Go() => 1
+}
+
+print(A.Go())
+$ kurz build program.kz -o program
++ program
+$ KURZ_TRACE=0 KURZ_THREADS=x sh ./program
+! error: threads-variable (x)
+? 1
+//// A program with an attempt and no actor reads no KURZ_THREADS, since the code around the block waits for it (ThreadsTests)
+-- program.kz
+print(attempt { 1 } else { Crashed => 0 })
+$ kurz build program.kz -o program
++ program
+$ KURZ_TRACE=0 KURZ_THREADS=x sh ./program
+| 1
+//// A refused KURZ_THREADS ends the start of a program before its first line (ThreadsTests)
+-- program.kz
+print("start")
+actor Pinger {
+    pub int Ping() => 1
+}
+
+p = spawn Pinger()
+print(p.Ping())
+$ kurz build program.kz -o program
++ program
+$ KURZ_TRACE=0 KURZ_THREADS=x sh ./program
+! error: threads-variable (x)
+? 1
+//// KURZ_LOG sets the level of a category by its longest prefix, else by its bare level (LogTests)
+-- program.kz
+class ShopOrders {
+    pub void Run() {
+        Log.Debug("orders debug")
+        Log.Information("orders information")
+    }
+}
+
+class ShopItems {
+    pub void Run() {
+        Log.Warning("items warning")
+        Log.Error("items error")
+    }
+}
+
+orders = ShopOrders()
+orders.Run()
+items = ShopItems()
+items.Run()
+Log.Information("top information")
+Log.Warning("top warning")
+$ KURZ_TRACE=0 KURZ_LOG=Debug,Error kurz run program.kz
+! <time> Error ShopItems: items error
+$ KURZ_TRACE=0 KURZ_LOG=ShopOrders=Debug,ShopOrders=Critical kurz run program.kz
+! <time> Warning ShopItems: items warning
+! <time> Error ShopItems: items error
+! <time> Information program: top information
+! <time> Warning program: top warning
+$ KURZ_TRACE=0 KURZ_LOG=ShopOrders=Warning,Shop=Debug kurz run program.kz
+! <time> Warning ShopItems: items warning
+! <time> Error ShopItems: items error
+! <time> Information program: top information
+! <time> Warning program: top warning
+$ KURZ_TRACE=0 KURZ_LOG=None,ShopItems=Error kurz run program.kz
+! <time> Error ShopItems: items error
+$ KURZ_TRACE=0 KURZ_LOG=Shop=Debug,ShopOrders=Warning kurz run program.kz
+! <time> Warning ShopItems: items warning
+! <time> Error ShopItems: items error
+! <time> Information program: top information
+! <time> Warning program: top warning
+$ KURZ_TRACE=0 "KURZ_LOG= wArNiNg , shop=Error,SHOPORDERS=Debug,, " kurz run program.kz
+! <time> Debug ShopOrders: orders debug
+! <time> Information ShopOrders: orders information
+! <time> Error ShopItems: items error
+! <time> Warning program: top warning
+//// A KURZ_LOG with an entry that is no level ends the start with log-filter naming the entry (LogTests)
+-- program.kz
+print("start")
+Log.Information("x")
+$ kurz build program.kz -o program
++ program
+$ KURZ_TRACE=0 KURZ_LOG=Verbose sh ./program
+! error: log-filter (Verbose)
+? 1
+$ KURZ_TRACE=0 "KURZ_LOG=Shop = Debug" sh ./program
+! error: log-filter (Shop = Debug)
+? 1
+$ KURZ_TRACE=0 "KURZ_LOG=Warning, Shop=Loud ,Debug" sh ./program
+! error: log-filter (Shop=Loud)
+? 1
+$ KURZ_TRACE=0 KURZ_LOG==Debug sh ./program
+! error: log-filter (=Debug)
+? 1
+$ KURZ_TRACE=0 "KURZ_LOG= Warning ,Shop=Debug" sh ./program
+| start
+//// The category of a call in the body of a data type or a named union is the type's name (LogTests)
+-- program.kz
+data Price(int Cents) {
+    pub void Show() {
+        Log.Information("in a method")
+        f = () => Log.Information("in a lambda")
+        f()
+        Log.Debug("turned on")
+    }
+}
+
+data Card(int Number)
+
+data Cash(int Cents)
+
+union Pay(Card, Cash) {
+    pub void Show() {
+        Log.Information("in a union")
+    }
+}
+
+Price(5).Show()
+Pay p = Card(1)
+p.Show()
+Log.Debug("off")
+$ KURZ_TRACE=0 KURZ_LOG=Information,Price=Debug kurz run program.kz
+! <time> Information Price: in a method
+! <time> Information Price: in a lambda
+! <time> Debug Price: turned on
+! <time> Information Pay: in a union
+//// A call site that is off runs no hole, and one that is on runs each hole once each time it is reached (LogTests)
+-- program.kz
+int Counted() {
+    print("counted")
+    return 1
+}
+
+mut i = 0
+while i < 2 {
+    Log.Debug("debug {Counted()}")
+    Log.Information("information {Counted()} {i}")
+    i = i + 1
+}
+$ KURZ_TRACE=0 KURZ_LOG=Debug kurz run program.kz
+| counted
+| counted
+| counted
+| counted
+! <time> Debug program: debug 1 Counted()=1
+! <time> Information program: information 1 0 Counted()=1 i=0
+! <time> Debug program: debug 1 Counted()=1
+! <time> Information program: information 1 1 Counted()=1 i=1
+$ KURZ_TRACE=0 KURZ_LOG=Warning kurz run program.kz
+$ KURZ_TRACE=0 kurz run program.kz
+| counted
+| counted
+! <time> Information program: information 1 0 Counted()=1 i=0
+! <time> Information program: information 1 1 Counted()=1 i=1
+//// With nothing set a call site is on from Information, and each level writes its name (LogTests)
+-- program.kz
+Log.Trace("t")
+Log.Debug("d")
+Log.Information("i")
+Log.Warning("w")
+Log.Error("e")
+Log.Critical("c")
+$ KURZ_TRACE=0 kurz run program.kz
+! <time> Information program: i
+! <time> Warning program: w
+! <time> Error program: e
+! <time> Critical program: c
+$ KURZ_TRACE=0 KURZ_LOG=Trace kurz run program.kz
+! <time> Trace program: t
+! <time> Debug program: d
+! <time> Information program: i
+! <time> Warning program: w
+! <time> Error program: e
+! <time> Critical program: c
+//// A KURZ_THREADS that is no whole number above 0 ends the start with threads-variable naming the value, an empty one too, and one that is starts the program (ThreadsTests)
+-- program.kz
+print("start")
+actor Pinger {
+    pub int Ping() => 1
+}
+
+p = spawn Pinger()
+print(p.Ping())
+$ kurz build program.kz -o program
++ program
+$ KURZ_TRACE=0 KURZ_THREADS=0 sh ./program
+! error: threads-variable (0)
+? 1
+$ KURZ_TRACE=0 KURZ_THREADS=-1 sh ./program
+! error: threads-variable (-1)
+? 1
+$ KURZ_TRACE=0 KURZ_THREADS=+4 sh ./program
+! error: threads-variable (+4)
+? 1
+$ KURZ_TRACE=0 KURZ_THREADS=4.0 sh ./program
+! error: threads-variable (4.0)
+? 1
+$ KURZ_TRACE=0 KURZ_THREADS=abc sh ./program
+! error: threads-variable (abc)
+? 1
+$ KURZ_TRACE=0 "KURZ_THREADS= 4" sh ./program
+! error: threads-variable ( 4)
+? 1
+$ KURZ_TRACE=0 KURZ_THREADS=2147483648 sh ./program
+! error: threads-variable (2147483648)
+? 1
+$ KURZ_TRACE=0 KURZ_THREADS=99999999999999999999 sh ./program
+! error: threads-variable (99999999999999999999)
+? 1
+$ KURZ_TRACE=0 KURZ_THREADS=007 sh ./program
+| start
+| 1
+$ KURZ_TRACE=0 KURZ_THREADS= sh ./program
+! error: threads-variable ()
+? 1
+//// An actor with a message gets its turn beside actors that are always ready (U35) (ThreadsTests)
+-- program.kz
+actor Busy {
+    mut long sum = 0
+
+    pub void Run() {
+        while true {
+            for i in 0..<200000 {
+                sum = (sum + i) % 1000
+            }
+
+            Environment.Sleep(100us)
+        }
+    }
+}
+
+actor Quiet {
+    pub bool Said() => true
+}
+
+for i in 0..<12 {
+    busy = spawn Busy()
+    send busy.Run()
+}
+
+Environment.Sleep(100ms)
+quiet = spawn Quiet()
+print(quiet.Said())
+$ KURZ_TRACE=0 KURZ_THREADS=2 kurz run program.kz
+| true
+//// The memory of the crashes that an attempt of the top-level code caught is freed on worker threads (U35, U46) (ThreadsTests)
+-- program.kz
+long Guards() {
+    bytes = File.ReadAll("/proc/self/maps") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    mut long n = 0
+    for line in text.Split('\n') {
+        if line.Contains(" ---p ") {
+            n = n + 1
+        }
+    }
+
+    return n
+}
+
+long Threads() {
+    bytes = File.ReadAll("/proc/self/status") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    for line in text.Split('\n') {
+        if line.StartsWith("Threads:") {
+            return long.Parse(line.Replace("Threads:", "").Trim()) else {
+                ParseError => -1
+            }
+        }
+    }
+
+    return -1
+}
+
+long Resident() {
+    bytes = File.ReadAll("/proc/self/statm") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    return long.Parse(text.Split(' ')[1]) else {
+        ParseError => -1
+    }
+}
+
+actor Other {
+    pub int One() => 1
+}
+
+int Fails(int n) {
+    if n >= 0 {
+        throw "even"
+    }
+
+    return n
+}
+
+int Caught(int rounds) {
+    mut int n = 0
+    for i in 1..rounds {
+        n = n + (attempt { Fails(i) } else {
+            Crashed c => 1
+        })
+    }
+
+    return n
+}
+
+other = spawn Other()
+print(other.One())
+print(Threads())
+print(Caught(1000))
+before = Resident()
+print(Caught(100000))
+print((Resident() - before) * 4096 <= 40000000)
+$ KURZ_TRACE=0 KURZ_LOG=Kurz.Actor=None KURZ_THREADS=4 kurz run program.kz
+| 1
+| 5
+| 1000
+| 100000
+| true
+//// The free of an ended actor that a worker thread defers takes its heap from the start (ThreadsTests)
+-- program.kz
+actor Cache {
+    mut List<string> held = ["first"]
+
+    pub int Broken(int n) => 10 / n
+
+    pub int Held() => held.Count
+}
+
+int Round(int n) {
+    c = spawn Cache()
+    x = attempt { spawn Cache().Broken(n % 2) } else {
+        Crashed => 3
+    }
+
+    return x + c.Held()
+}
+
+mut total = 0
+for n in 0..<40 {
+    total = total + Round(n)
+}
+
+print(total)
+$ KURZ_TRACE=0 KURZ_LOG=Kurz.Actor=None KURZ_THREADS=2 kurz run --allocator counted --limit 67108864 program.kz
+| 300
+//// The run setting turns every set of instructions off for the tests of the word (IntrinsicTests)
+-- program.kz
+print("first")
+if X86.Sse41.IsSupported {
+    print("sse41")
+} else {
+    print("plain")
+}
+if X86.Sha.IsSupported {
+    print("sha")
+}
+$ KURZ_TRACE=0 KURZ_INTRINSICS=0 kurz run program.kz
+| first
+| plain
+//// A trace names a copy as the source writes its type arguments (DataTests)
+-- program.kz
+int Of<const char C, const char D, const char E, const char F>(int n) {
+    return 10 / n
+}
+
+T Told<T>(T value, int n) {
+    print(Of<'"', '\0', '\\', '\n'>(n))
+    return value
+}
+
+zero = 0
+string told = attempt { "{10 / zero}" } else {
+    Crashed c => "{Told(c.Place, zero)}"
+}
+print(told)
+$ kurz run program.kz
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#1 crashed: divide-by-zero at program.kz:11
+! error: divide-by-zero at program.kz:2
+!   at Of<'"', '\0', '\\', '\n'> in program.kz:2
+!   at Told<Place> in program.kz:6
+!   at main in program.kz:12
+? 1
+//// A trace names a function of a block behind the function around it (InnerFunctionTests)
+-- program.kz
+int Run<T>(T of, int part) {
+    int Div(T x, int n) {
+        List<T> held = [x]
+        return held.Count / n
+    }
+    return Div(of, part)
+}
+
+class Meter(int Of) {
+    pub int Read(int part) {
+        int Down(int n) => Run("a", n)
+        return Down(part) * Of
+    }
+}
+
+if true {
+    int Last(int n) => Meter(1).Read(n)
+    print(Last(1))
+    print(Last(0))
+}
+-- project.kz
+allow keywords
+$ kurz run .
+| 1
+! error: divide-by-zero at ./program.kz:4
+!   at Run.Div<string> in ./program.kz:4
+!   at Run<string> in ./program.kz:6
+!   at Meter.Read.Down in ./program.kz:11
+!   at Meter.Read in ./program.kz:12
+!   at main.Last in ./program.kz:17
+!   at main in ./program.kz:19
+? 1

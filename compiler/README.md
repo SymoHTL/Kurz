@@ -97,11 +97,13 @@ program ran, 1 where the program has errors, which it prints, and 2 for an argum
 (`knowledge/a-probe-under-the-fence-is-a-command.md`). The test host runs the suites through an
 entry of its own, so the assembly's entry (`Probe.cs`) is the command's alone.
 
-`programs/` holds the programs that the tests of the C# compiler give it as strings, one under the
-other in twelve files, so that the compiler written in Kurz is held to the same ones (issue 31).
+`programs/` holds the programs that the tests of the C# compiler give it, one under the
+other in fifteen files, so that the compiler written in Kurz is held to the same ones (issue 31).
 The line before each says what each compiler finds in it: `//// ok`, or `//// LINE ID, LINE ID`, an
 error once for a line and those of one line by their ids, and behind ` | kz: ` what the compiler
 written in Kurz says where that is something else, `LINE not supported` for a form it does not read.
+The lines behind a line `//// head` are no program: they stand before each one up to the next such
+line, and the lines of its errors count them too.
 `ProgramTests` holds the first part, the `test` blocks of `kz/tests-programs.kz` the second, both for
 equality, so that a program the compiler written in Kurz learns to read turns its line red too. A
 change that moves many lines writes them anew, from the root of the repository,
@@ -110,10 +112,15 @@ change that moves many lines writes them anew, from the root of the repository,
 
 for the second part, and the same variable before `dotnet test ... --filter ProgramTests` for the
 first. A run that wrote is red, so that it is not taken for one that held the lines; the one after
-it is green, and the pull request shows what moved. Left out of what the tests gave were the
-programs `kurz` does not support itself, 561 when they were gathered, 76 of more than 5,000 bytes,
-which tests generate to reach a limit, one that holds a carriage return, three with a line that
-starts as such a line does, and nine that were empty or stood there twice.
+it is green, and the pull request shows what moved. The first twelve files hold what stands in the
+tests as a string. Left out of it were the programs `kurz` does not support itself, 561 when they
+were gathered, 76 of more than 5,000 bytes, which tests generate to reach a limit, one that holds a
+carriage return, three with a line that starts as such a line does, and nine that were empty or
+stood there twice. `13.txt` to `17.txt` hold what one run of all the tests gave the compiler and no
+other file of the compiler written in Kurz has: the programs that a test puts together from parts,
+those of more than 5,000 bytes, and those that `kurz` does not support itself. Left out of it are one
+of 184,678 bytes, those with a carriage return, and two that name instructions
+of a 64-bit Arm machine, for which the two compilers ask different machines.
 
 `runs/` holds the programs that those tests build and run, 859 in seven files, each as a case file of
 the corpus behind a line with the build it is run in: `//// plain`, `//// release`, `//// fenced` or
@@ -148,7 +155,7 @@ whose C functions this one has not, nor on 64-bit Arm one with an `asm` or an in
 `not supported` there. The cases marked `// build: release` run with `--release`.
 `Stage_1_runs_a_folder_of_the_corpus_with_the_grants_its_headers_name` holds it on one folder.
 
-`sessions/` holds the starts of the command that those tests make, 439 sessions in eight files (issue K1436). A session is a folder
+`sessions/` holds the starts of the command that those tests make, 598 sessions in twelve files (issue K1436). A session is a folder
 with its files, the commands started in it one behind the other, and what each says, leaves and ends with, as `kurz` did it in
 its test, or where the two commands differ on purpose as the one written in Kurz does it:
 
@@ -157,16 +164,21 @@ its test, or where the two commands differ on purpose as the one written in Kurz
     ! exec:1: no
     ? 1
 
+What no file can be, a repository of Git, a link, a right, is made by a line `% LINE` for the shell, and a line
+`$ sh LINE` starts the command from the shell as `$KURZ`, where a signal ends it or two of them run side by side;
+LINE is one word, in quotes where it has spaces, and a line of more words is red.
 The top of `kz/sessions.kz` names each mark. `The_command_written_in_Kurz_answers_the_sessions` replays all of them
 with the command written in Kurz, on Linux, whose paths and errors of the system they hold, as the image of the gates
 job gives them, which has `lld` and `llvm-profdata`, and with `CI` taken out of what a command gets, so that a line that
 means it says `CI=true`. What another run or
-machine changes, a time, a hash or a drawn seed, is a word in them, `<time>` and the like (`SteadyText`). Of the 845
-starts that the tests made, 92 are left out, beside which a file stands that is no text or that their test takes
-away between two of them, and so are nine sessions whose text another run changes or that hold the text of the
-runtime: a drawn seed that decides the order of the tests, a count of tries within a time, a count of bytes, the
-corpus itself and five of `kurz runtime-ir`. A change of what the command says writes them anew, FOLDER being a new one and
-`COMMAND` the command that is right, here `kurz`:
+machine changes, a time, a hash or a drawn seed, is a word in them, `<time>` and the like (`SteadyText`). The first
+eight files were gathered from the 845 starts that the tests made. Left out of these were 92 beside which a file
+stands that is no text or that their test takes away between two of them, and nine sessions whose text another run
+changes or that hold the text of the runtime: a drawn seed that decides the order of the tests, a count of tries
+within a time, a count of bytes, the corpus itself and five of `kurz runtime-ir`. `11.txt` to `14.txt` were written by
+hand from the tests whose starts no other file holds. A change of what the command says writes them anew, FOLDER being a new one and
+`COMMAND` the command that is right, here `kurz`. What it writes is what that machine gave, the error for a tool that it lacks among it, so the
+change of each file is read before it is kept:
 
     stage1 sessions --write --into FOLDER compiler/sessions/*.txt -- COMMAND
 
@@ -1075,7 +1087,8 @@ code, and stands where the program has no other. A call that no line of the tabl
 reads the text once for whatever type they can be *(assumed: the copies, issue K1276)*. So it takes a program that the C# compiler refuses for a type
 that no copy has: a call by a limit (T19) is one of the method that the copy's own type has, and not of each type of the program that meets the limit,
 an actor or a class that prints; and a value of a type parameter is what the copy has, and no function that it could be. Each copy keeps the promise
-there, and the copies are what runs. `pure` on such a function that no call makes a copy of is `not supported`. The condition of a message (U67) is
+there, and the copies are what runs. Such a function that says `pure` and that no call makes a copy of is read for a copy for `int`, and where `int` does not meet its limits as it is
+written, each type parameter by its limits; where neither reading takes it, in a generic type of which there is no instance among them, it is `not supported`. The condition of a message (U67) is
 read as a part of it, and named so in the way.
 
 An error of the C# compiler's parser stands with no error of its checker, which does not read a file that does not parse, so stage 1
@@ -1173,20 +1186,19 @@ emitter reads them; a string that is no literal is counted once more where the i
 
 `SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds and their objects once with `kurz runtime-ir --object`, which stage 1 links every case it builds to, runs stage 1's own `test` blocks under `kurz test`, runs every corpus case of `// command: test` by `stage1 test` as
 its header says, holds that command to `kurz test` on two programs, and reads every other corpus case with stage 1's `check` and with this compiler's front end and checker. Where stage 1 reads a case, its verdict, an error's id, line and words or a program that builds, equals the C# compiler's, and its id and line
-the header's: every case that expects an error so, but for the words of the cases that `SelfHostTests.OtherWords` names, each with the reason, which is red for a case whose words are the same, and then, in the order of their paths, as many cases of a run as `SelfHostTests.Budget`, 60 seconds *(assumed: the value)*,
-lets stage 1 build and run on as many threads as the machine has processors, each in the build its header names, held to its header's output, exit code and error line with the trace of the calls off, to which `RunTests` holds the C# compiler's program in the same run, and in the other build, held to the C#
-compiler's program of that build, built from the same file, their output, exit code and error line equal (both builds compared). The budget goes to the build each header names, for every case, and then to the other build, the first case of each built whatever the clock says, so that where it runs short a case
-keeps the build its header names alone, the test build where its header names none *(assumed: the order, and so that the test build alone is asked for)*. A case that expects a `stack-overflow` keeps the build its header names alone, since a release build need not keep its recursion as calls
-(`stack-overflow` in `reference/12-errors.md`) and both compilers' programs of it can run to the limit of a run *(assumed)*. A difference is red with the case, both verdicts, the first line that differs and how many lines each has. The count of the cases stage 1 reads has a floor per system that only rises,
-Linux's measured in the image the `gates` job runs in, and 64-bit Arm's that count but for one case of an intrinsic of x86-64 that neither compiler builds there (R18), since stage 1's check of a case reads no other property of the machine *(assumed)*, which the job `compiler-arm` holds, running the gate among the
-tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`). On Windows, whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor Linux's count, which the job `compiler-windows` holds *(assumed: the floor on Windows, since stage 1's check of a case reads of
-the machine its architecture alone, x86-64 in both jobs, and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not read go to the test's log by name, each with the count of the cases that stop at it, and to no file; a machine without the clang of the pinned major fails
-the gate with the C# compiler's lines; and a test holds that both compilers write a construct they do not read in one form. Another test builds every case of a run in `corpus/actors/` and `corpus/parallel/` for release with stage 1 and holds it to its header on four worker threads, or on the one the
-header asks for, since a program of the C# compiler links the same runtime and shows the same defect of it (issue K1160); it leaves out a case of tests, whose program is their runner's, a case whose header asks for a test build, which shows a check a release build does not make, and a case of another system or of a C
-library the machine does not have. The change that built stage 1 and this gate left the comparison of the stages open; the gate holds that comparison too, through `stage1 ir`. Another test writes `pure` before every function with a body of each case that
-runs, but for a property and for a function with a word before it other than `pub`, `virtual` and `override`, and holds what stage 1 finds in it to what this compiler finds, by line, id and words; `ReadForAnyType` names the two cases that differ, `PureFloor` how many programs stage 1 has to follow, and one more test
-holds what `pure-calls.kz` says of the runtime to the table of `ThrowSets.Pure.cs` (F19). A test of its own builds one program with stage 1 both ways, joined to the text of the first form and linked to the object of the second, and holds both to this compiler's program of it, the trace of its calls included, which on
-Linux names the frames of the program's function and of `main`.
+the header's: every case that expects an error so, and then, in the order of their paths, as many cases of a run as `SelfHostTests.Budget`, 60 seconds *(assumed: the value)*, lets stage 1 build and run on as many threads as the machine has processors, each in the build its header names, held to its header's
+output, exit code and error line with the trace of the calls off, to which `RunTests` holds the C# compiler's program in the same run, and in the other build, held to the C# compiler's program of that build, built from the same file, their output, exit code and error line equal (both builds compared). The budget
+goes to the build each header names, for every case, and then to the other build, the first case of each built whatever the clock says, so that where it runs short a case keeps the build its header names alone, the test build where its header names none *(assumed: the order, and so that the test build
+alone is asked for)*. A case that expects a `stack-overflow` keeps the build its header names alone, since a release build need not keep its recursion as calls (`stack-overflow` in `reference/12-errors.md`) and both compilers' programs of it can run to the limit of a run *(assumed)*. A difference is red with
+the case, both verdicts, the first line that differs and how many lines each has. The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the `gates` job runs in, and 64-bit Arm's that count but for one case of an intrinsic of x86-64 that neither compiler builds
+there (R18), since stage 1's check of a case reads no other property of the machine *(assumed)*, which the job `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`). On Windows, whose runtime runs a program as Linux's does (S17 to S21), the gate holds
+stage 1 as on Linux, its floor Linux's count, which the job `compiler-windows` holds *(assumed: the floor on Windows, since stage 1's check of a case reads of the machine its architecture alone, x86-64 in both jobs, and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
+read go to the test's log by name, each with the count of the cases that stop at it, and to no file; a machine without the clang of the pinned major fails the gate with the C# compiler's lines; and a test holds that both compilers write a construct they do not read in one form. Another test builds
+every case of a run in `corpus/actors/` and `corpus/parallel/` for release with stage 1 and holds it to its header on four worker threads, or on the one the header asks for, since a program of the C# compiler links the same runtime and shows the same defect of it (issue K1160); it leaves out a case of tests, whose
+program is their runner's, a case whose header asks for a test build, which shows a check a release build does not make, and a case of another system or of a C library the machine does not have. The change that built stage 1 and this gate left the
+comparison of the stages open; the gate holds that comparison too, through `stage1 ir`. Another test writes `pure` before every function with a body of each case that runs, but for a property and for a function with a word before it other than `pub`, `virtual` and `override`, and holds what stage 1 finds in it to
+what this compiler finds, by line, id and words; `ReadForAnyType` names the two cases that differ, `PureFloor` how many programs stage 1 has to follow, and one more test holds what `pure-calls.kz` says of the runtime to the table of `ThrowSets.Pure.cs` (F19). A test of its own builds one program with stage 1 both
+ways, joined to the text of the first form and linked to the object of the second, and holds both to this compiler's program of it, the trace of its calls included, which on Linux names the frames of the program's function and of `main`.
 
 ## The runtime
 

@@ -164,6 +164,16 @@ test "many actors that each ask the one after them are read in one walk of the g
     check(Verdict("{ring}print(1)\n") == "2 call-loop")
 }
 
+test "a loop over two thousand types of actors is one error, which names each of them (U56)" within 10s {
+    mut text = List<string>()
+    for i in 0..<2000 {
+        text.Add("actor A{i}(A{(i + 1) % 2000} Next) \{\n    pub int Get() => Next.Get() + 1\n\n    pub int Value() => {i}\n}\n\n")
+    }
+
+    said = ErrorText("{string.Join("", text)}print(1)\n")
+    check(said.StartsWith("`A0.Get` waits on `A1.Get` (line 2), and `A1.Get` waits on `A2.Get` (line 8), and ") && said.Split(" waits on ").Count == 2001)
+}
+
 test "the start of a per node actor by a message is a call of its construction (U52, U56)" {
     started = "actor Cache per node \{\n    int size = Told()\n\n    pub int Size() => size\n}\nint Told() => Cache.Size()\nprint(Cache.Size())\n"
     check(Verdict(started) == "6 call-loop")

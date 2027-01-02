@@ -14,32 +14,32 @@ data Value(Type Type, string Ir, bool Fixed)
 // two unions of one first case and one set of others are one type, as the C# compiler's `Types.Same` reads them (D9).
 data Shape(string Key, string Name, int Line, List<Type> Cases)
 
-// The names of the checker are found through maps, as Rust's compiler finds them through hash maps (for the variables and the functions; the
-// other maps *(assumed: read for every table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by
-// their names, each to its place in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its
-// scope, since a name in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of
-// the outermost level of the top-level code. `Blocks` holds the `data` types that hold a value of their own type (HoldsItself), `Others` the
-// functions of the module written after the program's beside the counts' (OtherHelper), `Seen` the types a walk of the types read already, and
-// `Whole` whether the call a statement runs is the statement whole (WholeCall). `Kept` is the depth of the innermost arm of a postfix `else`
-// inside an expression, 0 where none is open: a variable of a lower depth is one the expression around that arm may have read (Recover).
-// `Overloaded` holds the names more than one function of the file has (F12), whose first function alone `FunctionAt` names. `Sizes` holds the
-// size of each `data` type and union that Measure sized, by its name. `Known` holds the variables the flow of the code knows not null where the
-// emitter reads, by their slots (N3), `Gone` whether the C# checker reads that point as one no path reaches (1), as one a path reaches (0), or
-// this compiler does not decide it (2), `Ended` how many calls and assignments ended what was known of the paths a call can change
-// (Unchangeable, N9), `Loops` the loops around the code read, the innermost last, and `Gift` the value of the `loop` read last (C11), `TestIr`,
-// `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false (Shows), and `Head`,
-// `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped). `Bare` is what a bare `throw`
-// throws where the emitter reads (BareCase). `Initializing` is, in the initializer of a field of a `data` type's or a class's body (DataBody,
-// ClassBody), the place of that field among its type's fields, the fields before it the names the initializer reads; -1 elsewhere. `Statics`
-// holds the `static` fields of the file's classes (K18), `StaticAt` the place of each in it by its class and its name, `Constant` the value of
-// each once read, at the same place, and `Reading` the places of those whose initial values are being read, each reading the one after it (K20,
-// StaticValue). `Building` is whether the block read is that of a constructor that calls no other (K14, Construction), `Leaves` what held at
-// each `return` of it, and `Chains` holds for each constructor whose `: this(...)` was read the one of the body it calls, both by their names
-// among the functions (Chain). `WeakAt` holds the names of the classes a `weak` reference of the file can point at (Pointed) and of those in a
-// chain with one (Lineages), `Derived` those of the classes another one derives from (K6), and `Making` is whether the constructor of such a
-// class is read (Whole). `Fielded` is whether every type of the file has its fields. `CallNames` holds the name of each function of the runtime
-// called, by its key (Fn), which a copy of the state reads anew. `Allow` holds the grants of the file's package (R7), and `Raw` how many `raw`
-// blocks stand around the code read.
+// The names of the checker are found through maps, as Rust's compiler finds them through hash maps (for the variables and the functions; the other
+// maps *(assumed: read for every table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by their names,
+// each to its place in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a name
+// in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of the outermost level of the
+// top-level code. `Blocks` holds the `data` types that hold a value of their own type (HoldsItself), `Others` the functions of the module written
+// after the program's beside the counts' (OtherHelper), `Seen` the types a walk of the types read already, and `Whole` whether the call a statement
+// runs is the statement whole (WholeCall). `Kept` is the depth of the innermost arm of a postfix `else` inside an expression, 0 where none is open: a
+// variable of a lower depth is one the expression around that arm may have read (Recover). `Overloaded` holds the names more than one function of the
+// file has (F12), whose first function alone `FunctionAt` names. `Sizes` holds the size of each `data` type and union that Measure sized, by its name.
+// `Known` holds the variables the flow of the code knows not null where the emitter reads, by their slots (N3), `Gone` whether the C# checker reads
+// that point as one no path reaches (1), as one a path reaches (0), or this compiler does not decide it (2), `Ended` how many calls and assignments
+// ended what was known of the paths a call can change (Unchangeable, N9), `Loops` the loops around the code read, the innermost last, and `Gift` the
+// value of the `loop` read last (C11), `TestIr`, `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and
+// where it is false (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head
+// (Looped). `Bare` is what a bare `throw` throws where the emitter reads (BareCase). `Initializing` is, in the initializer of a field of a `data`
+// type's or a class's body (DataBody, ClassBody), the place of that field among its type's fields, the fields before it the names the initializer
+// reads; -1 elsewhere. `Statics` holds the `static` fields of the file's classes (K18), `StaticAt` the place of each in it by its class and its name,
+// `Constant` the value of each once read, at the same place, and `Reading` the places of those whose initial values are being read, each reading the
+// one after it (K20, StaticValue). `Building` is whether the block read is that of a constructor that calls no other (K14, Construction), `Leaves`
+// what held at each `return` of it, and `Chains` holds for each constructor whose `: this(...)` was read the one of the body it calls, both by their
+// names among the functions (Chain), under the empty name how the call is written whose arguments are being read (WhyNoInstance), and the names a
+// lambda's variables have (NamesTaken). `WeakAt` holds the names of the classes a `weak` reference of the file can point at (Pointed) and of those in
+// a chain with one (Lineages), `Derived` those of the classes another one derives from (K6), and `Making` is whether the constructor of such a class
+// is read (Whole). `Fielded` is whether every type of the file has its fields. `CallNames` holds the name of each function of the runtime called, by
+// its key (Fn), which a copy of the state reads anew. `Allow` holds the grants of the file's package (R7), and `Raw` how many `raw` blocks stand
+// around the code read.
 class Emit(
     List<FilePart> Files,
     bool Release,
@@ -329,12 +329,14 @@ List<List<Token>> | Fail OwnTokens(List<Source> sources, List<FilePart> parts, F
     return texts
 }
 
-// F5, J12: the line of the first statement of a file's top-level code, 0 where it has none; a list that the uses of keywords fill is no code.
+// F5, J12: the line of the first statement of a file's top-level code, 0 where it has none; a list that the uses of keywords fill is no code, and a
+// `const assert`, which the compiler answers, none either (T37).
 int CodeLine(Program program) {
     for s in program.Main.Items {
         mut filled = false
         match s {
             Declare d => filled = IsEntries(d.Value)
+            Run r => filled = r.Target.Callee == "const assert"
             else => filled = false
         }
 
@@ -1095,7 +1097,7 @@ Bytes | Fail Generated(Emit e, Program program, ulong? seed) {
 
     CachesTyped(e, program.Main)
     RunsNamed(e, program, recovers)
-    EmitTemplates(e, program.Main)
+    EmitTemplates(e, program.Main, recovers)
     main = Subprogram(e, "main", "kz.main", 1)
     StatesInSight(e)
     Enters(e, "top")

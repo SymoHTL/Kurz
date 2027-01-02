@@ -898,8 +898,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     mut parts = ""
     mut drop = "env.{number}"
     mut holds = List<string>()
+    mut named = List<string>()
     mut built = ""
     for i in taken {
+        named.Add(outer.Vars[outer.From[i]].Id)
         if ActorState(e, outer.Inner[i].Type) {
             e.CountAt["lambda state {number}"] = 1
         }
@@ -936,6 +938,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     Global(e, "{env} = type \{ i64, ptr{parts} }\n")
     e.CountAt[drop] = e.Others.Count
     e.CountAt["lambda parts {number}"] = e.Others.Count
+    e.Chains[NamesTaken("{number}")] = string.Join("\n", named)
     e.Others.Add(drop)
     end = Got(e, "getelementptr {env}, ptr null, i32 1")
     size = Got(e, "ptrtoint ptr {end} to i64")
@@ -1625,6 +1628,7 @@ Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
     opened = PureAsks(e, args.Count)
     shared = SharedAmong(e, args, parts)
     mut lent = 0
+    mut moved = List<Value>()
     for i in 0..<args.Count {
         type = parts[i]
         moves = MovesPart(words[i])
@@ -1652,7 +1656,8 @@ Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
             }
 
             if !IsLate(value) {
-                value = Owned(e, value) // the lambda owns its count (LambdaCode)
+                value = Loose(e, Owned(e, value)) // until the call, since an argument behind this one may leave the function
+                moved.Add(value)
             }
         }
 
@@ -1670,6 +1675,7 @@ Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
         given[i + 1] = "{Ir(type)} {Convert(e, MovesPart(words[i]) ? Owned(e, suited) : suited, type).Ir}"
     }
 
+    TakenOver(e, moved) // the lambda owns their counts (LambdaCode)
     result = parts[parts.Count - 1]
     PureAsked(e, opened, line, f.Type, parts)
     At(e, line)

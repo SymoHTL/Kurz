@@ -112,7 +112,7 @@ public sealed partial class SelfHostTests(Stage1 stage1, ITestOutputHelper outpu
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 3024;
+    private static readonly int Floor = 3025;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm one less: one case calls an intrinsic of x86-64's baseline outside a test, to which both
@@ -204,17 +204,9 @@ public sealed partial class SelfHostTests(Stage1 stage1, ITestOutputHelper outpu
         foreach (var relativePath in handled)
         {
             var (own, theirs) = (Of(verdicts[relativePath]), CSharpVerdict(relativePath));
-            if (OtherWords.ContainsKey(relativePath))
-            {
-                failures.Add(own.SequenceEqual(theirs) ? $"{relativePath}: both compilers say the same words, so it stands in `OtherWords` for nothing" : null);
-                (own, theirs) = (Places(own), Places(theirs));
-            }
-
             failures.Add(Mismatch(relativePath, "this compiler", own, theirs));
             failures.Add(Mismatch(relativePath, "the header", Places([own[0]]), HeaderVerdict(headers[relativePath]))); // which names no lint
         }
-
-        failures.AddRange(OtherWords.Keys.Except(handled, StringComparer.Ordinal).Select(c => $"{c}: stands in `OtherWords` and is no case stage 1 reads"));
 
         var runs = handled.Where(c => verdicts[c].Id is null && headers[c].Expectation != Expectation.Error && RunsHere(c, headers[c])).ToList();
         // a case that expects a stack-overflow keeps the build its header names alone, since a release build need not keep its recursion
@@ -2565,7 +2557,7 @@ public sealed partial class SelfHostTests(Stage1 stage1, ITestOutputHelper outpu
 
     /// <summary>
     /// F20 (issue K1385): stage 1 gives each program of <see cref="InnerFunctionTests.Programs"/> the errors its lines name, of those in templates the
-    /// first, since an error in one is told alone (issue 97), and what it builds of <see cref="InnerFunctionTests.Runs"/> prints what this compiler prints of it.
+    /// first, since one that the parser finds there ends the reading (issue 99), and what it builds of <see cref="InnerFunctionTests.Runs"/> prints what this compiler prints of it.
     /// </summary>
     [Fact]
     public void Stage_1_reads_a_function_a_block_declares_as_this_compiler_does() => InPlaceOfFolders("stage1-inner", "allow keywords\n", ran =>
@@ -2765,7 +2757,10 @@ public sealed partial class SelfHostTests(Stage1 stage1, ITestOutputHelper outpu
             Refused(["run", .. own, "plain"], "plain/a.kz:5: keyword-grant: a `keyword` needs the grant `allow keywords`, a line of `project.kz` in a folder built as one program (J10)");
             Refused(["exec", .. own, "print(gone)"], "exec:1: unknown-name: no `gone` is visible here (V10)");
             Refused(["exec", .. own, "print(1)"], "error: the place for the run cannot be made", Path.Combine(plain, "a.kz")); // a file where the folder would stand
-            Refused(["exec", .. own, "print(1)"], "error: no directory for the command's places", "");
+            if (OperatingSystem.IsWindows())
+            {
+                Refused(["exec", .. own, "print(1)"], "error: no directory for the command's places", ""); // elsewhere the user database names a home (tests-run.kz)
+            }
 
             using var version = new StringWriter();
             Assert.Equal(0, Command.Run(["--version"], version, TextWriter.Null));
@@ -6435,7 +6430,7 @@ public sealed partial class SelfHostTests(Stage1 stage1, ITestOutputHelper outpu
             var other = Path.Combine(bin, "clang");
             File.WriteAllText(other, "#!/bin/sh\necho 'clang version 22.1.0'\necho 'Target: x86_64-pc-linux-gnu'\n");
             File.SetUnixFileMode(other, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            Assert.Equal(["error: the clang found is not of LLVM 23", $"  note: found at {other}"], Refused(RuntimeWords(text, release: false), CorpusTests.Root, bin).Lines.Take(2));
+            Assert.Equal(["error: clang 22.1.0 is not LLVM 23", $"  note: found at {other}"], Refused(RuntimeWords(text, release: false), CorpusTests.Root, bin).Lines.Take(2));
             File.WriteAllText(other, "#!/bin/sh\necho 'clang version 23.1.0'\necho 'Target: arm64-apple-darwin24.0'\n");
             var system = Refused(RuntimeWords(text, release: false), CorpusTests.Root, bin).Lines;
             Assert.Equal("error: no runtime for this system", system[0]);
@@ -6878,44 +6873,6 @@ public sealed partial class SelfHostTests(Stage1 stage1, ITestOutputHelper outpu
 
     /// <summary>The lines of a verdict with the id and the line of each error alone, without its words.</summary>
     private static List<string> Places(IEnumerable<string> lines) => [.. lines.Select(l => Regex.Replace(l, "^(error [a-z0-9-]+ at [0-9]+): .*$", "$1", RegexOptions.Singleline))];
-
-    /// <summary> The refused cases whose errors the two compilers say in other words, each with the reason; every other refused case has the same words
-    /// from both. A case here whose words are the same is a failure too, so the list is never longer than the difference.
-    /// </summary>
-    private static readonly Dictionary<string, string> OtherWords = new(StringComparer.Ordinal)
-    {
-        ["actors/move-reachable-mut-parameter.kz"] = "stage 1 names the one way into the value it found (U47)",
-        ["actors/send-needs-word-function.kz"] = "stage 1 does not name what a captured lambda captures (U12)",
-        ["actors/when-effect-call.kz"] = "stage 1 does not name the call that waits (U69)",
-        ["actors/when-effect-clock.kz"] = "stage 1 does not name the member that reads the clock (U69)",
-        ["actors/within-clause-lines-zero.kz"] = "stage 1 writes an expression that runs over lines without the brackets around it (U38)",
-        ["classes/base-arguments-field.kz"] = "stage 1 has one text for `: this(...)` and `: base(...)` (K14, K19)",
-        ["data/inherit-generic-key-limit.kz"] = "stage 1 does not name the field of the derived type (M9, D6)",
-        ["data/inherit-generic-no-text.kz"] = "stage 1 does not name the derived type (D6, D16)",
-        ["data/union-equality-first-case-differs.kz"] = "stage 1 has one order for the cases of a union (O4)",
-        ["hashing/hasher-equal.kz"] = "stage 1 adds the operand that has no `==` (T18)",
-        ["hashing/same-build-copy-without.kz"] = "stage 1 names the function without its type arguments (T33)",
-        ["hashing/same-build-own-invalid-copy.kz"] = "stage 1 names the function without its type arguments (T33)",
-        ["hashing/secret-converted-looked-at.kz"] = "stage 1 writes no example with the names of the line (H8)",
-        ["keywords/cache-value-type.kz"] = "stage 1 does not name what of the value does not cross (J15, U12)",
-        ["keywords/every-crosses.kz"] = "stage 1 does not name what a captured lambda captures (U12)",
-        ["keywords/group-left-out.kz"] = "stage 1 reads the template once for every use, and names neither the keyword nor the use (J2, J5, J7, J12)",
-        ["keywords/name-slot-declared-visible.kz"] = "stage 1 reads the template once for every use, and names neither the keyword nor the use (J2, J5, J7, J12)",
-        ["keywords/name-slot-read-changing-call.kz"] = "stage 1 reads the template once for every use, and names neither the keyword nor the use (J2, J5, J7, J12)",
-        ["keywords/name-slot-read-nothing.kz"] = "stage 1 reads the template once for every use, and names neither the keyword nor the use (J2, J5, J7, J12)",
-        ["keywords/retry-body-no-value.kz"] = "stage 1 reads the block of `retry` as a call (J14, U46)",
-        ["keywords/type-slot-two-types.kz"] = "stage 1 reads the template once for every use, and names neither the keyword nor the use (J2, J5, J7, J12)",
-        ["memory/cycle-through-derived-data.kz"] = "stage 1 names the field of the derived type on the way (E8)",
-        ["memory/intrinsic-create-count.kz"] = "stage 1 names no list of the forms under the error (F13)",
-        ["memory/intrinsic-immediate.kz"] = "stage 1 does not name the parameter of an intrinsic (R18)",
-        ["memory/intrinsic-other-target-checked.kz"] = "stage 1 names no list of the forms under the error (F13)",
-        ["null/assign-through-weak-twice.kz"] = "stage 1 writes the `weak` of the field (R3)",
-        ["outcomes/generic-union-two-parameters.kz"] = "stage 1 does not say which argument gave nothing (T27)",
-        ["outcomes/keep-argument-partial.kz"] = "stage 1 has one order for the cases of a union (O4)",
-        ["outcomes/keep-partial-type.kz"] = "stage 1 has one order for the cases of a union (O4)",
-        ["outcomes/keep-side-own-success.kz"] = "stage 1 has one order for the cases of a union (O4)",
-        ["types/generic-limit-key-unmet.kz"] = "stage 1 adds the type that has no `==` (M9, T18)",
-    };
 
     /// <summary>
     /// This compiler's verdict on a case, read as a build reads it (W1): its front end's errors, or else its checker's, each with its help line behind it, and the lints of a case

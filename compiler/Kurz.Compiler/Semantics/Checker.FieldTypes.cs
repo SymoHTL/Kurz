@@ -186,6 +186,10 @@ public sealed partial class Checker
         _ => false,
     };
 
+    /// <summary>The first field of a <c>data</c> type that holds a value of its type parameter (<see cref="ParametersIn"/>).</summary>
+    private static string FieldOf(DataSymbol symbol, TypeParameterSymbol parameter) =>
+        symbol.Fields.First(f => HoldsType(f.Type, t => t is TypeParameterType { Symbol: var held } && held == parameter)).Name;
+
     /// <summary>The type parameters that the fields of a <c>data</c> type name, each once: the type of a parameter's field is one of its own (T33).</summary>
     private static List<TypeParameterSymbol> ParametersIn(DataSymbol symbol)
     {

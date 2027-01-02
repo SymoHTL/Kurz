@@ -265,13 +265,27 @@ void CacheTyped(Emit e, string table) {
 
 string SizeIr(Type type) => "ptrtoint (ptr getelementptr ({Ir(type)}, ptr null, i32 1) to i64)"
 
-// J16, U12: what a value of the type `type` reaches that crosses into no other heap, by its row of Crossing, and nothing more where it is the value.
-string CacheReaches(Type type, string part) {
-    if part.StartsWith("pointer") {
-        return " reaches a pointer or a view, which"
+// J16, U12: why the table cannot copy what a value of a cache reaches, by its row of Crossing; "" for a row that no error stands for.
+string CacheRefusal(Emit e, string part) {
+    if part.StartsWith("never") {
+        return "holds {NeverWhy(part)}"
     }
 
-    return part.EndsWith("of the type `{Written(type)}`") ? "" : " reaches{After(part, 5)}, which"
+    if part.StartsWith("alone") {
+        return "holds {After(part, 6)}"
+    }
+
+    if part.StartsWith("pointer") {
+        return "reaches {After(part, 8)}, which crosses into no other heap"
+    }
+
+    pieces = part.Split("`")
+    if !part.StartsWith("limit") || pieces.Count < 2 || !OfLibrary(e, pieces[1]) {
+        return ""
+    }
+
+    what = Has(["Command", "ChildProcess"], pieces[1]) ? "a `{pieces[1]}`" : "an instance of `{pieces[1]}`, a class of `std/`"
+    return "holds {what}, which the build copies into no other heap"
 }
 
 // J16, U12: a type whose values the table cannot copy between heaps is `cache-value-type`: one that reaches a function, an interface's value, a
@@ -281,18 +295,14 @@ void | Fail CacheValues(Emit e, Type type, State s) {
     mut found = List<string>()
     Crossing(e, type, mut walked, mut found)
     mut unread = ""
-    for part in found {
-        mut refused = part.StartsWith("pointer") || part.StartsWith("never") || part.StartsWith("alone")
-        if part.StartsWith("limit") {
-            pieces = part.Split("`")
-            refused = pieces.Count > 1 && OfLibrary(e, pieces[1])
-            if !refused {
-                unread = After(part, 6)
+    for kind in ["never", "alone", "pointer", "limit"] {
+        for part in found {
+            why = part.StartsWith(kind) ? CacheRefusal(e, part) : ""
+            if why == "" {
+                unread = part.StartsWith("limit") ? After(part, 6) : unread
+                continue
             }
-        }
-
-        if refused {
-            return Fail(s.Line, "cache-value-type", "the values of the cache `{s.Id}` are `{Written(type)}`, which{CacheReaches(type, part)} crosses into no other heap: the table holds a copy of each value and a hit copies it into the reader's heap (J16, U12)")
+            return Fail(s.Line, "cache-value-type", "the values of the cache `{s.Id}` are `{Written(type)}`, which {why}: the table holds a copy of each value and a hit copies it into the reader's heap (J16, U12)")
         }
     }
 

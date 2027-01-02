@@ -101,6 +101,84 @@ test "a runtime for another machine takes the C functions its module declares fr
     check(string.Join(" ", NamesTaken(linux, "libc.so.6")) == "__libc_start_main __register_atfork _exit bcmp getenv memcmp memcpy memmove memset strlen wcslen write")
 }
 
+// The C functions that the files declare, `@NAME` each, with the library that its block names, "" for the system's own.
+Map<string, string> DeclaredForeign(List<string> paths) {
+    mut declared = Map<string, string>()
+    name = Regex.New(r"(\w+)\(")
+    for path in paths {
+        mut inside = false
+        mut library = ""
+        for line in TreeLines(path) {
+            if line.StartsWith("extern \"C\"") && line.EndsWith(" \{") && !line.Contains("(") {
+                inside = true
+                library = line.Contains(" in ") ? line.Split("\"")[3] : ""
+            } else if line == "}" {
+                inside = false
+            } else if inside {
+                found = name.Match(line.Split("//")[0])
+                if found != null {
+                    declared["@{found.Group(1)?.Value ?? ""}"] = library
+                }
+            }
+        }
+    }
+
+    return declared
+}
+
+// The names that a library of Linux has for others: the symbols of its `.dynsym` that stand in a section, each read from the strings it is linked with.
+Map<string, int> SymbolsOf(Bytes file) {
+    mut names = Map<string, int>()
+    sections = int(long.FromLittleEndian(file, 40))
+    for i in 0..<int(file[60]) {
+        at = sections + i * 64
+        if int.FromLittleEndian(file, at + 4) != 11 {
+            continue
+        }
+
+        texts = int(long.FromLittleEndian(file, sections + int.FromLittleEndian(file, at + 40) * 64 + 24))
+        first = int(long.FromLittleEndian(file, at + 24))
+        for k in 0..<int(long.FromLittleEndian(file, at + 32) / 24) {
+            symbol = first + k * 24
+            from = texts + int.FromLittleEndian(file, symbol)
+            if file[symbol + 6] != 0 || file[symbol + 7] != 0 {
+                mut to = from
+                while file[to] != 0 {
+                    to = to + 1
+                }
+
+                names[string.FromUtf8Lossy(file[from..<to])] = 1
+            }
+        }
+    }
+
+    return names
+}
+
+test "each function that a link for another machine takes is named once, and on Linux stands in the file that the link names for it (section 2, issue K1256)" {
+    for system in ["linux", "windows"] {
+        for processor in ["x86-64", "arm64"] {
+            declared = DeclaredForeign(["runtime/{system}/{system}.kz", "runtime/{system}/{processor}/{processor}.kz"])
+            taken = TakenFrom(string.Join("\n", from name, library in declared select "declare i32 {name}()"), declared, RuntimeFor(system == "windows", processor == "arm64"))
+            check(taken.Count >= 80 && (from i in 1..<taken.Count where taken[i] == taken[i - 1] count) == 0)
+            if HostIsWindows() || system == "windows" || X86.Sse2.IsSupported == (processor == "arm64") {
+                continue // that machine's own run of this test asks its libraries
+            }
+
+            maps = string.FromUtf8Lossy(File.ReadAll("/proc/self/maps") else {
+                IoError => Bytes()
+            })
+            for file in FilesOf(taken) {
+                path = (from line in maps.Split("\n") where line.EndsWith("/{file}") select "/{After(line, (line.IndexOf("/") ?? 0) + 1)}")[0]
+                names = SymbolsOf(File.ReadAll(path) else {
+                    IoError => Bytes()
+                })
+                check(string.Join(" ", from name in NamesTaken(taken, file) where !names.ContainsKey(name) select name) == "")
+            }
+        }
+    }
+}
+
 test "the table of a program for Windows names each library with its functions, and a jump for each of them (section 2, issue K1256)" {
     made = WindowsStart(["a.dll f", "b.dll g", "b.dll h"])
     table = r"""
@@ -173,6 +251,35 @@ test "a program for another machine is linked with the names of that machine's l
     }
 }
 
+// What a program of this IR, linked with its own start alone, ends with and says, in a folder that is removed behind it.
+string StartedWith(string clang, string folder, string ir) {
+    Directory.Create(folder) else {
+        IoError x => return "{x}"
+    }
+    built = ClangFailed(clang, ["-nostartfiles", "-x", "ir", "-", "-o", "{folder}/a"], ir.Bytes)
+    ended = ClangAsked("{folder}/a", [])
+    FolderGone(folder, false)
+    return built != null ? built.Note : "{ended.Code} {ended.Out}{ended.Fault}"
+}
+
+test "the start of a program linked for another machine runs what its module asks for before `main` (section 2, issue K1256)" within 60s {
+    // Windows' start walks the words between two sections, calls each that is an address, and calls `main` behind the last of them
+    entry = WindowsEntryIr()
+    check(entry.Contains("@kz.first = constant ptr null, section \".CRT$XCA\"") && entry.Contains("@kz.last = constant ptr null, section \".CRT$XCZ\""))
+    check((entry.IndexOf("call void %function()") ?? 0) > 0 && (entry.IndexOf("call void %function()") ?? 0) < (entry.IndexOf("call i32 @main(") ?? 0))
+    check(LinuxStart().Contains("module asm \"bl __libc_start_main\"\n"))
+
+    // on Linux the C library does it where the start names no function of its own for it: read on 64-bit Arm, the one machine such a start is for
+    clang = FindClang()
+    folder = PlacesFolder("start")
+    main = "@said = constant [5 x i8] c\"main\\0A\"\ndeclare i64 @write(i32, ptr, i64)\ndeclare void @_exit(i32)\ndefine i32 @main(i32 %count, ptr %words) \{\n  %n = call i64 @write(i32 1, ptr @said, i64 5)\n  ret i32 0\n}\n"
+    before = "@llvm.global_ctors = appending global [1 x \{ i32, ptr, ptr }] [\{ i32, ptr, ptr } \{ i32 65535, ptr @ends, ptr null }]\ndefine void @ends() \{\n  call void @_exit(i32 7)\n  ret void\n}\n"
+    if SystemOf(clang.Answer) == RuntimeFor(false, true) {
+        check(StartedWith(clang.Path, folder, "{LinuxStart()}{main}") == "0 main\n")
+        check(StartedWith(clang.Path, folder, "{LinuxStart()}{main}{before}") == "7 ")
+    }
+}
+
 test "the CPU of the machine that builds is none of a build for another architecture (section 2, issue K1256)" {
     refused = CpuNamed("no clang", "native", true, "--target=aarch64-unknown-linux-gnu")
     check(refused.Fault.StartsWith("error: a build for linux-arm64 cannot be for the CPU `native`\n"))
@@ -213,6 +320,18 @@ test "the runtime of a system has its own start, its error of a closed handle an
     told = string.Join("\n", HelperLines(RuntimeFor(false, true)))
     for helpers in [arm, told] {
         check(helpers.Contains("  call void @kz.cpu.read()\n") && !helpers.Contains("cpuid") && helpers.Contains("c\"KURZ_INTRINSICS_SHA256\\00\"") && !helpers.Contains("KURZ_INTRINSICS_SSE41") && !helpers.Contains("KURZ_INTRINSICS_ADVSIMD"))
+    }
+
+    // the bits of Linux's word that each feature of Windows stands for
+    for feature in ["30:120", "31:128", "43:1052672", "46:4194304", "47:8589934592"] {
+        named = feature.Split(":")
+        check(arm.Contains("call i32 @IsProcessorFeaturePresent(i32 {named[0]})") && arm.Contains(", i64 {named[1]}, i64 0\n"))
+    }
+
+    check(told.Contains("call i64 @getauxval(i64 16)") && told.Contains(", 4294967295\n") && told.Contains(", 32\n"))
+    for helpers in [arm, told] {
+        settings = from part in helpers.Split("c\"KURZ_INTRINSICS") where !part.Contains("define ") || !part.StartsWith(";") select part.Split("\\00")[0]
+        check(string.Join(" ", settings[1..<settings.Count]) == " _AES _CRC32 _DP _RDM _SHA1 _SHA256 _SVE _SVE2")
     }
 
     check(arm.Contains("call i32 @IsProcessorFeaturePresent(i32 30)") && !arm.Contains("getauxval") && told.Contains("call i64 @getauxval(i64 26)") && !told.Contains("IsProcessorFeaturePresent"))
@@ -325,4 +444,39 @@ test "the powers of five are their first 128 bits, one more in the last place fo
     // the digest of the line the C# emitter writes, which its suite holds to this one
     check(Hex.Encode(Sha256.Hash(fives.Bytes)) == "58f96054b5647ace6c0bf22ab8324bacf1696760f6992961c082fa4176709c4b")
     check(fives.Contains(", i64 -3689348814741910324, i64 -3689348814741910323, i64 -9223372036854775808, i64 0, i64 -6917529027641081856, i64 0, "))
+}
+
+test "an error in a file of the runtime is one of that file, at its line there (section 2)" {
+    start = "pub void Start(int count, byte* values) \{\n"
+    for windows in [false, true] {
+        path = windows ? "runtime/windows/windows.kz" : "runtime/linux/linux.kz"
+        to = RuntimeFor(windows, false)
+        mut files = List<RuntimeFile>()
+        mut line = 0
+        for file in RuntimeFiles(to) {
+            text = string.FromUtf8Lossy(file.Text)
+            line = file.Path == path ? text.Split(start)[0].Split("\n").Count : line
+            files.Add(file.Path == path ? file with { Text = text.Replace(start, "{start}    int spare = \"one\"\n").Bytes } : file)
+        }
+
+        match RuntimeJoined(files, "; build: test\n; clang: clang-23\n; options: -O0\n; names: {NamesSeen()}", false, "", to) {
+            Fail f => check("{f.Line} {f.Id}" == "{line + 1} type-mismatch")
+            else => check(false)
+        }
+    }
+}
+
+test "a unit of the runtime has names of its own for its types, its constants, its helpers and its state (section 2, R13)" {
+    ir = "%stage1.d.1 = type \{ i32 }\n@\"s.running\" = internal global i32 0\n@stage1.s.1 = private constant i8 0\n  call void @\"stage1.keep\"(ptr @\"s.running\")\n  call void @\"rt.sys.Write.\"()"
+    check(NamedApart(ir, 2) == "%stage1.2.d.1 = type \{ i32 }\n@\"stage1.2.s.running\" = internal global i32 0\n@stage1.2.s.1 = private constant i8 0\n  call void @\"stage1.2.keep\"(ptr @\"stage1.2.s.running\")\n  call void @\"rt.sys.Write.\"()")
+}
+
+test "a release build aligns functions and loops at 64 bytes, but no loop on Windows on Arm, and a test build leaves LLVM's alignment (section 2)" {
+    for windows in [false, true] {
+        for arm in [false, true] {
+            machine = RuntimeFor(windows, arm)
+            check(BuildOptions(false, machine) == "-O0")
+            check(BuildOptions(true, machine) == (windows && arm ? "-O2 -mllvm -align-all-functions=6" : "-O2 -mllvm -align-all-functions=6 -falign-loops=64"))
+        }
+    }
 }

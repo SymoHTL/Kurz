@@ -359,22 +359,41 @@ int ChangeEnd(List<Token> tokens, int at) {
 }
 
 // The last text from `from` to `to` that writes the tokens `wanted` on a line that `line` ends, those of a string's holes with them, or the empty string.
-string LastSource(List<Token> tokens, int line, List<Token> wanted, int from, int to, List<string> names) {
+string LastSource(List<Token> tokens, int line, List<Token> wanted, int from, int to, List<string> names, bool around = false) {
     mut last = ""
     for i in from..<to {
         end = WrittenAt(tokens, i, line, wanted)
         if end > 0 {
-            last = Spaced(tokens, i, end)
+            last = around ? SpacedAround(tokens, i, end) : Spaced(tokens, i, end)
         }
 
         if tokens[i].Kind == Tk.Template && tokens[i].Line == line {
             holes = WithoutPaths(HolesIn(tokens[i]), names)
-            found = LastSource(holes, line, wanted, 0, holes.Count, names)
+            found = LastSource(holes, line, wanted, 0, holes.Count, names, around)
             last = found == "" ? last : found
         }
     }
 
     return last
+}
+
+// The text of the tokens from `at` to `end` with each pair of parentheses that stands around them, over lines too.
+string SpacedAround(List<Token> tokens, int at, int end) {
+    mut before = at - 1
+    while before >= 0 && tokens[before].Kind == Tk.Newline {
+        before = before - 1
+    }
+
+    mut after = end
+    while after < tokens.Count && tokens[after].Kind == Tk.Newline {
+        after = after + 1
+    }
+
+    if before < 0 || after >= tokens.Count || !IsSign(tokens[before], "(") || !IsSign(tokens[after], ")") {
+        return Spaced(tokens, at, end)
+    }
+
+    return SpacedAround(tokens, before, after + 1)
 }
 
 // The place behind what writes the tokens `wanted` from the token at `i` on, on a line that `line` ends, or -1.
@@ -387,7 +406,8 @@ int WrittenAt(List<Token> tokens, int i, int line, List<Token> wanted) {
     return end > 0 && tokens[end - 1].Line >= line ? end : -1
 }
 
-// A bound of zero or less as its source writes it (SourcesOf), for the error that refuses it, and what it is where that cannot be told.
+// A bound of zero or less as its source writes it (SourcesOf), in the parentheses around it, for the error that refuses it, and what it is where that
+// cannot be told.
 string BoundText(Emit e, Expr x) {
     text = TreeText(e, x)
     wanted = TokensOf(OutOfFolder(text), LineOf(x))
@@ -395,7 +415,7 @@ string BoundText(Emit e, Expr x) {
     names = InUsed(lists, OfFolders(text))
     for all in lists {
         tokens = WithoutPaths(all, names)
-        said = LastSource(tokens, LineOf(x), wanted, 0, tokens.Count, names)
+        said = LastSource(tokens, LineOf(x), wanted, 0, tokens.Count, names, true)
         if said != "" {
             return said
         }

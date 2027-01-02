@@ -60,7 +60,7 @@ Value | Fail SameBuildCall(Emit e, Call m) {
     if !write && NamesFault(e, type) {
         // T33: in a copy of a generic function at the call that made it, as `HoldsBytes` has it
         copied = Copying(e)
-        whose = copied ? "`{CopiedName(e)}`: " : ""
+        whose = copied ? "`{FirstCopied(e)}`: " : ""
         return Fail(copied ? ThisCopy(e).Line : m.Line, "no-bytes", "{whose}`SameBuild.Read` of `{Written(type)}`, whose own `OtherBuild` or `Invalid` the outcome would not tell from the one of the read (H14)")
     }
 
@@ -142,7 +142,7 @@ void | Fail HoldsBytes(Emit e, Type type, string callee, int line) {
         return Unsupported(at, "{callee} of `{Written(type)}`, where {held} (H14)")
     }
 
-    whose = copied ? "`{CopiedName(e)}`: {callee}" : callee
+    whose = copied ? "`{FirstCopied(e)}`: {callee}" : callee
     return Fail(at, "no-bytes", "{whose} has no bytes for `{Written(type)}`: {held} (H14)")
 }
 

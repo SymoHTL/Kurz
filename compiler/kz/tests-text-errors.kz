@@ -104,6 +104,8 @@ test "a function that a block declares is read on as one of the file, and one of
     check(AllErrors("{uses}{template}y = 1 2\n") == "8 syntax, 12 syntax")
     // a mistake in the block of a use is one of that use, and so is one of a function the block declares, with the words of the template's too
     check(AllErrors("keyword pick <block body> \{\n    int G(int n) => n 2\n    body\n    print(G(1))\n}\npick \{\n    print(1 2)\n}\npick \{\n    int H(int n) => n 2\n    print(H(3))\n}\ny = 1 2\n") == "2 syntax, 7 syntax, 10 syntax, 13 syntax")
+    // and it is told beside the mistake of a template that runs the block in a function of its own (J6)
+    check(AllErrors("keyword pick <block body> \{\n    void G() \{\n        body\n    }\n    G()\n}\npick \{\n    print(1 2)\n}\npick \{\n    print(3)\n}\ny = 1 2\n") == "1 keyword-jump, 8 syntax, 13 syntax")
 }
 
 test "a `vouch` before the `pure` of a function in a block is told beside the other mistakes, and one before a method is none (E1, F19, F20)" {
@@ -112,7 +114,12 @@ test "a `vouch` before the `pure` of a function in a block is told beside the ot
     check(AllErrors("class A() \{\n    pub vouch pure int C() => 3\n}\nvouch pure int D() => 4\nprint(A().C() + D())\nx = = 1\n") == "6 syntax")
 }
 
-test "a wrong keyword is told once, its uses are passed over, and the keywords behind a mistake are found (E1, J1, J2)" {
+test "a wrong keyword is told once, its uses are read for their own mistakes, and the keywords behind a mistake are found (E1, J1, J2)" {
+    wrong = "keyword pick <int n> [also <int more>] <block body> \{\n    x = )\n    print(n)\n    [print(more)]\n    body\n    x\n}\n"
+    check(AllErrors("{wrong}pick 1 \{\n    print(1 2)\n}\npick 2 also 3 \{\n    print(3 4)\n}\ny = 1 2\n") == "2 syntax, 9 syntax, 12 syntax, 14 syntax")
+    check(AllErrors("{wrong}a = pick 1 \{\n    print(1 2)\n}\nprint((pick 2 also 3 \{ print(3 4) }) + 1)\ny = 1 2\n") == "2 syntax, 9 syntax, 11 syntax, 12 syntax")
+    check(AllErrors("{wrong}pick 1\npick 1 also \{\n}\ny = 1 2\n") == "2 syntax, 8 keyword-no-match, 9 keyword-no-match, 11 syntax")
+    check(AllErrors("keyword inner <block body> \{\n    x = )\n    body\n}\nkeyword outer <block body> \{\n    inner \{\n        print(1 2)\n    }\n    body\n}\nouter \{\n    print(3 4)\n}\ninner \{\n    print(5 6)\n}\ny = 1 2\n") == "2 syntax, 7 syntax, 12 syntax, 15 syntax, 17 syntax")
     check(AllErrors("y = 1 2\nkeyword pick <block body> \{\n    body\n}\nz = 1 2\nkeyword pack <block body> \{\n    body\n}\npick \{\n    print(1 2)\n}\npack \{\n    print(1 2)\n}\n") == "1 syntax, 5 syntax, 10 syntax, 13 syntax")
     check(AllErrors("keyword pick <block body> \{\n    body\n    x = )\n}\npick \{\n    print(1)\n}\npick \{\n    print(1)\n}\ny = 1 2\n") == "3 syntax, 11 syntax")
     check(AllErrors("pick \{\n    print(1)\n}\ny = 1 2\nkeyword pick <block body> \{\n    x = )\n    body\n}\ny = 1 2\n") == "4 syntax, 6 syntax, 9 syntax")

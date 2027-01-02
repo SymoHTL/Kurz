@@ -121,6 +121,12 @@ test "the block takes a function that the spawn of its actor brought, and none o
     check(Attempting("actor A(mut () => int Gives) \{{runs}") == "a.kz 5 not supported")
     check(Attempting("actor A(() => int First) \{\n    () => int Gives = () => 1\n{runs}") == "a.kz 7 not supported")
     check(Attempting("class A(() => int Gives) \{{runs.Replace("spawn A", "A")}") == "a.kz 5 not supported")
+    // one that may be `null` too, of a `spawn` and of a message
+    check(Attempting("actor A((() => int)? Gives = null) \{{runs.Replace("Gives()", "Gives == null ? 1 : 2")}") == "ok")
+    message = "actor A \{\n    pub int Go((() => int)? gives) => attempt \{ gives == null ? 1 : 2 } else \{ Crashed => 0 }\n\n    pub int Own((() => int)? n) => Go(() => 1)\n}\nprint((spawn A()).Go(() => 1))\n"
+    check(Attempting(message) == "ok")
+    check(Attempting(message.Replace("Go(() => 1)\n}", "Go(null)\n}")) == "ok")
+    check(Attempting(message.Replace("Go(() => 1)\n}", "Go(n)\n}")) == "a.kz 4 not supported")
 }
 
 test "an attempt and a method of an item are statements of an arm's block with another after them (U46, C5)" {

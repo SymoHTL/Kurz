@@ -146,9 +146,6 @@ public sealed partial class Checker
         IEnumerable<(KurzType Type, string? Path)> Fields(DataType d, string? path) =>
             d.Symbol.Fields.Select(f => (SubstituteData(d, f.Type), (string?)$"{path ?? d.Symbol.Name}.{f.Name}"));
 
-        static string FieldOf(DataSymbol symbol, TypeParameterSymbol parameter) =>
-            symbol.Fields.First(f => HoldsType(f.Type, t => t is TypeParameterType { Symbol: var held } && held == parameter)).Name;
-
         (string? Path, string What, bool Written)? Find(KurzType t, string? path)
         {
             switch (t)
