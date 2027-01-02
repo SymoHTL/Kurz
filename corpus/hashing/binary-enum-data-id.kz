@@ -1,0 +1,9 @@
+// expect: error const-assert-failed at 9
+// rules: H15
+
+enum State {
+    Open = 1,
+    [DataId(Number: 7)] Closed = 2 // the bytes hold the 2 of the declaration
+}
+
+print(Hex.Encode(Binary.Write(State.Closed)))

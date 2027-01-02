@@ -2659,11 +2659,13 @@ Enumeration | Fail ParseEnum(Cursor c) {
 
     mut more = true
     while more {
+        tags = ParseAttributes(c)
         id = Take(c)
         if !IsName(id) {
             return NoName(c, id, "a value of the type")
         }
 
+        KeepAttributes(c, tags, name.Text, id.Text)
         SkipNewlines(c)
         values.Add(ParseChoice(c, id, "D20"))
         SkipNewlines(c)
@@ -2722,11 +2724,13 @@ Enumeration | Fail ParseFlags(Cursor c) {
             Take(c)
             more = false
         } else {
+            tags = ParseAttributes(c)
             id = Take(c)
             if !IsName(id) {
                 return NoName(c, id, "a value of the type")
             }
 
+            KeepAttributes(c, tags, name.Text, id.Text)
             values.Add(ParseChoice(c, id, "D19"))
             SkipNewlines(c)
             t = Take(c)
@@ -5835,7 +5839,7 @@ Expr | Fail ParseAtom(Cursor c) {
         return Call(t.Line, "as {t.Text}", ParseArguments(c))
     }
 
-    if (IsWord(t, "string") || IsWord(t, "instant") || IsWord(t, "timestamp") || IsWord(t, "duration") || (t.Kind == Tk.Word && IsNumberWord(t.Text)) || IsWord(t, "bool") || IsWord(t, "char")) && IsSign(Peek(c), ".") {
+    if (IsWord(t, "string") || (t.Kind == Tk.Word && (IsTime(t.Text) || IsNumberWord(t.Text))) || IsWord(t, "bool") || IsWord(t, "char")) && IsSign(Peek(c), ".") {
         return Name(t.Line, t.Text)
     }
 

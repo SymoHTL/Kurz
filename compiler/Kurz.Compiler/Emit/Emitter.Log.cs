@@ -139,7 +139,7 @@ public sealed partial class Emitter
     private string LogText(List<InterpolationPiece> pieces) => pieces switch
     {
         [] => StringValue(string.Empty),
-        [{ Signed: null } text] => text.Value,
+        [{ Signed: null } text] => text.Value, // the bytes of a `char` too, which `LogLine` copies before it returns
         _ => Temp(InOneBlock(pieces), Types.String),
     };
 }

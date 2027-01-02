@@ -46,7 +46,6 @@ public sealed partial class Checker
         var names = new List<NameExpression>();
         var inner = new HashSet<NameExpression>(ReferenceEqualityComparer.Instance); // where a lambda of the condition reads its own parameters, `f` in `f => f.Has<A>()`
         var types = new HashSet<string>(StringComparer.Ordinal);
-        CallExpression? call = null;
         SyntaxCopy.Walk(new ExpressionStatement(c.Condition.Line, c.Condition), e =>
         {
             switch (e)
@@ -64,7 +63,6 @@ public sealed partial class Checker
                     });
                     break;
                 case CallExpression x:
-                    call ??= ReadsFields(x) ? null : x;
                     foreach (var argument in x.TypeArguments)
                     {
                         NamedIn(argument, types);
@@ -74,7 +72,7 @@ public sealed partial class Checker
             }
         });
         names.RemoveAll(inner.Contains);
-        var condition = new CaseCondition(function, c, names, types, call, ReadCondition);
+        var condition = new CaseCondition(function, c, names, types, ReadCondition);
         caseConditions.Add((condition, held));
         return new ConditionalType(held, condition);
     }
@@ -107,7 +105,7 @@ public sealed partial class Checker
 
     /// <summary>
     /// What the text of a condition shows before any call: the methods whose cases have none in the build, a condition that reads no type
-    /// parameter, and one that reads a parameter or calls a function.
+    /// parameter, and one that reads a parameter.
     /// </summary>
     private void CheckCaseConditions()
     {
@@ -128,10 +126,6 @@ public sealed partial class Checker
         if (WithoutConditions(f) is { } where)
         {
             NotSupported(condition.Written.Line, $"a condition on a case of {where} (O12)");
-        }
-        else if (condition.Call is { } call)
-        {
-            NotSupported(call.Line, "a call in the condition of a case, which the build does not evaluate while the program compiles (O12, T37)");
         }
         else if (condition.Names.FirstOrDefault(n => f.Parameters.Any(p => p.Name == n.Name)) is { } parameter)
         {
@@ -178,7 +172,9 @@ public sealed partial class Checker
         return stands;
     }
 
-    private CaseStands Evaluate(CaseCondition condition, IReadOnlyDictionary<TypeParameterSymbol, KurzType> given)
+    private CaseStands Evaluate(CaseCondition condition, IReadOnlyDictionary<TypeParameterSymbol, KurzType> given) => WhileCompiling(() => Decide(condition, given));
+
+    private CaseStands Decide(CaseCondition condition, IReadOnlyDictionary<TypeParameterSymbol, KurzType> given)
     {
         var f = condition.Function;
         var symbol = new FunctionSymbol(f.WithArguments(p => given.GetValueOrDefault(p)?.Text ?? p.Name), f.Declaration) { DataOwner = f.DataOwner, Owner = f.Owner, AroundData = f.AroundData, AroundUnion = f.AroundUnion, Copied = true };
@@ -192,7 +188,9 @@ public sealed partial class Checker
         var typed = model.TypeOf(written);
         if (!sinks.Peek().Exists(Fails) && !typed.IsError && typed.Constant is not BoolConstant)
         {
-            NotSupported(condition.Written.Line, $"a condition of the case `{caseConditions.First(c => ReferenceEquals(c.Condition, condition)).Case}` beyond what the build evaluates while the program compiles: whole numbers, texts and values of `bool` that are written out or constant type arguments, operators on them, and the kind, the fields and the marks of a type (O12, T37)");
+            var held = caseConditions.First(c => ReferenceEquals(c.Condition, condition)).Case;
+            typed = Evaluated(written, $"the condition of the case `{held}`", condition.Written.Line, () =>
+                NotSupported(condition.Written.Line, $"a condition of the case `{held}` beyond what the build evaluates while the program compiles: whole numbers, texts and values of `bool` that are written out or constant type arguments, operators on them, calls of functions, and the kind, the fields and the marks of a type (O12, T37)")) ?? Typed.Error;
         }
 
         var reported = Pop(commit: false);

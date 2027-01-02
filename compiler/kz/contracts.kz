@@ -281,7 +281,7 @@ void | Fail Undertaken(Emit e, Function f) {
 
     if owed.Count > 0 && !IsConstructor(f) {
         mut saved = Saved(e)
-        success = Ensured(e, f.Type)
+        success = Ensured(e, f.Type, f.Success)
         for d in owed {
             Dutied(e, d, Value(success, "undef", false))
         }
@@ -293,15 +293,9 @@ void | Fail Undertaken(Emit e, Function f) {
     e.Owed = owed
 }
 
-// I4: the value an `ensures` reads in `result`: the success of a function with outcomes, a union written as its result (O1), and the whole
+// I4: the value an `ensures` reads in `result`: the success of a function with outcomes, a union written as its result (O1, SuccessIn), and the whole
 // result of any other, a `T?` among them (N8).
-Type Ensured(Emit e, Type result) {
-    if IsUnnamed(e, result) && !IsNullable(e, result) {
-        return CasesOf(e, result)[0]
-    }
-
-    return result
-}
+Type Ensured(Emit e, Type result, Type success) => HasOutcomes(e, result, success) ? SuccessIn(e, result, success) : result
 
 // I2, I4: at a return of the function being emitted, of the value given, "" for none, before the function lets go of what the clauses
 // read: every `ensures`, of a function with outcomes at a return of its success alone. A lambda owes none, nor does a block of a clause.
@@ -312,8 +306,8 @@ void | Fail Answered(Emit e, string value) {
 
     owed = e.Owed
     e.Owed = List<Duty>()
-    success = Ensured(e, e.Returns)
-    whole = Value(e.Returns, value, false)
+    success = Ensured(e, e.Returns, e.Succeeds)
+    whole = Value(e.Returns, value, false, e.Succeeds)
     if value == "" || success == e.Returns {
         for d in owed {
             Dutied(e, d, whole)
@@ -325,11 +319,11 @@ void | Fail Answered(Emit e, string value) {
 
     ensure = Label(e)
     ensured = Label(e)
-    Line(e, "  br i1 {OfCase(e, whole, success)}, label %{ensure}, label %{ensured}")
+    Line(e, "  br i1 {IsSucceeded(e, whole)}, label %{ensure}, label %{ensured}")
     Open(e, ensure)
     mut given = Value(VoidType(), "", false)
     if success != VoidType() {
-        given = Payload(e, whole, success)
+        given = Succeeded(e, whole)
     }
 
     for d in owed {
@@ -536,16 +530,7 @@ string TextOf(Expr x) => match x {
     else => ""
 }
 
-Piece SidePiece(Emit e, Value v) {
-    x = Promoted(e, v)
-    if IsNumber(x.Type) && x.Type != ULongType() {
-        wide = Widen(e, x, LongType())
-        return Piece(wide.Ir, true, false)
-    }
-
-    shown = ShowOf(e, x)
-    return Piece(shown.Ir, false, shown.Made)
-}
+Piece SidePiece(Emit e, Value v) => ValuePiece(e, Promoted(e, v))
 
 // Y6, F10: whether a side of a comparison shows its value: one with a text (Showable), that holds no raw pointer and reaches no `Text()`
 // without `pub`. The text runs where the condition failed, after which no code of the program does, so that nothing known here ends.

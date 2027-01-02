@@ -266,7 +266,7 @@ Value | Fail EmitLogic(Emit e, Infix b) {
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
     Alloca(e, "  {slot} = alloca i1\n")
-    left = Evaluate(e, b.Left, Around(b.Left, BoolType()))
+    left = Computed(e, Evaluate(e, b.Left, Around(b.Left, BoolType())))
     if IsNullable(e, left.Type) {
         return Fail(b.Line, "nullable-unchecked", "{Article(left.Type)} under `{b.Op}` without a check (N2)")
     }
@@ -316,7 +316,7 @@ data RightShown(Map<string, int> WhenTrue, Map<string, int> WhenFalse, Map<strin
 // where it ran. `before` is what held before the side.
 RightShown | Fail EmitRight(Emit e, Infix b, string slot, Map<string, int> before) {
     Enter(e)
-    value = Evaluate(e, b.Right, Around(b.Right, BoolType()))
+    value = Computed(e, Evaluate(e, b.Right, Around(b.Right, BoolType())))
     if IsNullable(e, value.Type) {
         return Fail(b.Line, "nullable-unchecked", "{Article(value.Type)} under `{b.Op}` without a check (N2)")
     }

@@ -1204,13 +1204,28 @@ void EntryParts(Emit e, Type type, string slot, int walk) {
     }
 }
 
-// A3, A4: a piece of a text for a value (Joined): an integer's digits written in place, or the text of any other value (ShowOf).
+// A3, A4: a piece of a text for a value (Joined): an integer's digits written in place, a `char`'s bytes, a literal's where the
+// program is built with the character known and else in room of the function, with no block made for them (issue 81), or the text
+// of any other value (ShowOf).
 Piece ValuePiece(Emit e, Value v) {
     if IsInteger(v.Type) && v.Type != ULongType() {
         wide = Widen(e, v, LongType())
         return Piece(wide.Ir, true, false)
     }
 
+    if v.Type == CharType() {
+        point = long.Parse(v.Ir) else {
+            ParseError => -1
+        }
+
+        if point >= 0 {
+            return Piece(Constant(e, string.FromUtf8Lossy(Utf8Of(point))), false, false, true)
+        }
+
+        sought = NeedleOf(e, v)
+        text = Got(e, "insertvalue %kz.str {Got(e, "insertvalue %kz.str undef, ptr {sought.Bytes}, 0")}, i64 {sought.Count}, 1")
+        return Piece(text, false, false, true)
+    }
     shown = ShowOf(e, v)
     return Piece(shown.Ir, false, shown.Made)
 }

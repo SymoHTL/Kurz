@@ -181,7 +181,8 @@ Value | Fail FormCalled(Emit e, Call c) {
     }
 
     if IsDraftMake(e, c) {
-        return Value(CallGives(e, c), "zeroinitializer", false)
+        mut success = NoType()
+        return Value(CallGives(e, c, mut success), "zeroinitializer", false)
     }
 
     if IsFromNumber(e, c) {
@@ -1093,7 +1094,7 @@ Type OwnOrApart(Emit e, Expr written) {
         }
         Call c => type = CallType(e, c)
         Member m => {
-            if IsFieldDefault(e, m) {
+            if IsFieldDefault(e, m) || IsTextValue(e, m) {
                 return ReadType(e, PassField(e, Root(m.Target)).Type) // T33
             }
 
@@ -1186,7 +1187,7 @@ Type OwnOrApart(Emit e, Expr written) {
                 type = BoolType()
             } else if u.Op == "*" && IsPointer(of) {
                 type = Pointee(e, of)
-            } else if u.Op == "-" && (of == IntType() || of == LongType() || IsDecimal(of)) {
+            } else if u.Op == "-" && (of == IntType() || of == LongType() || IsFraction(of)) {
                 type = of
             } else if u.Op == "~" && IsInteger(SecretOf(e, of)) {
                 // H8, T28: the bits of a secret turned, of a narrower one those of an `int`
@@ -1234,6 +1235,8 @@ Type OwnOrApart(Emit e, Expr written) {
                 type = DecimalType() // T23: the integer widened
             } else if IsArithmetic(b.Op) && ((l == DoubleType() && IsInteger(r)) || (r == DoubleType() && IsInteger(l))) {
                 type = DoubleType() // T23
+            } else if IsArithmetic(b.Op) && IsReal(l) && IsReal(r) {
+                type = CommonReal(l, r) // T23
             } else if (b.Op == "+" || b.Op == "-") && IsPointer(l) && IsOffset(r) {
                 type = l // R10: elements after or before an address
             } else if b.Op == "+" && IsPointer(r) && IsOffset(l) {
@@ -1259,9 +1262,10 @@ Type OwnOrApart(Emit e, Expr written) {
             }
 
             // O5: the success of the call before the `else`
-            type = CallGives(e, r.Target)
-            if IsUnnamed(e, type) && !IsNullable(e, type) {
-                type = CasesOf(e, type)[0]
+            mut success = NoType()
+            type = CallGives(e, r.Target, mut success)
+            if HasOutcomes(e, type, success) {
+                type = SuccessIn(e, type, success)
             }
         }
         MatchExpr m => {
@@ -1338,18 +1342,20 @@ Type LinkType(Emit e, Member m) {
 
 // F13: the result of a call as an argument (ArgumentType): a duration's (UnitLiteral), a conversion's (T10), `SizeOf<T>()`'s, a `data`
 // type's constructor's, a C function's (R16), and a function's of the file, or a method's of the type around the call, that is the one
-// of its name and gives no unnamed union.
+// of its name and gives no unnamed union, but one that a type argument gives for its whole result (O1).
 Type CallType(Emit e, Call c) {
-    result = CallGives(e, c)
-    if c.Callee != "[]" && IsUnnamed(e, result) && !(c.Callee.StartsWith(".") && IsNullable(e, result)) {
+    mut success = NoType()
+    result = CallGives(e, c, mut success)
+    if c.Callee != "[]" && IsUnnamed(e, result) && success != result && !(c.Callee.StartsWith(".") && IsNullable(e, result)) {
         return NoType()
     }
 
     return result
 }
 
-// The type of a call as CallType gives it, a nullable type or an unnamed union included, which a type argument is read from (T27).
-Type CallGives(Emit e, Call c) {
+// The type of a call as CallType gives it, a nullable type or an unnamed union included, which a type argument is read from (T27), with the success
+// where that is not the first case of the union alone (O1, SuccessIn).
+Type CallGives(Emit e, Call c, mut Type success) {
     if IsFieldGet(e, c) {
         return WeighedType(e, c) // T33: the field's, as the member the call stands for has it (Lowered)
     }
@@ -1362,7 +1368,7 @@ Type CallGives(Emit e, Call c) {
     }
 
     if c.Callee.StartsWith("on ") || c.Callee == "within " || c.Callee == "vouch " {
-        return CallGives(e, CallIn(c.Args[0]))
+        return CallGives(e, CallIn(c.Args[0]), mut success)
     }
 
     if c.Callee == "( " {
@@ -1380,7 +1386,7 @@ Type CallGives(Emit e, Call c) {
     }
 
     if CallsVariable(e, c) || c.Callee == "()" {
-        return ResultOf(e, c)
+        return ResultOf(e, c, mut success)
     }
 
     if c.Callee == "duration" {
@@ -1489,7 +1495,7 @@ Type CallGives(Emit e, Call c) {
 
     if at < 0 {
         // X7, K7: once, as the receiver's
-        member = MemberGives(e, c, receiver)
+        member = MemberGives(e, c, receiver, mut success)
         if member != NoType() {
             return member
         }
@@ -1502,7 +1508,10 @@ Type CallGives(Emit e, Call c) {
         match Bindings(e, c, g) {
             Map<string, string> bound => {
                 match Signature(e, g, bound) {
-                    Function f => given = f.Type
+                    Function f => {
+                        given = f.Type
+                        success = f.Success
+                    }
                     Fail => given = VoidType()
                 }
             }
@@ -1517,11 +1526,15 @@ Type CallGives(Emit e, Call c) {
     }
 
     if at >= 0 && e.Functions[at].Property {
-        return ResultHeld(e, e.Functions[at].Type) // F11: of the function a property of the type around the call gives
+        return ResultHeld(e, e.Functions[at].Type, mut success) // F11: of the function a property of the type around the call gives
     }
 
     if at >= 0 && e.Overloaded.ContainsKey(id) && !c.Callee.Contains(".") {
-        return id == c.Callee ? OverloadGives(e, c) : BareGives(e, c, id)
+        if id == c.Callee {
+            return OverloadGives(e, c, mut success)
+        }
+
+        return BareGives(e, c, id, mut success)
     }
 
     if at < 0 || c.Callee.Contains(".") {
@@ -1529,10 +1542,11 @@ Type CallGives(Emit e, Call c) {
     }
 
     if e.Functions[at].Own > 0 {
-        return OwnGives(e, c, e.Functions[at], c.Args, IsStatic(e.Functions[at]) ? 0 : 1)
+        return OwnGives(e, c, e.Functions[at], c.Args, IsStatic(e.Functions[at]) ? 0 : 1, mut success)
     }
 
     result = e.Functions[at].Type
+    success = e.Functions[at].Success
     if result == VoidType() {
         return NoType()
     }
@@ -1553,6 +1567,11 @@ data Receiving(Route Path, Type Held, Call? Item, List<int> Counts, Expr? Way = 
 Value | Fail CalledAt(Emit e, Call c, Function f, List<Expr> args, string first, Receiving? on, Value? lies = null) {
     e.Whole = false
     Faultless(e, f.Id, c.Line)
+    if f.Twice != NoType() {
+        return HeldTwice(e, SuccessOfCall(e, f), f.Twice, c.Line)
+    }
+
+    CallNoted(e, c, f, args)
     mut skip = 0
     mut self = first
     mut parts = List<string>()
@@ -1658,9 +1677,10 @@ Fail MisfitAmong(Emit e, List<Expr> given, List<Type> wanted) {
         mut typed = true
         match Unmarked(given[k]) {
             Call c => {
-                type = CallGives(e, c)
-                if IsUnnamed(e, type) && !IsNullable(e, type) {
-                    type = CasesOf(e, type)[0]
+                mut success = NoType()
+                type = CallGives(e, c, mut success)
+                if HasOutcomes(e, type, success) {
+                    type = SuccessIn(e, type, success)
                 }
             }
             Name => type = WeighedType(e, Unmarked(given[k]))
@@ -1905,7 +1925,7 @@ Value CalledWith(Emit e, Call c, Function f, string first, List<string> before) 
     t = Temp(e)
     Line(e, "  {t} = call {Ir(f.Type)} {symbol}({arguments})")
     FailRaised(e, f, c.Line)
-    return Value(f.Type, t, false)
+    return Value(f.Type, t, false, f.Success)
 }
 
 // D2: a `data` value, made by its type's name and an argument for each field, in order or by its name, or its default, each given as its

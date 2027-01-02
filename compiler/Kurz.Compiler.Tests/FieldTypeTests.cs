@@ -134,7 +134,7 @@ public sealed class FieldTypeTests
     [InlineData("class Box<V> {\n    Ref<V>? held = null\n}", "23: `Ref<V>` in the generic class `Box`, whose text is checked once for all its types (T33, T19)")]
     [InlineData("actor Box<V: Crosses> {\n    Ref<V>? held = null\n    pub bool None() => held == null\n}", "23: `Ref<V>` in the generic actor `Box`, whose text is checked once for all its types (T33, T19)")]
     [InlineData("print(Ref<User>.To(1))", "22: `Ref<User>.To(...)`, a `static` method called with the type arguments of its type before the name: they stand behind it, `Ref.To<User>(...)` (D16, T19)")]
-    [InlineData("data Order([Key] int Id, Ref<User> Buyer)\nbool Never() => false\nint Falls<T>(T row) => Ref.Uses.Count(r => Never())\nprint(Falls(1))", "24: a condition of `Ref.Uses.Count` that the build does not know while the program compiles (T33)")]
+    [InlineData("data Order([Key] int Id, Ref<User> Buyer)\nint Falls<T>(T row, int n) => Ref.Uses.Count(r => n == 1)\nprint(Falls(1, 1))", "23: a condition of `Ref.Uses.Count` that the build does not know while the program compiles (T33)")]
     [InlineData("data Far<V>(int N) {\n    pub static K Of<K>(K key) => key\n}", "23: a `static` method with type parameters of its own, of a generic data type (D16, K7, T19)")]
     [InlineData("User.FieldType<KeyAttribute> key = 1\nprint(key)", "22: a dotted name as a type, `User.FieldType`, but `f.Type` of a loop over `T.Fields` or `T.Cases`, and `T.Item`, `T.Key`, `T.Value`, `T.Inner` and `T.FieldType<A>` of a type parameter (T33)")]
     [InlineData("print(Ref.Uses.Count(t => true))", "22: `Ref.Uses` outside of a function with type parameters (T33)")]

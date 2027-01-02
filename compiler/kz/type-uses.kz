@@ -93,10 +93,6 @@ int | Fail CountUses(Emit e, Call c) {
     }
 
     condition = OfUse(body, t, g.Types)
-    if Unknowable(condition) > 0 {
-        return Unsupported(LineOf(body), "a condition of `{name}.Uses.Count` that the build does not know while the program compiles (T33)")
-    }
-
     uses = UsesOf(e, name)
     if uses.Count == 0 {
         // where no field has the type, the condition is read once, for a mistake in it
@@ -127,8 +123,7 @@ bool | Fail HoldsFor(Emit e, Expr condition, string name, string t, List<string>
         pass.Bound[OfUseName(t, types[i])] = given[i]
     }
 
-    Condition(pass, condition)
-    known = KnownOf(pass, condition)
+    known = KnownOrRun(pass, condition, true, "the condition of `{name}.Uses.Count`", LineOf(condition))
     if known.Type != BoolType() {
         return Unsupported(LineOf(condition), "a condition of `{name}.Uses.Count` that the build does not know while the program compiles (T33)")
     }
@@ -283,12 +278,12 @@ List<Type> WrittenParts(Emit e, Type type) {
 
 // ---- a `match` on a condition over the fields or the uses of a type ---------------------------------------------------------------------------
 
-// T33: whether an expression holds a question to a pass's field, a read of its attribute, or a count of fields or of uses, whose answer the types of
-// a copy give.
+// T33: whether an expression holds a question to a pass's field, `T.IsFlags`, a read of an attribute, or a count of fields or of uses, whose answer the
+// types of a copy give.
 bool AsksTypes(Emit e, Expr x) => match x {
     Unary u => AsksTypes(e, u.Operand)
     Infix b => AsksTypes(e, b.Left) || AsksTypes(e, b.Right)
-    Member m => AsksTypes(e, m.Target)
+    Member m => IsFlagsQuestion(e, m) || AsksTypes(e, m.Target)
     Call c => IsFieldQuestion(e, c) || IsAttributeRead(e, c) || IsFieldsCount(e, c) || UsesNamed(e, c) != ""
     else => false
 }

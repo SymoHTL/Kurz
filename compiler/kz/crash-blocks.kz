@@ -210,6 +210,7 @@ void | Fail TypeBlocks(Emit e) {
         e.Class = ""
         e.Initializing = -1
         e.Returns = VoidType()
+        e.Succeeds = NoType()
         e.Vars = List<Var>()
         e.VarAt = Map<string, int>()
         e.Depth = 0

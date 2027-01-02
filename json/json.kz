@@ -1,0 +1,96 @@
+// ---- what a program calls (design record, section 12) ----------------------------------------------------------------------------
+
+pub class Json {
+    // The value that a document holds, each key spelled as `K` says; `tag` is the key that names the case of a union of `data` types.
+    pub static T | JsonError | Invalid Parse<T, const JsonKeys K = JsonKeys.AsWritten>(string text, string tag = "$type") => Parsed<T, K>(text, text.Bytes, tag)
+
+    // The same of bytes, whose UTF-8 is checked where a text stands.
+    pub static T | JsonError | Invalid Parse<T, const JsonKeys K = JsonKeys.AsWritten>(Bytes bytes, string tag = "$type") => Parsed<T, K>(null, bytes, tag)
+
+    // The text of a value, on one line or indented by two spaces.
+    pub static string Write<T, const JsonKeys K = JsonKeys.AsWritten>(T value, bool indented = false, string tag = "$type") {
+        mut into = TextBuilder()
+        PutValue<T, K>(mut into, value, indented ? 0 : -1, tag)
+        return into.ToString()
+    }
+}
+
+// How a document spells the names of the fields. A run of capitals is one word, so that `HtmlUrl` and `HTMLUrl` both give `html_url`. A field with a
+// `DataId` that gives a name has that name as its key under each of them.
+pub enum JsonKeys {
+    AsWritten, // CreatedAt, as the field is written
+    CamelCase, // createdAt
+    PascalCase, // CreatedAt
+    SnakeCase, // created_at
+    UpperSnakeCase, // CREATED_AT
+    KebabCase, // created-at
+    UpperKebabCase, // CREATED-AT
+    LowerCase, // createdat
+    UpperCase // CREATEDAT
+}
+
+pub enum JsonKind {
+    NotJson, // a text that the grammar does not read
+    MissingKey, // a field that may not be left out and whose key is not there
+    WrongKind, // a value of another kind than the field's type is written as
+    DoesNotFit, // a number, a time or a text that the field's type cannot hold
+    UnknownName, // a name that no value of the `enum` has
+    DuplicateKey, // a key that one object holds two times
+    UnknownTag, // an object of a union whose tag names no case
+    MissingTag, // an object of a union without its tag
+    TooDeep, // more than 128 arrays and objects inside one another
+    NotUtf8, // bytes that are no UTF-8
+    LeftOver // text behind the value
+}
+
+// What a read found instead of a value: what it is, the way to it from the root, `$.Items[2].Price`, and the byte where it stands. It holds nothing of the
+// document's values: the entries of a map are counted in its way, since their keys are a part of the document too.
+pub data JsonError(JsonKind Kind, string Path, int At) {
+    pub string Text() => "{Words(Kind)}: {Path} at {At}"
+}
+
+string Words(JsonKind kind) => match kind {
+    JsonKind.NotJson => "not JSON"
+    JsonKind.MissingKey => "missing key"
+    JsonKind.WrongKind => "wrong kind"
+    JsonKind.DoesNotFit => "value that does not fit"
+    JsonKind.UnknownName => "unknown name"
+    JsonKind.DuplicateKey => "duplicate key"
+    JsonKind.UnknownTag => "unknown tag"
+    JsonKind.MissingTag => "missing tag"
+    JsonKind.TooDeep => "more than 128 levels"
+    JsonKind.NotUtf8 => "bytes that are not UTF-8"
+    JsonKind.LeftOver => "text behind the value"
+}
+
+T | JsonError | Invalid Parsed<T, const JsonKeys K>(string? text, Bytes bytes, string tag) {
+    first = Begun<T, K>(Reader(text, bytes, tag)) else {
+        Stop => {
+            // the same document once more, now with a note of the way to the place where a read ends
+            again = Reader(text, bytes, tag)
+            again.Notes = true
+            second = Begun<T, K>(again) else {
+                Stop stop => match stop.Kind {
+                    null => return Invalid
+                    JsonKind kind => return JsonError(kind, again.Way(), stop.At)
+                }
+            }
+            return second.Value
+        }
+    }
+    return first.Value
+}
+
+// A value that was read. It has a type of its own beside `Stop`, since a union among the values would put its cases beside that.
+data Taken<T>(T Value)
+
+Taken<T> | Stop Begun<T, const JsonKeys K>(Reader reader) {
+    reader.Blank()
+    value = TakeValue<T, K>(reader)
+    reader.Blank()
+    if reader.At != reader.All.Count {
+        return reader.Wrong(JsonKind.LeftOver)
+    }
+
+    return value
+}

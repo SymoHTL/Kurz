@@ -55,7 +55,8 @@ int KeepCount(Emit e, Call c, string key, int count) {
 string AttributeBase() => "Attribute"
 
 // D25: the attributes before a field, `[Key] Uuid Id`, `[Key, Unique] int Id` or `[Key] [Unique] int Id`, as C# writes them, each without the
-// field, whose name stands after them. No type starts with a `[`, so the bracket there opens an attribute alone.
+// field, whose name stands after them, and those before a case of a union or a value of an enum. No type and no name starts with a `[`, so the
+// bracket there opens an attribute alone.
 List<FieldTag> | Fail ParseAttributes(Cursor c) {
     mut tags = List<FieldTag>()
     while IsSign(Peek(c), "[") {
@@ -100,7 +101,7 @@ void KeepAttributes(Cursor c, List<FieldTag> tags, string owner, string field) {
     }
 }
 
-// D25: the attributes before the fields of `data` types and the cases of unions, once every type has its fields. `[Key]` names the `data` type `KeyAttribute`, which
+// D25: the attributes before the fields of `data` types, the cases of unions and the values of enums, once every type has its fields. `[Key]` names the `data` type `KeyAttribute`, which
 // derives from `Attribute`, as C# reads the name. What its parentheses give is checked with the default values of the fields (AttributeValues).
 void | Fail Attributes(Emit e) {
     asides = e.Asides
@@ -172,8 +173,8 @@ string DataIdType() => "DataIdAttribute"
 // D26: the largest number of a field, 29 bits, the most that Protocol Buffers has for one.
 int LargestDataId() => 536870911
 
-// D26: each `DataId` gives a name, a number in its range or both, and no two fields of a type, those of its base among them (D7), and no two cases of a
-// union the same name or the same number (section 4), as the C# checker's `CheckDataIds` reads them.
+// D26: each `DataId` gives a name, a number in its range or both, and no two fields of a type, those of its base among them (D7), no two cases of a
+// union and no two values of an enum the same name or the same number (section 4), as the C# checker's `CheckDataIds` reads them.
 void | Fail DataIds(Emit e) {
     mut ids = List<DataIdHeld>()
     mut taken = Map<string, string>()
@@ -261,6 +262,9 @@ bool IsQuestion(Call c) => (c.Callee.StartsWith(".Has") || c.Callee.StartsWith("
 bool | Fail FieldAnswer(Emit e, Call c) {
     f = Root(c.Args[0])
     has = Stem(c.Callee) == ".Has"
+    if !has && IsValueName(e, f) {
+        return Fail(c.Line, "syntax", AloneText(e, f)) // the type of a value is the copy's own
+    }
     written = c.Callee.Contains("<") ? WrittenTypes(c.Callee) : List<string>()
     if written.Count != 1 || c.Args.Count > 1 {
         return Fail(c.Line, "syntax", has ? "`{f}.Has` takes the type of one attribute and no value, `{f}.Has<KeyAttribute>()` (T33, D25)" : "`{f}.Is` takes one type and no value, `{f}.Is<int>()` (T33)")
@@ -325,7 +329,7 @@ AttributeFound | Fail AttributeHeld(Emit e, Call c) {
     }
 
     if found.Count > 1 {
-        return Fail(c.Line, "type-mismatch", "the {(IsCaseName(e, f) ? "case" : "field")} `{field.Id}` has {string.Join(" and ", found)}, each a `{Written(type)}`, and `{f}.Attribute` gives one: name the type of one of them (T33, D25)")
+        return Fail(c.Line, "type-mismatch", "the {(IsCaseName(e, f) ? "case" : (IsValueName(e, f) ? "value" : "field"))} `{field.Id}` has {string.Join(" and ", found)}, each a `{Written(type)}`, and `{f}.Attribute` gives one: name the type of one of them (T33, D25)")
     }
 
     return AttributeFound(type, value)
@@ -413,7 +417,7 @@ Value | Fail KnownPart(Emit e, Expr? part) {
     }
 }
 
-// T33: the type parameter whose fields `T.Fields` names, or whose cases `T.Cases` does, or the empty string.
+// T33: the type parameter whose fields `T.Fields` names, or whose cases `T.Cases` does, or whose values `T.Values`, or the empty string.
 string FieldsNamed(Emit e, Expr x) => match x {
     Member m => WalkedMember(m) != "" && TypeOfCopy(e, Root(m.Target)) != "" ? Root(m.Target) : ""
     else => ""
@@ -422,14 +426,15 @@ string FieldsNamed(Emit e, Expr x) => match x {
 // T33: whether a call is `T.Fields.Count(f => ...)` or `T.Cases.Count(c => ...)` of a type parameter whose type the copy being written binds.
 bool IsFieldsCount(Emit e, Call c) => IsCounting(c) && FieldsNamed(e, c.Args[0]) != ""
 
-// The same by the form alone, `Count` of the `Fields` or the `Cases` of a name, or of its `Uses` (UsesNamed), or of `t.V.Fields` in a condition of such uses.
+// The same by the form alone, `Count` of the `Fields`, the `Cases` or the `Values` of a name, or of its `Uses` (UsesNamed), or of `t.V.Fields` in a
+// condition of such uses.
 bool IsCounting(Call c) {
     if !c.Callee.StartsWith(".Count") || Stem(c.Callee) != ".Count" || c.Args.Count == 0 {
         return false
     }
 
     return match c.Args[0] {
-        Member m => (m.Id == "Fields" && (Root(m.Target) != "" || OfAUse(m.Target))) || ((m.Id == "Uses" || m.Id == "Cases") && Root(m.Target) != "")
+        Member m => (m.Id == "Fields" && (Root(m.Target) != "" || OfAUse(m.Target))) || ((m.Id == "Uses" || m.Id == "Cases" || m.Id == "Values") && Root(m.Target) != "")
         else => false
     }
 }
@@ -497,7 +502,7 @@ int | Fail CountFields(Emit e, Call c) {
     }
 
     if !formed {
-        return Fail(c.Line, "syntax", "`{name}.{member}.Count` takes one lambda of one parameter with no type, whose body is a condition, `{name}.{member}.Count({(member == "Fields" ? "f" : "c")} => ...)` (T33)")
+        return Fail(c.Line, "syntax", "`{name}.{member}.Count` takes one lambda of one parameter with no type, whose body is a condition, `{name}.{member}.Count({(member == "Fields" ? "f" : (member == "Cases" ? "c" : "v"))} => ...)` (T33)")
     }
 
     walked = Walked(e, name, member, c.Line)
@@ -507,8 +512,7 @@ int | Fail CountFields(Emit e, Call c) {
     for field in walked {
         pass = Saved(e)
         OfCount(pass, f, TypeOfCopy(e, name), field)
-        Condition(pass, body)
-        known = KnownOf(pass, body)
+        known = KnownOrRun(pass, body, true, "the condition of `{name}.{member}.Count`", LineOf(body))
         if known.Type != BoolType() {
             return Unsupported(LineOf(body), "a condition of `{name}.{member}.Count` that stage 1 does not know while the program compiles (T33)")
         }

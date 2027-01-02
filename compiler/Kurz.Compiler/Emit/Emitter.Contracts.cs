@@ -107,9 +107,8 @@ public sealed partial class Emitter
     }
 
     /// <summary> I2, I4: at a return of the function being emitted, its value, of the IR type of its result, null for none: every
-    /// <c>ensures</c>, in the order given, <c>result</c> holding the value; of a function with outcomes (<see cref="Checker.Outcomes"/>),
-    /// at a return of its success alone, <c>result</c> holding the success's value, as Code Contracts' <c>Ensures</c> holds on a normal
-    /// exit.
+    /// <c>ensures</c>, in the order given, <c>result</c> holding the value; of a function with outcomes (<see cref="Types.Outcomes"/>), at
+    /// a return of its success alone, <c>result</c> holding the success's value, as Code Contracts' <c>Ensures</c> holds on a normal exit.
     /// </summary>
     private void Ensure(string? value)
     {
@@ -118,15 +117,15 @@ public sealed partial class Emitter
             return; // a function with no `ensures`, a lambda and the function a guarded block is compiled into, whose caller returns
         }
 
-        if (Checker.Outcomes(returnType) is { } union && value is not null)
+        if (Types.Outcomes(returnType) is { } union && value is not null)
         {
             var check = fn.Label("ensure");
             var done = fn.Label("ensured");
-            fn.CondBranch(IsCase(Tag(value, union), union, union.Cases[0]), check, done);
+            fn.CondBranch(IsSuccess(Tag(value, union), union), check, done);
             fn.Block(check);
-            if (e.Result is { } success && !Types.IsVoid(union.Cases[0]))
+            if (e.Result is { } success && SuccessOf(value, union) is { } held)
             {
-                fn.Emit($"store {Ir(union.Cases[0])} {Payload(value, union, union.Cases[0])}, ptr {success}");
+                fn.Emit($"store {Ir(union.Success)} {held}, ptr {success}");
             }
 
             foreach (var (clause, function) in e.Clauses)

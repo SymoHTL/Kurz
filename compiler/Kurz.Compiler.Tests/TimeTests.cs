@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Text;
 using Xunit;
@@ -13,9 +14,10 @@ namespace Kurz.Compiler.Tests;
 /// whole cycles of 400 years, which the Gregorian calendar repeats; <c>overflow</c> in every build for <c>+</c>, <c>-</c>, the
 /// unary <c>-</c> and a conversion into the narrow pair (T31); the wide pair's 16 bytes aligned to 16;
 /// and the widening, the mixed operations, the comparisons, a field, a case of a union, a list and an
-/// interpolation.
+/// interpolation; and the reading of a text (T46) of as many instants, each written in several ways, and of a text with each of its bytes
+/// changed and left out, against a pattern of RFC 3339's form and .NET's calendar moved by whole cycles.
 /// </summary>
-public sealed class TimeTests(Toolchain toolchain) : IClassFixture<Toolchain>
+public sealed partial class TimeTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     private static readonly BigInteger Wide = BigInteger.One << 127;
@@ -190,6 +192,109 @@ public sealed class TimeTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         var run = BuildAndRun(text.ToString(), "time-timestamp-text");
         Ran(run, 0, wide.Concat(narrow).Select(TimestampText).ToArray(), "");
+    }
+
+    [GeneratedRegex("^([+-][0-9]{4,}|[0-9]{4})-([0-9]{2})-([0-9]{2})[Tt ]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\\.([0-9]+))?(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))\\z")]
+    private static partial Regex Instant();
+
+    /// <summary>T46: what <c>Parse</c> of the type that ends at <paramref name="bound"/> gives of a text: the text of its instant, or the words of the error's kind.</summary>
+    private static string Read(string text, BigInteger bound)
+    {
+        text = text.Trim(' ', '\t', '\n', '\v', '\f', '\r');
+        if (text.Length == 0)
+        {
+            return "empty";
+        }
+
+        var m = Instant().Match(text);
+        if (!m.Success)
+        {
+            return "invalid digit";
+        }
+
+        int Part(int group) => m.Groups[group].Success ? int.Parse(m.Groups[group].Value, Invariant) : 0;
+        var (cycles, year) = FloorDivide(BigInteger.Parse(m.Groups[1].Value, NumberStyles.AllowLeadingSign, Invariant), 400);
+        var (month, day, hour, minute, second) = (Part(2), Part(3), Part(4), Part(5), Part(6));
+        if (month is < 1 or > 12 || day < 1 || day > DateTime.DaysInMonth(2000 + (int)year, month) || hour > 23 || minute > 59 || second > 60 || Part(9) > 23 || Part(10) > 59)
+        {
+            return "invalid digit";
+        }
+
+        var nanos = int.Parse(m.Groups[7].Value.PadRight(9, '0')[..9], Invariant);
+        var offset = (Part(9) * 60 + Part(10)) * (m.Groups[8].Value == "-" ? -60 : 60);
+        var value = At(2000 + (int)year, month, day, hour, minute) + ((cycles - 5) * Cycle) + ((BigInteger)(second - offset) * 1_000_000_000) + nanos;
+        return value >= bound ? "too large" : value < -bound ? "too small" : TimestampText(value);
+    }
+
+    private const string Reading = """
+        void Show(string s) {
+            match longtimestamp.Parse(s) {
+                longtimestamp t => print(t)
+                ParseError e => print(e)
+            }
+
+            match timestamp.Parse(s) {
+                timestamp t => print(t)
+                ParseError e => print(e)
+            }
+        }
+
+
+        """;
+
+    private void ReadsAsNet(IReadOnlyList<string> texts, string name)
+    {
+        var text = new StringBuilder(Reading);
+        foreach (var s in texts)
+        {
+            text.Append("Show(\"").Append(s.Replace("\t", "\\t", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)).Append("\")\n");
+        }
+
+        Ran(BuildAndRun(text.ToString(), name), 0, texts.SelectMany(s => new[] { Read(s, Wide), Read(s, Narrow) }).ToArray(), "");
+    }
+
+    [Fact]
+    public void The_text_of_an_instant_reads_back_with_any_offset_as_the_instant()
+    {
+        int[] offsets = [0, 120, -420, 330, -1, 1439, -1439];
+        var values = Values(3000, 127).Concat(CalendarEdges).Concat([Wide, -Wide - 1, Narrow, -Narrow - 1, BigInteger.Pow(10, 40), -BigInteger.Pow(10, 40), BigInteger.Pow(10, 60)]).ToList();
+        var texts = new List<string>();
+        for (var i = 0; i < values.Count; i++)
+        {
+            // the same instant as the clock of a place shows it, in one of the forms the rule names
+            var offset = offsets[i % offsets.Length];
+            var local = TimestampText(values[i] + ((BigInteger)offset * 60_000_000_000))[..^1];
+            var mark = offset == 0 ? "z" : $"{(offset < 0 ? '-' : '+')}{Math.Abs(offset) / 60:D2}:{Math.Abs(offset) % 60:D2}";
+            var point = local.IndexOf('.', StringComparison.Ordinal);
+            var more = (point < 0 ? ".000000000" : new string('0', 10 + point - local.Length)) + "999"; // digits past the nanosecond, which are dropped
+            texts.Add((i % 3) switch { 0 => local + mark, 1 => local.Replace('T', ' ') + more + mark, _ => "\t " + local.Replace('T', 't') + mark + " \n" });
+            Assert.Equal(values[i] >= Wide ? "too large" : values[i] < -Wide ? "too small" : TimestampText(values[i]), Read(texts[i], Wide));
+        }
+
+        ReadsAsNet(texts, "time-timestamp-read");
+    }
+
+    [Fact]
+    public void A_text_with_one_byte_changed_reads_as_the_form_says()
+    {
+        string[] whole = ["2024-02-29T23:59:60.5+05:30", "+12024-12-31 00:00:00z", "-0400-02-29t12:30:45.123456789-23:59"];
+        var texts = new List<string> { "", " \t", "2026-10-28", "09:30:00Z", "2100-02-29T00:00:00Z", "2000-02-29T00:00:00Z", "-0000-01-01T00:00:00Z", "2026-04-31T00:00:00Z", "2026-10-28T09:30:00,5Z" };
+        foreach (var s in whole)
+        {
+            for (var i = 0; i <= s.Length; i++)
+            {
+                texts.AddRange("0123569 :-+.TtZz/x".Select(c => s[..i] + c + s[i..]));
+                if (i < s.Length)
+                {
+                    texts.AddRange("0123569 :-+.TtZz/x".Select(c => s[..i] + c + s[(i + 1)..]));
+                    texts.Add(s.Remove(i, 1));
+                }
+            }
+        }
+
+        var kinds = texts.Select(s => Read(s, Wide)).ToList();
+        Assert.True(kinds.Count(k => k == "invalid digit") > 1000 && kinds.Count(k => k.EndsWith('Z')) > 300, "the texts hold too few of a kind");
+        ReadsAsNet(texts, "time-timestamp-read-forms");
     }
 
     [Fact]

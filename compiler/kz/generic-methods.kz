@@ -7,19 +7,14 @@
 // it is `pub` and inherits it as it does any method; the module holds no code of it. What a call runs is a copy made of the two, `Box.Same<int>`
 // or `Pair<int, string>.Fold<bool>` (OwnCopy), as of a generic function. A further one of its name has a template with a key of its own, `Box.Same#2`
 // (Generics), whose copies are named by it, and its line tells it from the others (TemplateOf). One named `Text` is a method as any, and gives no
-// value its text (TextPlace). A `virtual` or `override` one, one of an interface, a type parameter that holds a constant, and one of a generic class
-// that reads its type are not read.
+// value its text (TextPlace). A `virtual` or `override` one, one of an interface, and one of a generic class that reads its type or holds a constant
+// are not read.
 
 // The method at the cursor, whose name a `<` follows, as the function among those of its type, `Box<T>` on the text of a generic class (`type`);
 // its template goes to the cursor's own (`Owned`), which the declaration's end takes over. It takes the value first as `this` where `held`, and as
 // a place where `isMut` (M5).
 Function | Fail ParseOwnMethod(Cursor c, string type, bool held, bool isMut, bool isPub) {
-
     g = ParseGeneric(c, type)
-    if g.Constants.Count > 0 {
-        return Unsupported(g.Constants[0].Line, "a type parameter of a method that holds a constant (T35, T19)")
-    }
-
     mut parameters = List<Param>()
     if held {
         parameters.Add(Param(g.Of.Line, Named(type), "this", isMut))
@@ -77,10 +72,14 @@ Emit SignatureIn(Emit e, Function f) {
     }
 
     apart = Saved(e)
-    for name in OwnTypes(e.Generics[TemplateOf(e, f)]) {
-        apart.Bound[name] = name
+    g = e.Generics[TemplateOf(e, f)]
+    mut bound = apart.Bound
+    for name in OwnTypes(g) {
+        bound[name] = name
     }
 
+    HoldConstants(g, mut bound)
+    apart.Bound = bound
     return apart
 }
 
@@ -354,15 +353,21 @@ Map<string, string> | Fail OwnBound(Emit e, Call c, Generic g, Function f, List<
 
     // the type of the value may name a type parameter of the code around the call that has the name of the method's own
     mut apart = names
+    mut constants = g.Constants
     if e.Drafting != "" && f.Own < g.Types.Count {
         for i in 0..<names.Count {
             apart[i] = SetApart(e, names[i])
+            for k in 0..<constants.Count {
+                if constants[k].Id == names[i] {
+                    constants[k] = constants[k] with { Id = apart[i] }
+                }
+            }
         }
 
         parameters = ParametersApart(e, g, f, apart, skip)
     }
 
-    own = g with { Of = g.Of with { Params = parameters }, Types = apart, Limits = limits }
+    own = g with { Of = g.Of with { Params = parameters }, Types = apart, Limits = limits, Constants = constants }
     mut callee = MemberName(f)
     if c.Callee.Contains("<") {
         callee = "{callee}{After(c.Callee, Stem(c.Callee).Bytes.Count)}"
@@ -375,6 +380,7 @@ Map<string, string> | Fail OwnBound(Emit e, Call c, Generic g, Function f, List<
         bound[names[i]] = given[apart[i]] ?? ""
     }
 
+    HoldConstants(g, mut bound)
     WithinLimits(e, own, bound, c.Line)
     return bound
 }
@@ -443,18 +449,23 @@ Function | Fail OwnTyped(Emit e, Generic g, Function f) {
     }
 
     id = OwnNamedFor(e, g, f)
-    result = Resolve(e, HeldCases(e, g, id), f.Line)
-    return f with { Id = id, Type = result, Params = parameters, Own = 0 }
+    held = HeldCases(e, g, id)
+    result = Resolve(e, held, f.Line)
+    success = GivenSuccess(e, held)
+    return f with { Id = id, Type = result, Params = parameters, Own = 0, Success = success, Twice = GivenTwice(e, held, f.Line) }
 }
 
 // F13, T27: the type a call of the method gives, found before the call is read, as CallGives finds a generic function's; `NoType()` for none.
-Type OwnGives(Emit e, Call c, Function f, List<Expr> args, int skip) {
+Type OwnGives(Emit e, Call c, Function f, List<Expr> args, int skip, mut Type success) {
     g = e.Generics[TemplateOf(e, f)]
     mut given = VoidType()
     match OwnBound(e, c, g, f, args, skip, true) {
         Map<string, string> bound => {
             match OwnSignature(e, g, bound, f) {
-                Function made => given = made.Type
+                Function made => {
+                    given = made.Type
+                    success = made.Success
+                }
                 Fail => given = VoidType()
             }
         }

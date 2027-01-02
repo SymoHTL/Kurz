@@ -1,0 +1,97 @@
+// expect: output
+// | text lamp
+// | number 7
+// | text none
+// | text lamp
+// | text lamp
+// | stop 1
+// | 9
+// | beside none
+// | whole
+// | 8
+// | 1
+// rules: O1, O2
+
+data Stop(int At)
+
+// what `V` stands for is the success whole, and `Stop` the one case beside it
+V | Stop Got<V>(V value, int n) {
+    if n == 0 {
+        return Stop(1)
+    }
+
+    return value
+}
+
+V | Stop Again<V>(V value, int n) {
+    V got = Got(value, n) // a `Stop` leaves, and no case of `V` does
+    return got
+}
+
+V Same<V>(V value) => value
+
+int | string | Stop Written(int | string value) {
+    return Got(value, 1)
+}
+
+void Show(int | string value) {
+    match value {
+        int n => print("number {n}")
+        string s => print("text {s}")
+    }
+}
+
+int | string name = "lamp"
+int | string count = 7
+Show(Again(name, 1) else { Stop => "none" })
+Show(Again(count, 1) else { Stop => "none" })
+Show(Again(name, 0) else { Stop => "none" })
+Show(Same(name))
+match Again(name, 1) {
+    int n => print("number {n}")
+    string s => print("text {s}")
+    Stop => print("stop")
+}
+int | string | Stop whole = Again(name, 0)
+match whole {
+    int n => print("number {n}")
+    string s => print("text {s}")
+    Stop s => print("stop {s.At}")
+}
+
+// a result whose cases are written out has its first alone as the success (O1)
+length = Written(name) else {
+    string => 9
+    Stop => 0
+}
+print(length)
+
+// a named union is one value, so that a type it holds stands beside it as a case of its own
+union Tree(int, string, List<Tree>)
+
+T | string Named<T>(T value, int n) {
+    if n == 0 {
+        return "none"
+    }
+
+    return value
+}
+
+string Told<T>(T value, int n) {
+    T | string held = Named(value, n)
+    return match held {
+        string s => "beside {s}"
+        else => "whole"
+    }
+}
+
+int | string Passed(Tree tree, int n) {
+    Tree held = Named(tree, n) // the `string` beside it leaves
+    return held == tree ? 1 : 0
+}
+
+Tree tree = ["leaf", 1]
+print(Told(tree, 0))
+print(Told(tree, 1))
+print(Passed(tree, 0) else { string => 8 })
+print(Passed(tree, 1) else { string => 8 })

@@ -2733,7 +2733,7 @@ public sealed partial class Parser
         return attributes.Count == 0 ? field : field with { Attributes = attributes };
     }
 
-    /// <summary>D25: the attributes before a field or before a case of a named union. No type starts with a <c>[</c>, so the bracket there opens an attribute alone.</summary>
+    /// <summary>D25: the attributes before a field, before a case of a named union or before a value of an enum or a flags type. No type and no name starts with a <c>[</c>, so the bracket there opens an attribute alone.</summary>
     private List<AttributeSyntax> ParseAttributes()
     {
         var attributes = new List<AttributeSyntax>();
@@ -2929,6 +2929,7 @@ public sealed partial class Parser
             {
                 do
                 {
+                    var attributes = ParseAttributes(); // D25
                     var member = ExpectName("a value of the type");
                     Expression? number = null;
                     if (Match(TokenKind.Assign))
@@ -2936,7 +2937,7 @@ public sealed partial class Parser
                         number = ParseExpression();
                     }
 
-                    values.Add(new EnumMember(member.Line, member.Text, number));
+                    values.Add(new EnumMember(member.Line, member.Text, number) { Attributes = attributes });
                 }
                 while (Match(TokenKind.Comma) && !At(TokenKind.RightBrace)); // L4 (decided): "a trailing comma is accepted in an `enum` or `flags` body and refused in the braces of `with`"
             }

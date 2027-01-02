@@ -1470,11 +1470,12 @@ public sealed partial class Checker
             return new Typed(SecretType(Types.IsNarrow(bits) ? Types.Int : bits)); // H8, T28
         }
 
-        if (operand.IsError || Unchecked(operand, u.Line, $"under `{Operator(u.Operator)}`"))
-        {
-            return Typed.Error;
-        }
+        return operand.IsError || Unchecked(operand, u.Line, $"under `{Operator(u.Operator)}`") ? Typed.Error : Unary(u, operand, literal);
+    }
 
+    /// <summary>T18, T22: `-`, `!` and `~` on a value, folded where it is a constant; <paramref name="literal"/> where the operand is made of literals, which no promotion reaches (L17).</summary>
+    private Typed Unary(UnaryExpression u, Typed operand, bool literal)
+    {
         switch (u.Operator)
         {
             case TokenKind.Minus:
@@ -2417,6 +2418,11 @@ public sealed partial class Checker
         if (failed || parameterTypes.Any(Types.IsError) || Types.IsError(result))
         {
             return Typed.Error;
+        }
+
+        if (expected is null)
+        {
+            result = One(lambda.Texts) is TypeParameterType ? Types.Result(result, []) : Types.Listed(result); // O1, issue 76: in a copy, a body of the type `V` gives all of it
         }
 
         var lambdaType = new FunctionType(parameterTypes, result, moves.Contains(true) ? moves : null, expected?.Pure ?? false); // F19: the word comes from the place the lambda stands at

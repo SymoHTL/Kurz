@@ -345,6 +345,10 @@ int Nests(Token t) {
 }
 
 Heading HeadingAt(List<Token> tokens, int from) {
+    if IsWord(tokens[from], "const") && IsWord(tokens[from + 1], "assert") {
+        return Heading(-1, false, false, "") // T37: a condition of the build, which gives the folder no name
+    }
+
     mut at = from
     mut isPub = false
     mut kept = false
@@ -521,14 +525,14 @@ List<Spot> SpotsOf(List<Token> tokens) {
         if word == "" {
             spots.Add(open == "c" && IsName(t) && IsSign(tokens[i + 1], "(") ? Spot.OfC : Spot.Plain)
         } else {
-            spots.Add(named ? Spot.Member : (open == "pt" && IsName(t) && !IsSign(tokens[i - 1], ".") ? Spot.Tag : Spot.InType))
+            spots.Add(named ? Spot.Member : ((open == "pt" || open == "et") && IsName(t) && !IsSign(tokens[i - 1], ".") ? Spot.Tag : Spot.InType))
         }
 
         turn = Nests(t)
         if turn < 0 && open != "" {
             open = open.Substring(0, open.Bytes.Count - 1)
         } else if turn > 0 && open != "" {
-            open = "{open}{(open == "p" && IsSign(t, "[") && OpensTag(tokens, i) ? "t" : "o")}"
+            open = "{open}{((open == "p" || open == "e") && IsSign(t, "[") && OpensTag(tokens, i) ? "t" : "o")}"
         } else if turn > 0 && IsSign(t, "\{") {
             open = word == "enum" || word == "flags" ? "e" : i > 1 && tokens[i - 1].Kind == Tk.Text && IsWord(tokens[i - 2], "extern") ? "c" : "b"
         } else if turn > 0 {
@@ -564,8 +568,9 @@ int MemberAt(List<Token> tokens, int from) {
     return t.Words > 1 || (t.Words == 1 && t.Last >= 0 && IsSign(tokens[t.After], "=")) ? t.Last : -1
 }
 
-// D25: whether the bracket at a place between the parentheses after a type's name opens the attributes of a field, before the field's type or behind others.
-bool OpensTag(List<Token> tokens, int at) => IsSign(Beside(tokens, at, -1), "(") || IsSign(Beside(tokens, at, -1), ",") || IsSign(Beside(tokens, at, -1), "]")
+// D25: whether the bracket at a place between the parentheses after a type's name opens the attributes of a field, before the field's type or behind
+// others, and one between the braces of an enum those of a value.
+bool OpensTag(List<Token> tokens, int at) => IsSign(Beside(tokens, at, -1), "(") || IsSign(Beside(tokens, at, -1), "\{") || IsSign(Beside(tokens, at, -1), ",") || IsSign(Beside(tokens, at, -1), "]")
 
 // Whether the word is the name of a field between the parentheses after a type's name, `int Id`.
 bool IsField(List<Token> tokens, int at) {

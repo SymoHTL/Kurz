@@ -708,6 +708,7 @@ public sealed class SemanticModel
     private readonly Dictionary<ExternFunction, FunctionSymbol> cFunctions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeDeclaration, DataSymbol> dataTypes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeDeclaration, UnionSymbol> unions = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<TypeDeclaration> enumerations = new(ReferenceEqualityComparer.Instance); // each `enum` and each flags type
     private readonly Dictionary<MemberAccess, KurzType> chainMembers = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CallExpression, ChainCall> chainCalls = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TestDeclaration, FunctionSymbol> tests = new(ReferenceEqualityComparer.Instance);
@@ -977,8 +978,8 @@ public sealed class SemanticModel
     /// <summary>The symbol of every named union the file declares (D22).</summary>
     internal IEnumerable<UnionSymbol> Unions => unions.Values;
 
-    /// <summary>Whether the file of the model declares the <c>data</c> type or the named union.</summary>
-    internal bool Declares(TypeDeclaration declaration) => dataTypes.ContainsKey(declaration) || unions.ContainsKey(declaration);
+    /// <summary>Whether the file of the model declares the <c>data</c> type, the named union, the <c>enum</c> or the flags type.</summary>
+    internal bool Declares(TypeDeclaration declaration) => dataTypes.ContainsKey(declaration) || unions.ContainsKey(declaration) || enumerations.Contains(declaration);
 
     /// <summary>The statements of the file's top level, in their order: the code of the root actor (O6), declarations among them.</summary>
     internal IReadOnlyList<Statement> TopLevel { get; private set; } = [];
@@ -1343,6 +1344,8 @@ public sealed class SemanticModel
     internal void RecordDataType(TypeDeclaration declaration, DataSymbol symbol) => dataTypes[declaration] = symbol;
 
     internal void RecordUnion(TypeDeclaration declaration, UnionSymbol symbol) => unions[declaration] = symbol;
+
+    internal void RecordEnumeration(TypeDeclaration declaration) => enumerations.Add(declaration);
 
     internal void RecordChainMember(MemberAccess access, KurzType member) => chainMembers[access] = member;
 

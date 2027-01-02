@@ -1,7 +1,7 @@
 // ---- reading a type in generic code (T33) ----------------------------------------------------------------------------------------
 
 // T33: a member of a type parameter that reads the type a copy is made for. Such a function is checked in its copies alone.
-bool IsTypeMember(string id) => id == "Kind" || id == "Fields" || id == "Cases" || id == "Make" || id == "FieldType"
+bool IsTypeMember(string id) => id == "Kind" || id == "IsFlags" || IsWalked(id) || id == "Make" || id == "FieldType"
 
 // T33: whether the place holds a type parameter before `.` and a member that reads its type, a part of it among them (IsPart), which is never called.
 bool ReadsType(List<Token> tokens, int at, List<string> names) => tokens[at].Kind == Tk.Word && Has(names, tokens[at].Text) && IsSign(tokens[at + 1], ".") && (IsTypeMember(tokens[at + 2].Text) || (IsPart(tokens[at + 2].Text) && !IsSign(tokens[at + 3], "(")))
@@ -420,6 +420,12 @@ string TypeOfCopy(Emit e, string id) => IsBound(e, id) ? e.Bound[id] ?? "" : e.D
 // T33, T19: whether a member is `T.Kind` where a function's body is checked on its text for the kinds of one copy (DraftOfReader).
 bool IsDraftKind(Emit e, Member m) => m.Id == "Kind" && e.Bound.ContainsKey("{Root(m.Target)}.Kind")
 
+// T33: whether a member is `T.IsFlags` in a copy, or where its text is checked for one, and whether the type of the copy is a flags type, which has
+// the kind of an `enum`.
+bool IsFlagsQuestion(Emit e, Member m) => m.Id == "IsFlags" && TypeOfCopy(e, Root(m.Target)) != ""
+
+bool FlagsAnswer(Emit e, Member m) => IsFlags(e, KeyType(e, TypeOfCopy(e, Root(m.Target))))
+
 // T33: whether a name is the variable of a loop over `T.Fields` around the code.
 bool IsFieldName(Emit e, string id) => e.Bound.ContainsKey("{id}.Name")
 
@@ -428,6 +434,11 @@ Field PassField(Emit e, string f) {
     if IsCaseName(e, f) {
         return Field(0, KeyType(e, e.Bound["{f}.Type"] ?? ""), e.Bound["{f}.Name"] ?? "", false, false, true)
     }
+
+    if IsValueName(e, f) {
+        return Field(0, KeyType(e, e.Bound["{f}.Value"] ?? ""), e.Bound["{f}.Name"] ?? "", false, false, true)
+    }
+
     r = TheRecord(e, e.Bound["{f}.Of"] ?? "")
     return r.Fields[FieldIndex(r, e.Bound["{f}.Name"] ?? "")]
 }
@@ -543,7 +554,7 @@ bool Lowers(Emit e, Expr x) {
 
     mut found = false
     match x {
-        Member m => found = (m.Id == "Name" && IsFieldName(e, Root(m.Target))) || IsFieldFact(e, m) || (m.Id == "Kind" && IsBound(e, Root(m.Target))) || IsDraftKind(e, m)
+        Member m => found = (m.Id == "Name" && IsFieldName(e, Root(m.Target))) || IsFieldFact(e, m) || (m.Id == "Kind" && IsBound(e, Root(m.Target))) || IsDraftKind(e, m) || IsFlagsQuestion(e, m) || PassValue(e, m) != null
         Call c => found = IsFieldGet(e, c) || IsFieldQuestion(e, c) || IsFieldsCount(e, c) || UsesNamed(e, c) != ""
         Name n => found = e.EnumAt.ContainsKey(ConstantType(e, n.Id))
         else => found = false
@@ -552,7 +563,8 @@ bool Lowers(Emit e, Expr x) {
     return found
 }
 
-// T33: what an expression of a copy stands for: `f.Name` the name's text, `f.HasDefault` and `f.InConstructor` `true` or `false`, `f.Get(value)`
+// T33: what an expression of a copy stands for: `f.Name` the name's text, `f.HasDefault`, `f.InConstructor` and `T.IsFlags` `true` or `false`, `v.Value` and
+// `v.Number` the value and its number (PassValue), `f.Get(value)`
 // the value's field, `f.Has<A>()` and `f.Is<A>()` `true` or `false` (FieldAnswer), `T.Fields.Count(f => ...)` the number (FieldsCounted) and
 // `Table.Uses.Count(t => ...)` too (UsesCounted), `T.Kind` a value of `TypeKind`, a constant type parameter of an enum the enum's value (T35); any
 // other expression itself, and one whose question is wrong, which FieldRead says.
@@ -569,6 +581,10 @@ Expr Lowered(Emit e, Expr x) {
                 read = Str(m.Line, OutOfFolder(e.Bound["{root}.Name"] ?? "")) // F10: a case's type of another folder among them
             } else if IsFieldFact(e, m) {
                 read = Truth(m.Line, FieldFact(e, m))
+            } else if IsValuePart(e, m) {
+                read = PassValue(e, m) ?? x
+            } else if IsFlagsQuestion(e, m) {
+                read = Truth(m.Line, FlagsAnswer(e, m))
             } else if IsDraftKind(e, m) {
                 read = Member(m.Line, Name(m.Line, "TypeKind"), e.Bound["{root}.Kind"] ?? "")
             } else if m.Id == "Kind" && IsBound(e, root) {
@@ -630,6 +646,10 @@ void | Fail FieldRead(Emit e, Expr x) {
                 if field.Body || !field.Defaulted {
                     return Fail(m.Line, "unknown-name", "the field `{field.Id}` of `{e.Bound["{f}.Of"] ?? ""}` has no default value for `{f}.Default` to read: write `{f}.HasDefault ? {f}.Default : ...`, or read it in an `if {f}.HasDefault` (T33, D11)")
                 }
+            } else if IsValuePart(e, m) {
+                if m.Id == "Number" && PassValue(e, m) == null {
+                    return Fail(m.Line, "enum-number", "`{e.Bound["{Root(m.Target)}.Of"] ?? ""}` numbers none of its values, so a value of it has no `Number` (D20)")
+                }
             } else if m.Id != "Name" && !IsFieldFact(e, m) && IsFieldName(e, Root(m.Target)) {
                 return Fail(m.Line, "syntax", AloneText(e, Root(m.Target)))
             }
@@ -644,11 +664,11 @@ void | Fail FieldRead(Emit e, Expr x) {
                 return Fail(m.Line, "syntax", "`{name}.From` is a function, and no value stands here: it is called, `{name}.From(n)` (T33, D18, F11)")
             }
 
-            if IsBound(e, Root(m.Target)) && m.Id != "Kind" {
+            if IsBound(e, Root(m.Target)) && m.Id != "Kind" && m.Id != "IsFlags" {
                 return Unsupported(m.Line, "`{m.Id}` of a type parameter here (T33)")
             }
 
-            if IsBound(e, Root(m.Target)) {
+            if IsBound(e, Root(m.Target)) && m.Id == "Kind" {
                 bound = e.Bound[Root(m.Target)] ?? ""
                 if NoKind(e, bound) != "" || KindName(e, KeyType(e, bound)) == "" {
                     return Unsupported(m.Line, "the kind of `{bound}` (T33)")
@@ -694,7 +714,7 @@ void | Fail FieldRead(Emit e, Expr x) {
     }
 }
 
-string AloneText(Emit e, string id) => IsCaseName(e, id) ? "`{id}` walks the cases of `T`, and stands only in `{id}.Name`, `{id}.Type` as a type, `{id}.Has<A>()`, `{id}.Attribute<A>()` and `{id}.Is<V>()` (T33)" : "`{id}` walks the fields of `T`, and stands only in `{id}.Name`, `{id}.Type` as a type, `{id}.Get(value)`, `{id}.HasDefault`, `{id}.Default`, `{id}.InConstructor`, `{id}.Has<A>()`, `{id}.Attribute<A>()` and `{id}.Is<A>()` (T33, D25)"
+string AloneText(Emit e, string id) => IsValueName(e, id) ? "`{id}` walks the values of `T`, and stands only in `{id}.Name`, `{id}.Value`, `{id}.Number`, `{id}.Has<A>()` and `{id}.Attribute<A>()` (T33)" : IsCaseName(e, id) ? "`{id}` walks the cases of `T`, and stands only in `{id}.Name`, `{id}.Type` as a type, `{id}.Has<A>()`, `{id}.Attribute<A>()` and `{id}.Is<V>()` (T33)" : "`{id}` walks the fields of `T`, and stands only in `{id}.Name`, `{id}.Type` as a type, `{id}.Get(value)`, `{id}.HasDefault`, `{id}.Default`, `{id}.InConstructor`, `{id}.Has<A>()`, `{id}.Attribute<A>()` and `{id}.Is<A>()` (T33, D25)"
 
 // T33: the arm of a `match` on `T.Kind` the copy takes, the one of its kind or `else`; none is `kind-not-read` at the call outside every
 // copy that made the copy.
@@ -888,11 +908,12 @@ string FieldsOf(Emit e, For f) => FieldsNamed(e, f.From)
 // T33: `for f in T.Fields`, unrolled: its body is written once for each field of the primary constructor (D14), then for each `pub` field of the
 // body (D16), in the order of their declaration, with the field's type and name bound to `f.Type` and `f.Name`. A body that ends in a
 // `return` or a `throw` ends in the first field's: the others are read all the same, as code no path reaches, and what the first one
-// showed of a variable, or moved out of it, is not read on into them. `for c in T.Cases` is unrolled so for each case of a union (Walked).
+// showed of a variable, or moved out of it, is not read on into them. `for c in T.Cases` is unrolled so for each case of a union, and `for v in T.Values`
+// for each value of an enum and each name of a flags type (Walked).
 void | Fail EmitFields(Emit e, For f, string name) {
     member = WalkedMember(f.From)
     if f.Second != "" {
-        return Fail(LineOf(f.From), "type-mismatch", "two names walk the entries of a map, not the {(member == "Fields" ? "fields" : "cases")} of `{name}` (C6, T33)")
+        return Fail(LineOf(f.From), "type-mismatch", "two names walk the entries of a map, not the {PartsWord(member)} of `{name}` (C6, T33)")
     }
 
     bound = TypeOfCopy(e, name)
@@ -910,14 +931,17 @@ void | Fail EmitFields(Emit e, For f, string name) {
     gone = e.Gone
     known = e.Known
     outer = e.Bound
+    pass = e.Graph.Runs.Pass
     for field in walked {
         OfField(e, f.Id, bound, field)
+        e.Graph.Runs.Pass = PassOf(pass, f.Id, field)
         Into(e, f.Label, 3, "", "")
         Push(e)
         EmitBlock(e, f.Body, "", "")
         Pop(e)
         e.Loops.RemoveAt(e.Loops.Count - 1)
         e.Bound = outer
+        e.Graph.Runs.Pass = pass
         if ends == 1 && !Same(e.Known, known) {
             return Unsupported(f.Line, "a loop over `{name}.{member}` whose body ends the function and shows or moves a variable around it (T33)")
         }
@@ -1112,7 +1136,8 @@ Value | Fail EmitFromNumber(Emit e, Call c) {
 }
 
 // T33: binds the names of one field, read as `f.Type`, `f.Name`, `f.Get(value)`, `f.HasDefault`, `f.Default` and `f.InConstructor` in the code
-// around, and marks that code as a pass over fields (InPass); of one case of a union, where `of` is no `data` type, `c.Type` and `c.Name` alone.
+// around, and marks that code as a pass over fields (InPass); of one case of a union, where `of` is no `data` type, `c.Type` and `c.Name` alone; of one
+// value of an enum or a flags type `v.Name`, `v.Value` and `v.Number`, `{f}.Value` the type of the value.
 void OfField(Emit e, string f, string of, Field x) {
     e.CountAt["0 passes"] = (e.CountAt["0 passes"] ?? 0) + 1
     e.Bound["0 pass"] = "{e.CountAt["0 passes"] ?? 0}"
@@ -1128,9 +1153,14 @@ void OfCount(Emit e, string f, string of, Field x) {
 
 void BindField(Emit e, string f, string of, Field x) {
     e.Bound["0 field"] = f
-    e.Bound["{f}.Type"] = TypeName(x.Type)
     e.Bound["{f}.Name"] = x.Id
     e.Bound["{f}.Of"] = of
+    if IsEnum(KeyType(e, of)) {
+        e.Bound["{f}.Value"] = TypeName(x.Type)
+        return
+    }
+
+    e.Bound["{f}.Type"] = TypeName(x.Type)
     if IsUnion(KeyType(e, of)) {
         e.Bound["{f}.Case"] = of
     }

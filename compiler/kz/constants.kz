@@ -527,6 +527,8 @@ Value | Fail KnownOf(Emit e, Expr written) {
             owner = Root(m.Target)
             if e.EnumAt.ContainsKey(owner) && !IsFlags(e, EnumType(owner)) {
                 v = Value(EnumType(owner), m.Id, true)
+            } else if IsIntegerWord(owner) {
+                v = AsConstant(m) // T2: `int.MaxValue`
             }
         }
         Unary u => {
@@ -752,7 +754,7 @@ Stmt | Fail ParseConstAssert(Cursor c) {
     return Run(line, Call(line, "const assert", arguments))
 }
 
-// T37: the line of the first part of an expression that no `const assert` of this compiler reads, a call among them, 0 for none.
+// The line of the first part of an expression whose value the constants alone do not give, a call among them, 0 for none.
 int Unknowable(Expr x) {
     mut line = 0
     match x {
@@ -772,27 +774,8 @@ int Unknowable(Expr x) {
         Call c => {
             // T33: a question to a field, a read of its attribute, and the count of the fields a condition holds for
             line = IsQuestion(c) || ReadsAttribute(c) || IsCounting(c) ? 0 : c.Line
-            for a in c.Args {
-                match a {
-                    Lambda l => line = line == 0 ? UnknowableIn(l) : line
-                    else => line = line
-                }
-            }
         }
         else => line = LineOf(x)
-    }
-
-    return line
-}
-
-// The same of the condition a lambda of `T.Fields.Count` gives (T33); a block is no condition, which the count says.
-int UnknowableIn(Lambda l) {
-    mut line = 0
-    for s in l.Body {
-        match s {
-            Return r => line = line == 0 ? Unknowable(r.Value) : line
-            else => line = line
-        }
     }
 
     return line
@@ -802,7 +785,7 @@ int UnknowableIn(Lambda l) {
 // call outside every copy that led to the copy it stands in, with the text and the copy that call makes (Outermost).
 void | Fail EmitConstAssert(Emit e, Run r) {
     condition = r.Target.Args[0]
-    known = Knowable(e, condition, true)
+    known = Knowable(e, condition, true, r.Line)
     mut text = ""
     match r.Target.Args[1] {
         Str s => text = QuotedMark(s.Value)
@@ -832,29 +815,18 @@ Copy Outermost(Emit e, Copy copy) {
     return at
 }
 
-// T37: the value of the condition or of a hole of the text. It is checked first as code that runs, into a copy of the emitter's state of
-// which the module keeps nothing; a variable in it is `const-assert-failed` at its name.
-Value | Fail Knowable(Emit e, Expr x, bool condition) {
-    unread = Unknowable(x)
-    if unread > 0 {
-        return Unsupported(unread, "a call, or an expression of another form than a literal, a constant, an operator, `T.Kind`, `T.Fields.Count(f => ...)`, `f.Name`, `f.HasDefault`, `f.InConstructor`, `f.Has<A>()`, `f.Attribute<A>()` and `f.Is<A>()`, in a `const assert` (T37)")
-    }
-
-    draft = Saved(e)
-    if condition {
-        Condition(draft, x)
-    } else {
-        Evaluate(draft, x, NoType())
-    }
-
-    known = KnownOf(e, x)
+// T37: the value of the condition or of a hole of the text, whose errors stand at `line`. It is checked first as code that runs, into a copy of the
+// emitter's state of which the module keeps nothing; a variable in it is `const-assert-failed` at its name.
+Value | Fail Knowable(Emit e, Expr x, bool condition, int line) {
+    part = condition ? "a condition" : "a hole of the text"
+    known = KnownOrRun(Saved(e), x, condition, "{part} of a `const assert`", line)
     if known.Type != NoType() {
         return known
     }
 
     variable = VariableIn(e, x)
     if variable.Line > 0 {
-        return Fail(variable.Line, "const-assert-failed", "the value of `{variable.Id}` is not known while the program compiles, in a condition of a `const assert` (T37)")
+        return Fail(variable.Line, "const-assert-failed", "the value of `{variable.Id}` is not known while the program compiles, in {part} of a `const assert` (T37)")
     }
 
     return Unsupported(LineOf(x), "a part of a `const assert` whose value stage 1 does not know while the program compiles (T37)")
@@ -862,25 +834,26 @@ Value | Fail Knowable(Emit e, Expr x, bool condition) {
 
 // The first name of an expression that a variable in sight has, at line 0 where none has one.
 Name VariableIn(Emit e, Expr x) {
-    mut found = Name(0, "")
+    mut parts = InnerParts(x)
     match x {
-        Name n => {
-            if Find(e, n.Id) >= 0 {
-                found = n
+        Name n => return Find(e, n.Id) >= 0 ? n : Name(0, "")
+        Call c => {
+            parts = List<Expr>()
+            for a in c.Args {
+                parts.Add(AfterMut(a) ?? Nameless(a))
             }
         }
-        Unary u => found = VariableIn(e, u.Operand)
-        Member m => found = VariableIn(e, m.Target)
-        Infix b => {
-            found = VariableIn(e, b.Left)
-            if found.Line == 0 {
-                found = VariableIn(e, b.Right)
-            }
-        }
-        else => found = Name(0, "")
+        else => { }
     }
 
-    return found
+    for part in parts {
+        found = VariableIn(e, part)
+        if found.Line > 0 {
+            return found
+        }
+    }
+
+    return Name(0, "")
 }
 
 // T37: the text of a `const assert`, each hole filled here: a type parameter with the name of the type the copy binds, any other with the
@@ -899,7 +872,7 @@ string | Fail AssertText(Emit e, Interp s) {
             if IsBound(e, id) && Find(e, id) < 0 {
                 part = Written(KeyType(e, e.Bound[id] ?? ""))
             } else {
-                known = Knowable(e, hole, false)
+                known = Knowable(e, hole, false, LineOf(hole))
                 part = QuotedMark(known.Ir)
                 if known.Type == CharType() {
                     part = QuotedMark(string.FromUtf8Lossy(Utf8Of(Digits(known.Ir))))

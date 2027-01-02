@@ -154,10 +154,9 @@ public enum CaseStands
 
 /// <summary>
 /// O12: the condition behind a case of a function's result: the names it reads, without the parameters of its lambdas, the names of the
-/// types it writes, the first call in it that is no reading of a type's fields (T33), and <paramref name="Reads"/>, which reads it for a
-/// list of type arguments while the program compiles.
+/// types it writes, and <paramref name="Reads"/>, which reads it for a list of type arguments while the program compiles.
 /// </summary>
-public sealed record CaseCondition(FunctionSymbol Function, ConditionalCase Written, IReadOnlyList<NameExpression> Names, IReadOnlySet<string> TypeNames, CallExpression? Call, Func<CaseCondition, IReadOnlyDictionary<TypeParameterSymbol, KurzType>, CaseStands> Reads)
+public sealed record CaseCondition(FunctionSymbol Function, ConditionalCase Written, IReadOnlyList<NameExpression> Names, IReadOnlySet<string> TypeNames, Func<CaseCondition, IReadOnlyDictionary<TypeParameterSymbol, KurzType>, CaseStands> Reads)
 {
     /// <summary>The type parameters of the function that the condition reads, whose type arguments decide it.</summary>
     public IEnumerable<TypeParameterSymbol> Parameters => Function.TypeParameters.Where(p => TypeNames.Contains(p.Name) || Names.Any(n => n.Name == p.Name));
@@ -924,6 +923,9 @@ public sealed class EnumSymbol(string name, TypeDeclaration declaration)
 
     public List<string> Values { get; } = [];
 
+    /// <summary>D25: the attributes before each value, in the order of <see cref="Values"/>, one list for each.</summary>
+    public List<List<AttributeMark>> Attributes { get; } = [];
+
     /// <summary>The number of each value, in the order of <see cref="Values"/>; empty where the declaration writes none.</summary>
     public List<BigInteger> Numbers { get; } = [];
 
@@ -951,6 +953,9 @@ public sealed class FlagsSymbol(string name, TypeDeclaration declaration)
     public TypeDeclaration Declaration { get; } = declaration;
 
     public List<string> Names { get; } = [];
+
+    /// <summary>D25: the attributes before each name, in the order of <see cref="Names"/>, one list for each.</summary>
+    public List<List<AttributeMark>> Attributes { get; } = [];
 
     /// <summary>The bit of each name, in the order of <see cref="Names"/>; empty until the numbers are read, and where they were refused.</summary>
     public List<int> Bits { get; } = [];

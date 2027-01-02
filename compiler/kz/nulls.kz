@@ -372,11 +372,11 @@ Value | Fail Tried(Emit e, Expr x) {
     known = e.Known
     path = PathOf(e, x)
     if path == "" {
-        return WayRead(e, x, NoType())
+        return Computed(e, WayRead(e, x, NoType()))
     }
 
     e.Known.Remove(path)
-    tested = WayRead(e, x, NoType())
+    tested = Computed(e, WayRead(e, x, NoType()))
     e.Known = known
     return tested
 }
@@ -1535,6 +1535,7 @@ List<string> Wanted() {
     }
 
     keys.Add("std.ParseDecimal.")
+    keys.Add("std.ParseTimestamp.")
     keys.Add("rt.common.TextOfDuration.")
     keys.Add("rt.common.TextOfTimestamp.")
     keys.Add("rt.common.TextOfChar.")

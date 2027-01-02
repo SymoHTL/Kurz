@@ -349,8 +349,9 @@ Shown FlagsText(Emit e, Enumeration x, string value) {
 }
 
 // A piece of a text written in one block (Joined): a text, the caller's to let go of where Held says so, or a 64-bit integer
-// whose digits are written in place.
-data Piece(string Ir, bool Number, bool Held)
+// whose digits are written in place. Where Here says so it is a `char`, whose bytes may stand in room of this function, so that it is
+// read here, holds a byte whatever the program does, and is the text of no value.
+data Piece(string Ir, bool Number, bool Held, bool Here = false)
 
 // A3: the text of a `data` value, the name of its type, then ` { `, its fields in their order, each as `Name = text` with `, `
 // between them, then ` }`, its pieces written in one block (Joined), as the C# emitter's `RecordText` writes them; a field's text
@@ -373,13 +374,7 @@ Shown RecordText(Emit e, Record r, string value) {
 
         pieces.Add(Piece(Constant(e, "{before}{f.Id} = "), false, false))
         field = FieldOf(e, type, value, i)
-        if IsInteger(f.Type) && f.Type != ULongType() {
-            wide = Widen(e, Value(f.Type, field, false), LongType())
-            pieces.Add(Piece(wide.Ir, true, false))
-        } else {
-            shown = ShowOf(e, Value(f.Type, field, false))
-            pieces.Add(Piece(shown.Ir, false, shown.Made))
-        }
+        pieces.Add(ValuePiece(e, Value(f.Type, field, false)))
     }
 
     pieces.Add(Piece(Constant(e, " }"), false, false))
@@ -1370,8 +1365,8 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
                 whole = EmitCall(e, c)
                 if stays {
                     v = KeptRead(e, x, whole, held)
-                } else if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type) {
-                    v = Loose(e, whole)
+                } else if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type, whole.Success) {
+                    v = Loose(e, whole with { Success = NoType() })
                 } else if ReadsItem(c) {
                     v = KeptRead(e, x, Strong(e, Loose(e, whole)), held)
                 } else {

@@ -21,12 +21,12 @@ Value | Fail EmitInterp(Emit e, Interp s) {
 
         held = e.Held.Count
         alone = HolePiece(e, first, h)
-        if alone.Number || e.Held.Count > held {
+        if alone.Number || alone.Here || e.Held.Count > held {
             Noted(e, s.Line, "allocation", "a `string`: a text with holes")
         }
 
         // the text of one value is the interpolation: a text made for it, which the region holds, or a literal, as a `bool`'s is
-        return alone.Number ? Loose(e, Value(StringType(), InOne(e, s, [alone]), false)) : Value(StringType(), alone.Ir, false)
+        return alone.Number || alone.Here ? Loose(e, Value(StringType(), InOne(e, s, [alone]), false)) : Value(StringType(), alone.Ir, false)
     }
 
     pieces = Pieces(e, s)
@@ -58,18 +58,13 @@ Piece | Fail HolePiece(Emit e, Part p, HoleValue h) {
     }
 
     x = Promoted(e, written)
-    if IsNumber(x.Type) && x.Type != ULongType() {
-        wide = Widen(e, x, LongType())
-        return Piece(wide.Ir, true, false)
-    }
-
     Showable(e, x.Type, h.Line, "to put into a string")
-    shown = ShowOf(e, x)
-    if shown.Made {
-        Loose(e, Value(StringType(), shown.Ir, false))
+    piece = ValuePiece(e, x)
+    if piece.Held {
+        Loose(e, Value(StringType(), piece.Ir, false))
     }
 
-    return Piece(shown.Ir, false, false)
+    return piece with { Held = false }
 }
 
 // L6: the pieces of an interpolation, made in the order written.
@@ -87,11 +82,12 @@ List<Piece> | Fail Pieces(Emit e, Interp s) {
     return pieces
 }
 
-// The text of the pieces of an interpolation in a block of its own, whose count the caller holds. A literal, a number's digits and a
-// number with its format hold a byte whatever the program does; of other pieces alone the text may be the empty string, with no block.
+// The text of the pieces of an interpolation in a block of its own, whose count the caller holds. A literal, a number's digits, a
+// `char` and a number with its format hold a byte whatever the program does; of other pieces alone the text may be the empty string,
+// with no block.
 string InOne(Emit e, Interp s, List<Piece> pieces) {
     for i in 0..<pieces.Count {
-        if pieces[i].Number || !s.Parts[i].Hole || s.Parts[i].Formatted {
+        if pieces[i].Number || pieces[i].Here || !s.Parts[i].Hole || s.Parts[i].Formatted {
             return Joined(e, pieces)
         }
     }
@@ -184,7 +180,7 @@ bool | Fail AppendParts(Emit e, Interp s, string id, Var v) {
     now = Got(e, "extractvalue %kz.str {Got(e, "load %kz.str, ptr {v.Slot}")}, 0")
     mut test = Got(e, "and i1 {alone}, {Got(e, "icmp eq ptr {now}, {bytes}")}")
     for i in 0..<tail.Count {
-        if s.Parts[i + 1].Hole && !tail[i].Number {
+        if s.Parts[i + 1].Hole && !tail[i].Number && !tail[i].Here {
             // `s = "{s}{s}"`
             other = Got(e, "extractvalue %kz.str {tail[i].Ir}, 0")
             test = Got(e, "and i1 {test}, {Got(e, "icmp ne ptr {other}, {bytes}")}")
@@ -437,7 +433,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return ClassCall(e, m, named) // D16, K7: a `static` method of a `data` type, read as a class's
     }
 
-    if m.Callee == ".Parse" && IsNumberWord(named) {
+    if m.Callee == ".Parse" && (IsNumberWord(named) || IsStampWord(named)) {
         return Quieted(e, ParseCall(e, m, Prim(named)))
     }
 

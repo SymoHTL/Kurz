@@ -440,6 +440,7 @@ Type | Fail ReadQuietly(Emit e, int line, string listed, List<NamedType> names, 
 Type | Fail ReadSeeing(Emit e, int line, string listed, List<NamedType> names, List<Stmt> front, Expr x, Type want, bool whole) {
     e.InFunction = true
     e.Returns = UnionType(e, [IntType(), Resolved(e, WordType(listed))])
+    e.Succeeds = NoType()
     Push(e)
     for n in names {
         Declared(e, n.Id, Resolve(e, WordType(n.Type), line), false, 0, line)

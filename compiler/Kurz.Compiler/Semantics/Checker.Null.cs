@@ -665,7 +665,7 @@ public sealed partial class Checker
         var found = e switch
         {
             _ when typed.IsError => null,
-            CallExpression or AttemptExpression => typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null ? new WholeValue(u, u.Cases[0], u.Cases.Skip(1).ToList()) : null,
+            CallExpression or AttemptExpression => Types.Outcomes(typed.Type) is { } u ? new WholeValue(u, u.Success, u.Others) : null,
             KeywordExpression { Expansion.Statements: [.., ExpressionStatement last] } => WholeOf(last.Expression, typed),
             _ => wholes.GetValueOrDefault(e),
         };

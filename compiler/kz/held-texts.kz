@@ -17,6 +17,10 @@ void TextsIn(Emit e, Type type, bool below, mut List<Type> found) {
 
     mut parts = List<Type>()
     own = IsClass(e, type) || DataText(e, type)
+    if own && TextOfCopy(e, type) {
+        return
+    }
+
     if own {
         if e.Seen.ContainsKey("text {TypeName(type)}") {
             return
@@ -60,6 +64,20 @@ void TextsIn(Emit e, Type type, bool below, mut List<Type> found) {
         TextsIn(e, part, below, mut found)
     }
 }
+
+// T33, T19: whether the type is a type parameter on the text of a function that may read its type (DraftOfReader), whose limits give it no member. Its
+// text is that of the type the copy binds, which the copy's own code checks. On the text that no copy binds a type for (Draft) it has none, but where
+// the text is read for what it hands on alone (PassedOnTexts), which what stands behind it can hold.
+bool TextOfCopy(Emit e, Type type) {
+    if e.Drafting == "" || !(e.Bound.ContainsKey("{TypeName(type)} copy") || e.Bound.ContainsKey(HandsOnReading())) {
+        return false
+    }
+
+    return OnDraftFrom(e, TypeName(type))
+}
+
+// The mark among the bound names of a text that is read for what it hands on alone (PassedOnTexts).
+string HandsOnReading() => "0 hands on"
 
 // The types a walk leaves out, as those it met already (`Seen`): the classes and the `data` types with a `Text()` of their own that a value of
 // the type holds, whose fields no text shows, and the secrets it holds (H8).

@@ -1,0 +1,35 @@
+// expect: output
+// | 2026-10-28T09:30:00Z
+// | 2026-10-28T09:30:00Z
+// | 2026-10-28T09:30:00Z
+// | 2026-10-28T09:30:01.500Z
+// | 2026-10-28T09:30:01.123456789Z
+// | 2026-10-28T09:30:00Z
+// | 2017-01-01T00:00:00Z
+// | 1969-12-31T23:59:59Z
+// | true
+// rules: T46
+
+timestamp Read(string s) => timestamp.Parse(s) else {
+    ParseError => timestamp.FromUnixSeconds(0)
+}
+
+// one instant in UTC and with two offsets
+print(Read("2026-10-28T09:30:00Z"))
+print(Read("2026-10-28T11:30:00+02:00"))
+print(Read("2026-10-28T02:30:00-07:00"))
+
+// the digits of a second past the ninth are dropped
+print(Read("2026-10-28T09:30:01.5Z"))
+print(Read("2026-10-28T09:30:01.12345678999Z"))
+
+// what RFC 3339 leaves open: lower case, and a space for the `T`
+print(Read(" 2026-10-28 09:30:00z\n"))
+
+// a leap second is the first of the minute behind it
+print(Read("2016-12-31T23:59:60Z"))
+
+// what a timestamp shows reads back as itself
+before = timestamp.FromUnixSeconds(-1)
+print(Read("{before}"))
+print(Read("{before}") == before)

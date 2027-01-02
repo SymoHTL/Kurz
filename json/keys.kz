@@ -1,0 +1,207 @@
+// ---- the keys of an object ---------------------------------------------------------------------------------------------------------
+
+// The byte of a key that stands for the byte of a field's name at a place, and 256 more where a separator stands before it. The words of a name are
+// those of .NET's `JsonNamingPolicy`: a capital begins one behind a small letter or a digit, and behind another capital where a small letter follows it.
+int Spelled(JsonKeys keys, Bytes name, int at) => match keys {
+    JsonKeys.AsWritten => int(name[at])
+    JsonKeys.CamelCase => LeadingCapital(name, at) ? Small(name[at]) : int(name[at])
+    JsonKeys.PascalCase => at == 0 ? Capital(name[at]) : int(name[at])
+    JsonKeys.SnakeCase => (BeginsWord(name, at) ? 256 : 0) + Small(name[at])
+    JsonKeys.UpperSnakeCase => (BeginsWord(name, at) ? 256 : 0) + Capital(name[at])
+    JsonKeys.KebabCase => (BeginsWord(name, at) ? 256 : 0) + Small(name[at])
+    JsonKeys.UpperKebabCase => (BeginsWord(name, at) ? 256 : 0) + Capital(name[at])
+    JsonKeys.LowerCase => Small(name[at])
+    JsonKeys.UpperCase => Capital(name[at])
+}
+
+byte Separator(JsonKeys keys) => keys == JsonKeys.KebabCase || keys == JsonKeys.UpperKebabCase ? 45 : 95
+
+bool IsCapital(byte b) => b >= 65 && b <= 90
+
+bool IsSmall(byte b) => b >= 97 && b <= 122
+
+bool IsDigit(byte b) => b >= 48 && b <= 57
+
+int Small(byte b) => int(b) + (IsCapital(b) ? 32 : 0)
+
+int Capital(byte b) => int(b) - (IsSmall(b) ? 32 : 0)
+
+bool BeginsWord(Bytes name, int at) {
+    if at == 0 || !IsCapital(name[at]) {
+        return false
+    }
+
+    before = name[at - 1]
+    return IsSmall(before) || IsDigit(before) || (IsCapital(before) && at + 1 < name.Count && IsSmall(name[at + 1]))
+}
+
+// Whether the letter is one of the capitals that a name begins with, the last of them left out where a small letter follows it: `HTMLUrl` is `htmlUrl`.
+bool LeadingCapital(Bytes name, int at) {
+    if at > 0 && at + 1 < name.Count && !IsCapital(name[at + 1]) {
+        return false
+    }
+
+    for i in 0..at {
+        if !IsCapital(name[i]) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// The end of the key that stands in the document at a place, behind its quote, where it is the field's, else -1. `name` is the field's own, and `given`
+// the one of its `DataId`. A key with an escape is no match here (`EscapedKey`).
+int KeyEnd<const JsonKeys K>(Bytes all, int from, string name, string? given) {
+    match given {
+        null => { }
+        string own => {
+            end = from + own.Bytes.Count
+            return end < all.Count && all[end] == 34 && SameBytes(all, from, own.Bytes) && !NeedsEscape(own.Bytes) ? end : -1
+        }
+    }
+
+    bytes = name.Bytes
+    match K {
+        JsonKeys.AsWritten => {
+            end = from + bytes.Count
+            return end < all.Count && all[end] == 34 && SameBytes(all, from, bytes) ? end : -1
+        }
+        else => {
+            mut at = from
+            for i in 0..<bytes.Count {
+                spelled = Spelled(K, bytes, i)
+                if spelled >= 256 {
+                    if at >= all.Count || all[at] != Separator(K) {
+                        return -1
+                    }
+
+                    at += 1
+                }
+
+                if at >= all.Count || int(all[at]) != (spelled & 255) {
+                    return -1
+                }
+
+                at += 1
+            }
+
+            return at < all.Count && all[at] == 34 ? at : -1
+        }
+    }
+}
+
+bool SameBytes(Bytes all, int from, Bytes word) {
+    for i in 0..<word.Count {
+        if all[from + i] != word[i] {
+            return false
+        }
+    }
+
+    return true
+}
+
+// Whether a text holds a byte that a document writes as an escape.
+bool NeedsEscape(Bytes text) => PlainEnd(text, 0) < text.Count
+
+// The key of a field as a text.
+string KeyText<const JsonKeys K>(string name, string? given) {
+    match given {
+        null => { }
+        string own => return own
+    }
+
+    bytes = name.Bytes
+    mut text = ""
+    mut from = 0
+    for i in 0..<bytes.Count {
+        spelled = Spelled(K, bytes, i)
+        if spelled != int(bytes[i]) {
+            text = "{text}{name.Substring(from, i - from)}{(spelled >= 256 ? SeparatorText(K) : "")}{Letter(spelled & 255)}"
+            from = i + 1
+        }
+    }
+
+    return "{text}{name.Substring(from, bytes.Count - from)}"
+}
+
+string SeparatorText(JsonKeys keys) => Separator(keys) == 45 ? "-" : "_"
+
+string Letter(int b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ[____`abcdefghijklmnopqrstuvwxyz".Substring(b - 65, 1)
+
+// The key of a field with its quotes, its letters that stay as they are in runs.
+void PutKey<const JsonKeys K>(mut TextBuilder into, string name, string? given) {
+    match given {
+        null => { }
+        string own => {
+            PutText(mut into, own)
+            return
+        }
+    }
+
+    into.Append('"')
+    bytes = name.Bytes
+    mut from = 0
+    for i in 0..<bytes.Count {
+        spelled = Spelled(K, bytes, i)
+        if spelled != int(bytes[i]) {
+            into.Append(name.Substring(from, i - from))
+            if spelled >= 256 {
+                into.Append(SeparatorText(K))
+            }
+
+            into.Append(Letter(spelled & 255))
+            from = i + 1
+        }
+    }
+
+    into.Append(from == 0 ? name : name.Substring(from, bytes.Count - from))
+    into.Append('"')
+}
+
+// Refuses a type two of whose fields one spelling gives the same key: a read would fill one of them alone.
+void Apart<T, const JsonKeys K>() {
+    for f in T.Fields {
+        for g in T.Fields {
+            const assert(!Before(f.Name, g.Name) || !SameKey(K, f.Name, f.Attribute<DataIdAttribute>()?.Name, g.Name, g.Attribute<DataIdAttribute>()?.Name), "`{T}.{f.Name}` and `{T}.{g.Name}` both read the key `{KeyText<K>(f.Name, f.Attribute<DataIdAttribute>()?.Name)}` under `{K}`")
+        }
+    }
+}
+
+// Whether the first name stands before the second by its bytes, so that two names are compared once.
+bool Before(string one, string other) {
+    a = one.Bytes
+    b = other.Bytes
+    for i in 0..<a.Count {
+        if i >= b.Count || a[i] != b[i] {
+            return i < b.Count && a[i] < b[i]
+        }
+    }
+
+    return a.Count < b.Count
+}
+
+bool SameKey(JsonKeys keys, string one, string? oneGiven, string other, string? otherGiven) {
+    a = (oneGiven ?? one).Bytes
+    b = (otherGiven ?? other).Bytes
+    mut i = 0
+    mut j = 0
+    mut between = false // behind the separator before the letter of `a`, and of `b`
+    mut amid = false
+    while i < a.Count && j < b.Count {
+        left = oneGiven == null ? Spelled(keys, a, i) : int(a[i])
+        right = otherGiven == null ? Spelled(keys, b, j) : int(b[j])
+        separated = left >= 256 && !between
+        parted = right >= 256 && !amid
+        if (separated ? int(Separator(keys)) : left & 255) != (parted ? int(Separator(keys)) : right & 255) {
+            return false
+        }
+
+        between = separated
+        amid = parted
+        i += separated ? 0 : 1
+        j += parted ? 0 : 1
+    }
+
+    return i == a.Count && j == b.Count
+}

@@ -225,7 +225,8 @@ Function | Fail MethodIn(Emit e, Generic g, string id) {
 
     named = "{id}.{Unnumbered(MemberName(f))}"
     held = HeldCases(read, g, named) else { Fail x => Faulty(e, named, x, f.Type) }
-    return f with { Id = named, Type = Resolve(read, held, f.Line), Params = parameters }
+    success = GivenSuccess(read, held)
+    return f with { Id = named, Type = Resolve(read, held, f.Line), Params = parameters, Success = success, Twice = GivenTwice(read, held, f.Line) }
 }
 
 // The type a method's template is one of, on its text: `Pair<A, B>`, or `Box` of one without type parameters.

@@ -1,0 +1,335 @@
+// ---- numbers, and the texts that stand for a value of another type ------------------------------------------------------------------------
+
+// The digits before a number's point, as far as they fit 64 bits, and where they end. A number keeps its text until the type of its field reads it: one
+// with a fraction or an exponent is no whole number, whatever its value is, as .NET's `GetInt64` and serde read it.
+data Digits(ulong Number, bool Fits, int End)
+
+Digits DigitsAt(Bytes all, int from) {
+    mut number = 0uL
+    mut fits = true
+    mut at = from
+    while at < all.Count && IsDigit(all[at]) {
+        digit = ulong(all[at] - 48)
+        // 19 digits always fit, and 20 begin with a 1 where they do
+        if at - from >= 19 && (at - from > 19 || number > 1844674407370955161uL || (number == 1844674407370955161uL && digit > 5uL)) {
+            fits = false
+        } else {
+            number = number * 10uL + digit
+        }
+
+        at += 1
+    }
+
+    return Digits(number, fits, at)
+}
+
+// A whole number from `least` to `most`.
+long | Stop TakeWhole(Reader reader, long least, long most) {
+    start = reader.At
+    negative = reader.Now() == 45
+    digits = Whole(reader, negative)
+    if !digits.Fits || digits.Number > 9223372036854775808uL || (digits.Number == 9223372036854775808uL && !negative) {
+        return reader.WrongAt(JsonKind.DoesNotFit, start)
+    }
+
+    value = digits.Number == 9223372036854775808uL ? long.MinValue : negative ? -long(digits.Number) : long(digits.Number)
+    return value < least || value > most ? reader.WrongAt(JsonKind.DoesNotFit, start) : value
+}
+
+ulong | Stop TakeCount(Reader reader) {
+    start = reader.At
+    negative = reader.Now() == 45
+    digits = Whole(reader, negative)
+    return !digits.Fits || (negative && digits.Number > 0uL) ? reader.WrongAt(JsonKind.DoesNotFit, start) : digits.Number
+}
+
+// The digits of a whole number, behind which the read then stands.
+Digits | Stop Whole(Reader reader, bool negative) {
+    start = reader.At
+    if !negative && !IsDigit(reader.Now()) {
+        return Other(reader)
+    }
+
+    digits = DigitsAt(reader.All, negative ? start + 1 : start)
+    first = negative ? start + 1 : start
+    reader.At = digits.End
+    next = reader.Now()
+    if digits.End == first || (digits.End > first + 1 && reader.All[first] == 48) || next == 46 || next == 101 || next == 69 {
+        // no number of the grammar, which ends before a digit where it has one too many at its start, or one with a fraction or an exponent
+        reader.At = start
+        reader.NumberEnd()
+        return reader.At < digits.End ? reader.Wrong(JsonKind.NotJson) : reader.WrongAt(JsonKind.DoesNotFit, start)
+    }
+
+    return digits
+}
+
+// The text of the number at the read's place, behind which the read then stands.
+string | Stop NumberText(Reader reader) {
+    start = reader.At
+    if reader.Now() != 45 && !IsDigit(reader.Now()) {
+        return Other(reader)
+    }
+
+    reader.NumberEnd()
+    return string.FromUtf8Lossy(reader.All[start..<reader.At])
+}
+
+double | Stop TakeDouble(Reader reader) {
+    start = reader.At
+    all = reader.All
+    first = reader.Now() == 45 ? start + 1 : start
+    mut at = first
+    mut number = 0uL
+    while at < all.Count && IsDigit(all[at]) {
+        number = number *% 10uL +% ulong(all[at] - 48)
+        at += 1
+    }
+
+    mut count = at - first
+    mut power = 0
+    mut right = count == 1 || (count > 1 && all[first] != 48) // a number of the grammar so far
+    if right && at < all.Count && all[at] == 46 {
+        at += 1
+        while at < all.Count && IsDigit(all[at]) {
+            number = number *% 10uL +% ulong(all[at] - 48)
+            at += 1
+            power -= 1
+        }
+
+        right = power < 0
+        count -= power
+    }
+
+    if right && (at == all.Count || (all[at] != 101 && all[at] != 69)) {
+        reader.At = at
+        if count <= 19 && number <= 9007199254740992uL && power >= -22 {
+            // Clinger's fast path: digits of at most 2^53 and a power of ten of at most 10^22 are exact, and so is the one operation on them
+            value = power < 0 ? double(number) / TenTo(-power) : double(number)
+            return first > start ? -value : value
+        }
+
+        // what `double.Parse` reads here is a number of fewer digits than any `double` has places for, or is refused below
+        return Near(reader, string.FromUtf8Lossy(all[start..<at]), start)
+    }
+
+    return Near(reader, NumberText(reader), start)
+}
+
+// The `double` nearest to a number's text, which is none past the largest one.
+double | Stop Near(Reader reader, string text, int start) {
+    value = double.Parse(text) else { ParseError => return reader.WrongAt(JsonKind.DoesNotFit, start) }
+    return value == double.MaxValue * 2.0 || value == double.MaxValue * -2.0 ? reader.WrongAt(JsonKind.DoesNotFit, start) : value
+}
+
+double TenTo(int power) => match power {
+    0 => 1e0
+    1 => 1e1
+    2 => 1e2
+    3 => 1e3
+    4 => 1e4
+    5 => 1e5
+    6 => 1e6
+    7 => 1e7
+    8 => 1e8
+    9 => 1e9
+    10 => 1e10
+    11 => 1e11
+    12 => 1e12
+    13 => 1e13
+    14 => 1e14
+    15 => 1e15
+    16 => 1e16
+    17 => 1e17
+    18 => 1e18
+    19 => 1e19
+    20 => 1e20
+    21 => 1e21
+    else => 1e22
+}
+
+float | Stop TakeFloat(Reader reader) {
+    start = reader.At
+    text = NumberText(reader)
+    value = float.Parse(text) else { ParseError => return reader.WrongAt(JsonKind.DoesNotFit, start) }
+    return double(value) > double(float.MaxValue) || double(value) < -double(float.MaxValue) ? reader.WrongAt(JsonKind.DoesNotFit, start) : value
+}
+
+decimal | Stop TakeDecimal(Reader reader) {
+    start = reader.At
+    text = NumberText(reader)
+    return decimal.Parse(Plain(text) ?? "x") else { ParseError => return reader.WrongAt(JsonKind.DoesNotFit, start) }
+}
+
+// A number's text without its exponent, whose point moves by as many digits; `null` where the exponent is past any that a `decimal` has.
+string? Plain(string text) {
+    bytes = text.Bytes
+    mut end = 0
+    mut point = -1
+    while end < bytes.Count && bytes[end] != 101 && bytes[end] != 69 {
+        point = bytes[end] == 46 ? end : point
+        end += 1
+    }
+
+    if end == bytes.Count {
+        return text
+    }
+
+    negative = bytes[0] == 45
+    first = negative ? 1 : 0
+    down = bytes[end + 1] == 45
+    exponent = DigitsAt(bytes, end + (down || bytes[end + 1] == 43 ? 2 : 1))
+    mut into = TextBuilder()
+    mut count = 0
+    for i in first..<end {
+        if bytes[i] != 46 {
+            into.Append(int(bytes[i]) - 48)
+            count += 1
+        }
+    }
+
+    digits = into.ToString()
+    if digits.Replace("0", "") == "" {
+        return "0"
+    }
+
+    if !exponent.Fits || exponent.Number > 64uL {
+        return null
+    }
+
+    whole = (point < 0 ? count : point - first) + (down ? -int(exponent.Number) : int(exponent.Number))
+    sign = negative ? "-" : ""
+    if whole <= 0 {
+        return "{sign}0.{Zeros(-whole)}{digits}"
+    }
+
+    return whole >= count ? "{sign}{digits}{Zeros(whole - count)}" : "{sign}{digits.Substring(0, whole)}.{digits.Substring(whole, count - whole)}"
+}
+
+string Zeros(int count) {
+    mut into = TextBuilder()
+    into.Append('0', count)
+    return into.ToString()
+}
+
+// A `duration`, a count of seconds: its whole nanoseconds. What is less than one is dropped, as in the seconds of a time (T46), so that a `double`'s text
+// of 17 digits is read too.
+long | Stop TakeNanoseconds(Reader reader) {
+    start = reader.At
+    text = NumberText(reader)
+    value = decimal.Parse(Plain(text) ?? "x") else { ParseError => return reader.WrongAt(JsonKind.DoesNotFit, start) }
+    if value > 9223372036.854775807m || value < -9223372036.854775808m {
+        return reader.WrongAt(JsonKind.DoesNotFit, start)
+    }
+
+    return long(value * 1000000000m)
+}
+
+// A time, the text that it prints as or another of RFC 3339 (T46): one with no offset names no instant.
+timestamp | Stop TakeTime(Reader reader) {
+    start = reader.At
+    if reader.Now() != 34 {
+        return Other(reader)
+    }
+
+    return timestamp.Parse(reader.String()) else { ParseError => return reader.WrongAt(JsonKind.DoesNotFit, start) }
+}
+
+longtimestamp | Stop TakeWideTime(Reader reader) {
+    start = reader.At
+    if reader.Now() != 34 {
+        return Other(reader)
+    }
+
+    return longtimestamp.Parse(reader.String()) else { ParseError => return reader.WrongAt(JsonKind.DoesNotFit, start) }
+}
+
+char | Stop TakeChar(Reader reader) {
+    start = reader.At
+    if reader.Now() != 34 {
+        return Other(reader)
+    }
+
+    text = reader.String()
+    mut count = 0
+    mut held = 'a'
+    for c in text.Chars {
+        held = c
+        count += 1
+    }
+
+    return count == 1 ? held : reader.WrongAt(JsonKind.DoesNotFit, start)
+}
+
+Uuid | Stop TakeUuid(Reader reader) {
+    start = reader.At
+    if reader.Now() != 34 {
+        return Other(reader)
+    }
+
+    text = reader.String()
+    return Uuid.Parse(text) else { ParseError => return reader.WrongAt(JsonKind.DoesNotFit, start) }
+}
+
+// ---- bytes, which a document holds as base64 (RFC 4648, section 4)
+
+Bytes | Stop TakeBase64(Reader reader) {
+    start = reader.At
+    if reader.Now() != 34 {
+        return Other(reader)
+    }
+
+    text = reader.String().Bytes
+    mut bytes = Bytes()
+    if text.Count % 4 != 0 {
+        return reader.WrongAt(JsonKind.DoesNotFit, start)
+    }
+
+    mut i = 0
+    while i < text.Count {
+        pad = i + 4 == text.Count && text[i + 3] == 61 ? (text[i + 2] == 61 ? 2 : 1) : 0
+        a = Sextet(text[i])
+        b = Sextet(text[i + 1])
+        c = pad == 2 ? 0 : Sextet(text[i + 2])
+        d = pad > 0 ? 0 : Sextet(text[i + 3])
+        // the bits that a padded end does not use are 0, as RFC 4648 has an encoder write them
+        if a < 0 || b < 0 || c < 0 || d < 0 || (pad == 2 && (b & 15) != 0) || (pad == 1 && (c & 3) != 0) {
+            return reader.WrongAt(JsonKind.DoesNotFit, start)
+        }
+
+        bits = a << 18 | b << 12 | c << 6 | d
+        bytes.Add(byte(bits >> 16))
+        if pad < 2 {
+            bytes.Add(byte(bits >> 8 & 255))
+        }
+
+        if pad < 1 {
+            bytes.Add(byte(bits & 255))
+        }
+
+        i += 4
+    }
+
+    return bytes
+}
+
+int Sextet(byte b) => IsCapital(b) ? int(b) - 65 : IsSmall(b) ? int(b) - 71 : IsDigit(b) ? int(b) + 4 : b == 43 ? 62 : b == 47 ? 63 : -1
+
+char Letter64(int sextet) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".Chars[sextet]
+
+void PutBase64(mut TextBuilder into, Bytes bytes) {
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    into.Append('"')
+    mut i = 0
+    while i < bytes.Count {
+        rest = bytes.Count - i
+        bits = int(bytes[i]) << 16 | (rest > 1 ? int(bytes[i + 1]) << 8 : 0) | (rest > 2 ? int(bytes[i + 2]) : 0)
+        into.Append(letters.Substring(bits >> 18, 1))
+        into.Append(letters.Substring(bits >> 12 & 63, 1))
+        into.Append(rest > 1 ? letters.Substring(bits >> 6 & 63, 1) : "=")
+        into.Append(rest > 2 ? letters.Substring(bits & 63, 1) : "=")
+        i += 3
+    }
+
+    into.Append('"')
+}

@@ -1,0 +1,17 @@
+// expect: error const-assert-failed at 17
+// rules: T37
+
+// what a function does counts where the run of it comes there: `Half(6)` prints nothing, and `Half(7)` would print
+int Half(int n) {
+    if n % 2 == 1 {
+        print("{n} has no half")
+        return n / 2
+    }
+
+    return n / 2
+}
+
+const assert(Half(6) == 3, "half of 6 is {Half(6)}")
+print(Half(7))
+
+const assert(Half(7) == 3, "half of 7 is 3")

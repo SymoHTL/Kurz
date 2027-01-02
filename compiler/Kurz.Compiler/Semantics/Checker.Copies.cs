@@ -10,7 +10,7 @@ namespace Kurz.Compiler.Semantics;
 public sealed partial class Checker
 {
     /// <summary>The members of a type parameter that read its type (T33; section 4, the parts assumed).</summary>
-    private static bool IsTypeMember(string member) => member is "Kind" or "Fields" or "Make" or "Values" or "Item" or "Key" or "Value" or "Inner" or "Cases";
+    private static bool IsTypeMember(string member) => member is "Kind" or "IsFlags" or "Fields" or "Make" or "Values" or "Item" or "Key" or "Value" or "Inner" or "Cases";
 
     /// <summary>The deepest chain of copies, each made by a call in the one before, that a build reads.</summary>
     private const int CopyDepth = 64;
@@ -58,13 +58,14 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// T33: a pass of a loop over <c>T.Fields</c> or <c>T.Cases</c> in a copy: the name the loop gives a field, the data type it walks, the field, and the
-    /// field's type there. Of a loop over a union's cases it walks no data type, and the field is the case, by its type's name (<see cref="CasesOf"/>).
+    /// T33: a pass of a loop over <c>T.Fields</c>, <c>T.Cases</c> or <c>T.Values</c> in a copy: the name the loop gives a field, the data type it walks, the field, and the
+    /// field's type there. Of a loop over a union's cases it walks no data type, and the field is the case, by its type's name (<see cref="CasesOf"/>); of one over
+    /// the values of an <c>enum</c> or a flags type the field is the value, by its name, and <paramref name="At"/> its place among them, -1 in any other pass.
     /// </summary>
-    private sealed record FieldPass(string Variable, string TypeName, DataType? Walked, FieldSymbol Field, KurzType Type)
+    private sealed record FieldPass(string Variable, string TypeName, DataType? Walked, FieldSymbol Field, KurzType Type, int At = -1)
     {
         /// <summary>What the pass is of, by the word a message takes.</summary>
-        public string Kind => Walked is null ? "case" : "field";
+        public string Kind => At >= 0 ? "value" : Walked is null ? "case" : "field";
         /// <summary><c>f.InConstructor</c>: the primary constructor takes the field, one the type inherits among them (D7), and its body does not compute it (D16).</summary>
         public bool InConstructor => Field.Body is null;
 
@@ -114,6 +115,9 @@ public sealed partial class Checker
     /// <summary>T34: the type <c>f.Type</c> stands for on a function's text, for the variable of each loop over <c>T.Fields</c> there.</summary>
     private readonly Dictionary<VariableSymbol, KurzType> textFieldTypes = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>T34: the type of <c>v.Value</c> of a loop over <c>T.Values</c> on a function's text, the type parameter itself.</summary>
+    private readonly Dictionary<VariableSymbol, KurzType> textValueTypes = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>T34: the calls of the text it refused, at which the chain of copies stops, so that the bound of T33 does not report the cycle a second time.</summary>
     private readonly HashSet<Expression> refusedCalls = new(ReferenceEqualityComparer.Instance);
 
@@ -122,6 +126,9 @@ public sealed partial class Checker
 
     /// <summary>What a copy reported, so that a fault of the function's text is reported once and not once for each copy.</summary>
     private readonly HashSet<(string? Id, int Line, string Message)> copyReported = [];
+
+    /// <summary>H8, T33: the calls of a program that gave generic code a type with a secret, and were refused (<see cref="SecretInCopy"/>).</summary>
+    private readonly HashSet<Copy> secretSaid = [];
 
     /// <summary>The function whose body the checker reads, null in the top-level code.</summary>
     private FunctionSymbol? checking;
@@ -169,14 +176,18 @@ public sealed partial class Checker
         return null;
     }
 
-    /// <summary><c>T.Kind</c> in a copy: the value of <c>TypeKind</c> for the type the copy binds to <c>T</c>, a constant.</summary>
+    /// <summary><c>T.Kind</c> in a copy: the value of <c>TypeKind</c> for the type the copy binds to <c>T</c>, a constant; and <c>T.IsFlags</c>, whether that is a flags type, which has the kind of an <c>enum</c>.</summary>
     private Typed? KindOfCopy(string name, string member, int line)
     {
-        if (member != "Kind" || TypeParameter(name) is not null || BoundType(name) is not { } bound)
+        if (member is not ("Kind" or "IsFlags") || TypeParameter(name) is not null || BoundType(name) is not { } bound)
         {
             return null;
         }
 
+        if (member == "IsFlags")
+        {
+            return Types.IsError(bound) ? Typed.Error : new Typed(Types.Bool, new BoolConstant(bound is FlagsType));
+        }
         if (HasNoKind(name, member, bound, line))
         {
             return Typed.Error;
@@ -258,7 +269,7 @@ public sealed partial class Checker
     {
         if (!readers.Contains(f))
         {
-            CheckBody(f);
+            ReadBody(f, () => CheckBody(f));
             return;
         }
 
@@ -331,9 +342,9 @@ public sealed partial class Checker
         checking = null;
     }
 
-    /// <summary>A loop over <c>T.Fields</c> or <c>T.Cases</c> of a type parameter, as the text of a generic function writes it.</summary>
+    /// <summary>A loop over <c>T.Fields</c>, <c>T.Cases</c> or <c>T.Values</c> of a type parameter, as the text of a generic function writes it.</summary>
     private bool WalksFieldsOfTypeParameter(ForInStatement f) =>
-        Unwrap(f.Collection) is MemberAccess { Target: NameExpression n, Member: "Fields" or "Cases", Conditional: false } && TypeParameter(n.Name) is not null;
+        Unwrap(f.Collection) is MemberAccess { Target: NameExpression n, Member: var member, Conditional: false } && IsWalked(member) && TypeParameter(n.Name) is not null;
 
     /// <summary> T34: <c>f.Type</c> of a loop over <c>T.Fields</c> on a function's text, a type of its own that is no type parameter of the
     /// function, so that a type argument that holds it beside one holds that one and grows by it, and the field's type alone takes no part.
@@ -342,6 +353,11 @@ public sealed partial class Checker
     {
         if (frame.Scope is { } scope && scope.Variables.TryGetValue(f.Variable, out var variable))
         {
+            if (Unwrap(f.Collection) is MemberAccess { Target: NameExpression { Name: var name }, Member: "Values" })
+            {
+                textValueTypes[variable] = new TypeParameterType(TypeParameter(name)!);
+                return;
+            }
             textFieldTypes[variable] = new TypeParameterType(new TypeParameterSymbol($"{f.Variable}.Type", f.VariableLine));
         }
     }
@@ -365,7 +381,8 @@ public sealed partial class Checker
 
     /// <summary>T34: <c>f.Default</c> of a loop over <c>T.Fields</c> on a function's text, a value of the field's type as <c>f.Get(value)</c> is there (<see cref="FieldGetOfText"/>); null for any other member.</summary>
     private Typed? DefaultOfText(MemberAccess m) =>
-        m is { Target: NameExpression n, Member: "Default", Conditional: false } && Lookup(n.Name, capture: false).Variable is { } variable && textFieldTypes.TryGetValue(variable, out var onText)
+        m is { Target: NameExpression n, Member: "Default" or "Value", Conditional: false } && Lookup(n.Name, capture: false).Variable is { } variable
+            && (m.Member == "Default" ? textFieldTypes : textValueTypes).TryGetValue(variable, out var onText)
             ? new Typed(onText)
             : null;
 
@@ -376,12 +393,12 @@ public sealed partial class Checker
     private bool KindOfTypeParameter(Expression subject) =>
         Unwrap(subject) is MemberAccess { Target: NameExpression n, Member: "Kind", Conditional: false } && TypeParameter(n.Name) is not null;
 
-    /// <summary>T34: whether a function's text reads the fields or the cases of one of its type parameters, where alone the walk reads a call of a function that reads its type.</summary>
+    /// <summary>T34: whether a function's text walks the parts of one of its type parameters, where alone the walk reads a call of a function that reads its type.</summary>
     private static bool ReadsFields(FunctionSymbol f)
     {
         var names = f.TypeParameters.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         var reads = false;
-        SyntaxCopy.Walk(f.Declaration!, e => reads |= e is MemberAccess { Target: NameExpression n, Member: "Fields" or "Cases" } && names.Contains(n.Name));
+        SyntaxCopy.Walk(f.Declaration!, e => reads |= e is MemberAccess { Target: NameExpression n, Member: var member } && IsWalked(member) && names.Contains(n.Name));
         return reads;
     }
 
@@ -427,7 +444,8 @@ public sealed partial class Checker
             if (f.Owner is { IsGeneric: true } owner)
             {
                 // T19, T33: a copy of it would stand in each instance of the class, whose body the checker reads once
-                NotSupported(f.Line, $"a method of the generic {(owner.IsActor ? "actor" : "class")} `{owner.Name}` that reads a type parameter of its own (section 4, T19, T33)");
+                var does = f.TypeParameters.Any(p => p.Constant is not null) ? "takes a constant among its type arguments (section 4, T19, T35)" : "reads a type parameter of its own (section 4, T19, T33)";
+                NotSupported(f.Line, $"a method of the generic {(owner.IsActor ? "actor" : "class")} `{owner.Name}` that {does}");
             }
 
             if (f.DataOwner?.TextMethod is { } text && ReferenceEquals(text.Real, f))
@@ -665,6 +683,7 @@ public sealed partial class Checker
     {
         var (savedFrame, savedChecking) = (frame, checking);
         checking = copy.Symbol;
+        bodies[copy.Symbol] = BodyState.Reading;
         var start = genericCalls.Count;
         CheckDefaultsOf(copy);
         Push();
@@ -673,7 +692,9 @@ public sealed partial class Checker
             CheckBodyOf(copy.Symbol);
         }
 
-        foreach (var d in Pop(commit: false))
+        var found = Pop(commit: false);
+        bodies[copy.Symbol] = found.Any(d => d.IsError || d.IsNotSupported) ? BodyState.Faulty : BodyState.Read;
+        foreach (var d in found)
         {
             ReportOnce(OfLibraryPart(d.Line) ? d with { Line = copy.Outermost.Origin.Line, Message = $"`{copy.Outermost.Symbol.FullName}`: {d.Message}" } : d); // H15: no line of the program has it
         }
@@ -736,12 +757,12 @@ public sealed partial class Checker
     /// <c>string</c> there, <c>f.Type</c> the field's type, <c>f.HasDefault</c> and <c>f.InConstructor</c> constants that exclude code
     /// (<see cref="Decided"/>) and <c>f.Default</c> the field's default value. Where the copy binds a type of another kind, the loop is
     /// <c>kind-not-read</c> (section 4, assumed). A <c>break</c> and a <c>continue</c> of the loop are
-    /// <c>not supported</c>. <c>for c in T.Cases</c> is unrolled so for each case of a union (<see cref="CasesOf"/>). False where the loop walks
-    /// neither of a copy.
+    /// <c>not supported</c>. <c>for c in T.Cases</c> is unrolled so for each case of a union (<see cref="CasesOf"/>), and <c>for v in T.Values</c> for each
+    /// value of an <c>enum</c> and each name of a flags type (<see cref="ValuesOf"/>). False where the loop walks none of these of a copy.
     /// </summary>
     private bool CheckFieldsLoop(ForInStatement f)
     {
-        if (Unwrap(f.Collection) is not MemberAccess { Target: NameExpression n, Member: ("Fields" or "Cases") and var member, Conditional: false }
+        if (Unwrap(f.Collection) is not MemberAccess { Target: NameExpression n, Member: var member, Conditional: false } || !IsWalked(member)
             || Lookup(n.Name).Variable is not null || BoundType(n.Name) is not { } bound || CurrentCopy() is not { } copy)
         {
             return false;
@@ -749,7 +770,7 @@ public sealed partial class Checker
 
         if (f.Second is not null)
         {
-            Report(ErrorIds.TypeMismatch, f.Collection.Line, $"two names walk the entries of a map, not the {(member == "Fields" ? "fields" : "cases")} of `{n.Name}` (C6, T33)");
+            Report(ErrorIds.TypeMismatch, f.Collection.Line, $"two names walk the entries of a map, not the {member.ToLowerInvariant()} of `{n.Name}` (C6, T33)");
             CountNamesRead(f.Body);
             return true;
         }
@@ -1081,10 +1102,16 @@ public sealed partial class Checker
     /// <summary>The variable's pass where it is the variable of a loop over <c>T.Fields</c>: <c>f.Name</c> and <c>f.Type</c> in a lambda capture no <c>f</c>, which holds no value.</summary>
     private FieldPass? PassOf(string name) => Lookup(name, capture: false).Variable is { } v && passVariables.TryGetValue(v, out var pass) ? pass : null;
 
-    /// <summary><c>f</c> of a loop over <c>T.Fields</c> or <c>T.Cases</c> where it stands as a value, or with a member or a call it does not have: <c>syntax</c> (section 4, assumed).</summary>
+    /// <summary><c>f</c> of a loop over <c>T.Fields</c>, <c>T.Cases</c> or <c>T.Values</c> where it stands as a value, or with a member or a call it does not have: <c>syntax</c> (section 4, assumed).</summary>
     private Typed FieldVariableAsValue(FieldPass pass, int line)
     {
         var f = pass.Variable;
+        if (pass.At >= 0)
+        {
+            Report(ErrorIds.Syntax, line, $"`{f}` walks the values of `{pass.TypeName}`, and stands only in `{f}.Name`, `{f}.Value`, `{f}.Number`, `{f}.Has<A>()` and `{f}.Attribute<A>()` (T33)");
+            return Typed.Error;
+        }
+
         if (pass.Walked is null)
         {
             Report(ErrorIds.Syntax, line, $"`{f}` walks the cases of `{pass.TypeName}`, and stands only in `{f}.Name`, `{f}.Type` as a type, `{f}.Has<A>()`, `{f}.Attribute<A>()` and `{f}.Is<V>()` (T33)");
@@ -1102,12 +1129,16 @@ public sealed partial class Checker
     /// </summary>
     private Typed? PassMember(MemberAccess m)
     {
-        if (m is not { Target: NameExpression n, Member: "Name" or "HasDefault" or "InConstructor" or "Default", Conditional: false } || PassOf(n.Name) is not { } pass
-            || (pass.Walked is null && m.Member != "Name"))
+        if (m is not { Target: NameExpression n, Member: "Name" or "HasDefault" or "InConstructor" or "Default" or "Value" or "Number", Conditional: false } || PassOf(n.Name) is not { } pass
+            || (m.Member != "Name" && (m.Member is "Value" or "Number" ? pass.At < 0 : pass.Walked is null)))
         {
             return null;
         }
 
+        if (m.Member is "Value" or "Number")
+        {
+            return ValueMember(pass, m);
+        }
         if (m.Member == "Default")
         {
             var f = pass.Variable;
@@ -1130,6 +1161,10 @@ public sealed partial class Checker
             return null;
         }
 
+        if (asked.Member == "Is" && pass.At >= 0)
+        {
+            return FieldVariableAsValue(pass, c.Line); // a value has no type of its own to ask for
+        }
         if (c.TypeArguments.Count != 1 || c.Arguments.Count > 0)
         {
             Report(ErrorIds.Syntax, c.Line, asked.Member == "Is"
@@ -1154,12 +1189,14 @@ public sealed partial class Checker
 
     /// <summary>
     /// D25, T33: <c>T.Fields.Count(f => ...)</c> in a copy, a constant <c>int</c>: how many of the fields a loop over <c>T.Fields</c> walks the
-    /// condition holds for, which each field's pass knows while the program compiles; the same of <c>T.Cases</c>. Null where the call is none of these.
+    /// condition holds for, which each field's pass knows while the program compiles; the same of <c>T.Cases</c> and <c>T.Values</c>. Null where the call is none of these.
     /// </summary>
-    private Typed? CheckFieldsCount(CallExpression c)
+    private Typed? CheckFieldsCount(CallExpression c) => WhileCompiling(() => CountFields(c));
+
+    private Typed? CountFields(CallExpression c)
     {
-        if (c.Callee is not MemberAccess { Target: MemberAccess { Target: NameExpression n, Member: ("Fields" or "Cases") and var member, Conditional: false }, Member: "Count", Conditional: false }
-            || Lookup(n.Name).Variable is not null || BoundType(n.Name) is not { } bound || CurrentCopy() is not { } copy)
+        if (c.Callee is not MemberAccess { Target: MemberAccess { Target: NameExpression n, Member: var member, Conditional: false }, Member: "Count", Conditional: false } || !IsWalked(member)
+            || Lookup(n.Name, capture: false).Variable is not null || BoundType(n.Name) is not { } bound || CurrentCopy() is not { } copy)
         {
             return null;
         }
@@ -1167,7 +1204,7 @@ public sealed partial class Checker
         if (c.TypeArguments.Count != 0
             || c.Arguments is not [{ Name: null, Mut: false, Value: LambdaExpression { Parameters: [{ Mut: false, Type: null } parameter], ExpressionBody: { } body } }])
         {
-            Report(ErrorIds.Syntax, c.Line, $"`{n.Name}.{member}.Count` takes one lambda of one parameter with no type, whose body is a condition, `{n.Name}.{member}.Count({(member == "Fields" ? "f" : "c")} => ...)` (T33)");
+            Report(ErrorIds.Syntax, c.Line, $"`{n.Name}.{member}.Count` takes one lambda of one parameter with no type, whose body is a condition, `{n.Name}.{member}.Count({member switch { "Fields" => "f", "Cases" => "c", _ => "v" }} => ...)` (T33)");
             return Typed.Error;
         }
 
@@ -1192,9 +1229,10 @@ public sealed partial class Checker
                 return Typed.Error; // said at the first field, and the same for the next
             }
 
-            if (holds.Constant is not BoolConstant known)
+            var whole = $"the condition of `{n.Name}.{member}.Count`";
+            if ((holds.Constant ?? Evaluated(condition, whole, body.Line, () =>
+                NotSupported(body.Line, $"a condition of `{n.Name}.{member}.Count` that the build does not know while the program compiles (T33)"))?.Constant) is not BoolConstant known)
             {
-                NotSupported(body.Line, $"a condition of `{n.Name}.{member}.Count` that the build does not know while the program compiles (T33)");
                 return Typed.Error;
             }
 
@@ -1252,7 +1290,7 @@ public sealed partial class Checker
         var dot = n.Name.IndexOf('.');
         if (n.Name[(dot + 1)..] == "Type" && n.TypeArguments.Count == 0 && PassOf(n.Name[..dot]) is { } pass)
         {
-            return pass.Type;
+            return pass.At < 0 ? pass.Type : FieldVariableAsValue(pass, n.Line).Type; // a value's type is the copy's, `T`
         }
 
         if (n.Name[(dot + 1)..] == "Type" && n.TypeArguments.Count == 0 && Lookup(n.Name[..dot], capture: false).Variable is { } v

@@ -637,7 +637,7 @@ public sealed class CommandTests : IDisposable
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.", "std.HashStart.", "std.HashWord.", "std.HashEnd.",
             "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
             "rt.common.DecimalAdd.", "rt.common.DecimalMultiply.", "rt.common.DecimalDivide.", "rt.common.DecimalRemainder.", "rt.common.DecimalCompare.",
-            "rt.common.DecimalFromDouble.", "rt.common.DecimalToDouble.", "rt.common.DecimalTruncate.", "rt.common.TextOfDecimal.", "rt.common.FormatDecimal.", "std.ParseDecimal.",
+            "rt.common.DecimalFromDouble.", "rt.common.DecimalToDouble.", "rt.common.DecimalTruncate.", "rt.common.TextOfDecimal.", "std.ParseTimestamp.", "rt.common.FormatDecimal.", "std.ParseDecimal.",
             "rt.sys.Now.", "rt.sys.Cores.", "rt.sys.CurrentDirectory.", "rt.sys.ProcessPath.", "std.PathFolder.", "std.PathName.", "std.PathExtension.", "std.PathCombined.", "rt.common.TextOfTimestamp.", "rt.common.Throw.", "rt.common.LogEnabled.", "rt.common.LogQuoted.", "rt.common.LogLine.",
             "rt.common.LayoutWritten.", "rt.common.LayoutRead.", "std.MapSized.",
         }.Concat(Hashes).Concat(Mathematics))
@@ -797,7 +797,7 @@ public sealed class CommandTests : IDisposable
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.", "std.HashStart.", "std.HashWord.", "std.HashEnd.",
             "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
             "rt.common.DecimalAdd.", "rt.common.DecimalMultiply.", "rt.common.DecimalDivide.", "rt.common.DecimalRemainder.", "rt.common.DecimalCompare.",
-            "rt.common.DecimalFromDouble.", "rt.common.DecimalToDouble.", "rt.common.DecimalTruncate.", "rt.common.TextOfDecimal.", "rt.common.FormatDecimal.", "std.ParseDecimal.",
+            "rt.common.DecimalFromDouble.", "rt.common.DecimalToDouble.", "rt.common.DecimalTruncate.", "rt.common.TextOfDecimal.", "std.ParseTimestamp.", "rt.common.FormatDecimal.", "std.ParseDecimal.",
             "rt.sys.Now.", "rt.sys.Cores.", "rt.sys.CurrentDirectory.", "rt.sys.ProcessPath.", "std.PathFolder.", "std.PathName.", "std.PathExtension.", "std.PathCombined.", "rt.common.TextOfTimestamp.", "rt.common.Throw.", "rt.common.CopyWeak.", "rt.common.PerFind.", "rt.common.PerStarted.",
             "rt.common.PerBuilt.", "rt.common.Thrown.", "rt.common.Decide.", "rt.common.Escalates.", "rt.common.TextAt.", "rt.common.ChainText.",
             "rt.common.InputChar.", "rt.common.InputDecimal.", "rt.common.InputDrawn.", "rt.common.InputDuration.", "rt.common.InputEnter.", "rt.common.InputEntries.", "rt.common.InputEntry.", "rt.common.InputLeave.",

@@ -31,6 +31,57 @@ test "a call gives a constant type parameter a literal, a value of its enum or t
     check(Writes(Takes("int", "print(N)", "F<4>()\nF<5>()"), "F<4>") && Writes(Takes("int", "print(N)", "F<4>()\nF<5>()"), "F<5>"))
 }
 
+test "a function that reads its type may have a limit and a constant (T19, T33, T35)" {
+    held = "string Told<K: Key, const int N>(K key) \{\n    text = match K.Kind \{\n        TypeKind.String => \"text\"\n        else => \"other\"\n    }\n    return \"\{text} \{N + 1}\"\n}\n"
+    check(Verdict("{held}print(Told<string, 2>(\"a\"))\nprint(Told<int, 3>(5))\n") == "ok true")
+    check(Verdict("{held.Replace("int N", "int Size").Replace("N + 1", "Size * 2 - 1")}print(Told<string, 2>(\"a\"))\n") == "ok true")
+    check(Verdict("{held}print(Told<(int) => int, 2>(x => x))\n") == "8 type-mismatch")
+    check(Verdict("{held.Replace("N + 1", "N + 1}\{key.Size")}print(Told<string, 2>(\"a\"))\n") == "6 unknown-name")
+}
+
+test "a function with a limit that reads its type shows a value of it by the text of the copy's type (T19, T33, A4)" {
+    held = "string Told<K: Key>(K key, K? last) \{\n    match K.Kind \{\n        TypeKind.Int => return \"\{key}\"\n        else => \{\n            print(key)\n            return \"\{[key]} \{last}\{string.Join(\"-\", [key])}\"\n        }\n    }\n}\n"
+    check(Verdict("{held}print(Told(5, null))\nprint(Told(\"a\", null))\n") == "ok true")
+    check(Verdict("{held.Replace("print(key)", "print(key.Size)")}print(Told(\"a\", null))\n") == "5 unknown-name")
+
+    limited = "int One<K: Key>(K key) => 1\nclass Plain() \{\n}\nstring Shown<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => return \"\{One(1)}\"\n        else => return \"\{value}\"\n    }\n}\n"
+    check(Verdict("{limited}print(Shown(4))\nprint(Shown(\"a\"))\n") == "ok true")
+    check(Verdict("{limited}print(Shown(Plain()))\n") == "7 no-text")
+    check(Verdict("{limited}print(Shown(Secret(4)))\n") == "7 secret-logged")
+}
+
+test "a function with a limit that reads its type uses a value of it as the kind it asked for (T19, T33)" {
+    for said in ["v ? 1 : 2", "v && v ? 1 : 2", "match v \{\n        true => 1\n        false => 2\n    }"] {
+        check(Verdict("int F<T: Key>(T v) => match T.Kind \{\n    TypeKind.Bool => {said}\n    else => 3\n}\nprint(F(true) + F(4))\n") == "ok true")
+        check(Verdict("int F<T: Key>(T v) => match T.Kind \{\n    TypeKind.Int => {said}\n    else => 3\n}\nprint(F(true) + F(4))\n") == (said.StartsWith("match") ? "3 not supported" : "2 not supported"))
+    }
+
+    check(Verdict("int F<T: Key>(T v) => match T.Kind \{\n    TypeKind.List => int(v[0])\n    TypeKind.Int => int(double(v))\n    else => 3\n}\nprint(F([4]) + F(4))\n") == "ok true")
+    sized = "int Sized<V: Key>(V v) => 1\nint F<T>(T v) => match T.Kind \{\n    TypeKind.Nullable => "
+    for said in ["v == null ? Sized(4) : 2", "match v \{\n        null => 1\n        T.Inner x => Sized(5)\n    }"] {
+        check(Verdict("{sized}{said}\n    else => 3\n}\nint? none = null\nprint(F(none) + F(4))\n") == "ok true")
+    }
+
+    check(Verdict("{sized}v == null ? Sized(4) : 2\n    TypeKind.Int => v == null ? 1 : 2\n    else => 3\n}\nprint(F(4))\n").StartsWith("4 "))
+}
+
+test "`null`, `[]` and a literal where a `T` stands are of the type the copy binds, in a function with a limit that reads its type (N6, M11, T19, T33)" {
+    head = "int Sized<V: Key>(V v) => 1\ndata Pair<T>(T Value, int N)\nPair<T> F<T>(T other) => match T.Kind \{\n    TypeKind."
+    for said in ["Nullable => Pair<T>(null, Sized(1))", "List => Pair<T>([], Sized(1))", "Byte => Pair<T>(4, Sized(1))"] {
+        check(Verdict("{head}{said}\n    else => Pair<T>(other, 3)\n}\nint? some = 4\nprint(F(some).N + F([4]).N + F(byte(5)).N + F(\"a\").N)\n") == "ok true")
+    }
+
+    for said in ["null", "[]", "300"] {
+        check(Verdict("{head}Byte => Pair<T>({said}, Sized(1))\n    else => Pair<T>(other, 3)\n}\nprint(F(byte(5)).N)\n").StartsWith("4 "))
+    }
+}
+
+test "a function that hands its type on to one with a constant left to its default is read in its copies, as where the call writes it (T33, T35)" {
+    for given in ["T", "T, M.B"] {
+        check(Verdict("enum M \{ A, B }\nT Same<T, const M N = M.A>(T x) => x\nstring Told<T>(T x) \{\n    held = Same<{given}>(x)\n    return \"\{held}\"\n}\nprint(Told(5))\n") == "ok true")
+    }
+}
+
 test "a constant of another type, a type and a constant in the other's place are errors at the call (T35, T1)" {
     check(Verdict(Takes("int", "print(N)", "F<true>()")) == "5 type-mismatch")
     check(Verdict(Takes("int", "print(N)", "F<string>()")) == "5 type-mismatch")
@@ -124,6 +175,16 @@ test "a `const assert` holds or stops the build at its line, or at the call outs
     check(Verdict("void F<T>(T x) \{\n    const assert((1 + 1) * 2 > 0, \"a\")\n    print(\"\{T}\")\n}\nF(1)\n") == "3 unknown-name")
 }
 
+test "the run of a function knows the types that its body alone names: a generic `data` type, a class and a union (T33, T37)" {
+    types = "data A(int X)\ndata Pair<T>(T Value, int N)\nclass Kept<T>(T Value) \{\n}\n"
+    fields = "{types}int Fields<W>() => W.Fields.Count(f => f.Is<A>() || f.Is<int>())\nint Deep<T>(int left) => left == 0 ? Fields<Pair<Pair<T>>>() + Fields<Pair<T>>() : Deep<T>(left - 1)\n"
+    check(Verdict("{fields}const assert(Deep<A>(3) == 3 && Deep<string>(0) == 2, \"x\")\nprint(1)\n") == "ok true")
+    check(Verdict("{fields}const assert(Deep<A>(3) == 2, \"x\")\nprint(1)\n") == "7 const-assert-failed")
+
+    kinds = "{types}bool IsUnion<W>() => W.Kind == TypeKind.Union\nbool IsClass<W>() => W.Kind == TypeKind.Class\nint Of<T>() => IsUnion<T | bool>() ? (IsClass<Kept<T>>() ? 1 : 2) : 3\n"
+    check(Verdict("{kinds}const assert(Of<A>() == 1, \"x\")\nprint(1)\n") == "ok true")
+}
+
 test "no path goes on after a `const assert` that is false (T37, F3)" {
     size = "int Size<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => return 4\n        else => const assert(false, \"\{T} has no size\")\n    }\n}\n"
     check(Verdict("{size}print(Size(1))\n") == "ok true")
@@ -147,10 +208,13 @@ test "no path goes on after a `const assert` that is false (T37, F3)" {
     check(Verdict("data Fault(string Why)\nvoid | Fault Save() => Fault(\"disk\")\nSave() else \{\n    Fault f => const assert(false, \"no\")\n}\n") == "4 const-assert-failed")
 }
 
-test "a `const assert` on a variable, with a call, or without its text is an error, and its words are names elsewhere (T37)" {
+test "a `const assert` on a variable, on a value no build knows, or without its text is an error, and its words are names elsewhere (T37)" {
     check(Verdict("n = 3\nconst assert(n == 3, \"a\")\n") == "2 const-assert-failed")
     check(Verdict("n = 3\nconst assert(true, \"a\{n}\")\n") == "2 const-assert-failed")
-    check(Verdict("int F() => 1\nconst assert(F() == 1, \"a\")\n") == "2 not supported")
+    check(Verdict("int F() => 1\nconst assert(F() == 1, \"a\")\n") == "ok true")
+    check(Verdict("int F() \{\n    print(1)\n    return 1\n}\nconst assert(F() == 1, \"a\")\n") == "5 const-assert-failed")
+    check(Verdict("const assert(int.MaxValue > 0 && long.MinValue < int.MinValue && byte.MaxValue == 255, \"a\")\n") == "ok true")
+    check(Verdict("const assert(int.MaxValue < 0, \"a\")\n") == "1 const-assert-failed")
     check(Verdict("const assert(1, \"a\")\n") == "1 type-mismatch")
     check(Verdict("const assert(true)\n") == "1 syntax")
     check(Verdict("const assert(true, 3)\n") == "1 syntax")

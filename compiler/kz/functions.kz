@@ -39,6 +39,7 @@ void | Fail EmitFunction(Emit e, Function f) {
 
     EntersFunction(e, f)
     e.Returns = f.Type
+    e.Succeeds = f.Success
     e.Depth = 0
     StatesInSight(e)
     if e.InTest {
@@ -1211,7 +1212,7 @@ void | Fail EmitRun(Emit e, Run r, int line) {
     e.Whole = WholeCall(e, r.Target)
     whole = EmitCall(e, r.Target)
     e.Whole = false
-    LoneGives(e, whole.Type)
+    LoneGives(e, whole)
     v = Unwrap(e, whole, r.Target.Line)
     if v.Type == NoType() {
         return Unsupported(r.Line, "a call with no type")
@@ -1597,7 +1598,7 @@ void Settle(Emit e) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Sites, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.LastTag, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, Map<string, string>(), e.Vars, e.VarAt, e.FunctionAt, e.PlacesAt, e.Indexed, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.TextsNow, e.RunsNow, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.Loops, e.Gift, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming, e.Moved, e.Names, e.Graph, e.Bodies, e.Answers, e.Owed, e.Sided, e.Sides, e.Impls, e.Within, e.Entries, e.Lints, e.Reported, e.Gives, e.SetCopies, 0, e.Wrongs, e.Doubt, e.Query, e.Asides, e.Instances, e.Wrote, Amid: e.Amid)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Sites, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.LastTag, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, Map<string, string>(), e.Vars, e.VarAt, e.FunctionAt, e.PlacesAt, e.Indexed, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.TextsNow, e.RunsNow, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.Loops, e.Gift, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming, e.Moved, e.Names, e.Graph, e.Bodies, e.Answers, e.Owed, e.Sided, e.Sides, e.Impls, e.Within, e.Entries, e.Lints, e.Reported, e.Gives, e.SetCopies, 0, e.Wrongs, e.Doubt, e.Query, e.Asides, e.Instances, e.Wrote, Amid: e.Amid, Succeeds: e.Succeeds)
 
 // The same for a reading whose text goes nowhere. It begins with no text of the module: `e` holds that too, so that the first function the reading writes
 // would copy all of it (Close; X16).
@@ -1646,6 +1647,7 @@ void Restored(Emit e, Emit s) {
     e.Strings = s.Strings
     e.InFunction = s.InFunction
     e.Returns = s.Returns
+    e.Succeeds = s.Succeeds
     e.FileText = s.FileText
     e.TrueText = s.TrueText
     e.FalseText = s.FalseText

@@ -938,6 +938,19 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(duration.FromUnixSeconds(5))"));
     }
 
+    /// <summary>T46: <c>Parse</c> of the two types of an instant is a call of one string with one outcome beside its value, and a duration has none.</summary>
+    [Fact]
+    public void A_timestamp_is_read_from_a_string_as_a_number_is_and_a_duration_is_not()
+    {
+        Clean("timestamp t = timestamp.Parse(\"2026-10-28T09:30:00Z\") else { ParseError => timestamp.Now }\nprint(t)");
+        Clean("longtimestamp t = longtimestamp.Parse(\"2026-10-28T09:30:00Z\") else { ParseError => timestamp.Now }\nprint(t)");
+        Assert.Equal([(ErrorIds.UnlistedCase, 1)], Errors("t = timestamp.Parse(\"2026-10-28T09:30:00Z\")\nprint(t)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 1)], Errors("t = timestamp.Parse(5) else { ParseError => timestamp.Now }\nprint(t)"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("t = timestamp.Parse() else { ParseError => timestamp.Now }\nprint(t)"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(duration.Parse(\"1s\"))"));
+        Assert.Equal([(ErrorIds.UnknownName, 1)], Errors("print(longduration.Parse(\"1s\"))"));
+    }
+
     [Fact]
     public void The_bits_of_a_number_are_an_unsigned_integer_or_the_four_parts_of_a_decimal_and_make_the_number_again()
     {
@@ -8883,7 +8896,11 @@ public sealed class CheckerTests
     [InlineData("class C(int N) {\n    extern \"C\" long Twice(long x) {\n        return x * 2\n    }\n}\n\nprint(1)", "2: the modifier `extern` of a method (K7, R16)")]
     [InlineData("class C(int N) {\n    pub virtual T Same<T>(T x) => x\n}\n\nprint(C(1).Same(2))", "2: a method with `virtual` and type parameters of its own (section 4, K7, T19)")]
     [InlineData("class A {\n    pub virtual int Same(int x) => x\n}\nclass B : A {\n    pub override T Same<T>(T x) => x\n}\n\nprint(1)", "5: a method with `override` and type parameters of its own (section 4, K7, T19)")]
-    [InlineData("class C(int N) {\n    pub int Same<const int K>(int x) => x\n}\n\nprint(1)", "2: a type parameter of a method that holds a constant (T35, T19)")]
+    [InlineData("class Box<T>(T Item) {\n    pub int Same<const int K>(int x) => x\n}\n\nprint(1)", "2: a method of the generic class `Box` that takes a constant among its type arguments (section 4, T19, T35)")]
+    [InlineData("class C(int N) {\n    pub virtual int Same<const int K>(int x) => x\n}\n\nprint(1)", "2: a method with `virtual` and type parameters of its own (section 4, K7, T19)")]
+    [InlineData("class C(int N) {\n    pub override int Same<const int K>(int x) => x\n}\n\nprint(1)", "2: a method with `override` and type parameters of its own (section 4, K7, T19)")]
+    [InlineData("interface Shape {\n    int Same<const int K>(int x)\n}\n\nprint(1)", "2: a method of an interface with type parameters of its own (section 4, T19)")]
+    [InlineData("data A(int X)\ndata B(int X)\nunion U(A, B) {\n    pub int Same<const int K>(int x) => x\n}\n\nprint(1)", "4: a method of a named union with type parameters of its own, which is no member of one (D24)")]
     [InlineData("class Box<T>(T Item) {\n    pub bool Reads<U>(U other) => U.Kind == TypeKind.Int\n}\n\nprint(1)", "2: a method of the generic class `Box` that reads a type parameter of its own (section 4, T19, T33)")]
     [InlineData("actor Cell<S: Crosses>(S start) {\n    S held = start\n\n    pub bool Reads<U: Crosses>(U other) => U.Kind == TypeKind.Int\n}\n\nprint(1)", "4: a method of the generic actor `Cell` that reads a type parameter of its own (section 4, T19, T33)")]
     [InlineData("class Owner(string Name)\ndata Box<T>(T V)\nclass Pet(Box<weak Owner?> B)\n\nprint(1)", "3: a `weak` reference as a type argument of a data type (R3)")]
@@ -9391,7 +9408,6 @@ public sealed class CheckerTests
     [InlineData(2, "D16, T19", "data W<T>(T Value) {\n    pub int Y = 1\n}\n\nprint(1)")]
     [InlineData(2, "D16, T19", "data W<T>(T Value) {\n    pub int Y\n}\n\nprint(1)")]
     [InlineData(3, "D6, D16, T19", "data Thing(int A)\ndata W<T>(T Value) : Thing {\n    pub T Get() => Value\n}\n\nprint(1)")]
-    [InlineData(2, "T35, T19", "data W<T>(T Value) {\n    pub int Same<const int N>(int v) => v\n}\n\nprint(1)")]
     [InlineData(2, "D16, K7", "data W<T>(T Value) {\n    pub T Now => Value\n}\n\nprint(1)")]
     [InlineData(2, "A5, D16, T33", "data W<T>(T Value) {\n    pub string Text() => match T.Kind {\n        TypeKind.Int => \"int\"\n        else => \"other\"\n    }\n}\n\nprint(1)")]
     [InlineData(6, "A5, D16, T33", "string NameOf<T>(T x) => match T.Kind {\n    else => \"other\"\n}\n\ndata W<T>(T Value) {\n    pub string Text() => NameOf(Value)\n}\n\nprint(1)")]
@@ -9406,7 +9422,6 @@ public sealed class CheckerTests
     [InlineData(2, "D16, K14", "data D(int X) {\n    pub D() : this(1) { }\n}\n\nprint(1)")]
     [InlineData(2, "D16, F9", "data D(int X) {\n    prot int Get() => X\n}\n\nprint(1)")]
     [InlineData(2, "D16, A5", "data D(int X) {\n    pub mut string Text() => \"d\"\n}\n\nprint(1)")]
-    [InlineData(2, "T35, T19", "data D(int X) {\n    pub int Id<const int N>(int v) => v\n}\n\nprint(1)")]
     [InlineData(5, "D16, F11", "data C(int N) {\n    pub int Get() => N\n}\n\nprint(C(1).Get)")]
     [InlineData(8, "N5, M5, M9", "data C(int N) {\n    pub mut void Inc() {\n        N = N + 1\n    }\n}\n\nmut List<C>? cs = [C(1)]\ncs?[0].Inc()")]
     [InlineData(2, "D16, K7", "data D(int X) {\n    pub int Twice => X * 2\n}\n\nprint(D(1).X)\n")]
@@ -9421,7 +9436,7 @@ public sealed class CheckerTests
         // D16: what a body holds beside its methods and fields, a method or a field with what this build does not read, and a body it does
         // not read; section 14 leaves open a property, `Equals` and `GetHashCode`; a `mut` method on an item of a list behind `?.` or `?[`,
         // a `static` method marked `virtual` or `override` or one of a type with a base or with types derived from it, a field of a type without a primary constructor, a `static` field, an `internal` one, one without
-        // a written type, a constructor, `prot`, a constant in a method's own type parameters, a `mut` `Text` and a method
+        // a written type, a constructor, `prot`, a `mut` `Text` and a method
         // named without a call are what this build does not read, and a call of a `static` one adds nothing to it; such a field without `=` is `not
         // supported` too, before `field-unassigned`; of a generic type's body (T19) the methods are read, and a field, a `static` method,
         // the body of a type with a base and a `Text()` that reads its type, itself or through a function it calls (T33), are not
@@ -9552,6 +9567,31 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.Redeclared, 2)], Errors("class Box<T>(T item) {\n    pub T Same<T>(T value) => value\n}\n\nprint(1)"));
         Assert.Equal("`T` is a type parameter of `Box` already, which its method `Same` names (V9, T19)", ErrorText("class Box<T>(T item) {\n    pub T Same<T>(T value) => value\n}\n\nprint(1)"));
         Assert.Equal([(ErrorIds.Redeclared, 2)], Errors("data Box<T>(T Item) {\n    pub T Same<T>(T value) => value\n}\n\nprint(1)"));
+    }
+
+    [Theory]
+    [InlineData("class Box(int N)", "")]
+    [InlineData("data Box(int N)", "")]
+    [InlineData("class Box(int N)", "static ")]
+    [InlineData("data Box(int N)", "static ")]
+    public void A_method_takes_a_constant_among_its_type_arguments_as_a_function_does(string type, string modifier)
+    {
+        // T35 with section 4 (issue 75): one written, a default taken, one passed on, and the errors a function's call has
+        var called = modifier.Length > 0 ? "Box" : "Box(1)";
+        var box = $"{type} {{\n    pub {modifier}int Add<const byte K>(int x) => x + K\n    pub {modifier}T Same<T, const int K = 3>(T x) {{\n        const assert(K > 2, \"{{K}} is small\")\n        return x\n    }}\n"
+            + $"    pub {modifier}int Out<const byte K>() => Add<K>(1)\n}}\n\n";
+        Clean(box + $"print({called}.Add<4>(1) + {called}.Same(2) + {called}.Out<9>())\nprint({called}.Same<string, 5>(\"a\"))");
+        Assert.Equal("long", TypeOf(box + $"x = {called}.Same<long, 5>(4)\nprint(x)", "x"));
+        Assert.Equal([(ErrorIds.CannotInfer, 10)], Errors(box + $"print({called}.Add(1))"));
+        Assert.Equal([(ErrorIds.ConstantOverflow, 10)], Errors(box + $"print({called}.Add<300>(1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(box + $"print({called}.Add<true>(1))"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 10)], Errors(box + $"print({called}.Add<int>(1))"));
+        Assert.Equal([(ErrorIds.Syntax, 10)], Errors(box + $"print({called}.Add<1, 2>(1))"));
+        Assert.Equal("`Box.Same<int, 1>`: 1 is small (the `const assert` in `Box.Same`, T37)", ErrorText(box + $"print({called}.Same<int, 1>(1))"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors($"{type} {{\n    pub {modifier}int Bad<const double D>() => 1\n}}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Syntax, 2)], Errors($"{type} {{\n    pub {modifier}int Bad<const int K = 1, T>(T x) => 1\n}}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors($"{type} {{\n    pub {modifier}int Bad<const int K = true>() => 1\n}}\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.Redeclared, 2)], Errors($"{type} {{\n    pub {modifier}int Bad<const int K>(int K) => 1\n}}\n\nprint(1)"));
     }
 
     [Fact]
@@ -10765,7 +10805,7 @@ public sealed class CheckerTests
     [Theory]
     [InlineData("data P(int X)\n\nvoid Show<T>() {\n    fields = T.Fields\n}\n\nShow<P>()", "4: `T.Fields` anywhere but after `in` in a `for` loop (T33)")]
     [InlineData("data P(int X)\n\nvoid Show<T>() {\n    make = T.Make\n}\n\nShow<P>()", "4: reading a type in generic code, `T.Make` (T33)")]
-    [InlineData("enum Shape { Round }\n\nvoid Show<T>() {\n    print(T.Values)\n}\n\nShow<Shape>()", "4: reading a type in generic code, `T.Values` (T33)")]
+    [InlineData("enum Shape { Round }\n\nvoid Show<T>() {\n    print(T.Values)\n}\n\nShow<Shape>()", "4: `T.Values` anywhere but after `in` in a `for` loop (T33)")]
     [InlineData("void Show<T>() {\n    print(T.Cases)\n}\n\nShow<int | string>()", "2: `T.Cases` anywhere but after `in` in a `for` loop (T33)")]
     public void A_part_of_a_type_outside_of_its_place_is_not_supported_in_a_copy(string program, string expected) =>
         // T33: the members of a type parameter beyond `Kind`, `Fields` and `Cases` outside the head of a `for` and `Make` but in its call, at a member
@@ -11347,7 +11387,7 @@ public sealed class CheckerTests
             Check(program).Diagnostics.Items.Select(d => $"{d.Line}: {d.Id}: {d.Message}"));
         Clean(OfFacts("if f.HasDefault {\n            f.Type x = f.Default\n            print(x + 1)\n        }"));
         Assert.Equal([(ErrorIds.TypeMismatch, 8)], Errors(OfFacts("if f.HasDefault {\n            string x = f.Default\n            print(x)\n        }")));
-        Assert.Equal(["7: a condition of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor` and constant type arguments (T37)"],
+        Assert.Equal(["7: a condition of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor`, constant type arguments and calls of functions (T37)"],
             NotSupported(OfFacts("if f.HasDefault { const assert(f.Default > 1, \"x\") }")));
     }
 
@@ -11705,13 +11745,12 @@ public sealed class CheckerTests
     }
 
     [Theory]
-    [InlineData("bool Check() => true\n\nconst assert(Check(), \"x\")", "6: a call in a `const assert`, which the build does not evaluate while the program compiles (T37)")]
-    [InlineData("const assert([1, 2] == [1, 2], \"x\")", "4: a condition of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor` and constant type arguments (T37)")]
+    [InlineData("const assert([1.5] == [1.5], \"x\")", "4: a condition of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor`, constant type arguments and calls of functions (T37)")]
     [InlineData("const assert(true, \"{1:D3}\")", "4: a format in a hole of the text of a `const assert`, `D3`, which the build writes when the program runs (X13, T37)")]
-    [InlineData("const assert(true, \"{1.5}\")", "4: a hole of the text of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor` and constant type arguments (T37)")]
+    [InlineData("const assert(true, \"{1.5}\")", "4: a hole of the text of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor`, constant type arguments and calls of functions (T37)")]
     public void A_const_assert_beyond_what_the_build_evaluates_is_not_supported(string program, string expected)
     {
-        // T37: the build evaluates no call while the program compiles, and of the other values those the checker folds alone
+        // T37: of the values that are no whole number, text, `bool`, `char` or list of these the build evaluates those the checker folds alone (ConstCallTests has the calls)
         Assert.Equal(expected.Split('|'), NotSupported(Modes + program));
     }
 
@@ -11799,9 +11838,9 @@ public sealed class CheckerTests
     [Fact]
     public void What_a_const_assert_with_a_call_names_counts_as_read()
     {
-        // T37 with V5: a name in a `const assert` that the build does not evaluate is read, as in a branch that never runs (E1)
+        // T37 with V5: a name in a `const assert` whose value the build does not know is read, as in a branch that never runs (E1)
         var program = Modes + "bool Check(int x) => true\n\nn = 1\nconst assert(Check(n), \"x\")";
-        Assert.Equal(["7: a call in a `const assert`, which the build does not evaluate while the program compiles (T37)"], NotSupported(program));
+        Assert.Equal([(ErrorIds.ConstAssertFailed, 7)], Errors(program));
         Assert.Equal([(ErrorIds.UnusedVariable, 6)], Errors(program.Replace("Check(n)", "true")));
     }
 

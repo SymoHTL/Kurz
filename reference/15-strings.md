@@ -1766,8 +1766,9 @@ no field of a data value (M5, M4), and a copy, `mut b = tb.Bytes`, changes the c
 block `ToString()` shares *(assumed, §12: by M3, M4 and M5)*.
 
 `tb.Append(value)` writes the text of any value a hole of an interpolated string takes, as the hole writes it (A4, A5), at the end of the
-builder, so that `tb.Append(n)` of an `int` writes its digits with no string made first (§12). A builder has C#'s full set of
-members (§12): `tb.AppendLine()` writes one line feed and `tb.AppendLine(value)` the value's text and one line feed, on every
+builder, so that `tb.Append(n)` of an `int` writes its digits with no string made first (§12), and
+`tb.Append(c)` of a `char` its bytes, in a builder and in an interpolated string (L6) *(assumed, §12: issue 81)*. A builder has
+C#'s full set of members (§12): `tb.AppendLine()` writes one line feed and `tb.AppendLine(value)` the value's text and one line feed, on every
 system, as `print` ends its line (A1); `tb.Insert(index, value)` writes the value's text at the byte `index` and moves the bytes from there
 after it; `tb.Remove(startIndex, length)` takes out the `length` bytes from `startIndex` and moves the bytes after them back; `tb.Replace`
 takes the three forms of a string's `Replace` (X5) and replaces each occurrence from the left, none overlapping the one before; `tb.Clear()`
@@ -1834,6 +1835,42 @@ print(tb.ToString())
 // the count of its bytes, and a byte
 print(tb.Bytes.Count)
 print(tb.Bytes[0])
+```
+
+Case: [strings/char-in-texts.kz](../corpus/strings/char-in-texts.kz)
+```kurz
+// a `char` in a text stands there as its bytes in UTF-8, one to four, and the text keeps them when the variable has another character
+data Mark(char Sign, int Count)
+
+mut c = '€'
+alone = "{c}"
+c = 'a'
+print(alone)
+
+signs = "aé€😀"
+mut all = ""
+mut texts = List<string>()
+mut into = TextBuilder()
+for sign in signs.Chars {
+    all = "{all}{sign}"
+    texts.Add("{sign}")
+    into.Append(sign)
+}
+
+print("{texts[0]} {texts[1]} {texts[2]} {texts[3]} {c}")
+print(all)
+into.AppendLine(", done")
+print(into.ToString().TrimEnd())
+
+mut around = TextBuilder("xy")
+around.Insert(1, '😀')
+print(around)
+print(Mark('€', 2))
+
+mut counts = Map<char, int>()
+counts['€'] = 1
+print(counts)
+print(texts)
 ```
 
 Case: [strings/text-builder-edit.kz](../corpus/strings/text-builder-edit.kz)
@@ -2316,6 +2353,8 @@ w = "{w}c{1}d"
 w = "a{w}"
 print(w)
 ```
+
+Case: [strings/char-in-texts.kz](../corpus/strings/char-in-texts.kz)
 
 Case: [strings/append-holders.kz](../corpus/strings/append-holders.kz)
 ```kurz

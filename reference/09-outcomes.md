@@ -139,12 +139,220 @@ match Load(2) {
 }
 ```
 
+Where a function writes a type parameter as that first case, `V | Stop`, the success of a call is what
+`V` stands for, whole: `V | Stop Got<V>(V value)` called with an `int | string` gives the `int | string`,
+in generic code and outside of it, and `Stop` is the one case that leaves (§5). Where its cases are
+written out, `int | string | Stop`, the first alone is the success, as anywhere. A type argument that
+holds `Stop` itself, an `int | Stop` for that `V`, is an error at the call, since no value tells the two
+apart (§5).
+
+What follows is *(assumed, §5)*. The error is `type-mismatch`, and any case the function
+writes beside its type parameter is such a `Stop`. A function that writes `V` alone gives the whole type
+argument too, and so does a message, a method and a call of a function whose type is written so. The type
+of the result is the one union of all its cases, which a message names, so that a variable of `int | string
+| Stop` takes each of them and a `match` names each; the arms of a postfix `else` name the cases beside the
+success (O5). A named union and a `T?` are one case as everywhere, and a `V` that is `Stop` itself is that
+one case (T34). A `Stop?` holds `Stop`, and is the same error. Where only a copy of a generic function
+shows that the type argument holds such a case, the build says `not supported` to the call in that copy.
+
+Case: [outcomes/union-argument-whole.kz](../corpus/outcomes/union-argument-whole.kz)
+```kurz
+data Stop(int At)
+
+// what `V` stands for is the success whole, and `Stop` the one case beside it
+V | Stop Got<V>(V value, int n) {
+    if n == 0 {
+        return Stop(1)
+    }
+
+    return value
+}
+
+V | Stop Again<V>(V value, int n) {
+    V got = Got(value, n) // a `Stop` leaves, and no case of `V` does
+    return got
+}
+
+V Same<V>(V value) => value
+
+int | string | Stop Written(int | string value) {
+    return Got(value, 1)
+}
+
+void Show(int | string value) {
+    match value {
+        int n => print("number {n}")
+        string s => print("text {s}")
+    }
+}
+
+int | string name = "lamp"
+int | string count = 7
+Show(Again(name, 1) else { Stop => "none" })
+Show(Again(count, 1) else { Stop => "none" })
+Show(Again(name, 0) else { Stop => "none" })
+Show(Same(name))
+match Again(name, 1) {
+    int n => print("number {n}")
+    string s => print("text {s}")
+    Stop => print("stop")
+}
+int | string | Stop whole = Again(name, 0)
+match whole {
+    int n => print("number {n}")
+    string s => print("text {s}")
+    Stop s => print("stop {s.At}")
+}
+
+// a result whose cases are written out has its first alone as the success (O1)
+length = Written(name) else {
+    string => 9
+    Stop => 0
+}
+print(length)
+
+// a named union is one value, so that a type it holds stands beside it as a case of its own
+union Tree(int, string, List<Tree>)
+
+T | string Named<T>(T value, int n) {
+    if n == 0 {
+        return "none"
+    }
+
+    return value
+}
+
+string Told<T>(T value, int n) {
+    T | string held = Named(value, n)
+    return match held {
+        string s => "beside {s}"
+        else => "whole"
+    }
+}
+
+int | string Passed(Tree tree, int n) {
+    Tree held = Named(tree, n) // the `string` beside it leaves
+    return held == tree ? 1 : 0
+}
+
+Tree tree = ["leaf", 1]
+print(Told(tree, 0))
+print(Told(tree, 1))
+print(Passed(tree, 0) else { string => 8 })
+print(Passed(tree, 1) else { string => 8 })
+```
+
+Case: [outcomes/union-argument-of-a-member.kz](../corpus/outcomes/union-argument-of-a-member.kz)
+```kurz
+data Stop
+
+class Box<V>(V held) {
+    V Held = held
+
+    pub V | Stop Take(int n) => n == 0 ? Stop : Held
+
+    pub V | Stop Again(int n) {
+        got = Take(n)
+        print("again")
+        return got
+    }
+}
+
+data Pair<V>(V Left, V Right) {
+    pub V | Stop At(int n) => match n {
+        0 => Left
+        1 => Right
+        else => Stop
+    }
+}
+
+// the function a value holds, whose type is written with `V`
+V | Stop Run<V>(() => V | Stop f) {
+    got = f()
+    print("ran")
+    return got
+}
+
+void Show(int | string value) {
+    match value {
+        int n => print("number {n}")
+        string s => print("text {s}")
+    }
+}
+
+int | string name = "lamp"
+box = Box<int | string>(name)
+Show(box.Again(1) else { Stop => 0 })
+match box.Again(0) {
+    int n => print("number {n}")
+    string s => print("text {s}")
+    Stop => print("stop")
+}
+pair = Pair<int | string>(name, 4)
+Show(pair.At(0) else { Stop => 0 })
+Show(pair.At(1) else { Stop => 0 })
+Show(Run<int | string>(() => box.Take(1)) else { Stop => 0 })
+```
+
+Case: [actors/message-union-argument.kz](../corpus/actors/message-union-argument.kz)
+```kurz
+data Stop
+
+actor Keeper<V: Crosses>(V held) {
+    V Held = held
+
+    pub V | Stop Take(int n) => n == 0 ? Stop : Held
+
+    pub V Now() => Held
+}
+
+void Show(int | string value) {
+    match value {
+        int n => print("number {n}")
+        string s => print("text {s}")
+    }
+}
+
+int | string name = "lamp"
+keeper = spawn Keeper<int | string>(name)
+Show(keeper.Take(1) else { Stop => 0 })
+Show(keeper.Take(0) else { Stop => 0 })
+now = keeper.Now()
+print(now == name ? "kept" : "lost")
+```
+
+Case: [outcomes/union-argument-held-twice.kz](../corpus/outcomes/union-argument-held-twice.kz)
+```kurz
+data Stop(int At)
+
+V | Stop Got<V>(V value, int n) {
+    if n == 0 {
+        return Stop(1)
+    }
+
+    return value
+}
+
+int | Stop one = Stop(5)
+kept = Got(3, 1) else { Stop => 0 }
+print(kept)
+
+// whether this `Stop` is the value or the case beside it, nothing tells
+twice = Got<int | Stop>(one, 1) else { Stop s => s.At }
+print(1)
+```
+
 ### O2 (decided, §5) The unwrap rule
 
 Calling such a function yields the success value directly. Every other case leaves the calling
-function at that point and becomes its result.
+function at that point and becomes its result. Of a function that writes a type parameter as its
+success the value is the whole type argument, so that no case of it leaves (O1).
 
 Case: [outcomes/unwrap.kz](../corpus/outcomes/unwrap.kz)
+
+Case: [outcomes/union-argument-whole.kz](../corpus/outcomes/union-argument-whole.kz)
+
+Case: [outcomes/union-argument-of-a-member.kz](../corpus/outcomes/union-argument-of-a-member.kz)
 
 Case: [outcomes/item-is-no-outcome.kz](../corpus/outcomes/item-is-no-outcome.kz)
 ```kurz
@@ -2848,6 +3056,39 @@ Behind a case, `when` is that word where the token after the `)` that closes its
 and a name everywhere else (L18), so that `int | Full when(int seats, int asked) { ... }` declares a function named `when` *(assumed,
 §5: `within`, `when`, `requires` and `ensures` there are the words of a declaration's clauses, and no name of a function whose
 result has such a case last)*.
+
+A condition calls functions of the program, which run while the program compiles as those of a `const assert` do (T37) *(assumed, §5,
+issue 67)*.
+
+Case: [outcomes/case-condition-function.kz](../corpus/outcomes/case-condition-function.kz)
+```kurz
+// the condition of a case calls functions of the program, one of them generic
+data Taken
+data UniqueAttribute : Attribute
+data Word(string Text)
+data User(int Id, [Unique] string Mail)
+
+bool AnyUnique<T>() => T.Fields.Count(f => f.Has<UniqueAttribute>()) > 0
+bool Named(string name, List<string> names) => names.Contains(name.ToLowerAscii())
+
+void | Taken when (AnyUnique<T>() && T.Fields.Count(f => Named(f.Name, ["mail", "phone"])) > 0) Put<T>(T row, bool again) {
+    for f in T.Fields {
+        match f.Has<UniqueAttribute>() {
+            true => {
+                if again {
+                    return Taken
+                }
+            }
+            false => print("put {f.Get(row)}")
+        }
+    }
+}
+
+Put(Word("a"), true)
+Put(User(1, "a"), true) else {
+    Taken => print("taken")
+}
+```
 
 Case: [outcomes/case-condition-kind.kz](../corpus/outcomes/case-condition-kind.kz)
 ```kurz

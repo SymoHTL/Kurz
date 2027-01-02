@@ -24,24 +24,17 @@ public sealed partial class Checker
     /// </summary>
     private static bool ReadsFields(CallExpression c) =>
         c.Callee is MemberAccess { Target: NameExpression, Member: "Has" or "Is" or "Attribute", Conditional: false }
-            or MemberAccess { Target: MemberAccess { Target: NameExpression or MemberAccess { Target: NameExpression }, Member: "Fields" or "Cases", Conditional: false }, Member: "Count", Conditional: false }
+            or MemberAccess { Target: MemberAccess { Target: NameExpression or MemberAccess { Target: NameExpression }, Member: "Fields" or "Cases" or "Values", Conditional: false }, Member: "Count", Conditional: false }
             or MemberAccess { Target: MemberAccess { Target: NameExpression, Member: "Uses", Conditional: false }, Member: "Count", Conditional: false };
 
     /// <summary>
     /// T37: checks a <c>const assert</c>, and says whether its condition is false: the build stops there, so no path goes on after it (F3), as
     /// after Rust's <c>panic!</c> in a <c>const</c> (issue K1065, assumed).
     /// </summary>
-    private bool CheckConstAssert(ConstAssertStatement a)
-    {
-        CallExpression? call = null;
-        SyntaxCopy.Walk(a, e => call ??= e is CallExpression c && !ReadsFields(c) ? c : null);
-        if (call is not null)
-        {
-            NotSupported(call.Line, "a call in a `const assert`, which the build does not evaluate while the program compiles (T37)");
-            CountNamesRead(a); // what it names counts as read, as in a branch that never runs (E1)
-            return false;
-        }
+    private bool CheckConstAssert(ConstAssertStatement a) => WhileCompiling(() => ReadConstAssert(a));
 
+    private bool ReadConstAssert(ConstAssertStatement a)
+    {
         Push();
         CheckCondition(a.Condition);
         var reported = Pop(commit: true).Exists(Fails); // a fault in a part is that part's one error (E1)
@@ -49,7 +42,7 @@ public sealed partial class Checker
         var holds = condition.Constant as BoolConstant;
         if (!reported && !condition.IsError && holds is null)
         {
-            NotKnown(a.Condition, "a condition");
+            holds = Evaluated(a.Condition, "a condition of a `const assert`", a.Line, () => NotKnown(a.Condition, "a condition"))?.Constant as BoolConstant;
         }
 
         var text = ConstAssertText(a.Text);
@@ -115,9 +108,12 @@ public sealed partial class Checker
             {
                 text.Append(part);
             }
+            else if (Evaluated(hole, "a hole of the text of a `const assert`", hole.Line, () => NotKnown(hole, "a hole of the text")) is { } made)
+            {
+                text.Append(Folders.Quoted(Evaluation.Text(made)));
+            }
             else
             {
-                NotKnown(hole, "a hole of the text");
                 whole = false;
             }
         }
@@ -152,7 +148,7 @@ public sealed partial class Checker
         }
         else
         {
-            NotSupported(part.Line, $"{what} of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor` and constant type arguments (T37)");
+            NotSupported(part.Line, $"{what} of a `const assert` beyond what the build evaluates while the program compiles: literals, constants, operators on them, `T.Kind`, `f.Name`, `f.HasDefault`, `f.InConstructor`, constant type arguments and calls of functions (T37)");
         }
     }
 }

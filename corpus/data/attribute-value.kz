@@ -1,0 +1,22 @@
+// expect: output
+// | Open: stays
+// | InProgress: in_progress
+// | Closed: Closed, for good
+// rules: D25
+
+data NoteAttribute(string Text) : Attribute
+
+enum State {
+    Open,
+    [DataId(Name: "in_progress")] InProgress,
+    [Note("for good")] Closed,
+}
+
+void Show<T>() {
+    for v in T.Values {
+        text = v.Attribute<DataIdAttribute>()?.Name ?? (v.Has<NoteAttribute>() ? "{v.Name}, {v.Attribute<NoteAttribute>()?.Text ?? ""}" : "stays")
+        print("{v.Name}: {text}")
+    }
+}
+
+Show<State>()

@@ -71,16 +71,17 @@ FLOOR = 5
 # ci/Dockerfile is the image the gates job runs in, by its one name. runtime/ holds the runtime's Kurz, .kz files in its directories, which
 # the build of the compiler embeds (design record, section 2), and std/ the standard library's, .kz files at any depth, as the build
 # embeds std/**/*.kz, where the compiler says not supported to a place it does not read. kurzdb/ holds the package of that name, a store in
-# one file, .kz files at any depth, its tests among them. compiler/kz/ holds the compiler written in Kurz, .kz files in that one directory; a
-# .kz file anywhere else under compiler/ is refused. compiler/programs/ is the place of the programs of the C# tests with the errors of both
-# compilers, compiler/runs/ that of the programs they run with what each prints (issue 31), and compiler/sessions/ that of the starts of the
-# command with what each says and leaves (issue K1436), numbered .txt files; the reviewer leaves them out by the same shape (kit.DATA).
+# one file, and json/ that of the package json, which reads and writes JSON (issue 22), .kz files at any depth, their tests among them.
+# compiler/kz/ holds the compiler written in Kurz, .kz files in that one directory; a .kz file anywhere else under compiler/ is refused.
+# compiler/programs/ is the place of the programs of the C# tests with the errors of both compilers, compiler/runs/ that of the programs they
+# run with what each prints (issue 31), and compiler/sessions/ that of the starts of the command with what each says and leaves (issue K1436),
+# numbered .txt files; the reviewer leaves them out by the same shape (kit.DATA).
 ALLOWED = [
     r"CLAUDE\.md", r"INDEX\.md", r"README\.md", r"LICENSE(?:\.md)?", r"kurz-design\.md",
     r"\.gitattributes", r"\.gitignore",
     r"knowledge/[^/]+\.md", r"guides/[^/]+\.md",
     r"reference/[^/]+\.md", r"corpus/(?:[^/]+/)*[^/]+\.kz", r"runtime/(?:[^/]+/)+[^/]+\.kz",
-    r"std/(?:[^/]+/)*[^/]+\.kz", r"kurzdb/(?:[^/]+/)*[^/]+\.kz",
+    r"std/(?:[^/]+/)*[^/]+\.kz", r"(?:kurzdb|json)/(?:[^/]+/)*[^/]+\.kz",
     r"tools/(?:[^/]+/)*[^/]+\.(?:py|json|txt)",
     r"compiler/(?:(?!(?i:bin|obj)/|\.)[^/]+/)*(?:[^/]+\.(?:cs|csproj|sln|props|targets|json|md)|\.editorconfig)",
     r"compiler/kz/[^/]+\.kz", kit.DATA,
@@ -92,7 +93,7 @@ HOLDS = ("this tree holds the design record, the reference, the corpus, the know
          "the compiler's source, project and text files under compiler/ (outside bin/, obj/ and dot-directories), "
          "the compiler written in Kurz, .kz files in compiler/kz/, the programs both compilers are held to where there are any, compiler/programs/NN.txt, compiler/runs/NN.txt and compiler/sessions/NN.txt, "
          "the runtime's .kz files in the directories of runtime/, the standard library's .kz files under std/, "
-         "the .kz files of the package kurzdb under kurzdb/, "
+         "the .kz files of the packages kurzdb and json under kurzdb/ and json/, "
          "the CI image's ci/Dockerfile and the repository's own readme, licence, git, session and skill files; the list is ALLOWED in tools/tree_gate.py (CLAUDE.md)")
 
 
@@ -372,6 +373,7 @@ def cases_in(base):
     expect("a Kurz file at the top of runtime/, outside its directories, is refused", {**ok_files, "runtime/rt.kz": b"x = 1\n"}, "rt.kz: not allowed")
     expect("a file of the standard library other than Kurz is refused", {**ok_files, "std/alloc.c": b"int x;\n"}, "alloc.c: not allowed")
     expect("a file of the package kurzdb other than Kurz is refused", {**ok_files, "kurzdb/rows.db": b"kurzdb\n"}, "rows.db: not allowed")
+    expect("a document beside the package json is refused", {**ok_files, "json/seen.json": b"{}\n"}, "seen.json: not allowed")
     expect("a file beside the image's Dockerfile under ci/ is refused", {**ok_files, "ci/build.sh": b"true\n"}, "ci/build.sh: not allowed")
     expect("nested knowledge entry is refused", {**ok_files, "knowledge/sub/x.md": b"x\n"}, "not allowed")
     expect("a binary file is refused", {**ok_files, "tools/x.py": b"\xff\xfe\x00"}, "not UTF-8")
@@ -406,7 +408,7 @@ def cases_in(base):
                  "compiler/global.json", "compiler/README.md", "compiler/.editorconfig",
                  "compiler/Directory.Build.props", "compiler/Directory.Build.targets", "compiler/NuGet.config", "ci/Dockerfile",
                  "runtime/common/runtime.kz", "runtime/linux/x86-64/switch.kz", "std/std.kz", "std/alloc/size.kz",
-                 "kurzdb/pages.kz", "kurzdb/tests/crash.kz"):
+                 "kurzdb/pages.kz", "kurzdb/tests/crash.kz", "json/reader.kz"):
         cases.append((f"allowed path: {path}", check_path(path) is None, check_path(path)))
     for label, value in secrets.items():  # one plant per pattern; the error must name that pattern
         expect(f"secret: {label}", {**ok_files, "guides/g.md": value.encode()}, f"credential-shaped string ({label})")

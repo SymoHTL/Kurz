@@ -1,0 +1,29 @@
+// expect: output
+// | text lamp
+// | number 0
+// | kept
+// rules: O1
+
+data Stop
+
+actor Keeper<V: Crosses>(V held) {
+    V Held = held
+
+    pub V | Stop Take(int n) => n == 0 ? Stop : Held
+
+    pub V Now() => Held
+}
+
+void Show(int | string value) {
+    match value {
+        int n => print("number {n}")
+        string s => print("text {s}")
+    }
+}
+
+int | string name = "lamp"
+keeper = spawn Keeper<int | string>(name)
+Show(keeper.Take(1) else { Stop => 0 })
+Show(keeper.Take(0) else { Stop => 0 })
+now = keeper.Now()
+print(now == name ? "kept" : "lost")

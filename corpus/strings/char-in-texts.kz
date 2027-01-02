@@ -1,0 +1,43 @@
+// expect: output
+// | €
+// | a é € 😀 a
+// | aé€😀
+// | aé€😀, done
+// | x😀y
+// | Mark { Sign = €, Count = 2 }
+// | [€: 1]
+// | [a, é, €, 😀]
+// rules: L6, X15, X16
+
+// a `char` in a text stands there as its bytes in UTF-8, one to four, and the text keeps them when the variable has another character
+data Mark(char Sign, int Count)
+
+mut c = '€'
+alone = "{c}"
+c = 'a'
+print(alone)
+
+signs = "aé€😀"
+mut all = ""
+mut texts = List<string>()
+mut into = TextBuilder()
+for sign in signs.Chars {
+    all = "{all}{sign}"
+    texts.Add("{sign}")
+    into.Append(sign)
+}
+
+print("{texts[0]} {texts[1]} {texts[2]} {texts[3]} {c}")
+print(all)
+into.AppendLine(", done")
+print(into.ToString().TrimEnd())
+
+mut around = TextBuilder("xy")
+around.Insert(1, '😀')
+print(around)
+print(Mark('€', 2))
+
+mut counts = Map<char, int>()
+counts['€'] = 1
+print(counts)
+print(texts)

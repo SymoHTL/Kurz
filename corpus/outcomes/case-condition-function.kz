@@ -1,0 +1,32 @@
+// expect: output
+// | put a
+// | put 1
+// | taken
+// rules: O12
+
+// the condition of a case calls functions of the program, one of them generic
+data Taken
+data UniqueAttribute : Attribute
+data Word(string Text)
+data User(int Id, [Unique] string Mail)
+
+bool AnyUnique<T>() => T.Fields.Count(f => f.Has<UniqueAttribute>()) > 0
+bool Named(string name, List<string> names) => names.Contains(name.ToLowerAscii())
+
+void | Taken when (AnyUnique<T>() && T.Fields.Count(f => Named(f.Name, ["mail", "phone"])) > 0) Put<T>(T row, bool again) {
+    for f in T.Fields {
+        match f.Has<UniqueAttribute>() {
+            true => {
+                if again {
+                    return Taken
+                }
+            }
+            false => print("put {f.Get(row)}")
+        }
+    }
+}
+
+Put(Word("a"), true)
+Put(User(1, "a"), true) else {
+    Taken => print("taken")
+}

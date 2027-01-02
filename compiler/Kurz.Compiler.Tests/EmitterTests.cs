@@ -2593,6 +2593,32 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Contains("ListReserve", reserve, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("mut tb = TextBuilder()\ntb.Append(#)\n")]
+    [InlineData("mut tb = TextBuilder(\"ab\")\ntb.Insert(1, #)\ntb.AppendLine(#)\n")]
+    [InlineData("print(\"{#}{#}\")\n")]
+    [InlineData("mut s = \"a\"\ns = \"{s}{#}\"\nprint(s)\n")]
+    [InlineData("print(\"{#}\")\n")]
+    [InlineData("data P(char C)\nprint(P(#))\n")]
+    public void A_character_is_written_into_a_text_with_no_string_made_of_it(string uses)
+    {
+        // issue 81: the bytes of a `char` stand in four bytes of the function, and are copied from there as a literal's are; `print(c)`
+        // alone, the control, makes the string it prints
+        const string Before = "c = \"a€\".Chars[1]\n";
+        string Ir(string text) => Compile(text, Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir;
+        bool MakesString(string ir) => Regex.IsMatch(ir, @"call %kz\.str @""rt\.common\.TextOfChar[^\n]*\n");
+        Assert.True(MakesString(Ir(Before + "print(c)\n")));
+        var written = Ir(Before + uses.Replace("#", "c", StringComparison.Ordinal));
+        Assert.False(MakesString(written));
+        Assert.Matches(@"call i64 @""std\.Utf8\.\d+""\(i32 %\S+, ptr %", written);
+
+        // a character known while the program is built is a literal's bytes, but in the field of a `data` value, which is read there
+        var known = Ir(uses.Replace("#", "'é'", StringComparison.Ordinal));
+        Assert.False(MakesString(known));
+        Assert.Equal(uses.Contains("data", StringComparison.Ordinal), Regex.IsMatch(known, @"call i64 @""std\.Utf8\.\d+""\(i32 %\S+, ptr %"));
+        Assert.DoesNotMatch(@"call i64 @""std\.Utf8\.\d+""\(i32 \d", known);
+    }
+
     [Fact]
     public void An_append_to_a_string_writes_into_its_block_where_the_variable_alone_holds_it_and_else_makes_a_block()
     {

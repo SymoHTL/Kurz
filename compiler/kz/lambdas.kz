@@ -110,9 +110,139 @@ Type | Fail ResolveFunction(Emit e, string name, int line) {
         taken.Add(MovesPart(parts[i]) ? "move {TypeName(type)}" : TypeName(type))
     }
 
-    result = taken[taken.Count - 1]
+    mut result = taken[taken.Count - 1]
     taken.RemoveAt(taken.Count - 1)
+    written = WordType(parts[parts.Count - 1])
+    twice = GivenTwice(e, written, line)
+    success = GivenSuccess(e, written)
+    if success != NoType() {
+        result = SplitWord(e, KeyType(e, result), success, twice)
+    } else if twice != NoType() {
+        return Unsupported(line, SplitTwice(GivenFirst(e, written), twice))
+    }
+
     return FunctionNamed(taken, result, SaysPure(name))
+}
+
+// O1 (issue 76): the name of a function's result whose success is a union that a type argument gives, that union between `<` and `>` and the cases
+// beside it, `<int|string>|Stop`, or `<int|string>` of one that gives the type argument alone; `twice`, where a case beside it is one the union holds,
+// stands at the end, `<int|Stop>|Stop`, for the call that is refused (Invoked). It tells two functions' types apart by their names alone and not as
+// types, which one goes where the other stands (Unsplit); a program's own text has no such word.
+string SplitWord(Emit e, Type result, Type success, Type twice) {
+    mut words = ["<{TypeName(success)}>"]
+    for c in OthersIn(e, result, success) {
+        words.Add(TypeName(c))
+    }
+
+    if twice != NoType() {
+        words.Add(TypeName(twice))
+    }
+
+    return string.Join("|", words)
+}
+
+// F7: the name of the result in the name of a function's type.
+string ResultName(Type function) {
+    parts = FunctionParts(TypeName(function))
+    return parts[parts.Count - 1]
+}
+
+// O1: the union that such a name stands for.
+Type SplitUnion(Emit e, string name) {
+    parts = Cases(name)
+    mut cases = One(KeyType(e, parts[0].Substring(1, parts[0].Bytes.Count - 2)))
+    for i in 1..<parts.Count {
+        cases.Add(KeyType(e, parts[i]))
+    }
+
+    return UnionType(e, cases)
+}
+
+// O1: the success of a call of a function of the type whose result is `result`, where that is not its first case (SuccessIn).
+Type SuccessFor(Emit e, Type function, Type result) {
+    if !IsFunction(function) {
+        return NoType()
+    }
+
+    given = ResultName(function)
+    return given.StartsWith("<") && KeyType(e, given) == result ? GivenSuccess(e, WordType(given)) : NoType()
+}
+
+// O1: the type without the names of SplitWord, which two types are compared without, in a list of functions as in a function's own type.
+Type Unsplit(Emit e, Type type) {
+    mut name = TypeName(type)
+    mut at = SplitAt(name)
+    if at < 0 {
+        return type
+    }
+
+    while at >= 0 {
+        // the last word holds no other one, and ends where the function's type does
+        bytes = name.Bytes
+        mut depth = 0
+        mut end = at
+        while depth > 0 || bytes[end] != 41 {
+            b = bytes[end]
+            if b == 40 || b == 60 || b == 91 {
+                depth = depth + 1
+            } else if b == 41 || b == 62 || b == 93 {
+                depth = depth - 1
+            }
+
+            end = end + 1
+        }
+
+        word = name.Substring(at, end - at)
+        name = "{name.Substring(0, at)}{TypeName(SplitUnion(e, word))}{After(name, end)}"
+        at = SplitAt(name)
+    }
+
+    return KeyType(e, name)
+}
+
+// O1: where the last name of SplitWord starts in the name of a type, -1 for none: a function's result alone starts with `<`.
+int SplitAt(string name) {
+    bytes = name.Bytes
+    mut at = bytes.Count - 1
+    while at > 2 {
+        if bytes[at] == 60 && (bytes[at - 1] == 58 || (bytes[at - 1] == 32 && name.Substring(0, at).EndsWith(":pure "))) {
+            return at
+        }
+
+        at = at - 1
+    }
+
+    return -1
+}
+
+// F7, O1: the name of a lambda's result in the name of its type: with the success of the function's type around it, and, where none stands there, in a copy
+// of generic code whose text gives a value of a type parameter, with the union given for that as the whole success. The text's own reading, which
+// stands before its copies, notes which it is by the lambda's line.
+string | Fail ResultWord(Emit e, Lambda l, Type result, Type expected) {
+    if IsFunction(expected) {
+        return SuccessFor(e, expected, result) == NoType() ? TypeName(result) : ResultName(expected)
+    }
+
+    key = "whole {l.Line}"
+    if e.Drafting != "" {
+        given = e.Opaque.ContainsKey(TypeName(result)) ? 1 : 0
+        e.Graph.Noted[key] = (e.Graph.Noted[key] ?? given) == given ? given : 2
+        return TypeName(result)
+    }
+
+    mut asked = false
+    if e.Bound.ContainsKey("0 copy") && IsUnnamed(e, result) && !IsNullable(e, result) {
+        for _, bound in e.Bound {
+            asked = asked || bound == TypeName(result)
+        }
+    }
+
+    noted = asked ? e.Graph.Noted[key] ?? 2 : 0
+    if noted == 2 {
+        return Unsupported(l.Line, "a lambda in generic code that gives a union a type argument names, with no function type around it (F7, O1)")
+    }
+
+    return noted == 1 ? SplitWord(e, result, result, NoType()) : TypeName(result)
 }
 
 // F7: the name of a function's type as a program writes it, `(int, string) => bool`.
@@ -124,7 +254,20 @@ string WrittenFunction(string name) {
         taken.Add(MovesPart(parts[i]) ? "move {written}" : written)
     }
 
-    given = parts[parts.Count - 1]
+    mut given = parts[parts.Count - 1]
+    if given.StartsWith("<") {
+        // O1, SplitWord
+        split = Cases(given)
+        mut words = Cases(split[0].Substring(1, split[0].Bytes.Count - 2))
+        for i in 1..<split.Count {
+            if !words.Contains(split[i]) {
+                words.Add(split[i])
+            }
+        }
+
+        given = string.Join("|", words)
+    }
+
     written = Written(WordType(given))
     result = Cases(given).Count > 1 && !Has(Cases(given), "null") ? "({written})" : written // a union that the function gives, and no union that holds the function
     return "{(SaysPure(name) ? "pure " : "")}({string.Join(", ", taken)}) => {result}"
@@ -768,6 +911,7 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     }
 
     e.Returns = returns
+    e.Succeeds = SuccessFor(e, expected, returns)
     around = e.CountAt["in function"] ?? 0
     graph = e.Graph
     unit = graph.At
@@ -874,10 +1018,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
         names.Add(l.Params[i].Moves ? "move {name}" : name)
     }
 
-    type = FunctionNamed(names, TypeName(coded.Result), IsPure(expected)) // F19: the word comes from the place the lambda stands at
+    type = FunctionNamed(names, ResultWord(e, l, coded.Result, expected), IsPure(expected)) // F19: the word comes from the place the lambda stands at
     PureLambdaMade(e, outer, taken, IsPure(expected), type)
     if !l.Decides {
-        NotesLambda(e, "lambda {number}", Unpromised(type))
+        NotesLambda(e, "lambda {number}", Unpromised(Unsplit(e, type)))
     }
 
     if taken.Count == 0 {
@@ -966,7 +1110,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
 // The state of the function around a lambda, which waits while the lambda's code is written: `Inner` holds what the lambda has in sight, and
 // `From` the place in `Vars` of the variable of the function around it that each stands for.
-class Waits(string Body, string Allocas, List<Var> Vars, Map<string, int> VarAt, List<Value> Held, List<int> Regions, Map<string, int> Known, string Exit, string Again, int Depth, bool InFunction, bool InTest, Type Returns, List<Loop> Loops, int Kept, int Scope, int ScopeFile, int Here, string Traced, Expr Stated, BareCase Bare, bool Whole, int Gone, List<string> Takes, List<Var> Inner, List<int> From, List<Duty> Owed, ViewRows Rows)
+class Waits(string Body, string Allocas, List<Var> Vars, Map<string, int> VarAt, List<Value> Held, List<int> Regions, Map<string, int> Known, string Exit, string Again, int Depth, bool InFunction, bool InTest, Type Returns, Type Succeeds, List<Loop> Loops, int Kept, int Scope, int ScopeFile, int Here, string Traced, Expr Stated, BareCase Bare, bool Whole, int Gone, List<string> Takes, List<Var> Inner, List<int> From, List<Duty> Owed, ViewRows Rows)
 
 // F15, N3, N9: puts the emitter at the start of a lambda's code: a state outside a function stays as it is, every other variable in sight gets
 // a stand-in without `mut`, and what was known of a variable not null is known of its stand-in, but for a path a call can change.
@@ -1018,7 +1162,7 @@ Waits Aside(Emit e) {
         }
     }
 
-    waits = Waits(e.Body, e.Allocas, e.Vars, e.VarAt, e.Held, e.Regions, e.Known, e.Exit, e.Again, e.Depth, e.InFunction, e.InTest, e.Returns, e.Loops, e.Kept, e.Scope, e.ScopeFile, e.Here, e.Traced, e.Stated, e.Bare, e.Whole, e.Gone, e.Takes, inner, from, e.Owed, e.Query.Rows)
+    waits = Waits(e.Body, e.Allocas, e.Vars, e.VarAt, e.Held, e.Regions, e.Known, e.Exit, e.Again, e.Depth, e.InFunction, e.InTest, e.Returns, e.Succeeds, e.Loops, e.Kept, e.Scope, e.ScopeFile, e.Here, e.Traced, e.Stated, e.Bare, e.Whole, e.Gone, e.Takes, inner, from, e.Owed, e.Query.Rows)
     e.Query = e.Query with { Rows = NoRows() }
     e.Owed = List<Duty>()
     UpperLeft(e, 0)
@@ -1059,6 +1203,7 @@ void Back(Emit e, Waits w) {
     e.InFunction = w.InFunction
     e.InTest = w.InTest
     e.Returns = w.Returns
+    e.Succeeds = w.Succeeds
     e.Loops = w.Loops
     e.Kept = w.Kept
     e.Scope = w.Scope
@@ -1527,12 +1672,12 @@ Value | Fail PropertyCalled(Emit e, int line, int at, Value target, List<Expr> a
 }
 
 // F7, F11: the result of a call of the function a variable holds or another value is, the first argument of `()`; NoType where it is none.
-Type ResultOf(Emit e, Call c) {
-    return ResultHeld(e, c.Callee == "()" ? ArgumentType(e, c.Args[0]) : ReadType(e, e.Vars[Find(e, c.Callee)].Type))
+Type ResultOf(Emit e, Call c, mut Type success) {
+    return ResultHeld(e, c.Callee == "()" ? ArgumentType(e, c.Args[0]) : ReadType(e, e.Vars[Find(e, c.Callee)].Type), mut success)
 }
 
-// F11, R17: the result of a call of a value of the type; NoType where it is no function.
-Type ResultHeld(Emit e, Type type) {
+// F11, R17: the result of a call of a value of the type, with the success where that is not its first case (SuccessIn); NoType where it is no function.
+Type ResultHeld(Emit e, Type type, mut Type success) {
     mut called = type
     if IsNullable(e, type) {
         called = NonNull(e, type)
@@ -1548,6 +1693,7 @@ Type ResultHeld(Emit e, Type type) {
     }
 
     parts = PartTypes(e, called)
+    success = SuccessFor(e, called, parts[parts.Count - 1])
     return parts[parts.Count - 1]
 }
 
@@ -1597,7 +1743,7 @@ Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
 
     Runs(e, "asks", 0, line) // J14
     Runs(e, "calls", LambdaNode(), line) // U56
-    Follow(e, "", List<string>(), Unpromised(f.Type), true)
+    Follow(e, "", List<string>(), Unpromised(Unsplit(e, f.Type)), true)
     if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
         return Fail(line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
     }
@@ -1616,6 +1762,14 @@ Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
     parts = PartTypes(e, f.Type)
     if args.Count != parts.Count - 1 {
         return NotAsMany(line, args.Count, parts.Count - 1)
+    }
+
+    success = SuccessFor(e, f.Type, parts[parts.Count - 1])
+    if success != NoType() {
+        twice = GivenTwice(e, WordType(words[words.Count - 1]), line)
+        if twice != NoType() {
+            return HeldTwice(e, success, twice, line)
+        }
     }
 
     code = Got(e, "extractvalue %kz.fn {f.Ir}, 0")
@@ -1678,7 +1832,7 @@ Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
         return Value(result, "", false)
     }
 
-    return Value(result, Got(e, "call {Ir(result)} {code}({string.Join(", ", given)})"), false)
+    return Value(result, Got(e, "call {Ir(result)} {code}({string.Join(", ", given)})"), false, success)
 }
 
 // ---- the function given to a member of the library (F7, F11) ---------------------------------------------------------------------

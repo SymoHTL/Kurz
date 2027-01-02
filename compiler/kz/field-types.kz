@@ -640,10 +640,13 @@ Function | Fail StaticOf(Emit e, Generic g, Map<string, string> bound, int line)
 }
 
 // The type such a call gives, found before the call is read; `NoType()` for none.
-Type StaticGives(Emit e, Call m, string named) {
+Type StaticGives(Emit e, Call m, string named, mut Type success) {
     mut given = VoidType()
     match StaticPicked(e, m, named) {
-        Function f => given = f.Type
+        Function f => {
+            given = f.Type
+            success = f.Success
+        }
         Fail => given = VoidType()
     }
 

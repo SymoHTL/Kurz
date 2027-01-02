@@ -45,6 +45,10 @@ Generic | Fail ParseGenericClass(Cursor c, mut List<Static> statics) {
 
     TypedMethods(c, whole, names, limits)
     for g in c.Owned {
+        if g.Constants.Count > 0 {
+            return Unsupported(g.Of.Line, "a method of the generic {word.Text} `{name.Text}` that takes a constant among its type arguments (section 4, T19, T35)")
+        }
+
         if g.Reads {
             return Unsupported(g.Of.Line, "a method of the generic {word.Text} `{name.Text}` that reads a type parameter of its own (section 4, T19, T33)")
         }
@@ -416,11 +420,12 @@ Type | Fail Membered(Emit e, Generic g, string id, Map<string, string> bound, in
         }
 
         result = Resolve(read, m.Type, m.Line)
-        if m.Property && IsUnnamed(e, result) && !IsNullable(e, result) {
+        success = GivenSuccess(read, m.Type)
+        if m.Property && HasOutcomes(e, result, success) {
             return Unsupported(m.Line, "a property of a type that lists cases (K7, O2)")
         }
 
-        f = m with { Id = "{id}.{After(m.Id, g.Whole.Id.Bytes.Count + 1)}", Type = result, Params = parameters }
+        f = m with { Id = "{id}.{After(m.Id, g.Whole.Id.Bytes.Count + 1)}", Type = result, Params = parameters, Success = success, Twice = GivenTwice(read, m.Type, m.Line) }
         if seen.ContainsKey(MemberName(f)) || e.StaticAt.ContainsKey("{g.Whole.Id}.{MemberName(f)}") {
             return Fail(f.Line, "redeclared", "`{MemberName(f)}` is a field of `{Stem(id)}` already (V9)")
         }

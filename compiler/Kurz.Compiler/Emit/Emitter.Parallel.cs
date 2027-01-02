@@ -261,7 +261,7 @@ public sealed partial class Emitter
                     }
                 }
 
-                Leave(fn.Value($"load {Ir(result)}, ptr {ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 5)}"), result, result.Cases.Skip(1).ToList(), started[i].Line);
+                Leave(fn.Value($"load {Ir(result)}, ptr {ReplyField(started[i].ReplyType, started[i].Reply, ReplyHeap + 5)}"), result, result.Others, started[i].Line);
                 fn.Block(on);
             }
         }

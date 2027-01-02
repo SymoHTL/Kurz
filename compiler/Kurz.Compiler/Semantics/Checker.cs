@@ -816,6 +816,7 @@ public sealed partial class Checker
 
         CheckCaseConditions(); // O12: before every body, whose calls read them
         FindReaders();
+        bodiesReadable = true;
         foreach (var f in functions.Values.SelectMany(list => list).Concat(duplicates).Concat(refused).Concat(unreadOverloads))
         {
             CheckGeneric(f);
@@ -864,7 +865,7 @@ public sealed partial class Checker
 
     /// <summary>T33: a member of a type parameter, or of the name a copy binds, that reads its type and that the checker does not read as a value:
     /// <c>T.Item</c> and the other parts that are types are <c>syntax</c> there (<see cref="PartWritten"/>), <c>T.Fields</c>, <c>T.Cases</c>,
-    /// <c>T.Make</c> and <c>T.Values</c> <c>not supported</c>. <c>T.Kind</c> of a copy is read (<see cref="KindOfCopy"/>).</summary>
+    /// <c>T.Values</c> and <c>T.Make</c> <c>not supported</c>. <c>T.Kind</c> of a copy is read (<see cref="KindOfCopy"/>).</summary>
     private bool UnreadTypeMember(string name, string member, int line)
     {
         if ((TypeParameter(name) is null && BoundType(name) is null) || !IsTypeMember(member))
@@ -878,7 +879,7 @@ public sealed partial class Checker
             return true;
         }
 
-        NotSupported(line, member is "Fields" or "Cases" ? $"`{name}.{member}` anywhere but after `in` in a `for` loop (T33)" : $"reading a type in generic code, `{name}.{member}` (T33)");
+        NotSupported(line, IsWalked(member) ? $"`{name}.{member}` anywhere but after `in` in a `for` loop (T33)" : $"reading a type in generic code, `{name}.{member}` (T33)");
         return true;
     }
 
@@ -2585,6 +2586,7 @@ public sealed partial class Checker
         }
 
         enums[d.Name] = symbol;
+        enumsDeclared.Add(symbol);
     }
 
     /// <summary>
@@ -2614,6 +2616,7 @@ public sealed partial class Checker
         }
 
         flagsTypes[d.Name] = symbol;
+        flagsDeclared.Add(symbol);
     }
 
     /// <summary> D19: the bit of each name of a flags type, 1, 2, 4 and so on in their order, or the number its declaration writes, a
@@ -3067,13 +3070,14 @@ public sealed partial class Checker
                         return Types.Error;
                     }
 
-                    return Types.Union(cases);
+                    return u.Cases[0] is NamedType ? Types.Result(cases[0], cases.Skip(1)) : Types.Union(cases); // O1, issue 76: a name is a union in a copy alone
                 }
 
             case Syntax.FunctionType f:
                 {
                     var parameters = f.Parameters.Select(Resolve).ToList();
                     var result = Resolve(f.Result);
+                    result = f.Result is NamedType && result is UnionType { Named: null } ? Types.Result(result, []) : result; // O1, issue 76
                     if (parameters.Any(Types.IsVoid))
                     {
                         Report(ErrorIds.Syntax, f.Line, "`void` is no type of a parameter (F4)"); // no call could fill it (issue 45)
@@ -3501,12 +3505,7 @@ public sealed partial class Checker
             }
         }
 
-        // T35: a type parameter with a default comes after every one without, as Rust orders them, so that a call leaves out the last
-        if (d.TypeParameters.SkipWhile(p => p.Default is null).FirstOrDefault(p => p.Default is null) is { } after)
-        {
-            Report(ErrorIds.Syntax, after.Line, $"the type parameter `{after.Name}` without a default follows one with a default (T35)");
-        }
-
+        DefaultsStandLast(d);
         var unsupportedModifiers = d.Modifiers & ~(Modifiers.Pub | Modifiers.Internal | Modifiers.Naked | Modifiers.Extern | Modifiers.Promise);
         if (unsupportedModifiers != Modifiers.None)
         {
@@ -3528,6 +3527,15 @@ public sealed partial class Checker
         if (symbol.TakesC && !modifiedFunctions.Contains(symbol))
         {
             CheckCSignature(symbol, d); // R12, R16
+        }
+    }
+
+    /// <summary>T35: a type parameter with a default comes after every one without, as Rust orders them, so that a call leaves out the last.</summary>
+    private void DefaultsStandLast(FunctionDeclaration d)
+    {
+        if (d.TypeParameters.SkipWhile(p => p.Default is null).FirstOrDefault(p => p.Default is null) is { } after)
+        {
+            Report(ErrorIds.Syntax, after.Line, $"the type parameter `{after.Name}` without a default follows one with a default (T35)");
         }
     }
 
@@ -3809,6 +3817,18 @@ public sealed partial class Checker
             f.TypeParameters.Select((p, i) => (p, i)).ToDictionary(x => x.p, x => placeholders[x.i < count ? x.i : own + x.i - count]);
     }
 
+    /// <summary>T35: the default of each type parameter that holds a constant, a value of the constant's type, a constant as F12 has a parameter's default.</summary>
+    private void CheckTypeDefaults(FunctionSymbol f)
+    {
+        foreach (var (p, parameter) in f.Declaration!.TypeParameters.Zip(f.TypeParameters))
+        {
+            if (p.Default is not null && parameter.Constant is { } of && !Types.IsError(of))
+            {
+                Unread(f, () => parameter.Default = CheckDefault(p.Default, of, p.Line) is { } value ? new ConstantArgument(of, value) : null);
+            }
+        }
+    }
+
     /// <summary>F12, D11: a default value is a constant expression that fits its parameter, checked with no variable in sight.</summary>
     private void CheckDefaults()
     {
@@ -3823,14 +3843,13 @@ public sealed partial class Checker
                 }
             }
 
-            foreach (var (p, parameter) in f.Declaration!.TypeParameters.Zip(f.TypeParameters))
-            {
-                if (p.Default is not null && parameter.Constant is { } of && !Types.IsError(of))
-                {
-                    // T35: a value of the parameter's enum, a constant as F12 has a parameter's default
-                    Unread(f, () => parameter.Default = CheckDefault(p.Default, of, p.Line) is { } value ? new ConstantArgument(of, value) : null);
-                }
-            }
+            CheckTypeDefaults(f);
+        }
+
+        foreach (var f in GenericMethods())
+        {
+            frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = f.Line, TypeParameters = f.TypeParameters };
+            CheckTypeDefaults(f); // those of its parameters are checked with its class
         }
 
         foreach (var d in dataDeclared.Concat(refusedTypes))
@@ -3862,6 +3881,17 @@ public sealed partial class Checker
             }
 
             CheckDataIds(u.Name, "case", u.Declaration, u.Refused ? [] : u.Cases.Zip(u.CaseAttributes, (c, marks) => (c.Text, marks)));
+        }
+
+        foreach (var (names, marks, declaration) in Enumerations())
+        {
+            frame = new Frame { IsTopLevel = true, ReturnType = Types.Void, Line = declaration.Line };
+            foreach (var a in marks.SelectMany(of => of))
+            {
+                CheckAttributeValue(a); // D25
+            }
+
+            CheckDataIds(declaration.Name, "value", declaration, names.Zip(marks));
         }
 
         foreach (var d in dataDeclared.Concat(refusedTypes))
@@ -5722,7 +5752,7 @@ public sealed partial class Checker
         }
 
         var returnType = frame.ReturnType ?? frame.Results?.Slot;
-        var listed = returnType is UnionType { Named: null } u ? u.Cases.Skip(1).ToList() : []; // D23: a named union is one value and lists no case
+        IReadOnlyList<KurzType> listed = returnType is UnionType { Named: null } u ? u.Others : []; // D23: a named union is one value and lists no case
         var unlisted = list.Select(c => (Case: c, Goes: Types.CasesFor(c, listed))).Where(c => c.Goes.Count != 1).ToList();
         if (unlisted.Count > 0 && !(returnType is not null && Types.IsError(returnType)))
         {

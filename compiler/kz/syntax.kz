@@ -59,6 +59,9 @@ Type LongTimestampType() => Prim("longtimestamp")
 // T29: a time of the wall clock, a `timestamp` or a `longtimestamp`.
 bool IsStamp(Type type) => type == TimestampType() || type == LongTimestampType()
 
+// The names of the two, which have a `Parse` as a number type has (T46).
+bool IsStampWord(string word) => word == "timestamp" || word == "longtimestamp"
+
 // T29: a time type of 128 bits, beside which the narrow one of its pair widens.
 bool IsWideTime(Type type) => type == LongDurationType() || type == LongTimestampType()
 
@@ -246,8 +249,10 @@ data Param(int Line, Type Type, string Id, bool Mut, bool Defaulted = false, Exp
 // A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
 // outside its class where it is `pub` (F9). A test has its bound of time (Y16), and a method of an actor the one its declaration gives the calls
 // of it (U41), `true` where it writes none. A method with type parameters of its own has their count in `Own`, until a call gives them types
-// (OwnCopy). One that a block declares has the place where it stood in `Place` (F20). `Declared` is -1 for a form of a function of the library (MathCall).
-data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub, bool Property, Expr Bound = Truth(0, true), int Own = 0, int Declared = 0, BlockPlace? Place = null)
+// (OwnCopy). One that a block declares has the place where it stood in `Place` (F20). A copy whose result is written with a type parameter first
+// has the union given for it in `Success`, where a union is, and in `Twice` the case of it that the result writes beside it (O1, GivenSuccess).
+// `Declared` is -1 for a form of a function of the library (MathCall).
+data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub, bool Property, Expr Bound = Truth(0, true), int Own = 0, int Declared = 0, BlockPlace? Place = null, Type Success = Prim(""), Type Twice = Prim(""))
 
 // A field of a `data` type's primary constructor (D1), or of a class's, which `mut` lets a program assign (K1); or of a `data` type's
 // body (`Body`, D16), after the primary constructor's, which its initializer gives, read outside its type where it is `Pub` (F9) and

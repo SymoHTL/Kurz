@@ -14164,6 +14164,25 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_map_filled_in_the_order_another_map_walks_grows_before_its_inserts_pass_long_runs_of_full_slots()
+    {
+        // issue 82: the walk of a map of 65536 slots gives its keys by their places in a map of 16384 slots too, which so holds 13000
+        // entries from front to back, and takes the ones after them into the full front. An insert that passes more than 256 slots there
+        // grows the map, whose 14000 entries would else fit, since 16384 slots take 14336. The same entries in the order of their numbers
+        // pass no such run. An allocator that refuses the 294960 bytes of a block of 32768 slots tells the two apart
+        string Program(string order) =>
+            "mut all = Map<int, int>(52000)\nfor i in 0..<52000 {\n    all[i * 7] = i\n}\nmut keys = List<int>()\n" + order +
+            "mut kept = Map<int, int>()\nfor i in 0..<14000 {\n    kept[keys[i]] = i\n}\nmut found = 0\n" +
+            "for i in 0..<14000 {\n    v = kept[keys[i]] ?? -1\n    found += v == i ? 1 : 0\n}\nprint(\"{found} {kept.Count} {all.Count}\")\n";
+        var walked = Program("for k, v in all {\n    keys.Add(k)\n}\n");
+        var counted = Program("for i in 0..<52000 {\n    keys.Add(i * 7)\n}\n");
+        var refuses = Edited(("std/std.kz", "pub byte* Allocate(long size) {\n", "pub byte* Allocate(long size) {\n    if size == 294960 {\n        return null\n    }\n\n"));
+        Ran(BuildAndRun(walked, toolchain.Runtime, "map-walked"), 0, ["14000 14000 52000"], "");
+        Ran(BuildAndRun(counted, refuses, "map-counted-refused"), 0, ["14000 14000 52000"], "");
+        Assert.StartsWith("error: allocation-failed (294960 bytes)", BuildAndRun(walked, refuses, "map-walked-refused").Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_map_whose_read_passes_more_than_512_slots_rehashes_in_place_onto_SipHash_1_3_and_keeps_every_entry()
     {
         // section 4 (the bound assumed there): 520 keys whose fast hash starts their probe at the first group fill 65 groups of a

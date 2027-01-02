@@ -3950,7 +3950,8 @@ public sealed partial class Emitter
     /// <c>ParseError</c> of the kind the standard library gives (section 12): an integer from <c>ParseInteger</c>, which reads it against
     /// the type's range; the bits of a <c>double</c> and a <c>float</c> from <c>ParseDouble</c> and <c>ParseFloat</c>, through a helper that
     /// keeps the 768 bytes of their slow path on its stack, as Rust keeps its <c>Decimal</c>, so that a parse asks the allocator for
-    /// nothing; and the two words of a <c>decimal</c> from <c>ParseDecimal</c>. The string is borrowed for the call.
+    /// nothing; and the two words of a <c>decimal</c> from <c>ParseDecimal</c>. The string is borrowed for the call. T46: the instant of a
+    /// <c>timestamp</c> and a <c>longtimestamp</c> from <c>ParseTimestamp</c>, which writes the 128 bits of its nanoseconds.
     /// </summary>
     private string EmitParse(CallExpression c, CallInfo info)
     {
@@ -3981,6 +3982,13 @@ public sealed partial class Emitter
             var high = fn.Alloca("i64", "high");
             kind = fn.Value($"call i32 {StdFunction("ParseDecimal")}(ptr {bytes}, i64 {count}, ptr {low}, ptr {high})");
             value = () => DecimalOf(fn.Value($"load i64, ptr {low}"), fn.Value($"load i64, ptr {high}"));
+        }
+        else if (Types.IsTimestamp(number))
+        {
+            var nanoseconds = fn.Alloca("i128", "nanoseconds"); // the low word first, which a `timestamp` holds alone
+            var high = fn.Value($"getelementptr i8, ptr {nanoseconds}, i64 8");
+            kind = fn.Value($"call i32 {StdFunction("ParseTimestamp")}(ptr {bytes}, i64 {count}, i1 {(Types.IsWideTime(number) ? "true" : "false")}, ptr {nanoseconds}, ptr {high})");
+            value = () => fn.Value($"load {Ir(number)}, ptr {nanoseconds}");
         }
         else
         {

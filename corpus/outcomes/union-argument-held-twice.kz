@@ -1,0 +1,20 @@
+// expect: error type-mismatch at 19
+// rules: O1
+
+data Stop(int At)
+
+V | Stop Got<V>(V value, int n) {
+    if n == 0 {
+        return Stop(1)
+    }
+
+    return value
+}
+
+int | Stop one = Stop(5)
+kept = Got(3, 1) else { Stop => 0 }
+print(kept)
+
+// whether this `Stop` is the value or the case beside it, nothing tells
+twice = Got<int | Stop>(one, 1) else { Stop s => s.At }
+print(1)

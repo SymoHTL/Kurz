@@ -1,0 +1,58 @@
+// expect: output
+// | again
+// | text lamp
+// | stop
+// | text lamp
+// | number 4
+// | ran
+// | text lamp
+// rules: O1, O2
+
+data Stop
+
+class Box<V>(V held) {
+    V Held = held
+
+    pub V | Stop Take(int n) => n == 0 ? Stop : Held
+
+    pub V | Stop Again(int n) {
+        got = Take(n)
+        print("again")
+        return got
+    }
+}
+
+data Pair<V>(V Left, V Right) {
+    pub V | Stop At(int n) => match n {
+        0 => Left
+        1 => Right
+        else => Stop
+    }
+}
+
+// the function a value holds, whose type is written with `V`
+V | Stop Run<V>(() => V | Stop f) {
+    got = f()
+    print("ran")
+    return got
+}
+
+void Show(int | string value) {
+    match value {
+        int n => print("number {n}")
+        string s => print("text {s}")
+    }
+}
+
+int | string name = "lamp"
+box = Box<int | string>(name)
+Show(box.Again(1) else { Stop => 0 })
+match box.Again(0) {
+    int n => print("number {n}")
+    string s => print("text {s}")
+    Stop => print("stop")
+}
+pair = Pair<int | string>(name, 4)
+Show(pair.At(0) else { Stop => 0 })
+Show(pair.At(1) else { Stop => 0 })
+Show(Run<int | string>(() => box.Take(1)) else { Stop => 0 })

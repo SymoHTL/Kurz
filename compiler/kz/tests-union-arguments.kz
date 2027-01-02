@@ -1,0 +1,60 @@
+// The success of a call whose function writes a type parameter first, `V | Stop`, or alone, `V`, is the whole type argument, a union among them (O1,
+// issue 76). Each text was given to the C# compiler too, whose verdict stands beside it.
+
+// Functions that give their type argument; what a test adds starts at line 8.
+string ArgumentGiven(string rest) => "data Stop(int At)\ndata Other\nV | Stop Got<V>(V value, int n) => n == 0 ? Stop(1) : value\nV Same<V>(V value) => value\nV | Stop Run<V>(() => V | Stop f) => f()\nclass Box<V>(V held) \{ pub V | Stop Take(int n) => n == 0 ? Stop(1) : held }\nint | string | Stop Written() => 4\n{rest}"
+
+test "a call gives the whole type argument as its success, and the cases beside it alone leave (O1, O2, O5)" {
+    for body in [
+        "int | string x = Got(one, 1) else \{ Stop => \"none\" }\nprint(x == one)\n",
+        "x = Got(one, 1) else \{ Stop => 5 }\nmatch x \{\n    int n => print(n)\n    string s => print(s)\n}\n",
+        "x = Same(one)\nmatch x \{\n    int n => print(n)\n    string s => print(s)\n}\n",
+        "int | string | Stop all = Got(one, 0)\nmatch all \{\n    int n => print(n)\n    string s => print(s)\n    Stop => print(\"stop\")\n}\n",
+        "match Box<int | string>(one).Take(0) \{\n    int n => print(n)\n    string s => print(s)\n    Stop => print(\"stop\")\n}\n",
+        "x = Run<int | string>(() => Got(one, 1)) else \{ Stop => 5 }\nprint(x == one)\n",
+        "x = Run<int | string>(() => Written()) else \{ Stop => 5 }\nprint(x == one)\n",
+        // a method of a class and of a `data` type and a function's value, each with the type parameter alone as its result
+        "class Keep<V>(V held) \{\n    pub V Held() => held\n}\nx = Keep(one).Held()\nmatch x \{\n    int n => print(n)\n    string s => print(s)\n}\n",
+        "data Kept<V>(V Item) \{\n    pub V Same() => Item\n}\nx = Kept(one).Same()\nmatch x \{\n    int n => print(n)\n    string s => print(s)\n}\n",
+        "class Tool(int n) \{\n    pub V Back<V>(V value) => value\n}\nx = Tool(1).Back(one)\nmatch x \{\n    int n => print(n)\n    string s => print(s)\n}\n",
+        "V Call<V>(() => V f) => f()\nx = Call<int | string>(() => one)\nmatch x \{\n    int n => print(n)\n    string s => print(s)\n}\n"
+    ] {
+        check(Verdict(ArgumentGiven("int | string one = 4\n{body}")) == "ok true")
+    }
+
+    check(Verdict(ArgumentGiven("V | Stop Again<V>(V value) \{\n    x = Got(value, 1)\n    y = Same(x)\n    return Got(y, 2)\n}\nint | string one = 4\nprint((Again(one) else \{ Stop => 5 }) == one)\n")) == "ok true")
+    check(Verdict(ArgumentGiven("int | string | Stop Listed(int | string one) \{\n    x = Got(one, 1)\n    return x\n}\nprint(Listed(4) else \{\n    string => 1\n    Stop => 2\n})\n")) == "ok true")
+    // a named union and a `T?` are one case as everywhere, and `Stop` for `V` alone stays the one case `Stop` (T34)
+    check(Verdict(ArgumentGiven("union Pet(int, string)\nPet pet = 4\nPet kept = Got(pet, 1) else \{ Stop => pet }\nprint(kept == pet)\n")) == "ok true")
+    check(Verdict(ArgumentGiven("int? one = args.Count > 0 ? 4 : null\nint? kept = Got(one, 1) else \{ Stop => null }\nprint(kept == null)\n")) == "ok true")
+    check(Verdict(ArgumentGiven("print(Got(Stop(3), 1).At)\n")) == "ok true")
+}
+
+test "a call whose success holds a case written beside it is refused, as is an arm of a case of the success (O1, O5, O9, T19)" {
+    check(AllErrors(ArgumentGiven("int | string one = 4\nx = Got(one, 1) else \{\n    string => 5\n    Stop => 6\n}\nprint(x == one)\n")) == "10 type-mismatch")
+    check(AllErrors(ArgumentGiven("int | string one = 4\nx = Got(one, 1)\nprint(x == one)\n")) == "9 unlisted-case")
+    check(AllErrors(ArgumentGiven("int | string one = 4\nx = Same(one) else \{ string => 5 }\nprint(x == one)\n")) == "9 type-mismatch")
+    check(AllErrors(ArgumentGiven("x = Written() else \{ Stop => 5 }\nprint(x)\n")) == "8 unlisted-case")
+    // the whole result is the one union of all its cases
+    check(AllErrors(ArgumentGiven("int | string one = 4\nint | string | Stop all = Got(one, 0)\nint n = all\nprint(n)\n")) == "10 type-mismatch")
+    said = "`Stop` is a case of this call's success, an `int | Stop`, and one its signature writes beside it, so no value tells the two apart (O1, T19)"
+    for call in ["Got(one, 1)", "Got<int | Stop>(one, 1)", "Box<int | Stop>(one).Take(1)", "Run<int | Stop>(() => one)"] {
+        twice = ArgumentGiven("int | Stop one = 4\nx = {call} else \{ Stop => 5 }\nprint(x)\n")
+        check(AllErrors(twice) == "9 type-mismatch")
+        check(ErrorText(twice) == said)
+    }
+
+    check(ErrorText(ArgumentGiven("Stop? one = args.Count > 0 ? Stop(1) : null\nx = Got(one, 1) else \{ Stop => null }\nprint(x == null)\n")) == said.Replace("an `int | Stop`", "a `Stop?`"))
+    // a named union is one value: a type it holds stands beside it, and is a case to handle
+    check(AllErrors(ArgumentGiven("union Pet(int, string)\nV | string Beside<V>(V value, int n) => n == 0 ? \"none\" : value\nPet pet = 4\nPet kept = Beside(pet, 1)\nprint(kept == pet)\n")) == "11 unlisted-case")
+    // in a copy of generic code, whose text says nothing of it, the build does not read the call
+    shown = ArgumentGiven("void Show<V>(V value) \{\n    x = Got(value, 1) else \{ Stop => return }\n    List<V> kept = [x]\n    print(kept.Count)\n}\nint | Stop one = 4\nShow(one)\n")
+    check(AllErrors(shown) == "9 not supported")
+    check(ErrorText(shown).Contains("a call whose success, an `int | Stop`, holds `Stop`, a case its signature writes beside it (O1, T19)"))
+}
+
+test "a function's type written with a type parameter is one type with the same written out (F11, O1)" {
+    check(Verdict(ArgumentGiven("() => int | string | Stop flat = () => Written()\nx = Run<int | string>(flat) else \{ Stop => 2 }\nint | string y = x\nprint(x == y)\n")) == "ok true")
+    check(Verdict(ArgumentGiven("List<() => V | Stop> Made<V>(V value) => [() => Got(value, 1)]\nint | string one = 4\nList<() => int | string | Stop> fs = Made<int | string>(one)\nprint(fs.Count)\n")) == "ok true")
+    check(ErrorText(ArgumentGiven("void Less<V>(() => V | Stop f) \{\n    int n = f\n}\nLess<int | string>(() => Written())\n")).Contains("`() => (V | Stop)`"))
+}

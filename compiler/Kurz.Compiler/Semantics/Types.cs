@@ -288,6 +288,20 @@ public sealed record ParallelViewType(KurzType Element) : KurzType
 /// </summary>
 public sealed record UnionType(IReadOnlyList<KurzType> Cases, UnionSymbol? Named = null) : KurzType
 {
+    /// <summary> O1 (section 5): how many of the first cases the success of a call is whose result this type is: one, and of a result
+    /// whose text writes a type parameter first, <c>V | Stop</c> or <c>V</c>, every case of the union given for it. It says nothing of a
+    /// value, so two unions that differ in it alone are one type.
+    /// </summary>
+    public int Successes { get; init; } = 1;
+
+    /// <summary>O1, issue 76: a case written beside the type parameter that the union given for it holds as well, so that no value tells the two apart; null for none.</summary>
+    public KurzType? Twice { get; init; }
+
+    /// <summary>O1: the success of a call whose result this type is.</summary>
+    public KurzType Success => Successes == 1 ? Cases[0] : new UnionType([.. Cases.Take(Successes)]);
+
+    /// <summary>O2, O3: the cases beside the success of a call whose result this type is, which leave at the call or are handled there.</summary>
+    public IReadOnlyList<KurzType> Others => [.. Cases.Skip(Successes)];
     /// <summary>A named union is written with its name (D22); a nullable type with its <c>?</c>, <c>string?</c> (N1); any other union with its cases.</summary>
     internal override string Spelled(bool linked) => Named is { } named ? linked ? named.Linked : named.Name : Types.NonNull(this) is { } inner
         ? (inner is FunctionType or CFunctionType or UnionType { Named: null } ? "(" + inner.Spelled(linked) + ")?" : inner.Spelled(linked) + "?")
@@ -597,7 +611,49 @@ public static class Types
     /// </summary>
     public static bool KeepsCases(KurzType? written, KurzType? whole = null) =>
         written is UnionType { Named: null } && (NonNull(written) ?? written) is UnionType { Named: null } kept && whole is not UnionType { Named: not null }
-        && (whole is not UnionType u || u.Cases.Skip(1).Any(c => kept.Cases.Any(w => Same(w, c))));
+        && (whole is not UnionType u || u.Others.Any(c => kept.Cases.Any(w => Same(w, c))));
+
+    /// <summary>
+    /// O1, O2, N8, D23: the union of outcomes a call gives whose result this type is, its success and the cases beside it; null for a type
+    /// that has none, a <c>T?</c> and a named union among them, and a union a type argument gives for a whole result <c>V</c> (issue 76).
+    /// </summary>
+    public static UnionType? Outcomes(KurzType result) => result is UnionType { Named: null } u && NonNull(u) is null && u.Successes < u.Cases.Count ? u : null;
+
+    /// <summary>
+    /// O1 (issue 76): the result whose text writes a type parameter first, with <paramref name="success"/> given for it, and
+    /// <paramref name="others"/> beside it: the flat union of them, which knows how many of its cases the success is where that is a union.
+    /// </summary>
+    public static KurzType Result(KurzType success, IEnumerable<KurzType> others)
+    {
+        ArgumentNullException.ThrowIfNull(others);
+        var beside = others.ToList();
+        var whole = Union([success, .. beside]);
+        if (success is not UnionType { Named: null } given || whole is not UnionType { Named: null } union)
+        {
+            return whole;
+        }
+
+        var held = NullableSuccess(given) is null ? given.Cases : ArmCases(given).Cases;
+        var twice = beside.Find(o => o is not NullType && held.Any(h => Same(h, o)));
+        return union with { Successes = NonNull(given) is null ? given.Cases.Count : 1, Twice = twice };
+    }
+
+    /// <summary>O1 (issue 76): a value's type as the result of a function that gives the value, whose text writes the cases: the first is the success.</summary>
+    public static KurzType Listed(KurzType type) => type is UnionType u && (u.Successes > 1 || u.Twice is not null) ? u with { Successes = 1, Twice = null } : type;
+
+    /// <summary>O1 (issue 76): what a copy of a generic function meets and its text did not show, a call whose success holds a case written beside it.</summary>
+    public static string HeldTwice(UnionType result, KurzType twice)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return $"a call whose success, {A(Given(result))}, holds `{twice}`, a case its signature writes beside it (O1, T19)";
+    }
+
+    /// <summary>N8, O1: what such a call gives as its success, a <c>T?</c> whole.</summary>
+    public static KurzType Given(UnionType result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return NonNull(result) is null ? result.Success : result;
+    }
 
     /// <summary>
     /// N1: whether a <c>null</c> arm over a subject of these cases is an arm no value reaches: none of them is <c>null</c>, a pointer, which
@@ -1066,7 +1122,7 @@ public static class Types
         switch (type)
         {
             case TypeParameterType p:
-                return map.TryGetValue(p.Symbol, out var t) ? t
+                return map.TryGetValue(p.Symbol, out var t) ? t is UnionType { Named: null } ? Result(t, []) : t // O1, issue 76: whole, where it is a call's result
                     : p.Symbol.FieldOf is var (of, mark) && map.ContainsKey(p.Symbol.Written) ? FieldType(Substitute(new TypeParameterType(of), map), mark) : type; // T33, D25
             case ListType l:
                 {
@@ -1102,7 +1158,12 @@ public static class Types
             case UnionType { Named: not null }:
                 return type; // D22: the build refuses a named union with type parameters (`not supported`), so one it reads holds none
             case UnionType u:
-                return Union(u.Cases.SelectMany(c => c is ConditionalType x ? Put(x, map) : [Substitute(c, map)])); // N1: `T?` of an `int?` is `int?`, whose `null` its first case holds
+                {
+                    // N1: `T?` of an `int?` is `int?`, whose `null` its first case holds
+                    IEnumerable<KurzType> Of(KurzType c) => c is ConditionalType x ? Put(x, map) : [Substitute(c, map)];
+                    var given = Result(Union(u.Cases.Take(u.Successes).SelectMany(Of)), u.Cases.Skip(u.Successes).SelectMany(Of));
+                    return given is UnionType { Twice: null } one && u.Twice is { } twice ? one with { Twice = Substitute(twice, map) } : given;
+                }
             case FunctionType f:
                 {
                     var parameters = f.Parameters.Select(p => Substitute(p, map)).ToList();
@@ -1190,7 +1251,7 @@ public static class Types
             CaseStands.Fault => [Error],
             _ => [x.Case],
         };
-        return HasConditions(result) ? Union(((UnionType)result).Cases.SelectMany(Of)) : result;
+        return result is UnionType u && HasConditions(u) ? Result(Union(u.Cases.Take(u.Successes).SelectMany(Of)), u.Cases.Skip(u.Successes).SelectMany(Of)) : result;
     }
 
     /// <summary>O12: whether a case of a function's result stands under a condition.</summary>

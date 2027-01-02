@@ -241,12 +241,10 @@ int | Fail Nearness(Emit e, Call c, int k, Type type) {
 
     mut success = result
     mut cases = One(VoidType())
-    if IsUnnamed(e, result) && !IsNullable(e, result) {
-        listed = CasesOf(e, result)
-        success = listed[0]
-        for i in 1..<listed.Count {
-            cases.Add(listed[i])
-        }
+    given = SuccessFor(e, type, result)
+    if HasOutcomes(e, result, given) {
+        success = SuccessIn(e, result, given)
+        cases.AddRange(OthersIn(e, result, given))
     }
 
     returns = UnionType(e, cases)

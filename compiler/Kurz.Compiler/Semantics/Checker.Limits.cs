@@ -453,7 +453,7 @@ public sealed partial class Checker
         : Types.NonNull(target) is { } inner && read(inner) is { } result ? Types.Nullable(result) : null;
 
     /// <summary>O2: the success of a view that is a union of outcomes, <c>T</c> of <c>T | NotFound</c>; null for every other view, <c>T?</c> among them.</summary>
-    private static KurzType? SuccessOf(KurzType view) => view is UnionType { Named: null } u && Types.NonNull(u) is null ? u.Cases[0] : null;
+    private static KurzType? SuccessOf(KurzType view) => Types.Outcomes(view)?.Success;
 
     /// <summary>
     /// T19, T33: the view of the items of a list (M9) and of the arms of a <c>match</c> or an <c>else</c> (C9, O5): the one that the

@@ -2212,7 +2212,7 @@ flags Mode { Fast, Slow }
 print(Access.Read == Mode.Fast)
 ```
 
-### D25 (assumed, §4) Attributes before a field and a case
+### D25 (assumed, §4) Attributes before a field, a case and a value
 
 A field of a `data` type's primary constructor carries attributes in the form of C#'s, `data User([Key] int Id, string Name)`. Any package declares one, and generic code reads it while the program compiles,
 with nothing left of it when the program runs (§4). *(assumed, §4: what C# does, read for the form.)* An
@@ -2225,8 +2225,42 @@ generic code reads the value with `f.Attribute<ColumnAttribute>()` (T33) (§4). 
 line (F12); `[Column]` is the construction without an argument, and a wrong one has the error of a construction, at the attribute's line: `argument-mismatch` for a field without a default that gets no value, a
 value too many, a name that no field has and two values for one field (D11), and `type-mismatch` for a value of another type (T1); the value of an attribute whose type has no fields is its bare name, so that
 `[Key()]` is `syntax` (D8).)* A case of a named union (D22) carries attributes too, before the case in the union's declaration, `union Payment([DataId(Number: 1)] Card, Cash)` (§4), and generic code reads them
-in a loop over `T.Cases` (T33); the same attribute twice before one case is `redeclared`, as before one field *(assumed, §4, with the build)*. `Attribute` is a name every file sees (W1). What else carries an
-attribute is open (§14), and one before anything else is `syntax`.
+in a loop over `T.Cases` (T33); the same attribute twice before one case is `redeclared`, as before one field *(assumed, §4, with the build)*. A value of an `enum` carries attributes too, before the value in
+its declaration, `enum State { Open, [DataId(Name: "in_progress")] InProgress }` (§4), and generic code reads them in a loop over `T.Values` (T33); so does a name of a flags type (D13), and the same attribute
+twice before one of either is `redeclared` *(assumed, §4, with the build)*. `Attribute` is a name every file sees (W1). What else carries an attribute is open (§14), and one before anything else is `syntax`.
+
+Case: [data/attribute-value.kz](../corpus/data/attribute-value.kz)
+```kurz
+data NoteAttribute(string Text) : Attribute
+
+enum State {
+    Open,
+    [DataId(Name: "in_progress")] InProgress,
+    [Note("for good")] Closed,
+}
+
+void Show<T>() {
+    for v in T.Values {
+        text = v.Attribute<DataIdAttribute>()?.Name ?? (v.Has<NoteAttribute>() ? "{v.Name}, {v.Attribute<NoteAttribute>()?.Text ?? ""}" : "stays")
+        print("{v.Name}: {text}")
+    }
+}
+
+Show<State>()
+```
+
+Case: [data/attribute-value-twice.kz](../corpus/data/attribute-value-twice.kz)
+```kurz
+data NoteAttribute(string Text) : Attribute
+
+enum State {
+    Open,
+    [Note("for good")]
+    [Note("for a day")] Closed
+}
+
+print(State.Open)
+```
 
 Case: [data/attribute.kz](../corpus/data/attribute.kz)
 ```kurz
@@ -2451,7 +2485,9 @@ Payment([DataId(Number: 1)] Card, [DataId(Number: 2)] Invoice)`. *(assumed, §4,
 type has from its base count (D7), so that an error between the two types stands at the derived one, and two cases of one union with one name or one number are the same error, at the second; a `DataId` with neither a name nor a number is
 `data-id` too, and so is a number that is not from 1 to 536870911, the range of Protocol Buffers' field numbers, whose own 19000 to 19999 are numbers here as any other; only names written in a `DataId` are compared, so that
 `[DataId("Name")] int Id` beside a field `string Name` without one is no error, and the empty text is a name as any other; `DataId` is declared as any attribute is, `data DataIdAttribute(string? Name = null, int? Number = null) : Attribute`
-(D25), a name every file sees (W1), and a type that derives from it is held to the same.)*
+(D25), a name every file sees (W1), and a type that derives from it is held to the same.)* A value of an `enum` has a name so as well, `[DataId(Name: "in_progress")] InProgress`, for a format that writes a value as text (§4). *(assumed, §4,
+with the build: two values of one `enum`, or two names of one flags type, with one name or one number are `data-id` at the second, as two fields are; the number of a value stands in its own declaration, `InProgress = 3` (D18), and one that
+a `DataId` gives is refused by `Binary` (H15).)*
 
 Case: [data/data-id.kz](../corpus/data/data-id.kz)
 ```kurz
@@ -2517,6 +2553,18 @@ Case: [data/data-id-range.kz](../corpus/data/data-id-range.kz)
 data User([DataId(Number: 0)] int Id)
 
 print(User(1).Id)
+```
+
+Case: [data/data-id-value-twice.kz](../corpus/data/data-id-value-twice.kz)
+```kurz
+enum State {
+    Open,
+    [DataId("in_progress")] InProgress,
+    Closed,
+    [DataId("in_progress")] Waiting
+}
+
+print(State.Open)
 ```
 
 ### D14 (decided, §8) The fields of a primary constructor can be read from outside
@@ -4325,11 +4373,11 @@ print(Below(Plan.Pro, Plan.Free))
 ### D27 (decided, §4) A type that stands for its one field
 
 `[DataValue]` before the one field of a `data` type says that data which leaves the program has the value of that field alone where a value of the type
-stands: `data UserId([DataValue] long Value)` is written as its `long` by `Binary` (H15), and not as a value with a field in it, as Rust's serde writes
-a type with `#[serde(transparent)]` (§4). So a field that held a `long` may get a type of its own, and both releases read each other's bytes. A type
-with another field beside that one is an error at the call, `const-assert-failed` (T37). *(assumed, §4, with the build: a field that
-may be `null` is that error too, since its `null` and that of a `UserId?` would be the same bytes; a `DataId` (D26) before the same field is not read;
-`DataValue` is declared as any attribute is, `data DataValueAttribute : Attribute` (D25), a name every file sees (W1).)*
+stands: `data UserId([DataValue] long Value)` is written as its `long` by `Binary` (H15) and by the package `json`, and not as a value with a field in it, as
+Rust's serde writes a type with `#[serde(transparent)]` (§4). So a field that held a `long` may get a type of its own, and both releases read each other's
+bytes. A type with another field beside that one is an error at the call, `const-assert-failed` (T37). *(assumed, §4, with the build: a
+field that may be `null` is that error too, since its `null` and that of a `UserId?` would be the same bytes; a `DataId` (D26) before the same field is not
+read; `DataValue` is declared as any attribute is, `data DataValueAttribute : Attribute` (D25), a name every file sees (W1).)*
 
 Case: [hashing/binary-stands-for.kz](../corpus/hashing/binary-stands-for.kz)
 ```kurz

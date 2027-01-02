@@ -88,6 +88,41 @@ test "a method with type parameters of its own that reads its type is checked in
     check(Verdict(maybe.Replace("GIVEN", "Listed")) == "9 growing-type-argument" && Verdict(maybe.Replace("GIVEN", "Same")) == "ok true")
 }
 
+test "a method takes a constant among its type arguments as a function does (T35, section 4, issue 75)" {
+    for type in ["class Box(int n)", "data Box(int N)"] {
+        for word in ["", "static "] {
+            at = word == "" ? "Box(1)" : "Box"
+            box = "{type} \{\n    pub {word}int Add<const byte K>(int x) => x + K\n    pub {word}T Same<T, const int K = 3>(T x) \{\n        const assert(K > 2, \"\{K} is small\")\n        return x\n    }\n    pub {word}int Out<const byte K>() => Add<K>(1)\n}\n"
+            used = "{box}print({at}.Add<4>(1) + {at}.Same(2) + {at}.Out<9>())\nprint({at}.Same<string, 5>(\"a\"))\n"
+            check(Verdict(used) == "ok true")
+            check(Writes(used, "@\"f.Box.Add<4>.") && Writes(used, "@\"f.Box.Add<9>.") && Writes(used, "@\"f.Box.Same<int, 3>.") && Writes(used, "@\"f.Box.Same<string, 5>."))
+            check(Verdict("{box}print({at}.Add(1))\n") == "9 cannot-infer" && Verdict("{box}print({at}.Add<300>(1))\n") == "9 constant-overflow")
+            check(Verdict("{box}print({at}.Add<true>(1))\n") == "9 type-mismatch" && Verdict("{box}print({at}.Add<int>(1))\n") == "9 type-mismatch")
+            check(Verdict("{box}print({at}.Add<1, 2>(1))\n") == "9 syntax")
+            check(ErrorText("{box}print({at}.Same<int, 1>(1))\n") == "`Box.Same<int, 1>`: 1 is small (the `const assert` in `Box.Same`, T37)")
+            bad = "{type} \{\n    pub {word}int Bad<LIST>(GIVEN) => 1\n}\nprint(1)\n"
+            check(Verdict(bad.Replace("LIST", "const double D").Replace("GIVEN", "")) == "2 syntax")
+            check(Verdict(bad.Replace("LIST", "const int K = 1, T").Replace("GIVEN", "T x")) == "2 syntax")
+            check(Verdict(bad.Replace("LIST", "const int K = true").Replace("GIVEN", "")) == "2 type-mismatch")
+            check(Verdict(bad.Replace("LIST", "const int K").Replace("GIVEN", "int K")) == "2 redeclared")
+        }
+    }
+    // the method's constant and one of the code around its call have one name, and a generic type's other parameters stand beside it
+    pair = "data Pair<A>(A First) \{\n    pub A Or<B>(B other) => First\n}\nclass Steps \{\n    pub static int Down<const int N>(int of) => of <= 0 ? N : Down<N>(of - 1)\n}\n"
+    check(Verdict("{pair}int Go<const int N>() => Steps.Down<N>(2)\nprint(Go<3>() + Pair(1).Or(\"a\"))\n") == "ok true")
+    generic = "class Box<T>(T item) \{\n    pub int Of<const int N>(int x) => x + N\n}\nprint(1)\n"
+    check(Verdict(generic) == "2 not supported")
+    check(ErrorText(generic).Contains("a method of the generic class `Box` that takes a constant among its type arguments (section 4, T19, T35)"))
+    check(Verdict("data Box<T>(T Item) \{\n    pub int Of<const int N>(int x) => x + N\n}\nprint(Box(\"a\").Of<2>(1))\n") == "ok true")
+    check(Verdict("actor Store(mut int n) \{\n    pub int Grow<const int N>() \{\n        n += N\n        return n\n    }\n}\ns = spawn Store(1)\nprint(s.Grow<4>())\n") == "ok true")
+    for word in ["virtual", "override"] {
+        check(Verdict("class Box(int n) \{\n    pub {word} int Of<const int N>() => N\n}\nprint(1)\n") == "2 not supported")
+    }
+
+    check(Verdict("interface Shape \{\n    int Of<const int N>()\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data A(int X)\ndata B(int X)\nunion U(A, B) \{\n    pub int Of<const int N>() => N\n}\nprint(1)\n") == "4 not supported")
+}
+
 test "a call in the template of a keyword of a method that reads its type is checked for a type made of the type slot (T33, J8)" {
     tool = "data Tool(int N) \{\n    pub int Deep<U>(U x) \{\n        for f in U.Fields \{\n            print(f.Name)\n        }\n        return N\n    }\n}\nkeyword deeper <type K> <K v> \{\n    Tool(1).Deep(GIVEN)\n}\n"
     check(Verdict("{tool.Replace("GIVEN", "[v]")}print(1)\n") == "10 kind-not-read")
@@ -133,8 +168,8 @@ test "a call whose arguments give a method's own type parameter no type is canno
     check(Verdict("class B \{\n    pub static T Pick<T>(T a, T c) => c\n}\nprint(B.Pick(1, \"a\"))\n") == "4 cannot-infer")
 }
 
-test "what stage 1 does not read of a method with type parameters of its own is said so (D24, K7, U2, T19, T33, T35)" {
-    for member in ["pub virtual T Same<T>(T v) => v", "pub override T Same<T>(T v) => v", "pub int Same<const int N>() => N"] {
+test "what stage 1 does not read of a method with type parameters of its own is said so (D24, K7, U2, T19, T33)" {
+    for member in ["pub virtual T Same<T>(T v) => v", "pub override T Same<T>(T v) => v"] {
         check(Verdict("class Box(int n) \{\n    {member}\n}\nprint(1)\n") == "2 not supported")
         check(Verdict("data Box(int N) \{\n    {member}\n}\nprint(1)\n") == "2 not supported")
     }

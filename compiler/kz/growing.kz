@@ -35,7 +35,7 @@ Map<string, string> | Fail LoopPasses(Emit e, Generic g, List<Stmt> items, Map<s
             }
             While w => LoopPasses(e, g, w.Body.Items, held, inside)
             For f => {
-                LoopPasses(e, g, f.Body.Items, LoopNames(e, g, f, held), inside || OfParameter(g, f.From, "Fields") || OfParameter(g, f.From, "Cases"))
+                LoopPasses(e, g, f.Body.Items, LoopNames(e, g, f, held), inside || WalksParameter(g, f.From))
                 ArmPasses(e, g, f.Arms, held, "", inside)
             }
             MatchStmt m => ArmPasses(e, g, m.Arms, held, BoundType(e, g, m.Subject, held), inside && !OfParameter(g, m.Subject, "Kind"))
@@ -91,8 +91,8 @@ Map<string, string> LoopNames(Emit e, Generic g, For f, Map<string, string> oute
     mut held = outer
     mut first = ""
     mut second = ""
-    if f.RangeLine <= 0 && (OfParameter(g, f.From, "Fields") || OfParameter(g, f.From, "Cases")) {
-        first = FieldMark()
+    if f.RangeLine <= 0 && WalksParameter(g, f.From) {
+        first = OfParameter(g, f.From, "Values") ? "{PassValueMark()}{WalkedParameter(f.From)}" : FieldMark()
     } else if f.RangeLine <= 0 {
         whole = NotNull(BoundType(e, g, f.From, held))
         first = whole
@@ -117,6 +117,9 @@ Map<string, string> LoopNames(Emit e, Generic g, For f, Map<string, string> oute
 
 // What stands for the type of a field a loop over the fields of a type binds, `f`; no type of a file has the name.
 string FieldMark() => "0field"
+
+// What the text of a function holds for the variable of a loop over `T.Values`, with the type parameter behind it, which is the type of `v.Value`.
+string PassValueMark() => "0value "
 
 // N1: a type without the `null` it may be, which a test before the value's parts are read rules out.
 string NotNull(string type) {
@@ -150,6 +153,15 @@ void | Fail ArmPasses(Emit e, Generic g, List<MatchArm> arms, Map<string, string
         held = LoopPasses(e, g, arm.Body.Items, held, inside)
         CallPasses(e, g, arm.Result, held, inside)
     }
+}
+
+// Whether a loop over the expression walks the parts of one of the function's type parameters (WalkedMember).
+bool WalksParameter(Generic g, Expr x) => WalkedMember(x) != "" && OfParameter(g, x, WalkedMember(x))
+
+// The type parameter that `T.Values` names.
+string WalkedParameter(Expr x) => match x {
+    Member m => NameOf(m.Target)
+    else => ""
 }
 
 // Whether an expression is the member of one of the function's type parameters, `T.Kind`.
@@ -412,6 +424,12 @@ bool ReadsField(Call c, Map<string, string> held) => c.Callee == ".Get" && c.Arg
 // Whether a member is the `Default` of such a field.
 bool ReadsDefault(Member m, Map<string, string> held) => m.Id == "Default" && held[NameOf(m.Target)] == FieldMark()
 
+// The type parameter whose value `v.Value` of a loop over `T.Values` is, "" for any other member.
+string ReadsPassValue(Member m, Map<string, string> held) {
+    of = held[NameOf(m.Target)] ?? ""
+    return m.Id == "Value" && of.StartsWith(PassValueMark()) ? After(of, PassValueMark().Bytes.Count) : ""
+}
+
 // Whether the text of a generic function names the other one, itself or through others.
 bool LeadsTo(Emit e, string from, string to) {
     mut met = [from]
@@ -441,6 +459,11 @@ List<string> GivenTypes(Emit e, Call c, Generic to, Map<string, string> held) {
         from = Stem(c.Callee).Bytes.Count + 1
         for written in TypeParts(c.Callee.Substring(from, c.Callee.Bytes.Count - from - 1)) {
             given.Add(TypeHeld(written, held))
+        }
+
+        // T35: the constants at the end that the call leaves to their defaults, which name no type
+        while given.Count < to.Types.Count && ConstantNamed(to, to.Types[given.Count]).Default != "" {
+            given.Add("0")
         }
 
         return given.Count == to.Types.Count ? given : List<string>()
@@ -508,7 +531,7 @@ string TextType(Emit e, Expr written, Map<string, string> held) {
     mut type = Unshown()
     match Unmarked(written) {
         Name n => type = held[n.Id] ?? MemberShown(e, held["this"] ?? "", n.Id) // a field of the value a method runs on, by its name alone
-        Member m => type = ReadsDefault(m, held) ? "{NameOf(m.Target)}.Type" : MemberShown(e, NotNull(TextType(e, m.Target, held)), LinkName(m.Id))
+        Member m => type = ReadsDefault(m, held) ? "{NameOf(m.Target)}.Type" : ReadsPassValue(m, held) != "" ? ReadsPassValue(m, held) : MemberShown(e, NotNull(TextType(e, m.Target, held)), LinkName(m.Id))
         Either c => {
             type = TextType(e, c.Then, held)
             if NamesType(type, Unshown()) {
@@ -518,7 +541,7 @@ string TextType(Emit e, Expr written, Map<string, string> held) {
         Call c => {
             if ReadsField(c, held) {
                 type = "{NameOf(c.Args[0])}.Type"
-            } else if ReadsAttribute(c) && c.Callee.Contains("<") && held[NameOf(c.Args[0])] == FieldMark() {
+            } else if ReadsAttribute(c) && c.Callee.Contains("<") && (held[NameOf(c.Args[0])] == FieldMark() || (held[NameOf(c.Args[0])] ?? "").StartsWith(PassValueMark())) {
                 type = "{WrittenTypes(c.Callee)[0]}?" // D25
             } else if c.Callee.StartsWith("List<") || c.Callee.StartsWith("Map<") || c.Callee.StartsWith("Secret<") {
                 type = TypeHeld(c.Callee, held)

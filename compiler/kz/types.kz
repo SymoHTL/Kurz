@@ -108,6 +108,10 @@ Type | Fail Resolve(Emit e, Type written, int line) {
         return Nullable(e, inner)
     }
 
+    if name.StartsWith("<") {
+        return SplitUnion(e, name) // the success in the name of a function's result (SplitWord)
+    }
+
     if name.StartsWith("(") {
         // a type in parentheses is the type inside them (ParseBareType)
         return Resolve(e, WordType(name.Substring(1, name.Bytes.Count - 2)), line)
@@ -181,6 +185,10 @@ Type | Fail Resolve(Emit e, Type written, int line) {
         if halves.Count == 2 && e.Bound.ContainsKey(UseMark(halves[0])) && e.Bound.ContainsKey(OfUseName(halves[0], halves[1])) {
             return KeyType(e, e.Bound[OfUseName(halves[0], halves[1])] ?? "") // T33: `t.K` in a condition of `Table.Uses.Count(t => ...)`
         }
+    }
+
+    if name.EndsWith(".Type") && IsValueName(e, name.Split(".")[0]) {
+        return Fail(line, "syntax", AloneText(e, name.Split(".")[0])) // T33: the type of a value is the copy's own
     }
 
     if e.Bound.ContainsKey(name) {
@@ -585,6 +593,10 @@ Type KeyType(Emit e, string key) {
 
     if e.UnionAt.ContainsKey(key) {
         return UnionOf(key)
+    }
+
+    if key.StartsWith("<") {
+        return SplitUnion(e, key)
     }
 
     if key.StartsWith("weak ") {
@@ -1631,7 +1643,16 @@ bool Assignable(Emit e, Type from, Type to) {
     // `double` (RealWidens), and
     // a time value into the wide one of its pair (TimeWidens)
     // K6: an instance of a class goes where one of a class it derives from stands; F19: a function whose type says `pure` where one stands that does not
-    return Widens(from, to) || RealWidens(from, to) || TimeWidens(from, to) || Inherits(e, from, to) || (IsPure(from) && Unpromised(from) == to) ||
+    if IsFunction(from) || IsList(from) || IsMap(from) {
+        // O1: two names of one function's type (SplitWord), in a list as well
+        mine = Unsplit(e, from)
+        theirs = Unsplit(e, to)
+        if mine == theirs || (IsPure(mine) && Unpromised(mine) == theirs) {
+            return true
+        }
+    }
+
+    return Widens(from, to) || RealWidens(from, to) || TimeWidens(from, to) || Inherits(e, from, to) ||
         (e.Drafting != "" && InCopy(e, from) != InCopy(e, to) && (InCopy(e, from) != from || InCopy(e, to) != to) && Assignable(e, InCopy(e, from), InCopy(e, to))) ||
         (e.Drafting != "" && InCopy(e, from) == InCopy(e, to))
 }
@@ -1689,8 +1710,8 @@ List<Type> CasesMet(Emit e, Type from, List<Type> cases, mut Map<string, bool> m
 bool ReadsItem(Call c) => c.Callee.StartsWith("[") || c.Callee.StartsWith("?[")
 
 // O4: whether a written type keeps the cases of a call's whole result, as the C# compiler's `Types.KeepsCases` reads it: a written
-// unnamed union that names a case of the result after its first.
-bool KeepsCases(Emit e, Type written, Type whole) {
+// unnamed union that names a case of the result beside its success.
+bool KeepsCases(Emit e, Type written, Type whole, Type success) {
     if !IsUnnamed(e, written) || IsNamedUnion(e, whole) {
         return false
     }
@@ -1699,10 +1720,9 @@ bool KeepsCases(Emit e, Type written, Type whole) {
         return true
     }
 
-    cases = CasesOf(e, whole)
     mine = CasesOf(e, written)
-    for i in 1..<cases.Count {
-        if HasType(mine, cases[i]) {
+    for c in OthersIn(e, whole, success) {
+        if HasType(mine, c) {
             return true
         }
     }
@@ -2138,8 +2158,8 @@ Value Convert(Emit e, Value v, Type target) {
         return Value(target, Paired(e, v.Type, v.Ir), false)
     }
 
-    if IsPure(v.Type) && IsFunction(target) {
-        return v with { Type = target } // F19
+    if (IsFunction(v.Type) && IsFunction(target)) || ((IsList(v.Type) || IsMap(v.Type)) && Unsplit(e, v.Type) == Unsplit(e, target)) {
+        return v with { Type = target } // F19, O1: two names of one function's type (Assignable)
     }
 
     if !IsUnion(target) {
@@ -2205,46 +2225,145 @@ Value Recase(Emit e, Value v, List<Type> cases, Type target, bool first) {
     return Value(target, r, false)
 }
 
-// O2, O3, O9: a call whose result is an unnamed union stands for its first case, its success; every other case leaves the calling
-// function, as the case of its result after the first that it goes to (CasesFor), which has to be one, else `unlisted-case` at the
+// O1 (section 5): the success of a call whose function writes this result, read in a copy of it, where that is not the first case alone: the union that
+// a type argument gives for the type parameter the result starts with, `int|string` for `V` of `V | Stop`; `NoType()` for every other result, whose
+// success its first case is. A union's name says nothing of it, as the cases beside the first stand in the order of their names there, so it goes
+// beside the type: with a copy (Function.Success), the value a call gives (Value.Success), the function read (Emit.Succeeds) and in the name of a
+// function's type (SplitWord).
+Type GivenSuccess(Emit e, Type written) {
+    given = GivenFirst(e, written)
+    return IsUnnamed(e, given) && !IsNullable(e, given) ? given : NoType()
+}
+
+// The type that a type argument gives for the type parameter such a result starts with; `NoType()` where it starts with a type of its own.
+Type GivenFirst(Emit e, Type written) {
+    mut first = Cases(TypeName(written))[0]
+    while first.StartsWith("(") && first.EndsWith(")") {
+        first = Cases(first.Substring(1, first.Bytes.Count - 2))[0]
+    }
+
+    bound = first.StartsWith("<") ? first.Substring(1, first.Bytes.Count - 2) : e.Bound[first] ?? ""
+    return bound == "" ? NoType() : KeyType(e, bound)
+}
+
+// O1 (issue 76): the case that such a result writes beside its type parameter and that the union given for it holds as well, a `T?` among such unions, so
+// that no value tells the two apart; `NoType()` for none.
+Type | Fail GivenTwice(Emit e, Type written, int line) {
+    given = GivenFirst(e, written)
+    if !IsUnnamed(e, given) {
+        return NoType()
+    }
+
+    parts = Cases(TypeName(written))
+    held = ArmCases(e, given)
+    for i in 1..<parts.Count {
+        c = Resolve(e, WordType(parts[i].Split(" when ")[0]), line)
+        if c != NullType() && HasType(held, c) {
+            return c
+        }
+    }
+
+    return NoType()
+}
+
+string SplitTwice(Type success, Type twice) => "a call whose success, {Article(success)}, holds `{Written(twice)}`, a case its signature writes beside it (O1, T19)"
+
+// N8, O1: the success of a call of the function as an error names it, a `T?` whole.
+Type SuccessOfCall(Emit e, Function f) => IsNullable(e, f.Type) ? f.Type : SuccessIn(e, f.Type, f.Success)
+
+// O1 (issue 76): the refusal of a call whose function has such a case: `type-mismatch`, and `not supported` in a copy, whose text the caller may not have written.
+Fail HeldTwice(Emit e, Type success, Type twice, int line) {
+    if e.Bound.ContainsKey("0 copy") {
+        return Unsupported(line, SplitTwice(success, twice))
+    }
+
+    return Fail(line, "type-mismatch", "`{Written(twice)}` is a case of this call's success, {Article(success)}, and one its signature writes beside it, so no value tells the two apart (O1, T19)")
+}
+
+// O1: the success of a call that gives `whole`, by what stands beside that type (GivenSuccess), and the cases beside it.
+Type SuccessIn(Emit e, Type whole, Type success) => success == NoType() ? CasesOf(e, whole)[0] : success
+
+List<Type> OthersIn(Emit e, Type whole, Type success) {
+    first = SuccessIn(e, whole, success)
+    held = IsNamedUnion(e, first) ? [first] : CasesOf(e, first) // D23: a named union is one value, and a type it holds stands beside it as a case of its own
+    mut others = List<Type>()
+    for c in CasesOf(e, whole) {
+        if c != first && !HasType(held, c) {
+            others.Add(c)
+        }
+    }
+
+    return others
+}
+
+// O1, N8, D23: whether what a call gives is its success or a case beside it: an unnamed union that is no `T?` and not the success itself, the union that
+// a type argument gives for a whole result `V`.
+bool HasOutcomes(Emit e, Type whole, Type success) => IsUnnamed(e, whole) && !IsNullable(e, whole) && success != whole
+
+// O1: whether the value of a call is its success, by its tag, and that success read from it.
+string IsSucceeded(Emit e, Value v) {
+    if v.Success == NoType() {
+        return OfCase(e, v, CasesOf(e, v.Type)[0])
+    }
+
+    tag = Tag(e, v)
+    mut met = ""
+    for c in CasesOf(e, v.Success) {
+        one = Got(e, "icmp eq {TagIr(e, v.Type)} {tag}, {TagOf(e, c)}")
+        met = met == "" ? one : Got(e, "or i1 {met}, {one}")
+    }
+
+    return met
+}
+
+Value Succeeded(Emit e, Value v) {
+    if v.Success == NoType() {
+        return Payload(e, v, CasesOf(e, v.Type)[0])
+    }
+
+    return Recase(e, v, CasesOf(e, v.Success), v.Success, false)
+}
+
+// O2, O3, O9: a call whose result is an unnamed union stands for its success (SuccessIn); every other case leaves the calling
+// function, as the case of its result beside its own success that it goes to (CasesFor), which has to be one, else `unlisted-case` at the
 // call; top-level code has no caller, and passes no case on (O9). A named union is one value and is no such result (D23). The call's
 // result is no loose value of a region here (`EmitCall` makes none, and the callers make the success loose after this), so the case
 // passed on takes over the count the result holds, and `Leaving` lets go of the regions' other values and of the variables alone; a
 // count taken before it would be one nobody lets go of.
 Value | Fail Unwrap(Emit e, Value v, int line) {
-    if !IsUnnamed(e, v.Type) || IsNullable(e, v.Type) {
+    if !HasOutcomes(e, v.Type, v.Success) {
         // N8: a `T?` is no list of outcomes, and a call that gives one gives it whole
-        return v
+        return v with { Success = NoType() }
     }
 
-    cases = CasesOf(e, v.Type)
+    others = OthersIn(e, v.Type, v.Success)
     if !e.InFunction {
         if GoesPastCases(e) {
-            return Payload(e, v, cases[0])
+            return Succeeded(e, v)
         }
 
-        return Fail(line, "unlisted-case", "top-level code has no caller to pass `{CaseName(cases[1])}` to: handle every case at the call (O9)")
+        return Fail(line, "unlisted-case", "top-level code has no caller to pass `{CaseName(others[0])}` to: handle every case at the call (O9)")
     }
 
     listed = OutcomesListed(e)
-    for i in 1..<cases.Count {
-        if CasesFor(e, cases[i], listed).Count != 1 {
+    for c in others {
+        if CasesFor(e, c, listed).Count != 1 {
             if GoesPastCases(e) {
-                return Payload(e, v, cases[0])
+                return Succeeded(e, v)
             }
 
-            return Fail(line, "unlisted-case", Unlisted(e, cases[i], listed))
+            return Fail(line, "unlisted-case", Unlisted(e, c, listed))
         }
     }
 
     success = Label(e)
     leave = Label(e)
-    first = OfCase(e, v, cases[0])
+    first = IsSucceeded(e, v)
     Line(e, "  br i1 {first}, label %{success}, label %{leave}")
     Open(e, leave)
-    LeaveWith(e, v, cases[1..<cases.Count], listed)
+    LeaveWith(e, v, others, listed)
     Open(e, success)
-    return Payload(e, v, cases[0])
+    return Succeeded(e, v)
 }
 
 // O2, O3: the cases of a call's result that leave the function, each as the one case of its result it goes to (CasesFor, over `listed`). The

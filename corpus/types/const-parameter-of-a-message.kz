@@ -1,0 +1,18 @@
+// expect: output
+// | 5
+// | 35
+// rules: T35
+
+actor Store(mut int n) {
+    pub int Grow<const int N>() {
+        n += N
+        return n
+    }
+
+    int Times<const int N>() => n * N
+    pub int Both() => Times<3>() + Times<4>()
+}
+
+s = spawn Store(1)
+print(s.Grow<4>())
+print(s.Both())

@@ -1,0 +1,29 @@
+// expect: output
+// | 9999-12-31T23:59:59Z
+// | +10000-01-01T00:00:00Z
+// | -0001-12-31T23:59:59Z
+// | 0000-02-29T00:00:00Z
+// | invalid digit
+// | invalid digit
+// | too large
+// rules: T46
+
+// what a text says hangs on nothing but the text
+pure longtimestamp | ParseError Read(string s) => longtimestamp.Parse(s)
+
+void Show(string s) {
+    match Read(s) {
+        longtimestamp t => print(t)
+        ParseError e => print(e)
+    }
+}
+
+Show("9999-12-31T23:59:59Z")
+
+// a year with its sign and four digits or more, as the type shows it
+Show("+10000-01-01T00:00:00Z")
+Show("-0001-12-31T23:59:59Z")
+Show("0000-02-29T00:00:00Z")
+Show("10000-01-01T00:00:00Z")
+Show("+999-01-01T00:00:00Z")
+Show("+99999999999999999999999-01-01T00:00:00Z")

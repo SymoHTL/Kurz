@@ -398,6 +398,7 @@ internal sealed class Folders
                 {
                     PrimaryConstructor = own.PrimaryConstructor?.Select(p => p with { Attributes = [.. p.Attributes.Select(Attribute)] }).ToList(),
                     CaseAttributes = own.CaseAttributes?.Select(all => all.Select(Attribute).ToList()).ToList(),
+                    Values = own.Values.Select(v => v with { Attributes = [.. v.Attributes.Select(Attribute)] }).ToList(),
                     Members = t.Members?.Select(m => Member(m, t, inside)).ToList(),
                 };
             default:

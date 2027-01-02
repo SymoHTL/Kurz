@@ -138,6 +138,9 @@ test "literals alone give the type a constant expression of them has (T27, L10, 
     check(Verdict("{First()}print(First([]))\n") == "2 cannot-infer")
     check(Writes("T Id<T>(T x) => x\nprint(Id([1, 2]).Count)\n", "@\"f.Id<List<int>>.1\"("))
     check(Verdict("{Pick()}print(Pick(null, 1))\n") == "2 type-mismatch")
+    // an operator between two real literals, and a sign before one in parentheses (T23)
+    check(Writes("T Id<T>(T x) => x\nprint(Id(1.0 / 0.0))\n", "@\"f.Id<double>.1\"("))
+    check(Writes("T Id<T>(T x) => x\nprint(Id(-(1.5f * 2.5f)))\n", "@\"f.Id<float>.1\"("))
 }
 
 test "a type parameter with the name of an earlier one of its list is redeclared at its line, and a call says nothing more (V9, T19, T35)" {

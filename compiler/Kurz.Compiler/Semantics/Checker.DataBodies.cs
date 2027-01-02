@@ -106,7 +106,29 @@ public sealed partial class Checker
                 }
             }
         }
+
+        foreach (var (names, marks, declaration) in Enumerations())
+        {
+            model.RecordEnumeration(declaration);
+            marks.AddRange(names.Select(_ => new List<AttributeMark>()));
+            foreach (var value in declaration.Values)
+            {
+                var at = names.IndexOf(value.Name); // the first of two values of one name has the attributes of both, which its declaration reported (D20)
+                ResolveAttributes(value.Attributes, at < 0 ? null : marks[at], $"the value `{value.Name}`", declaration);
+            }
+        }
     }
+
+    private readonly List<EnumSymbol> enumsDeclared = [];
+
+    private readonly List<FlagsSymbol> flagsDeclared = [];
+
+    /// <summary>
+    /// D25: the names of each <c>enum</c> and each flags type the file declares, with the attributes before each and the declaration. Those of a type that
+    /// every file sees the checker of <c>std/</c> read, whose symbol this file shares.
+    /// </summary>
+    private IEnumerable<(List<string> Names, List<List<AttributeMark>> Marks, TypeDeclaration Declaration)> Enumerations() =>
+        enumsDeclared.Select(e => (e.Values, e.Attributes, e.Declaration)).Concat(flagsDeclared.Select(f => (f.Names, f.Attributes, f.Declaration)));
 
     /// <summary>
     /// D25: the attributes before a field or a union's case, which <paramref name="of"/> names, into <paramref name="marks"/>, null of a field that is no

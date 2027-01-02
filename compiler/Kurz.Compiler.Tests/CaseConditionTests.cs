@@ -184,7 +184,7 @@ public sealed class CaseConditionTests
     [InlineData("class C {\n    pub virtual int | A F(int x) => 1\n}\nclass B : C {\n    pub override int | A when (1 < 2) F(int x) => 1\n}", "a `virtual` or an `override` method")]
     [InlineData("class B<T> {\n    pub int | A when (T.Kind == TypeKind.Int) F(T x) => 1\n}", "a method of a generic class")]
     [InlineData("actor B {\n    pub int | A when (T.Kind == TypeKind.Int) F<T: Crosses>(T x) => 1\n}", "a message of an actor")]
-    [InlineData("bool Never() => false\nint | A when (Never() && T.Kind == TypeKind.Int) F<T>(T x) => 1", "a call in the condition of a case")]
+    [InlineData("double Half() => 0.5\nint | A when (Half() < T.Fields.Count(f => true) * 1.0) F<T>(T x) => 1\nprint(F(P(1)))\ndata P(int X)", "a `double`, `0.5` in `Half` at line 2, which the condition of the case `A` in `F<P>` runs")]
     [InlineData("data P(int X)\nint | A when (T.Fields.Count(f => f.Is<int>()) * 0.5 > 0.4) F<T>(T x) => 1\nprint(F(P(1)))", "a condition of the case `A` beyond what the build evaluates while the program compiles")]
     public void What_the_build_does_not_read_of_a_condition_is_said_so(string declared, string text)
     {

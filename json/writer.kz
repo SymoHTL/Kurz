@@ -1,0 +1,304 @@
+// ---- a value as the text of a document ------------------------------------------------------------------------------------------------------
+
+// `depth` is how many levels deep the value's own lines stand, -1 where the text has one line.
+void PutValue<T, const JsonKeys K>(mut TextBuilder into, T value, int depth, string tag) {
+    match T.Kind {
+        TypeKind.Bool => into.Append(value ? "true" : "false")
+        TypeKind.SByte => into.Append(value)
+        TypeKind.Byte => into.Append(value)
+        TypeKind.Short => into.Append(value)
+        TypeKind.UShort => into.Append(value)
+        TypeKind.Int => into.Append(value)
+        TypeKind.UInt => into.Append(value)
+        TypeKind.Long => into.Append(value)
+        TypeKind.ULong => into.Append(value)
+        TypeKind.Float => PutReal(mut into, double(value), "{value}")
+        TypeKind.Double => PutReal(mut into, value, "{value}")
+        TypeKind.Decimal => into.Append(value)
+        TypeKind.String => PutText(mut into, value)
+        TypeKind.Char => PutText(mut into, "{value}")
+        TypeKind.Enum => match T.IsFlags {
+            true => PutSet(mut into, value, depth)
+            false => PutText(mut into, NameOf(value))
+        }
+        TypeKind.Duration => PutSeconds(mut into, value.WholeNanoseconds)
+        TypeKind.Timestamp => PutText(mut into, "{value}")
+        TypeKind.LongTimestamp => PutText(mut into, "{value}")
+        TypeKind.List => PutItems<T.Item, K>(mut into, value, depth, tag)
+        TypeKind.Map => PutEntries<T.Key, T.Value, K>(mut into, value, depth, tag)
+        TypeKind.Nullable => match value {
+            null => into.Append("null")
+            T.Inner held => PutValue<T.Inner, K>(mut into, held, depth, tag)
+        }
+        TypeKind.Data => PutData<T, Taken<T>, K>(mut into, value, Taken<T>(value), depth, tag)
+        TypeKind.Union => PutCase<T, K>(mut into, value, depth, tag)
+        else => NoForm<T>()
+    }
+}
+
+// A `data` type by what it is written as (`TakeData`).
+void PutData<T, W, const JsonKeys K>(mut TextBuilder into, T value, W held, int depth, string tag) {
+    match T.Fields.Count(f => f.Has<DataValueAttribute>()) > 0 {
+        true => {
+            StandsForOne<T>()
+            for f in T.Fields {
+                HasNoNull<T, f.Type>()
+                PutValue<f.Type, K>(mut into, f.Get(value), depth, tag)
+            }
+        }
+        false => match W.Fields.Count(f => f.Is<Uuid>()) > 0 {
+            true => {
+                for f in W.Fields {
+                    PutText(mut into, "{f.Get(held)}")
+                }
+            }
+            false => PutFields<T, K>(mut into, value, depth, tag, null)
+        }
+    }
+}
+
+// The names of a set's parts, in the order of the declaration.
+void PutSet<T>(mut TextBuilder into, T value, int depth) {
+    NamesApart<T>()
+    into.Append('[')
+    mut first = true
+    inner = Inner(depth)
+    for v in T.Values {
+        if value.Has(v.Value) {
+            if !first {
+                into.Append(',')
+            }
+
+            first = false
+            Line(mut into, inner)
+            PutText(mut into, v.Attribute<DataIdAttribute>()?.Name ?? v.Name)
+        }
+    }
+
+    if !first {
+        Line(mut into, depth)
+    }
+
+    into.Append(']')
+}
+
+// JSON has no text for a number that is none or has no end, and `null` stands for it.
+void PutReal(mut TextBuilder into, double value, string text) {
+    into.Append(value - value == 0.0 ? text : "null")
+}
+
+string NameOf<T>(T value) {
+    NamesApart<T>()
+    for v in T.Values {
+        if v.Value == value {
+            return v.Attribute<DataIdAttribute>()?.Name ?? v.Name
+        }
+    }
+
+    return ""
+}
+
+// The count of seconds, with as many digits behind the point as it needs.
+void PutSeconds(mut TextBuilder into, long nanoseconds) {
+    size = nanoseconds < 0L ? ulong(-(nanoseconds + 1L)) + 1uL : ulong(nanoseconds)
+    if nanoseconds < 0L {
+        into.Append('-')
+    }
+
+    into.Append(size / 1000000000uL)
+    mut rest = size % 1000000000uL
+    if rest == 0uL {
+        return
+    }
+
+    into.Append('.')
+    mut unit = 100000000uL
+    while rest > 0uL {
+        into.Append(rest / unit)
+        rest = rest % unit
+        unit = unit / 10uL
+    }
+}
+
+// A text with the escapes that JSON asks for and no others.
+void PutText(mut TextBuilder into, string text) {
+    into.Append('"')
+    bytes = text.Bytes
+    mut from = 0
+    while true {
+        end = PlainEnd(bytes, from)
+        if end == bytes.Count {
+            into.Append(from == 0 ? text : text.Substring(from, end - from))
+            into.Append('"')
+            return
+        }
+
+        if end > from {
+            into.Append(text.Substring(from, end - from))
+        }
+
+        into.Append(match bytes[end] {
+            34 => "\\\""
+            92 => "\\\\"
+            8 => "\\b"
+            9 => "\\t"
+            10 => "\\n"
+            12 => "\\f"
+            13 => "\\r"
+            else => "\\u{int(bytes[end]):x4}"
+        })
+        from = end + 1
+    }
+}
+
+// The start of a line `depth` levels deep, nothing where the text has one line.
+void Line(mut TextBuilder into, int depth) {
+    if depth >= 0 {
+        into.Append('\n')
+        into.Append(' ', depth * 2)
+    }
+}
+
+int Inner(int depth) => depth < 0 ? -1 : depth + 1
+
+void PutItems<V, const JsonKeys K>(mut TextBuilder into, List<V> items, int depth, string tag) {
+    match V.Kind {
+        TypeKind.Byte => {
+            PutBase64(mut into, items)
+            return
+        }
+        else => { }
+    }
+
+    into.Append('[')
+    mut first = true
+    inner = Inner(depth)
+    for item in items {
+        if !first {
+            into.Append(',')
+        }
+
+        first = false
+        Line(mut into, inner)
+        PutValue<V, K>(mut into, item, inner, tag)
+    }
+
+    if !first {
+        Line(mut into, depth)
+    }
+
+    into.Append(']')
+}
+
+void PutEntries<N: Key, V, const JsonKeys K>(mut TextBuilder into, Map<N, V> entries, int depth, string tag) {
+    into.Append('{')
+    mut first = true
+    inner = Inner(depth)
+    for key, value in entries {
+        if !first {
+            into.Append(',')
+        }
+
+        first = false
+        Line(mut into, inner)
+        PutText(mut into, KeyOf(key))
+        into.Append(depth < 0 ? ":" : ": ")
+        PutValue<V, K>(mut into, value, inner, tag)
+    }
+
+    if !first {
+        Line(mut into, depth)
+    }
+
+    into.Append('}')
+}
+
+string KeyOf<N>(N key) {
+    match N.Kind {
+        TypeKind.String => return key
+        TypeKind.Enum => return NameOf(key)
+        TypeKind.Data => match N.Fields.Count(f => f.Has<DataValueAttribute>()) > 0 {
+            true => {
+                mut text = ""
+                for f in N.Fields {
+                    text = KeyOf(f.Get(key))
+                }
+
+                return text
+            }
+            false => {
+                IsKey<N>()
+                return "{key}"
+            }
+        }
+        else => {
+            IsKey<N>()
+            return "{key}"
+        }
+    }
+}
+
+// An object of a type's fields, before them the tag where the value is a case of a union with several such types.
+void PutFields<T, const JsonKeys K>(mut TextBuilder into, T value, int depth, string tag, string? named) {
+    const assert(T.Fields.Count(f => !f.InConstructor) == 0, "`{T}` has a field in its body, which a read cannot give back: write it among the fields in the type's head")
+    Apart<T, K>()
+    into.Append('{')
+    mut first = true
+    inner = Inner(depth)
+    match named {
+        null => { }
+        string name => {
+            Line(mut into, inner)
+            PutText(mut into, tag)
+            into.Append(depth < 0 ? ":" : ": ")
+            PutText(mut into, name)
+            first = false
+        }
+    }
+
+    for f in T.Fields {
+        if !first {
+            into.Append(',')
+        }
+
+        first = false
+        Line(mut into, inner)
+        if named != null && tag == KeyText<K>(f.Name, f.Attribute<DataIdAttribute>()?.Name) {
+            throw "the tag `{tag}` is the key of a field too, and an object holds a key once: give the call another `tag`"
+        }
+
+        PutKey<K>(mut into, f.Name, f.Attribute<DataIdAttribute>()?.Name)
+        into.Append(depth < 0 ? ":" : ": ")
+        PutValue<f.Type, K>(mut into, f.Get(value), inner, tag)
+    }
+
+    if !first {
+        Line(mut into, depth)
+    }
+
+    into.Append('}')
+}
+
+void PutCase<T, const JsonKeys K>(mut TextBuilder into, T value, int depth, string tag) {
+    CasesApart<T>()
+    for c in T.Cases {
+        match value {
+            c.Type held => {
+                match IsTagged<c.Type>() && TaggedCases<T>() > 1 {
+                    true => PutTagged<c.Type, K>(mut into, held, depth, tag, c.Attribute<DataIdAttribute>()?.Name ?? c.Name)
+                    false => PutValue<c.Type, K>(mut into, held, depth, tag)
+                }
+                return
+            }
+            else => { }
+        }
+    }
+}
+
+// A case that the tag names: both sides of the question above are read in each pass, and a case of another kind has no fields.
+void PutTagged<T, const JsonKeys K>(mut TextBuilder into, T value, int depth, string tag, string name) {
+    match T.Kind {
+        TypeKind.Data => PutFields<T, K>(mut into, value, depth, tag, name)
+        else => { }
+    }
+}

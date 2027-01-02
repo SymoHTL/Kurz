@@ -498,7 +498,18 @@ string CallText(Emit e, Call c) {
         return IsPlainWord(After(c.Callee, c.Callee.StartsWith("?") ? 2 : 1)) ? "{args[0]}{c.Callee}({given})" : ""
     }
 
-    return IsPlainWord(c.Callee) ? "{c.Callee}({string.Join(", ", args)})" : ""
+    return IsDottedWord(c.Callee) ? "{c.Callee}({string.Join(", ", args)})" : ""
+}
+
+// Whether a callee is a plain word, or one behind the types it stands in, `Environment.Args`.
+bool IsDottedWord(string callee) {
+    for part in callee.Split(".") {
+        if !IsPlainWord(part) {
+            return false
+        }
+    }
+
+    return true
 }
 
 // Whether a callee is a name as the source writes it, and no form the parser gives a name of its own or a name with type arguments.

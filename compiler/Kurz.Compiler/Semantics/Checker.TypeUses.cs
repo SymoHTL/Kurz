@@ -20,7 +20,9 @@ public sealed partial class Checker
         e is MemberAccess { Target: NameExpression n, Member: "Uses", Conditional: false } && dataTypes.GetValueOrDefault(n.Name) is { IsGeneric: true } symbol && !BodyDeclares(symbol, "Uses") ? symbol : null;
 
     /// <summary><c>Table.Uses.Count(t => ...)</c>, a constant <c>int</c>; null where the call is none of these.</summary>
-    private Typed? CheckUsesCount(CallExpression c)
+    private Typed? CheckUsesCount(CallExpression c) => WhileCompiling(() => CountUses(c));
+
+    private Typed? CountUses(CallExpression c)
     {
         if (c.Callee is not MemberAccess { Target: MemberAccess { Target: NameExpression n } uses, Member: var member, Conditional: false } || UsesNamed(uses) is not { } symbol
             || Lookup(n.Name, capture: false).Variable is not null) // asked of a call that may be none of these, `f.Name.ToLower()` in a lambda, which captures nothing by it
@@ -84,9 +86,9 @@ public sealed partial class Checker
                 break;
             }
 
-            if (holds.Constant is not BoolConstant known)
+            if ((holds.Constant ?? Evaluated(condition, $"the condition of `{n.Name}.Uses.Count`", body.Line, () =>
+                NotSupported(body.Line, $"a condition of `{n.Name}.Uses.Count` that the build does not know while the program compiles (T33)"))?.Constant) is not BoolConstant known)
             {
-                NotSupported(body.Line, $"a condition of `{n.Name}.Uses.Count` that the build does not know while the program compiles (T33)");
                 count = -1;
                 break;
             }
