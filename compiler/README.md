@@ -116,7 +116,7 @@ it is green, and the pull request shows what moved. The first twelve files hold 
 tests as a string. Left out of it were the programs `kurz` does not support itself, 561 when they
 were gathered, 76 of more than 5,000 bytes, which tests generate to reach a limit, one that holds a
 carriage return, three with a line that starts as such a line does, and nine that were empty or
-stood there twice. `13.txt` to `15.txt` hold what one run of all the tests gave the compiler and no
+stood there twice. `13.txt` to `17.txt` hold what one run of all the tests gave the compiler and no
 other file of the compiler written in Kurz has: the programs that a test puts together from parts,
 those of more than 5,000 bytes, and those that `kurz` does not support itself. Left out of it are one
 of 184,678 bytes, those with a carriage return, and two that name instructions

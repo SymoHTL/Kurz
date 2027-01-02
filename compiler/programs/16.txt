@@ -1,0 +1,667 @@
+//// head
+actor Shop {
+    pub void Stream(TcpStream s) {
+        Shut(s)
+    }
+
+    pub void Door(TcpListener l) {
+        print(l.Port)
+    }
+
+    pub void Log(File f) {
+        f.Close() else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Reads(TcpReader r) {
+        r.Close() else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Writes(TcpWriter w) {
+        w.Close() else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Both(TcpHalves h) {
+        Reads(h.Reader)
+        Writes(h.Writer)
+    }
+
+    pub void All(List<TcpStream> all) {
+        print(all.Count)
+    }
+
+    pub void Named(Guest g) {
+        print(g.Name)
+    }
+
+    pub void Asked(HttpRequest r) {
+        print(r.Method)
+    }
+
+    pub int Run((int) => int f) => f(1)
+
+    pub TcpStream? Give() => null
+
+    pub void Kept(Room r) {
+        Shut(r.Stream)
+    }
+}
+
+actor Talk(TcpStream s) {
+    pub void Done() {
+        Shut(s)
+    }
+}
+
+data Guest(string Name, TcpStream Stream)
+
+class Room(TcpStream Stream)
+
+void Shut(TcpStream s) {
+    s.Close() else {
+        IoError e => print(e)
+    }
+}
+
+void Keep(move TcpStream s) {
+    Shut(s)
+}
+
+data Hashed(TcpStream Stream, Sha256 Hash)
+
+void Kept(move Hashed h) {
+    Shut(h.Stream)
+}
+
+void | IoError Row(TcpStream lent, move TcpStream given, TcpListener door, bool some) {
+    shop = spawn Shop()
+    print(shop)
+//// 88 used-after-move
+    s = match door.Accept() {
+        TcpStream t => t
+        IoError e => given
+    }
+    shop.Stream(move s)
+    Shut(given) // used-after-move
+}
+//// ok
+    mut s = door.Accept()
+    shop.Stream(move s)
+    s = door.Accept()
+    Shut(s)
+}
+//// ok
+    while some {
+        s = door.Accept() else {
+            IoError e => return
+        }
+
+        shop.Stream(move s)
+    }
+}
+//// ok
+    own = TcpListener.Bind("127.0.0.1:0")
+    s = own.Accept()
+    shop.Stream(move s)
+    print(own.Port)
+}
+//// 86 used-after-move
+    s = door.Accept()
+    room = Room(s)
+    shop.Kept(move room)
+    Shut(s) // used-after-move
+}
+//// 87 used-after-move
+    halves = given.Split()
+    reader = halves.Reader
+    shop.Reads(move halves.Reader)
+    halves.Writer.Close()
+    reader.Close() // used-after-move
+}
+//// 85 used-after-move
+    halves = given.Split()
+    shop.Writes(move halves.Writer)
+    shop.Writes(move halves.Writer) // used-after-move
+}
+//// ok
+    halves = lent.Split()
+    shop.Both(move halves)
+}
+//// ok
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    shop.Writes(move halves.Writer)
+}
+//// 84 send-needs-word
+    s = door.Accept()
+    shop.Stream(s) // send-needs-word
+}
+//// 85 not supported
+    both = Hashed(given, Sha256.New())
+    parallel {
+        Kept(move both) // not supported
+        print("beside")
+    }
+}
+//// 85 used-after-move
+    s = door.Accept()
+    shop.Named(move Guest("a", s))
+    Shut(s) // used-after-move
+}
+//// 86 not supported
+    all = [door.Accept()]
+    for s in all {
+        attempt {
+            Keep(move s) // not supported
+        } else {
+            Crashed c => print("crashed")
+        }
+    }
+}
+//// 84 move-at-call
+    s = door.Accept()
+    Keep(s) // move-at-call
+}
+//// 86 used-after-move
+    s = door.Accept()
+    other = s
+    shop.Stream(move s)
+    Shut(other) // used-after-move
+}
+//// 84 move-reachable
+    all = [lent]
+    shop.All(move all) // move-reachable
+}
+//// 83 restart-needs-copy
+    talk = spawn Talk(move given) // restart-needs-copy
+    talk.Done()
+}
+//// 85 not supported
+    both = Hashed(given, Sha256.New())
+    attempt {
+        Kept(move both) // not supported
+    } else {
+        Crashed c => print("crashed")
+    }
+}
+//// 85 used-after-move
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    halves.Reader.Close() // used-after-move
+}
+//// 88 used-after-move
+    attempt {
+        Keep(move given)
+    } else {
+        Crashed c => print("crashed")
+    }
+    Shut(given) // used-after-move
+}
+//// 84 capture-needs-word
+    attempt {
+        Shut(given) // capture-needs-word
+    } else {
+        Crashed c => print("crashed")
+    }
+}
+//// 85 used-after-move
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    shop.Both(move halves) // used-after-move
+}
+//// ok
+    attempt {
+        Keep(move given)
+    } else {
+        Crashed c => print("crashed")
+    }
+}
+//// 85 used-after-move
+    s = door.Accept()
+    Keep(move s)
+    Shut(s) // used-after-move
+}
+//// 84 send-needs-word
+    s = door.Accept()
+    talk = spawn Talk(s) on crash stop // send-needs-word
+    talk.Done()
+}
+//// 83 send-needs-word
+    shop.Run(n => { // send-needs-word
+        Shut(lent)
+        return n
+    })
+}
+//// 84 send-needs-word
+    f = File.Open("a")
+    shop.Log(f) // send-needs-word
+}
+//// 83 unknown-name
+    door.Split() // unknown-name
+}
+//// ok
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    halves.Writer.Close()
+}
+//// 85 send-needs-word
+    s = door.Accept()
+    all = [s]
+    shop.All(copy all) // send-needs-word
+}
+//// ok
+    halves = given.Split()
+    shop.Both(move halves)
+    Shut(given)
+}
+//// 85 send-needs-word
+    s = door.Accept()
+    room = Room(s)
+    shop.Kept(copy room) // send-needs-word
+}
+//// ok
+    own = TcpListener.Bind("127.0.0.1:0")
+    s = own.Accept()
+    shop.Door(move own)
+    Shut(s)
+}
+//// 86 not supported
+    r = HttpRequest.Read(given) else {
+        HttpError e => return
+    }
+    shop.Asked(r) // not supported
+}
+//// 84 not supported
+    retry 3 {
+        Keep(move given) // not supported
+    } else {
+        print("three runs")
+    }
+}
+//// head
+data KeyAttribute : Attribute
+data UniqueAttribute : Attribute
+data IndexAttribute : Attribute
+
+data StoreFailed(string Why)
+data Waits
+data TableWays(int Version)
+
+// the key of a row, which a store has an index of wherever it stands
+data Ref<V>(int Key)
+
+class AnyCursor<K, V> {
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+// a row that goes, or another one in its place, and what became of all that a query found
+data RowChange(string Key, bool Stays)
+data StillUsed(string Field)
+data Taken(string Field)
+data Unsure
+data Said(int Rows, string? Against) {
+    pub vouch pure int | StillUsed Deleted<V>() {
+        field = Against
+        if field != null {
+            return StillUsed(field)
+        }
+        return Rows
+    }
+    pub vouch pure int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Updated<V>() => Rows
+}
+data Served<R>(R Said, int? Once)
+
+// the rows that a `Ref` names, one by one
+class NamedRows<K, V> {
+    pub V Row(K key) {
+        throw "no row"
+    }
+    pub F Field<F>(K key, int n) {
+        throw "no row"
+    }
+}
+
+class Cursor<K, V> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+class IndexCursor<K, V, P> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub K Key() {
+        throw "no row"
+    }
+    pub P Value() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+string InText<T>(T value) {
+    match T.Kind {
+        TypeKind.Enum => return ""
+        else => return "{value}"
+    }
+}
+
+string Between<T>(T? from, bool after, T? to, bool itself, bool back) {
+    mut said = ""
+    if from != null {
+        said = "{(after ? " after " : " from ")}{InText(from)}"
+    }
+    if to != null {
+        said = "{said}{(itself ? " to " : " before ")}{InText(to)}"
+    }
+    return "{said}{(back ? " backwards" : "")}"
+}
+
+class Inside {
+    pub vouch pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, TableWays ways, K? from, bool after, K? to, bool itself, bool back) {
+        print("asked {table}{Between(from, after, to, itself, back)}")
+        return Cursor<K, V>()
+    }
+
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, TableWays ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) {
+        print("asked {table} by {field}{Between(from, after, to, itself, back)}{(nulls == 1 ? " null" : "")}")
+        return IndexCursor<K, V, P>()
+    }
+
+    pub vouch pure NamedRows<K, V> | StoreFailed Named<K, V>(string table, TableWays ways) {
+        print("asked {table} by reference")
+        return NamedRows<K, V>()
+    }
+
+    pub pure RowChange Goes<K>(K key) => RowChange(InText(key), false)
+    pub pure RowChange Comes<K, V>(string table, TableWays ways, K key, V row) => RowChange(InText(key), true)
+    pub pure string? EndOf(string start) => "{start}+"
+    pub pure Ref<V>? RefOf<V>(int? key) => key == null ? null : Ref<V>(key)
+}
+
+actor Worker {
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, TableWays) => R | StoreFailed body) => body(Inside(), TableWays(1))
+    pub Served<Said> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, TableWays) => List<RowChange> | StoreFailed finds, bool wait) {
+        them = finds(Inside(), TableWays(1))
+        print("changed {table}, wait {wait}")
+        return Served<Said>(Said(them.Count, null), 1)
+    }
+}
+
+class Place(Inside? Block) {
+    pub Inside? Here() => Block
+    pub TableWays? Known() => Block == null ? null : TableWays(1)
+    pub Worker Asked(int tried) => spawn Worker()
+    pub Said | StoreFailed Change(string table, List<RowChange> them) {
+        print("changed {table} in the block")
+        return Said(them.Count, "Buyer")
+    }
+    pub bool | Unsure Lasts(int? once) {
+        print("lasts")
+        return once != null
+    }
+}
+
+data Table<K, V>([Queried] Place On, string Name)
+
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users delete) else { else => -1 })
+//// 154 not-pure
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.Scan() where Tells(u) count) else { StoreFailed => -1 })
+
+bool Tells(User u) {
+    print(u.Name)
+    return true
+}
+//// 154 not supported
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.Scan() select (from o in shop.Orders where o.Id == u.Id delete)) else { else => [] })
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 count) else { Waits => -1 })
+//// 154 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Nothing) where u.Id == 3 count) else { StoreFailed => -1 })
+//// 155 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from o in shop.Orders where o.Id == 3 update o with { Day = 1 }) else {
+    Taken => -1
+    else => -2
+})
+//// 155 two-stores
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+other = shop
+print((from u in shop.Users.Scan() where (from o in other.Orders where o.Buyer.Key == u.Id any) count) else { StoreFailed => -1 })
+//// 154 syntax
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from x in [1, 2] where x > 1 count) else { StoreFailed => -1 })
+print(shop.Users.Name)
+//// 155 not-pure
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+int Runs(pure (Shop) => int of, Shop given) => of(given)
+print(Runs(s => (from u in shop.Users where u.Id == s.Users.Name.Bytes.Count delete) else { else => -1 }, shop))
+//// 155 not supported
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+mut it = shop.Orders
+print((from o in it.Scan() select o.Buyer.City.Length) else { StoreFailed => [] })
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print(from o in shop count)
+//// 155 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 delete) else {
+    Taken => -1
+    else => -2
+})
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 update u.Age) else { else => -1 })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Name == "a" update u with { Age = 1 }) else { else => -1 })
+//// 154 unlisted-case
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 delete) else { StillUsed => -1 })
+//// 154 update-key
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 update u with { Id = 4 }) else { else => -1 })
+//// 155 two-stores
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+other = shop
+print((from u in shop.Users where u.Id == 3 join o in other.Orders on o.Buyer.Key == u.Id count) else { StoreFailed => -1 })
+//// 154 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Nothing == 3 count) else { StoreFailed => -1 })
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == "3" count) else { StoreFailed => -1 })
+//// 155 not-pure
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+int Runs(pure (Shop) => int | StoreFailed of, Shop given) => of(given) else { StoreFailed => -1 }
+print(Runs(s => (from u in shop.Users where u.Id == s.Users.Name.Bytes.Count count), shop))

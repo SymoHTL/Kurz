@@ -207,3 +207,11 @@ test "the programs of 14 have the errors their lines name (issue 31)" {
 test "the programs of 15 have the errors their lines name (issue 31)" {
     check(Parted("15") == "")
 }
+
+test "the programs of 16 have the errors their lines name (issue 31)" {
+    check(Parted("16") == "")
+}
+
+test "the programs of 17 have the errors their lines name (issue 31)" {
+    check(Parted("17") == "")
+}
