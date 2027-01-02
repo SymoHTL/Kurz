@@ -195,6 +195,7 @@ test "a run that does not repeat the one it follows fails and says so, after the
     check(walk.Ended())
     strayed = walk.Shown(Swept(0, 7), Tested("t", []), false)
     check(!strayed.Passed && strayed.Runs == 4 && strayed.Schedule == "")
+    check(!TestEventOf(Tested("t", []), strayed, 7).Contains("schedule"))
     check(strayed.Words == ["the test does not repeat: after the same choices, other actors stood ready at choice 1", "help: a clock, a file, a socket or a sleep decides what its actors do; `advance` moves the clock with no wait"])
 }
 
@@ -223,6 +224,7 @@ test "the text of an order reads back, and any other text is refused (Y22)" {
     text = OrderText(named)
     check(text == "{named.Name}-4.1-9.2" && named.Name.Bytes.Count == 8 && OrderOf(text) == named)
     check(named.Name != WalkedName(Tested("b before a", [])))
+    check(named.Name != WalkedName(Tested("a before b", []) with { Part = OneRow(0, "(1)") }))
     check(OrderOf(named.Name) == OrderGiven(named.Name, ActorOrder([])))
     check(OrderOf("00000000-1.123456789012345678") != null)
     for wrong in ["", "4.1", "7f3a9c2", "7F3A9C21", "7f3a9c21-", "7f3a9c21-4", "7f3a9c21-4.0", "7f3a9c21-0.1", "7f3a9c21-4.1-4.2", "7f3a9c21-9.1-4.1", "7f3a9c21-4.1.1", "7f3a9c21-+4.1", "7f3a9c21-4.1234567890123456789", "7f3a9c21 "] {
@@ -242,6 +244,13 @@ test "an order the program does not have names the choice (Y22)" {
     check(ChoicesIn(cut) == 1 && ReadyAt(cut, 1) == 5 && PreemptsAt(cut, 1))
     cut.Add(byte(4)) // a process that ended in its write
     check(ChoicesIn(cut) == 1)
+    // two whole choices, the second with a hash of eight bytes, before one that was cut off
+    mut left = [PointBytes(2, false), PointBytes(2, true, 72057594037927938), PointBytes(5, false)]
+    check(ChoicesIn(Bytes()) == 0 && ChoicesIn(left[0]) == 1)
+    mut whole = left[0]
+    whole.AddRange(left[1])
+    whole.AddRange(left[2][0..<left[2].Count - 1])
+    check(ChoicesIn(whole) == 2 && ReadyAt(whole, 2) == 2 && PreemptsAt(whole, 2) && !PreemptsAt(whole, 1))
 }
 
 test "the board walks the orders of each test and waits for the result that decides which is due (Y22, Y18, Y17)" {

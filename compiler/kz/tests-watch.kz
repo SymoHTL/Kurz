@@ -221,3 +221,63 @@ test "a run knows by a file of its folder that its watch ends it" {
     FolderGone(folder, false)
     check(!IsThere(folder) && !RunIsOver(own))
 }
+
+// A line for the shell in a folder, whose Git reads no settings but the repository's; one that does not end with 0 ends the test.
+void InShell(string folder, string line) {
+    done = SessionShell(List<string>(), line).Dir(folder).Output() else {
+        IoError e => throw "{line}: {e}"
+        ExitError e => throw "{line}: {string.FromUtf8Lossy(e.Output.Stderr)}"
+    }
+    check(done.Status.Code == 0)
+}
+
+string IgnoredSorted(string folder, List<string> paths) {
+    mut names = List<string>()
+    for name, one in IgnoredByGit(folder, paths, false) {
+        names.Add(name)
+    }
+
+    names.Sort()
+    return string.Join(" ", names)
+}
+
+// A folder of its own for a test with Git.
+string GitFolder(string named) {
+    folder = PlacesFolder(named)
+    Directory.Create(folder) else {
+        IoError e => throw "{folder}: {e}"
+    }
+
+    return folder
+}
+
+// `git check-ignore` ends at a path that it refuses, and said nothing of the others, so that each save of a file it ignores ran every test.
+test "the files that Git ignores are told from the others whatever their names, behind a link by the link alone (Y23)" {
+    if HostIsWindows() {
+        return // no name of a file there has a `:`, and a link takes a right
+    }
+
+    folder = GitFolder("ignored")
+    InShell(folder, "git init -q && printf '*.log\\nout/\\n' > .gitignore && echo 1 > kept.log && git add -A -f && git commit -q -m first && mkdir out && ln -s out link && ln -s . here.log")
+    check(IgnoredSorted(folder, ["a.txt", "x.log", "kept.log", "[b].log", "out/a.txt"]) == "[b].log out/a.txt x.log")
+    check(IgnoredSorted(folder, ["a.txt"]) == "")
+    check(IgnoredSorted(folder, [":(top)y.log", ":a.txt"]) == ":(top)y.log")
+    check(IgnoredSorted(folder, ["x.log", "link/a.log", "z.log"]) == "x.log z.log")
+    check(IgnoredSorted(folder, ["here.log/a.txt", "a.txt"]) == "here.log/a.txt")
+    FolderGone(folder, false)
+}
+
+test "the files that a submodule ignores are told by its own settings, and the ones after them by the repository's (Y23)" {
+    if HostIsWindows() {
+        return
+    }
+
+    folder = GitFolder("inner")
+    InShell(folder, "git init -q inner && printf '*.tmp\\n' > inner/.gitignore && git -C inner add -A && git -C inner commit -q -m inner")
+    InShell(folder, "git init -q && printf '*.log\\n' > .gitignore && git add -A && git commit -q -m first")
+    check(IgnoredSorted(folder, ["a.log", "inner/x.tmp", "inner/x.log", "b.log", "b.tmp"]) == "a.log b.log inner/x.tmp")
+    // one that is not checked out, whose paths Git refuses
+    InShell(folder, "mv inner/.git gone")
+    check(IgnoredSorted(folder, ["a.log", "inner/x.tmp", "inner/y.tmp", "b.log"]) == "a.log b.log")
+    FolderGone(folder, false)
+}

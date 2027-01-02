@@ -1,0 +1,6800 @@
+//// 3 not supported
+" a ".Trim()
+uint u = 1
+print(-u)
+//// 1 syntax
+s = """hi
+print(1)
+t = """
+    a
+    """
+next = 1
+//// 1 syntax
+s = """hi"""
+print(1)
+//// 4 unused-variable
+print("""
+    abc
+    """)
+next = 1
+//// 1 reserved-word, 1 syntax
+actor spawn send Spawn per yield inbox stack on crash
+//// 2 unknown-name
+void F(mut List<int> xs, int a) {
+    xs[Pick(a)] <<= Go(a)
+}
+//// 1 unknown-escape
+c = '\q\q'
+//// 1 unknown-escape
+x = "\q
+//// 1 unknown-escape
+c = '\q
+//// 1 unknown-escape
+c = '\q'
+//// 1 unknown-escape
+c = '\uZZZZ'
+//// 1 unknown-escape
+x = "a\
+//// 1 syntax
+total Total _count2 if match string equal
+//// 1 syntax
+text = "{a"
+//// 1 syntax
+text = """abc
+    """
+//// 1 syntax
+text = "{}"
+//// 1 syntax
+text = "abc
+//// 1 syntax
+text = "abc
+print(text)
+//// 3 not-embedded
+keyword page <string name> {
+    print(name)
+    print(File.EmbedText("site/css/a.css"))
+}
+page "a"
+page "b"
+//// 2 syntax
+text = """
+    abc"""
+print(text)
+//// 2 syntax
+a = 1
+zähler = 2
+//// 3 not supported
+bool Empty(move List<int> xs) => xs.Count == 0
+
+int F(move List<int> xs) requires !Empty(move xs) => 1
+
+mut items = [1]
+print(F(move items))
+//// 1 not supported
+naked long Seven() requires true {
+    asm("mov eax, 7", "ret")
+}
+
+print(Seven())
+//// ok
+void F() {
+    void G() {
+        void H() {
+        }
+        H()
+    }
+    G()
+}
+//// ok
+h = HttpHeaders()
+h.Add("a", "b") else {
+    HttpError e => print(e.Detail)
+}
+//// 2 not-visible
+h = HttpHeaders()
+h.Append("a", "b")
+//// 4 not supported
+class P {
+    pub int X = 5
+
+    pub P(int n) requires Ok(this) {
+    }
+}
+
+bool Ok(P p) => true
+
+print(P(1).X)
+//// 4 not supported
+class P {
+    pub int X = 5
+
+    pub P(int n) requires Big() {
+    }
+
+    pub bool Big() => X > 1
+}
+
+print(P(1).X)
+//// 4 not supported
+class P {
+    pub int X = 5
+
+    pub P(int n) requires Holds(i => i < X, n) {
+    }
+}
+
+bool Holds((int) => bool f, int x) => f(x)
+
+print(P(1).X)
+//// 1 not supported
+List<f.Type> xs = List<f.Type>()
+//// 6 argument-mismatch
+data KeyAttribute : Attribute
+data PlainAttribute(int X)
+class ShapeAttribute { }
+data ShownAttribute : KeyAttribute
+
+data User([Key(1)] int Id, string Name)
+//// 2 argument-mismatch
+data SizeAttribute(int Most) : Attribute
+data User([Size] int Id)
+
+print(User(1).Id)
+//// ok
+print("ArmBase {Arm.ArmBase.IsSupported}")
+print("AdvSimd {Arm.AdvSimd.IsSupported}")
+print("Aes {Arm.Aes.IsSupported}")
+print("Crc32 {Arm.Crc32.IsSupported}")
+print("Dp {Arm.Dp.IsSupported}")
+print("Rdm {Arm.Rdm.IsSupported}")
+print("Sha1 {Arm.Sha1.IsSupported}")
+print("Sha256 {Arm.Sha256.IsSupported}")
+//// 1 unknown-escape
+print("\uD800 \uD800")
+//// 1 unknown-escape
+print("\uD83D\uDE00")
+//// 1 not supported
+keyword codes <int... xs> {
+    print(1)
+}
+//// 1 not supported
+keyword twice [then [also <block b>]] {
+    b
+}
+//// 2 syntax
+void G() {
+    enum Tint {
+        Red
+    }
+}
+//// 2 syntax
+void G() {
+    enum {
+    }
+}
+//// 5 not-embedded
+// expect: error not-embedded at 5
+// rules: S43
+
+// the file is there, outside of the folder of this one
+print(File.Embed("../whole-file.kz").Count)
+//// 5 not-embedded
+// expect: error not-embedded at 5
+// rules: S43
+
+// a file that is not there stops the build, not the program
+print(File.Embed("none.txt").Count)
+//// 6 not-embedded
+// expect: error not-embedded at 6
+// rules: S43
+
+// the build reads the file, so that it has to know the path
+name = "missing"
+print(File.EmbedText("{name}.kz"))
+//// ok
+void | IoError Main() {
+    File.WriteAll("cut.txt", "x".Bytes)
+    print("calling")
+    within 100ms {
+        File.Open("cut.txt")
+        print("not reached")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+void | IoError Main() {
+    f = File.Create("cut.txt")
+    print("calling")
+    within 100ms {
+        f.Write("x".Bytes)
+        print("not reached")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// 1 syntax
+print(1.5l)
+//// 1 syntax
+print(1.5_e3)
+//// 1 syntax
+print(1e5UL)
+//// 1 syntax
+print(3kilo)
+//// 1 syntax
+print(0b1F)
+//// 1 syntax
+print(1e3s)
+//// 1 syntax
+print(1.5L)
+//// 1 syntax
+print(0b1s)
+//// 1 syntax
+print(1Lms)
+//// 1 syntax
+print(1x)
+//// 1 syntax
+2.5E-3
+//// 1 syntax
+0.5f
+//// 1 syntax
+1.5e2
+//// 1 syntax
+1e3
+//// 1 syntax
+100000000000000000000.0
+//// 1 syntax
+0.5
+//// 1 syntax
+1.50m
+//// 1 syntax
+3d
+//// ok
+void | IoError Main() {
+    print("looking")
+    within 100ms {
+        TcpStream.Connect("localhost:1")
+        print("not reached")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// 2 syntax
+mut n = 1
+n--
+print(n)
+//// 1 not supported | kz: 1 not supported, 1 unknown-name
+const assert(Check((int x) => x > 0), "a")
+//// 1 raw-required, 1 unknown-name
+asm("add {r}, 1", r = inout(reg) x)
+//// 1 raw-required
+asm("""
+    nop {x}
+    """, x = in(reg) 1)
+//// 1 raw-required, 1 unknown-name
+asm("mov {}, {0:e}", out(reg) x)
+//// 1 asm-operand, 1 raw-required
+asm("a", "b {x", x = in(reg) 1)
+//// 1 raw-required
+asm(r"mov {x}, \1", x = in(reg) 1)
+//// 1 raw-required
+asm(r"""
+    nop {x}
+    """, x = in(reg) 1)
+//// 1 raw-required
+asm(
+    "push {{r4}}")
+//// 1 not-embedded, 2 not-embedded
+int Same<T>(T x) => File.Embed("site/data.bin").Count
+print("{Same(1)} {Same("a")} {File.Embed("site/data.bin").Count} {Directory.Embed("site").Count}")
+//// 1 unknown-escape
+print("\uD800\uD800")
+//// 1 unknown-escape
+print("\uDC00\uD800")
+//// 3 not supported
+data A
+data P(int X)
+int | A when (T.Fields.Count(f => f.Is<int>()) * 0.5 > 0.4) F<T>(T x) => 1
+print(F(P(1)))
+print(1)
+//// 3 not supported
+data A
+interface I {
+    int | A when (T.Kind == TypeKind.Int) F(int x)
+}
+print(1)
+//// 3 not supported
+data A
+class B {
+    pub virtual int | A when (1 < 2) F(int x) => 1
+}
+print(1)
+//// 3 not supported
+data A
+class B<T> {
+    pub int | A when (T.Kind == TypeKind.Int) F(T x) => 1
+}
+print(1)
+//// 3 not supported
+data A
+actor B {
+    pub int | A when (T.Kind == TypeKind.Int) F<T: Crosses>(T x) => 1
+}
+print(1)
+//// 3 not supported
+data A
+bool Never() => false
+int | A when (Never() && T.Kind == TypeKind.Int) F<T>(T x) => 1
+print(1)
+//// 6 not supported
+data A
+class C {
+    pub virtual int | A F(int x) => 1
+}
+class B : C {
+    pub override int | A when (1 < 2) F(int x) => 1
+}
+print(1)
+//// 1 syntax, 1 unknown-escape | kz: 1 unknown-escape
+c = '\q''ab'
+//// 1 syntax
+a = 1b
+//// 1 syntax
+text = """
+    abc
+//// 1 syntax
+text = """
+    abc
+print(text)
+//// ok
+outer: loop {
+    int F(int outer) {
+        x = loop {
+            break outer
+        }
+
+        return x
+    }
+}
+//// 1 syntax
+x = "{a)}"
+print(1)
+//// 1 syntax
+print("{}")
+//// 1 syntax
+asm(x, "{}")
+//// 1 syntax
+asm("nop", x = in(reg) "{}")
+//// 4 redeclared
+class Clock() { pub int Hour() => 1 }
+data Morning(int H)
+class Fixed<T>() { pub int Hour() => 8 }
+int Of<Morning>(Morning m) => Clock().Hour()
+test "t" {
+    mock Clock with Fixed<List<Morning>>
+    check Of(1) == 8
+}
+//// 3 redeclared
+class Clock() { pub int Hour() => 1 }
+class Fake() { pub int Hour() => 8 }
+int Of<Fake>(Fake f) => Clock().Hour()
+test "t" {
+    mock Clock with Fake
+    check Of(1) == 8
+}
+//// ok
+print(1)
+(TcpStream) => void | IoError reply = (TcpStream s) => HttpResponse.Text(200, "hi").Write(s)
+TcpStream? none = null
+if none != null {
+    reply(none) else {
+        IoError e => print(e)
+    }
+}
+//// ok
+print(HttpResponse.Stream(200, (HttpWriter w) => w.Write("x")).Status)
+HttpResponse.Stream(304, (HttpWriter w) => w.Write("x"))
+print("after")
+//// ok
+print(1)
+class Base(HttpResponse R)
+
+class Holder : Base {
+    pub Holder() : base(HttpResponse.Stream(200, (HttpWriter w) => w.Write("x"))) { }
+}
+
+print(2)
+h = Holder()
+print(h.R.Status)
+//// ok
+print(1)
+class Holder {
+    HttpResponse r = HttpResponse.Stream(200, (HttpWriter w) => w.Write("x"))
+
+    pub int Status => r.Status
+}
+
+print(2)
+h = Holder()
+print(h.Status)
+//// ok
+print(1)
+x = "x"
+r = HttpResponse.Stream(200, (HttpWriter w) => w.Write(x))
+print(r.Status)
+//// 1 syntax
+x = r################################################################################################################################################################################################################################################################"a"################################################################################################################################################################################################################################################################
+//// 1 syntax
+r###############################################################################################################################################################################################################################################################"a"###############################################################################################################################################################################################################################################################
+//// 1 unused-variable
+a = 1 // a comment
+print("http://x")
+//// 3 duplicate-function
+int Same() {
+    int G(int n) => n
+    int G(int m) => m // duplicate-function
+    return G(1)
+}
+
+print(Same())
+//// 1 keyword-jump
+keyword twice <block b> { // keyword-jump
+    void Go() {
+        b
+    }
+    Go()
+}
+//// 3 syntax
+text = """
+    first
+    a {b
+    """
+//// 2 syntax
+a = 1
+b = a $ 2
+//// 1 not supported
+every 30s after done {
+}
+//// 1 not supported
+every 30s catchup {
+}
+//// 1 not supported
+every 30s overlap queue {
+}
+//// 1 not supported
+every 5min per node after done {
+}
+//// 3 not supported
+print(1)
+
+every 5min on split run {
+    print(2)
+}
+//// 3 syntax
+text = """
+    abc
+    """"
+//// 2 syntax
+text = """
+    a {}
+    """
+//// 1 syntax
+x = """"
+print(1)
+//// 1 syntax
+s = """hi
+print(1)
+//// 6 not supported
+allow md5-insecure print(1)
+allow md5-insecure, vouch-unneeded print(Md5.Hash("a".Bytes).Count)
+allow md5-insecure {
+    print(2)
+}
+interface Keyed<T> {
+    int Get()
+}
+//// 4 static-wait
+cache users<int, int> for 5min
+
+class Box(int N) {
+    pub static int Held = cached users[1] { 7 }
+}
+
+print(Box.Held)
+//// 2 not supported
+c = true
+if c { allow md5-insecure print(Md5.Hash("a".Bytes).Count) }
+//// 3 not supported
+c = true
+if c {
+    allow md5-insecure print(Md5.Hash("a".Bytes).Count) }
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.EmbedText("bad.txt"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(Directory.Embed("."))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed(name))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(Directory.Embed("{name}"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("site//page.html"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("../main.kz"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("site\\page.html"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("/etc/hostname"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("site/none.html"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(Directory.Embed("bad.txt"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("C:page.html"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("site"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("./bad.txt"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("site/Page.html"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("bad.txt/a"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("none.txt"))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed(""))
+//// 3 not-embedded
+name = "site"
+print(name)
+print(File.Embed("site/../bad.txt"))
+//// 11 not supported
+interface Sized { int Size() }
+class A(int n) { pub int F() => n }
+class B(int n) { pub int F() => n + 1 }
+class C(int n) { pub int F() => n + 2 }
+class Base() { pub virtual int F() => 1 }
+class Derived() : Base { pub override int F() => 2 }
+actor Act { pub int F() => 1 }
+int Use() => A(1).F()
+
+test "t" {
+    mock Base with A
+}
+//// 11 not supported
+interface Sized { int Size() }
+class A(int n) { pub int F() => n }
+class B(int n) { pub int F() => n + 1 }
+class C(int n) { pub int F() => n + 2 }
+class Base() { pub virtual int F() => 1 }
+class Derived() : Base { pub override int F() => 2 }
+actor Act { pub int F() => 1 }
+int Use() => A(1).F()
+
+test "t" {
+    mock Derived with A
+}
+//// 11 not supported
+interface Sized { int Size() }
+class A(int n) { pub int F() => n }
+class B(int n) { pub int F() => n + 1 }
+class C(int n) { pub int F() => n + 2 }
+class Base() { pub virtual int F() => 1 }
+class Derived() : Base { pub override int F() => 2 }
+actor Act { pub int F() => 1 }
+int Use() => A(1).F()
+
+test "t" {
+    mock HttpClient with A
+}
+//// 1 syntax
+print(c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : x?[0] : 2 : 3)
+//// 1 unknown-name
+print(c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : c ? [1] : x?[0])
+//// ok
+// shop
+
+int One() => 1
+
+test "t" {
+    check One() == 1
+}
+//// ok
+// shop
+
+test "t" {
+    check One() == 1
+}
+
+int One() => 1
+//// ok
+// shop
+
+test "t" {
+    check One() == 1
+}
+int One() => 1
+//// ok
+// shop
+
+test "t" {
+    check One() == 1
+}
+
+int One() => 2
+//// 2 unknown-escape
+text = """
+    a\x
+    b
+    """
+print(text)
+//// 2 not supported
+retry 2 {
+    every 30s {
+        print(1)
+    }
+} else {
+    print(0)
+}
+//// 3 not supported
+keyword tick <detached block body> {
+    retry 2 {
+        every 1h {
+            body
+        }
+    } else {
+        print(0)
+    }
+}
+
+print(1)
+//// 3 not supported
+keyword tick <detached block body> {
+    every 1h {
+        every 30s {
+            body
+        }
+    }
+}
+
+tick {
+    print(1)
+}
+//// 3 not supported
+class Pinger(int Id) {
+    pub void Start() {
+        every 30s {
+            print(Id)
+        }
+    }
+}
+
+Pinger(1).Start()
+//// 2 not supported
+void Start() {
+    every 30s {
+        print(1)
+    }
+}
+
+Start()
+//// 2 not supported
+every 1h {
+    every 30s {
+        print(1)
+    }
+}
+//// 3 not supported
+actor Pinger {
+    pub void Start() {
+        every 30s {
+            print(1)
+        }
+    }
+}
+//// 3 not supported
+void Start() {
+    attempt {
+        every 30s {
+            print(1)
+        }
+    } else {
+        Crashed => print(0)
+    }
+}
+
+Start()
+//// 2 not supported
+f = () => {
+    every 30s {
+        print(1)
+    }
+}
+
+f()
+//// 1 unknown-name
+int N<T>(List<T> ys) => ys.Count(y => true)
+
+print(N([1]) + N(["a"]))
+//// 11 nullable-unchecked
+data In(List<int> Xs, Map<int, int> M)
+data Mid(In? I)
+
+int Clear(mut Mid m) {
+    m.I = null
+    return 1
+}
+
+mut Mid mid = Mid(In([1], Map<int, int>()))
+if mid.I != null {
+    mid.I.M[Clear(mut mid)] = 1
+}
+//// 2 unknown-name
+keyword asks <List<int> l> {
+    print(l.Sum() + 1)
+}
+asks [1]
+//// 2 unknown-name
+class C(List<int> Items) {
+    pub int N() => Items.Sum() + 1
+}
+
+print(C([1]).N())
+//// 2 type-mismatch
+d = 1s
+print(decimal(d))
+//// 11 nullable-unchecked
+data In(List<int> Xs, Map<int, int> M)
+data Mid(In? I)
+
+int Clear(mut Mid m) {
+    m.I = null
+    return 1
+}
+
+mut Mid mid = Mid(In([1], Map<int, int>()))
+if mid.I != null {
+    (mid.I).Xs[0] = Clear(mut mid)
+}
+//// 12 nullable-unchecked
+class Leaf(mut List<int>? Xs)
+class Node(mut Leaf? Next)
+
+int Drop(Leaf l) {
+    l.Xs = null
+    return 1
+}
+
+leaf = Leaf([1])
+node = Node(leaf)
+print(node.Next == null)
+node.Next?.Xs?.Add(Drop(leaf))
+//// 11 nullable-unchecked
+data In(List<int> Xs, Map<int, int> M)
+data Mid(In? I)
+
+int Clear(mut Mid m) {
+    m.I = null
+    return 1
+}
+
+mut Mid mid = Mid(In([1], Map<int, int>()))
+if mid.I != null {
+    mid.I.Xs[Clear(mut mid)] = 1
+}
+//// 6 nullable-unchecked
+data B(List<int> Items)
+
+B? Find() => null
+
+mut b = Find()
+b.Items.Add(1)
+//// 1 syntax
+'	'
+//// 1 syntax
+'ä'
+//// 1 syntax
+'{'
+//// 1 syntax
+'\''
+//// 1 syntax
+'\n'
+//// 1 syntax
+'a'
+//// 1 syntax
+'"'
+//// 1 syntax
+'\u0041'
+//// 1 syntax
+'😀'
+//// ok
+test "a" {
+    check snapshot(twice 4, "8")
+}
+
+keyword twice <int n> {
+    m = n * 2
+    m
+}
+//// 1 syntax, 2 syntax
+allow raw
+embed "/etc" as "web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../none" as "web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../pages" as ".web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../pages" as "Inner"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../pages" as "a/b"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../Pages" as "web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../bad.txt" as "web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../pages" as ""
+//// 1 syntax, 2 syntax
+allow raw
+embed "" as "web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "none" as "web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../pages/../pages" as "web"
+//// 1 syntax, 2 syntax
+allow raw
+embed "../pages/js" as "web"
+//// 1 unknown-name
+use net/http
+//// 1 unknown-name
+check Twice(2) == 5
+//// ok
+keyword gives <int n> {
+    /// ```kurz
+    /// check 1 == 1
+    /// ```
+    int Of(int m) => m
+    print(Of(n))
+}
+/// ```kurz
+/// check 2 == 2
+/// ```
+gives 1
+//// ok
+data Wide(long A, long B, string C)
+
+mut xs = List<string>()
+xs.SortBy(x => x.Bytes.Count)
+print(xs.Count)
+//// ok
+data Wide(long A, long B, string C)
+
+mut xs = List<double>()
+xs.SortBy(x => int(x))
+print(xs.Count)
+//// ok
+data Wide(long A, long B, string C)
+
+mut xs = List<Wide>()
+xs.SortBy(x => "{x.A}")
+print(xs.Count)
+//// ok
+data Wide(long A, long B, string C)
+
+mut xs = List<int>()
+xs.SortBy(x => x)
+print(xs.Count)
+//// ok
+data Wide(long A, long B, string C)
+
+mut xs = List<string>()
+xs.SortBy(x => x)
+print(xs.Count)
+//// 4 no-bytes
+data Place(string Name, byte* At)
+
+void F(Place p) {
+    print(SameBuild.Write(p).Count)
+}
+
+print(1)
+//// 1 argument-mismatch
+print(SameBuild.Write().Count)
+//// 1 type-mismatch
+match SameBuild.Read<int>("a") {
+    else => print(1)
+}
+//// 1 argument-mismatch
+print(SameBuild.Write(1, 2).Count)
+//// 3 not supported
+mut t = TextBuilder()
+t.Append("a")
+print(SameBuild.Write(t).Count)
+//// 1 type-mismatch
+print(SameBuild.Write(null).Count)
+//// 5 not supported
+class Owner(int N)
+data Tag(string Label, weak Owner? Keeper)
+
+void F(Tag t) {
+    print(SameBuild.Write(t).Count)
+}
+
+print(1)
+//// 1 syntax
+print(SameBuild.Write<int, int>(1).Count)
+//// 7 no-bytes
+interface Named {
+    string Name()
+}
+
+class Box(Named Of)
+void F(Box b) {
+    print(SameBuild.Write(b).Count)
+}
+
+print(1)
+//// 2 no-bytes
+void F(File f) {
+    print(SameBuild.Write(f).Count)
+}
+
+print(1)
+//// 1 void-type-argument
+match SameBuild.Read<void>(Bytes()) {
+    else => print(1)
+}
+//// 1 not supported
+print(SameBuild.Write(Vector128.Create(1, 2, 3, 4)).Count)
+//// 1 narrowing-conversion
+print(SameBuild.Write<int>(1L).Count)
+//// 1 no-bytes
+print(SameBuild.Write([Sha256.New()]).Count)
+//// 2 not supported
+class Box(int N)
+print(SameBuild.Write([Box(1)]).Count)
+//// 1 cannot-infer
+print(SameBuild.Write((int n) => n).Count)
+//// 2 no-bytes
+void F(TcpStream s) {
+    print(SameBuild.Write([s]).Count)
+}
+
+print(1)
+//// 1 no-bytes
+print(SameBuild.Write(Command.New("a")).Count)
+//// 1 not supported
+actor Parser stack 8mb per Id inbox drop {
+}
+//// 1 not supported
+actor Parser per Id stack 1.5kb {
+}
+//// 1 not supported
+actor Worker per Id on crash escalate {
+}
+//// 1 not supported
+actor Session per int userId yield checks {
+}
+//// 1 not supported
+actor Worker yield checks {
+}
+//// 1 unknown-name
+use sys
+
+mut sys = List<int>()
+sys.Add(1)
+print(sys.Count)
+//// 2 syntax
+keyword bump <name c> {
+    c += 1
+}
+
+mut x = 7
+bump x
+//// ok
+keyword bump <name c> {
+    print(c + 1)
+}
+
+mut x = 7
+bump x
+//// 1 syntax
+"hello"
+//// 3 block-indentation
+text = """
+    a
+  Hello {name}
+    """
+//// 1 syntax
+"""
+    SELECT name
+      FROM users
+    """
+//// 1 not supported
+allow unused-index enum Two { A, B }
+print(Two.A)
+//// 1 not supported
+allow md5-insecure data One(int Id)
+print(One(1))
+//// 1 not supported
+allow unused-index, md5-insecure data One(int Id)
+print(One(1))
+//// 1 syntax
+embed "../pages" as "web"
+//// 1 syntax, 2 syntax
+embed "../pages" as "web"
+embed "../pages/css" as "web"
+//// 1 syntax
+r"\d{2,4}"
+//// 1 syntax
+r##"a "# b"##
+//// 1 syntax
+r"""
+    { "a": "\d" }
+      {b}
+    """
+//// 1 syntax
+r"a\nb\tc"
+//// 1 syntax
+r#"say "hi""#
+//// 1 syntax
+r"""
+    a\{b}
+    """
+//// 1 syntax
+r""
+//// 1 syntax
+c = 'a
+//// 1 syntax
+c = '
+//// 2 not supported
+class A {
+    mut count = 0
+    pub mut total = 1
+}
+//// 1 not supported
+data OrderId(int N) : Uuid
+print(1)
+//// 6 not supported
+keyword table <name n> from <int start> {
+    int n = start
+}
+
+keyword outer {
+    table users from 1
+}
+//// 8 not supported | kz: ok
+class Box<T>(T v) {
+    pub T Get() => v
+}
+class IntBox(int v) { pub int Get() => v + 1 }
+T Kept<T>(T v) => Box(v).Get()
+
+test "t" {
+    mock Box<int> with IntBox
+    check Kept(1) == 2
+}
+//// 7 no-bytes
+bool Reads<T>(Bytes from) => match SameBuild.Read<T>(from) {
+    OtherBuild => false
+    Invalid => false
+    else => true
+}
+
+print(Reads<int | Invalid>(Bytes()))
+//// 5 no-bytes
+int Size<T>(T value) => SameBuild.Write(value).Count
+
+f = () => 1
+print(Size(1))
+print(Size(f))
+//// ok
+// expect: output
+// command: test
+
+print(1)
+//// ok
+// expect: output
+
+eprint("one\ntwo")
+//// 3 not supported
+int KindOf<T>() => 1
+
+int Of<T>(T value, int n = T.Fields.Count(f => f.Is<int>())) => n
+
+print(1)
+//// 6 not supported
+keyword unless <bool ok> <block body> [else <block other>] [then <block more>] {
+    if !ok {
+        body
+    } [else {
+        other
+        [then {
+            more
+        }]
+    }]
+}
+//// 1 syntax
+"got {r"a\"}"
+//// 1 syntax
+x = "{} {f("a")} b"
+print(1)
+//// 1 syntax
+print(zähler)
+//// ok
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+bool Asks() { mut row = List<byte>()
+row.AddLittleEndian(5)
+return row.Count == 4 }
+
+    pub int Enter() when Asks() => 1
+
+    pub void Leave() { }
+}
+//// 9 when-effect
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+bool Asks() {
+    Stdout.ClearScreen()
+    return true
+}
+
+    pub int Enter() when Asks() => 1
+
+    pub void Leave() { }
+}
+//// 9 when-effect
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+bool Asks() {
+    Directory.Watch("x") else { IoError => return false }
+    return true
+}
+
+    pub int Enter() when Asks() => 1
+
+    pub void Leave() { }
+}
+//// 6 when-effect
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+
+
+    pub int Enter() when Stdout.IsTerminal => 1
+
+    pub void Leave() { }
+}
+//// 9 when-effect
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+bool Asks() {
+    Stdin.ReadKey() else { IoError => return false }
+    return true
+}
+
+    pub int Enter() when Asks() => 1
+
+    pub void Leave() { }
+}
+//// 8 when-effect
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+mut List<byte> row = []
+bool Asks() { row.AddLittleEndian(5)
+return true }
+
+    pub int Enter() when Asks() => 1
+
+    pub void Leave() { }
+}
+//// ok
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+
+
+    pub int Enter() when int.FromLittleEndian([1, 0, 0, 0], 0) == 1 && long.FromBigEndian("12345678".Bytes, 0) != 0 => 1
+
+    pub void Leave() { }
+}
+//// ok
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+
+
+    pub int Enter() when int.Max(items.Count, int.Pow(2, 3)) == 8 && double.Sin(double.Round(0.25, 1)) < double.Pi => 1
+
+    pub void Leave() { }
+}
+//// ok
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+
+
+    pub int Enter() when ulong.MultiplyHigh(1, 2) == 0UL => 1
+
+    pub void Leave() { }
+}
+//// ok
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+double share = 2.0
+
+    pub int Enter() when share.Bits == 0UL || double.FromBits(1UL) < share => 1
+
+    pub void Leave() { }
+}
+//// 6 when-effect
+actor Room {
+    mut List<int> items = [1]
+    mut Map<string, int> names = Map<string, int>()
+
+
+    pub int Enter() when Environment.NextSignal() == Signal.HangUp => 1
+
+    pub void Leave() { }
+}
+//// 4 syntax
+print(xs[ys[F(() => {
+    return 0
+})]..])
+r = F([1..])
+//// 2 syntax
+y = xs[F(() => {
+    ys = [1..]
+    return 0
+})]
+//// 1 syntax, 2 syntax
+print(xs[F(1, ,)])
+r = F([1..])
+//// 2 syntax
+y = xs[match n {
+    1 => F([1..])
+    else => 0
+}]
+//// 8 not supported
+data KeyAttribute : Attribute
+data PlainAttribute(int X)
+class ShapeAttribute { }
+data ShownAttribute : KeyAttribute
+
+data User([Key] int Id, string Name)
+
+int Of<T>(int n) => T.Fields.Count(f => n == 1)
+
+print(Of<User>(1))
+//// 1 syntax
+c = 'ab' + 'cd'
+//// 1 syntax
+c = 'ab' 'cd'
+//// 1 redeclared
+data TcpHalves
+print(1)
+//// 1 syntax
+x = 😀b
+//// 1 syntax
+x = 𝐀b
+//// 1 unknown-name
+use a/b/util
+//// 1 unknown-name
+use a / util
+//// 1 unknown-name
+use json
+//// 1 not supported
+keyword show <int n> [as <type K>] <K x> {
+    List<K> xs = [x]
+    print(n + xs.Count)
+}
+//// 1 not supported
+keyword show <type K: Shape> <K x> {
+    List<K> xs = [x]
+    print(xs.Count)
+}
+//// 1 syntax
+"""  	
+    a
+    """
+//// 1 syntax
+1_000_000
+//// 1 syntax
+7UL
+//// 1 syntax
+4_000_000_000L
+//// 1 constant-overflow
+99999999999999999999
+//// 1 syntax
+0xFF
+//// 1 syntax
+0b101
+//// 1 syntax
+0x_FF
+//// 1 syntax
+7Lu
+//// 1 syntax
+0b_101
+//// 1 syntax
+7u
+//// 1 not supported
+allow md5-insecure test "t" {
+    check true
+}
+//// 1 not supported
+allow md5-insecure int F() {
+    return 1
+}
+print(F())
+//// 1 not supported
+allow md5-insecure class Note(string Name) {
+    pub void Say(string text) {
+        print(text)
+    }
+}
+Note("a").Say("b")
+//// ok
+v = Vector128.Create(1, 2, 3, 4)
+if Arm.AdvSimd.IsSupported {
+    print(Arm.AdvSimd.Add(v, v).GetElement(0))
+} else {
+    print("no vectors")
+}
+//// 2 syntax
+print("""
+    abc"""
+    """)
+next = 1
+//// 2 syntax
+text = """
+    abc"""
+    more
+    """
+print(text)
+//// 3 not supported
+class Cart(mut int Items)
+
+void Take(move Cart c) ensures c.Items > 0 {
+}
+
+cart = Cart(1)
+Take(move cart)
+//// ok
+Bench.Run("x", () => 1)
+//// 2 not supported
+class A {
+    prot int x = 1
+}
+//// 1 syntax
+"""
+    a
+  
+    b
+    """
+//// 1 not supported | kz: 1 syntax
+q.Node* First() => null
+//// 1 not-embedded
+print(File.Embed("end.txt"))
+//// 1 not-embedded
+print(File.Embed("way/page.html"))
+//// 1 not-embedded
+print(Directory.Embed("empty"))
+//// 1 syntax
+1500ns
+//// 1 syntax
+90min
+//// 1 syntax
+1500ms
+//// 1 syntax
+1.5s
+//// 1 syntax
+0.5h
+//// 1 inexact-literal
+0.0000000001s
+//// 1 syntax
+250us
+//// 1 syntax
+1mb
+//// 1 syntax
+.5h
+//// 1 syntax
+100000days
+//// 1 syntax
+2kb
+//// 2 not supported
+keyword digest <int n> {
+    allow md5-insecure m = Md5.Hash("a".Bytes).Count + n
+    m
+}
+
+print(digest 0)
+//// ok
+bool pure(int n) => n > 1
+int F(int n) requires n > 0 && pure(n) => n
+int G(int n) requires !pure(n) => n
+print(F(2) + G(1))
+//// 1 not supported
+union Option<T>(T, None)
+//// ok
+line = "a line of forty characters, and no more"
+for i in 0..<5000 {
+    print(line)
+}
+//// 5 not supported
+actor Counter {
+    pub int Get() => 3
+}
+
+actor Keyed<T> per node {
+    pub int Get() => 4
+}
+
+c = spawn Counter()
+print(vouch c.Get())
+//// 1 syntax
+"ä"
+//// 1 syntax, 1 unknown-name | kz: 1 unknown-name
+"hello {name}, {count + 1} items"
+//// 3 argument-mismatch
+l = Vector128.Create(1UL)
+if Arm.Aes.IsSupported {
+    print(Arm.Aes.PolynomialMultiplyWideningLower(l, l).GetElement(0))
+}
+//// ok
+print(Arm.Sha1.IsSupported)
+//// ok
+print(Arm.Crc32.IsSupported)
+//// ok
+print(Arm.Dp.IsSupported)
+//// ok
+print(Arm.Aes.IsSupported)
+//// ok
+print(Arm.Rdm.IsSupported)
+//// ok
+print(Arm.Sve2.IsSupported)
+//// ok
+if Arm.Aes.IsSupported {
+    print(1)
+}
+
+print(Arm.Sha256.IsSupported)
+print(Arm.Sve2.IsSupported)
+//// ok
+print(Arm.Sve.IsSupported)
+//// 1 unknown-name
+int F(int a) => a + n
+mut n = 1
+n = 2
+print(n)
+//// 2 redeclared
+int F(int a) {
+    f = (int n) => n
+    return f(a)
+}
+mut n = 1
+n = 2
+print(n)
+//// ok
+int F(int n = 3) => n
+mut n = 1
+n = 2
+print(n)
+//// 2 unknown-name
+int F(int a) {
+    n += a
+    return a
+}
+mut n = 1
+n = 2
+print(n)
+//// 2 redeclared
+int F(int a) {
+    for n in 0..<a {
+        print(n)
+    }
+    return a
+}
+mut n = 1
+n = 2
+print(n)
+//// ok
+void F(mut int n) {
+    n += 1
+}
+mut n = 1
+n = 2
+print(n)
+//// 2 redeclared
+int F(int a) {
+    n = a
+    return n
+}
+mut n = 1
+n = 2
+print(n)
+//// ok
+int F(int n) => n + 1
+mut n = 1
+n = 2
+print(n)
+//// 1 syntax, 2 unknown-name | kz: 2 unknown-name
+"""
+    \{ "table": "{table}" }
+    a\\b
+    """
+//// 1 syntax
+"aä😀"
+//// 1 syntax
+"say \"hi\""
+//// 1 syntax
+"\0\a\b\f\r\v\'\\"
+//// 1 syntax
+"a } b"
+//// 1 syntax
+"a \{b}"
+//// 1 syntax
+"tab\there\nnew"
+//// 1 syntax
+"\u0041\x42|\U00000043"
+//// ok
+void | IoError Whole() {
+    bytes = File.ReadAll("refused.bin")
+    print(bytes.Count)
+}
+
+Whole() else {
+    IoError e => print(e)
+}
+//// 4 mut-required
+class T {
+    static List<List<int>> A = [[1], [2]]
+    static void Grow() {
+        A[0].Add(3)
+    }
+}
+
+print(1)
+//// 9 mut-required
+class T {
+    pub static List<int> A = [1, 2]
+}
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+Grow(mut T.A)
+//// 7 assign-immutable
+data P(Map<string, int> M)
+
+class T {
+    pub static P A = P(Map<string, int>())
+}
+
+T.A.M["a"] = 1
+//// 6 static-cycle
+class C {
+    pub int N = T.A
+}
+
+class T {
+    pub static int A = C().N
+}
+
+print(1)
+//// 3 static-cycle
+class T {
+    pub static List<int> N = [1]
+    pub static int A = B + N.Count
+    pub static int B = A + N[0]
+}
+
+print(1)
+//// ok
+class Box<T>(T Item) {
+    pub static string? Named = null
+
+    pub string Name() => Named ?? "none"
+}
+
+print(Box(1).Name())
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+TcpStream.Connect("127.0.0.1:1") else { else => return 0 }
+return 1
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+line = Stdin.ReadLine() else { else => "" }
+return line == null ? 0 : 1
+    }
+}
+
+print(T.A)
+//// 6 static-cycle
+class C {
+    pub string Text() => "{T.A.Bytes.Count}"
+}
+
+class T {
+    pub static string A = "{C()}"
+}
+
+print(1)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return Environment.NextSignal().Number
+    }
+}
+
+print(T.A)
+//// 4 static-state
+class C(int N)
+
+class T {
+    static C A = C(1)
+}
+
+print(1)
+//// 3 static-wait
+cache squares<int, int> for 5min
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return cached squares[3] { 9 }
+    }
+}
+
+print(T.A)
+//// ok
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+Log.Information("x")
+return 1
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+f = File.CreateNew("x") else { IoError => return 0 }
+f.Close() else { IoError => return 1 }
+return 2
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+m = File.GetUnixFileMode("x") else { IoError => return 0 }
+return m.Number
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+r = Command.New("true").Output() else { else => return 0 }
+return r.Stdout.Count
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+k = File.Kind("x") else { IoError => return 0 }
+return k == FileKind.File ? 1 : 0
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return (from i in [1, 2].Parallel() sum i)
+    }
+}
+
+print(T.A)
+//// 8 static-cycle
+class C(int N) {
+    pub int Twice => N * T.A
+}
+
+class T {
+    static int Next() => C(1).Twice
+
+    pub static int A = Next()
+}
+
+print(1)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+t = File.LinkTarget("x") else { IoError => return 0 }
+return t == null ? 0 : 1
+    }
+}
+
+print(T.A)
+//// ok
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return SecureRandom.Bytes(4).Count
+    }
+}
+
+print(T.A)
+//// 10 not-pure
+int Shout() {
+    print("computed")
+    return 1
+}
+
+class T {
+    pub static int A = Shout()
+}
+
+pure int Read() => T.A
+
+print(Read())
+//// 5 static-cycle
+int F() => T.A
+
+class T {
+    pub static int C = A
+    pub static int A = B + 1
+    pub static int B = F()
+}
+
+print(T.C)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+Environment.Sleep(1ms)
+return 1
+    }
+}
+
+print(T.A)
+//// 3 type-mismatch
+class T {
+    pub static string S = "{T.Bad}!"
+    pub static int Bad = "x"
+}
+
+print(T.S)
+//// 7 nullable-unchecked
+int? Find(int n) => n > 3 ? n : null
+
+class T {
+    pub static int? A = Find(4)
+}
+
+print(T.A + 1)
+//// ok
+class T {
+    pub static int? A = 5
+    pub static int? B = A
+    pub static string? C = null
+    pub static string? D = T.C
+}
+
+if T.B != null {
+    print(T.B + 1)
+}
+print(T.D ?? "none")
+//// ok
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return (Environment.Variable("A") else { else => "" }).Bytes.Count
+    }
+}
+
+print(T.A)
+//// 2 static-cycle
+class T {
+    pub static int A = 1 + 2 * Start()
+    static int Start() => A + 1
+}
+
+print(T.A)
+//// 5 mut-required
+class T {
+    pub static List<int> A = [1, 2]
+}
+
+T.A.Add(3)
+//// 4 type-mismatch
+string Name() => "x"
+
+class T {
+    pub static int A = Name()
+}
+
+print(1)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+Directory.CreateSymbolicLink("x", "y") else { IoError => return 0 }
+return 1
+    }
+}
+
+print(T.A)
+//// 9 move-reachable
+class T {
+    pub static List<int> A = [1, 2]
+}
+
+void Take(move List<int> xs) {
+    print(xs.Count)
+}
+
+Take(move T.A)
+//// 2 static-cycle
+class T {
+    pub static int A = Go()
+    pub static int B = One()
+    pub static int C = One()
+}
+
+int Go() => T.B + T.C
+int One() => T.A
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+retry 2 { print(1) } else { print(2) }
+return 1
+    }
+}
+
+print(T.A)
+//// ok
+class T {
+    pub static List<int> A = [1, 2]
+}
+
+mut own = T.A
+own.Add(4)
+print(own.Count + T.A.Count)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+k = Stdin.ReadKey() else { IoError => return 0 }
+return k.Kind == KeyKind.Enter ? 1 : 0
+    }
+}
+
+print(T.A)
+//// 6 assign-immutable
+data P(int X)
+
+class T {
+    static P A = P(1)
+    static void Set() {
+        A.X = 2
+    }
+}
+
+print(1)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+File.CreateSymbolicLink("x", "y") else { IoError => return 0 }
+return 1
+    }
+}
+
+print(T.A)
+//// ok
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+start = instant.Now
+return start.Elapsed > 1h ? 1 : 0
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+File.SetUnixFileMode("x", UnixFileMode.UserRead) else { IoError => return 0 }
+return 1
+    }
+}
+
+print(T.A)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return (File.ReadAll("x") else { IoError => [] }).Count
+    }
+}
+
+print(T.A)
+//// ok
+class T {
+    pub static int A = Quiet()
+    static int Quiet() => 7
+}
+
+pure int Read() => T.A
+
+print(Read())
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+File.Size("x") else { IoError => return 0 }
+return 1
+    }
+}
+
+print(T.A)
+//// ok
+class T {
+    pub static int A = Down(3)
+    pub static int B = Down(2)
+    static int Down(int n) => n == 0 ? Base : Down(n - 1)
+    static int Base = 2
+}
+
+print(T.A + T.B)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return attempt { 1 } else { Crashed c => 0 }
+    }
+}
+
+print(T.A)
+//// 2 static-cycle
+class T {
+    pub static string A = "{T.B}!"
+    pub static string B = "{T.A}?"
+}
+
+print(T.A)
+//// ok
+int Twice((int) => int f) => f(2)
+
+class T {
+    pub static int A = Twice(x => x + A)
+}
+
+print(1)
+//// ok
+int? Find(int n) => n > 3 ? n : null
+
+class T {
+    pub static int? A = Find(4)
+}
+
+if T.A != null {
+    print(T.A + 1)
+}
+//// ok
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+print("x")
+return 1
+    }
+}
+
+print(T.A)
+//// 5 assign-immutable
+class T {
+    pub static List<int> A = [1, 2]
+}
+
+T.A[0] = 4
+//// 5 static-cycle
+int F() => T.B
+int G() => T.A
+
+class T {
+    pub static int A = F()
+    pub static int B = G()
+}
+
+print(1)
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+Directory.CreateNew("x") else { IoError => return 0 }
+return 1
+    }
+}
+
+print(T.A)
+//// 9 mut-required
+data P(int X) {
+    pub mut void Up() { X = X + 1 }
+}
+
+class T {
+    pub static P A = P(1)
+}
+
+T.A.Up()
+//// 2 static-wait
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+w = Directory.Watch("x") else { IoError => return 0 }
+w.Close() else { IoError => return 1 }
+return 2
+    }
+}
+
+print(T.A)
+//// ok
+class C(int N) {
+    pub int Twice() => N * 2
+}
+
+class T {
+    pub static int A = C(4).Twice()
+}
+
+print(T.A)
+//// 1 syntax
+fr"a\tb"
+//// 1 unknown-escape
+print("\U80000000")
+//// 1 unknown-escape
+print("\😀")
+//// 1 unknown-escape
+print("\U0000DFFF")
+//// 1 unknown-escape
+print("\e")
+//// 1 unknown-escape
+c = '\😀'
+//// 1 unknown-escape
+print("\UFFFFFFFF")
+//// 1 unknown-escape
+print("\xD800")
+//// 1 unknown-escape
+print("\xg")
+//// 5 unused-variable
+parallel {
+    {
+        print(1)
+    }
+    a = 2
+}
+//// 1 braces-required
+if x == 1
+{
+    print(1)
+}
+//// 1 unknown-name
+b = Box(4)
+{
+    print(b)
+}
+//// ok
+{
+    x = 1
+    print(x)
+}
+{ }
+{
+    { print(2) }
+}
+//// ok
+Bench.Run("20 ms", () => {
+    Environment.Sleep(20ms)
+})
+Bench.Run("2 ms", () => {
+    Environment.Sleep(2ms)
+})
+//// 1 syntax
+1..5 0..<n
+//// 8 not supported
+keyword rep <block body> {
+    outer: for i in [1, 2] {
+        body
+    }
+}
+
+rep {
+    continue outer
+}
+//// 1 semicolon, 1 syntax
++ - * / % +% -% *% == != < <= > >= && || ! & | ^ ~ << >> = => . .. ..< ... ?. ?? ? : , ( ) [ ] { } ;
+//// 1 not-embedded, 4 not-embedded, 8 not-embedded
+pure int Size() => File.Embed("site/data.bin").Count
+
+actor Room {
+    pub int Enter(int n) when n < File.Embed("site/data.bin").Count => n + Size()
+}
+
+room = spawn Room()
+print("{room.Enter(1)} {File.EmbedText("mark.txt")}")
+//// 5 not supported
+s = Secret(5)
+key = Secret("abc".Bytes)
+print(s.Declassify() + key.Count)
+Secret<Bytes>? maybe = key
+print(maybe?[0] == null)
+//// 5 not supported
+s = Secret(5)
+key = Secret("abc".Bytes)
+print(s.Declassify() + key.Count)
+mut maybe = key
+maybe[0] = Secret(byte(1))
+print(maybe.Count)
+//// 4 not supported
+s = Secret(5)
+key = Secret("abc".Bytes)
+print(s.Declassify() + key.Count)
+for b in key { print(b.Declassify()) }
+//// 1 not supported
+allow md5-insecure, allow-unneeded print(1)
+//// 12 not supported
+keyword tick <detached block body> {
+    attempt {
+        every 1h {
+            body
+        }
+    } else {
+        Crashed => print(0)
+    }
+}
+
+void Start() {
+    tick {
+        print(1)
+    }
+}
+
+Start()
+//// ok
+void | IoError Run() {
+    f = File.Create("big.bin")
+    mut b = Bytes()
+    for i in 0..<100000 {
+        b.Add(1)
+    }
+
+    f.Write(b)
+    print("written")
+}
+
+Run() else {
+    IoError e => print("{e.Kind} {e.Code}, {e}")
+}
+//// 13 static-cycle
+actor Notes per node {
+    int size = T.A
+
+    pub void Show() => print(size)
+}
+
+int Start() {
+    send Notes.Show()
+    return 1
+}
+
+class T {
+    pub static int A = Start()
+}
+
+print(T.A)
+//// 9 static-wait
+int Next(DirectoryWatcher? w) {
+    if w != null {
+        w.WaitForChange() else { IoError => return 0 }
+    }
+
+    return 1
+}
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return Next(null)
+    }
+}
+
+print(T.A)
+//// ok
+extern "C" {
+    int fcntl(int fd, int command, ...)
+}
+
+// the capacity of standard output, a pipe, by `F_GETPIPE_SZ` (1032)
+int Room() {
+    mut size = 0
+    raw {
+        size = fcntl(1, 1032)
+    }
+
+    return size
+}
+
+string Line(int count, int b) {
+    mut bytes = Bytes()
+    while bytes.Count < count {
+        bytes.Add(byte(b))
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+void | IoError Ready() {
+    ready = File.Create("ready")
+    ready.Close()
+}
+
+room = Room()
+print(Line(room - 11, 120))
+Ready() else {
+    IoError e => print(e)
+}
+
+v = attempt {
+    within 50ms {
+        print(Line(4095, 65))
+    }
+
+    return 0
+} else {
+    Crashed c => -1
+}
+
+print("BBBBB {v}")
+print("room {room}")
+//// 53 nullable-unchecked
+keyword held <block body> {
+    body
+}
+class Bag(mut List<int>? Items, mut Map<string, List<int>> M) {
+    pub int Size => 3
+
+    pub int Off(int m) {
+        Items = null
+        return m
+    }
+}
+
+class Note {
+    pub string Text() => "n"
+}
+
+class Low(weak Note? Up)
+data Far(Bag? B)
+
+List<int> All(Bag b) {
+    b.Items = null
+    return [1]
+}
+
+int Drop(Bag b, int m = 0) {
+    b.Items = null
+    return 5 + m
+}
+
+int Named(Bag b, string s, char k = 'a') => 1
+
+int Wait(Bag b, duration d) => 1
+
+int Maybe(Bag b, int? m) => 1
+
+int Two() => 2
+
+T Same<T>(T x) => x
+
+c = Bag([1], Map<string, List<int>>())
+n = 3
+xs = [1, 2, 3]
+note = Note()
+bags = [c]
+low = Low(note)
+mut many = 1
+cache kept<int, int> for 1h
+print(n + xs.Count + bags.Count + many)
+print(low.Up == null)
+print(note)
+if c.Items != null {
+    held {
+        c.Items.Add(Drop((c), 0x1))
+    }
+}
+//// 5 unknown-name, 6 unknown-name, 7 unknown-name, 8 unknown-name, 10 unknown-name, 15 unknown-name, 19 unknown-name, 27 unknown-name
+limit = 3
+
+int F(int a) {
+    before = 1
+    int G() => a // unknown-name
+    int H() => before // unknown-name
+    int I() => after // unknown-name
+    int J() => limit // unknown-name
+    int K() {
+        f = () => a // unknown-name
+        return f()
+    }
+    after = 2
+    for x in 1..3 {
+        int L() => x // unknown-name
+        print(L())
+    }
+    g = (int p) => {
+        int M() => p // unknown-name
+        return M()
+    }
+    return G() + H() + I() + J() + K() + g(1)
+}
+
+if limit > 1 {
+    inside = 2
+    int N() => limit + inside // unknown-name, unknown-name
+    print(N())
+}
+print(F(1))
+//// 3 nullable-unchecked
+keyword push <Bag b> count <int n> {
+    if b.Items != null {
+        b.Items.Add("{Drop((b))}".Bytes.Count)
+    }
+    print(n)
+}
+class Bag(mut List<int>? Items, mut Map<string, List<int>> M) {
+    pub int Size => 3
+
+    pub int Off(int m) {
+        Items = null
+        return m
+    }
+}
+
+class Note {
+    pub string Text() => "n"
+}
+
+class Low(weak Note? Up)
+data Far(Bag? B)
+
+List<int> All(Bag b) {
+    b.Items = null
+    return [1]
+}
+
+int Drop(Bag b, int m = 0) {
+    b.Items = null
+    return 5 + m
+}
+
+int Named(Bag b, string s, char k = 'a') => 1
+
+int Wait(Bag b, duration d) => 1
+
+int Maybe(Bag b, int? m) => 1
+
+int Two() => 2
+
+T Same<T>(T x) => x
+
+c = Bag([1], Map<string, List<int>>())
+n = 3
+xs = [1, 2, 3]
+note = Note()
+bags = [c]
+low = Low(note)
+mut many = 1
+cache kept<int, int> for 1h
+print(n + xs.Count + bags.Count + many)
+print(low.Up == null)
+print(note)
+push c count 1
+//// ok
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    near = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    far = listener.Accept()
+    halves = near.Split()
+    halves.Writer.Write("abc".Bytes)
+    halves.Writer.Close()
+    mut bytes = Bytes()
+    print("read {far.Read(mut bytes, 10)}")
+    far.Close()
+    halves.Reader.Close()
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+void | IoError Main() {
+    File.WriteAll("cut.txt", "x".Bytes)
+    f = File.Open("cut.txt")
+    print("calling")
+    within 100ms {
+        mut into = Bytes()
+        f.Read(mut into, 1)
+        print("not reached")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// 11 not supported
+keyword repeat <int times> <block body> {
+    mut i = 0
+    while i < times {
+        body
+        i = i + 1
+    }
+}
+for x in [1, 2] {
+    print(x)
+    repeat 2 {
+        break
+    }
+}
+//// ok
+int Runs(() => int f) => f()
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return Runs(() => {
+Environment.Sleep(1ms)
+return 1
+})
+    }
+}
+
+print(T.A)
+//// 11 when-effect
+int Shout() {
+    print("computed")
+    return 1
+}
+
+class T {
+    pub static int A = Shout()
+}
+
+actor Room(int Size) {
+    pub void Enter() when T.A > Size {
+        print("in")
+    }
+}
+
+room = spawn Room(1)
+room.Enter()
+//// 3 static-wait
+int Two() => 2
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+parallel {
+x = Two()
+y = Two()
+}
+return x + y
+    }
+}
+
+print(T.A)
+//// 1 redeclared, 2 redeclared, 3 redeclared, 4 redeclared, 5 redeclared, 6 redeclared, 7 redeclared, 8 redeclared, 9 redeclared, 10 redeclared, 11 redeclared, 12 redeclared, 13 redeclared, 14 redeclared, 15 redeclared, 16 redeclared, 17 redeclared, 18 redeclared, 19 redeclared, 20 redeclared, 21 redeclared, 22 redeclared, 23 redeclared, 24 redeclared, 25 redeclared, 26 redeclared, 27 redeclared, 28 redeclared, 29 redeclared, 30 redeclared, 31 redeclared, 32 redeclared, 33 redeclared, 34 redeclared, 35 redeclared, 36 redeclared, 37 redeclared, 38 redeclared, 39 redeclared, 40 redeclared, 41 redeclared, 42 redeclared, 43 redeclared, 44 redeclared, 45 redeclared, 46 redeclared, 47 redeclared, 48 redeclared, 49 redeclared, 50 redeclared, 51 redeclared, 52 redeclared, 53 redeclared, 54 redeclared, 55 redeclared, 56 redeclared, 57 redeclared, 58 redeclared, 59 redeclared, 60 redeclared, 61 redeclared, 62 redeclared, 63 redeclared, 64 redeclared, 65 redeclared, 66 redeclared, 67 redeclared, 68 redeclared, 69 redeclared, 70 redeclared, 71 redeclared, 72 redeclared, 73 redeclared, 74 redeclared, 75 redeclared, 76 redeclared, 77 redeclared, 78 redeclared, 79 redeclared, 80 redeclared, 81 redeclared, 82 redeclared, 83 redeclared, 84 redeclared, 85 redeclared, 86 redeclared, 87 redeclared, 88 redeclared, 89 redeclared, 90 redeclared, 91 redeclared, 92 redeclared, 93 redeclared, 94 redeclared, 95 redeclared, 96 redeclared, 97 redeclared, 98 redeclared, 99 redeclared, 100 redeclared | kz: 1 redeclared, 2 redeclared, 3 redeclared, 4 redeclared, 5 redeclared, 6 redeclared, 7 redeclared, 8 redeclared, 9 redeclared, 10 redeclared, 11 redeclared, 12 redeclared, 13 redeclared, 14 redeclared, 15 redeclared, 16 redeclared, 17 redeclared, 18 redeclared, 19 redeclared, 20 redeclared, 21 redeclared, 22 redeclared, 23 redeclared, 24 redeclared, 25 redeclared
+int AesGcm() => 1
+int Allocator() => 1
+int Arm() => 1
+int AtomicBool() => 1
+int AtomicInt() => 1
+int AtomicLong() => 1
+int AtomicPtr() => 1
+int Attribute() => 1
+int Bench() => 1
+int Bytes() => 1
+int ChildProcess() => 1
+int Command() => 1
+int Crashed() => 1
+int Crc32() => 1
+int DecimalBits() => 1
+int Directory() => 1
+int DirectoryChange() => 1
+int DirectoryWatcher() => 1
+int Entry() => 1
+int EnvError() => 1
+int EnvKind() => 1
+int Environment() => 1
+int ExitError() => 1
+int ExitStatus() => 1
+int Fence() => 1
+int File() => 1
+int FileKind() => 1
+int FixedTime() => 1
+int Hex() => 1
+int HexError() => 1
+int HexKind() => 1
+int Hint() => 1
+int Hmac() => 1
+int HttpBody() => 1
+int HttpClient() => 1
+int HttpClientOptions() => 1
+int HttpDate() => 1
+int HttpError() => 1
+int HttpHeaders() => 1
+int HttpKind() => 1
+int HttpLimits() => 1
+int HttpQuery() => 1
+int HttpRate() => 1
+int HttpRequest() => 1
+int HttpResponse() => 1
+int HttpResponseMessage() => 1
+int HttpServer() => 1
+int HttpWriter() => 1
+int Invalid() => 1
+int InvalidUtf8() => 1
+int IoError() => 1
+int IoKind() => 1
+int KeyKind() => 1
+int KeyPress() => 1
+int List() => 1
+int Log() => 1
+int Map() => 1
+int Match() => 1
+int Md5() => 1
+int MemoryOrder() => 1
+int MidpointRounding() => 1
+int NotExchanged() => 1
+int OtherBuild() => 1
+int ParseError() => 1
+int ParseKind() => 1
+int Path() => 1
+int ProcessOutput() => 1
+int QueriedAttribute() => 1
+int Regex() => 1
+int RegexError() => 1
+int RegexKind() => 1
+int RuntimeError() => 1
+int RuntimeKind() => 1
+int SameBuild() => 1
+int Secret() => 1
+int SecureRandom() => 1
+int Sha256() => 1
+int Signal() => 1
+int Stderr() => 1
+int Stdin() => 1
+int Stdio() => 1
+int Stdout() => 1
+int Tampered() => 1
+int TcpHalves() => 1
+int TcpListener() => 1
+int TcpReader() => 1
+int TcpStream() => 1
+int TcpWriter() => 1
+int TextBuilder() => 1
+int TypeKind() => 1
+int UnixFileMode() => 1
+int Uri() => 1
+int UriError() => 1
+int UriKind() => 1
+int Url() => 1
+int Uuid() => 1
+int Vector128() => 1
+int Vector256() => 1
+int X86() => 1
+int XAesGcm() => 1
+print(1)
+//// ok
+int F(int n) {
+    pure int Pure(int k) => k + 1
+    int Named(int k, int factor = 2) => k * factor
+    void Up(mut int k) {
+        k = k + 1
+    }
+    T Same<T>(T of) => of
+    int | string Checked(int k) {
+        if k > 2 {
+            return "big"
+        }
+        return k
+    }
+    int Deep(int k) {
+        int Deeper(int j) => j + 1
+        return Deeper(k) * 2
+    }
+    mut m = Pure(n)
+    Up(mut m)
+    f = (int k) => Named(k)
+    big = Checked(5) else {
+        string s => 7
+    }
+    return Named(m) + Named(m, factor: 3) + Same(n) + Same("ab").Bytes.Count + big + Deep(1) + f(1)
+}
+
+// two blocks have one name each, and so have two functions of one block whose parameters differ
+string Both(int n) {
+    if n > 1 {
+        string Say() => "more"
+        return Say()
+    } else {
+        string Say() => "less"
+        return Say()
+    }
+}
+
+string Kinds() {
+    string Kind(int n) => "number"
+    string Kind(string s) => "text"
+    return "{Kind(1)} {Kind("a")}"
+}
+
+print(F(1))
+print(Both(2))
+print(Both(1))
+print(Kinds())
+//// ok
+class Counts(int N) {
+    pub virtual pure int Next() => N
+
+    pub virtual pure int Sum() => N
+}
+
+class Told(int M) : Counts(M) {
+    pub override vouch pure int Next() {
+        print(M)
+        return M
+    }
+
+    pub override pure int Sum() => M
+}
+
+void Ask(Counts c) {
+    c.Next()
+    c.Sum() // unused
+}
+
+Ask(Told(1))
+Ask(Counts(1))
+//// 11 not supported
+keyword repeat <int times> <block body> {
+    mut i = 0
+    while i < times {
+        body
+        i = i + 1
+    }
+}
+outer: for x in [1, 2] {
+    print(x)
+    repeat 2 {
+        continue outer
+    }
+}
+//// 18 static-wait
+int Load() {
+    Environment.Sleep(1ms)
+    return 2
+}
+
+actor Notes per node {
+    int size = Load()
+
+    pub void Show() => print(size)
+}
+
+int Start() {
+    send Notes.Show()
+    return 1
+}
+
+class T {
+    pub static int A = Start()
+}
+
+print(T.A)
+//// 11 static-mismatch, 12 static-mismatch, 13 static-mismatch, 27 static-mismatch, 28 static-mismatch, 29 static-mismatch, 44 static-mismatch, 59 static-mismatch
+class Counter(mut int Count) {
+    static int Step() => 3
+    static int Base = 10
+
+    pub int Up() {
+        int By(int from) => from + Step() + Base
+        return By(Count)
+    }
+
+    pub int Bad() {
+        int A() => Count // static-mismatch
+        int B() => this.Count // static-mismatch
+        int C() => Up() // static-mismatch
+        return A() + B() + C()
+    }
+}
+
+data Money(int Cents) {
+    static int Rate() => 3
+
+    pub int Up() {
+        int By(int from) => from * Rate()
+        return By(Cents)
+    }
+
+    pub int Bad() {
+        int A() => Cents // static-mismatch
+        int B() => this.Cents // static-mismatch
+        int C() => Up() // static-mismatch
+        return A() + B() + C()
+    }
+}
+
+union Shape(int, string) {
+    pub int Up() {
+        int By(int from) => from + 1
+        return match this {
+            int n => By(n)
+            string s => 0
+        }
+    }
+
+    pub int Bad() {
+        int C() => Up() // static-mismatch
+        return C()
+    }
+}
+
+actor Desk {
+    mut int count = 0
+
+    pub int Up() {
+        int By(int from) => from + 1
+        count = By(count)
+        return count
+    }
+
+    pub int Bad() {
+        int A() => count // static-mismatch
+        return A()
+    }
+}
+
+Shape shape = 4
+desk = spawn Desk()
+print(Counter(1).Up() + Counter(1).Bad() + Money(1).Up() + Money(1).Bad() + shape.Up() + shape.Bad() + desk.Up() + desk.Bad())
+//// 3 not supported
+retry 2 {
+    attempt {
+        every 30s {
+            print(1)
+        }
+    } else {
+        Crashed => print(0)
+    }
+
+    print(2)
+} else {
+    print(0)
+}
+//// 13 nullable-unchecked
+class Leaf(mut List<int>? Xs)
+class Node(mut Leaf? Next)
+
+int Drop(Leaf l) {
+    l.Xs = null
+    return 1
+}
+
+leaf = Leaf([1])
+node = Node(leaf)
+print(node.Next == null)
+if node.Next?.Xs != null {
+    node.Next?.Xs.Add(Drop(leaf))
+}
+//// 13 nullable-unchecked
+class In(mut List<int>? Xs)
+class Mid(mut In? G)
+class Top(mut Mid? F)
+
+int Drop(Top top) {
+    top.F = null
+    return 1
+}
+
+t = Top(Mid(In([1])))
+print(t.F == null)
+if t.F != null {
+    t.F.G?.Xs?.Add(Drop(t))
+}
+//// ok
+interface Shape {
+    int Area()
+}
+
+class Square(int N) : Shape {
+    pub int Area() => N * T.A
+}
+
+int Of(Shape s) => s.Area()
+
+class T {
+    pub static int A = Of(Square(2))
+}
+
+print(1)
+//// 8 static-wait
+class C {
+    pub int Get() {
+        Environment.Sleep(1ms)
+        return 1
+    }
+}
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return C().Get()
+    }
+}
+
+print(T.A)
+//// 9 syntax, 18 unknown-name, 22 redeclared
+int Even(int n) {
+    bool Is(int k) => k == 0 || Not(k - 1)
+    bool Not(int k) => k != 0 && Is(k - 1)
+    return Is(n) ? 1 : 0
+}
+
+int Value() {
+    int G(int n) => n
+    f = G // syntax
+    return f(1)
+}
+
+void Outside() {
+    if true {
+        int G() => 1
+        print(G())
+    }
+    print(G()) // unknown-name
+}
+
+T Of<T>(T x) {
+    T G<T>(T y) => y // redeclared
+    return G(x)
+}
+
+print(Even(4) + Value() + Of(1))
+Outside()
+//// 9 mock-mismatch
+interface INow { int Hour() }
+class Clock : INow { pub int Hour() => 1 }
+class Late { pub int Hour() => 3 }
+int Given() {
+    INow now = Clock()
+    return now.Hour()
+}
+test "one" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    INow now = Clock()
+    check now.Hour() == 3
+}
+test "two" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    print(1)
+    check 1 == 1
+}
+//// 9 mock-mismatch, 15 mock-mismatch
+interface INow { int Hour() }
+class Clock : INow { pub int Hour() => 1 }
+class Late { pub int Hour() => 3 }
+int Given() {
+    INow now = Clock()
+    return now.Hour()
+}
+test "one" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    INow now = Clock()
+    check now.Hour() == 3
+}
+test "two" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    INow now = Clock()
+    check now.Hour() == 3
+}
+//// ok
+string Line(int count, int b) {
+    mut bytes = Bytes()
+    while bytes.Count < count {
+        bytes.Add(byte(b))
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+v = attempt {
+    within 50ms {
+        print(Line(4095, 65))
+    }
+
+    return 0
+} else {
+    Crashed c => -1
+}
+
+print("BBBBB {v}")
+//// 13 nullable-unchecked
+class In(mut List<int>? Xs)
+class Mid(mut In? G)
+class Top(mut Mid? F)
+
+int Drop(Top top) {
+    top.F = null
+    return 1
+}
+
+t = Top(Mid(In([1])))
+print(t.F == null)
+if t.F?.G?.Xs != null {
+    t.F?.G?.Xs.Add(Drop(t))
+}
+//// ok
+cache squares<int, int> for 60s max 10
+
+extern "C" {
+    int abs(int x)
+}
+
+actor Tally {
+    mut int count = 0
+
+    pub int Add(int n) {
+        count = count + n
+        return count
+    }
+
+    pub int Get() => count
+}
+
+int Logs(int x) {
+    Log.Information("logs")
+    return x
+}
+
+class Held(int N) {
+    pub (() => int) Handler => () => Logs(N)
+}
+
+int Handles(Held? of) => of?.Handler() ?? 0
+
+int Writes(int x) {
+    File.WriteAll("unused-value.txt", "a".Bytes) else { else => print("no") }
+    return x
+}
+
+int Dials(int x) {
+    match TcpStream.Connect("127.0.0.1:1") {
+        TcpStream s => return 1
+        else => return x
+    }
+}
+
+int Starts(int x) {
+    match Command.New("true").Status() {
+        IoError => return 0
+        else => return x
+    }
+}
+
+int Reads(int x) {
+    match Stdin.ReadLine() {
+        string s => return s.Bytes.Count
+        else => return x
+    }
+}
+
+int Naps(int x) {
+    Environment.Sleep(1ms)
+    return x
+}
+
+int Keeps(int x) => cached squares[x] { x * x }
+
+int Pokes(int x) {
+    mut n = x
+    raw {
+        int* p = &n
+        *p = 3
+    }
+    return n
+}
+
+int Foreign(int x) {
+    raw {
+        return abs(x)
+    }
+}
+
+tally = spawn Tally()
+Logs(1)
+Writes(1)
+Dials(1)
+Starts(1)
+Reads(1)
+Naps(1)
+Keeps(1)
+Pokes(1)
+Foreign(1)
+tally.Add(1)
+tally.Get()
+print("done")
+//// ok
+void | IoError | InvalidUtf8 All() {
+    File.WriteAll("all.txt", "one\n".Bytes)
+    mut f = File.Open("all.txt")
+    mut into = Bytes()
+    f.Read(mut into, 2)
+    f.Fill(mut into)
+    f.Consume(1)
+    f.Seek(0)
+    for line in f.Lines() {
+        print(line)
+    }
+
+    f.Close()
+    g = File.Create("other.txt")
+    g.Write(into)
+    g.Close()
+    print(File.ReadAll("all.txt"))
+    print(File.ReadAllLines("all.txt"))
+    print(File.Size("all.txt"))
+    print(File.Exists("all.txt"))
+    print(File.Modified("all.txt"))
+    File.Rename("other.txt", "moved.txt")
+    File.Delete("moved.txt")
+    Directory.Create("tree/inner")
+    print(Directory.List("tree"))
+    File.CreateSymbolicLink("tree/file", "all.txt")
+    Directory.CreateSymbolicLink("tree/folder", "inner")
+    print(File.LinkTarget("tree/file"))
+    print(File.Kind("tree/folder"))
+    Directory.Delete("tree/folder")
+    Directory.Delete("tree/inner")
+    Directory.CreateNew("tree/new")
+    File.SetUnixFileMode("tree", File.GetUnixFileMode("tree"))
+}
+
+All() else {
+    IoError e => print(e)
+    InvalidUtf8 u => print(u)
+}
+//// ok
+interface F {
+    int Get()
+}
+class C : F {
+    pub int Get() {
+        Environment.Sleep(1ms)
+        return 1
+    }
+}
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+F f = C()
+return f.Get()
+    }
+}
+
+print(T.A)
+//// 8 not supported
+keyword tick <detached block body> {
+    every 1h {
+        body
+    }
+}
+
+void Start() {
+    tick {
+        print(1)
+    }
+}
+
+Start()
+//// 14 nullable-unchecked
+class Own(mut List<int>? Items)
+class Pet(weak Own? Keeper)
+
+int Drop(Own o) {
+    o.Items = null
+    return 1
+}
+
+own = Own([1])
+pet = Pet(own)
+xs = [1]
+print(own.Items == null)
+if pet.Keeper != null && pet.Keeper.Items != null {
+    pet.Keeper.Items.Add(Drop(own) + (xs.Contains(1) ? 1 : 2))
+}
+//// 14 nullable-unchecked
+class Own(mut List<int>? Items)
+class Pet(weak Own? Keeper)
+
+int Drop(Own o) {
+    o.Items = null
+    return 1
+}
+
+own = Own([1])
+pet = Pet(own)
+xs = [1]
+print(own.Items == null)
+if pet.Keeper != null && pet.Keeper.Items != null {
+    pet.Keeper.Items.Add(xs.Contains(1) ? 1 : 2)
+}
+//// 12 nullable-unchecked
+data In(int N)
+int Set(mut In? x) {
+    x = null
+    return 1
+}
+int Two(mut int n, int m) {
+    n = n + m
+    return n
+}
+mut In? v = In(2)
+if v != null {
+    print(Two(mut v.N, Set(mut v)))
+}
+//// ok
+void | IoError Room() {
+    mut small = File.ReadAll("small.bin")
+    print(small.Count)
+    for i in 0..<5 {
+        small.Add(byte(i))
+    }
+
+    print(small.Count)
+    mut large = File.ReadAll("large.bin")
+    print(large.Count)
+    large.Add(byte(1))
+    print(large.Count)
+}
+
+Room() else {
+    IoError e => print(e)
+}
+//// ok
+// expect: output
+// | 0 lines
+
+void | IoError | InvalidUtf8 Main() {
+    mut count = 0
+    for line in Stdin.Lines() {
+        count = count + 1
+    }
+
+    File.WriteAll("made-by-a-case.txt", Bytes())
+    print("{count} lines")
+}
+
+Main() else {
+    IoError e => print(e)
+    InvalidUtf8 e => print(e)
+}
+//// 2 not supported
+class B {
+    pub int F(int n) requires n > 0 => n
+}
+
+interface I {
+    int F(int n)
+}
+
+class C : B, I {
+}
+
+I i = C()
+print(i.F(1))
+//// ok
+class B {
+    pub virtual int Get() {
+        Environment.Sleep(1ms)
+        return 1
+    }
+}
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return B().Get()
+    }
+}
+
+print(T.A)
+//// ok
+s = "a needle in a haystack of bytes, a needle"
+print(s.Contains("haystack"))
+print(s.Split(","))
+shorts = [short(1), short(2)]
+print(shorts.IndexOf(short(2)) ?? -1)
+ushorts = [ushort(1), ushort(2)]
+print(ushorts.IndexOf(ushort(2)) ?? -1)
+ints = [1, 2]
+print(ints.IndexOf(2) ?? -1)
+uints = [uint(1), uint(2)]
+print(uints.IndexOf(uint(2)) ?? -1)
+chars = ['a', 'b']
+print(chars.IndexOf('b') ?? -1)
+longs = [1L, 2L]
+print(longs.IndexOf(2L) ?? -1)
+ulongs = [1UL, 2UL]
+print(ulongs.IndexOf(2UL) ?? -1)
+//// 13 nullable-unchecked
+class Leaf(mut List<int>? Xs)
+class Node(mut Leaf? Next)
+
+int Drop(Leaf l) {
+    l.Xs = null
+    return 1
+}
+
+leaf = Leaf([1])
+node = Node(leaf)
+print(node.Next == null)
+if node.Next != null {
+    node.Next.Xs?.Add(Drop(leaf))
+}
+//// 14 static-cycle
+actor Notes {
+    int size = T.A
+
+    pub void Show() => print(size)
+}
+
+int Start() {
+    notes = spawn Notes()
+    send notes.Show()
+    return 1
+}
+
+class T {
+    pub static int A = Start()
+}
+
+print(T.A)
+//// 5 static-wait
+actor Other {
+    pub int Get() => 1
+}
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+o = spawn Other()
+return o.Get()
+    }
+}
+
+print(T.A)
+//// ok
+bool Never() => false
+
+int Read(string path) {
+    if Never() {
+        File.WriteAll("data.txt", "gone".Bytes) else {
+            IoError e => return 1
+        }
+        File.Delete("sub/b.txt") else {
+            IoError e => return 1
+        }
+        Directory.Delete("sub") else {
+            IoError e => return 1
+        }
+    }
+
+    bytes = File.ReadAll(path) else {
+        IoError e => return 2
+    }
+    return bytes.Count + 7 - 7
+}
+
+int Spare() => 7
+
+test "reads" {
+    check Read("data.txt") == 5
+    check Read("sub/b.txt") == 3
+    check Read("link") == Read("sub/b.txt")
+    check Spare() > -1
+}
+//// 11 not supported
+keyword repeat <int times> <block body> {
+    mut i = 0
+    while i < times {
+        body
+        i = i + 1
+    }
+}
+for x in [1, 2] {
+    print(x)
+    repeat 2 {
+        continue
+    }
+}
+//// ok
+actor Other {
+    pub void Go() { }
+}
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+o = spawn Other()
+send o.Go()
+return 1
+    }
+}
+
+print(T.A)
+//// 12 not supported
+void Run(() => void f) {
+    f()
+}
+
+keyword apart <detached block job> {
+    Run(() => {
+        job
+    })
+}
+
+apart {
+    every 1h {
+        print(1)
+    }
+}
+//// 13 nullable-unchecked
+class In(mut List<int>? Xs)
+class Mid(mut In? G)
+class Top(mut Mid? F)
+
+int Drop(Top top) {
+    top.F = null
+    return 1
+}
+
+t = Top(Mid(In([1])))
+print(t.F == null)
+if t.F?.G != null {
+    t.F?.G.Xs?.Add(Drop(t))
+}
+//// 2 syntax, 3 syntax, 4 syntax, 5 syntax, 6 syntax, 7 syntax, 8 syntax, 11 syntax, 12 syntax, 15 syntax, 19 syntax, 20 syntax, 22 syntax
+int F() {
+    pub int A() => 1 // syntax
+    static int B() => 2 // syntax
+    vouch pure int C() => 3 // syntax
+    extern "C" int D() => 4 // syntax
+    virtual int E() => 5 // syntax
+    data P(int A) // syntax
+    class Q { // syntax
+        int x = 1
+    }
+    enum R { A, B } // syntax
+    interface S { // syntax
+        void M()
+    }
+    impl S for Q { // syntax
+        void M() {
+        }
+    }
+    data T = int | string // syntax
+    actor U { // syntax
+    }
+    use text // syntax
+    return 1
+}
+
+print(F())
+//// ok
+int F(int n) {
+    /// ```kurz
+    /// check F(1) == 2
+    /// ```
+    int G(int k) => k * 2
+    return G(n)
+}
+
+test "a" {
+    /// ```kurz
+    /// check F(2) == 4
+    /// ```
+    int T(int k) => k * 4
+    check F(2) == T(1)
+}
+//// 4 unknown-name, 10 unknown-name, 17 not-pure, 24 redeclared, 30 redeclared, 35 redeclared, 40 unknown-name | kz: 4 unknown-name
+int Taken() => 1
+
+keyword reads <int n> {
+    int Of(int k) => k + n // unknown-name
+    print(Of(1))
+}
+
+keyword detached <detached block b> {
+    void Go() {
+        b // unknown-name
+    }
+    Go()
+}
+
+keyword pures <int n> {
+    pure int Of(int k) {
+        print(k) // not-pure
+        return k
+    }
+    print(Of(n))
+}
+
+keyword takes <int n> {
+    int Taken(int k) => k // redeclared
+    print(Taken(n))
+}
+
+keyword shares <int n> {
+    k = n
+    int Of(int k) => k // redeclared
+    print(Of(k))
+}
+
+keyword types <type T> <T x> {
+    T Of<T>(T a) => a // redeclared
+    List<T> of = [Of(x)]
+    print(of.Count)
+}
+
+reads Taken() // unknown-name
+//// ok
+string Text(string path) {
+    bytes = File.ReadAll(path) else {
+        IoError e => return "{e.Kind}"
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+void | IoError Late() {
+    f = File.Create("own.txt")
+    within 100ms {
+        f.Write("late".Bytes)
+    }
+}
+
+void | IoError Other() {
+    g = File.Create("other.txt")
+    g.Write("other".Bytes)
+    Environment.Sleep(2s)
+    g.Close()
+}
+
+v = attempt {
+    Late() else {
+        IoError e => print(e)
+    }
+
+    return 0
+} else {
+    Crashed c => -1
+}
+
+Other() else {
+    IoError e => print(e)
+}
+
+print("cut {v}")
+print("own {Text("own.txt")}")
+print("other {Text("other.txt")}")
+//// ok
+print(1)
+
+keyword reply into replies {
+    (TcpStream s) => {
+        HttpResponse.Text(200, "hi").Write(s) else {
+            IoError e => print(e)
+        }
+    }
+}
+
+List<(TcpStream) => void> replies
+
+print(2)
+reply
+
+print(replies.Count)
+//// 3 nullable-unchecked
+keyword push <Bag b> count <int n> {
+    if b.Items != null {
+        b.Items.Add(Drop((b), 0x2 * (1 + 2)))
+    }
+    print(n)
+}
+class Bag(mut List<int>? Items, mut Map<string, List<int>> M) {
+    pub int Size => 3
+
+    pub int Off(int m) {
+        Items = null
+        return m
+    }
+}
+
+class Note {
+    pub string Text() => "n"
+}
+
+class Low(weak Note? Up)
+data Far(Bag? B)
+
+List<int> All(Bag b) {
+    b.Items = null
+    return [1]
+}
+
+int Drop(Bag b, int m = 0) {
+    b.Items = null
+    return 5 + m
+}
+
+int Named(Bag b, string s, char k = 'a') => 1
+
+int Wait(Bag b, duration d) => 1
+
+int Maybe(Bag b, int? m) => 1
+
+int Two() => 2
+
+T Same<T>(T x) => x
+
+c = Bag([1], Map<string, List<int>>())
+n = 3
+xs = [1, 2, 3]
+note = Note()
+bags = [c]
+low = Low(note)
+mut many = 1
+cache kept<int, int> for 1h
+print(n + xs.Count + bags.Count + many)
+print(low.Up == null)
+print(note)
+push c count 0x1F
+//// ok
+int F(int n) {
+    int G(int k) => k * 2
+    return G(n)
+}
+
+if F(1) > 1 {
+    int H(int k) => k * 3
+    print(H(1))
+}
+
+test "a" {
+    int T(int k) => k * 4
+    check F(1) == T(1) - 2
+}
+//// 9 nullable-unchecked
+class Bag(mut List<int>? Items) {
+    pub int Drop() {
+        Items = null
+        return 1
+    }
+
+    pub void Grow() {
+        if Items != null {
+            Items.Add(Drop())
+        }
+    }
+}
+Bag([1]).Grow()
+//// 11 not supported
+keyword repeat <int times> <block body> {
+    mut i = 0
+    while i < times {
+        body
+        i = i + 1
+    }
+}
+outer: for x in [1, 2] {
+    print(x)
+    repeat 2 {
+        break outer
+    }
+}
+//// ok
+data Bad(int N)
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+if 1 > 2 {
+throw Bad(1)
+}
+return 1
+    }
+}
+
+print(T.A)
+//// ok
+int Limited(TcpStream? s) {
+    if s != null {
+        s.SetReadTimeout(1s) else { IoError => return 0 }
+    }
+
+    return 1
+}
+class T {
+    pub static int A = Start()
+
+    static int Start() {
+return Limited(null)
+    }
+}
+
+print(T.A)
+//// 37 not supported
+void p1(int n) {
+    print(n)
+}
+
+void p2(int n) {
+    print(n)
+}
+
+void p3(int n) {
+    print(n)
+}
+
+void p4(int n) {
+    print(n)
+}
+
+void p5(int n) {
+    print(n)
+}
+
+void p6(int n) {
+    print(n)
+}
+
+void p7(int n) {
+    print(n)
+}
+
+void p8(int n) {
+    print(n)
+}
+
+void p9(int n) {
+    print(n)
+}
+
+keyword act <block body> [p1 <block b1>] [p2 <block b2>] [p3 <block b3>] [p4 <block b4>] [p5 <block b5>] [p6 <block b6>] [p7 <block b7>] [p8 <block b8>] [p9 <block b9>] {
+    body
+    [p1(1)
+    b1]
+    [p2(2)
+    b2]
+    [p3(3)
+    b3]
+    [p4(4)
+    b4]
+    [p5(5)
+    b5]
+    [p6(6)
+    b6]
+    [p7(7)
+    b7]
+    [p8(8)
+    b8]
+    [p9(9)
+    b9]
+}
+
+act {
+    print(0)
+}
+//// 37 not supported
+void p1(int n) {
+    print(n)
+}
+
+void p2(int n) {
+    print(n)
+}
+
+void p3(int n) {
+    print(n)
+}
+
+void p4(int n) {
+    print(n)
+}
+
+void p5(int n) {
+    print(n)
+}
+
+void p6(int n) {
+    print(n)
+}
+
+void p7(int n) {
+    print(n)
+}
+
+void p8(int n) {
+    print(n)
+}
+
+void p9(int n) {
+    print(n)
+}
+
+keyword act <block body> [p1 <int v1>] [p2 <int v2>] [p3 <int v3>] [p4 <int v4>] [p5 <int v5>] [p6 <int v6>] [p7 <int v7>] [p8 <int v8>] [p9 <int v9>] {
+    body
+    [p1(v1)]
+    [p2(v2)]
+    [p3(v3)]
+    [p4(v4)]
+    [p5(v5)]
+    [p6(v6)]
+    [p7(v7)]
+    [p8(v8)]
+    [p9(v9)]
+}
+
+act {
+    print(0)
+}
+//// 37 not supported
+void p1(int n) {
+    print(n)
+}
+
+void p2(int n) {
+    print(n)
+}
+
+void p3(int n) {
+    print(n)
+}
+
+void p4(int n) {
+    print(n)
+}
+
+void p5(int n) {
+    print(n)
+}
+
+void p6(int n) {
+    print(n)
+}
+
+void p7(int n) {
+    print(n)
+}
+
+void p8(int n) {
+    print(n)
+}
+
+void p9(int n) {
+    print(n)
+}
+
+keyword act <block body> [p1 <int v1>] [p2 <int v2>] [p3 <int v3>] [p4 <int v4>] [p5 <int v5>] [p6 <int v6>] [p7 <int v7>] [p8 <int v8>] [p9 <int v9>] {
+    body
+    p1(v1)
+    p2(v2)
+    p3(v3)
+    p4(v4)
+    p5(v5)
+    p6(v6)
+    p7(v7)
+    p8(v8)
+    p9(v9)
+}
+
+act {
+    print(0)
+}
+//// 9 mock-mismatch, 15 mock-mismatch
+interface INow { int Hour() }
+class Clock : INow { pub int Hour() => 1 }
+class Late { pub int Hour() => 3 }
+int Given() {
+    INow now = Clock()
+    return now.Hour()
+}
+test "one" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    print(1)
+    check Given() == 3
+}
+test "two" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    print(1)
+    check Given() == 3
+}
+//// 3 nullable-unchecked
+keyword push <Bag b> count <int n> {
+    if b.Items != null {
+        b.Items.Add(Drop(b, n))
+    }
+    print(n)
+}
+class Bag(mut List<int>? Items, mut Map<string, List<int>> M) {
+    pub int Size => 3
+
+    pub int Off(int m) {
+        Items = null
+        return m
+    }
+}
+
+class Note {
+    pub string Text() => "n"
+}
+
+class Low(weak Note? Up)
+data Far(Bag? B)
+
+List<int> All(Bag b) {
+    b.Items = null
+    return [1]
+}
+
+int Drop(Bag b, int m = 0) {
+    b.Items = null
+    return 5 + m
+}
+
+int Named(Bag b, string s, char k = 'a') => 1
+
+int Wait(Bag b, duration d) => 1
+
+int Maybe(Bag b, int? m) => 1
+
+int Two() => 2
+
+T Same<T>(T x) => x
+
+c = Bag([1], Map<string, List<int>>())
+n = 3
+xs = [1, 2, 3]
+note = Note()
+bags = [c]
+low = Low(note)
+mut many = 1
+cache kept<int, int> for 1h
+print(n + xs.Count + bags.Count + many)
+print(low.Up == null)
+print(note)
+push (c) count 0x1F
+//// ok
+extern "C" {
+    int GetHandleInformation(byte* handle, uint* information)
+}
+
+actor Child {
+    pub void Boom() {
+        Environment.Sleep(300ms)
+        throw "boom"
+    }
+}
+
+actor Napper {
+    pub void Outer() {
+        child = spawn Child() on crash escalate
+        send child.Boom()
+        File.WriteAll("written.txt", "A".Bytes) else {
+            IoError e => print(e)
+        }
+
+        print("not reached")
+    }
+
+    pub int First() {
+        bytes = File.ReadAll("first.txt") else {
+            IoError => return -1
+        }
+
+        return bytes.Count
+    }
+}
+
+// the handles the process holds open: each is a multiple of 4, given from the lowest free one on
+int Count() {
+    mut count = 0
+    raw {
+        mut uint information = 0
+        for i in 1..4096 {
+            if GetHandleInformation(Ptr<byte>(long(i) * 4), &information) != 0 {
+                count = count + 1
+            }
+        }
+    }
+
+    return count
+}
+
+int Settled(int earlier) {
+    mut more = Count() - earlier
+    mut tries = 0
+    while more > 0 && tries < 100 {
+        Environment.Sleep(100ms)
+        more = Count() - earlier
+        tries = tries + 1
+    }
+
+    return more
+}
+
+File.WriteAll("first.txt", "k".Bytes) else {
+    IoError e => print(e)
+}
+napper = spawn Napper() on crash restart
+print(napper.First())
+before = Count()
+send napper.Outer()
+print(napper.First())
+print("write running, more handles: {Count() - before > 0}")
+print("write ended, more handles: {Settled(before) > 0}")
+//// ok
+enum Color { Red, Green }
+data Point(int X, List<string> Names)
+
+class T {
+    pub static List<string> Names = ["a", "b"]
+    pub static Map<string, int> Ages = Build()
+    pub static Point P = Point(1, Names)
+    pub static Color C = Pick(1)
+
+    static Color Pick(int n) => n > 0 ? Color.Green : Color.Red
+
+    static Map<string, int> Build() {
+        mut m = Map<string, int>()
+        m["a"] = 1
+        return m
+    }
+}
+
+print(T.Names.Count + T.Ages.Count + T.P.X)
+print(T.C == Color.Green)
+//// ok
+data Bad(string Why)
+
+int | Bad Checked(string text) {
+    if text == "" {
+        return Bad("empty")
+    }
+
+    return 1
+}
+
+int Must(int x) {
+    if x < 0 {
+        throw "below"
+    }
+
+    return x
+}
+
+// a `throw` of a lambda counts where the call runs the lambda, and not where it makes it alone
+(int) => int Maker(int most) {
+    return x => {
+        if x > most {
+            throw "above"
+        }
+
+        return x
+    }
+}
+
+int Sorted(List<int> xs) {
+    mut own = xs
+    own.SortBy(x => {
+        if x < 0 {
+            throw "below"
+        }
+
+        return x
+    })
+    return own.Count
+}
+
+int | Bad | ParseError All(string text) {
+    Checked(text) // only fails
+    int.Parse(text) // only fails
+    Checked(text) else { // unused
+        Bad => 0
+    }
+    Checked(text) else {
+        Bad b => return b
+    }
+    Must(3) // only fails
+    Maker(3) // unused
+    Sorted([1]) // only fails
+    allow unused-value int.Parse(text)
+    return 1
+}
+
+n = All("12") else {
+    Bad b => 1
+    ParseError p => 2
+}
+print(n)
+for i in 0..<2 {
+    Checked("a") else {
+        Bad => continue
+    }
+}
+allow unused-value {
+    "a".Trim()
+    Must(1)
+}
+//// ok
+actor Tally(mut int Lines) {
+    pub int Write() {
+        Lines = Lines + 1
+        return Lines
+    }
+}
+
+class Shelf(mut int Held) {
+    vouch pure pub int Get() => Held
+
+    pure pub int Read() => Held
+
+    vouch pure pub int Up() {
+        Held = Held + 1
+        return Held
+    }
+}
+
+vouch pure int Noted(Tally into) => into.Write()
+
+pure int Through(Tally into) => Noted(into)
+
+vouch pure int Twice(int n) => n * 2
+
+pure int Doubled(int n) => Twice(n)
+
+vouch pure int Said(int n) {
+    print(n)
+    return n
+}
+
+vouch pure int Peeked(int* at) {
+    raw {
+        return *at
+    }
+}
+
+tally = spawn Tally(0)
+shelf = Shelf(1)
+Noted(tally)
+Through(tally)
+Twice(2) // unused
+Doubled(2) // unused
+Said(2)
+shelf.Get() // unused
+shelf.Read() // unused
+shelf.Up()
+mut left = 4
+Peeked(&left)
+left = 5
+print(tally.Write() + left)
+//// 15 mock-mismatch
+interface INow { int Hour() }
+class Clock : INow { pub int Hour() => 1 }
+class Late { pub int Hour() => 3 }
+int Given() {
+    INow now = Clock()
+    return now.Hour()
+}
+test "one" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    print(1)
+    check 1 == 1
+}
+test "two" {
+    mock Clock with Late
+    check Clock().Hour() == 3
+    INow now = Clock()
+    check now.Hour() == 3
+}
+//// 3 not supported
+keyword tick <detached block body> {
+    f = () => {
+        every 1h {
+            body
+        }
+    }
+
+    f()
+}
+
+tick {
+    print(1)
+}
+//// 15 nullable-unchecked
+data Seat(int N) {
+    pub mut void Up(int n) {
+        N = N + n
+    }
+}
+class Hall(mut List<Seat>? Seats)
+
+int Clear(Hall h) {
+    h.Seats = null
+    return 0
+}
+
+hall = Hall([Seat(1)])
+if hall.Seats != null {
+    hall.Seats[Clear(hall)].Up(1)
+}
+//// 15 nullable-unchecked
+data Seat(int N) {
+    pub mut void Up(int n) {
+        N = N + n
+    }
+}
+class Hall(mut List<Seat>? Seats)
+
+int Clear(Hall h) {
+    h.Seats = null
+    return 0
+}
+
+hall = Hall([Seat(1)])
+if hall.Seats != null {
+    hall.Seats[Clear(hall)].N = 1
+}
+//// 14 nullable-unchecked
+data Seat(int N) {
+    pub mut void Up(int n) {
+        N = N + n
+    }
+}
+class Hall(mut List<Seat>? Seats)
+
+int Clear(Hall h) {
+    h.Seats = null
+    return 0
+}
+
+hall = Hall([Seat(1)])
+hall.Seats[Clear(hall)].N = 1
+//// 2 not supported
+interface I {
+    int F(int n) requires n > 0
+}
+
+class B {
+    pub int F(int n) => n
+}
+
+class C : B, I {
+}
+
+I i = C()
+print(i.F(1))
+//// 3 nullable-unchecked
+keyword push <Bag b> count <int n> {
+    if b.Items != null {
+        b.Items.Add(Drop((b)))
+    }
+    print(n)
+}
+keyword outer <Bag o> {
+    push o count 1
+}
+class Bag(mut List<int>? Items, mut Map<string, List<int>> M) {
+    pub int Size => 3
+
+    pub int Off(int m) {
+        Items = null
+        return m
+    }
+}
+
+class Note {
+    pub string Text() => "n"
+}
+
+class Low(weak Note? Up)
+data Far(Bag? B)
+
+List<int> All(Bag b) {
+    b.Items = null
+    return [1]
+}
+
+int Drop(Bag b, int m = 0) {
+    b.Items = null
+    return 5 + m
+}
+
+int Named(Bag b, string s, char k = 'a') => 1
+
+int Wait(Bag b, duration d) => 1
+
+int Maybe(Bag b, int? m) => 1
+
+int Two() => 2
+
+T Same<T>(T x) => x
+
+c = Bag([1], Map<string, List<int>>())
+n = 3
+xs = [1, 2, 3]
+note = Note()
+bags = [c]
+low = Low(note)
+mut many = 1
+cache kept<int, int> for 1h
+print(n + xs.Count + bags.Count + many)
+print(low.Up == null)
+print(note)
+outer c
+//// ok
+data EDirect
+data EMethod
+data EOverride
+data EInterface
+data EDataMethod
+data EDataOverride
+data EProperty
+data EBareProperty
+data EConstructor
+data EFieldDefault
+data EBase
+data EInitializer
+data EWith
+data ELambda
+data EWhere
+data EInterpolation
+data EPrint
+data EJoin
+data ENested
+data ESpawn
+data ECallee
+data EAnswered
+data EClause
+data EEscalate
+data ERestarted
+data ETypeEscalate
+data EBlocked
+data EInBlock
+data EGeneric
+data EBare
+data EOther
+data EFirst
+data ESecond
+data EMixed
+data ELoud
+data EListed
+data EWorkerSeed
+data EWorkerHelper
+data EWorkerPrivate
+data EUnrelated
+data ERefused
+data EReadAgain
+data EDefault
+data EWithDerived
+data EDerivedText
+data EDerivedDataText
+data EInterfaceText
+data EMapKeyText
+data EMapValueText
+data EUnionText
+data EWeakText
+data EKept
+data EComparedText
+data EKeyedText
+data ECheckText
+data ECheckCall
+
+void Direct() {
+    throw EDirect
+}
+
+void ViaCall() {
+    Direct()
+}
+
+class Callee(int N) {
+    pub void Run() {
+        throw EMethod
+    }
+}
+
+void ViaMethod() {
+    Callee(1).Run()
+}
+
+class Base(int N) {
+    pub virtual void Go() {
+        print(N)
+    }
+}
+
+class Derived(int M) : Base {
+    pub override void Go() {
+        throw EOverride
+    }
+}
+
+void ViaOverride(Base b) {
+    b.Go()
+}
+
+interface Runner {
+    void Step()
+}
+
+class Impl(int N) : Runner {
+    pub void Step() {
+        throw EInterface
+    }
+}
+
+void ViaInterface(Runner r) {
+    r.Step()
+}
+
+data Point(int X) {
+    pub void Check() {
+        throw EDataMethod
+    }
+}
+
+void ViaDataMethod(Point p) {
+    p.Check()
+}
+
+data Shape(int W) {
+    pub virtual int Area() => W
+}
+
+data Box(int D) : Shape {
+    pub override int Area() {
+        throw EDataOverride
+    }
+}
+
+int ViaDataOverride(Shape s) => s.Area()
+
+int CountOf(int n) {
+    throw EProperty
+}
+
+class Bag(int N) {
+    pub int Count => CountOf(N)
+}
+
+int ViaProperty(Bag b) => b.Count
+
+int BareCountOf(int n) {
+    throw EBareProperty
+}
+
+class Sack(int N) {
+    pub int Count => BareCountOf(N)
+
+    pub int Twice() => Count * 2
+}
+
+int ViaBareProperty(Sack s) => s.Twice()
+
+class Made(int N) {
+    pub Made() : this(0) {
+        throw EConstructor
+    }
+}
+
+Made ViaConstructor() => Made()
+
+int StartOf(int n) {
+    throw EFieldDefault
+}
+
+class Defaulted(int N) {
+    int start = StartOf(N)
+
+    pub int Start() => start
+}
+
+Defaulted ViaFieldDefault() => Defaulted(1)
+
+int SeedOf(int m) {
+    throw EBase
+}
+
+class Upper(int N)
+
+class Lower(int M) : Upper(SeedOf(M))
+
+Lower ViaBase() => Lower(5)
+
+int AreaOf(int w) {
+    throw EInitializer
+}
+
+data Sized(int W) {
+    pub int Area = AreaOf(W)
+}
+
+Sized ViaInitializer() => Sized(2)
+
+int ResizedArea(int w) {
+    throw EWith
+}
+
+data Resized(int W) {
+    pub int Area = ResizedArea(W)
+}
+
+Resized ViaWith(Resized r) => r with { W = 3 }
+
+int Lam(string s) {
+    throw ELambda
+}
+
+class Holder((string) => int F) {
+    pub int Run() => F("a")
+}
+
+int ViaLambdaValue() => Holder(s => Lam(s)).Run()
+
+bool Pick(int x) {
+    throw EWhere
+}
+
+int ViaWhere(List<int> xs) => from x in xs where Pick(x) count
+
+class Shown(int N) {
+    pub string Text() {
+        throw EInterpolation
+    }
+}
+
+string ViaInterpolation(Shown s) => "{s}"
+
+class Printed(int N) {
+    pub string Text() {
+        throw EPrint
+    }
+}
+
+void ViaPrint(Printed p) {
+    print(p)
+}
+
+class Joined(int N) {
+    pub string Text() {
+        throw EJoin
+    }
+}
+
+string ViaJoin(List<Joined> xs) => string.Join(", ", xs)
+
+data Leaf(int N) {
+    pub string Text() {
+        throw ENested
+    }
+}
+
+data Outer(Leaf L)
+
+void ViaNested(List<Outer?> xs) {
+    print(xs)
+}
+
+int SpawnStart(int n) {
+    throw ESpawn
+}
+
+actor Starter(int N) {
+    int first = SpawnStart(N)
+
+    pub int Ping() => first
+}
+
+void ViaSpawn() {
+    s = spawn Starter(1)
+    print(s.Ping())
+}
+
+actor Answering {
+    pub void Fail() {
+        throw ECallee
+    }
+
+    pub int Get() {
+        throw EAnswered
+    }
+}
+
+void ViaActorCall() {
+    a = spawn Answering()
+    send a.Fail()
+    x = a.Get()
+    print(x)
+}
+
+duration ClauseBound() {
+    throw EClause
+}
+
+void ViaClause() {
+    a = spawn Answering()
+    print(a.Get() within ClauseBound())
+}
+
+actor Escalated {
+    pub void Fail() {
+        throw EEscalate
+    }
+}
+
+actor Restarted {
+    pub void Fail() {
+        throw ERestarted
+    }
+}
+
+actor ByType on crash escalate {
+    pub void Fail() {
+        throw ETypeEscalate
+    }
+}
+
+actor Parent {
+    pub void Make() {
+        e = spawn Escalated() on crash escalate
+        r = spawn Restarted()
+        t = spawn ByType()
+        send e.Fail()
+        send r.Fail()
+        send t.Fail()
+    }
+}
+
+actor Blocked {
+    pub void Fail() {
+        throw EBlocked
+    }
+}
+
+actor Deciding {
+    pub void Make() {
+        b = spawn Blocked() on crash (c) {
+            if c.Place.Line > 1 {
+                throw EInBlock
+            }
+
+            stop
+        }
+        send b.Fail()
+    }
+}
+
+void Raise<T>(T value) {
+    throw value
+}
+
+void ViaGeneric() {
+    Raise(EGeneric)
+}
+
+int | EBare Lookup(int id) {
+    if id == 1 {
+        return 1
+    }
+
+    return EBare
+}
+
+int ViaBare(int id) {
+    v = Lookup(id) else {
+        EBare => throw
+    }
+
+    return v
+}
+
+int | EOther Find(int id) {
+    if id == 1 {
+        return 1
+    }
+
+    return EOther
+}
+
+int ViaElsePattern(int id) {
+    v = Find(id) else {
+        else => throw
+    }
+
+    return v
+}
+
+data Pair(int A)
+
+pub void Refuse<T>(T value) {
+    for f in T.Fields {
+        print("{f.Name} = {f.Get(value)}")
+        throw ERefused
+    }
+}
+
+void ReadAgain<T>(T value) {
+    for f in T.Fields {
+        print("{f.Name} = {f.Get(value)}")
+        throw EReadAgain
+    }
+}
+
+void ViaCopy() {
+    ReadAgain(Pair(1))
+}
+
+int ViaRandomBytes(int n) => SecureRandom.Bytes(n).Count
+
+int ViaRandomKey(int n) => SecureRandom.Key(n).Count
+
+string ViaDigits(Bytes b) => Hex.Encode(b)
+
+void First() {
+    throw EFirst
+}
+
+void Second() {
+    throw ESecond
+}
+
+void Ordered() {
+    Second()
+    First()
+}
+
+HttpResponse Mixed(int status) {
+    if status == 0 {
+        throw EMixed
+    }
+
+    return HttpResponse.Empty(status)
+}
+
+class Loud(int N) {
+    pub string Text() {
+        throw ELoud
+    }
+}
+
+void ViaThrowText() {
+    throw Loud(1)
+}
+
+void ViaString() {
+    throw "no config"
+}
+
+pub void Listed() {
+    throw EListed
+}
+
+int WorkerSeed(int n) {
+    throw EWorkerSeed
+}
+
+void Helper() {
+    throw EWorkerHelper
+}
+
+void Unrelated() {
+    throw EUnrelated
+}
+
+actor Worker(int N) {
+    int seed = WorkerSeed(N)
+
+    pub int Run() {
+        Helper()
+        return seed
+    }
+
+    void Quiet() {
+        throw EWorkerPrivate
+    }
+}
+
+int DefaultArea(int n) {
+    throw EDefault
+}
+
+data Sizing(int N) {
+    pub int Area = DefaultArea(N)
+}
+
+int ViaDefault(Sizing s = Sizing(1)) => s.N
+
+class Fitted(int N) {
+    pub Fitted(Sizing s = Sizing(2)) : this(s.N) { }
+}
+
+Fitted ViaConstructorDefault() => Fitted()
+
+class Framed(Sizing S = Sizing(3))
+
+Framed ViaClassDefault() => Framed()
+
+data Padded(Sizing S = Sizing(4))
+
+Padded ViaDataDefault() => Padded()
+
+void ReadDefaults<T>() {
+    for f in T.Fields {
+        if f.HasDefault {
+            print(f.Default)
+        } else {
+            throw EDirect
+        }
+
+        print(f.InConstructor ? 1 : DefaultNever())
+    }
+}
+
+int DefaultNever() {
+    throw EDirect
+}
+
+void ViaReadDefault() {
+    ReadDefaults<Padded>()
+}
+
+int RaisedArea(int h) {
+    throw EWithDerived
+}
+
+data Plane(int W)
+
+data Raised(int H) : Plane {
+    pub int Area = RaisedArea(H)
+}
+
+Plane ViaWithDerived(Plane p) => p with { W = 3 }
+
+class Creature(int N) {
+    pub virtual string Text() => "creature"
+}
+
+class Hound(int Legs) : Creature {
+    pub override string Text() {
+        throw EDerivedText
+    }
+}
+
+void ViaDerivedText(Creature c) {
+    print(c)
+}
+
+data Note(int N)
+
+data Memo(int M) : Note {
+    pub string Text() {
+        throw EDerivedDataText
+    }
+}
+
+void ViaDerivedDataText(Note n) {
+    print(n)
+}
+
+interface Labelled {
+    string Text()
+}
+
+class Label(int N) : Labelled {
+    pub string Text() {
+        throw EInterfaceText
+    }
+}
+
+void ViaInterfaceText(Labelled l) {
+    print(l)
+}
+
+data MapKey(int N) {
+    pub string Text() {
+        throw EMapKeyText
+    }
+}
+
+class MapValue(int N) {
+    pub string Text() {
+        throw EMapValueText
+    }
+}
+
+void ViaMapKeyText(Map<MapKey, int> m) {
+    print(m)
+}
+
+void ViaMapValueText(Map<string, MapValue> m) {
+    print(m)
+}
+
+class Either(int N) {
+    pub string Text() {
+        throw EUnionText
+    }
+}
+
+void ViaUnionText(int | Either u) {
+    print(u)
+}
+
+class Kept(int N) {
+    pub string Text() {
+        throw EWeakText
+    }
+}
+
+data Keeping(weak Kept? K)
+
+void ViaWeakText(Keeping k) {
+    print(k)
+}
+
+data CheckedSide(int N) {
+    pub string Text() {
+        throw ECheckText
+    }
+}
+
+void ViaCheck(CheckedSide a) {
+    check a == CheckedSide(1)
+}
+
+bool CheckedCall() {
+    throw ECheckCall
+}
+
+void ViaCheckCondition() {
+    check CheckedCall()
+}
+
+data Picked(int N)
+
+bool KeepPicked(Picked p) {
+    throw EKept
+}
+
+int ViaWhereValue(List<Picked> xs, (Picked) => bool keep) => from x in xs where keep(x) count
+
+int CountPicked(List<Picked> xs) => ViaWhereValue(xs, p => KeepPicked(p))
+
+data Compared(int N) {
+    pub string Text() {
+        throw EComparedText
+    }
+}
+
+class Keyed(int Id) equal by Id {
+    pub string Text() {
+        throw EKeyedText
+    }
+}
+
+bool ViaEquality(Compared a, Compared b) => a == b
+
+bool ViaEqualBy(Keyed a, Keyed b) => a == b
+
+int ViaHash(Keyed k) {
+    mut counts = Map<Keyed, int>()
+    counts[k] = 1
+    return counts[k] ?? 0
+}
+
+void ViaCompared(Compared c, Keyed k) {
+    print(c)
+    print(k)
+}
+//// ok
+actor Writer {
+    pub int | IoError Write() {
+        f = File.Create("beside-block.txt")
+        f.Write("written".Bytes)
+        f.Close()
+        return File.ReadAll("beside-block.txt").Count
+    }
+}
+
+w = spawn Writer() on crash (e) {
+    stop
+}
+
+match w.Write() {
+    int count => print(count)
+    IoError e => print(e)
+}
+//// 9 redeclared, 11 redeclared, 15 redeclared, 19 redeclared, 25 redeclared, 34 redeclared, 35 redeclared, 36 redeclared, 38 redeclared, 44 redeclared
+limit = 3
+
+int Twice(int n) => n * 2
+
+data Pair(int A, int B)
+
+int F(int a) {
+    before = 1
+    int G(int a) => a // redeclared
+    int H() {
+        before = 2 // redeclared
+        return before
+    }
+    int I() {
+        after = 2 // redeclared
+        return after
+    }
+    int J() {
+        for limit in 1..2 { // redeclared
+            print(limit)
+        }
+        return 1
+    }
+    int K() {
+        f = (int a) => a // redeclared
+        return f(1)
+    }
+    int L(int limit) => limit // F16: no variable around it has the name
+    after = 2
+    return G(1) + H() + I() + J() + K() + L(1) + before + after
+}
+
+int Taken(int Free) {
+    int Twice(int a, int b) => a // redeclared
+    int Pair() => 1 // redeclared
+    int Free() => 1 // redeclared
+    int Own() => 1
+    Own = 2 // redeclared
+    return 1
+}
+
+print(F(1) + Taken(2) + Pair(1, 2).A + Twice(1) + limit)
+if limit > 2 {
+    int M(int limit) => limit // redeclared
+    print(M(1))
+}
+//// 5 syntax, 7 type-mismatch, 8 type-mismatch, 13 redeclared, 20 static-mismatch, 28 static-mismatch, 30 redeclared, 31 syntax
+T Of<T>(T of) {
+    T Id(T x) => x
+    U Other<U>(U x, T y) => x
+    int one = 1
+    a = Id<T>(of) // syntax
+    b = Other<int>(1, of)
+    c = Id(b) // type-mismatch
+    return Id(one) // type-mismatch
+}
+
+int Size<const int N>() {
+    int All(int x) => x
+    int N(int x) => x // redeclared
+    return All(1)
+}
+
+class Box<T>(T Held) {
+    pub T Same() {
+        T Id(T x) => x
+        T Mine() => Held // static-mismatch
+        return Id(Held)
+    }
+}
+
+data Pair<T>(T A) {
+    static T Same(T of) => of
+    pub T First() {
+        T Mine() => A // static-mismatch
+        T Kept(T x) => Same(x)
+        int First() => 1 // redeclared
+        f = Mine // syntax
+        return Kept(A)
+    }
+}
+
+print(Pair(1).First())
+print(Of(1))
+print(Size<2>())
+print(Box(1).Same())
+//// head
+actor Shop {
+    pub void Stream(TcpStream s) {
+        Shut(s)
+    }
+
+    pub void Door(TcpListener l) {
+        print(l.Port)
+    }
+
+    pub void Log(File f) {
+        f.Close() else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Reads(TcpReader r) {
+        r.Close() else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Writes(TcpWriter w) {
+        w.Close() else {
+            IoError e => print(e)
+        }
+    }
+
+    pub void Both(TcpHalves h) {
+        Reads(h.Reader)
+        Writes(h.Writer)
+    }
+
+    pub void All(List<TcpStream> all) {
+        print(all.Count)
+    }
+
+    pub void Named(Guest g) {
+        print(g.Name)
+    }
+
+    pub void Asked(HttpRequest r) {
+        print(r.Method)
+    }
+
+    pub int Run((int) => int f) => f(1)
+
+    pub TcpStream? Give() => null
+
+    pub void Kept(Room r) {
+        Shut(r.Stream)
+    }
+}
+
+actor Talk(TcpStream s) {
+    pub void Done() {
+        Shut(s)
+    }
+}
+
+data Guest(string Name, TcpStream Stream)
+
+class Room(TcpStream Stream)
+
+void Shut(TcpStream s) {
+    s.Close() else {
+        IoError e => print(e)
+    }
+}
+
+void Keep(move TcpStream s) {
+    Shut(s)
+}
+
+data Hashed(TcpStream Stream, Sha256 Hash)
+
+void Kept(move Hashed h) {
+    Shut(h.Stream)
+}
+
+void | IoError Row(TcpStream lent, move TcpStream given, TcpListener door, bool some) {
+    shop = spawn Shop()
+    print(shop)
+//// 84 unknown-name
+    halves = given.Split()
+    halves.Reader.Write("a".Bytes) // unknown-name
+}
+//// 85 unknown-name
+    halves = given.Split()
+    mut into = Bytes()
+    halves.Writer.Fill(mut into) // unknown-name
+}
+//// 83 send-needs-word
+    shop.Give() // send-needs-word
+}
+//// 83 move-reachable
+    shop.Stream(move lent) // move-reachable
+}
+//// 85 used-after-move
+    s = door.Accept()
+    shop.Stream(move s)
+    Shut(s) // used-after-move
+}
+//// ok
+    talk = spawn Talk(move given) on crash stop
+    talk.Done()
+}
+//// 84 unknown-name
+    halves = given.Split()
+    halves.Reader.ShutdownWrite() // unknown-name
+}
+//// 84 capture-needs-word
+    parallel {
+        Shut(given) // capture-needs-word
+        print("beside")
+    }
+}
+//// 84 unknown-name
+    halves = given.Split()
+    halves.Reader.Split() // unknown-name
+}
+//// 86 used-after-move
+    s = door.Accept()
+    all = [s]
+    shop.All(move all)
+    Shut(s) // used-after-move
+}
+//// 89 used-after-move
+    halves = given.Split()
+    if some {
+        shop.Writes(move halves.Writer)
+    }
+
+    halves.Reader.Close()
+    halves.Writer.Close() // used-after-move
+}
+//// ok
+    s = door.Accept()
+    shop.Kept(move Room(s))
+}
+//// ok
+    halves = given.Split()
+    mut into = Bytes()
+    halves.Reader.SetReadTimeout(1s)
+    halves.Reader.Fill(mut into)
+    halves.Reader.Consume(0)
+    n = halves.Reader.Read(mut into, 1)
+    print(n)
+    halves.Writer.SetWriteTimeout(1s)
+    halves.Writer.Write(into)
+    halves.Writer.ShutdownWrite()
+}
+//// ok
+    shop.Stream(move given)
+    made = TcpListener.Bind("127.0.0.1:0")
+    shop.Door(move made)
+    shop.Log(move File.Open("a"))
+}
+//// 85 used-after-move
+    halves = given.Split()
+    shop.Both(move halves)
+    halves.Reader.Close() // used-after-move
+}
+//// ok
+    parallel {
+        Keep(move given)
+        print("beside")
+    }
+}
+//// 85 used-after-move
+    s = door.Accept()
+    while some {
+        shop.Stream(move s) // used-after-move
+    }
+}
+//// 84 send-needs-word
+    s = door.Accept()
+    shop.Stream(copy s) // send-needs-word
+}
+//// 88 used-after-move
+    s = match door.Accept() {
+        TcpStream t => t
+        IoError e => given
+    }
+    shop.Stream(move s)
+    Shut(given) // used-after-move
+}
+//// ok
+    mut s = door.Accept()
+    shop.Stream(move s)
+    s = door.Accept()
+    Shut(s)
+}
+//// ok
+    while some {
+        s = door.Accept() else {
+            IoError e => return
+        }
+
+        shop.Stream(move s)
+    }
+}
+//// ok
+    own = TcpListener.Bind("127.0.0.1:0")
+    s = own.Accept()
+    shop.Stream(move s)
+    print(own.Port)
+}
+//// 86 used-after-move
+    s = door.Accept()
+    room = Room(s)
+    shop.Kept(move room)
+    Shut(s) // used-after-move
+}
+//// 87 used-after-move
+    halves = given.Split()
+    reader = halves.Reader
+    shop.Reads(move halves.Reader)
+    halves.Writer.Close()
+    reader.Close() // used-after-move
+}
+//// 85 used-after-move
+    halves = given.Split()
+    shop.Writes(move halves.Writer)
+    shop.Writes(move halves.Writer) // used-after-move
+}
+//// ok
+    halves = lent.Split()
+    shop.Both(move halves)
+}
+//// ok
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    shop.Writes(move halves.Writer)
+}
+//// 84 send-needs-word
+    s = door.Accept()
+    shop.Stream(s) // send-needs-word
+}
+//// 85 not supported
+    both = Hashed(given, Sha256.New())
+    parallel {
+        Kept(move both) // not supported
+        print("beside")
+    }
+}
+//// 85 used-after-move
+    s = door.Accept()
+    shop.Named(move Guest("a", s))
+    Shut(s) // used-after-move
+}
+//// 86 not supported
+    all = [door.Accept()]
+    for s in all {
+        attempt {
+            Keep(move s) // not supported
+        } else {
+            Crashed c => print("crashed")
+        }
+    }
+}
+//// 84 move-at-call
+    s = door.Accept()
+    Keep(s) // move-at-call
+}
+//// 86 used-after-move
+    s = door.Accept()
+    other = s
+    shop.Stream(move s)
+    Shut(other) // used-after-move
+}
+//// 84 move-reachable
+    all = [lent]
+    shop.All(move all) // move-reachable
+}
+//// 83 restart-needs-copy
+    talk = spawn Talk(move given) // restart-needs-copy
+    talk.Done()
+}
+//// 85 not supported
+    both = Hashed(given, Sha256.New())
+    attempt {
+        Kept(move both) // not supported
+    } else {
+        Crashed c => print("crashed")
+    }
+}
+//// 85 used-after-move
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    halves.Reader.Close() // used-after-move
+}
+//// 88 used-after-move
+    attempt {
+        Keep(move given)
+    } else {
+        Crashed c => print("crashed")
+    }
+    Shut(given) // used-after-move
+}
+//// 84 capture-needs-word
+    attempt {
+        Shut(given) // capture-needs-word
+    } else {
+        Crashed c => print("crashed")
+    }
+}
+//// 85 used-after-move
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    shop.Both(move halves) // used-after-move
+}
+//// ok
+    attempt {
+        Keep(move given)
+    } else {
+        Crashed c => print("crashed")
+    }
+}
+//// 85 used-after-move
+    s = door.Accept()
+    Keep(move s)
+    Shut(s) // used-after-move
+}
+//// 84 send-needs-word
+    s = door.Accept()
+    talk = spawn Talk(s) on crash stop // send-needs-word
+    talk.Done()
+}
+//// 83 send-needs-word
+    shop.Run(n => { // send-needs-word
+        Shut(lent)
+        return n
+    })
+}
+//// 84 send-needs-word
+    f = File.Open("a")
+    shop.Log(f) // send-needs-word
+}
+//// 83 unknown-name
+    door.Split() // unknown-name
+}
+//// ok
+    halves = given.Split()
+    shop.Reads(move halves.Reader)
+    halves.Writer.Close()
+}
+//// 85 send-needs-word
+    s = door.Accept()
+    all = [s]
+    shop.All(copy all) // send-needs-word
+}
+//// ok
+    halves = given.Split()
+    shop.Both(move halves)
+    Shut(given)
+}
+//// 85 send-needs-word
+    s = door.Accept()
+    room = Room(s)
+    shop.Kept(copy room) // send-needs-word
+}
+//// ok
+    own = TcpListener.Bind("127.0.0.1:0")
+    s = own.Accept()
+    shop.Door(move own)
+    Shut(s)
+}
+//// 86 not supported
+    r = HttpRequest.Read(given) else {
+        HttpError e => return
+    }
+    shop.Asked(r) // not supported
+}
+//// 84 not supported
+    retry 3 {
+        Keep(move given) // not supported
+    } else {
+        print("three runs")
+    }
+}
+//// head
+data KeyAttribute : Attribute
+data UniqueAttribute : Attribute
+data IndexAttribute : Attribute
+
+data StoreFailed(string Why)
+data Waits
+data TableWays(int Version)
+
+// the key of a row, which a store has an index of wherever it stands
+data Ref<V>(int Key)
+
+class AnyCursor<K, V> {
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+// a row that goes, or another one in its place, and what became of all that a query found
+data RowChange(string Key, bool Stays)
+data StillUsed(string Field)
+data Taken(string Field)
+data Unsure
+data Said(int Rows, string? Against) {
+    pub vouch pure int | StillUsed Deleted<V>() {
+        field = Against
+        if field != null {
+            return StillUsed(field)
+        }
+        return Rows
+    }
+    pub vouch pure int | Taken when (V.Fields.Count(f => f.Has<UniqueAttribute>()) > 0) Updated<V>() => Rows
+}
+data Served<R>(R Said, int? Once)
+
+// the rows that a `Ref` names, one by one
+class NamedRows<K, V> {
+    pub V Row(K key) {
+        throw "no row"
+    }
+    pub F Field<F>(K key, int n) {
+        throw "no row"
+    }
+}
+
+class Cursor<K, V> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+class IndexCursor<K, V, P> {
+    pub AnyCursor<K, V> Any() => AnyCursor<K, V>()
+    pub bool Move() => false
+    pub V Row() {
+        throw "no row"
+    }
+    pub K Key() {
+        throw "no row"
+    }
+    pub P Value() {
+        throw "no row"
+    }
+    pub F Field<F>(int n) {
+        throw "no row"
+    }
+    pub bool Is<F>(int n, F value) => false
+}
+
+string InText<T>(T value) {
+    match T.Kind {
+        TypeKind.Enum => return ""
+        else => return "{value}"
+    }
+}
+
+string Between<T>(T? from, bool after, T? to, bool itself, bool back) {
+    mut said = ""
+    if from != null {
+        said = "{(after ? " after " : " from ")}{InText(from)}"
+    }
+    if to != null {
+        said = "{said}{(itself ? " to " : " before ")}{InText(to)}"
+    }
+    return "{said}{(back ? " backwards" : "")}"
+}
+
+class Inside {
+    pub vouch pure Cursor<K, V> | StoreFailed RowsFrom<K, V>(string table, TableWays ways, K? from, bool after, K? to, bool itself, bool back) {
+        print("asked {table}{Between(from, after, to, itself, back)}")
+        return Cursor<K, V>()
+    }
+
+    pub vouch pure IndexCursor<K, V, P> | StoreFailed RowsFromBy<K, V, P, Q>(string table, string field, TableWays ways, Q? from, bool after, Q? to, bool itself, bool back, int nulls) {
+        print("asked {table} by {field}{Between(from, after, to, itself, back)}{(nulls == 1 ? " null" : "")}")
+        return IndexCursor<K, V, P>()
+    }
+
+    pub vouch pure NamedRows<K, V> | StoreFailed Named<K, V>(string table, TableWays ways) {
+        print("asked {table} by reference")
+        return NamedRows<K, V>()
+    }
+
+    pub pure RowChange Goes<K>(K key) => RowChange(InText(key), false)
+    pub pure RowChange Comes<K, V>(string table, TableWays ways, K key, V row) => RowChange(InText(key), true)
+    pub pure string? EndOf(string start) => "{start}+"
+    pub pure Ref<V>? RefOf<V>(int? key) => key == null ? null : Ref<V>(key)
+}
+
+actor Worker {
+    pub R | Waits | StoreFailed Ask<R: Crosses>(pure (Inside, TableWays) => R | StoreFailed body) => body(Inside(), TableWays(1))
+    pub Served<Said> | Waits | StoreFailed | Unsure Change(string table, pure (Inside, TableWays) => List<RowChange> | StoreFailed finds, bool wait) {
+        them = finds(Inside(), TableWays(1))
+        print("changed {table}, wait {wait}")
+        return Served<Said>(Said(them.Count, null), 1)
+    }
+}
+
+class Place(Inside? Block) {
+    pub Inside? Here() => Block
+    pub TableWays? Known() => Block == null ? null : TableWays(1)
+    pub Worker Asked(int tried) => spawn Worker()
+    pub Said | StoreFailed Change(string table, List<RowChange> them) {
+        print("changed {table} in the block")
+        return Said(them.Count, "Buyer")
+    }
+    pub bool | Unsure Lasts(int? once) {
+        print("lasts")
+        return once != null
+    }
+}
+
+data Table<K, V>([Queried] Place On, string Name)
+
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users delete) else { else => -1 })
+//// 154 not-pure
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.Scan() where Tells(u) count) else { StoreFailed => -1 })
+
+bool Tells(User u) {
+    print(u.Name)
+    return true
+}
+//// 154 not supported
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.Scan() select (from o in shop.Orders where o.Id == u.Id delete)) else { else => [] })
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 count) else { Waits => -1 })
+//// 154 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Nothing) where u.Id == 3 count) else { StoreFailed => -1 })
+//// 155 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from o in shop.Orders where o.Id == 3 update o with { Day = 1 }) else {
+    Taken => -1
+    else => -2
+})
+//// 155 two-stores
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+other = shop
+print((from u in shop.Users.Scan() where (from o in other.Orders where o.Buyer.Key == u.Id any) count) else { StoreFailed => -1 })
+//// 154 syntax
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from x in [1, 2] where x > 1 count) else { StoreFailed => -1 })
+print(shop.Users.Name)
+//// 155 not-pure
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+int Runs(pure (Shop) => int of, Shop given) => of(given)
+print(Runs(s => (from u in shop.Users where u.Id == s.Users.Name.Bytes.Count delete) else { else => -1 }, shop))
+//// 155 not supported
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+mut it = shop.Orders
+print((from o in it.Scan() select o.Buyer.City.Length) else { StoreFailed => [] })
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print(from o in shop count)
+//// 155 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 delete) else {
+    Taken => -1
+    else => -2
+})
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 update u.Age) else { else => -1 })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Name == "a" update u with { Age = 1 }) else { else => -1 })
+//// 154 unlisted-case
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 delete) else { StillUsed => -1 })
+//// 154 update-key
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 update u with { Id = 4 }) else { else => -1 })
+//// 155 two-stores
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+other = shop
+print((from u in shop.Users where u.Id == 3 join o in other.Orders on o.Buyer.Key == u.Id count) else { StoreFailed => -1 })
+//// 154 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Nothing == 3 count) else { StoreFailed => -1 })
+//// 154 type-mismatch
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == "3" count) else { StoreFailed => -1 })
+//// 155 not-pure
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+int Runs(pure (Shop) => int | StoreFailed of, Shop given) => of(given) else { StoreFailed => -1 }
+print(Runs(s => (from u in shop.Users where u.Id == s.Users.Name.Bytes.Count count), shop))
+//// 154 update-key
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 update u.Age > 3 ? u : (u with { Age = 1 }) with { Id = 4 }) else { else => -1 })
+//// 160 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users.Scan() {
+        for o in from o in of.Orders where o.Code == "a" {
+            print(o)
+        }
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 159 not-pure
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users.Scan() where Says(u.Id) {
+        print(u)
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 161 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users.Scan() {
+        for o in from o in of.Orders.Scan() {
+            print(o.Nothing)
+        }
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 160 unused-variable
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users.Scan() {
+        n = u.Id
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 160 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users.Scan() {
+        int G() => u.Id
+        print(G())
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 160 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users.Scan() {
+        bool G(int n) => n.Nothing
+        print(G(u.Id))
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 159 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users where u.Name == "a" {
+        print(u)
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 160 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+bool Says(int n) {
+    print(n)
+    return true
+}
+void | StoreFailed Loops(Shop of) {
+    for u in from u in of.Users.Scan() {
+        print(u.Nothing)
+    }
+}
+Loops(shop) else { else => print("failed") }
+//// 156 not supported
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+data Pair<T>([Key] int Id, T One)
+print(shop.Users.Name)
+print((from p in Table<int, Pair<int>>(Place(null), "Pairs").Scan() count) else { StoreFailed => -1 })
+//// 154 not supported
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from id, u in shop.Users.Scan() count) else { StoreFailed => -1 })
+//// 154 not supported
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.Scan() select (from o in shop.Orders where o.Id == u.Id count) else { StoreFailed => -1 }) else { StoreFailed => [] })
+//// 155 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Age > 3 && u.City == "a" count) else { else => 0 })
+print(nothing)
+//// 155 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age) where u.Age > 3 && u.City == "a" count) else { else => 0 })
+print(nothing)
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age) where u.Age > 3 && u.City == "a" count) else { else => 0 })
+//// 155 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from o in shop.Orders where o.Id == 1 join u in shop.Users on u.Age == o.Day count) else { else => 0 })
+print(nothing)
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print(shop.Users.Name)
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users order by u.Age take 3 select u.Id) else { else => [] })
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+string? city = args.Count > 0 ? "a" : null
+print((from u in shop.Users.Scan() where city == null || u.City == city count) else { else => 0 })
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Age > 3 && u.City == "a" count) else { else => 0 })
+//// 156 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+string? city = args.Count > 0 ? "a" : null
+print((from u in shop.Users.Scan() where city == null || u.City == city count) else { else => 0 })
+print(nothing)
+//// 156 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+int | StoreFailed Unread(Shop s) => from i in [1] where i > 0 && (from u in s.Users where u.Active any) count
+print(Unread(shop) else { else => 0 })
+print(nothing)
+//// 155 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users order by u.Age take 3 select u.Id) else { else => [] })
+print(nothing)
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from o in shop.Orders where o.Id == 1 join u in shop.Users on u.Age == o.Day count) else { else => 0 })
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+int | StoreFailed Unread(Shop s) => from i in [1] where i > 0 && (from u in s.Users where u.Active any) count
+print(Unread(shop) else { else => 0 })
+//// 155 unknown-name
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print(shop.Users.Name)
+print(nothing)
+//// 155 unlisted-case
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+void Loops(Shop of) {
+    for u in from u in of.Users.Scan() {
+        print(u)
+    }
+}
+Loops(shop)
+//// ok
+allow unused-index data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print(shop.Users.Name)
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+void BodyRun(int n) {
+    print(n)
+}
+Shop Same(Shop s) => s
+void | StoreFailed Loops(Shop of, Shop other) {
+    print(other.Users.Name)
+    for u in from u in Same(of).Users.Scan() { BodyRun(u.Id) }
+}
+Loops(shop, shop) else { else => print("failed") }
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+void BodyRun(int n) {
+    print(n)
+}
+Shop Same(Shop s) => s
+void | StoreFailed Loops(Shop of, Shop other) {
+    print(other.Users.Name)
+    for u in from u in of.Users.Scan() { for o in from o in of.Orders where o.Buyer.Key == u.Id { BodyRun(o.Id) } }
+}
+Loops(shop, shop) else { else => print("failed") }
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+void BodyRun(int n) {
+    print(n)
+}
+Shop Same(Shop s) => s
+void | StoreFailed Loops(Shop of, Shop other) {
+    print(other.Users.Name)
+    for u in from u in of.Users.Scan() { for o in from o in other.Orders where o.Buyer.Key == u.Id { BodyRun(o.Id) } }
+}
+Loops(shop, shop) else { else => print("failed") }
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+void BodyRun(int n) {
+    print(n)
+}
+Shop Same(Shop s) => s
+void | StoreFailed Loops(Shop of, Shop other) {
+    print(other.Users.Name)
+    for u in from i in [1, 2] { BodyRun(u) }
+}
+Loops(shop, shop) else { else => print("failed") }
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+void BodyRun(int n) {
+    print(n)
+}
+Shop Same(Shop s) => s
+void | StoreFailed Loops(Shop of, Shop other) {
+    print(other.Users.Name)
+    for u in from u in of.Users.Scan() { BodyRun(u.Id) }
+}
+Loops(shop, shop) else { else => print("failed") }
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+void BodyRun(int n) {
+    print(n)
+}
+Shop Same(Shop s) => s
+void | StoreFailed Loops(Shop of, Shop other) {
+    print(other.Users.Name)
+    for u in from u in of.Users.Scan() {
+        void Runs(int n) {
+            BodyRun(n)
+        }
+        Runs(u.Id)
+    }
+}
+Loops(shop, shop) else { else => print("failed") }
+//// 155 unlisted-case
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+string Counted<T>(List<T> rows) => "{rows.Count}"
+string Asks(Shop of) => Counted(from u in of.Users where u.Id == 3 select u.Name)
+print(Asks(shop))
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where (u.Age + 1) * 2 > 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.City) where u.Age == 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Age != 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where (u.City ?? "b").StartsWith("a")) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By("Age") where u.Age == 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.Scan() join o in shop.Orders on o.Code == u.Name select o.Id) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Name == "a\n\"b") else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users order by u.Name take 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Id == 3 from o in shop.Orders select o.Id) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Age + 1 > 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where !Adult(u)) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Name) where u.Age == 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where (args.Count > 3 || u.Age > 1) && (args.Count > 4 || u.Age < 9)) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where (-duration.FromDays(u.Age)).TotalDays > 3.0) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age) distinct where u.Age == 3 count) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age).By(u => u.Id) where u.Age == 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where args.Count > 3 || u.City == "a") else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age + 1) where u.Age == 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Name == "a") else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from o in shop.Orders where o.Buyer.Email == "a") else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Age == 3 || u.Id == 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age) order by u.Age take 3) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where (args.Count > 3 || u.City == "a") && (args.Count > 3 || u.Age == 3)) else { StoreFailed f => throw f.Why })
+//// ok
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users take 5 where u.Age == 3 count) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users join o in shop.Orders on o.Buyer.Key == u.Id where o.Day == 3 select o.Id) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where !(u.Name == "a")) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users select u.Name) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age) group by City = u.City where City == "a" select City) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where u.Name == "a" first) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where (u.City ?? u.City ?? "b") == "a") else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users where (args.Count > 3 || u.City == "a") && (args.Count > 4 || u.Age == 3)) else { StoreFailed f => throw f.Why })
+//// 154 no-index
+data User([Key] int Id, [Unique] string Email, [Index] int Age, [Index] string? City, [Index] bool Active, string Name) {
+    pub string Called() => Name
+}
+data Order([Key] int Id, Ref<User> Buyer, [Index] int Day, string Code, Ref<User>? Giver)
+data Shop(Table<int, User> Users, Table<int, Order> Orders)
+
+bool Adult(User u) => u.Age > 17
+
+shop = Shop(Table<int, User>(Place(null), "Users"), Table<int, Order>(Place(null), "Orders"))
+print((from u in shop.Users.By(u => u.Age) skip 5 where u.Age == 3 count) else { StoreFailed f => throw f.Why })

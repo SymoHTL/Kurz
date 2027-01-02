@@ -110,6 +110,19 @@ test "white space stands around a placeholder and a tab in a template, whose tex
     check(Verdict(Asked("asm(\"inc \{ü}\", ü = inout(reg) n)")) == "6 syntax")
 }
 
+test "a raw literal is a template too, whose braces name operands and whose other characters stand as they are (R11, L20, issue 95)" {
+    check(Writes(Asked("asm(r\"add \{r}, 1\", r = inout(reg) n)"), "asm sideeffect alignstack inteldialect \"add $\{0:q}, 1\", \"=&r,0,"))
+    check(Writes(Asked("asm(r#\"nop\"#,\n        \"nop\")"), "\"nop\\0Anop\"") && Writes(Asked("asm(\"nop\", r\"# \{\{}}\")"), "\"nop\\0A# \{}\""))
+    block = (string mark, string line) => Asked("asm({mark}\"\"\"\n        nop\n        {line}\n        \"\"\", n = inout(reg) n)")
+    check(Writes(block("r", "inc \{n}"), "\"nop\\0Ainc $\{0:q}\"") && Verdict(block("r", "nop # \\q")) == "9 asm-operand")
+    for line in ["loop: inc \{n}", "0: inc \{n}", "inc \{m}"] {
+        check("{line} {Verdict(block("r", line))}" == "{line} {Verdict(block("", line))}" && !Verdict(block("r", line)).StartsWith("ok"))
+    }
+
+    check(Verdict("asm(r\"nop\")\n") == "1 raw-required" && AllErrors("asm(r\"\"\"\n    nop \{x}\n    \"\"\")\n") == "1 asm-operand, 1 raw-required")
+    check(Verdict(Asked("asm(r\"nop)")) == "6 syntax" && Verdict(Asked("asm(\"nop)")) == "6 syntax" && Verdict(Asked("asm(\"nop\\")) == "6 unknown-escape")
+}
+
 test "a module holds the `asm`s its program reaches, in the order of their functions' first uses, a guarded block's before its function's (R11, R12, R18)" {
     marked = "  call void asm sideeffect \"nop\", \"\"() nounwind, !srcloc !\{i64 "
     bare = "module asm \".pushsection .text\"{NakedMark()}2 f.Bare\nmodule asm \".popsection\"\nmodule asm \".pushsection .text\"{NakedMark()}5 f.Last\nmodule asm \".popsection\"\nmodule asm \".pushsection .text\"{NakedMark()}8 f.Gone\nmodule asm \".popsection\"\n"

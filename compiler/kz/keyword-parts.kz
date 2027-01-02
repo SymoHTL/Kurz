@@ -343,6 +343,29 @@ List<string> NamesRead(Keyword k, List<int> left, Map<string, string> renames) {
     return names
 }
 
+// J7: the name slots of the keyword, each with the name that a use which leaves these parts out gives it, for the texts that name both.
+List<SlotName> SlotNames(Keyword k, List<int> left, Map<string, string> renames) {
+    mut names = List<SlotName>()
+    for e in k.Pattern {
+        if e.Kind == 2 && !left.Contains(e.Part) {
+            names.Add(SlotName(e.Id, renames[e.Id] ?? ""))
+        }
+    }
+
+    return names
+}
+
+// J7: the name slot that the use gives the name.
+string SlotOf(Expansion x, string id) {
+    for s in x.Slots ?? List<SlotName>() {
+        if s.Id == id {
+            return s.Slot
+        }
+    }
+
+    return id
+}
+
 // J7, M5: the calls of methods the template writes through those slots, each by the name the use gives.
 List<SlotCall> CallsThrough(Keyword k, List<int> left, Map<string, string> renames) {
     mut calls = List<SlotCall>()
@@ -419,15 +442,71 @@ void LearnGiven(Keywords words, Keyword k, Map<string, string> renames) {
 void NoteLacking(Keywords words, Keyword k, List<int> left, Map<string, string> renames) {
     for e in k.Pattern {
         if (e.Kind == 1 || e.Kind == 2) && left.Contains(e.Part) {
-            mut word = ""
-            for first in k.Pattern {
-                word = word == "" && first.Part == e.Part ? first.Id : word
-            }
-
-            words.Fixed["lacks {renames[e.Id] ?? ""} {word}"] = k.Line
+            words.Fixed["lacks {renames[e.Id] ?? ""} {FirstOf(k, e.Part)}"] = k.Line
         }
     }
 }
+
+// J2: the word that an optional part of the keyword's pattern starts with, by the part's number.
+string FirstOf(Keyword k, int part) {
+    for e in k.Pattern {
+        if e.Part == part {
+            return e.Id
+        }
+    }
+
+    return ""
+}
+
+// J2: the words for the parts that a use leaves out, "the part `a`" and "the parts `a`, `b` and `c`".
+string PartsSaid(Keyword k, List<int> left) {
+    mut words = from part in left select "`{FirstOf(k, part)}`"
+    last = words[words.Count - 1]
+    words.RemoveAt(words.Count - 1)
+    return words.Count == 0 ? "the part {last}" : "the parts {string.Join(", ", words)} and {last}"
+}
+
+// J2: the key in `Fixed` of the function that a set of parts left out is read as, before the words for those parts (PartsLeftOut).
+string LeavesIn(string id) => "leaves {id}: "
+
+// J2: the words for the parts left out in the set that the code being checked reads a template with, "" outside a template and with every part.
+string PartsLeftOut(Emit e) {
+    at = e.CountAt["template set"] ?? -1
+    drafted = e.Drafting.StartsWith("template ") ? e.GenericAt[e.Drafting] ?? -1 : -1
+    if drafted < 0 && at < 0 {
+        return ""
+    }
+
+    f = drafted >= 0 ? e.Generics[drafted].Of : e.Functions[at]
+    start = "{PartAt(e.Files, f.Line)} {LeavesIn(f.Id)}"
+    for one, _ in e.Uses {
+        if one.StartsWith(start) {
+            return After(one, start.Bytes.Count)
+        }
+    }
+
+    return ""
+}
+
+// J2, E1: an error of a template read with parts left out, which names the parts of the first set that has it; one that the set with every part has
+// too, or a set before, is that one.
+Fail OfSet(Emit e, Fail f) {
+    parts = PartsLeftOut(e)
+    if f.Id == "" || parts == "" || f.Text.Contains(WhereLeftOut()) {
+        return f
+    }
+
+    for met in e.Wrongs {
+        if met.Line == f.Line && met.Id == f.Id && met.Text.Split(WhereLeftOut())[0] == WithoutHelp(f.Text) {
+            return met
+        }
+    }
+
+    text = WithoutHelp(f.Text)
+    return f with { Text = "{text}{WhereLeftOut()}{parts} (J2){After(f.Text, text.Bytes.Count)}" }
+}
+
+string WhereLeftOut() => ", where a use leaves out "
 
 // The function one set of the parts left out, the set's number and its parts, is read as, among the keyword's: a function of its own, off the
 // path the templates nest through (ParseStatement).
@@ -442,6 +521,7 @@ void KeepSet(Keywords words, Keyword k, int set, List<int> left, Map<string, str
     mut id = "keyword {k.Word}"
     if left.Count > 0 {
         id = "template {k.Word} {set}"
+        words.Fixed["{LeavesIn(id)}{PartsSaid(k, left)}"] = k.Line
     }
 
     types = SlotTypes(k, renames)
@@ -451,6 +531,10 @@ void KeepSet(Keywords words, Keyword k, int set, List<int> left, Map<string, str
             unread = UnreadId(k.Word, k.Needed.Count)
             k.Checks.Add(Function(k.Line, Prim("void"), unread, params, read, false, false))
             words.Fixed["unread {unread}"] = k.Line
+            if left.Count > 0 {
+                words.Fixed["{LeavesIn(unread)}{PartsSaid(k, left)}"] = k.Line
+            }
+
             for name in NamesRead(k, left, renames) {
                 words.Fixed["reads {unread} {name}"] = k.Line
             }
@@ -492,23 +576,38 @@ Block | Fail ReadSet(Cursor c, Keyword k, List<int> left, Map<string, string> re
 bool IsTemplate(Function f) => f.Id.StartsWith("keyword ") || f.Id.StartsWith("template ") || (f.Place?.Template ?? false)
 
 // J2, E1: the templates are read before the code that uses them, so that an error of one is its declaration's; a build emits none, so their
-// text leaves the module, as a test's does.
-void | Fail EmitTemplates(Emit e, Block main) {
-    OwnNames(e)
+// text leaves the module, as a test's does. A reading that goes on past errors (`recovers`) reads each of them as it reads a function (Reread).
+void | Fail EmitTemplates(Emit e, Block main, bool recovers) {
+    OwnNames(e, recovers)
     if (from f in e.Functions any IsTemplate(f)) {
         TopsNoted(e, main)
     }
 
     mut drafted = 0
-    for f in e.Functions {
+    for i in 0..<e.Functions.Count {
+        f = e.Functions[i]
         if IsTemplate(f) {
-            DraftTemplates(e, mut drafted, f.Line)
+            DraftTemplates(e, mut drafted, f.Line, recovers)
             code = e.Code
             built = e.AsmLine
             e.Code = ""
             e.CountAt["in test"] = 1 // (LeavesWithTest)
             e.CountAt["in template"] = 1 // (UnitAlone)
-            EmitFunction(e, f)
+            e.CountAt["template set"] = i
+            if recovers {
+                met = e.Wrongs.Count
+                Reread(e, f)
+                UseDoubted(e, f, met)
+            } else {
+                EmitFunction(e, f) else {
+                    Fail x => {
+                        e.CountAt["code read"] = 1 // the errors of the code are said beside it (Erring)
+                        return x
+                    }
+                }
+            }
+
+            e.CountAt["template set"] = -1
             e.CountAt["in template"] = 0
             e.CountAt["in test"] = 0
             e.AsmLine = built
@@ -516,12 +615,27 @@ void | Fail EmitTemplates(Emit e, Block main) {
         }
     }
 
-    DraftTemplates(e, mut drafted, 0)
+    DraftTemplates(e, mut drafted, 0, recovers)
     // F16: the top-level code, which is emitted after the templates, is in no function, so that its variables are its own
     e.InFunction = false
     e.Class = ""
     e.Returns = VoidType()
 }
+
+// E1: a use of a keyword whose template has an error beyond the `met` ones is not judged, since its code is the template's (InDoubt).
+void UseDoubted(Emit e, Function f, int met) {
+    parts = f.Id.Split(" ")
+    if e.Wrongs.Count == met || parts.Count < 2 {
+        return
+    }
+
+    mut doubted = e.Bodies.Doubted ?? Map<string, int>()
+    doubted[DoubtedUse(parts[1])] = 1
+    e.Bodies.Doubted = doubted
+}
+
+// The mark, among the names of a statement and those in doubt, of a use of the keyword; no name holds a space.
+string DoubtedUse(string word) => "use {word}"
 
 // J7: the variables of the file, which no template reads and of which its error speaks (Unseen): the code that declares them is read behind the templates.
 void TopsNoted(Emit e, Block main) {
@@ -537,14 +651,14 @@ void TopsNoted(Emit e, Block main) {
 
 // J7, V9: the names that a template read at its uses alone declares (KeepSlots), each held to what the file declares at the line of its first
 // declaration in the template. Those of a template read alone are held where its code is read (OwnNameAllowed).
-void | Fail OwnNames(Emit e) {
+void | Fail OwnNames(Emit e, bool recovers) {
     for key, one in e.Uses {
         parts = key.Split(" ")
         if parts.Count == 4 && parts[1] == "owns" {
             OwnNameTaken(e, parts[3], int.Parse(parts[2]) else { ParseError => 0 }, one == 1) else {
                 Fail f => {
-                    e.CountAt["code read"] = 1 // the errors of the code are said beside it (Erring)
-                    if e.Recovers == 0 {
+                    if !recovers {
+                        e.CountAt["code read"] = 1 // the errors of the code are said beside it (Erring)
                         return f
                     }
 
@@ -590,6 +704,21 @@ bool MayLeave(Keywords words, string word) {
     return false
 }
 
+// J6: the block `slot` of the template of `word`, which runs it apart from the code around the use and has no `detached` at it.
+Fail RunApart(int line, string slot, string word) => Fail(line, "keyword-jump", "the block `{slot}` stands in a lambda, a function or an `attempt` of the template of `{word}`, where a `return` in it would leave that code: a block the template runs apart is `<detached block {slot}>` (J6)")
+
+// The keyword of the file whose block slot of the name stands at the line. The words of the library are none of the file's, whose slots stand at the
+// line of their first use.
+string TemplateWith(Keywords words, string slot, int line) {
+    for k in words.All {
+        if !Has(LibraryWords(), k.Word) && (from e in k.Pattern any e.Kind == 3 && e.Id == slot && e.Line == line) {
+            return k.Word
+        }
+    }
+
+    return ""
+}
+
 // J6: the detached block `slot` of a use of `k` holds no `return`, and no `break` or `continue` that leaves it: `keyword-jump` at its line, and at a
 // block slot's where the use stands in a template and gives a slot that is not detached to `every`, whose job runs it, or to the `attempt` of `retry`.
 void | Fail StaysInside(Cursor c, Keyword k, string slot, int from) {
@@ -611,12 +740,12 @@ void | Fail StaysInside(Cursor c, Keyword k, string slot, int from) {
         } else if t.Kind == Tk.Word && c.Words.At.ContainsKey(t.Text) && MayLeave(c.Words, t.Text) {
             return Unsupported(t.Line, "a use in a detached block of a keyword whose template writes a jump or uses another keyword")
         } else if t.Kind == Tk.Word && c.Fills.ContainsKey("{t.Text} leaves") && (Ends(c.Tokens[i + 1]) || IsSign(c.Tokens[i + 1], "}")) && (Ends(c.Tokens[i - 1]) || IsSign(c.Tokens[i - 1], "\{") || IsSign(c.Tokens[i - 1], "=>")) {
-            runs = k.Word == "every" ? "job of `every`" : "`attempt` of `{k.Word}`"
             if !Has(LibraryWords(), k.Word) || StandsAsArm(k, slot) {
                 return Unsupported(t.Line, "a block that is not detached in a detached block of a keyword's template")
             }
 
-            return Fail(c.Fills["{t.Text} leaves"] ?? 0, "keyword-jump", "a `return` in the block `{t.Text}` would leave the {runs} that runs it: a block the template runs apart is `<detached block {t.Text}>` (J6)")
+            at = c.Fills["{t.Text} leaves"] ?? 0
+            return RunApart(at, t.Text, TemplateWith(c.Words, t.Text, at))
         } else if IsWord(t, "return") || IsWord(t, "break") || IsWord(t, "continue") {
             if !IsWord(t, "return") && around.Contains(1) {
                 if !Ends(c.Tokens[i + 1]) && !IsSign(c.Tokens[i + 1], "}") {

@@ -458,9 +458,14 @@ void | Fail OwnNameTaken(Emit e, string id, int line, bool assigns) {
     FileNameAllowed(e, id, line)
 }
 
-// V9: NameAllowed, of what the file and the library declare, whatever stands around the name.
+// V9: NameAllowed, of what the file and the library declare, whatever stands around the name. The code of `std/` sees nothing of the program (W1),
+// and a name of its own that the library declares as well was refused where the library was read.
 void | Fail FileNameAllowed(Emit e, string id, int line) {
-    if CacheAt(e, id) >= 0 && !InStd(e.Files, line) {
+    if InStd(e.Files, line) {
+        return
+    }
+
+    if CacheAt(e, id) >= 0 {
         return CacheTaken(e, id, line)
     }
 

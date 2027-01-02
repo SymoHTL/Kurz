@@ -417,6 +417,20 @@ test "what a function holds is let go of once where cases leave it, however many
     check(TimesWritten("{types}{left}int | A | B Read(int n) \{\n{held}    m = Three(n) else \{\n        string => 3\n    }\n    return m + xs.Count\n}\nprint(1)\n", let_go) == passed)
 }
 
+test "`AddRange` makes room for every item at once and copies them in one piece (X9, M9)" {
+    program = "mut xs = [\"a\"]\nys = [\"b\", \"c\"]\nxs.AddRange(ys)\nxs.AddRange(xs)\nprint(xs)\n"
+    range = "define internal void @\"stage1.list.range.List<string>\"("
+    for written in [" = call i1 @\"std.ListHasRoomFor.\"(ptr ", " = call ptr @\"stage1.list.spread.List<string>\"(ptr ", "  call void @\"stage1.piece.copy.void\"(ptr ", "  call void @\"std.ListAppend.\"(ptr "] {
+        check(WritesWithin(program, range, written))
+    }
+
+    check(!WritesWithin(program, range, "stage1.list.add."))
+    // the copy of a block that another value holds counts its items' own blocks, and a block of items without one needs no such loop
+    spread = "define internal ptr @\"stage1.list.spread.List<string>\"("
+    check(WritesWithin(program, spread, " = call ptr @\"std.ListReserve.\"(ptr %a0, i64 %a1, ") && WritesWithin(program, spread, "retain.string"))
+    check(!WritesWithin("mut xs = [1]\nxs.AddRange([2])\nprint(xs)\n", "define internal ptr @\"stage1.list.spread.List<int>\"(", " = call i1 @\"std.ListShared.\"(ptr %a0)\n  br "))
+}
+
 test "the other members that change a list or search it are one function for each type of list too (X9, X11, M9)" {
     head = "mut xs = [\"a\", \"b\"]\nys = [\"c\"]\n"
     twice = "xs.AddRange(ys)\nxs.AddRange(ys)\nxs.Insert(0, \"d\")\nxs.Insert(1, \"e\")\nprint(xs.RemoveAt(0))\nprint(xs.RemoveAt(1))\nxs.Reverse()\nxs.Reverse()\nprint(xs.IndexOf(\"b\"))\nprint(xs.Contains(\"c\"))\nprint(xs.IndexOf(ys))\nprint(xs.IndexOf(xs))\nxs.Clear()\nxs.Clear()\n"

@@ -307,7 +307,7 @@ Stmt | Fail EndOfUse(Cursor c, Keyword k, int place, int line, int around, Expan
 
     match items[items.Count - 1] {
         Gives g => {
-            value = KeywordValue(line, Expansion(line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given, filled.Names, false, filled.Calls, Template: filled.Template, Word: filled.Word), g.Value, Fresh(c.Words, "use"), g.Counted)
+            value = KeywordValue(line, Expansion(line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given, filled.Names, false, filled.Calls, Template: filled.Template, Word: filled.Word, Slots: filled.Slots), g.Value, Fresh(c.Words, "use"), g.Counted)
             more = place == 1 && !IsSign(PeekAt(c, NewlinesAt(c, 0)), "}")
             if place == 2 || (jump > 0 && (more || (place == 1 && IsPrinting(g.Value)))) {
                 stood = Stood(value, line)
@@ -536,15 +536,26 @@ void | Fail EmitGives(Emit e, Gives g) {
         else => { }
     }
 
-    value = Evaluate(e, g.Value, NoType())
+    value = Evaluate(e, g.Value, NoType()) else {
+        Fail f => {
+            if g.Used && e.Recovers == 2 {
+                Noted(e, f)
+                Noted(e, AloneAsStatement(g.Line)) // E1: both stand, whatever the value's own error is
+            }
+
+            return f
+        }
+    }
     if value.Type == VoidType() && !g.Used {
         return Fail(g.Line, "keyword-place", "a keyword whose uses add to a list has a template that ends in a call with no value (J11, J12)")
     }
 
     if g.Used {
-        return Fail(g.Line, "syntax", "a statement is a declaration, an assignment, a call or a statement form; a value on its own is none (F5, E4)")
+        return AloneAsStatement(g.Line)
     }
 }
+
+Fail AloneAsStatement(int line) => Fail(line, "syntax", "a statement is a declaration, an assignment, a call or a statement form; a value on its own is none (F5, E4)")
 
 string MeansNothing(string word) => "`{word}` has no meaning on a variable (V2, V4)"
 
@@ -558,13 +569,13 @@ string NoMeaning(Expr x) => match x {
 // J7: the error of a use whose template reads a name slot: `unknown-name` where the name the use gives names nothing, once, at the use, and
 // what SlotsKept says of a use inside its template. Another one may be the template's, at its line there, or the use's.
 Fail ErrorOfUse(Emit e, Expansion x, Fail f) {
-    if f.Text.StartsWith(ChangedByTemplate()) {
+    if IsChangedSlot(f) {
         return f
     }
 
     for id in x.Reads {
         if f.Id == "unknown-name" && f.Line == x.Line && f.Text.Contains("`{id}`") && NamesNothing(e, id) {
-            return f
+            return f.Text != NoneVisible(id) ? f : f with { Text = "no `{id}` is visible where this use of `{x.Word}` stands, the name it gives the slot `{SlotOf(x, id)}`, which its template reads: declare `{id}` before the use (J7, V10)" }
         }
     }
 
@@ -600,12 +611,20 @@ void | Fail SlotsKept(Emit e, Expansion x) {
                 return Unsupported(x.Line, "a use whose template changes a value that may be `null` through a name slot")
             }
 
-            return Fail(c.Line, "syntax", "{ChangedByTemplate()}: `{c.Member}` changes what it is called on, as the use at {Lined(e.Files, x.Line)} shows, and the name slot is no variable of the template (J7, M5)")
+            return Fail(c.Line, "syntax", "{TemplateStart()}{x.Word}{ChangesSlot()}{SlotOf(x, c.Slot)}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: `{c.Member}` changes the {KindChanged(type)} it is called on, as the use of `{x.Word}` at {Lined(e.Files, x.Line)} shows (J7, M5)")
         }
     }
 }
 
-string ChangedByTemplate() => "the template changes the value a use names"
+// Whether the error is that of a template that changes the value a use names (SlotsKept), of this use's keyword or of one that its template uses.
+bool IsChangedSlot(Fail f) => f.Id == "syntax" && f.Text.StartsWith(TemplateStart()) && f.Text.Contains(ChangesSlot())
+
+string TemplateStart() => "the template of `"
+
+string ChangesSlot() => "` changes `"
+
+// M5: the word for the value that a method of it changes in its place.
+string KindChanged(Type type) => IsList(type) ? "list" : IsMap(type) ? "map" : IsHasher(type) ? "hasher" : type == BuilderType() ? "builder" : "value"
 
 // M5: whether the method changes the value of the type it is called on; one of a class assigns the instance's fields and changes no value (K7).
 bool ChangesValue(Emit e, Type type, string id) {

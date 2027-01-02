@@ -1573,6 +1573,7 @@ string Root(Expr x) {
 bool MemberBody(Emit e, string kind, string name, Type item) {
     match kind {
         "list.range" => RangeBody(e, name, item)
+        "list.spread" => SpreadBody(e, name, item)
         "list.insert" => InsertBody(e, name, item)
         "list.remove" => RemoveBody(e, name, item)
         "list.clear" => ClearBody(e, name, item)
@@ -1585,14 +1586,70 @@ bool MemberBody(Emit e, string kind, string name, Type item) {
     return true
 }
 
-// X9: `%a0.AddRange(%a1)`: every item of the other list, whose block the caller holds, counted and appended in order.
+// X9: `%a0.AddRange(%a1)`: the items of the other list, whose block the caller holds, counted and put after the list's own in one copy, in a
+// block with room for all of them, as Rust's `Vec::extend_from_slice` reserves before it copies (SpreadBody). Up to 2048 bytes are copied as
+// a piece of a text is (CopyPieceBody), more by the library's `ListAppend`, as the C# emitter's `EmitListAddRange` has it.
 void RangeBody(Emit e, string name, Type item) {
-    each = Items(e, "%a1", item)
-    Retained(e, Value(item, each.Item, false))
-    Pushed(e, "%a0", item, each.Item)
-    NextItem(e, each)
+    some = Label(e)
+    none = Label(e)
+    append = Label(e)
+    reserve = Label(e)
+    more = Got(e, "sext i32 {ListCount(e, "%a1")} to i64")
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {more}, 0")}, label %{some}, label %{none}")
+    Open(e, some)
+    block = Got(e, "load ptr, ptr %a0")
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.ListHasRoomFor.")}(ptr {block}, i64 {more})")}, label %{append}, label %{reserve}")
+    Open(e, reserve)
+    Line(e, "  store ptr {Got(e, "call ptr {OtherHelper(e, "list.spread", ItemList(item))}(ptr {block}, i64 {more})")}, ptr %a0")
+    Line(e, "  br label %{append}")
+    Open(e, append)
+    if Counted(e, item) {
+        each = Items(e, "%a1", item)
+        Retained(e, Value(item, each.Item, false))
+        NextItem(e, each)
+    }
+
+    room = Got(e, "load ptr, ptr %a0")
+    from = ItemsOf(e, "%a1")
+    size = ItemSize(e, item)
+    bytes = Got(e, "mul i64 {more}, {size}")
+    small = Label(e)
+    large = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ule i64 {bytes}, 2048")}, label %{small}, label %{large}")
+    Open(e, small)
+    held = Got(e, "mul i64 {Got(e, "sext i32 {ListCount(e, room)} to i64")}, {size}")
+    end = Got(e, "getelementptr i8, ptr {ItemsOf(e, room)}, i64 {held}")
+    Line(e, "  call void {OtherHelper(e, "piece.copy", VoidType())}(ptr {end}, ptr {from}, i64 {bytes})")
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {room}, i64 {more})")
+    Line(e, "  br label %{none}")
+    Open(e, large)
+    Line(e, "  call void {Fn(e, "std.ListAppend.")}(ptr {room}, ptr {from}, i64 {more}, i64 {size})")
+    Line(e, "  br label %{none}")
+    Open(e, none)
     Line(e, "  ret void")
     Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+}
+
+// X9, M9: the block `%a0` of a list with room for `%a1` items more, which has not the room or is held by other values: the library's
+// `ListReserve` gives it grown, or a copy with the room, whose items' own blocks are counted for it (M3). `xs.AddRange(xs)` is such a copy,
+// since the argument holds the block too, and its items are the argument's.
+void SpreadBody(Emit e, string name, Type item) {
+    shared = Got(e, "call i1 {Fn(e, "std.ListShared.")}(ptr %a0)")
+    asked = Asked(e)
+    room = Got(e, "call ptr {Fn(e, "std.ListReserve.")}(ptr %a0, i64 %a1, i64 {ItemSize(e, item)}, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {room}, null"), asked)
+    if Counted(e, item) {
+        copied = Label(e)
+        own = Label(e)
+        Line(e, "  br i1 {shared}, label %{copied}, label %{own}")
+        Open(e, copied)
+        RetainItems(e, room, item)
+        Line(e, "  br label %{own}")
+        Open(e, own)
+    }
+
+    Line(e, "  ret ptr {room}")
+    Close(e, "define internal ptr {name}(ptr %a0, i64 %a1) noinline cold \{")
 }
 
 // X11: `%a0.Insert(%a1, %a2)` at a position the caller found inside the list or at its end: room for one more item, the items from the

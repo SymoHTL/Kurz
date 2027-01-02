@@ -80,6 +80,20 @@ test "a name alone is a type of a folder that the file uses, and none of its fun
     check(SaidOf("use text\nprint(text.Nothing())\n") == "main.kz 2 unknown-name")
 }
 
+test "a name that several folders give is told with each of them, in the order of the file's `use` lines (F10, V10)" {
+    given = "pub int Both() => 1\npub data Word(int N)\n"
+    found = ["text/x.kz", given, "b/x.kz", given, "c/x.kz", given]
+    mut files = ["main.kz", "use text\nuse c\nuse b as other\nprint(Word(1))\n"]
+    files.AddRange(found)
+    check(TextInFolders(files) == "`Word` is a type of `text` and of `c` and of `b`: write `text.Word` or `c.Word` or `other.Word` (F10)")
+    files = ["main.kz", "use c\nuse b\nprint(Both())\n"]
+    files.AddRange(found)
+    check(TextInFolders(files) == "`Both` is a function of the folder `c` and a function of the folder `b`: write `c.Both` or `b.Both` (F10, V10)")
+    files = ["main.kz", "use c\nc.Both x = 1\n"]
+    files.AddRange(found)
+    check(TextInFolders(files) == "the folder `c` has no type `Both` (F10, V10)")
+}
+
 test "an error names the folder of a type whose name a second one has, and of no other (F10)" {
     check(SaidOf("use text\nuse a/text as t\nt.Word w = text.Word(\"\")\nprint(w)\n").StartsWith("main.kz 3 type-mismatch: a `text.Word` where a `a/text.Word` is required"))
     check(SaidOf("use text\nint n = text.Word(\"\")\nprint(n)\n").StartsWith("main.kz 2 type-mismatch: a `text.Word` where"))
@@ -205,6 +219,17 @@ test "a name alone in a derived class is the member of a base that the class see
     check(InFolders(CallingF("string", "A", "pub class A() \{\n    int G() => 5\n}\n\npub class Z() \{\n    pub int F(int n) => n\n}\n\n")) == "ok")
 }
 
+// The line and the id of each error of a file that holds the text and the bytes behind it.
+string Unreadable(string start, Bytes end) {
+    mut text = start.Bytes
+    text.AddRange(end)
+    errors = Errors(List<Fail>())
+    match Linkable([Source("a.kz", text, "")], false, Granted(), Unbuilt(), null, null, errors) {
+        Module => return "a module"
+        Fail => return string.Join(", ", from f in errors.All select "{f.Line} {f.Id}")
+    }
+}
+
 test "each file of a program that is no text is told at the line of its first wrong byte, and nothing else (L1)" {
     errors = Errors(List<Fail>())
     sources = [Source("a.kz", "print(x)\n".Bytes, ""), Source("b.kz", [10, 255], ""), Source("c.kz", [255], "")]
@@ -214,6 +239,9 @@ test "each file of a program that is no text is told at the line of its first wr
     }
     places = Parts(sources)
     check(string.Join(", ", from f in errors.All select "{places[PartAt(places, f.Line)].Path}:{OwnLine(places, f.Line)} {f.Id}") == "b.kz:2 invalid-source, c.kz:1 invalid-source")
+    // a line of Windows is one line, and half of a pair of UTF-16 is no character
+    check(Unreadable("a = 1\r\nb = 2\r\n", [255, 13, 10, 99, 13, 10, 254, 10]) == "3 invalid-source")
+    check(Unreadable("x = 1\nprint(\"", [237, 160, 128, 34, 41, 10]) == "2 invalid-source")
 }
 
 test "a `use` line takes no name that every file sees, and a folder can have the name `as` (F10, V9)" {
@@ -308,7 +336,7 @@ test "a value of a type without `pub` stands in no other folder, whatever gives 
         "print(text.Maybe()?.N ?? 0)", "print(text.Take(text.Made(3)))", "x = text.Pass(text.Made(3))", "xs = [text.Made(3)]", "print(text.Each(k => 1))", "f = text.Maker()",
         "print(b.K.N)", "print(b.Mine.N)", "print(b.Give().N)", "print(b.K.Up())", "print(b.In.M)", "print(b.All[0].N)", "print(b.All.Count)", "for k in b.All \{\n    print(1)\n}", "f = () => b.K.N",
         "b.K.N = 4", "b.In.M = 4", "b.K.Grow()", "b.All[0].N = 4", "b.All.Clear()", "print(1 > 0 ? b.K.N : 3)", "print(text.Held().K.N)",
-        "match text.Maybe() \{\n    null => print(1)\n    else => print(2)\n}", "match text.Made(3) \{\n    else => print(2)\n}"] {
+        "match text.Maybe() \{\n    null => print(1)\n    else => print(2)\n}", "match text.Made(3) \{\n    else => print(2)\n}", "xs = from n in [1] select b.K", "print(from n in [1] where b.K.N > n count)"] {
         said = SaidBeside("b = text.Held()\nprint(b.Size)\n{used}\n", kept)
         check("{used}: {said.Split(",")[0]}" == "{used}: main.kz 4 not-visible")
     }

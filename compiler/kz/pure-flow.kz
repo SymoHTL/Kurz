@@ -443,14 +443,70 @@ void | Fail PureEnds(Emit e, Errors errors) {
     }
 }
 
-// T19: the functions with type parameters that say `pure` and of which no call made a copy: the C# compiler reads the text of each, and this one the
-// code of its copies alone.
-List<Fail> PureUnmade(Emit e, Purity p) {
+// T19: a copy for `int` of each function with type parameters that says `pure` and of which no call made one, read for what it reaches alone: the C#
+// compiler reads the text of each, and a type parameter without a limit can do nothing that `int` cannot. One with a limit that `int` does not meet, with a
+// constant or whose reading of its type has no arm for `int` has none (PureUnmade).
+void PureStandIns(Emit e, Purity p) {
+    mut kept = Drafted(e)
+    mut alone = PureRead(p)
+    for g in e.Generics {
+        for f in g.Data ? g.Members : [g.Of] {
+            if PureWord(e, f) != 1 || InStd(e.Files, f.Line) || alone.ContainsKey(f.Line) || g.Constants.Count > 0 {
+                continue
+            }
+
+            before = PureCounted(p)
+            trial = Saved(kept)
+            PureStandIn(trial, g) else {
+                Fail => {
+                    PureBack(p, before)
+                    continue
+                }
+            }
+            kept = trial
+            alone = PureRead(p)
+        }
+    }
+}
+
+void | Fail PureStandIn(Emit e, Generic g) {
+    first = e.Copies.Count
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = "int"
+    }
+
+    if g.Data {
+        Resolve(e, Named("{g.Of.Id}<{string.Join(", ", from n in g.Types select "int")}>"), g.Of.Line)
+    } else {
+        WithinLimits(e, g, bound, g.Of.Line)
+        at = IsMethod(g) ? OwnNamed(e, g.Of.Id, g.Of.Line) : 0
+        if at < 0 {
+            return Unsupported(g.Of.Line, "a method with type parameters in a generic type of which there is no instance (F19, T19)")
+        }
+
+        made = IsMethod(g) ? OwnSignature(e, g, bound, e.Functions[at]) : Signature(e, g, bound)
+        e.CopyAt[made.Id] = e.Copies.Count
+        e.Copies.Add(Copy(made, bound, g.Of.Line, -1, 0, false))
+    }
+
+    CopiesFrom(e, first, e.SetCopies.Count)
+}
+
+// The lines of the functions whose code was read.
+Map<int, int> PureRead(Purity p) {
     mut read = Map<int, int>()
     for u in p.Units {
         read[u.Line] = 1
     }
 
+    return read
+}
+
+// T19: the functions with type parameters that say `pure` and of which there is no copy (PureStandIns): the C# compiler reads the text of each, and this one the
+// code of its copies alone.
+List<Fail> PureUnmade(Emit e, Purity p) {
+    mut read = PureRead(p)
     mut declared = List<Function>()
     declared.AddRange(e.Functions)
     for g in e.Generics {
@@ -478,6 +534,7 @@ void | Fail PureCheck(Emit e) {
         return
     }
 
+    PureStandIns(e, p)
     s = PureSorted(e, p)
     order = PureReached(s)
     unread = PureUnmade(e, p)

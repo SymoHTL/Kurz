@@ -130,6 +130,8 @@ test "a method of the type stands before a name of the library, and a number of 
     check(Verdict("data Row(int N) \{\n    pub int Bytes() => N\n    pub string Two() => \"\{Bytes()}\"\n}\nprint(Row(2).Two())\n") == "ok true")
     check(Verdict("flags P \{ R = held, W = 2 }\nstatic mut int held = 1\nprint(P.W)\n") == "1 flags-number")
     check(Verdict("enum E \{ R = held, W = 2 }\nstatic mut int held = 1\nprint(E.W)\n") == "1 enum-number")
+    check(Verdict("enum E \{ R = held + missing, W = 2 }\nstatic mut int held = 1\nprint(E.W)\n") == "1 unknown-name") // the unknown name goes first
+    check(Verdict("flags P \{ R = -(missing * held), W = 2 }\nstatic mut int held = 1\nprint(P.W)\n") == "1 unknown-name")
     raws = "flags P \{ R, W }\nstatic mut P held = "
     check(Verdict("{raws}~P.R\nraw \{\n    print(held)\n}\n") == "ok true")
     check(Verdict("{raws}(P.R | P.W) & ~P.R\nraw \{\n    print(held)\n}\n") == "ok true" && Verdict("{raws}~P.R ^ ~P.W\nraw \{\n    print(held)\n}\n") == "ok true")

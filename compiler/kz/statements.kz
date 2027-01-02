@@ -810,7 +810,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
             // M4: a member of a value that has no fields is read and never written, and one its type does not have is `unknown-name` (V10); through an
             // immutable variable nothing is (D4)
             if IsNullable(e, type) {
-                return Fail(s.Line, "nullable-unchecked", "`{id}` is written through {Article(type)} without a check (N2)")
+                return Fail(s.Line, "nullable-unchecked", "`{id}` is written through {Article(ReadType(e, type))} without a check (N2)")
             }
 
             if fixed {
@@ -1231,7 +1231,10 @@ string | Fail ThrownText(Emit e, Value v, int line) {
     }
 
     Told(e, v.Type, line, true, "to print")
-    return ShowOf(e, v).Ir
+    e.CountAt["thrown text"] = 1
+    text = ShowOf(e, v)
+    e.CountAt.Remove("thrown text")
+    return text.Ir
 }
 
 // O7: what is not read of the text of a thrown value that shows a value of the type, a class or a `data` type with a `Text()`, by its own.

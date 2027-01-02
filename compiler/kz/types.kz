@@ -754,7 +754,7 @@ void | Fail Keyed(Emit e, Type key, int line) {
     kind = KindOfKey(e, key)
     if kind == 1 {
         // T18: a key is compared with `==`, which these do not take
-        return Fail(line, "type-mismatch", "a map's key is compared with `==`, which `{Written(key)}` does not take: {WhyUnequal(e, key)} (M9, T18)")
+        return Fail(line, "type-mismatch", "{NoKey(key)}{WhyUnequal(e, key)} (M9, T18)")
     }
 
     if kind == 3 {
@@ -770,22 +770,9 @@ void | Fail Keyed(Emit e, Type key, int line) {
         return Fail(line, "type-mismatch", "`{name}` keys a map only where its limits name `Key`: {WriteKey(e, name)} (M9, T19)")
     }
 
-    if kind == 3 {
-        mut name = ""
-        for one, at in e.Seen {
-            name = e.Opaque.ContainsKey(one) ? one : name // the one KindOfKey ended at
-        }
-
-        return Fail(line, "type-mismatch", "a map's key holds a `{name}`, whose limits do not name `Key`: {WriteKey(e, name)} (M9, T19)")
-    }
-
-    if kind == 5 {
-        mut name = ""
-        for one, _ in e.Seen {
-            name = one.StartsWith("unkeyed ") ? After(one, 8) : name
-        }
-
-        return Fail(line, "type-mismatch", "a map's key can be a value of a derived type that holds a `{name}`, whose limits do not name `Key`: {WriteKey(e, name)} (M9, D6, T19)")
+    if kind == 3 || kind == 5 {
+        mut met = Map<string, int>()
+        return Fail(line, "type-mismatch", "{NoKey(key)}{UnkeyedPart(e, key, mut met)} (M9, T18)")
     }
 
     if kind == 4 {
@@ -818,6 +805,86 @@ int KindOfKey(Emit e, Type type) {
     kind = KeyWalk(e, type)
     return e.Seen.ContainsKey("weak") && (kind == 0 || kind == 2) ? 4 : kind
 }
+
+// M9: what the error of a map's key that is no key starts with, before why it is none (Unkeyed).
+string NoKey(Type key) => "a map's key is compared with `==`, which `{Written(key)}` does not take: "
+
+// M9, D6, T19: the way to the first part of a key's type whose type is a type parameter with limits that do not name `Key`, through what KeyWalk reads,
+// a generic `data` type that names the type as its base read as it is declared; "" with none; each type read once (`met`).
+string UnkeyedPart(Emit e, Type type, mut Map<string, int> met) {
+    if IsList(type) {
+        why = UnkeyedPart(e, ItemType(e, type), mut met)
+        return why == "" ? "" : "its items: {why}"
+    }
+
+    name = MetAs(type)
+    if name == "" || met.ContainsKey(name) {
+        return ""
+    }
+
+    met[name] = 1
+    if e.Opaque.ContainsKey(name) {
+        return e.CountAt.ContainsKey("keys {name}") ? "" : UnkeyedName(e, name)
+    }
+
+    if IsUnion(type) {
+        for c in CasesOf(e, type) {
+            why = UnkeyedPart(e, c, mut met)
+            if why != "" {
+                return why
+            }
+        }
+
+        return ""
+    }
+
+    r = TheRecord(e, name)
+    for i in FieldsThatCount(e, r) {
+        why = UnkeyedPart(e, r.Fields[i].Type, mut met)
+        if why != "" {
+            return "its field `{r.Fields[i].Id}`: {why}"
+        }
+    }
+
+    for x in e.Records {
+        why = Extended(e, name) && Beneath(x, name) && !OfTemplate(x) ? UnkeyedPart(e, OfRecord(e, x.Id), mut met) : ""
+        if why != "" {
+            return "its {(r.Kin.Face ? "implementer" : x.Class ? "derived class" : "derived type")} `{Written(OfRecord(e, x.Id))}`: {why}"
+        }
+    }
+
+    for g in e.Generics {
+        if g.Whole.Kin.Base != name || IsClassTemplate(g) {
+            continue
+        }
+
+        for id in g.Types {
+            for f in g.Whole.Kin.Own {
+                if !LimitedByKey(g, id) && NamesType(TypeName(f.Type), id) {
+                    return "its derived type `{Stem(g.Whole.Id)}`: its field `{f.Id}`: {ItemsAbove(TypeName(f.Type))}{UnkeyedName(e, id)}"
+                }
+            }
+        }
+    }
+
+    return ""
+}
+
+string UnkeyedName(Emit e, string name) => "the limits of `{name}` do not name `Key`: {WriteKey(e, name)} (T19)"
+
+// T19: whether a limit of a generic type's parameter names `Key`.
+bool LimitedByKey(Generic g, string id) {
+    for l in g.Limits {
+        if l.Id == id && IsKeyLimit(l) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The words for the items of each list that a written type is, before what an item holds.
+string ItemsAbove(string written) => written.StartsWith("List<") ? "its items: {ItemsAbove(written.Substring(5, written.Bytes.Count - 6))}" : ""
 
 // T18, M9: why `==` takes no two values of the type, by the way to the first part of it that takes none.
 string WhyUnequal(Emit e, Type type) {
@@ -985,7 +1052,7 @@ int KeyWalk(Emit e, Type type) {
 }
 
 // M9, D6, T19: whether a map takes as a key a value of each generic `data` type that names the type as its base, as KeyWalk tells it, read as the type
-// is written, whatever instances the program makes: 5 for one whose fields name a type parameter whose limits do not name `Key`, noted in `Seen`.
+// is written, whatever instances the program makes: 5 for one whose fields name a type parameter whose limits do not name `Key` (UnkeyedPart).
 int KeysBelow(Emit e, string id) {
     for g in e.Generics {
         if g.Whole.Kin.Base != id || IsClassTemplate(g) {
@@ -996,14 +1063,9 @@ int KeysBelow(Emit e, string id) {
         mut bound = Map<string, string>()
         for name in g.Types {
             bound[name] = "int" // a type that a map takes as its key, as the limit has each that stands for it
-            mut keyed = false
-            for l in g.Limits {
-                keyed = keyed || (l.Id == name && IsKeyLimit(l))
-            }
-
+            keyed = LimitedByKey(g, name)
             for f in g.Whole.Kin.Own {
                 if !keyed && NamesType(TypeName(f.Type), name) {
-                    e.Seen["unkeyed {name}"] = 1
                     return 5
                 }
             }

@@ -69,3 +69,53 @@ test "a block of `on crash` in generic code knows what the generic actor below i
     // a value of the type parameter crosses to no supervisor of generic code, in neither compiler
     check(Pooled("item", ["T t => print(1)", "RuntimeError e => print(e.Detail)"]) == "a.kz 12 not supported")
 }
+
+// What a `match` on the `Reason` of the call misses beside its one arm, `RuntimeError`: the types the code throws, in the order of the set, as the
+// error names them; "ok" where the code throws nothing else.
+string Missed(string declared, string call) {
+    text = "{declared}string Tried(int n) => attempt \{\n    {call}\n    return \"done\"\n} else \{\n    Crashed c => match c.Reason \{\n        RuntimeError r => r.Detail\n    }\n}\nprint(Tried(1))\n"
+    library = "{CrashLibrary()}\npub class HttpServer(int N) \{\n    pub static int Two(int n) \{\n        if n > 2 \{\n            throw \"two\"\n        }\n\n        return n\n    }\n}\n"
+    return MissedOf(StdVerdict(text, library, ""))
+}
+
+// The types that the text of `match-not-exhaustive` names, and any other verdict up to its text.
+string MissedOf(string verdict) {
+    parts = verdict.Split(" has no arm for ")
+    return parts.Count == 1 ? verdict.Split(": ")[0] : parts[1].Split(":")[0]
+}
+
+test "a set has the types in the order of their throws in the file, the program's before the library's (U30, W1)" {
+    mut declared = "data EFirst\ndata ESecond\ndata EMixed\nvoid First() \{\n    throw EFirst\n}\nvoid Second() \{\n    throw ESecond\n}\nvoid Ordered() \{\n    Second()\n    First()\n}\n"
+    check(Missed(declared, "Ordered()") == "`EFirst` and `ESecond`")
+    // each once, however often it is thrown
+    check(Missed(declared, "Ordered()\n    Second()") == "`EFirst` and `ESecond`")
+    declared = "{declared}int Mixed(int n) \{\n    if n == 0 \{\n        throw EMixed\n    }\n\n    return HttpServer.Two(n)\n}\n"
+    check(Missed(declared, "print(Mixed(n))") == "`EMixed` and `string`")
+    check(Missed(declared, "print(Mixed(n))\n    Ordered()") == "`EFirst`, `ESecond`, `EMixed` and 1 more")
+}
+
+test "a function value that a query calls throws what the lambdas throw whose type fits (U30, F11, Q1)" {
+    declared = "data EKept\ndata EWhere\ndata Picked(int N)\nbool KeepPicked(Picked p) \{\n    throw EKept\n}\nbool Pick(int x) \{\n    throw EWhere\n}\nint ViaWhere(List<int> xs) => from x in xs where Pick(x) count\nint ViaValue(List<Picked> xs, (Picked) => bool keep) => from x in xs where keep(x) count\nint CountPicked(List<Picked> xs) => ViaValue(xs, p => KeepPicked(p))\n"
+    check(Missed(declared, "print(CountPicked([Picked(n)]))") == "`EKept`")
+    check(Missed(declared, "print(ViaWhere([n]))") == "`EWhere`")
+}
+
+test "`==` and the hash of a key run no code of the program, and a text does (U30, D3, M9)" {
+    declared = "data ECompared\ndata EKeyed\ndata Compared(int N) \{\n    pub string Text() \{\n        throw ECompared\n    }\n}\nclass Keyed(int Id) equal by Id \{\n    pub string Text() \{\n        throw EKeyed\n    }\n}\nbool ViaEquality(Compared a, Compared b) => a == b\nbool ViaEqualBy(Keyed a, Keyed b) => a == b\nint ViaHash(Keyed k) \{\n    mut counts = Map<Keyed, int>()\n    counts[k] = 1\n    return counts[k] ?? 0\n}\nvoid ViaCompared(Compared c, Keyed k) \{\n    print(c)\n    print(k)\n}\n"
+    for call in ["print(ViaEquality(Compared(n), Compared(1)))", "print(ViaEqualBy(Keyed(n), Keyed(1)))", "print(ViaHash(Keyed(n)))"] {
+        check(Missed(declared, call) == "ok")
+    }
+
+    check(Missed(declared, "ViaCompared(Compared(n), Keyed(n))") == "`ECompared` and `EKeyed`")
+}
+
+test "a call through the reference of an actor and the text of a thrown value add nothing to a set (U30, U24)" {
+    declared = "data ECallee\ndata EAnswered\ndata ELoud\nactor Answering \{\n    pub void Fail() \{\n        throw ECallee\n    }\n\n    pub int Get() \{\n        throw EAnswered\n    }\n}\nvoid ViaActor() \{\n    a = spawn Answering()\n    send a.Fail()\n    x = a.Get()\n    print(x)\n}\nclass Loud(int N) \{\n    pub string Text() \{\n        throw ELoud\n    }\n}\nvoid ViaText() \{\n    throw Loud(1)\n}\n"
+    check(Missed(declared, "ViaActor()") == "ok")
+    check(Missed(declared, "ViaText()") == "`Loud`")
+    // nor does it reach outside (F19), and the same text that `print` asks for throws and is no pure code
+    check(Missed(declared, "print(Loud(n))") == "`ELoud`")
+    loud = "class Loud(int N) \{\n    pub string Text() \{\n        print(N)\n        return \"x\"\n    }\n}\npure int F(int n) \{\n    if n > 3 \{\n        throw Loud(n)\n    }\n\n    return n\n}\nprint(F(1))\n"
+    check(Verdict(loud) == "ok true")
+    check(Verdict(loud.Replace("throw Loud(n)", "throw \"\{Loud(n)}\"")).EndsWith("not-pure"))
+}

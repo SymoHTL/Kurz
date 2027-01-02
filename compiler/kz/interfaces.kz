@@ -61,11 +61,15 @@ Record | Fail Resolved(Emit e, Record r) {
         }
 
         if !e.RecordAt.ContainsKey(u.Id) {
-            return Fail(u.Line, "unknown-name", "no type `{u.Id}` is visible here (V10)")
+            return Fail(u.Line, "unknown-name", "no type named `{u.Id}` is visible here (V10)")
         }
 
         if !TheRecord(e, u.Id).Class {
             return Unsupported(u.Line, "a type after `:` that is no class and no interface of the file (K6)")
+        }
+
+        if InStd(e.Files, TheRecord(e, u.Id).Line) && !InStd(e.Files, u.Line) {
+            return Unsupported(u.Line, "`{u.Id}` after `:`, a class of `std/` the prelude brings into the file (K6, W1)")
         }
 
         if above != "" || faces.Count > 0 {

@@ -50,7 +50,7 @@ data Passage(string From, string To, List<string> Given, Type Held, bool Runs, i
 // message to its name (3), a write of a field of an actor (4), whose `To` is the field, or a call that waits after `vouch` (5); `Origin` is where the receiver or the value comes
 // from, `Given` where each argument does, by the parameters of the method or of the constructor, and `Through` the method of an interface the
 // call names, "" where it names the actor's own (U1).
-data Hail(string From, int Kind, string Actor, string To, int Line, string Origin, List<string> Given, string Through)
+data Hail(string From, int Kind, string Actor, string To, int Line, string Origin, List<string> Given, string Through, string Called)
 
 // A lambda's unit, the type of its value, and whether the throws of its code are told by the text or by a copy of the generic code it stands in,
 // which has it too (`CallGraph.Copied`, ReadsType).
@@ -295,8 +295,13 @@ List<string> | Fail Handing(Emit e, Function f, List<Expr> args, int skip, int l
     return given
 }
 
-// The code read runs the unit, or a function value of the type where the unit is "".
+// The code read runs the unit, or a function value of the type where the unit is "". The text of a thrown value is none of it: a raise while it is made ends
+// the process (section 6), so that it adds nothing to what the code throws or does outside (ThrownText).
 void Follow(Emit e, string to, List<string> given, Type held, bool runs) {
+    if e.CountAt.ContainsKey("thrown text") {
+        return
+    }
+
     PureFollows(e, to)
     LoneRuns(e, to, runs)
     from = UnitRead(e)
@@ -351,7 +356,7 @@ void FollowsValue(Emit e, Expr given, Type type) {
 // The name of the call that a hail stands for, one for all the actors a call through an interface reaches.
 string CallHailed(int line, string to, string origin, List<string> given) => "{line} {to} {origin} {string.Join(" ", given)}"
 
-void Hailed(Emit e, int kind, string owner, string to, int line, string origin, List<string> given, string through = "") {
+void Hailed(Emit e, int kind, string owner, string to, int line, string origin, List<string> given, string through = "", string called = "") {
     PureHailed(e, kind, line, through != "")
     if kind != 4 {
         ReachesOut(e)
@@ -360,7 +365,7 @@ void Hailed(Emit e, int kind, string owner, string to, int line, string origin, 
     from = UnitHere(e)
     if from == "" {
         if e.Drafting != "" && kind != 4 {
-            Does(e, HailSays(kind, owner))
+            Does(e, HailSays(kind, owner, called, through))
         }
 
         return
@@ -375,7 +380,7 @@ void Hailed(Emit e, int kind, string owner, string to, int line, string origin, 
     key = "{from}\n{kind} {to}\n{line} {origin} {string.Join(" ", given)}"
     if !graph.Noted.ContainsKey(key) {
         graph.Noted[key] = 1
-        graph.Hails.Add(Hail(from, kind, owner, to, line, origin, given, through))
+        graph.Hails.Add(Hail(from, kind, owner, to, line, origin, given, through, called))
     }
 }
 
@@ -383,13 +388,16 @@ void Hailed(Emit e, int kind, string owner, string to, int line, string origin, 
 void | Fail HailsMethod(Emit e, Call m, Function f, List<Expr> args, int kind, int word) {
     graph = e.Graph
     mut origin = "other"
+    mut called = MemberName(f)
     if !graph.Chained && m.Args.Count > 0 {
         origin = OriginOf(e, m.Args[0])
+        on = NameOf(m.Args[0])
+        called = on == "" || on == "this" ? called : "{e.Wrote[on] ?? on}.{called}"
     }
 
     graph.Chained = false
     given = Handing(e, f, args, 1, m.Line)
-    Hailed(e, kind, OwnerOf(f), UnitOf(f), m.Line, origin, given)
+    Hailed(e, kind, OwnerOf(f), UnitOf(f), m.Line, origin, given, "", called)
     if kind == 5 {
         LintsVouch(e, word, "{OwnerOf(f)}.{MemberName(f)}", CallHailed(m.Line, UnitOf(f), origin, given))
     }

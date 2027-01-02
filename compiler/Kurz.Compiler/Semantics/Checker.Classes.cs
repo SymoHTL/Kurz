@@ -3123,6 +3123,11 @@ public sealed partial class Checker
             return list;
         }
 
+        // the field of a step, and the fields of the `data` values on the way from it to the next class
+        IEnumerable<string> WayTo(ClassSymbol from, FieldSymbol field, ClassSymbol to) =>
+            (DataWay(field.Type, to, f => counted.GetValueOrDefault(field, []).Any(t => (t.Lambda.Classes.Contains(to) || ReferenceEquals(t.Lambda.Built, to)) && Types.Assignable(t.Lambda.Type, f)), [], []) ?? [])
+                .Prepend($"`{from.Name}.{field.Name}`{(field.Mut ? " (mut)" : "")}");
+
         var reported = new HashSet<ClassSymbol>();
         var made = ClassesMade().ToHashSet();
         foreach (var start in classDeclared.Concat(classDeclared.SelectMany(c => c.Instances).ToList())
@@ -3145,7 +3150,7 @@ public sealed partial class Checker
 
                 reported.UnionWith(members);
                 reported.UnionWith(members.Where(m => m.TypeArguments.All(a => a is TypeParameterType)).Select(m => m.Declared)); // `Right<T>` on the way from `Left<T>` as declared
-                var path = string.Join(", ", ring.Select(step => $"`{step.From.Name}.{step.Field.Name}`{(step.Field.Mut ? " (mut)" : "")}"));
+                var path = string.Join(", ", ring.SelectMany((step, i) => WayTo(step.From, step.Field, i + 1 < ring.Count ? ring[i + 1].From : start)));
                 var rules = (ring.Any(step => step.Rule == "R8") ? "R8" : "R2") + (ring.Any(step => HoldsFunctionValue(step.Field.Type, [])) ? ", R9" : "");
                 // E1: the class of the ring declared first; an instance stands at its generic class's line where no other class is on the way
                 var first = members.Where(classDeclared.Contains).MinBy(classDeclared.IndexOf) ?? members.Where(made.Contains).MinBy(m => classDeclared.IndexOf(m.Declared));
@@ -3412,6 +3417,56 @@ public sealed partial class Checker
                 break;
             default:
                 break;
+        }
+    }
+
+    /// <summary>
+    /// R2: the fields of the <c>data</c> values on the way from a value of the type to an instance of <paramref name="to"/>, or to a function
+    /// value of which <paramref name="takes"/> says that a lambda with such an instance can be one, for the text of a ring, in the order
+    /// <see cref="ClassesHeld"/> walks them; null where no way leads there.
+    /// </summary>
+    private List<string>? DataWay(KurzType type, ClassSymbol to, Func<FunctionType, bool> takes, HashSet<DataSymbol> path, HashSet<UnionSymbol> entered)
+    {
+        List<string>? First(IEnumerable<KurzType> types) => types.Select(t => DataWay(t, to, takes, path, entered)).FirstOrDefault(w => w is not null);
+        switch (type)
+        {
+            case ClassType c:
+                return to.HasBaseOrIs(c.Symbol) ? [] : null;
+            case InterfaceType face:
+                return to.Implements(face.Symbol) ? [] : null;
+            case FunctionType f:
+                return takes(f) ? [] : null;
+            case ListType l:
+                return First([l.Element]);
+            case MapType m:
+                return First([m.Key, m.Value]);
+            case UnionType { Named: { } n } when !entered.Add(n):
+                return null;
+            case UnionType u:
+                return First(u.Cases);
+            case DataType d when path.Add(d.Symbol):
+                foreach (var field in d.Symbol.Fields)
+                {
+                    if (First([SubstituteData(d, field.Type)]) is { } way)
+                    {
+                        return [$"`{d}.{field.Name}`", .. way];
+                    }
+                }
+
+                return First(DerivedFrom(d.Symbol));
+            case DataType d:
+                // met again with other arguments, `Box<Node>` inside `Box<Box<Node>>`: read through these alone (HeldArguments), each by the field that holds it
+                foreach (var p in ParametersIn(d.Symbol))
+                {
+                    if (First([SubstituteData(d, new TypeParameterType(p))]) is { } way)
+                    {
+                        return [$"`{d}.{FieldOf(d.Symbol, p)}`", .. way];
+                    }
+                }
+
+                return null;
+            default:
+                return null;
         }
     }
 

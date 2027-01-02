@@ -77,3 +77,48 @@ test "a method takes a mut argument beside a value copied out of it, and not one
     check(Verdict("{pen}n = p.Turn(mut p)\nprint(n + xs.Count + ss.Count)\nprint(q.Name)\n") == "24 changed-while-held")
     check(Verdict("{pen}n = Cut(ss[0], mut ss)\nprint(n + xs.Count)\nprint(q.Name)\nprint(p.Name)\n") == "24 changed-while-held")
 }
+
+test "the template of a keyword of the library is checked where it stands, with no use of the keyword (J7, W1)" {
+    twice = "void Count(int times) \{\n}\n\nkeyword twice <detached block body> \{\n    mut int n = 1\n    Count(n)\n    body\n    print(n)\n}\n"
+    check(LibraryVerdict(twice) == "ok true")
+    check(LibraryVerdict(twice.Replace("n = 1", "n = \"one\"")) == "5 type-mismatch")
+    check(LibraryVerdict(twice.Replace("Count(n)", "Count(true)")) == "6 type-mismatch")
+}
+
+// The digest of the numbers of each table of the math functions in the library's text, behind the table's name and the count of its numbers.
+string TableDigests(string library) {
+    mut said = List<string>()
+    mut name = ""
+    mut arms = List<string>()
+    for line in library.Split("\n") {
+        if line.EndsWith("(int place) => match place \{") {
+            name = line.Split("(")[0].Split(" ")[1]
+            arms = List<string>()
+        } else if name != "" && line == "}" {
+            said.Add("{name} {arms.Count} {Hex.Encode(Sha256.Hash(string.Join("\n", arms).Bytes)).Substring(0, 32)}")
+            name = ""
+        } else if name != "" {
+            arms.Add(line.Trim())
+        }
+    }
+
+    return string.Join("\n", said)
+}
+
+// Each number was calculated as the comment above its table says it, in whole numbers of more than 200 bits. Whoever changes one calculates its table anew.
+test "the tables of the math functions hold the numbers that were calculated for them (T45)" {
+    tables = TableDigests(TreeText("std/std.kz")).Split("\n")
+    check(tables.Contains("MathExpHeads 128 b3a0f09ebfc0dfab316a61e212b97549"))
+    check(tables.Contains("MathExpTails 128 5ba0d65beb3b710713111809855bb87e"))
+    check(tables.Contains("MathLogInverses 128 ffe91ec4ac19e4c2a17839b84ab14736"))
+    check(tables.Contains("MathLogHeads 128 7af833f8f66900c6807773114edadbef"))
+    check(tables.Contains("MathLogTails 128 e8b1aa57d4b78592c8c9ccd026a22981"))
+    check(tables.Contains("MathCircleHeads 128 2e61587d1b51ceb89bc04f5720d54889"))
+    check(tables.Contains("MathCircleTails 128 d7acb33aec029352b32d42d5ccdde4df"))
+    check(tables.Contains("MathTangents 256 fc8ba1912011bad6f0d43cc9b0aa7a03"))
+    check(tables.Contains("MathTangentTails 256 252a02baf34d9a0da606261b5d763feb"))
+    check(tables.Contains("MathArcs 128 cc329b5a891c2da614c2959b0a090f3e"))
+    check(tables.Contains("MathArcTails 128 38cf1e3962a89434ca14e7a67b65ccd5"))
+    check(tables.Contains("MathTwoOverPi 20 eca3f061f3db36aee0eae89bdbf86f18"))
+    check(tables.Count == 12)
+}

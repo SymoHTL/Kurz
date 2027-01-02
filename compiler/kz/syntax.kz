@@ -226,8 +226,10 @@ data Deadline(int Line, Expr Bound, Block Body, bool Lifts = false, int Counted 
 data Together(int Line, List<Stmt> Items, List<List<string>> Names, List<List<string>> Declares, int Counted = 0)
 // J4, E5: what a use of a keyword stands for, the use's block where the template runs it, or the block after an `allow` mark: a block of its own scope.
 // `Free` holds the names the template leaves free (J7), `Names` those the use gives the name slots its template declares at its outermost level,
-// and `Top` whether the use declares them at the top level (J17); `Word` is the keyword of a use.
-data Expansion(int Line, Block Body, List<string> Free, List<string> Reads, List<string> Types, int Given, List<string> Names, bool Top, List<SlotCall> Calls, int Counted = 0, int Template = 0, string Word = "")
+// and `Top` whether the use declares them at the top level (J17); `Word` is the keyword of a use, and `Slots` its name slots with the names the use gives.
+data Expansion(int Line, Block Body, List<string> Free, List<string> Reads, List<string> Types, int Given, List<string> Names, bool Top, List<SlotCall> Calls, int Counted = 0, int Template = 0, string Word = "", List<SlotName>? Slots = null)
+// J7: a name slot of a keyword and the name that a use gives it.
+data SlotName(string Slot, string Id)
 // J11: the expression a keyword's template ends in, `Used` where a use as a statement stands around it.
 data Gives(int Line, Expr Value, bool Used, int Counted = 0)
 // R11: an `asm`: its templates and its operands in their order.

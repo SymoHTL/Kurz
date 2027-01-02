@@ -31,6 +31,9 @@ string | IoError PlacesKept(string root, bool windows) {
     LeftFolder("{root}/place-longer", "{PlaceMark()}x")
     LeftFolder("{root}/place-made", "")
     LeftFolder("{root}/another", PlaceMark())
+    LeftFolder("{root}/place-empty", "")
+    File.WriteAll("{root}/place-empty/{PlaceLock()}", Bytes())
+    File.WriteAll("{root}/place-file", PlaceMark().Bytes)
     LeftPlacesGone(root, windows)
     kept = NamesIn(root).Replace(place.Folder.Substring(root.Bytes.Count + 1, 38), "own")
     there = "{NamesIn(place.Folder)} {File.ReadAll("{place.Folder}/{PlaceLock()}").Count}"
@@ -41,7 +44,7 @@ string | IoError PlacesKept(string root, bool windows) {
 test "a place that a command left goes, one whose lock is held, missing or without the mark stays, and its own goes at its end (S13)" {
     root = PlacesFolder("places")
     match PlacesKept(root, HostIsWindows()) {
-        string kept => check(kept == "another own place-longer place-made place-unmarked; lock 13; false")
+        string kept => check(kept == "another own place-empty place-file place-longer place-made place-unmarked; lock 13; false")
         IoError x => check("{x}" == "")
     }
     Removed(root, HostIsWindows())
@@ -183,4 +186,156 @@ test "the place of a run is open to its account alone (S39)" {
 test "a clang stands in a folder of the path under its name, on Windows with its extension (section 2)" {
     check(ClangAt("/usr/bin", "clang-23", false) == "/usr/bin/clang-23")
     check(ClangAt("L\\bin", "clang", true) == "L\\bin\\clang.exe" && ClangAt("L\\bin\\", "clang", true) == "L\\bin\\clang.exe" && ClangAt("L/bin/", "clang", true) == "L/bin/clang.exe")
+}
+
+// What the search finds among folders of a folder of its own, `a` and `b`, and where it was looked for, as paths from there.
+string FoundAmong(string root, string path, string installed, bool windows) {
+    search = ClangAmong(path, installed, windows)
+    return "{search.Path} {search.OnPath}; {search.Looked}".Replace("{root}/", "")
+}
+
+test "the versioned name of a clang anywhere on the path comes before the bare one, and on Windows the installer's folder is last (section 2)" {
+    root = PlacesFolder("clangs")
+    made = AllWritten(root, ["a/clang", "b/clang-{PinnedClang()}", "c/clang.exe", "p/LLVM/bin/clang.exe"]) else {
+        IoError e => throw "{e}"
+    }
+    check(made == 4)
+    check(FoundAmong(root, "{root}/a:{root}/b", "", false) == "b/clang-23 true; clang-23 and clang on the path")
+    check(FoundAmong(root, "{root}/none::{root}/a", "", false) == "a/clang true; clang-23 and clang on the path")
+    check(FoundAmong(root, "{root}/none:{root}/c", "{root}/p", false) == " false; clang-23 and clang on the path") // its folder is one of Windows alone
+    if HostIsWindows() {
+        check(FoundAmong(root, "{root}/none;{root}/c", "{root}/p", true).StartsWith("c\\clang.exe true; ") || FoundAmong(root, "{root}/none;{root}/c", "{root}/p", true).StartsWith("c/clang.exe true; "))
+        check(FoundAmong(root, "{root}/none", "{root}/p", true).Contains(" false; clang-23.exe and clang.exe on the path and in the LLVM installer directory, p\\LLVM\\bin"))
+    }
+
+    Removed(root, HostIsWindows())
+}
+
+// The files of these paths in the folder, each empty; their count.
+int | IoError AllWritten(string root, List<string> paths) {
+    for path in paths {
+        Directory.Create("{root}/{path.Substring(0, LastPart(path, false))}")
+        File.WriteAll("{root}/{path}", Bytes())
+    }
+
+    return paths.Count
+}
+
+// The refusal of the clang at `f` by what it answered, "taken" for none.
+string RefusalOf(ClangAnswer answer, bool onPath) {
+    refused = ClangRefused(ClangSearch("f", "", onPath), answer)
+    return refused == null ? "taken" : FailureText(refused.What, refused.Note, refused.Help)
+}
+
+test "a clang is refused by what its answer names, and one that gave none is asked about by itself (section 2)" {
+    for taken in ["clang version 23.1.6\nTarget: x\n", "Ubuntu clang version 23.1.4 (++20261020091207+abc)\n"] {
+        check(RefusalOf(ClangAnswer(0, taken, "", ""), true) == "taken")
+    }
+
+    help = "  note: found at f\n  help: install LLVM 23"
+    check(RefusalOf(ClangAnswer(0, "clang version 20.1.2\n", "", ""), true) == "error: clang 20.1.2 is not LLVM 23\n{help}, ahead of this clang on the path")
+    check(RefusalOf(ClangAnswer(0, "clang version 22.1.0\n", "", ""), false) == "error: clang 22.1.0 is not LLVM 23\n{help}")
+    for other in ["gcc (GCC) 13.2.0\n", ""] {
+        check(RefusalOf(ClangAnswer(0, other, "", ""), false) == "error: the clang found names no release in its answer to `--version`\n{help}")
+    }
+
+    apple = "Apple clang version 23.0.0 (clang-2300.0.13.3)\nTarget: arm64-apple-darwin25.0.0\n"
+    check(RefusalOf(ClangAnswer(0, apple, "", ""), false) == "error: the clang found is Apple clang, whose version names no LLVM release\n{help}")
+    asked = "error: the clang found gave no answer to `--version`\n  note: found at f\n  note: "
+    checks = "\n  help: check that `f --version` runs"
+    check(RefusalOf(ClangAnswer(127, "", "one\ntwo\n", ""), true) == "{asked}it ended with the exit code 127 and wrote:\n    one\n    two{checks}")
+    check(RefusalOf(ClangAnswer(1, "clang version 23.1.4\n", "", ""), true) == "{asked}it ended with the exit code 1 and wrote:\n    clang version 23.1.4{checks}")
+    check(RefusalOf(ClangAnswer(1, "", "", ""), true) == "{asked}it ended with the exit code 1{checks}")
+    check(RefusalOf(ClangAnswer(-1, "", "", "`f` did not start: permission denied"), true) == "{asked}`f` did not start: permission denied{checks}")
+}
+
+test "the bound on a clang grows with the text it reads (issue K1290)" {
+    check(ClangBound(0) == 120s && ClangBound(1048576) == 135s && ClangBound(29360128) == 540s)
+}
+
+test "a clang that gives no answer is ended after the time it has, and is no build (issue K1290)" {
+    if HostIsWindows() {
+        return // no shell to stand in for clang
+    }
+
+    root = PlacesFolder("waits")
+    Directory.Create(root) else {
+        IoError e => throw "{e}"
+    }
+    InShell(root, "printf '#!/bin/sh\nexec sleep 60\n' > clang && chmod 700 clang")
+    began = timestamp.Now
+    failed = ClangFailedWithin("{root}/clang", ["-x", "ir"], Bytes(), 500ms)
+    check(failed != null && failed.Note == "{root}/clang gave no answer within 0.5 s and was ended")
+    check(timestamp.Now - began < 30s)
+    FolderGone(root, false)
+}
+
+test "the home directory is the one of the account in the user database where the environment names none (S13)" {
+    users = "root:x:0:0:root:/root:/bin/bash\nshop:x:1000:1000:Shop,,,:/srv/shop:/bin/sh\nold:x:10:10:/srv/old\n"
+    check(AccountIn("Name:\tkurz\nUid:\t0\t1000\t0\t0\nGid:\t0\t0\t0\t0\n") == "1000" && AccountIn("Name:\tkurz\n") == "")
+    check(AccountHome(users, "1000") == "/srv/shop" && AccountHome(users, "0") == "/root")
+    check(AccountHome(users, "10") == "" && AccountHome(users, "7") == "" && AccountHome(users, "") == "")
+}
+
+test "a place goes with the folders that a program closed in it, and what a second name or a link leads to keeps its permissions (S13)" {
+    if HostIsWindows() {
+        return // which has no such permissions
+    }
+
+    // for root no folder is closed: the session "A folder that a program closed goes with the place of its run" runs it without that right
+
+    for mode in ["555", "000"] {
+        root = PlacesFolder("closed-{mode}")
+        place = PlaceIn(root, false) else {
+            IoError e => throw "{e}"
+        }
+        outside = "{root}/outside"
+        Directory.Create("{place.Folder}/closed/inner") else {
+            IoError e => throw "{e}"
+        }
+        InShell(root, "mkdir outside && echo x > outside/kept && ln outside/kept '{place.Folder}/closed/inner/second' && ln -s '{outside}' '{place.Folder}/closed/inner/link'")
+        InShell(root, "chmod 440 outside/kept && chmod {mode} '{place.Folder}/closed/inner' '{place.Folder}/closed' && chmod 511 outside")
+        PlaceGone(place, false)
+        check(NamesIn(root) == "outside")
+        InShell(root, "test \"$(stat -c %a outside) $(stat -c %a outside/kept)\" = '511 440'")
+        FolderGone(root, false)
+    }
+}
+
+test "the place of a run holds its lock file alone, which its owner alone may read (S13)" {
+    root = PlacesFolder("one-place")
+    place = PlaceIn(root, HostIsWindows()) else {
+        IoError e => throw "{e}"
+    }
+    name = place.Folder.Substring(root.Bytes.Count + 1, place.Folder.Bytes.Count - root.Bytes.Count - 1)
+    check(name.StartsWith("place-") && name.Bytes.Count == 38 && !(from b in Behind(name, 6).Bytes any !(b >= 48 && b <= 57 || b >= 97 && b <= 102)))
+    check(NamesIn(place.Folder) == "lock")
+    if !HostIsWindows() {
+        InShell(place.Folder, "test \"$(stat -c %a lock) $(cat lock)\" = '600 kurz place 1'")
+    }
+
+    PlaceGone(place, HostIsWindows())
+    FolderGone(root, HostIsWindows())
+}
+
+test "a removal that the system refuses is passed over, and the next start removes the place (S13)" {
+    if HostIsWindows() {
+        return // the system there takes a path of this length
+    }
+
+    root = PlacesFolder("stays")
+    place = PlaceIn(root, false) else {
+        IoError e => throw "{e}"
+    }
+    Directory.Create("{place.Folder}/work") else {
+        IoError e => throw "{e}"
+    }
+    // a path of more than 4,096 bytes, which no call of the system takes whole
+    InShell("{place.Folder}/work", "n=$(printf '%0200d' 0) && p=$n && i=1 && while [ $i -lt 15 ]; do p=$p/$n; i=$((i+1)); done && mkdir -p a/$p b/$p && touch b/$p/file && mv b a/$p/b")
+    PlaceGone(place, false)
+    check(NamesIn(place.Folder) == "lock work" && TextOrNone("{place.Folder}/lock") == PlaceMark())
+    InShell("{place.Folder}/work", "rm -r ./*")
+    LeftPlacesGone(root, false)
+    check(NamesIn(root) == "")
+    FolderGone(root, false)
 }

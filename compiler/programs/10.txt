@@ -1905,7 +1905,7 @@ desk = Desk(rows[0], rows, [[Seat(2)]], pairs)
 Desk? maybe = desk
 desk.Pairs[0].In?.Sure.Up(Said())
 print("{rows} {pairs} {desk.Both} {maybe?.Both}")
-//// 1 syntax, 2 syntax
+//// 1 syntax, 2 syntax | kz: 1 unknown-escape, 2 syntax
 x = "{f("a\
 print(1 +)
 //// 1 reserved-word

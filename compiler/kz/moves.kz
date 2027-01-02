@@ -1008,7 +1008,7 @@ bool | Fail Emptied(Emit e, Var v, Value held, int line) {
 string WhoHolds(Emit e, Expr x, string text) {
     at = Find(e, NameOf(x))
     mut held = "`{text}` reaches into a value held outside the function, through a parameter not written `move`, `this`, a captured variable or a static"
-    if NameOf(x) != "" && at >= 0 && e.Vars[at].Kind == 1 {
+    if NameOf(x) != "" && at >= 0 && e.Vars[at].Kind == 1 && !e.Known.ContainsKey(">v {e.Vars[at].Slot}") {
         held = NameOf(x) == "this" ? "`{text}` is `this`" : "`{text}` is a parameter not written `move`"
     } else if NameOf(x) != "" && at >= 0 && IsTaken(e.Vars[at]) {
         held = "`{text}` is a variable of the code around the lambda"

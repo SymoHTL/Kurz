@@ -26,7 +26,8 @@ test "the header of a case is read line by line, and its rules may be left out (
 }
 
 test "a header out of its shape says which line is not it (Y13)" {
-    for first in ["// expect: outputs", "// expect: throws io-error", "// expect: throws IO at 3", "// expect: error a at 1234567890", "// expect: error a at x",
+    // the digit five of Arabic is no digit of a line (C#'s `char.IsDigit` takes it)
+    for first in ["// expect: error syntax at ٥", "// expect: outputs", "// expect: throws io-error", "// expect: throws IO at 3", "// expect: error a at 1234567890", "// expect: error a at x",
         "// expect: error a at 3 ", "// expects: output"] {
         check HeadText("{first}\n\nprint(1)\n") ==
             "the first line is not `// expect: output`, `// expect: throws <id> at <line>` or `// expect: error <id> at <line>`"
@@ -92,6 +93,7 @@ test "a run of a case's tests is held to its lines, its failed test and its exit
         ["expected io-error at b.kz:4 under a failed test, got io-error \"no\" at a.kz:4"]
     check TestedWrong(Expecting("throws", LinesOf(passed), List<string>()), "a.kz", 1, passed) ==
         ["expected io-error at a.kz:4 under a failed test, got no failed test"]
+    check TestedWrong(Expecting("throws", LinesOf(failed), List<string>()), "a.kz", 0, failed) == ["expected exit code 1, got 0"]
 }
 
 test "a case of a compile error is the one error at its line, and every other is said (Y13)" {
@@ -153,4 +155,18 @@ test "the ids of a loop's chains are written as the header writes them, in the c
     waits = Expecting("throws", ["1"], ["U63"]) with { Id = "deadlock" }
     check NamesALoop(waits) && NamesALoop(waits with { Rules = ["U64"] })
     check !NamesALoop(waits with { Rules = ["U22", "U64"] }) && !NamesALoop(waits with { Id = "io-error" }) && !NamesALoop(waits with { Rules = ["U35"] })
+}
+
+test "a folder that a link names is not read for cases (Y13)" {
+    if HostIsWindows() {
+        return // a link takes a right there
+    }
+
+    folder = GitFolder("cases")
+    InShell(folder, "mkdir inner && echo x > nine.kz && echo x > inner/nine.kz && ln -s inner link && ln -s nine.kz named.kz")
+    found = CaseFiles(folder, false) else {
+        IoError e => throw "{e}"
+    }
+    check(found == ["inner/nine.kz", "named.kz", "nine.kz"])
+    FolderGone(folder, false)
 }

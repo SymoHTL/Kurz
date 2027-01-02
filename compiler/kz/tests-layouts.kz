@@ -27,7 +27,7 @@ test "generic code is right for the types that have bytes, and the error stands 
     check(ErrorText("{size}f = () => 1\nprint(Twice(f))\n").Contains("`SameBuild.Write` has no bytes for `() => int`"))
     told = "bool Reads<T>(Bytes from) => match SameBuild.Read<T>(from) \{\n    OtherBuild => false\n    Invalid => false\n    else => true\n}\nprint(Reads<int>(Bytes()))\n"
     check(Verdict(told) == "ok true" && Verdict("{told}print(Reads<int | Invalid>(Bytes()))\n") == "7 no-bytes")
-    check(ErrorText("{told}print(Reads<int | Invalid>(Bytes()))\n").Contains("`Reads`: `SameBuild.Read` of "))
+    check(ErrorText("{told}print(Reads<int | Invalid>(Bytes()))\n").Contains("`Reads<int | Invalid>`: `SameBuild.Read` of "))
     // each instance of a type that derives, by the field that leads to the part
     marked = "data Shape(string Name)\ndata Marked<T>(T Mark) : Shape\nprint(Marked(\"a\", 1).Mark)\nprint(Marked(\"b\", Secret(\"c\")).Name)\nprint(SameBuild.Write(Shape(\"d\")).Count)\n"
     check(Verdict(marked) == "5 no-bytes" && ErrorText(marked).Contains("`Marked.Mark` holds"))

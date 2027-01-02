@@ -212,9 +212,14 @@ test "a function with type parameters is held to its promise in each copy, by th
     check(Verdict("interface Shown \{\n    string Text()\n}\nclass Quiet(string S) : Shown \{\n    pub string Text() => S\n}\nclass Loud(string S) : Shown \{\n    pub string Text() \{\n        print(S)\n        return S\n    }\n}\npure string Of<T : Shown>(T x) => x.Text()\nprint(Of(Quiet(\"a\")))\nprint(Of(Loud(\"b\")))\n") == "13 not-pure")
 }
 
-test "a function with type parameters that no call makes a copy of is not read (F19, T19)" {
-    check(Verdict("pure int F<T>(T x) => 1\nprint(1)\n") == "1 not supported")
-    check(ErrorText("pure int F<T>(T x) => 1\nprint(1)\n").Contains("`F`, whose code no copy was read of"))
+test "a function with type parameters that no call makes a copy of is read for one of `int`, where that meets its limits (F19, T19)" {
+    check(Verdict("pure int F<T>(T x) => 1\nprint(1)\n") == "ok true")
+    check(Verdict("pure int F<T, U>(T x, List<U> y) \{\n    print(1)\n    return y.Count\n}\nprint(1)\n") == "2 not-pure")
+    check(Verdict("int G<T>(T x) \{\n    print(1)\n    return 1\n}\npure int F<T>(T x) => G(x)\nprint(1)\n") == "5 not-pure")
+    check(Verdict("class Box<T>(T Value) \{\n    pub pure int One() => 1\n    pub pure T Two() \{\n        print(1)\n        return Value\n    }\n}\nprint(1)\n") == "4 not-pure")
+    check(Verdict("class Inside \{\n    pub pure int One<U>(U x) => 1\n    pub pure U Two<U>(U x) \{\n        print(1)\n        return x\n    }\n}\nprint(1)\n") == "4 not-pure")
+    check(Verdict("interface Shown \{\n    string Text()\n}\npure int F<T : Shown>(T x) => 1\nprint(1)\n") == "ok true")
+    check(Verdict("interface Shown \{\n    string Text()\n}\npure int F<T : Shown>(T x) \{\n    print(1)\n    return 1\n}\nprint(1)\n") == "5 not-pure")
     check(Verdict("class Box<T>(T Value) \{\n    pub pure int One<U>(U x) => 1\n}\nprint(Box(1).Value)\n") == "2 not supported")
     check(Impure("pure int F<T>(T x) => 1\npure int G() \{\n    print(1)\n    return 1\n}\nprint(G())\n") == "3 not-pure") // an error goes before it
 }

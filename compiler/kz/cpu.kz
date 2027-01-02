@@ -14,14 +14,15 @@ NamedCpu CpuOf(Runtime rt) => rt.Cpu ?? RefusedCpu("", "")
 // The option that names a CPU to clang, as rustc's `-C target-cpu` reaches LLVM.
 string CpuFlag(string name, bool arm) => "{(arm ? "-mcpu=" : "-march=")}{name}"
 
-// What clang wrote to a question, and the code it exited with.
-data ClangAnswer(int Code, string Out, string Error)
+// What clang wrote to a question, the code it exited with, and what stopped it, "" where it ended by itself.
+data ClangAnswer(int Code, string Out, string Error, string Fault = "")
 
 ClangAnswer ClangAsked(string clang, List<string> words, Bytes? input = null) {
+    bound = input == null ? 30s : ClangBound(input.Count)
     mut given = ClangAnswer(1, "", "")
-    match Command.New(clang).Args(words).Input(input ?? Bytes()).Output() {
+    match Command.New(clang).Args(words).Input(input ?? Bytes()).Timeout(bound).Output() {
         ProcessOutput done => given = ClangAnswer(0, string.FromUtf8Lossy(done.Stdout), string.FromUtf8Lossy(done.Stderr))
-        IoError x => given = ClangAnswer(1, "", "{x}")
+        IoError x => given = ClangAnswer(-1, "", "", x.Kind == IoKind.TimedOut ? "`{clang}` gave no answer within {bound.TotalSeconds} s and was ended" : "`{clang}` did not start: {x}")
         ExitError x => given = ClangAnswer(x.Output.Status.Code, string.FromUtf8Lossy(x.Output.Stdout), string.FromUtf8Lossy(x.Output.Stderr))
     }
 
@@ -131,7 +132,7 @@ NamedCpu UnknownCpu(string clang, string name, bool arm, string driver, bool has
 }
 
 NamedCpu UnansweredCpu(string clang, string name, ClangAnswer asked) {
-    said = asked.Error.TrimEnd().Replace("\n", "\n    ")
+    said = "{asked.Error}{asked.Fault}".TrimEnd().Replace("\n", "\n    ")
     return RefusedCpu(name, "error: clang did not answer which CPU `{name}` is\n  note: {clang} exited with {asked.Code} and wrote:\n    {said}\n  help: check that the clang found runs")
 }
 

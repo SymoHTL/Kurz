@@ -66,6 +66,11 @@ test "a function of the library whose name the compiler knows begins with LLVM's
     // one of another type, and one of the program, are functions like any other
     check(StdVerdict(asked.Replace("1UL", "1U"), counted.Replace("ulong w", "uint w"), "@llvm.ctlz.i64") == "not in the module: @llvm.ctlz.i64")
     check(!Writes("int LeadingZeros(ulong w) => 64\nprint(LeadingZeros(1UL))\n", "@llvm.ctlz.i64"))
+    // one of another type beside it leaves it as it is, and a narrower argument reaches it as the `ulong` it takes
+    check(StdVerdict(asked, "{counted}int LeadingZeros(uint w) => 32\n", " = call i64 @llvm.ctlz.i64(i64 %p0, i1 false)\n") == "ok")
+    narrow = counted.Replace("ulong w) => LeadingZeros(w)", "uint w) => LeadingZeros(w)")
+    check(StdVerdict(asked.Replace("1UL", "1U"), narrow, " = call i64 @llvm.ctlz.i64(i64 %p0, i1 false)\n") == "ok")
+    check(StdVerdict(asked.Replace("1UL", "1U"), narrow, " = zext i32 ") == "ok")
     // the build of the library itself, which a released program is linked with, has the library as a file of its own and not beside a program
     check(LibraryUnit("pub int LeadingZeros(ulong w) \{\n    return 64\n}\n").Contains(" = call i64 @llvm.ctlz.i64(i64 %p0, i1 false)\n"))
 }
@@ -167,4 +172,20 @@ test "a type of the program with the name of one of the library's stands beside 
     // the two are two types
     check(Attempting("data Place(int At)\nPlace Find() => Place(4)\n{crash}print(c.Place == Find())\n}\n") == "a.kz 7 type-mismatch")
     check(Attempting("data Place(int At)\nstring Tried(int n) => attempt \{ \"\{10 / n}\" } else \{\n    Crashed c => \{\n        Place p = c.Place\n        return \"a\"\n    }\n}\nprint(Tried(0))\n") == "a.kz 4 type-mismatch")
+}
+
+// `HttpReadHeaderLines` of `std/` has a local `lines`, and a program with a `static mut int lines` was told an error in the library.
+test "a local of the library has a name that the program gives a function, a type or state of its own (W1, V9, R13)" {
+    library = "pub class Uri \{\n    pub int Two() => UriTwo(\"a\")\n}\nint UriTwo(string text) \{\n    lines = text\n    return lines.Bytes.Count\n}\n"
+    asked = "print(Uri().Two())\n"
+    for own in ["static mut int lines = 5\n", "int lines() => 5\n", "data lines(int N)\n", "enum lines \{ A, B }\n", "class lines(int N)\n", "lines = 5\nprint(lines)\n"] {
+        check(StdVerdict("{own}{asked}", library, "") == "ok")
+    }
+    // no write of the library reaches the program's state
+    check(StdVerdict("static mut string lines = \"\"\n{asked}", library, "@\"s.lines\"").Contains("static-state"))
+    check(StdVerdict("static mut int lines = 5\n{asked}", library.Replace("lines = text\n", "lines = 2\n").Replace("lines.Bytes.Count", "lines"), "ptr @\"s.lines\"") == "not in the module: ptr @\"s.lines\"")
+    // a variable with its type before its name
+    check(StdVerdict("data lines(int N)\n{asked}", library.Replace("    lines = text", "    string lines = text"), "") == "ok")
+    // a field of the type keeps its name
+    check(StdVerdict("data lines(int N)\n{asked}", "pub class Uri \{\n    mut int lines = 2\n    pub int Two() => lines\n}\n", "") == "ok")
 }

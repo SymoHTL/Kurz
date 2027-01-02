@@ -302,6 +302,8 @@ test "an error of a program of several files stands at the line of its own file,
 test "the top-level code stands in one file, and a second file with some is second-top-level at its first statement (F5, F10)" {
     second = VerdictOfAll(["int F() => 1\n", "\nprint(F())\nprint(2)\n", "int G() => 1\n\nprint(G())\n"])
     check(second.StartsWith("c.kz 3 second-top-level: ") && second.Contains(" line 2 of b.kz"))
+    // T37: a `const assert` is none of it, before the code of its file as well
+    check(VerdictOfAll(["const assert(1 == 1, \"one\")\n", "const assert(2 == 2, \"two\")\nprint(1)\n"]) == VerdictOfAll(["int F() => 1\n", "print(1)\n"]))
     // each further file is an error, beside those of the code, of which the first in the order of the lines is the verdict
     check(VerdictOfAll(["print(1)\n", "print(2)\n", "print(3)\n"]).StartsWith("b.kz 1 second-top-level: "))
     check(VerdictOfAll(["x = 1\n", "print(2)\n"]).StartsWith("b.kz 1 second-top-level: "))

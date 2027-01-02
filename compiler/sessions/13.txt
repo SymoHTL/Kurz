@@ -1,0 +1,2165 @@
+//// A remove while a fill runs drops that fill and a read after it fills on its own (CacheTests)
+-- a.kz
+cache users<int, int> for 60days max 4
+
+int Slow(int v, duration d, bool fail) {
+    print("fill {v}")
+    Environment.Sleep(d)
+    if fail {
+        throw "down"
+    }
+
+    return v
+}
+
+actor Reader {
+    pub void Read(int k, int v, duration d, bool fail) {
+        print(cached users[k] { Slow(v, d, fail) })
+    }
+}
+
+actor Pinger {
+    pub int Ping() => 1
+}
+
+test "a remove drops the fill that runs" {
+    a = spawn Reader()
+    b = spawn Reader()
+    x = spawn Reader()
+    y = spawn Reader()
+    p = spawn Pinger()
+    print(users.Remove(5))
+    send a.Read(5, 1, 1h, false)
+    send b.Read(5, 2, 1h, false)
+    check p.Ping() == 1
+    print(users.Remove(5))
+    send x.Read(5, 3, 2h, false)
+    check p.Ping() == 1
+    advance 1h
+    check p.Ping() == 1
+    print("first landed")
+    send y.Read(5, 9, 0s, false)
+    check p.Ping() == 1
+    advance 1h
+    check p.Ping() == 1
+    print(cached users[5] { Slow(4, 0s, false) })
+    print(users.Remove(5))
+    print(cached users[5] { Slow(6, 0s, false) })
+}
+$ kurz test --seed 1 --jobs 1 a.kz
+| test "a remove drops the fill that runs" ... ok
+|     false
+|     fill 2
+|     false
+|     fill 3
+|     2
+|     2
+|     first landed
+|     3
+|     3
+|     3
+|     true
+|     fill 6
+|     6
+| 1 test: 1 passed, 0 failed, 0 not run
+//// Two misses of one key run the body once and the other waits for its value (CacheTests)
+-- a.kz
+cache users<int, int> for 60days max 4
+
+int Slow(int v, duration d, bool fail) {
+    print("fill {v}")
+    Environment.Sleep(d)
+    if fail {
+        throw "down"
+    }
+
+    return v
+}
+
+actor Reader {
+    pub void Read(int k, int v, duration d, bool fail) {
+        print(cached users[k] { Slow(v, d, fail) })
+    }
+}
+
+actor Pinger {
+    pub int Ping() => 1
+}
+
+test "two misses run the body once" {
+    a = spawn Reader()
+    b = spawn Reader()
+    p = spawn Pinger()
+    send a.Read(5, 1, 1h, false)
+    send b.Read(5, 2, 1h, false)
+    check p.Ping() == 1
+    print("both wait")
+    advance 1h
+    check p.Ping() == 1
+    print(cached users[5] { Slow(3, 0s, false) })
+}
+$ kurz test --seed 1 --jobs 1 a.kz
+| test "two misses run the body once" ... ok
+|     fill 1
+|     both wait
+|     1
+|     1
+|     1
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A clear drops the entries and the fills that run (CacheTests)
+-- a.kz
+cache users<int, int> for 60days max 4
+
+int Slow(int v, duration d, bool fail) {
+    print("fill {v}")
+    Environment.Sleep(d)
+    if fail {
+        throw "down"
+    }
+
+    return v
+}
+
+actor Reader {
+    pub void Read(int k, int v, duration d, bool fail) {
+        print(cached users[k] { Slow(v, d, fail) })
+    }
+}
+
+actor Pinger {
+    pub int Ping() => 1
+}
+
+test "a clear drops entries and fills" {
+    a = spawn Reader()
+    b = spawn Reader()
+    x = spawn Reader()
+    p = spawn Pinger()
+    print(cached users[6] { Slow(60, 0s, false) })
+    send a.Read(5, 1, 1h, false)
+    send b.Read(5, 2, 1h, false)
+    check p.Ping() == 1
+    users.Clear()
+    print(cached users[6] { Slow(61, 0s, false) })
+    send x.Read(5, 3, 2h, false)
+    check p.Ping() == 1
+    advance 1h
+    check p.Ping() == 1
+    print("first landed")
+    advance 1h
+    check p.Ping() == 1
+    print(cached users[5] { Slow(4, 0s, false) })
+}
+$ kurz test --seed 1 --jobs 1 a.kz
+| test "a clear drops entries and fills" ... ok
+|     fill 60
+|     60
+|     fill 2
+|     fill 61
+|     61
+|     fill 3
+|     2
+|     2
+|     first landed
+|     3
+|     3
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A body that throws stores nothing and one waiter runs the body in turn (CacheTests)
+-- a.kz
+cache users<int, int> for 60days max 4
+
+int Slow(int v, duration d, bool fail) {
+    print("fill {v}")
+    Environment.Sleep(d)
+    if fail {
+        throw "down"
+    }
+
+    return v
+}
+
+actor Reader {
+    pub void Read(int k, int v, duration d, bool fail) {
+        print(cached users[k] { Slow(v, d, fail) })
+    }
+}
+
+actor Pinger {
+    pub int Ping() => 1
+}
+
+test "a fill that throws" {
+    a = spawn Reader()
+    b = spawn Reader()
+    x = spawn Reader()
+    p = spawn Pinger()
+    send a.Read(5, 1, 1h, true)
+    send b.Read(5, 2, 1h, false)
+    send x.Read(5, 3, 1h, false)
+    check p.Ping() == 1
+    advance 1h
+    check p.Ping() == 1
+    print("first threw")
+    advance 1h
+    check p.Ping() == 1
+    print(cached users[5] { Slow(4, 0s, false) })
+    send b.Read(6, 7, 1h, true)
+    check p.Ping() == 1
+    advance 1h
+    check p.Ping() == 1
+    print(cached users[6] { Slow(8, 0s, false) })
+}
+$ kurz test --seed 1 --jobs 1 a.kz
+| test "a fill that throws" ... ok
+|     fill 3
+|     3
+|     3
+|     3
+|     first threw
+|     3
+|     fill 7
+|     fill 8
+|     8
+|     <time> Error Reader{chain=<id> branch=<id>}: Kurz.Actor: Reader#3 crashed: thrown "down" at a.kz:7
+| 1 test: 1 passed, 0 failed, 0 not run
+//// An entry ends by its time to live its idle time and the bound and every test starts empty (CacheTests)
+-- a.kz
+cache lived<int, int> for 60s max 2
+cache idled<int, int> for 60s idle 10s max 4
+
+int Fill(int v) {
+    print("fill {v}")
+    return v
+}
+
+test "time to live" {
+    print(cached lived[1] { Fill(1) })
+    advance 59s
+    print(cached lived[1] { Fill(2) })
+    advance 1s
+    print(cached lived[1] { Fill(3) })
+}
+
+test "starts empty" {
+    print(cached lived[1] { Fill(4) })
+}
+
+test "idle time" {
+    print(cached idled[2] { Fill(5) })
+    advance 9s
+    print(cached idled[2] { Fill(6) })
+    advance 9s
+    print(cached idled[2] { Fill(7) })
+    advance 10s
+    print(cached idled[2] { Fill(8) })
+    for n in 0..<6 {
+        advance 9s
+        print(cached idled[2] { Fill(9) })
+    }
+
+    advance 6s
+    print(cached idled[2] { Fill(10) })
+}
+
+test "the bound" {
+    print(cached lived[11] { Fill(11) })
+    print(cached lived[12] { Fill(12) })
+    print(cached lived[11] { Fill(13) })
+    print(cached lived[14] { Fill(14) })
+    print(cached lived[11] { Fill(15) })
+    print(cached lived[14] { Fill(16) })
+    print(cached lived[12] { Fill(17) })
+    print(lived.Remove(11))
+    print(lived.Remove(14))
+    print(lived.Remove(14))
+    advance 60s
+    print(lived.Remove(12))
+}
+$ kurz test --seed 1 --jobs 1 a.kz
+| test "time to live" ... ok
+|     fill 1
+|     1
+|     1
+|     fill 3
+|     3
+| test "starts empty" ... ok
+|     fill 4
+|     4
+| test "idle time" ... ok
+|     fill 5
+|     5
+|     5
+|     5
+|     fill 8
+|     8
+|     8
+|     8
+|     8
+|     8
+|     8
+|     8
+|     fill 10
+|     10
+| test "the bound" ... ok
+|     fill 11
+|     11
+|     fill 12
+|     12
+|     11
+|     fill 14
+|     14
+|     11
+|     14
+|     fill 17
+|     17
+|     false
+|     true
+|     false
+|     false
+| 4 tests: 4 passed, 0 failed, 0 not run
+//// A process started by hand computes the values itself (RunValueTests) 2
+-- a.kz
+test "one" {
+    print(1)
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 --jobs 1 a.kz
+| test "kept" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
++ kept
+$ KURZ_TEST=0 KURZ_VALUES=none sh ./kept
+| 1
+| test "one" ... ok
+$ KURZ_TEST=values KURZ_VALUES=none sh ./kept
+! error: test-variable (values)
+? 1
+//// The values for the run are computed once before the first test and every test reads them (RunValueTests)
+-- a.kz
+data Config(int Port)
+
+Config Load(int port) {
+    print("loading {port}")
+    return Config(port)
+}
+
+per run Config config = Load(1)
+per run Config other = Load(config.Port + 1)
+
+test "first" {
+    print(config.Port)
+    check other.Port == 2
+}
+
+test "second" tags slow {
+    check config.Port == 1
+}
+
+test "off" skip "why" {
+    check config.Port == 3
+}
+$ kurz test --seed 0 --jobs 1 a.kz
+| test "first" ... ok
+|     1
+| test "second" ... ok
+| test "off" ... skipped (why)
+| 3 tests: 2 passed, 0 failed, 1 not run
+! loading 1
+! loading 2
+? 1
+$ kurz test --seed 0 --jobs 1 --only slow a.kz
+| test "second" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
+! loading 1
+! loading 2
+$ kurz test --seed 0 --jobs 1 --filter off --allow-skips a.kz
+| test "off" ... skipped (why)
+| 3 tests: 0 passed, 0 failed, 3 not run
+//// A chain through the values of maps is written and read whatever its length (RunValueTests)
+-- a.kz
+data Node(int Number, Map<string, Node> Next)
+
+Node Links(int count) {
+    mut Node at = Node(0, Map<string, Node>())
+    for i in 1..count {
+        mut next = Map<string, Node>()
+        next["k"] = at
+        at = Node(i, next)
+    }
+
+    return at
+}
+
+per run Node chain = Links(200000)
+
+test "reads every link" {
+    mut at = chain
+    mut links = 0
+    while at.Next.Count == 1 {
+        next = at.Next["k"] ?? chain
+        check next.Number == at.Number - 1
+        at = next
+        links = links + 1
+    }
+
+    check links == 200000 && at.Number == 0
+}
+$ kurz test --seed 0 --jobs 1 a.kz
+| test "reads every link" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+//// A start that ends without its values or runs past its bound fails at the value that was running (RunValueTests)
+-- a.kz
+data Config(int Port)
+
+Config Load(int port) {
+    if port == 2 {
+        Environment.Exit(3)
+    }
+
+    return Config(port)
+}
+
+per run Config config = Config(1)
+per run Config other = Load(2)
+
+test "first" {
+    check config.Port == 1
+}
+
+test "second" {
+    check other.Port == 2
+}
+$ kurz test --seed 0 --jobs 1 a.kz
+| 2 tests: 0 passed, 0 failed, 2 not run
+! error: callee-crashed "the process of the values for the run ended with exit code 3" at a.kz:12
+!   note: the value for the run `other` failed, so no test ran (seed 0)
+!   help: `kurz test --seed 0 a.kz` computes it with the same seed
+? 1
+//// An arm that throws is a value that fails (RunValueTests)
+-- a.kz
+data Config(int Port)
+
+data Gone
+
+Config | Gone Find(int x) {
+    if x > 0 {
+        return Gone
+    }
+
+    return Config(x)
+}
+
+per run Config config = Find(1) else {
+    Gone => throw "no config"
+}
+
+test "reads" {
+    check config.Port == 1
+}
+$ kurz test --seed 0 --jobs 1 a.kz
+| 1 test: 0 passed, 0 failed, 1 not run
+! error: thrown at a.kz:14:
+! no config
+!   at main in a.kz:14
+!   note: the value for the run `config` failed, so no test ran (seed 0)
+!   help: `kurz test --seed 0 a.kz` computes it with the same seed
+? 1
+//// A value draws from the seed of the run whatever tests are picked (RunValueTests)
+-- a.kz
+data Config(int Port)
+
+actor Speaker(string Name) {
+    pub void Say() {
+        print(Name)
+    }
+
+    pub int Said() => 1
+}
+
+Config Load() {
+    a = spawn Speaker("a")
+    b = spawn Speaker("b")
+    c = spawn Speaker("c")
+    d = spawn Speaker("d")
+    send a.Say()
+    send b.Say()
+    send c.Say()
+    send d.Say()
+    return Config(a.Said() + b.Said() + c.Said() + d.Said())
+}
+
+per run Config config = Load()
+
+test "one" {
+    check config.Port == 4
+}
+
+test "two" {
+    check config.Port == 4
+}
+$ kurz test --seed 1 --jobs 1 a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! a
+! c
+! b
+! d
+$ kurz test --seed 1 --jobs 1 --filter two a.kz
+| test "two" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+! a
+! c
+! b
+! d
+$ kurz test --seed 2 --jobs 1 a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! c
+! d
+! b
+! a
+//// A run of kurz test draws them from its seed (SecureRandomTests)
+-- a.kz
+test "draws" {
+    print(Hex.Encode(SecureRandom.Bytes(20)))
+    print(Hex.Encode(SecureRandom.Key(20).Declassify()))
+}
+$ kurz test --seed 7 a.kz
+| test "draws" ... ok
+|     741e20ce9290e76ed9639aa25d0fd95529fd4cfe
+|     b688545a61a38d883fe27d8c136b28a6179bae1c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test --seed 7 a.kz
+| test "draws" ... ok
+|     741e20ce9290e76ed9639aa25d0fd95529fd4cfe
+|     b688545a61a38d883fe27d8c136b28a6179bae1c
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test --seed 8 a.kz
+| test "draws" ... ok
+|     f85a0cb4d060ded71cfa6fa44daa0bc49fa2ede4
+|     b0671e2dc42ce3198e249def19c07ae648f3fafd
+| 1 test: 1 passed, 0 failed, 0 not run
+//// The built program reads the runs seed from KURZ SEED and the builds without it (SeedSweepTests)
+-- a.kz
+test "b" {
+    throw "b fails"
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 9 a.kz
+| test "kept" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
++ kept
+$ KURZ_TEST=0 sh ./kept
+| test "b" ... FAILED (seed 9)
+|     thrown "b fails" at a.kz:2
+? 1
+$ KURZ_TEST=0 KURZ_SEED=18446744073709551615 sh ./kept
+| test "b" ... FAILED (seed <seed>)
+|     thrown "b fails" at a.kz:2
+? 1
+$ KURZ_TEST=0 sh "for seed in 18446744073709551616 99999999999999999999 -1 '1 ' x; do KURZ_SEED=$seed ./kept; echo $?; done"
+| 1
+| 1
+| 1
+| 1
+| 1
+! error: seed-variable (18446744073709551616)
+! error: seed-variable (99999999999999999999)
+! error: seed-variable (-1)
+! error: seed-variable (1 )
+! error: seed-variable (x)
+//// A wait that a test left is none of the tests after it in one process (TestRunnerTests)
+-- a.kz
+actor Left {
+    pub void Go() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError => return
+        }
+        match listener.Accept() {
+            TcpStream s => print("accepted")
+            IoError e => print(e.Kind)
+        }
+    }
+}
+
+test "leaves a wait" {
+    left = spawn Left()
+    send left.Go()
+    Environment.Sleep(300ms)
+}
+
+test "goes on" {
+    
+}
+
+actor Asked {
+    mut Restarted? asker = null
+
+    pub void Set(Restarted r) {
+        asker = r
+    }
+
+    pub int Ask() {
+        r = asker
+        if r != null {
+            return vouch r.Peek()
+        }
+
+        return 0
+    }
+}
+
+actor Restarted(Asked Other) {
+    int first = Other.Ask()
+
+    pub int Peek() => 1
+
+    pub void Fail() {
+        throw "fails"
+    }
+
+    pub int Get() => first
+}
+
+test "waits with nothing left to run" {
+    asked = spawn Asked()
+    restarted = spawn Restarted(asked)
+    check(restarted.Get() == 0)
+    asked.Set(restarted)
+    send restarted.Fail()
+    check(restarted.Get() == 0)
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 a.kz
+| test "kept" ... ok
+| 4 tests: 1 passed, 0 failed, 3 not run
++ kept
+$ sh ./kept
+| test "leaves a wait" ... ok
+| test "goes on" ... ok
+| test "waits with nothing left to run" ... FAILED (seed 0)
+|     deadlock at a.kz:33
+| test "kept" ... ok
+| 4 tests: 3 passed, 1 failed
+! <time> Error Restarted{chain=<id> branch=<id>}: Kurz.Actor: Restarted#6 crashed: thrown "fails" at a.kz:46
+? 1
+//// A wait that a test left is none of the tests after it in one process (TestRunnerTests) 2
+-- a.kz
+actor Left {
+    pub void Go() {
+        match Command.New("sleep").Args(["1"]).Output() {
+            ProcessOutput o => print("ended")
+            else => print("refused")
+        }
+    }
+}
+
+test "leaves a wait" {
+    left = spawn Left()
+    send left.Go()
+    Environment.Sleep(300ms)
+}
+
+test "goes on" {
+    Environment.Sleep(1200ms)
+}
+
+actor Asked {
+    mut Restarted? asker = null
+
+    pub void Set(Restarted r) {
+        asker = r
+    }
+
+    pub int Ask() {
+        r = asker
+        if r != null {
+            return vouch r.Peek()
+        }
+
+        return 0
+    }
+}
+
+actor Restarted(Asked Other) {
+    int first = Other.Ask()
+
+    pub int Peek() => 1
+
+    pub void Fail() {
+        throw "fails"
+    }
+
+    pub int Get() => first
+}
+
+test "waits with nothing left to run" {
+    asked = spawn Asked()
+    restarted = spawn Restarted(asked)
+    check(restarted.Get() == 0)
+    asked.Set(restarted)
+    send restarted.Fail()
+    check(restarted.Get() == 0)
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 a.kz
+| test "kept" ... ok
+| 4 tests: 1 passed, 0 failed, 3 not run
++ kept
+$ sh ./kept
+| test "leaves a wait" ... ok
+| test "goes on" ... ok
+| test "waits with nothing left to run" ... FAILED (seed 0)
+|     deadlock at a.kz:30
+| test "kept" ... ok
+| 4 tests: 3 passed, 1 failed
+! <time> Error Restarted{chain=<id> branch=<id>}: Kurz.Actor: Restarted#6 crashed: thrown "fails" at a.kz:43
+? 1
+//// A wait that a test left is none of the tests after it in one process (TestRunnerTests) 3
+-- a.kz
+actor Left {
+    pub void Go() {
+        match File.ReadAll("left.pipe") {
+            Bytes b => print("read")
+            IoError e => print(e.Kind)
+        }
+    }
+}
+
+test "leaves a wait" {
+    left = spawn Left()
+    send left.Go()
+    Environment.Sleep(300ms)
+}
+
+test "goes on" {
+    match File.WriteAll("left.pipe", "first".Bytes) {
+        void => Environment.Sleep(50ms)
+        IoError e => check(e.Kind == IoKind.BrokenPipe)
+    }
+}
+
+actor Asked {
+    mut Restarted? asker = null
+
+    pub void Set(Restarted r) {
+        asker = r
+    }
+
+    pub int Ask() {
+        r = asker
+        if r != null {
+            return vouch r.Peek()
+        }
+
+        return 0
+    }
+}
+
+actor Restarted(Asked Other) {
+    int first = Other.Ask()
+
+    pub int Peek() => 1
+
+    pub void Fail() {
+        throw "fails"
+    }
+
+    pub int Get() => first
+}
+
+test "waits with nothing left to run" {
+    asked = spawn Asked()
+    restarted = spawn Restarted(asked)
+    check(restarted.Get() == 0)
+    asked.Set(restarted)
+    send restarted.Fail()
+    check(restarted.Get() == 0)
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 a.kz
+| test "kept" ... ok
+| 4 tests: 1 passed, 0 failed, 3 not run
++ kept
+$ sh "mkfifo left.pipe; ./kept; code=$?; rm left.pipe; exit $code"
+| test "leaves a wait" ... ok
+| test "goes on" ... ok
+| test "waits with nothing left to run" ... FAILED (seed 0)
+|     deadlock at a.kz:33
+| test "kept" ... ok
+| 4 tests: 3 passed, 1 failed
+! <time> Error Restarted{chain=<id> branch=<id>}: Kurz.Actor: Restarted#6 crashed: thrown "fails" at a.kz:46
+? 1
+//// KURZ TEST names a row by its test s index a full stop and its own (TestRunnerTests)
+-- a.kz
+int Zero() => 0
+
+test "first" {
+    check true
+}
+
+test "adds" (int a, int b) tags math rows (1, 1), (1, 2),
+    (1 / Zero(), 0) {
+    check a == b
+}
+
+test "off" (string s) rows ("x"), ("y") skip "why" {
+    check s != ""
+}
+
+test "last" {
+    check true
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 a.kz
+| test "kept" ... ok
+| 10 tests: 1 passed, 0 failed, 9 not run
++ kept
+$ KURZ_TEST=0 sh ./kept
+| test "first" ... ok
+$ KURZ_TEST=1.0 sh ./kept
+| test "adds" (1, 1) ... ok
+$ KURZ_TEST=1.1 sh ./kept
+| test "adds" (1, 2) ... FAILED (seed 0)
+|     check-failed "a == b (1 == 2)" at a.kz:9
+? 1
+$ KURZ_TEST=01.02 sh ./kept
+| test "adds" (1 / Zero(), 0) ... FAILED (seed 0)
+|     divide-by-zero at a.kz:8
+? 1
+$ KURZ_TEST=1.3 sh ./kept
+| test "adds" ... FAILED (seed 0)
+|     check-failed "a == b (-60 == -1208624146)" at a.kz:9
+? 1
+$ KURZ_TEST=3 sh ./kept
+| test "last" ... ok
+$ sh ./kept
+| test "first" ... ok
+| test "adds" (1, 1) ... ok
+| test "adds" (1, 2) ... FAILED (seed 0)
+|     check-failed "a == b (1 == 2)" at a.kz:9
+| test "adds" (1 / Zero(), 0) ... FAILED (seed 0)
+|     divide-by-zero at a.kz:8
+| test "adds" ... FAILED (seed 0)
+|     check-failed "a == b (-60 == -1208624146)" at a.kz:9
+| test "off" ("x") ... ok
+| test "off" ("y") ... ok
+| test "off" ... FAILED (seed 0)
+|     check-failed "s != \"\" ( != )" at a.kz:13
+| test "last" ... ok
+| test "kept" ... ok
+| 10 tests: 6 passed, 4 failed
+? 1
+$ sh "for test in 1 2 1.4 0.0 3.0 5 4.0 1. .1 1.1.1 1..1 1,1 1.-1 1.18446744073709551616 ''; do KURZ_TEST=$test ./kept; echo $?; done"
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+! error: test-variable (1)
+! error: test-variable (2)
+! error: test-variable (1.4)
+! error: test-variable (0.0)
+! error: test-variable (3.0)
+! error: test-variable (5)
+! error: test-variable (4.0)
+! error: test-variable (1.)
+! error: test-variable (.1)
+! error: test-variable (1.1.1)
+! error: test-variable (1..1)
+! error: test-variable (1,1)
+! error: test-variable (1.-1)
+! error: test-variable (1.18446744073709551616)
+! error: test-variable ()
+//// The rows of a test each give a line and its generated inputs one after them (TestRunnerTests)
+-- a.kz
+int Zero() => 0
+
+test "first" {
+    check true
+}
+
+test "adds" (int a, int b) tags math rows (1, 1), (1, 2),
+    (1 / Zero(), 0) {
+    check a == b
+}
+
+test "off" (string s) rows ("x"), ("y") skip "why" {
+    check s != ""
+}
+
+test "last" {
+    check true
+}
+$ kurz test --seed 0 --jobs 2 a.kz
+| test "first" ... ok
+| test "adds" (1, 1) ... ok
+| test "adds" (1, 2) ... FAILED (seed 0)
+|     check-failed "a == b (1 == 2)" at a.kz:9
+| test "adds" (1 / Zero(), 0) ... FAILED (seed 0)
+|     divide-by-zero at a.kz:8
+| test "adds" ... FAILED (seed 0)
+|     check-failed "a == b (1 == 0)" at a.kz:9
+|     input: (1, 0), the smallest found, at input <n> of 100
+|     help: add `(1, 0)` to the rows of the test
+|     help: `kurz test --seed 0 --filter "adds" a.kz` repeats this run
+| test "off" ("x") ... skipped (why)
+| test "off" ("y") ... skipped (why)
+| test "off" ... skipped (why)
+| test "last" ... ok
+| 9 tests: 3 passed, 3 failed, 3 not run
+? 1
+$ kurz test --seed 0 --filter last a.kz
+| test "last" ... ok
+| 9 tests: 1 passed, 0 failed, 8 not run
+$ kurz test --seed 0 --filter adds --format json --jobs 1 a.kz
+| {"type":"test","name":"adds (1, 1)","result":"passed","ms":<n>,"seed":"0","output":""}
+| {"type":"test","name":"adds (1, 2)","result":"failed","ms":<n>,"seed":"0","output":"check-failed \"a == b (1 == 2)\" at a.kz:9\n"}
+| {"type":"test","name":"adds (1 / Zero(), 0)","result":"failed","ms":<n>,"seed":"0","output":"divide-by-zero at a.kz:8\n"}
+| {"type":"test","name":"adds","result":"failed","ms":<n>,"seed":"0","output":"check-failed \"a == b (1 == 0)\" at a.kz:9\ninput: (1, 0), the smallest found, at input <n> of 100\nhelp: add `(1, 0)` to the rows of the test\nhelp: `kurz test --seed 0 --filter \"adds\" a.kz` repeats this run\n","inputs":6,"input":"(1, 0)"}
+| {"type":"summary","name":"a.kz","result":"failed","ms":<n>,"seed":"0","output":"9 tests: 1 passed, 3 failed, 5 not run"}
+? 1
+$ kurz test --seed 0 --filter "(1, 1)" a.kz
+! error: no test matches the filter ((1, 1))
+? 1
+//// A crash an attempt holds writes its log line where the one test of the process failed and a crash none holds in each (TestRunnerTests)
+-- a.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held() => attempt { return Fail("in a function") } else { Crashed c => 1 }
+
+actor Worker {
+    pub int Holds() => attempt { return Fail("in an actor") } else { Crashed c => 1 }
+
+    pub void Fails() {
+        throw "held by none"
+    }
+}
+
+test "holds" {
+    n = attempt {
+        m = attempt { return Fail("inner") } else { Crashed c => 1 }
+        return m + Held()
+    } else {
+        Crashed c => 0
+    }
+    retry 3 as k {
+        if k < 3 {
+            throw "a try"
+        }
+
+        print("try {k}")
+    } else {
+        print("no try")
+    }
+    w = spawn Worker()
+    check n == 2 && w.Holds() == 1
+}
+
+test "fails" {
+    attempt {
+        throw "held"
+    } else {
+        Crashed c => throw "again"
+    }
+}
+
+test "control" {
+    w = spawn Worker() on crash stop
+    send w.Fails()
+    advance 1s
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --seed 0 a.kz
+| test "holds" ... ok
+|     try 3
+| test "fails" ... FAILED (seed 0)
+|     thrown "again" at a.kz:39
+|     <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "held" at a.kz:37
+| test "control" ... ok
+|     <time> Error Worker{chain=<id> branch=<id>}: Kurz.Actor: Worker#2 crashed: thrown "held by none" at a.kz:11
+| test "kept" ... ok
+| 4 tests: 3 passed, 1 failed, 0 not run
+? 1
++ kept
+$ KURZ_TEST=0 sh ./kept
+| try 3
+| test "holds" ... ok
+$ KURZ_TEST=0 KURZ_LOG=Kurz.Actor=Debug sh ./kept
+| try 3
+| test "holds" ... ok
+$ KURZ_TEST=1 sh ./kept
+| test "fails" ... FAILED (seed 0)
+|     thrown "again" at a.kz:39
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "held" at a.kz:37
+? 1
+$ KURZ_TEST=1 KURZ_LOG=Kurz.Actor=Debug sh ./kept
+| test "fails" ... FAILED (seed 0)
+|     thrown "again" at a.kz:39
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#2 crashed: thrown "held" at a.kz:37
+? 1
+$ KURZ_TEST=2 sh ./kept
+| test "control" ... ok
+! <time> Error Worker{chain=<id> branch=<id>}: Kurz.Actor: Worker#2 crashed: thrown "held by none" at a.kz:11
+$ KURZ_TEST=1 KURZ_LOG=Kurz.Actor=None sh ./kept
+| test "fails" ... FAILED (seed 0)
+|     thrown "again" at a.kz:39
+? 1
+$ KURZ_TEST=2 KURZ_LOG=Kurz.Actor=None sh ./kept
+| test "control" ... ok
+$ sh ./kept
+| try 3
+| test "holds" ... ok
+| test "fails" ... FAILED (seed 0)
+|     thrown "again" at a.kz:39
+| test "control" ... ok
+| test "kept" ... ok
+| 4 tests: 3 passed, 1 failed
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#3 crashed: thrown "inner" at a.kz:2
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#4 crashed: thrown "in a function" at a.kz:2
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#5 crashed: thrown "a try" at a.kz:24
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#6 crashed: thrown "a try" at a.kz:24
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#9 crashed: thrown "in an actor" at a.kz:2
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#11 crashed: thrown "held" at a.kz:37
+! <time> Error Worker{chain=<id> branch=<id>}: Kurz.Actor: Worker#13 crashed: thrown "held by none" at a.kz:11
+? 1
+//// A held crash of a last try a parallel statement or a child is silent where the test passes and one of the values or of a started program is not (TestRunnerTests)
+-- a.kz
+int Fail(string why) {
+    throw why
+}
+
+int Held() => attempt { return Fail("for the run") } else { Crashed c => 1 }
+
+data Config(int N)
+
+per run Config config = Config(Held())
+
+actor Passes {
+    pub int Fails() {
+        return Fail("passed up")
+    }
+}
+
+test "last try" {
+    retry 2 {
+        throw "each try"
+    } else {
+        print("no try")
+    }
+    check config.N == 1
+}
+
+test "parallel" {
+    n = attempt {
+        parallel {
+            Fail("in a statement")
+            print("beside")
+        }
+
+        return 0
+    } else {
+        Crashed c => 7
+    }
+    check n == 7
+}
+
+test "passed up" {
+    n = attempt {
+        w = spawn Passes() on crash escalate
+        return w.Fails()
+    } else {
+        Crashed c => 8
+    }
+    check n == 8
+}
+
+test "starts a program" {
+    out = Command.New("./plain").Output() else {
+        IoError e => throw "not started"
+        ExitError e => throw "ended with an error"
+    }
+    check out.Stderr.Count > 0
+}
+-- plain.kz
+attempt {
+    throw "in a program"
+} else {
+    Crashed c => print("held")
+}
+$ kurz build plain.kz -o plain
++ plain
+$ kurz test --seed 5 --jobs 1 --format json a.kz
+| {"type":"test","name":"last try","result":"passed","ms":<n>,"seed":"5","output":"no try\n"}
+| {"type":"test","name":"parallel","result":"passed","ms":<n>,"seed":"5","output":"beside\n"}
+| {"type":"test","name":"passed up","result":"passed","ms":<n>,"seed":"5","output":""}
+| {"type":"test","name":"starts a program","result":"passed","ms":<n>,"seed":"5","output":""}
+| {"type":"summary","name":"a.kz","result":"passed","ms":<n>,"seed":"5","output":"4 tests: 4 passed, 0 failed, 0 not run"}
+! a.kz:29: warning: unused-value: nobody takes the value of this call, which can only fail (E9)
+! <time> Error attempt{chain=<id>}: Kurz.Actor: attempt#1 crashed: thrown "for the run" at a.kz:2
+//// The counts of a run that ends early hold the test without inputs whose line stands (TestRunnerTests)
+-- a.kz
+class Cart(int n) {
+    pub int N() => n
+}
+
+test "cart" (Cart c) rows (Cart(1)) {
+    check c.N() == 1
+}
+
+test "b" {
+}
+$ kurz test --seed 5 --jobs 1 a.kz
+| test "cart" (Cart(1)) ... ok
+| test "cart" ... no inputs (`Cart` has no generator)
+| test "b" ... ok
+| 3 tests: 2 passed, 0 failed, 1 not run
+//// The built program runs the one test KURZ TEST names by its index and every test without it (TestRunnerTests)
+-- a.kz
+test "a" {
+    print("in a")
+}
+
+test "b" {
+    print("in b")
+    throw "b fails"
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 a.kz
+| test "kept" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
++ kept
+$ KURZ_TEST=0 sh ./kept
+| in a
+| test "a" ... ok
+$ KURZ_TEST=1 sh ./kept
+| in b
+| test "b" ... FAILED (seed 0)
+|     thrown "b fails" at a.kz:7
+? 1
+$ sh ./kept
+| in a
+| test "a" ... ok
+| in b
+| test "b" ... FAILED (seed 0)
+|     thrown "b fails" at a.kz:7
+| test "kept" ... ok
+| 3 tests: 2 passed, 1 failed
+? 1
+$ sh "for test in 3 x -1 '1 ' 18446744073709551616 0.0 0.; do KURZ_TEST=$test ./kept; echo $?; done"
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+| 1
+! error: test-variable (3)
+! error: test-variable (x)
+! error: test-variable (-1)
+! error: test-variable (1 )
+! error: test-variable (18446744073709551616)
+! error: test-variable (0.0)
+! error: test-variable (0.)
+//// Equal rows each run and a row names a value or leaves one to its default (TestRunnerTests)
+-- a.kz
+test "pairs" (int a, int b = 1) rows (1, 1), (1, 1), (b: 2, a: 3), (1), (5) {
+    check a == b
+}
+$ kurz test --seed 0 --jobs 2 a.kz
+| test "pairs" (1, 1) ... ok
+| test "pairs" (1, 1) ... ok
+| test "pairs" (b: 2, a: 3) ... FAILED (seed 0)
+|     check-failed "a == b (3 == 2)" at a.kz:2
+| test "pairs" (1) ... ok
+| test "pairs" (5) ... FAILED (seed 0)
+|     check-failed "a == b (5 == 1)" at a.kz:2
+| test "pairs" ... FAILED (seed 0)
+|     check-failed "a == b (1 == 0)" at a.kz:2
+|     input: (1, 0), the smallest found, at input <n> of 100
+|     help: add `(1, 0)` to the rows of the test
+|     help: `kurz test --seed 0 --filter "pairs" a.kz` repeats this run
+| 6 tests: 3 passed, 3 failed, 0 not run
+? 1
+//// A run of kurz test draws an id from its seed (UuidTests)
+-- a.kz
+test "draws" {
+    print(Uuid.NewRandom())
+    print(Uuid.New().Low)
+}
+$ kurz test --seed 7 a.kz
+| test "draws" ... ok
+|     741e20ce-9290-476e-9963-9aa25d0fd955
+|     12249031217269140174
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test --seed 7 a.kz
+| test "draws" ... ok
+|     741e20ce-9290-476e-9963-9aa25d0fd955
+|     12249031217269140174
+| 1 test: 1 passed, 0 failed, 0 not run
+$ kurz test --seed 8 a.kz
+| test "draws" ... ok
+|     f85a0cb4-d060-4ed7-9cfa-6fa44daa0bc4
+|     11503017965882911036
+| 1 test: 1 passed, 0 failed, 0 not run
+//// The words of a tests crash stand under its line whatever the filter of the log (ActorTests)
+-- a.kz
+actor Pinger {
+    pub int Ping() => 1
+}
+
+test "spawns" {
+    p = spawn Pinger()
+    print(p.Ping())
+}
+
+test "throws" {
+    throw "down"
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 a.kz
+| test "kept" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
++ kept
+$ sh ./kept
+| 1
+| test "spawns" ... ok
+| test "throws" ... FAILED (seed 0)
+|     thrown "down" at a.kz:11
+| test "kept" ... ok
+| 3 tests: 2 passed, 1 failed
+? 1
+$ KURZ_LOG=Kurz.Actor=None sh ./kept
+| 1
+| test "spawns" ... ok
+| test "throws" ... FAILED (seed 0)
+|     thrown "down" at a.kz:11
+| test "kept" ... ok
+| 3 tests: 2 passed, 1 failed
+? 1
+//// An input that fails by what one before it left says so and gives no row (InputsTests)
+-- a.kz
+static mut int seen = 0
+
+test "left" (int n) {
+    raw {
+        seen = seen + 1
+        check seen < 20
+    }
+}
+-- project.kz
+allow raw
+$ kurz test --seed 1 --jobs 1 .
+| test "left" ... FAILED (seed 1)
+|     check-failed "seen < 20 (21 < 20)" at ./a.kz:6
+|     input: (0), the smallest found, at input <n> of 100
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 1 --filter "left" .` repeats this run
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+//// A snapshot is stored in a file that uses a keyword of another file (FolderTests)
+-- uses.kz
+test "a" {
+    check snapshot(twice 4)
+}
+-- words.kz
+keyword twice <int n> {
+    m = n * 2
+    m
+}
+-- project.kz
+allow keywords
+$ kurz test --accept --seed 5 --jobs 1 .
+| test "a" ... ok
+|     snapshot accepted at ./uses.kz:2
+|     new:    "8"
+| 1 test: 1 passed, 0 failed, 0 not run
+! 1 snapshot written (seed 5)
+++ uses.kz
+test "a" {
+    check snapshot(twice 4, "8")
+}
+//// A process started by hand computes the values itself (RunValueTests)
+-- a.kz
+data Config(int Port)
+
+Config Load(int port) {
+    print("loading {port}")
+    return Config(port)
+}
+
+per run Config config = Load(1)
+per run Config other = Load(config.Port + 1)
+
+test "first" {
+    print(config.Port)
+    check other.Port == 2
+}
+
+test "second" tags slow {
+    check config.Port == 1
+}
+
+test "off" skip "why" {
+    check config.Port == 3
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || \{ cp /proc/$PPID/exe kept && stat -c %a \"$KURZ_VALUES\" && cp \"$KURZ_VALUES\" values; }"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 --jobs 1 a.kz
+| test "kept" ... ok
+|     600
+| 4 tests: 1 passed, 0 failed, 3 not run
+! loading 1
+! loading 2
++ kept
++ values
+$ KURZ_TEST=1 sh ./kept
+| loading 1
+| loading 2
+| test "second" ... ok
+$ sh ./kept
+| loading 1
+| loading 2
+| 1
+| test "first" ... ok
+| test "second" ... ok
+| test "off" ... FAILED (seed 0)
+|     check-failed "config.Port == 3 (1 == 3)" at a.kz:21
+| test "kept" ... ok
+| 4 tests: 3 passed, 1 failed
+? 1
+$ KURZ_TEST=values sh ./kept
+| loading 1
+| loading 2
+! error: test-variable (values)
+? 1
+//// The bytes stand in a file the account alone reads and missing or short bytes end a test s process (RunValueTests)
+-- a.kz
+data Config(int Port)
+
+Config Load(int port) {
+    print("loading {port}")
+    return Config(port)
+}
+
+per run Config config = Load(1)
+per run Config other = Load(config.Port + 1)
+
+test "first" {
+    print(config.Port)
+    check other.Port == 2
+}
+
+test "second" tags slow {
+    check config.Port == 1
+}
+
+test "off" skip "why" {
+    check config.Port == 3
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || \{ cp /proc/$PPID/exe kept && stat -c %a \"$KURZ_VALUES\" && cp \"$KURZ_VALUES\" values; }"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --only kept --seed 0 --jobs 1 a.kz
+| test "kept" ... ok
+|     600
+| 4 tests: 1 passed, 0 failed, 3 not run
+! loading 1
+! loading 2
++ kept
++ values
+$ KURZ_TEST=1 KURZ_VALUES=values sh ./kept
+| test "second" ... ok
+$ KURZ_TEST=1 KURZ_VALUES=short sh "head -c -1 values > short; ./kept; code=$?; rm short; exit $code"
+! error: test-values (cut short)
+? 1
+$ KURZ_TEST=1 KURZ_VALUES=empty sh ": > empty; ./kept; code=$?; rm empty; exit $code"
+! error: test-values (cut short)
+? 1
+$ KURZ_TEST=1 KURZ_VALUES=gone sh ./kept
+! error: test-values (2)
+? 1
+$ KURZ_TEST=1 sh "export KURZ_VALUES=\"$(printf 'a\\377')\"; ./kept"
+! error: values-variable (not unicode)
+? 1
+//// A test reads the value the start computed whatever it holds (RunValueTests)
+-- a.kz
+enum Plan { Free, Pro }
+
+flags Access { Read, Write, Run }
+
+data Address(string Street, int Number)
+
+data Node(string Name, Node? Next)
+
+data Shape(string Label)
+
+data Circle(double Radius) : Shape
+
+data Group(List<Shape> Parts) : Shape
+
+data Nothing
+
+data Mark
+
+data Star : Mark
+
+union Setting(Address, int, string, Node, Nothing)
+
+data Texts(string Host, string Empty, List<string> Names, string? Maybe, string? Missing, char Sign)
+
+data Numbers(int Port, long Big, double Ratio, decimal Price, List<int> Many, List<int> None, List<List<int>> Deep, bool Live, List<byte> Bytes, timestamp At, duration Wait)
+
+data Config(Texts Text, Numbers Number, Address Home, List<Address> Homes, Node Chain, List<Shape> Shapes, Nothing Unit, List<Mark> Marks, List<Setting> Settings, List<int>? Some, List<int>? NoList, Node? NoNode, Plan Plan, Access Rights, Map<string, int> Ages, Map<Address, List<Node>> Owners, Map<int, Map<int, string>> Nested, Map<string, int> NoAges)
+
+string Made(string text) => "{text}!"
+
+Node Chain(int count) {
+    mut Node chain = Node("last", null)
+    for i in 0..count {
+        chain = Node("n{i}", chain)
+    }
+
+    return chain
+}
+
+int Depth(Node node) {
+    mut Node at = node
+    mut int depth = 1
+    loop {
+        match at.Next {
+            Node n => {
+                depth = depth + 1
+                at = n
+            }
+            null => return depth
+        }
+    }
+}
+
+Config Load() {
+    home = Address(Made("Main"), 7)
+    mut ages = Map<string, int>()
+    for i in 0..100 {
+        ages["name {i}"] = i * i
+    }
+
+    mut owners = Map<Address, List<Node>>()
+    owners[home] = [Chain(3), Chain(1)]
+    owners[Address("", 0)] = []
+    mut inner = Map<int, string>()
+    inner[5] = Made("five")
+    mut nested = Map<int, Map<int, string>>()
+    nested[1] = inner
+    nested[2] = Map<int, string>()
+    return Config(
+        Texts(Made("host"), "", ["a", "", Made("üö€")], Made("maybe"), null, 'x'),
+        Numbers(8080, 9223372036854775807, 0.1, 12.50m, [1, 2, 3], [], [[1], [], [2, 3]], true, [1, 255], timestamp.FromUnixSeconds(1798419723), 90s),
+        home, [home, Address("Side", 2)], Chain(50000),
+        [Shape(Made("s")), Circle("c", 1.5), Group("g", [Circle("in", 2.5), Shape("side")])],
+        Nothing, [Mark, Star],
+        [1, Made("two"), home, Chain(2), Nothing], [4, 5], null, null, Plan.Pro, Access.Read | Access.Run,
+        ages, owners, nested, Map<string, int>())
+}
+
+per run Config config = Load()
+
+test "holds" {
+    print("{config.Text} {config.Number}")
+    print("{config.Home} {config.Homes} {config.Shapes} {config.Unit} {config.Marks} {config.Settings}")
+    print("{Depth(config.Chain)} {config.Some} {config.NoList} {config.NoNode} {config.Plan} {config.Rights}")
+    print("{config.Ages.Count} {config.Ages["name 99"]} {config.Owners.Count} {config.Owners[config.Home]} {config.Owners[Address("", 0)]} {config.Nested[1]} {config.Nested[2]?.Count ?? -1} {config.NoAges.Count}")
+}
+
+test "changes a copy" {
+    mut ages = config.Ages
+    ages["name 1"] = 7
+    mut names = config.Text.Names
+    names.Add("more")
+    check config.Ages["name 1"] == 1 && ages["name 1"] == 7
+    check config.Text.Names.Count == 3 && names.Count == 4
+    check config.Shapes[2] == Group("g", [Circle("in", 2.5), Shape("side")])
+    Setting nothing = Nothing
+    check config.Settings[4] == nothing && config.Settings[0] != nothing
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || \{ cp /proc/$PPID/exe kept && stat -c %a \"$KURZ_VALUES\" && cp \"$KURZ_VALUES\" values; }"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --seed 0 --jobs 1 a.kz
+| test "holds" ... ok
+|     Texts { Host = host!, Empty = , Names = [a, , üö€!], Maybe = maybe!, Missing = null, Sign = x } Numbers { Port = 8080, Big = 9223372036854775807, Ratio = 0.1, Price = 12.50, Many = [1, 2, 3], None = [], Deep = [[1], [], [2, 3]], Live = true, Bytes = [1, 255], At = 2026-12-28T01:02:03Z, Wait = 1min 30s }
+|     Address { Street = Main!, Number = 7 } [Address { Street = Main!, Number = 7 }, Address { Street = Side, Number = 2 }] [Shape { Label = s! }, Circle { Label = c, Radius = 1.5 }, Group { Label = g, Parts = [Circle { Label = in, Radius = 2.5 }, Shape { Label = side }] }] Nothing [Mark, Star] [1, two!, Address { Street = Main!, Number = 7 }, Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } }, Nothing]
+|     50002 [4, 5] null null Pro Read | Run
+|     101 9801 2 [Node { Name = n3, Next = Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } } }, Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } }] [] [5: five!] 0 0
+| test "changes a copy" ... ok
+| test "kept" ... ok
+|     600
+| 3 tests: 3 passed, 0 failed, 0 not run
++ kept
++ values
+$ KURZ_TEST=0 sh ./kept
+| Texts { Host = host!, Empty = , Names = [a, , üö€!], Maybe = maybe!, Missing = null, Sign = x } Numbers { Port = 8080, Big = 9223372036854775807, Ratio = 0.1, Price = 12.50, Many = [1, 2, 3], None = [], Deep = [[1], [], [2, 3]], Live = true, Bytes = [1, 255], At = 2026-12-28T01:02:03Z, Wait = 1min 30s }
+| Address { Street = Main!, Number = 7 } [Address { Street = Main!, Number = 7 }, Address { Street = Side, Number = 2 }] [Shape { Label = s! }, Circle { Label = c, Radius = 1.5 }, Group { Label = g, Parts = [Circle { Label = in, Radius = 2.5 }, Shape { Label = side }] }] Nothing [Mark, Star] [1, two!, Address { Street = Main!, Number = 7 }, Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } }, Nothing]
+| 50002 [4, 5] null null Pro Read | Run
+| 101 9801 2 [Node { Name = n3, Next = Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } } }, Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } }] [] [5: five!] 0 0
+| test "holds" ... ok
+$ KURZ_TEST=0 KURZ_VALUES=values sh "./kept > read; env -u KURZ_VALUES ./kept > made; cmp read made && echo the same; rm read made"
+| the same
+//// A test reads the value the start computed whatever it holds (RunValueTests) 2
+-- a.kz
+enum Plan { Free, Pro }
+
+flags Access { Read, Write, Run }
+
+data Address(string Street, int Number)
+
+data Node(string Name, Node? Next)
+
+data Shape(string Label)
+
+data Circle(double Radius) : Shape
+
+data Group(List<Shape> Parts) : Shape
+
+data Nothing
+
+data Mark
+
+data Star : Mark
+
+union Setting(Address, int, string, Node, Nothing)
+
+data Texts(string Host, string Empty, List<string> Names, string? Maybe, string? Missing, char Sign)
+
+data Numbers(int Port, long Big, double Ratio, decimal Price, List<int> Many, List<int> None, List<List<int>> Deep, bool Live, List<byte> Bytes, timestamp At, duration Wait)
+
+data Config(Texts Text, Numbers Number, Address Home, List<Address> Homes, Node Chain, List<Shape> Shapes, Nothing Unit, List<Mark> Marks, List<Setting> Settings, List<int>? Some, List<int>? NoList, Node? NoNode, Plan Plan, Access Rights, Map<string, int> Ages, Map<Address, List<Node>> Owners, Map<int, Map<int, string>> Nested, Map<string, int> NoAges)
+
+string Made(string text) => "{text}!"
+
+Node Chain(int count) {
+    mut Node chain = Node("last", null)
+    for i in 0..count {
+        chain = Node("n{i}", chain)
+    }
+
+    return chain
+}
+
+int Depth(Node node) {
+    mut Node at = node
+    mut int depth = 1
+    loop {
+        match at.Next {
+            Node n => {
+                depth = depth + 1
+                at = n
+            }
+            null => return depth
+        }
+    }
+}
+
+Config Load() {
+    home = Address(Made("Main"), 7)
+    mut ages = Map<string, int>()
+    for i in 0..100 {
+        ages["name {i}"] = i * i
+    }
+
+    mut owners = Map<Address, List<Node>>()
+    owners[home] = [Chain(3), Chain(1)]
+    owners[Address("", 0)] = []
+    mut inner = Map<int, string>()
+    inner[5] = Made("five")
+    mut nested = Map<int, Map<int, string>>()
+    nested[1] = inner
+    nested[2] = Map<int, string>()
+    return Config(
+        Texts(Made("host"), "", ["a", "", Made("üö€")], Made("maybe"), null, 'x'),
+        Numbers(8080, 9223372036854775807, 0.1, 12.50m, [1, 2, 3], [], [[1], [], [2, 3]], true, [1, 255], timestamp.FromUnixSeconds(1798419723), 90s),
+        home, [home, Address("Side", 2)], Chain(50000),
+        [Shape(Made("s")), Circle("c", 1.5), Group("g", [Circle("in", 2.5), Shape("side")])],
+        Nothing, [Mark, Star],
+        [1, Made("two"), home, Chain(2), Nothing], [4, 5], null, null, Plan.Pro, Access.Read | Access.Run,
+        ages, owners, nested, Map<string, int>())
+}
+
+per run Config config = Load()
+
+test "holds" {
+    print("{config.Text} {config.Number}")
+    print("{config.Home} {config.Homes} {config.Shapes} {config.Unit} {config.Marks} {config.Settings}")
+    print("{Depth(config.Chain)} {config.Some} {config.NoList} {config.NoNode} {config.Plan} {config.Rights}")
+    print("{config.Ages.Count} {config.Ages["name 99"]} {config.Owners.Count} {config.Owners[config.Home]} {config.Owners[Address("", 0)]} {config.Nested[1]} {config.Nested[2]?.Count ?? -1} {config.NoAges.Count}")
+}
+
+test "changes a copy" {
+    mut ages = config.Ages
+    ages["name 1"] = 7
+    mut names = config.Text.Names
+    names.Add("more")
+    check config.Ages["name 1"] == 1 && ages["name 1"] == 7
+    check config.Text.Names.Count == 3 && names.Count == 4
+    check config.Shapes[2] == Group("g", [Circle("in", 2.5), Shape("side")])
+    Setting nothing = Nothing
+    check config.Settings[4] == nothing && config.Settings[0] != nothing
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || \{ cp /proc/$PPID/exe kept && stat -c %a \"$KURZ_VALUES\" && cp \"$KURZ_VALUES\" values; }"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --seed 0 --jobs 1 --allocator fenced a.kz
+| test "holds" ... ok
+|     Texts { Host = host!, Empty = , Names = [a, , üö€!], Maybe = maybe!, Missing = null, Sign = x } Numbers { Port = 8080, Big = 9223372036854775807, Ratio = 0.1, Price = 12.50, Many = [1, 2, 3], None = [], Deep = [[1], [], [2, 3]], Live = true, Bytes = [1, 255], At = 2026-12-28T01:02:03Z, Wait = 1min 30s }
+|     Address { Street = Main!, Number = 7 } [Address { Street = Main!, Number = 7 }, Address { Street = Side, Number = 2 }] [Shape { Label = s! }, Circle { Label = c, Radius = 1.5 }, Group { Label = g, Parts = [Circle { Label = in, Radius = 2.5 }, Shape { Label = side }] }] Nothing [Mark, Star] [1, two!, Address { Street = Main!, Number = 7 }, Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } }, Nothing]
+|     50002 [4, 5] null null Pro Read | Run
+|     101 9801 2 [Node { Name = n3, Next = Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } } }, Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } }] [] [5: five!] 0 0
+| test "changes a copy" ... ok
+| test "kept" ... ok
+|     600
+| 3 tests: 3 passed, 0 failed, 0 not run
++ kept
++ values
+$ KURZ_TEST=0 KURZ_VALUES=values sh "./kept > read; env -u KURZ_VALUES ./kept > made; cmp read made && echo the same; rm read made"
+| the same
+//// A test reads the value the start computed whatever it holds (RunValueTests) 3
+-- a.kz
+enum Plan { Free, Pro }
+
+flags Access { Read, Write, Run }
+
+data Address(string Street, int Number)
+
+data Node(string Name, Node? Next)
+
+data Shape(string Label)
+
+data Circle(double Radius) : Shape
+
+data Group(List<Shape> Parts) : Shape
+
+data Nothing
+
+data Mark
+
+data Star : Mark
+
+union Setting(Address, int, string, Node, Nothing)
+
+data Texts(string Host, string Empty, List<string> Names, string? Maybe, string? Missing, char Sign)
+
+data Numbers(int Port, long Big, double Ratio, decimal Price, List<int> Many, List<int> None, List<List<int>> Deep, bool Live, List<byte> Bytes, timestamp At, duration Wait)
+
+data Config(Texts Text, Numbers Number, Address Home, List<Address> Homes, Node Chain, List<Shape> Shapes, Nothing Unit, List<Mark> Marks, List<Setting> Settings, List<int>? Some, List<int>? NoList, Node? NoNode, Plan Plan, Access Rights, Map<string, int> Ages, Map<Address, List<Node>> Owners, Map<int, Map<int, string>> Nested, Map<string, int> NoAges)
+
+string Made(string text) => "{text}!"
+
+Node Chain(int count) {
+    mut Node chain = Node("last", null)
+    for i in 0..count {
+        chain = Node("n{i}", chain)
+    }
+
+    return chain
+}
+
+int Depth(Node node) {
+    mut Node at = node
+    mut int depth = 1
+    loop {
+        match at.Next {
+            Node n => {
+                depth = depth + 1
+                at = n
+            }
+            null => return depth
+        }
+    }
+}
+
+Config Load() {
+    home = Address(Made("Main"), 7)
+    mut ages = Map<string, int>()
+    for i in 0..100 {
+        ages["name {i}"] = i * i
+    }
+
+    mut owners = Map<Address, List<Node>>()
+    owners[home] = [Chain(3), Chain(1)]
+    owners[Address("", 0)] = []
+    mut inner = Map<int, string>()
+    inner[5] = Made("five")
+    mut nested = Map<int, Map<int, string>>()
+    nested[1] = inner
+    nested[2] = Map<int, string>()
+    return Config(
+        Texts(Made("host"), "", ["a", "", Made("üö€")], Made("maybe"), null, 'x'),
+        Numbers(8080, 9223372036854775807, 0.1, 12.50m, [1, 2, 3], [], [[1], [], [2, 3]], true, [1, 255], timestamp.FromUnixSeconds(1798419723), 90s),
+        home, [home, Address("Side", 2)], Chain(50000),
+        [Shape(Made("s")), Circle("c", 1.5), Group("g", [Circle("in", 2.5), Shape("side")])],
+        Nothing, [Mark, Star],
+        [1, Made("two"), home, Chain(2), Nothing], [4, 5], null, null, Plan.Pro, Access.Read | Access.Run,
+        ages, owners, nested, Map<string, int>())
+}
+
+per run Config config = Load()
+
+test "holds" {
+    print("{config.Text} {config.Number}")
+    print("{config.Home} {config.Homes} {config.Shapes} {config.Unit} {config.Marks} {config.Settings}")
+    print("{Depth(config.Chain)} {config.Some} {config.NoList} {config.NoNode} {config.Plan} {config.Rights}")
+    print("{config.Ages.Count} {config.Ages["name 99"]} {config.Owners.Count} {config.Owners[config.Home]} {config.Owners[Address("", 0)]} {config.Nested[1]} {config.Nested[2]?.Count ?? -1} {config.NoAges.Count}")
+}
+
+test "changes a copy" {
+    mut ages = config.Ages
+    ages["name 1"] = 7
+    mut names = config.Text.Names
+    names.Add("more")
+    check config.Ages["name 1"] == 1 && ages["name 1"] == 7
+    check config.Text.Names.Count == 3 && names.Count == 4
+    check config.Shapes[2] == Group("g", [Circle("in", 2.5), Shape("side")])
+    Setting nothing = Nothing
+    check config.Settings[4] == nothing && config.Settings[0] != nothing
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || \{ cp /proc/$PPID/exe kept && stat -c %a \"$KURZ_VALUES\" && cp \"$KURZ_VALUES\" values; }"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+$ kurz test --seed 0 --jobs 1 --allocator counted --limit 67108864 a.kz
+| test "holds" ... ok
+|     Texts { Host = host!, Empty = , Names = [a, , üö€!], Maybe = maybe!, Missing = null, Sign = x } Numbers { Port = 8080, Big = 9223372036854775807, Ratio = 0.1, Price = 12.50, Many = [1, 2, 3], None = [], Deep = [[1], [], [2, 3]], Live = true, Bytes = [1, 255], At = 2026-12-28T01:02:03Z, Wait = 1min 30s }
+|     Address { Street = Main!, Number = 7 } [Address { Street = Main!, Number = 7 }, Address { Street = Side, Number = 2 }] [Shape { Label = s! }, Circle { Label = c, Radius = 1.5 }, Group { Label = g, Parts = [Circle { Label = in, Radius = 2.5 }, Shape { Label = side }] }] Nothing [Mark, Star] [1, two!, Address { Street = Main!, Number = 7 }, Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } }, Nothing]
+|     50002 [4, 5] null null Pro Read | Run
+|     101 9801 2 [Node { Name = n3, Next = Node { Name = n2, Next = Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } } } }, Node { Name = n1, Next = Node { Name = n0, Next = Node { Name = last, Next = null } } }] [] [5: five!] 0 0
+| test "changes a copy" ... ok
+| test "kept" ... ok
+|     600
+| 3 tests: 3 passed, 0 failed, 0 not run
++ kept
++ values
+$ KURZ_TEST=0 KURZ_VALUES=values sh "./kept > read; env -u KURZ_VALUES ./kept > made; cmp read made && echo the same; rm read made"
+| the same
+//// The template of a keyword whose use is the whole arm of a postfix else counts (CoverageTests)
+-- a.kz
+keyword noted <int n> {
+    print(n)
+}
+
+data Missing
+
+void | Missing Find(int n) {
+    if n < 2 {
+        return Missing
+    }
+}
+
+void Held(int n) {
+    Find(n) else {
+        Missing => noted n
+    }
+}
+
+test "t" {
+    Held(1)
+}
+-- project.kz
+allow keywords
+$ kurz test --coverage --seed 5 --jobs 1 .
+| test "t" ... ok
+|     1
+| 1 test: 1 passed, 0 failed, 0 not run
+|
+| coverage     lines        functions
+| ./a.kz       13/13 100%   3/3
+| total        13/13 100%   3/3
+//// The template of a keyword counts at its lines and a naked function not at all (CoverageTests)
+-- a.kz
+keyword again <int times> <block body> {
+    for i in 0..<times {
+        body
+    }
+}
+
+keyword never <block body> {
+    if false {
+        body
+    }
+}
+
+int Twice(int n) {
+    mut total = n
+    again 2 {
+        total = total + n
+    }
+
+    never {
+        total = 0
+    }
+
+    return total
+}
+
+naked long One() {
+    asm("ret")
+}
+
+test "t" {
+    check Twice(1) == 3
+}
+-- project.kz
+allow keywords
+allow raw
+$ kurz test --coverage --seed 5 --jobs 1 .
+| test "t" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+|
+| coverage     lines        functions
+| ./a.kz       16/20  80%   3/3
+|   not run: 9-10, 20-21
+| total        16/20  80%   3/3
+//// A function in the template of a keyword counts once under the keyword s word whichever use runs it (CoverageTests)
+-- a.kz
+keyword gives <int n> {
+    int Of(int m) => m * 2
+    int Idle(int m) {
+        return m
+    }
+    print(Of(n))
+}
+
+keyword twice <int n> {
+    gives n
+    gives n + 1
+}
+
+int One(int k) {
+    gives k
+    return 1
+}
+
+int Two(int k) {
+    twice k
+    return 2
+}
+
+test "t" {
+    check Two(1) == 2
+    gives 4
+}
+-- project.kz
+allow keywords
+$ kurz test --coverage --seed 5 --jobs 1 .
+| test "t" ... ok
+|     2
+|     4
+|     8
+| 1 test: 1 passed, 0 failed, 0 not run
+|
+| coverage     lines        functions
+| ./a.kz       12/19  63%   4/6
+|   not run: 3-5, 14-17; never called: `gives.Idle` (line 3), `One` (line 14)
+| total        12/19  63%   4/6
+//// A use of a keyword in a hole of a string counts where the file has it (CoverageTests)
+-- a.kz
+keyword twice <int n> {
+    n * 2
+}
+
+int Of(bool big, int n) {
+    rest = n - 1
+
+    text = "{(big ? twice n : rest)} of {rest}, {(big ? n : twice rest)}{(big ? rest : 0)}"
+    return text.Bytes.Count
+}
+
+test "holes" {
+    check Of(true, 3) == 10
+}
+-- project.kz
+allow keywords
+$ sh "$KURZ test --coverage --html pages --seed 5 --jobs 1 . && grep -rhoE \"<span class='region red'>[^<]*\" pages --include='*.kz.html'; rm -r pages"
+| test "holes" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+|
+| coverage     lines      functions
+| ./a.kz       8/8 100%   2/2
+| total        8/8 100%   2/2
+| <span class='region red'>rest
+| <span class='region red'>twice rest
+| <span class='region red'>0
+//// A process whose counts are missing is named where others counted into the file of its place (CoverageTests)
+-- a.kz
+int F(int x) => x
+
+test "a" {
+    check F(1) == 1
+}
+
+test "b" {
+    Command.New("sh").Args(["-c", "kill -9 $PPID"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+
+test "c" {
+    check F(1) == 1
+}
+$ kurz test --coverage --seed 5 --jobs 1 a.kz
+| test "a" ... ok
+| test "b" ... FAILED (seed 5)
+|     callee-crashed "the test's process ended with exit code 137" at a.kz:7
+| test "c" ... ok
+| 3 tests: 2 passed, 1 failed, 0 not run
+|
+| coverage     lines      functions
+| a.kz         1/1 100%   1/1
+| total        1/1 100%   1/1
+? 1
+//// A tool that fails or writes an error ends the report with what it wrote (CoverageTests)
+-- a.kz
+int F(int x) => x
+
+test "a" {
+    check F(1) == 1
+}
+-- says/llvm-cov-23
+#!/bin/sh
+echo "LLVM version 23.1.0"
+[ "$1" = --version ] || echo "warning: 1 functions have mismatched data" >&2
+-- fails/llvm-profdata-23
+#!/bin/sh
+echo "LLVM version 23.1.0"
+[ "$1" = --version ] || { echo "error: no room" >&2; echo "  and no more" >&2; exit 3; }
+% chmod +x says/llvm-cov-23 fails/llvm-profdata-23 && for to in says fails; do ln -s "$(command -v clang-23 || command -v clang)" $to/clang-23; done
+$ sh "PATH=\"$PWD/says:$PATH\" $KURZ test --coverage --seed 5 --jobs 1 a.kz"
+| test "a" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+! error: coverage (llvm-cov-23 failed)
+!   note: <root>/says/llvm-cov-23 exited with 0 and wrote:
+!     warning: 1 functions have mismatched data
+!   help: see that <cache>/kurz/place-<id>/coverage has room, and install LLVM 23 again where the tool itself fails
+? 1
+$ sh "PATH=\"$PWD/fails:$PATH\" $KURZ test --coverage --seed 5 --jobs 1 a.kz"
+| test "a" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+! error: coverage (llvm-profdata-23 failed)
+!   note: <root>/fails/llvm-profdata-23 exited with 3 and wrote:
+!     error: no room
+!       and no more
+!   help: see that <cache>/kurz/place-<id>/coverage has room, and install LLVM 23 again where the tool itself fails
+? 1
+//// The time of a line in a test reads the clock that advance moved (LogTests)
+-- a.kz
+actor Crasher {
+    pub void Fail() {
+        throw "down"
+    }
+}
+
+test "ten days on" {
+    advance 10days
+    Log.Information("later")
+    c = spawn Crasher()
+    send c.Fail()
+    advance 0s
+}
+
+test "back" {
+    Log.Information("now")
+}
+$ kurz test --seed 5 --jobs 1 --format json a.kz
+| {"type":"test","name":"ten days on","result":"passed","ms":<n>,"seed":"5","output":"<time> Information a: later\n<time> Error Crasher{chain=<id> branch=<id>}: Kurz.Actor: Crasher#2 crashed: thrown \"down\" at a.kz:3\n"}
+| {"type":"test","name":"back","result":"passed","ms":<n>,"seed":"5","output":"<time> Information a: now\n"}
+| {"type":"summary","name":"a.kz","result":"passed","ms":<n>,"seed":"5","output":"2 tests: 2 passed, 0 failed, 0 not run"}
+$ sh "before=$(date -u -d '+10 days' +%F); now=$(date -u +%F); $KURZ test --seed 5 --jobs 1 --format json a.kz > said; after=$(date -u -d '+10 days' +%F); grep -cE \"($before|$after)T[^ ]* Information a: later\" said; grep -cE \"($before|$after)T[^ ]* Error Crasher\" said; grep -cE \"($now|$(date -u +%F))T[^ ]* Information a: now\" said; rm said"
+| 1
+| 1
+| 1
+//// A clang that gives no answer is refused with what stopped it (ClangTests)
+-- x.kz
+print(1)
+-- a/clang-23
+-- b/
+% printf '#!/bin/sh\necho "clang version 23.1.4"\n' > b/clang-23 && chmod +x b/clang-23
+% printf '#!/bin/sh\necho "clang: error while loading shared libraries: libLLVM.so.23" >&2; echo second >&2; exit 127\n' > a/clang-23 && chmod +x a/clang-23
+$ PATH=<root>/a:<root>/b kurz build x.kz
+! error: the clang found gave no answer to `--version`
+!   note: found at <root>/a/clang-23
+!   note: it ended with the exit code 127 and wrote:
+!     clang: <clang> while loading shared libraries: libLLVM.so.23
+!     second
+!   help: check that `<root>/a/clang-23 --version` runs
+? 1
+% printf '#!/bin/sh\necho "clang version 23.1.4"; exit 1\n' > a/clang-23
+$ PATH=<root>/a:<root>/b kurz build x.kz
+! error: the clang found gave no answer to `--version`
+!   note: found at <root>/a/clang-23
+!   note: it ended with the exit code 1 and wrote:
+!     clang version 23.1.4
+!   help: check that `<root>/a/clang-23 --version` runs
+? 1
+% printf '#!/bin/sh\nexit 1\n' > a/clang-23
+$ PATH=<root>/a:<root>/b kurz build x.kz
+! error: the clang found gave no answer to `--version`
+!   note: found at <root>/a/clang-23
+!   note: it ended with the exit code 1
+!   help: check that `<root>/a/clang-23 --version` runs
+? 1
+//// The seed that a failed line names gives the same run again (CommandTests)
+-- a.kz
+actor Loud(string Name) {
+    pub void Say() => print(Name)
+}
+
+test "speaks" {
+    a = spawn Loud("a")
+    b = spawn Loud("b")
+    c = spawn Loud("c")
+    send a.Say()
+    send b.Say()
+    send c.Say()
+    Environment.Sleep(1ms)
+    check false
+}
+$ sh "$KURZ test a.kz > first; seed=$(sed -n 's/.*(seed \\([0-9]*\\)).*/\\1/p' first); $KURZ test --seed $seed a.kz > second; cmp first second && echo same; $KURZ test a.kz > third; grep -q \"(seed $seed)\" third || echo another; rm first second third"
+| same
+| another
+//// An interrupt ends the program of `kurz exec` alone, and the command ends with its code (CommandTests)
+-- text.kz
+Command.New("sh").Args(["-c", "echo $PPID > made && mv made pid"]).Status() else {
+    IoError e => throw "{e}"
+    ExitError e => throw "{e}"
+}
+for i in 0..<6000 {
+    Environment.Sleep(10ms)
+}
+-- stops.sh
+# an interrupt and a quit of the command itself, which goes on, then an interrupt of its program
+(
+    while [ ! -s pid ]; do sleep 0.1; done
+    program=$(cat pid)
+    rm pid
+    kill -INT $$
+    kill -QUIT $$
+    sleep 1
+    kill -0 $$ && echo runs
+    kill -INT "$program"
+) &
+exec "$@" "$(cat text.kz)"
+$ sh "sh stops.sh $KURZ exec"
+| runs
+? 130
+//// A tool of the coverage is taken beside clang, then on the path, and all that is missing is named at once (CoverageTests)
+-- a.kz
+int One() => 1
+
+test "one" {
+    check One() == 1
+}
+-- beside/
+-- old/
+% printf '#!/bin/sh\ncase "$*" in *-###*) echo "\"ld\" \"<root>/beside/libclang_rt.profile.a\"" >&2;; *) exec %s "$@";; esac\n' "$(command -v clang-23)" > beside/clang-23 && chmod +x beside/clang-23
+$ PATH=<root>/beside kurz test --coverage a.kz
+! error: coverage (llvm-profdata was not found)
+!   note: looked beside <root>/beside/clang-23, then for llvm-profdata-23 and llvm-profdata on the path
+! error: coverage (llvm-cov was not found)
+!   note: looked beside <root>/beside/clang-23, then for llvm-cov-23 and llvm-cov on the path
+! error: coverage (the profile runtime of clang was not found)
+!   note: <root>/beside/clang-23 links <root>/beside/libclang_rt.profile.a, which does not exist
+!   help: install LLVM 23's tools and profile runtime, on Debian and Ubuntu the packages llvm-23 and libclang-rt-23-dev
+? 1
+% printf '#!/bin/sh\necho "LLVM version 22.1.0"\n' > old/llvm-profdata && chmod +x old/llvm-profdata && printf '#!/bin/sh\necho "LLVM version 23.1.4"\n' > beside/llvm-cov && chmod +x beside/llvm-cov && touch beside/libclang_rt.profile.a
+$ PATH=<root>/beside:<root>/old kurz test --coverage a.kz
+! error: coverage (llvm-profdata 22.1.0 is not LLVM 23)
+!   note: found at <root>/old/llvm-profdata
+!   help: install LLVM 23's tools and profile runtime, on Debian and Ubuntu the packages llvm-23 and libclang-rt-23-dev
+? 1

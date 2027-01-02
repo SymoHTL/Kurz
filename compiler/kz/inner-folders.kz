@@ -125,11 +125,26 @@ string WithFolders(Folders f, string text) {
     return told
 }
 
+// What V10 says of a type that no file sees, where its name was written behind the name of a folder: that folder has a declaration of the name, and no type.
+string TypeOfFolder(Folders f, string text) {
+    start = "no type named `\u0001"
+    if !text.StartsWith(start) {
+        return text
+    }
+
+    rest = After(text, start.Bytes.Count)
+    from = NameStart(rest)
+    folder = from == 0 ? 0 : int.Parse(rest.Substring(0, from - 1)) else {
+        ParseError => 0
+    }
+    return folder <= 0 || folder >= f.Paths.Count ? text : "the folder `{f.Paths[folder]}` has no type `{After(rest, from).Split("`")[0]}` (F10, V10)"
+}
+
 // The errors of a program with the names of its folders as WithFolders writes them.
 List<Fail> AllWithFolders(Folders f, List<Fail> errors) {
     mut told = List<Fail>()
     for e in errors {
-        told.Add(e with { Text = WithFolders(f, e.Text) })
+        told.Add(e with { Text = WithFolders(f, TypeOfFolder(f, e.Text)) })
     }
 
     return told
@@ -1026,6 +1041,9 @@ Token | Fail Behind(Folders f, Token t, int folder, Token name) {
 
 Fail HiddenIn(Folders f, int folder, Token name) => Fail(name.Line, "not-visible", "`{name.Text}` is for the files of the folder `{f.Paths[folder]}` alone: write `pub` before it, or do without it (F9, F10)")
 
+// The name behind the name of each of the folders, as the file writes it.
+string Ways(Folders f, int file, List<int> folders, string name) => string.Join(" or ", from to in folders select "`{NameOfFolder(f, file, to)}.{name}`")
+
 // F10: what a name alone is: the folder's own, one that every file sees, or a type of a folder that the file uses; `within` is
 // the place of the type's declaration around it, where a member can have the name (K7), else -1, and `binds` whether a variable takes the name there.
 Token | Fail NameIn(Folders f, int file, Token t, int within, bool binds) {
@@ -1037,30 +1055,31 @@ Token | Fail NameIn(Folders f, int file, Token t, int within, bool binds) {
 
     mut there = List<int>()
     mut hidden = -1
-    mut behind = -1
-    for to in 1..<f.Paths.Count {
-        top = f.Tops["{to} {t.Text}"]
-        if !own && top != null && UsesFolder(f, file, to) {
-            if top.OfType && top.Pub {
+    mut behind = List<int>()
+    for u in f.Lines { // in the order of the file's `use` lines
+        to = u.File == file && !own ? f.Paths.IndexOf(u.Path) ?? 0 : 0
+        top = to > 0 ? f.Tops["{to} {t.Text}"] : null
+        if top != null {
+            if top.OfType && top.Pub && !there.Contains(to) {
                 there.Add(to)
-            } else if top.OfType {
+            } else if top.OfType && !top.Pub && hidden < 0 {
                 hidden = to
-            } else if top.Pub {
-                behind = to
+            } else if !top.OfType && top.Pub && !behind.Contains(to) {
+                behind.Add(to)
             }
         }
     }
 
     // a name of the project's own folder that a C function has too is `redeclared` where the names of the blocks are taken in, called or not (R16)
     outside = !own && folder > 0 && f.Tops.ContainsKey("0 {t.Text}") && !f.Bound.ContainsKey("c {t.Text}")
-    if !own && there.Count == 0 && hidden < 0 && behind < 0 && !outside {
+    if !own && there.Count == 0 && hidden < 0 && behind.Count == 0 && !outside {
         return t
     }
 
     had = within >= 0 ? HadBy(f, file, within, t.Text) : Had.None
     if had != Had.None {
         // the member, where the name means no type outside that stands in its way: one of the project's own folder is for no other folder
-        if there.Count == 0 && (had == Had.Own ? !own || !IsTypeOf(f, folder, t.Text) : !own && hidden < 0 && behind < 0) {
+        if there.Count == 0 && (had == Had.Own ? !own || !IsTypeOf(f, folder, t.Text) : !own && hidden < 0 && behind.Count == 0) {
             return t
         }
 
@@ -1089,13 +1108,13 @@ Token | Fail NameIn(Folders f, int file, Token t, int within, bool binds) {
     }
 
     if there.Count > 1 {
-        f.Found.Add(Fail(t.Line, "ambiguous-name", "`{t.Text}` is a type of `{f.Paths[there[0]]}` and of `{f.Paths[there[1]]}`: write `{NameOfFolder(f, file, there[0])}.{t.Text}` or `{NameOfFolder(f, file, there[1])}.{t.Text}` (F10)"))
+        f.Found.Add(Fail(t.Line, "ambiguous-name", "`{t.Text}` is a type of {string.Join(" and of ", from to in there select "`{f.Paths[to]}`")}: write {Ways(f, file, there, t.Text)} (F10)"))
     } else if hidden >= 0 {
         f.Found.Add(HiddenIn(f, hidden, t))
     } else if outside {
         f.Found.Add(Fail(t.Line, "unknown-name", "`{t.Text}` is {f.Tops["0 {t.Text}"]?.What ?? "a name"} of the project's own folder, which has no name that `{f.Paths[folder]}` could use: what both need goes into a folder (F10, V10)"))
     } else {
-        f.Found.Add(Fail(t.Line, "unknown-name", "`{t.Text}` is {f.Tops["{behind} {t.Text}"]?.What ?? "a name"} of the folder `{f.Paths[behind]}`: write `{NameOfFolder(f, file, behind)}.{t.Text}` (F10, V10)"))
+        f.Found.Add(Fail(t.Line, "unknown-name", "`{t.Text}` is {string.Join(" and ", from to in behind select "{f.Tops["{to} {t.Text}"]?.What ?? "a name"} of the folder `{f.Paths[to]}`")}: write {Ways(f, file, behind, t.Text)} (F10, V10)"))
     }
 
     return t

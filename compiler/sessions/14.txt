@@ -1,0 +1,2868 @@
+//// A save runs the tests it reaches, a failed one until it passes, and a file that Git ignores none (WatchTests)
+-- watch.sh
+# A watch in the folder `w`: `start WORDS` begins it, `saw FILE TEXT` shows the new lines of `out` or of `err` once one of them holds TEXT and waits a second, `quiet` says that a
+# second brings none, `stop` ends the watch by an interrupt, and `put FILE` saves a file in one step.
+cd w
+start() {
+    o=0
+    e=0
+    : > ../out
+    : > ../err
+    eval "exec env -u CI --default-signal=INT,QUIT $KURZ test --watch $*" > ../out 2> ../err &
+}
+
+saw() {
+    from=$o
+    [ $1 = out ] || from=$e
+    i=0
+    until tail -n +$((from + 1)) ../$1 | grep -q -- "$2"; do
+        i=$((i + 1))
+        if [ $i = 900 ]; then
+            echo "NO LINE WITH $2"
+            break
+        fi
+        sleep 0.1
+    done
+    n=$(wc -l < ../$1)
+    tail -n +$((from + 1)) ../$1 | head -n $((n - from))
+    [ $1 = out ] && o=$n || e=$n
+    sleep 1
+}
+
+quiet() {
+    sleep 1
+    [ $(wc -l < ../out) = $o ] && [ $(wc -l < ../err) = $e ] && echo "quiet"
+}
+
+put() {
+    cat > ../new
+    mv ../new $1
+}
+
+stop() {
+    kill -INT $!
+    wait $!
+    echo "ended with $?"
+    quiet
+}
+-- w/a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- scene.sh
+. ./watch.sh
+start --seed 7 a.kz
+saw out 'tests: '
+echo "# another text of the same value"
+sed 's/=> 1$/=> 2 - 1/' a.kz | put a.kz
+saw out 'tests: '
+echo "# a comment"
+sed '1i // first' a.kz | put a.kz
+saw out 'no test'
+echo "# a wrong value"
+sed 's/=> 2$/=> 3/' a.kz | put a.kz
+saw out 'tests: '
+echo "# a comment beside a test that failed"
+sed '1i // second' a.kz | put a.kz
+saw out 'tests: '
+echo "# a program that is no program"
+sed 's/=> 2 - 1$/=>/' a.kz | put a.kz
+saw err 'syntax'
+echo "# the first text"
+put a.kz < ../first.kz
+saw out 'tests: '
+quiet
+echo "# a file that Git ignores, and one behind a link, which Git refuses"
+echo 1 > x.log
+echo 1 > link/y.log
+quiet
+sed 's/=> 1$/=> 2 - 1/' a.kz | put a.kz
+saw out 'tests: '
+stop
+% cp w/a.kz first.kz && mkdir other && ln -s ../other w/link && printf '*.log\n' > w/.gitignore && git init -q w
+$ sh "sh scene.sh"
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+| # another text of the same value
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+| # a comment
+| no test reaches this change: 0 of 2 run
+| # a wrong value
+| test "two" ... FAILED (seed 7)
+|     check-failed "Two() == 2 (3 == 2)" at a.kz:11
+| 2 tests: 0 passed, 1 failed, 1 not run
+| # a comment beside a test that failed
+| test "two" ... FAILED (seed 7)
+|     check-failed "Two() == 2 (3 == 2)" at a.kz:12
+| 2 tests: 0 passed, 1 failed, 1 not run
+| # a program that is no program
+| a.kz:5: syntax: a statement ends where its line ends; found `Two`
+| # the first text
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+| quiet
+| # a file that Git ignores, and one behind a link, which Git refuses
+| quiet
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+| ended with 130
+| quiet
+++ err
+a.kz:5: syntax: a statement ends where its line ends; found `Two`
+++ other/y.log
+1
+++ out
+test "one" ... ok
+test "two" ... ok
+2 tests: 2 passed, 0 failed, 0 not run
+test "one" ... ok
+2 tests: 1 passed, 0 failed, 1 not run
+no test reaches this change: 0 of 2 run
+test "two" ... FAILED (seed 7)
+    check-failed "Two() == 2 (3 == 2)" at a.kz:11
+2 tests: 0 passed, 1 failed, 1 not run
+test "two" ... FAILED (seed 7)
+    check-failed "Two() == 2 (3 == 2)" at a.kz:12
+2 tests: 0 passed, 1 failed, 1 not run
+test "one" ... ok
+test "two" ... ok
+2 tests: 2 passed, 0 failed, 0 not run
+test "one" ... ok
+2 tests: 1 passed, 0 failed, 1 not run
+++ w/a.kz
+int One() => 2 - 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+++ w/x.log
+1
+//// A save while the tests run ends them with what they started, and so does an interrupt (WatchTests)
+-- watch.sh
+# A watch in the folder `w`: `start WORDS` begins it, `saw FILE TEXT` shows the new lines of `out` or of `err` once one of them holds TEXT and waits a second, `quiet` says that a
+# second brings none, `stop` ends the watch by an interrupt, and `put FILE` saves a file in one step.
+cd w
+start() {
+    o=0
+    e=0
+    : > ../out
+    : > ../err
+    eval "exec env -u CI --default-signal=INT,QUIT $KURZ test --watch $*" > ../out 2> ../err &
+}
+
+saw() {
+    from=$o
+    [ $1 = out ] || from=$e
+    i=0
+    until tail -n +$((from + 1)) ../$1 | grep -q -- "$2"; do
+        i=$((i + 1))
+        if [ $i = 900 ]; then
+            echo "NO LINE WITH $2"
+            break
+        fi
+        sleep 0.1
+    done
+    n=$(wc -l < ../$1)
+    tail -n +$((from + 1)) ../$1 | head -n $((n - from))
+    [ $1 = out ] && o=$n || e=$n
+    sleep 1
+}
+
+quiet() {
+    sleep 1
+    [ $(wc -l < ../out) = $o ] && [ $(wc -l < ../err) = $e ] && echo "quiet"
+}
+
+put() {
+    cat > ../new
+    mv ../new $1
+}
+
+stop() {
+    kill -INT $!
+    wait $!
+    echo "ended with $?"
+    quiet
+}
+-- w/a.kz
+test "quick" {
+    check true
+}
+-- slow.kz
+test "slow" {
+    Command.New("sh").Args(["-c", "echo $$ > .child; exec sleep 50"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+-- scene.sh
+. ./watch.sh
+child() {
+    i=0
+    until [ -s .child ] || [ $i = 900 ]; do
+        i=$((i + 1))
+        sleep 0.1
+    done
+    c=$(cat .child)
+    rm .child
+}
+gone() {
+    i=0
+    while [ -e /proc/$c ] && ! grep -q ') [ZX]' /proc/$c/stat && [ $i -lt 100 ]; do
+        i=$((i + 1))
+        sleep 0.1
+    done
+    [ $i -lt 100 ] && echo "what the test started is gone"
+}
+export XDG_CACHE_HOME=$PWD/../cache
+cp a.kz ../quick.kz
+start --seed 7 a.kz
+saw out 'test: '
+put a.kz < ../slow.kz
+child
+put a.kz < ../quick.kz
+saw out 'test: '
+gone
+put a.kz < ../slow.kz
+child
+stop
+gone
+find ../cache -name 'place-*' -o -name 'watch-*'
+rm -r ../cache
+$ sh "sh scene.sh"
+| test "quick" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+| test "quick" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+| what the test started is gone
+| ended with 130
+| quiet
+| what the test started is gone
+++ err
+++ out
+test "quick" ... ok
+1 test: 1 passed, 0 failed, 0 not run
+test "quick" ... ok
+1 test: 1 passed, 0 failed, 0 not run
+++ quick.kz
+test "quick" {
+    check true
+}
+++ w/a.kz
+test "slow" {
+    Command.New("sh").Args(["-c", "echo $$ > .child; exec sleep 50"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+//// The inputs made for a test run on a save that reaches it, and rows alone are told as no inputs (WatchTests)
+-- watch.sh
+# A watch in the folder `w`: `start WORDS` begins it, `saw FILE TEXT` shows the new lines of `out` or of `err` once one of them holds TEXT and waits a second, `quiet` says that a
+# second brings none, `stop` ends the watch by an interrupt, and `put FILE` saves a file in one step.
+cd w
+start() {
+    o=0
+    e=0
+    : > ../out
+    : > ../err
+    eval "exec env -u CI --default-signal=INT,QUIT $KURZ test --watch $*" > ../out 2> ../err &
+}
+
+saw() {
+    from=$o
+    [ $1 = out ] || from=$e
+    i=0
+    until tail -n +$((from + 1)) ../$1 | grep -q -- "$2"; do
+        i=$((i + 1))
+        if [ $i = 900 ]; then
+            echo "NO LINE WITH $2"
+            break
+        fi
+        sleep 0.1
+    done
+    n=$(wc -l < ../$1)
+    tail -n +$((from + 1)) ../$1 | head -n $((n - from))
+    [ $1 = out ] && o=$n || e=$n
+    sleep 1
+}
+
+quiet() {
+    sleep 1
+    [ $(wc -l < ../out) = $o ] && [ $(wc -l < ../err) = $e ] && echo "quiet"
+}
+
+put() {
+    cat > ../new
+    mv ../new $1
+}
+
+stop() {
+    kill -INT $!
+    wait $!
+    echo "ended with $?"
+    quiet
+}
+-- w/a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" (int n) {
+    check n * 0 == One() - 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- cart.kz
+class Cart(int n) {
+    pub int Items() => n
+}
+
+int Other() => 1
+
+test "cart" (Cart cart) rows (Cart(1)) {
+    check cart.Items() > 0
+}
+
+test "other" {
+    check Other() > 0
+}
+-- scene.sh
+. ./watch.sh
+start --seed 7 a.kz
+saw out 'tests: '
+sed 's/=> 2$/=> 3 - 1/' a.kz | put a.kz
+saw out 'tests: '
+sed 's/=> 1$/=> 2 - 1/' a.kz | put a.kz
+saw out 'tests: '
+echo "# another program"
+put a.kz < ../cart.kz
+saw out 'tests: '
+sed 's/=> 1$/=> 2/' a.kz | put a.kz
+saw out 'tests: '
+sed '1i // first' a.kz | put a.kz
+saw out 'no test'
+sed 's/=> n$/=> n + 0/' a.kz | put a.kz
+saw out 'tests: '
+stop
+$ sh "sh scene.sh"
+| test "one" ... ok (100 inputs)
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+| test "two" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+| test "one" ... ok (100 inputs)
+| 2 tests: 1 passed, 0 failed, 1 not run
+| # another program
+| test "cart" (Cart(1)) ... ok
+| test "cart" ... no inputs (`Cart` has no generator)
+| test "other" ... ok
+| 3 tests: 2 passed, 0 failed, 1 not run
+| test "other" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
+| no test reaches this change: 0 of 3 run
+| test "cart" (Cart(1)) ... ok
+| test "cart" ... no inputs (`Cart` has no generator)
+| 3 tests: 1 passed, 0 failed, 2 not run
+| ended with 130
+| quiet
+++ err
+++ out
+test "one" ... ok (100 inputs)
+test "two" ... ok
+2 tests: 2 passed, 0 failed, 0 not run
+test "two" ... ok
+2 tests: 1 passed, 0 failed, 1 not run
+test "one" ... ok (100 inputs)
+2 tests: 1 passed, 0 failed, 1 not run
+test "cart" (Cart(1)) ... ok
+test "cart" ... no inputs (`Cart` has no generator)
+test "other" ... ok
+3 tests: 2 passed, 0 failed, 1 not run
+test "other" ... ok
+3 tests: 1 passed, 0 failed, 2 not run
+no test reaches this change: 0 of 3 run
+test "cart" (Cart(1)) ... ok
+test "cart" ... no inputs (`Cart` has no generator)
+3 tests: 1 passed, 0 failed, 2 not run
+++ w/a.kz
+// first
+class Cart(int n) {
+    pub int Items() => n + 0
+}
+
+int Other() => 2
+
+test "cart" (Cart cart) rows (Cart(1)) {
+    check cart.Items() > 0
+}
+
+test "other" {
+    check Other() > 0
+}
+//// One drawn seed holds for the whole watch, and a file that a test writes starts no run (WatchTests)
+-- watch.sh
+# A watch in the folder `w`: `start WORDS` begins it, `saw FILE TEXT` shows the new lines of `out` or of `err` once one of them holds TEXT and waits a second, `quiet` says that a
+# second brings none, `stop` ends the watch by an interrupt, and `put FILE` saves a file in one step.
+cd w
+start() {
+    o=0
+    e=0
+    : > ../out
+    : > ../err
+    eval "exec env -u CI --default-signal=INT,QUIT $KURZ test --watch $*" > ../out 2> ../err &
+}
+
+saw() {
+    from=$o
+    [ $1 = out ] || from=$e
+    i=0
+    until tail -n +$((from + 1)) ../$1 | grep -q -- "$2"; do
+        i=$((i + 1))
+        if [ $i = 900 ]; then
+            echo "NO LINE WITH $2"
+            break
+        fi
+        sleep 0.1
+    done
+    n=$(wc -l < ../$1)
+    tail -n +$((from + 1)) ../$1 | head -n $((n - from))
+    [ $1 = out ] && o=$n || e=$n
+    sleep 1
+}
+
+quiet() {
+    sleep 1
+    [ $(wc -l < ../out) = $o ] && [ $(wc -l < ../err) = $e ] && echo "quiet"
+}
+
+put() {
+    cat > ../new
+    mv ../new $1
+}
+
+stop() {
+    kill -INT $!
+    wait $!
+    echo "ended with $?"
+    quiet
+}
+-- w/a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- w2/a.kz
+test "writes" {
+    there = File.Exists("out.txt") else {
+        IoError e => return
+    }
+    File.WriteAll("out.txt", "{there}".Bytes) else {
+        IoError e => return
+    }
+}
+-- scene.sh
+. ./watch.sh
+start --format json a.kz
+saw out '"summary"' | wc -l
+sleep 1
+sed 's/=> 1$/=> 2 - 1/' a.kz | put a.kz
+i=0
+until [ $(grep -c '"summary"' ../out) = 2 ] || [ $i = 900 ]; do
+    i=$((i + 1))
+    sleep 0.1
+done
+echo "$(wc -l < ../out) events, $(grep -o '"seed":"[0-9]*"' ../out | sort -u | wc -l) seed"
+kill -INT $!
+wait $!
+echo "ended with $?"
+-- written.sh
+mv w first
+mv w2 w
+. ./watch.sh
+start --seed 7 a.kz
+saw out 'test: '
+saw err 'note: '
+quiet
+echo "# a file that a person writes"
+echo 1 > in.txt
+saw out 'test: '
+saw err 'note: '
+quiet
+stop
+$ sh "sh scene.sh"
+| 3
+| 5 events, 1 seed
+| ended with 130
+++ err
+++ out
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"<seed>","output":""}
+{"type":"test","name":"two","result":"passed","ms":<n>,"seed":"<seed>","output":""}
+{"type":"summary","name":"a.kz","result":"passed","ms":<n>,"seed":"<seed>","output":"2 tests: 2 passed, 0 failed, 0 not run"}
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"<seed>","output":""}
+{"type":"summary","name":"a.kz","result":"passed","ms":<n>,"seed":"<seed>","output":"2 tests: 1 passed, 0 failed, 1 not run"}
+++ w/a.kz
+int One() => 2 - 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+$ sh "sh written.sh"
+| test "writes" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+| note: written while the tests ran, so no run starts for it: out.txt
+| quiet
+| # a file that a person writes
+| test "writes" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+| note: written while the tests ran, so no run starts for it: out.txt
+| quiet
+| ended with 130
+| quiet
+++ err
+note: written while the tests ran, so no run starts for it: out.txt
+note: written while the tests ran, so no run starts for it: out.txt
+++ first/a.kz
+int One() => 2 - 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+++ out
+test "writes" ... ok
+1 test: 1 passed, 0 failed, 0 not run
+test "writes" ... ok
+1 test: 1 passed, 0 failed, 0 not run
+++ w/a.kz
+test "writes" {
+    there = File.Exists("out.txt") else {
+        IoError e => return
+    }
+    File.WriteAll("out.txt", "{there}".Bytes) else {
+        IoError e => return
+    }
+}
+++ w/in.txt
+1
+++ w/out.txt
+true
+\
+- w2/a.kz
+- w2/
+//// The program of a folder takes a new file, a folder inside it, and a folder outside that project.kz names (WatchTests)
+-- watch.sh
+# A watch in the folder `w`: `start WORDS` begins it, `saw FILE TEXT` shows the new lines of `out` or of `err` once one of them holds TEXT and waits a second, `quiet` says that a
+# second brings none, `stop` ends the watch by an interrupt, and `put FILE` saves a file in one step.
+cd w
+start() {
+    o=0
+    e=0
+    : > ../out
+    : > ../err
+    eval "exec env -u CI --default-signal=INT,QUIT $KURZ test --watch $*" > ../out 2> ../err &
+}
+
+saw() {
+    from=$o
+    [ $1 = out ] || from=$e
+    i=0
+    until tail -n +$((from + 1)) ../$1 | grep -q -- "$2"; do
+        i=$((i + 1))
+        if [ $i = 900 ]; then
+            echo "NO LINE WITH $2"
+            break
+        fi
+        sleep 0.1
+    done
+    n=$(wc -l < ../$1)
+    tail -n +$((from + 1)) ../$1 | head -n $((n - from))
+    [ $1 = out ] && o=$n || e=$n
+    sleep 1
+}
+
+quiet() {
+    sleep 1
+    [ $(wc -l < ../out) = $o ] && [ $(wc -l < ../err) = $e ] && echo "quiet"
+}
+
+put() {
+    cat > ../new
+    mv ../new $1
+}
+
+stop() {
+    kill -INT $!
+    wait $!
+    echo "ended with $?"
+    quiet
+}
+-- w/project.kz
+// shop
+-- w/a.kz
+test "one" {
+    check 1 == 1
+}
+-- data/in.txt
+a
+-- other/in.txt
+c
+-- scene.sh
+. ./watch.sh
+start --format json --seed 7
+saw out '"summary"'
+echo "# a new file"
+printf 'int Two() => 2\n\ntest "two" {\n    check Two() == 2\n}\n' > ../b.kz
+put b.kz < ../b.kz
+saw out '"summary"'
+echo "# a comment"
+sed 's/=> 2$/=> 2 \/\/ two/' b.kz | put b.kz
+saw out '"summary"'
+echo "# a folder inside it"
+rm b.kz
+saw out '"summary"'
+mkdir text
+put text/b.kz < ../b.kz
+saw out '"passed","ms"[^}]*"output":"2 tests'
+sed 's/=> 2$/=> 3/' text/b.kz | put text/b.kz
+saw out '"summary"'
+stop
+-- outside.sh
+rm -r w/text
+echo > w/project.kz
+. ./watch.sh
+start --format json --seed 7 ../w
+saw out '"summary"'
+echo "# the folder is named"
+sed 's/check 1 == 1/check File.EmbedText("data\/in.txt") == "a\\n"/' a.kz | put a.kz
+echo 'embed "../data" as "data"' | put project.kz
+saw out '"passed","ms"[^}]*"output":"1 test'
+echo "# its file changes"
+sleep 1
+echo b > ../data/in.txt
+saw out '"summary"'
+sleep 1
+echo a > ../data/in.txt
+saw out '"summary"'
+echo "# another folder is named"
+echo 'embed "../other" as "data"' | put project.kz
+saw out '"summary"'
+sleep 1
+echo a > ../other/in.txt
+saw out '"summary"'
+stop
+$ sh "sh scene.sh"
+| {"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+| # a new file
+| {"type":"test","name":"two","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"2 tests: 1 passed, 0 failed, 1 not run"}
+| # a comment
+| {"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"2 tests: 0 passed, 0 failed, 2 not run"}
+| # a folder inside it
+| {"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"1 test: 0 passed, 0 failed, 1 not run"}
+| {"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"test","name":"two","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"2 tests: 2 passed, 0 failed, 0 not run"}
+| {"type":"test","name":"two","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"Two() == 2 (3 == 2)\" at text/b.kz:4\n"}
+| {"type":"summary","name":".","result":"failed","ms":<n>,"seed":"7","output":"2 tests: 0 passed, 1 failed, 1 not run"}
+| ended with 130
+| quiet
+++ b.kz
+int Two() => 2
+
+test "two" {
+    check Two() == 2
+}
+++ err
+++ out
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+{"type":"test","name":"two","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"2 tests: 1 passed, 0 failed, 1 not run"}
+{"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"2 tests: 0 passed, 0 failed, 2 not run"}
+{"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"1 test: 0 passed, 0 failed, 1 not run"}
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"test","name":"two","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"summary","name":".","result":"passed","ms":<n>,"seed":"7","output":"2 tests: 2 passed, 0 failed, 0 not run"}
+{"type":"test","name":"two","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"Two() == 2 (3 == 2)\" at text/b.kz:4\n"}
+{"type":"summary","name":".","result":"failed","ms":<n>,"seed":"7","output":"2 tests: 0 passed, 1 failed, 1 not run"}
+++ w/text/b.kz
+int Two() => 3
+
+test "two" {
+    check Two() == 2
+}
+$ sh "sh outside.sh"
+| {"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+| # the folder is named
+| {"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+| # its file changes
+| {"type":"test","name":"one","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"File.EmbedText(\\\"data/in.txt\\\") == \\\"a\\\\n\\\" (b\\n == a\\n)\" at ../w/a.kz:2\n"}
+| {"type":"summary","name":"../w","result":"failed","ms":<n>,"seed":"7","output":"1 test: 0 passed, 1 failed, 0 not run"}
+| {"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+| # another folder is named
+| {"type":"test","name":"one","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"File.EmbedText(\\\"data/in.txt\\\") == \\\"a\\\\n\\\" (c\\n == a\\n)\" at ../w/a.kz:2\n"}
+| {"type":"summary","name":"../w","result":"failed","ms":<n>,"seed":"7","output":"1 test: 0 passed, 1 failed, 0 not run"}
+| {"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+| {"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+| ended with 130
+| quiet
+++ other/in.txt
+a
+++ out
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+{"type":"test","name":"one","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"File.EmbedText(\\\"data/in.txt\\\") == \\\"a\\\\n\\\" (b\\n == a\\n)\" at ../w/a.kz:2\n"}
+{"type":"summary","name":"../w","result":"failed","ms":<n>,"seed":"7","output":"1 test: 0 passed, 1 failed, 0 not run"}
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+{"type":"test","name":"one","result":"failed","ms":<n>,"seed":"7","output":"check-failed \"File.EmbedText(\\\"data/in.txt\\\") == \\\"a\\\\n\\\" (c\\n == a\\n)\" at ../w/a.kz:2\n"}
+{"type":"summary","name":"../w","result":"failed","ms":<n>,"seed":"7","output":"1 test: 0 passed, 1 failed, 0 not run"}
+{"type":"test","name":"one","result":"passed","ms":<n>,"seed":"7","output":""}
+{"type":"summary","name":"../w","result":"passed","ms":<n>,"seed":"7","output":"1 test: 1 passed, 0 failed, 0 not run"}
+++ w/a.kz
+test "one" {
+    check File.EmbedText("data/in.txt") == "a\n"
+}
+++ w/project.kz
+embed "../other" as "data"
+- w/text/
+- w/text/b.kz
+//// A watch whose folder is deleted ends and says so, and a link to a folder is passed over (WatchTests)
+-- watch.sh
+# A watch in the folder `w`: `start WORDS` begins it, `saw FILE TEXT` shows the new lines of `out` or of `err` once one of them holds TEXT and waits a second, `quiet` says that a
+# second brings none, `stop` ends the watch by an interrupt, and `put FILE` saves a file in one step.
+cd w
+start() {
+    o=0
+    e=0
+    : > ../out
+    : > ../err
+    eval "exec env -u CI --default-signal=INT,QUIT $KURZ test --watch $*" > ../out 2> ../err &
+}
+
+saw() {
+    from=$o
+    [ $1 = out ] || from=$e
+    i=0
+    until tail -n +$((from + 1)) ../$1 | grep -q -- "$2"; do
+        i=$((i + 1))
+        if [ $i = 900 ]; then
+            echo "NO LINE WITH $2"
+            break
+        fi
+        sleep 0.1
+    done
+    n=$(wc -l < ../$1)
+    tail -n +$((from + 1)) ../$1 | head -n $((n - from))
+    [ $1 = out ] && o=$n || e=$n
+    sleep 1
+}
+
+quiet() {
+    sleep 1
+    [ $(wc -l < ../out) = $o ] && [ $(wc -l < ../err) = $e ] && echo "quiet"
+}
+
+put() {
+    cat > ../new
+    mv ../new $1
+}
+
+stop() {
+    kill -INT $!
+    wait $!
+    echo "ended with $?"
+    quiet
+}
+-- w/shop/a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- w/inner/data.txt
+1
+-- elsewhere/a.txt
+1
+-- deleted.sh
+. ./watch.sh
+start --seed 7 shop/a.kz
+saw out 'tests: '
+sleep 1
+rm -r shop
+[ "$1" = again ] && cp -r ../shop shop
+wait $!
+echo "ended with $?"
+cat ../err
+-- links.sh
+. ./watch.sh
+start --seed 7 a.kz
+saw out 'tests: '
+echo 2 > ../elsewhere/a.txt
+quiet
+sed 's/=> 1$/=> 2 - 1/' a.kz | put a.kz
+saw out 'tests: '
+sleep 1
+echo 2 > inner/data.txt
+saw out 'tests: '
+stop
+% cp -r w/shop shop
+$ sh "sh deleted.sh"
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+| ended with 1
+| error: watch (the folder cannot be watched)
+|   note: not found: shop
+|   help: run `kurz test` after each change; on Linux, fs.inotify.max_user_watches bounds how many folders can be watched
+++ err
+error: watch (the folder cannot be watched)
+  note: not found: shop
+  help: run `kurz test` after each change; on Linux, fs.inotify.max_user_watches bounds how many folders can be watched
+++ out
+test "one" ... ok
+test "two" ... ok
+2 tests: 2 passed, 0 failed, 0 not run
+- w/shop/a.kz
+- w/shop/
+% cp -r shop w/shop
+$ sh "sh deleted.sh again"
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+| ended with 1
+| error: watch (the folder cannot be watched)
+|   note: not found: shop
+|   help: run `kurz test` after each change; on Linux, fs.inotify.max_user_watches bounds how many folders can be watched
+% rm -r w/shop && cp shop/a.kz w/a.kz && ln -s ../elsewhere w/out && ln -s .. w/inner/up && ln -s ../../w w/inner/over && ln -s . w/inner/back
+$ sh "sh links.sh"
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+| quiet
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+| ended with 130
+| quiet
+++ elsewhere/a.txt
+2
+++ err
+++ out
+test "one" ... ok
+test "two" ... ok
+2 tests: 2 passed, 0 failed, 0 not run
+test "one" ... ok
+2 tests: 1 passed, 0 failed, 1 not run
+test "one" ... ok
+test "two" ... ok
+2 tests: 2 passed, 0 failed, 0 not run
+++ w/a.kz
+int One() => 2 - 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+++ w/inner/data.txt
+2
+//// The trace of a crash names the functions from the one that raised to main, innermost first, as the source writes them (TraceTests, ContractTests)
+-- down.kz
+int Down(int n) {
+    if n == 0 {
+        return 1 / n
+    }
+
+    return Down(n - 1) + 1
+}
+
+print(Down(3))
+-- names.kz
+T Pick<T>(T a, int d) {
+    print(10 / d)
+    return a
+}
+
+int Apply((int) => int f, int x) {
+    return f(x)
+}
+
+int Twice(int x) {
+    return Apply(y => Pick(y, 0), x)
+}
+
+print(Twice(5))
+-- pair.kz
+data Pair<A, B>(A First, List<B> Rest) {
+    pub B At(int i) => Rest[i]
+
+    pub B Later(int i) {
+        x = At(i)
+        return x
+    }
+}
+
+print(Pair(1, ["a"]).Later(3))
+-- box.kz
+class Box(List<int> xs) {
+    pub T At<T>(int i, T other) {
+        print(xs[i])
+        return other
+    }
+}
+
+data Pair<A, B>(A First, Box Rest) {
+    pub C Later<C>(C other) {
+        x = Rest.At(3, other)
+        return x
+    }
+}
+
+print(Pair<int, string>(1, Box([1])).Later(true))
+-- throw.kz
+void Fail(int n) {
+    if n == 0 {
+        throw "no more"
+    }
+
+    Fail(n - 1)
+}
+
+Fail(1)
+-- sort.kz
+mut xs = List<int>()
+xs.Add(1)
+xs.Add(0)
+xs.SortBy(x => 10 / x)
+-- requires.kz
+int First(List<int> xs) requires xs.Count > 0 => xs[0]
+
+print(First([7]))
+mut none = List<int>()
+print(First(none))
+print("after")
+$ kurz run down.kz
+! error: divide-by-zero at down.kz:3
+!   at Down in down.kz:3
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at main in down.kz:9
+? 1
+$ kurz run names.kz
+! error: divide-by-zero at names.kz:2
+!   at Pick<int> in names.kz:2
+!   at Twice.lambda in names.kz:11
+!   at Apply in names.kz:7
+!   at Twice in names.kz:11
+!   at main in names.kz:14
+? 1
+$ kurz run pair.kz
+! error: index-out-of-range at pair.kz:2
+!   at Pair<int, string>.At in pair.kz:2
+!   at Pair<int, string>.Later in pair.kz:5
+!   at main in pair.kz:10
+? 1
+$ kurz run box.kz
+! error: index-out-of-range at box.kz:3
+!   at Box.At<bool> in box.kz:3
+!   at Pair<int, string>.Later<bool> in box.kz:10
+!   at main in box.kz:15
+? 1
+$ kurz run throw.kz
+! error: thrown at throw.kz:3:
+! no more
+!   at Fail in throw.kz:3
+!   at Fail in throw.kz:6
+!   at main in throw.kz:9
+? 1
+$ kurz run sort.kz
+! error: divide-by-zero at sort.kz:4
+!   at main.lambda in sort.kz:4
+!   at main in sort.kz:4
+? 1
+$ kurz run requires.kz
+| 7
+! error: contract-failed at requires.kz:1:
+! requires of First: xs.Count > 0 (0 > 0)
+!   at First in requires.kz:1
+!   at main in requires.kz:5
+? 1
+//// KURZ_TRACE set to 0 switches the trace off, and every other value leaves it on (TraceTests)
+-- down.kz
+int Down(int n) {
+    if n == 0 {
+        return 1 / n
+    }
+
+    return Down(n - 1) + 1
+}
+
+print(Down(3))
+$ kurz build down.kz -o down
++ down
+$ KURZ_TRACE=0 sh ./down
+! error: divide-by-zero at down.kz:3
+? 1
+$ KURZ_TRACE= sh ./down
+! error: divide-by-zero at down.kz:3
+!   at Down in down.kz:3
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at main in down.kz:9
+? 1
+$ KURZ_TRACE=1 sh ./down
+! error: divide-by-zero at down.kz:3
+!   at Down in down.kz:3
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at main in down.kz:9
+? 1
+$ KURZ_TRACE=00 sh ./down
+! error: divide-by-zero at down.kz:3
+!   at Down in down.kz:3
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at Down in down.kz:6
+!   at main in down.kz:9
+? 1
+//// A trace is cut after a hundred frames with a line that counts the rest (TraceTests)
+-- deep.kz
+int Deep(int n) {
+    if n == 0 {
+        return 1 / n
+    }
+
+    return Deep(n - 1) + 1
+}
+
+depth = int.Parse(args[0]) else {
+    ParseError e => -1
+}
+print(Deep(depth))
+$ kurz build deep.kz -o deep
++ deep
+$ sh "./deep 149 2>&1 | uniq -c"
+|       1 error: divide-by-zero at deep.kz:3
+|       1   at Deep in deep.kz:3
+|      99   at Deep in deep.kz:6
+|       1   ... 51 more frames
+$ sh "./deep 99 2>&1 | uniq -c"
+|       1 error: divide-by-zero at deep.kz:3
+|       1   at Deep in deep.kz:3
+|      99   at Deep in deep.kz:6
+|       1   ... 1 more frame
+$ sh "./deep 98 2>&1 | uniq -c"
+|       1 error: divide-by-zero at deep.kz:3
+|       1   at Deep in deep.kz:3
+|      98   at Deep in deep.kz:6
+|       1   at main in deep.kz:12
+//// A release build names its frames, and with the line tables each inlined call is a frame of its own (TraceTests)
+-- twice.kz
+mut int z = 0
+int Half(int n) {
+    return 10 / n
+}
+
+int Twice(int n) {
+    return Half(n) * 2
+}
+
+print(Twice(z))
+$ kurz run --release twice.kz
+! error: divide-by-zero at twice.kz:3
+!   at main
+? 1
+$ kurz run --release --lines twice.kz
+! error: divide-by-zero at twice.kz:3
+!   at Half in twice.kz:3
+!   at Twice in twice.kz:7
+!   at main in twice.kz:10
+? 1
+//// A stack overflow writes the line of the call that did not fit and the trace from its frame, and in a release build without line tables a note (TraceTests)
+-- full.sh
+# The program's end, and its errors with equal lines once behind their count; the count of the frames past the cut differs from one machine to the next.
+"$@" > /dev/null 2> err
+echo "ended with $?"
+sed -E 's/^(  \.\.\. )[0-9]{4,}( more frames)$/\1thousands of\2/' err | uniq -c
+rm err
+-- down.kz
+int Down(int n) {
+    return Down(n + 1) + 1
+}
+
+print(Down(0))
+-- printed.kz
+int Down(int n) {
+    int r = Down(n + 1)
+    print(r)
+    return r
+}
+
+print(Down(0))
+$ kurz build down.kz -o down
++ down
+$ sh "sh full.sh ./down"
+| ended with 1
+|       1 error: stack-overflow at down.kz:2
+|     100   at Down in down.kz:2
+|       1   ... thousands of more frames
+$ KURZ_TRACE=0 sh "sh full.sh ./down"
+| ended with 1
+|       1 error: stack-overflow at down.kz:2
+$ kurz build --release printed.kz -o printed
++ printed
+$ sh "sh full.sh ./printed"
+| ended with 1
+|       1 error: stack-overflow (no line tables: build with --lines)
+|     100   at Down
+|       1   ... thousands of more frames
+$ kurz build --release --lines printed.kz -o lined
++ lined
+$ sh "sh full.sh ./lined"
+| ended with 1
+|       1 error: stack-overflow at printed.kz:2
+|     100   at Down in printed.kz:2
+|       1   ... thousands of more frames
+//// A stack overflow inside the library takes the place of the innermost frame outside the runtime, or of the runtime where the code had entered its scheduler (TraceTests)
+-- down.kz
+void Down(int n) {
+    print(n)
+    Down(n + 1)
+}
+
+Down(0)
+-- inside.sh
+# The frames in front of the first one of the program are the library's, and the error stands at the place of the innermost, or at a line of the runtime's common file where the
+# fault came inside an entry into the scheduler (O11), which the size of the frames decides.
+./down > /dev/null 2> err
+echo "ended with $?"
+sed '1d;/ in down.kz:/q' err | grep -v ' in std/[^ ]*[.]kz:[0-9]*$'
+grep -A 1 -m 1 ' in down.kz:' err
+place=$(sed -n '1s/^error: stack-overflow at //p' err)
+case "$place" in
+    "$(sed -n '2s/.* in //p' err)" | runtime/common/runtime.kz:[0-9]*) echo "at one of the two" ;;
+    *) echo "at $place" ;;
+esac
+rm err
+$ kurz build down.kz -o down
++ down
+$ sh "sh inside.sh"
+| ended with 1
+|   at Down in down.kz:2
+|   at Down in down.kz:2
+|   at Down in down.kz:3
+| at one of the two
+//// An error line with its text, and each frame of a trace, is one write (TraceTests)
+-- written.py
+# The writes of a program on its standard error, which a socket of packets keeps apart: how many are equal in a row, how long one is, and how it starts.
+import itertools, re, socket, subprocess, sys
+ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+program = subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=theirs.fileno())
+theirs.close()
+said = [re.sub(r"\d{4,} more", "thousands of more", x.decode()) for x in iter(lambda: ours.recv(65536), b"")]
+for text, same in itertools.groupby(said):
+    print(len(list(same)), len(text), repr(text if len(text) < 80 else text[:36] + "..." + text[-8:]))
+program.wait()
+-- thrown.sh
+# A program that throws a text of so many bytes.
+mkdir -p "t$1"
+printf 'throw "%s"\n' "$(printf "%0$1d" 0)" > "t$1/p.kz"
+eval "$KURZ build t$1/p.kz -o t$1/p" && python3 -I written.py "t$1/p"
+rm -r "t$1"
+-- down.kz
+int Down(int n) {
+    if n == 0 {
+        return 1 / n
+    }
+
+    return Down(n - 1) + 1
+}
+
+print(Down(3))
+-- bound.kz
+n = 0
+print(TextBuilder(n - 5).Bytes.Count)
+-- inside.kz
+print("é".Substring(1, 1))
+-- full.kz
+int Down(int n) {
+    return Down(n + 1) + 1
+}
+
+print(Down(0))
+$ sh "for p in down bound inside full; do $KURZ build $p.kz -o $p && python3 -I written.py ./$p && rm $p; done"
+| 1 35 'error: divide-by-zero at down.kz:3\n'
+| 1 23 '  at Down in down.kz:3\n'
+| 3 23 '  at Down in down.kz:6\n'
+| 1 23 '  at main in down.kz:9\n'
+| 1 65 'error: index-out-of-range at bound.kz:2:\ncapacity -5 is negative\n'
+| 1 24 '  at main in bound.kz:2\n'
+| 1 71 'error: not-char-boundary at inside.kz:1:\nbyte 1 is inside a code point\n'
+| 1 25 '  at main in inside.kz:1\n'
+| 1 35 'error: stack-overflow at full.kz:2\n'
+| 100 23 '  at Down in full.kz:2\n'
+| 1 31 '  ... thousands of more frames\n'
+$ sh "for n in 7 476 477 481 503 504 505; do sh thrown.sh $n; done"
+| 1 36 'error: thrown at t7/p.kz:1:\n0000000\n'
+| 1 23 '  at main in t7/p.kz:1\n'
+| 1 30 'error: thrown at t476/p.kz:1:\n'
+| 1 477 '000000000000000000000000000000000000...0000000\n'
+| 1 25 '  at main in t476/p.kz:1\n'
+| 1 30 'error: thrown at t477/p.kz:1:\n'
+| 1 478 '000000000000000000000000000000000000...0000000\n'
+| 1 25 '  at main in t477/p.kz:1\n'
+| 1 30 'error: thrown at t481/p.kz:1:\n'
+| 1 482 '000000000000000000000000000000000000...0000000\n'
+| 1 25 '  at main in t481/p.kz:1\n'
+| 1 30 'error: thrown at t503/p.kz:1:\n'
+| 1 504 '000000000000000000000000000000000000...0000000\n'
+| 1 25 '  at main in t503/p.kz:1\n'
+| 1 30 'error: thrown at t504/p.kz:1:\n'
+| 1 504 '000000000000000000000000000000000000...00000000'
+| 1 1 '\n'
+| 1 25 '  at main in t504/p.kz:1\n'
+| 1 30 'error: thrown at t505/p.kz:1:\n'
+| 1 505 '000000000000000000000000000000000000...00000000'
+| 1 1 '\n'
+| 1 25 '  at main in t505/p.kz:1\n'
+//// A frame whose function the file does not name is written with its address, and one without line tables with its name (TraceTests)
+-- down.kz
+int Down(int n) {
+    if n == 0 {
+        return 1 / n
+    }
+
+    return Down(n - 1) + 1
+}
+
+print(Down(3))
+$ kurz build down.kz -o down
++ down
+$ sh "strip -o nameless down && ./nameless 2> err; sed -E 's/0x[0-9a-f]+/<address>/' err | sort -u; [ $(wc -l < err) -gt 6 ] && echo 'six frames and more'; rm err nameless"
+|   at <unknown> (<address>)
+| error: divide-by-zero at down.kz:3
+| six frames and more
+$ sh "objcopy --rename-section .debug_line=.other_line down lineless && ./lineless; rm lineless"
+! error: divide-by-zero at down.kz:3
+!   at Down
+!   at Down
+!   at Down
+!   at Down
+!   at main
+//// A print that the system refuses writes the trace from the frame of the print (TraceTests)
+-- say.kz
+void Say(int n) {
+    print(n)
+}
+
+mut i = 0
+while i < 100000000 {
+    Say(i)
+    i = i + 1
+}
+$ kurz build say.kz -o say
++ say
+$ sh "{ ./say 2> err; echo $? > code; } | true; cat err code; rm err code"
+| error: print-failed at say.kz:2
+|   at Say in say.kz:2
+|   at main in say.kz:7
+| 1
+//// A print that the system refused lets go of its stream, so that the print after it is refused at its own line (ActorTests)
+-- again.kz
+actor Printer {
+    pub void Spam() {
+        mut i = 0
+        while i < 100000000 {
+            print("line")
+            i = i + 1
+        }
+    }
+
+    pub int Count() => 3
+}
+
+p = spawn Printer()
+send p.Spam()
+eprint(p.Count())
+print("again")
+$ kurz build again.kz -o again
++ again
+$ KURZ_TRACE=0 KURZ_THREADS=1 sh "{ ./again 2> err; echo $? > code; } | true; cat err code; rm err code"
+| <time> Error Printer{chain=<id>}: Kurz.Actor: Printer#1 crashed: print-failed at again.kz:5
+| 3
+| error: print-failed at again.kz:16
+| 1
+//// A print that the system refuses inside a message restarts the actor, and the caller that waits for it gets callee-crashed (ActorTests)
+-- spam.kz
+actor Printer {
+    mut int calls = 0
+
+    pub int Spam() {
+        calls = calls + 1
+        mut i = 0
+        while i < 100000000 {
+            print("line")
+            i = i + 1
+        }
+
+        return i
+    }
+
+    pub int Count() {
+        calls = calls + 1
+        return calls
+    }
+}
+
+actor Caller(Printer To) {
+    pub void Ask() {
+        eprint(To.Spam())
+    }
+
+    pub int Ping() => 7
+}
+
+p = spawn Printer()
+c = spawn Caller(p)
+send c.Ask()
+eprint(c.Ping())
+eprint(p.Count())
+$ kurz build spam.kz -o spam
++ spam
+$ KURZ_TRACE=0 KURZ_THREADS=1 sh "{ ./spam 2> err; echo $? > code; } | true; cat err code; rm err code"
+| <time> Error Printer{chain=<id>}: Kurz.Actor: Printer#1 crashed: print-failed at spam.kz:8
+| <time> Error Caller{chain=<id>}: Kurz.Actor: Caller#2 crashed: callee-crashed at spam.kz:23
+| 7
+| 1
+| 0
+//// What a supervisor passes up to the top-level code ends the process with the child's error and the trace of the stack that it raised on (ActorTests)
+-- root.kz
+actor Calc {
+    pub int Div(int n) => 10 / n
+}
+
+c = spawn Calc()
+print(c.Div(2))
+print(c.Div(0))
+print("after")
+-- word.kz
+actor Worker {
+    pub void Fail() {
+        throw "worker fails"
+    }
+
+    pub int Ping() => 1
+}
+
+w = spawn Worker() on crash escalate
+print(w.Ping())
+send w.Fail()
+print(w.Ping())
+-- block.kz
+actor Worker {
+    pub void Fail() {
+        throw "worker fails"
+    }
+
+    pub int Ping() => 1
+}
+
+w = spawn Worker() on crash (c) {
+    print("deciding")
+    escalate
+}
+print(w.Ping())
+send w.Fail()
+print(w.Ping())
+$ KURZ_THREADS=1 kurz run root.kz
+| 5
+! <time> Error Calc{chain=<id>}: Kurz.Actor: Calc#1 crashed: divide-by-zero at root.kz:2
+! error: callee-crashed at root.kz:7
+!   at main in root.kz:7
+? 1
+$ KURZ_THREADS=1 kurz run word.kz
+| 1
+! error: thrown at word.kz:3:
+! worker fails
+!   at Worker.Fail in word.kz:3
+? 1
+$ KURZ_THREADS=1 kurz run block.kz
+| 1
+| deciding
+! error: thrown at block.kz:3:
+! worker fails
+!   at Worker.Fail in block.kz:3
+? 1
+//// An overflow that a supervisor passes up has the trace of the child's stack under a policy's word, and the top-level code's behind a block (ActorTests)
+-- word.kz
+actor Deep {
+    int Down(int n) => Down(n) + 1
+
+    pub void Go() {
+        print(Down(0))
+    }
+}
+
+d = spawn Deep() on crash escalate
+d.Go()
+-- block.kz
+actor Deep {
+    int Down(int n) => Down(n) + 1
+
+    pub void Go() {
+        print(Down(0))
+    }
+
+    pub int Ping() => 1
+}
+
+d = spawn Deep() on crash (c) {
+    match c.Reason {
+        RuntimeError e => print("{e.Kind} {c.Place.Line}")
+    }
+
+    escalate
+}
+send d.Go()
+print(d.Ping())
+-- blocks.kz
+actor Deep {
+    int Down(int n) => Down(n) + 1
+
+    pub void Go() {
+        print(Down(0))
+    }
+}
+
+actor Boss {
+    pub void Go() {
+        d = spawn Deep() on crash (c) {
+            escalate
+        }
+        send d.Go()
+    }
+}
+
+b = spawn Boss() on crash (c) {
+    escalate
+}
+send b.Go()
+Environment.Sleep(5s)
+print("after")
+$ kurz build word.kz -o word
++ word
+$ KURZ_THREADS=1 sh "./word 2>&1 | sed -E 's/[0-9]{4,} more/thousands of more/' | uniq -c"
+|       1 error: stack-overflow at word.kz:2
+|     100   at Deep.Down in word.kz:2
+|       1   ... thousands of more frames
+$ KURZ_THREADS=1 kurz run block.kz
+| StackOverflow 0
+! error: stack-overflow at block.kz:2
+!   at main in block.kz:19
+? 1
+$ KURZ_THREADS=1 kurz run blocks.kz
+! error: stack-overflow at blocks.kz:2
+!   at main in blocks.kz:22
+? 1
+//// A keyword of one file is used in another, whose line an error inside its expansion names (FolderTests)
+-- declared/project.kz
+allow keywords
+-- declared/main.kz
+
+
+
+
+refuse "b"
+-- declared/words.kz
+keyword refuse <string text> {
+    throw "{text}{nowhere}"
+}
+-- used/project.kz
+allow keywords
+-- used/main.kz
+
+
+
+
+refuse "b"
+-- used/words.kz
+keyword refuse <string text> {
+    throw text
+}
+-- entry/project.kz
+allow keywords
+-- entry/a.kz
+List<int> xs
+
+keyword one into xs {
+    1
+}
+-- entry/b.kz
+one
+-- entry/c.kz
+print(xs.Count)
+$ kurz run declared
+! declared/words.kz:2: unknown-name: no `nowhere` is visible here (V10)
+? 1
+$ KURZ_TRACE=0 kurz run used
+! error: thrown at used/main.kz:5:
+! b
+? 1
+$ kurz run entry
+| 1
+//// A name that a file does not see says why: names of a `use`, and bare names (FolderTests)
+-- shop/project.kz
+-- shop/text/words.kz
+pub data Word(string Text)
+
+// the folder's own, beside the other's
+string Mark() => "!"
+
+pub string Trim(string s) => "{s.Trim()}{Mark()}"
+data Kept(int N)
+
+pub Kept Fresh() => Kept(1)
+
+pub List<Kept> All() => [Kept(1)]
+
+pub class Holder() {
+    internal int Inner => 1
+}
+
+pub int Twice(int n) => Twice(n, 2)
+
+int Twice(int n, int by_) => n * by_
+-- shop/a/text/words.kz
+pub data Word(int N)
+-- shop/a/Path/one.kz
+pub int One() => 1
+-- mains/01.kz
+use nowhere
+-- mains/02.kz
+use text
+use a/text
+-- mains/03.kz
+use text as t
+use a/text as t
+-- mains/04.kz
+use text as Own
+int Own() => 1
+-- mains/05.kz
+use text as File
+print(File.Exists("x"))
+-- mains/06.kz
+use text as List
+print(List.Trim(""))
+-- mains/07.kz
+use a/Path
+print(1)
+-- mains/08.kz
+use text as t
+print(text.Trim(""))
+-- mains/09.kz
+use text
+print(Trim(""))
+-- mains/10.kz
+print(Word(""))
+-- mains/11.kz
+use text
+use a/text as t
+print(Word(""))
+-- mains/12.kz
+use text
+use a/text as t
+mut Word? kept = null
+print(kept == null)
+-- mains/13.kz
+use text
+mut Kept? kept = null
+print(kept == null)
+-- mains/14.kz
+use text
+mut text = 1
+print(text)
+$ sh "for f in mains/*.kz; do cp $f shop/main.kz; echo \"# $f\"; $KURZ run shop 2>&1; done"
+| # mains/01.kz
+| shop/main.kz:1: unknown-name: the project has no folder `nowhere` with a file of its own: a `use` names one by its path from the folder of `project.kz` (F10, V10)
+| # mains/02.kz
+| shop/main.kz:2: redeclared: `text` is `text` already, by the `use` at line 1 of shop/main.kz: write `use a/text as ...` (F10, V9)
+| # mains/03.kz
+| shop/main.kz:2: redeclared: `t` is `text` already, by the `use` at line 1 of shop/main.kz: write `use a/text as ...` (F10, V9)
+| # mains/04.kz
+| shop/main.kz:1: redeclared: `Own` is a function at line 2 of shop/main.kz already: write `use text as ...` (F10, V9)
+| # mains/05.kz
+| shop/main.kz:1: redeclared: `File` is a name that every file sees: write `use text as ...` (F10, V9)
+| # mains/06.kz
+| shop/main.kz:1: redeclared: `List` is a name that every file sees: write `use text as ...` (F10, V9)
+| # mains/07.kz
+| shop/main.kz:1: redeclared: `Path` is a name that every file sees: write `use a/Path as ...` (F10, V9)
+| # mains/08.kz
+| shop/main.kz:2: unknown-name: no `text` is visible here (V10)
+| # mains/09.kz
+| shop/main.kz:2: unknown-name: `Trim` is a function of the folder `text`: write `text.Trim` (F10, V10)
+| # mains/10.kz
+| shop/main.kz:1: unknown-name: no `Word` is visible here (V10)
+| # mains/11.kz
+| shop/main.kz:3: ambiguous-name: `Word` is a type of `text` and of `a/text`: write `text.Word` or `t.Word` (F10)
+| # mains/12.kz
+| shop/main.kz:3: ambiguous-name: `Word` is a type of `text` and of `a/text`: write `text.Word` or `t.Word` (F10)
+| # mains/13.kz
+| shop/main.kz:2: not-visible: `Kept` is for the files of the folder `text` alone: write `pub` before it, or do without it (F9, F10)
+| # mains/14.kz
+| shop/main.kz:2: redeclared: `text` is the folder `text`, which the file uses: give one of the two another name (F10, V9)
+? 1
+++ shop/main.kz
+use text
+mut text = 1
+print(text)
+//// A name that a file does not see says why: names of a folder in use, and what a folder keeps to itself (FolderTests)
+-- shop/project.kz
+-- shop/text/words.kz
+pub data Word(string Text)
+
+// the folder's own, beside the other's
+string Mark() => "!"
+
+pub string Trim(string s) => "{s.Trim()}{Mark()}"
+data Kept(int N)
+
+pub Kept Fresh() => Kept(1)
+
+pub List<Kept> All() => [Kept(1)]
+
+pub class Holder() {
+    internal int Inner => 1
+}
+
+pub int Twice(int n) => Twice(n, 2)
+
+int Twice(int n, int by_) => n * by_
+-- mains/15.kz
+use text
+print(text.Nothing())
+-- mains/16.kz
+use text
+text.Trim x = 1
+-- mains/17.kz
+use text
+text = 1
+print(text)
+-- mains/18.kz
+use text
+Word = 1
+print(Word)
+-- mains/20.kz
+use text
+print(spawn text.Word(""))
+-- mains/21.kz
+use text
+print(text.Mark())
+-- mains/22.kz
+use text
+print(text.Kept(1))
+-- mains/23.kz
+use text
+print(Kept(1))
+-- mains/24.kz
+use text
+k = text.Fresh()
+-- mains/25.kz
+use text
+print(text.All().Count)
+-- mains/26.kz
+use text
+int Reads<T>() {
+    match T.Kind {
+        TypeKind.Data => return 1
+        else => return text.All().Count
+    }
+}
+print(Reads<int>())
+-- mains/27.kz
+use text
+print(text.Holder().Inner)
+-- mains/28.kz
+use text
+class Own : text.Holder {
+    pub int Two() => Inner
+}
+-- mains/29.kz
+use text
+print(text.Twice(1, 2))
+$ sh "for f in mains/*.kz; do cp $f shop/main.kz; echo \"# $f\"; $KURZ run shop 2>&1; done"
+| # mains/15.kz
+| shop/main.kz:2: unknown-name: the folder `text` has no declaration `Nothing` (F10, V10)
+| # mains/16.kz
+| shop/main.kz:2: unknown-name: the folder `text` has no type `Trim` (F10, V10)
+| # mains/17.kz
+| shop/main.kz:2: redeclared: `text` is the folder `text`, which the file uses: give one of the two another name (F10, V9)
+| # mains/18.kz
+| shop/main.kz:2: redeclared: `Word` is a type of the folder `text`, which the file uses: give the variable another name (F10, V9)
+| # mains/20.kz
+| shop/main.kz:2: type-mismatch: `Word` is no actor, and `spawn` makes an actor (U2, U14)
+| # mains/21.kz
+| shop/main.kz:2: not-visible: `Mark` is for the files of the folder `text` alone: write `pub` before it, or do without it (F9, F10)
+| # mains/22.kz
+| shop/main.kz:2: not-visible: `Kept` is for the files of the folder `text` alone: write `pub` before it, or do without it (F9, F10)
+| # mains/23.kz
+| shop/main.kz:2: not-visible: `Kept` is for the files of the folder `text` alone: write `pub` before it, or do without it (F9, F10)
+| # mains/24.kz
+| shop/main.kz:2: not-visible: a `Kept` is for the files of the folder `text` alone, and `Fresh` gives one (F9, F10)
+| # mains/25.kz
+| shop/main.kz:2: not-visible: a `Kept` is for the files of the folder `text` alone, and `All` gives one (F9, F10)
+| # mains/26.kz
+| shop/main.kz:5: not-visible: a `Kept` is for the files of the folder `text` alone, and `All` gives one (F9, F10)
+| # mains/27.kz
+| shop/main.kz:2: not-visible: `Inner` of `Holder` is `internal` to the folder that declares its class: a property is visible outside that folder with `pub` (F9)
+| # mains/28.kz
+| shop/main.kz:3: not-visible: `Inner` of `Holder` is `internal` to the folder that declares its class: a property is visible outside that folder with `pub` (F9)
+| # mains/29.kz
+| shop/main.kz:2: argument-mismatch: the call passes 2 arguments to 1 parameter (D11)
+? 1
+++ shop/main.kz
+use text
+print(text.Twice(1, 2))
+//// The text of a const assert keeps the character that joins a folder and a name (FolderTests)
+-- shop/project.kz
+-- shop/text/words.kz
+pub data Word(string Text)
+-- mains/escape.kz
+use text
+const assert(1 == 2, "x\u00011_b end")
+-- mains/string.kz
+use text
+const assert(1 == 2, "x{"\u0001"}1_b end")
+-- mains/char.kz
+use text
+const assert(1 == 2, "x{'\u0001'}1_b end")
+-- mains/type.kz
+use text
+void Kept<T>(T of) {
+    const assert(1 == 2, "{T} a\u0001b")
+}
+Kept(text.Word(""))
+$ sh "for f in mains/*.kz; do cp $f shop/main.kz; echo \"# $f\"; $KURZ run shop 2>&1; done"
+| # mains/char.kz
+| shop/main.kz:2: const-assert-failed: x\u00011_b end (T37)
+| # mains/escape.kz
+| shop/main.kz:2: const-assert-failed: x\u00011_b end (T37)
+| # mains/string.kz
+| shop/main.kz:2: const-assert-failed: x\u00011_b end (T37)
+| # mains/type.kz
+| shop/main.kz:5: const-assert-failed: `Kept<Word>`: Word a\u0001b (the `const assert` in `Kept`, T37)
+? 1
+++ shop/main.kz
+use text
+void Kept<T>(T of) {
+    const assert(1 == 2, "{T} a\u0001b")
+}
+Kept(text.Word(""))
+//// The name of a folder outside is given once and hides nothing (EmbedTests)
+-- pages/a.html
+page
+-- pages/css/b.css
+b {}
+-- twice/project.kz
+embed "../pages" as "web"
+embed "../pages/css" as "web"
+-- twice/main.kz
+print(1)
+-- hides/project.kz
+embed "../pages" as "web"
+-- hides/main.kz
+print(File.EmbedText("web/none.html"))
+-- hides/inner/a.kz
+int One() => File.Embed("web/a.html").Count
+-- hides/inner/web/a.html
+x
+$ kurz run twice
+! twice/project.kz:2: not-embedded: `../pages/css` is not taken in: a line above it gives the name `web` (S43)
+? 1
+$ kurz run hides
+! hides/inner/a.kz:1: not-embedded: `web/a.html` is not taken in: `web` stands in the folder of this file, and a line of `project.kz` gives a folder outside that name (S43)
+! hides/main.kz:1: not-embedded: `web/none.html` is not taken in: `web` holds no `none.html` (S43)
+? 1
+//// An interrupt of a sweep over the seeds ends it with the counts of what ended (SeedSweepTests)
+-- a.kz
+test "quick" {
+    check true
+}
+
+test "slow" {
+    File.WriteAll("started", "x".Bytes) else {
+        IoError e => return
+    }
+    Environment.Sleep(50s)
+}
+$ sh "(while [ ! -e started ]; do sleep 0.1; done; kill -INT $$) & exec $KURZ test --seed 5 --jobs 1 --seeds 2 a.kz"
+| test "quick" ... ok (2 seeds)
+| 2 tests: 1 passed, 0 failed, 1 not run
+? 130
+++ started
+x
+\
+//// An interrupt while a value for the run is computed blames no value (SeedSweepTests)
+-- a.kz
+data Waits(int Of)
+
+Waits Waited() {
+    eprint("computing")
+    File.WriteAll("started", "x".Bytes) else {
+        IoError e => return Waits(0)
+    }
+    Environment.Sleep(50s)
+    return Waits(1)
+}
+
+per run Waits Slow = Waited()
+
+test "one" {
+    check Slow.Of == 1
+}
+$ sh "(while [ ! -e started ]; do sleep 0.1; done; kill -INT $$) & exec $KURZ test --seed 5 --jobs 1 --seeds 2 a.kz"
+| 1 test: 0 passed, 0 failed, 1 not run
+! computing
+? 130
+++ started
+x
+\
+//// The count of the processors is read anew where the affinity of a running program changes (ThreadsTests)
+-- core.sh
+# The lowest processor that this process may use, which a container need not give as 0.
+CORE=$(sed -n 's/^Cpus_allowed_list:[^0-9]*\([0-9]*\).*/\1/p' /proc/self/status) ./a
+-- a.kz
+before = Environment.ProcessorCount
+core = Environment.Variable("CORE") else {
+    EnvError => "none"
+}
+match Command.New("sh").Args(["-c", "taskset -cp {core} $PPID"]).Output() {
+    ProcessOutput => print("set")
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+print(before >= 1)
+print(Environment.ProcessorCount)
+$ kurz build a.kz -o a
++ a
+$ sh "sh core.sh"
+| set
+| true
+| 1
+//// An object of the runtime that has no place or does not build is refused as a build's output is, and a text with no place leaves no object (CommandTests)
+-- empty/
+$ kurz runtime-ir -o rt.ll --object empty
+! error: the output is a directory
+!   note: empty is a directory
+!   help: name a file with --object
+? 1
+$ kurz runtime-ir -o rt.ll --object rt.ll
+! error: the object would be written over by the IR
+!   note: both are rt.ll
+!   help: name another file with --object
+? 1
+$ kurz runtime-ir -o rt.ll --object missing/rt.o
+! error: the output's directory does not exist
+!   note: <root>/missing is not there
+!   help: name a file in a directory that exists with --object
+? 1
+$ sh "$KURZ runtime-ir -o rt.ll --object rt.o && [ \"$(sed -n 5p rt.ll)\" = \"; object: $(sha256sum rt.o | cut -d ' ' -f 1) rt.o\" ] && sed -n '1p;3p' rt.ll; rm rt.ll rt.o"
+//// Top-level code in a second file is an error there, and declarations are none (FolderTests)
+-- code/project.kz
+// one program
+-- code/a.kz
+print(1)
+-- code/b.kz
+int Two() => 2
+
+print(Two())
+print(3)
+-- code/c.kz
+x = 1
+print(x)
+-- cut/project.kz
+// one program
+-- cut/a.kz
+print(1)
+-- cut/b.kz
+
+print(2)
+-- cut/c.kz
+int F( {
+-- declared/project.kz
+allow raw
+allow native
+-- declared/a.kz
+data D(int X)
+static mut count = 0
+test "t" {
+    check true
+}
+cache users<int, int> for 1min
+extern "C" {
+    int abs(int value)
+}
+const assert(1 == 1, "one")
+-- declared/b.kz
+print(D(1).X)
+$ kurz run code
+! code/b.kz:3: second-top-level: the program starts at line 1 of code/a.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)
+! code/c.kz:1: second-top-level: the program starts at line 1 of code/a.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)
+? 1
+$ kurz run cut
+! cut/c.kz:1: syntax: expected a type, found `{`
+? 1
+$ kurz run declared
+| 1
+//// An error stands in its file, and a line that its text names carries the file (FolderTests)
+-- names/project.kz
+// one program
+-- names/a.kz
+test "one" {
+}
+int F() => "x"
+-- names/b.kz
+
+
+test "two" {
+}
+int G() => "y"
+-- twice/project.kz
+// one program
+-- twice/a.kz
+test "one" {
+}
+-- twice/b.kz
+
+test "one" {
+}
+-- library.sh
+# What the build of a folder says, without the numbers of the library's lines.
+eval "$KURZ run $1" 2>&1 | sed -E 's/(std.kz:)[0-9]+/\1N/g; s/line [0-9]+ of std/line N of std/g'
+-- serve/project.kz
+// one program
+-- serve/a.kz
+int One() => 1
+-- serve/b.kz
+
+HttpServer.Serve(1)
+-- hidden/project.kz
+// one program
+-- hidden/a.kz
+int One() => 1
+-- hidden/b.kz
+
+m = Match("a", 0, 1, List<int>(), List<string>())
+-- own/project.kz
+// one program
+-- own/a.kz
+int F(int a) => a
+int F(int a, int b) => a + b
+-- own/b.kz
+
+print(F("x"))
+-- bracket/project.kz
+// one program
+-- bracket/a.kz
+int F() => (1 +
+-- bracket/b.kz
+int G() => 2
+-- brace/project.kz
+// one program
+-- brace/a.kz
+int F() {
+    return 1
+-- brace/b.kz
+print(1)
+$ kurz run names
+! names/a.kz:3: type-mismatch: the body is a `string` where the result is an `int` (F2, T1)
+! names/b.kz:5: type-mismatch: the body is a `string` where the result is an `int` (F2, T1)
+? 1
+$ kurz run twice
+! twice/b.kz:2: syntax: a second test named "one", whose first stands at line 1 of twice/a.kz: a test's name is its own (Y1)
+? 1
+$ sh "sh library.sh serve"
+| serve/b.kz:2: argument-mismatch: the call fits none of the functions named `Serve` (F13):
+|   `void | IoError Serve(TcpListener listener, (HttpRequest) => HttpResponse handler)` at line N of std/std.kz: the parameter `handler` gets no argument and has no default (D11)
+|   `void | IoError Serve(TcpListener listener, (HttpRequest) => HttpResponse handler, HttpLimits limits)` at line N of std/std.kz: the parameter `handler` gets no argument and has no default (D11)
+$ sh "sh library.sh hidden"
+| hidden/b.kz:2: not-visible: the constructor of `Match` at line N of std/std.kz is private to its class: a constructor is visible outside it with `pub` (F9, K14)
+$ kurz run own
+! own/b.kz:2: argument-mismatch: the call fits none of the functions named `F` (F13):
+!   `int F(int a)` at line 1 of own/a.kz: argument 1 is a `string`, the literal's own type for the pick (F14), where an `int` is required: a value of another type (T1)
+!   `int F(int a, int b)` at line 2 of own/a.kz: the parameter `b` gets no argument and has no default (D11)
+? 1
+$ kurz run bracket
+! bracket/a.kz:1: syntax: expected an expression, found end of file
+? 1
+$ kurz run brace
+! brace/a.kz:2: syntax: expected `}`, found end of file
+? 1
+//// A build for a CPU reads at its start each set of that CPU, of a leaf or a subleaf that the CPU of the start has, with the state that the system saves (IntrinsicTests)
+-- a.kz
+print("first")
+-- b.kz
+print("{X86.Ssse3.IsSupported} {X86.Sse41.IsSupported} {X86.Aes.IsSupported} {X86.Pclmulqdq.IsSupported} {X86.Sha.IsSupported}")
+-- made/clang-23
+#!/bin/sh
+# clang, for which the CPU `every` has each set in the file `sets`; the programs it builds ask the functions of `cpu.ll` instead of the CPU, as $MADE changes them
+here=$(dirname "$0")
+every=
+for word; do
+    shift
+    [ "$word" = -march=every ] && every=1 && word=-march=x86-64
+    set -- "$@" "$word"
+done
+case "$*" in
+*"-E -dM"*)
+    "$here/real/clang-23" "$@" || exit
+    [ -z "$every" ] || sed 's/.*/#define & 1/' "$here/sets"
+    ;;
+*"-x ir -"*)
+    ir=$(mktemp)
+    sed 's/asm "cpuid", "={ax},={bx},={cx},={dx},{ax},{cx}"/@made.cpuid/; s/asm "xgetbv", "={ax},={dx},{cx}"/@made.xgetbv/' > "$ir"
+    { cat "$ir"; ! grep -q '@made[.]' "$ir" || sed -f "$here/${MADE:-as-it-is}.sed" "$here/cpu.ll"; } | "$here/real/clang-23" "$@"
+    code=$?
+    rm "$ir"
+    exit $code
+    ;;
+*)
+    exec "$here/real/clang-23" "$@"
+    ;;
+esac
+-- made/cpu.ll
+define internal { i32, i32, i32, i32 } @made.cpuid(i32 %leaf, i32 %sub) {
+  %wide = zext i32 %leaf to i64
+  %high = mul i64 %wide, 65536
+  %low = zext i32 %sub to i64
+  %asked = add i64 %high, %low
+  switch i64 %asked, label %none [
+    i64 0, label %leaf.0.0
+    i64 65536, label %leaf.1.0
+    i64 458752, label %leaf.7.0
+    i64 458753, label %leaf.7.1
+    i64 2359296, label %leaf.24.0
+    i64 140737488355328, label %leaf.80000000.0
+    i64 140737488420864, label %leaf.80000001.0
+  ]
+none:
+  ret { i32, i32, i32, i32 } { i32 -1, i32 -1, i32 -1, i32 -1 }
+leaf.0.0:
+  ret { i32, i32, i32, i32 } { i32 36, i32 0, i32 0, i32 0 }
+leaf.1.0:
+  ret { i32, i32, i32, i32 } { i32 0, i32 0, i32 1054355971, i32 0 }
+leaf.7.0:
+  ret { i32, i32, i32, i32 } { i32 1, i32 296, i32 0, i32 0 }
+leaf.7.1:
+  ret { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 540672 }
+leaf.24.0:
+  ret { i32, i32, i32, i32 } { i32 0, i32 1, i32 0, i32 0 }
+leaf.80000000.0:
+  ret { i32, i32, i32, i32 } { i32 -2147483647, i32 0, i32 0, i32 0 }
+leaf.80000001.0:
+  ret { i32, i32, i32, i32 } { i32 0, i32 0, i32 33, i32 0 }
+}
+define internal { i32, i32 } @made.xgetbv(i32 %which) {
+  ret { i32, i32 } { i32 7, i32 0 }
+}
+declare void @llvm.trap()
+-- made/as-it-is.sed
+-- made/top-leaf-1.sed
+s/i32 36, i32 0, i32 0, i32 0/i32 1, i32 0, i32 0, i32 0/
+/i64 458752, label/d
+-- made/no-subleaf-1.sed
+s/i32 1, i32 296, i32 0, i32 0/i32 0, i32 296, i32 0, i32 0/
+/i64 458753, label/d
+-- made/no-avx-state.sed
+s/i32 7, i32 0 }/i32 3, i32 0 }/
+-- made/no-osxsave.sed
+s/i32 1054355971,/i32 920138243,/
+s/  ret { i32, i32 } .*/  call void @llvm.trap()\n  unreachable/
+-- made/sets
+__SSE3__
+__PCLMUL__
+__SSSE3__
+__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16
+__SSE4_1__
+__SSE4_2__
+__CRC32__
+__MOVBE__
+__POPCNT__
+__AES__
+__RDRND__
+__AVX__
+__FMA__
+__XSAVE__
+__F16C__
+__LAHF_SAHF__
+__LZCNT__
+__SSE4A__
+__PRFCHW__
+__XOP__
+__LWP__
+__FMA4__
+__TBM__
+__MWAITX__
+__CLZERO__
+__RDPRU__
+__WBNOINVD__
+__PREFETCHI__
+__AVX512BMM__
+__FSGSBASE__
+__SGX__
+__BMI__
+__AVX2__
+__BMI2__
+__INVPCID__
+__RTM__
+__AVX512F__
+__AVX512DQ__
+__RDSEED__
+__ADX__
+__AVX512IFMA__
+__CLFLUSHOPT__
+__CLWB__
+__AVX512CD__
+__SHA__
+__AVX512BW__
+__AVX512VL__
+__AVX512VBMI__
+__PKU__
+__WAITPKG__
+__AVX512VBMI2__
+__SHSTK__
+__GFNI__
+__VAES__
+__VPCLMULQDQ__
+__AVX512VNNI__
+__AVX512BITALG__
+__AVX512VPOPCNTDQ__
+__RDPID__
+__KL__
+__CLDEMOTE__
+__MOVDIRI__
+__MOVDIR64B__
+__ENQCMD__
+__UINTR__
+__AVX512VP2INTERSECT__
+__SERIALIZE__
+__TSXLDTRK__
+__PCONFIG__
+__AMX_BF16__
+__AVX512FP16__
+__AMX_TILE__
+__AMX_INT8__
+__SHA512__
+__SM3__
+__SM4__
+__RAOINT__
+__AVXVNNI__
+__AVX512BF16__
+__AMX_FP16__
+__CMPCCXADD__
+__HRESET__
+__AVXIFMA__
+__MOVRS__
+__AVXVNNIINT8__
+__AVXNECONVERT__
+__AMX_COMPLEX__
+__AVXVNNIINT16__
+__USERMSR__
+__EGPR__
+__PUSH2POP2__
+__PPX__
+__NDD__
+__CCMP__
+__NF__
+__CF__
+__ZU__
+__JMPABS__
+__APX_F__
+__XSAVEOPT__
+__XSAVEC__
+__XSAVES__
+__PTWRITE__
+__WIDEKL__
+__AMX_FP8__
+__AMX_AVX512__
+__AMX_MOVRS__
+__AVX10_1__
+__AVX10_1_512__
+__AVX10_2__
+__AVX10_2_512__
+% chmod +x made/clang-23 && mkdir made/real && ln -s "$(command -v clang-23 || command -v clang)" made/real/clang-23
+$ sh "PATH=\"$PWD/made:$PATH\" $KURZ run --cpu every a.kz"
+! error: cpu-lacks-set (every: rdrnd, sse4a, prfchw, xop, lwp, fma4, tbm, mwaitx, clzero, rdpru, wbnoinvd, avx512bmm, fsgsbase, sgx, invpcid, rtm, avx512f, avx512dq, rdseed, adx, avx512ifma, clflushopt, clwb, avx512cd, sha, avx512bw, avx512vl, avx512vbmi, pku, waitpkg, avx512vbmi2, shstk, gfni, vaes, vpclmulqdq, avx512vnni, avx512bitalg, avx512vpopcntdq, rdpid, kl, cldemote, movdiri, movdir64b, enqcmd, uintr, avx512vp2intersect, serialize, tsxldtrk, pconfig, amx-bf16, avx512fp16, amx-tile, amx-int8, sha512, sm3, sm4, raoint, avxvnni, avx512bf16, amx-fp16, cmpccxadd, hreset, avxifma, movrs, avxvnniint8, avxneconvert, amx-complex, avxvnniint16, usermsr, egpr, push2pop2, ppx, ndd, ccmp, nf, cf, zu, jmpabs, apxf, amx-fp8, amx-avx512, amx-movrs, avx10.2)
+? 1
+$ sh "PATH=\"$PWD/made:$PATH\" KURZ_INTRINSICS_SSE42=0 KURZ_INTRINSICS_AVX2=0 $KURZ run --cpu every a.kz"
+! error: cpu-lacks-set (every: rdrnd, sse4a, prfchw, xop, lwp, fma4, tbm, mwaitx, clzero, rdpru, wbnoinvd, avx512bmm, fsgsbase, sgx, invpcid, rtm, avx512f, avx512dq, rdseed, adx, avx512ifma, clflushopt, clwb, avx512cd, sha, avx512bw, avx512vl, avx512vbmi, pku, waitpkg, avx512vbmi2, shstk, gfni, vaes, vpclmulqdq, avx512vnni, avx512bitalg, avx512vpopcntdq, rdpid, kl, cldemote, movdiri, movdir64b, enqcmd, uintr, avx512vp2intersect, serialize, tsxldtrk, pconfig, amx-bf16, avx512fp16, amx-tile, amx-int8, sha512, sm3, sm4, raoint, avxvnni, avx512bf16, amx-fp16, cmpccxadd, hreset, avxifma, movrs, avxvnniint8, avxneconvert, amx-complex, avxvnniint16, usermsr, egpr, push2pop2, ppx, ndd, ccmp, nf, cf, zu, jmpabs, apxf, amx-fp8, amx-avx512, amx-movrs, avx10.2; sse4.2, popcnt, avx, fma turned off by KURZ_INTRINSICS_SSE42; avx2 turned off by KURZ_INTRINSICS_AVX2)
+? 1
+$ sh "PATH=\"$PWD/made:$PATH\" KURZ_INTRINSICS=0 $KURZ run --cpu every a.kz"
+! error: cpu-lacks-set (every: rdrnd, sse4a, prfchw, xop, lwp, fma4, tbm, mwaitx, clzero, rdpru, wbnoinvd, avx512bmm, fsgsbase, sgx, invpcid, rtm, avx512f, avx512dq, rdseed, adx, avx512ifma, clflushopt, clwb, avx512cd, sha, avx512bw, avx512vl, avx512vbmi, pku, waitpkg, avx512vbmi2, shstk, gfni, vaes, vpclmulqdq, avx512vnni, avx512bitalg, avx512vpopcntdq, rdpid, kl, cldemote, movdiri, movdir64b, enqcmd, uintr, avx512vp2intersect, serialize, tsxldtrk, pconfig, amx-bf16, avx512fp16, amx-tile, amx-int8, sha512, sm3, sm4, raoint, avxvnni, avx512bf16, amx-fp16, cmpccxadd, hreset, avxifma, movrs, avxvnniint8, avxneconvert, amx-complex, avxvnniint16, usermsr, egpr, push2pop2, ppx, ndd, ccmp, nf, cf, zu, jmpabs, apxf, amx-fp8, amx-avx512, amx-movrs, avx10.2; sse3, pclmul, ssse3, cx16, sse4.1, sse4.2, crc32, movbe, popcnt, aes, avx, fma, xsave, f16c, sahf, lzcnt, prefetchi, bmi, avx2, bmi2, xsaveopt, xsavec, xsaves, ptwrite, widekl, avx10.1 turned off by KURZ_INTRINSICS)
+? 1
+$ sh "PATH=\"$PWD/made:$PATH\" MADE=top-leaf-1 $KURZ run --cpu every a.kz"
+! error: cpu-lacks-set (every: rdrnd, sse4a, prfchw, xop, lwp, fma4, tbm, mwaitx, clzero, rdpru, wbnoinvd, prefetchi, avx512bmm, fsgsbase, sgx, bmi, avx2, bmi2, invpcid, rtm, avx512f, avx512dq, rdseed, adx, avx512ifma, clflushopt, clwb, avx512cd, sha, avx512bw, avx512vl, avx512vbmi, pku, waitpkg, avx512vbmi2, shstk, gfni, vaes, vpclmulqdq, avx512vnni, avx512bitalg, avx512vpopcntdq, rdpid, kl, cldemote, movdiri, movdir64b, enqcmd, uintr, avx512vp2intersect, serialize, tsxldtrk, pconfig, amx-bf16, avx512fp16, amx-tile, amx-int8, sha512, sm3, sm4, raoint, avxvnni, avx512bf16, amx-fp16, cmpccxadd, hreset, avxifma, movrs, avxvnniint8, avxneconvert, amx-complex, avxvnniint16, usermsr, egpr, push2pop2, ppx, ndd, ccmp, nf, cf, zu, jmpabs, apxf, xsaveopt, xsavec, xsaves, ptwrite, widekl, amx-fp8, amx-avx512, amx-movrs, avx10.1, avx10.2)
+? 1
+$ sh "PATH=\"$PWD/made:$PATH\" MADE=no-subleaf-1 $KURZ run --cpu every a.kz"
+! error: cpu-lacks-set (every: rdrnd, sse4a, prfchw, xop, lwp, fma4, tbm, mwaitx, clzero, rdpru, wbnoinvd, prefetchi, avx512bmm, fsgsbase, sgx, invpcid, rtm, avx512f, avx512dq, rdseed, adx, avx512ifma, clflushopt, clwb, avx512cd, sha, avx512bw, avx512vl, avx512vbmi, pku, waitpkg, avx512vbmi2, shstk, gfni, vaes, vpclmulqdq, avx512vnni, avx512bitalg, avx512vpopcntdq, rdpid, kl, cldemote, movdiri, movdir64b, enqcmd, uintr, avx512vp2intersect, serialize, tsxldtrk, pconfig, amx-bf16, avx512fp16, amx-tile, amx-int8, sha512, sm3, sm4, raoint, avxvnni, avx512bf16, amx-fp16, cmpccxadd, hreset, avxifma, movrs, avxvnniint8, avxneconvert, amx-complex, avxvnniint16, usermsr, egpr, push2pop2, ppx, ndd, ccmp, nf, cf, zu, jmpabs, apxf, amx-fp8, amx-avx512, amx-movrs, avx10.1, avx10.2)
+? 1
+$ sh "PATH=\"$PWD/made:$PATH\" MADE=no-avx-state $KURZ run --cpu every a.kz"
+! error: cpu-lacks-set (every: rdrnd, avx, fma, xsave, f16c, sse4a, prfchw, xop, lwp, fma4, tbm, mwaitx, clzero, rdpru, wbnoinvd, avx512bmm, fsgsbase, sgx, avx2, invpcid, rtm, avx512f, avx512dq, rdseed, adx, avx512ifma, clflushopt, clwb, avx512cd, sha, avx512bw, avx512vl, avx512vbmi, pku, waitpkg, avx512vbmi2, shstk, gfni, vaes, vpclmulqdq, avx512vnni, avx512bitalg, avx512vpopcntdq, rdpid, kl, cldemote, movdiri, movdir64b, enqcmd, uintr, avx512vp2intersect, serialize, tsxldtrk, pconfig, amx-bf16, avx512fp16, amx-tile, amx-int8, sha512, sm3, sm4, raoint, avxvnni, avx512bf16, amx-fp16, cmpccxadd, hreset, avxifma, movrs, avxvnniint8, avxneconvert, amx-complex, avxvnniint16, usermsr, egpr, push2pop2, ppx, ndd, ccmp, nf, cf, zu, jmpabs, apxf, xsaveopt, xsavec, xsaves, amx-fp8, amx-avx512, amx-movrs, avx10.2)
+? 1
+$ sh "PATH=\"$PWD/made:$PATH\" MADE=no-osxsave $KURZ run --cpu every a.kz"
+! error: cpu-lacks-set (every: rdrnd, avx, fma, xsave, f16c, sse4a, prfchw, xop, lwp, fma4, tbm, mwaitx, clzero, rdpru, wbnoinvd, avx512bmm, fsgsbase, sgx, avx2, invpcid, rtm, avx512f, avx512dq, rdseed, adx, avx512ifma, clflushopt, clwb, avx512cd, sha, avx512bw, avx512vl, avx512vbmi, pku, waitpkg, avx512vbmi2, shstk, gfni, vaes, vpclmulqdq, avx512vnni, avx512bitalg, avx512vpopcntdq, rdpid, kl, cldemote, movdiri, movdir64b, enqcmd, uintr, avx512vp2intersect, serialize, tsxldtrk, pconfig, amx-bf16, avx512fp16, amx-tile, amx-int8, sha512, sm3, sm4, raoint, avxvnni, avx512bf16, amx-fp16, cmpccxadd, hreset, avxifma, movrs, avxvnniint8, avxneconvert, amx-complex, avxvnniint16, usermsr, egpr, push2pop2, ppx, ndd, ccmp, nf, cf, zu, jmpabs, apxf, xsaveopt, xsavec, xsaves, amx-fp8, amx-avx512, amx-movrs, avx10.2)
+? 1
+$ sh "PATH=\"$PWD/made:$PATH\" $KURZ run a.kz"
+| first
+$ kurz run --cpu native a.kz
+| first
+$ sh "$KURZ run b.kz > one && $KURZ run --cpu native b.kz > two && cmp one two && echo the same; rm one two"
+| the same
+//// A run of many inputs holds no more memory than one of a few (InputsTests)
+-- held.txt
+data Even(string Pad, int N) {
+    pub int Half = Halved(N)
+}
+
+int Halved(int n) {
+    check n % 2 == 0
+    return n / 2
+}
+
+test "held" (Even e, Map<string, List<string>> m) {
+    print(Allocator.Held())
+    if e.Pad == "" && m.Count == 0 {
+        check Allocator.Held() < LIMIT
+    }
+}
+-- rises.sh
+# LIMIT is 0 first, then one more than the bytes that the failed check told, five times at most: a block that each input left would raise it every time
+limit=0
+rounds=0
+while [ $rounds -lt 6 ]; do
+    rounds=$((rounds + 1))
+    sed "s/LIMIT/$limit/" held.txt > held.kz
+    if "$@" test --allocator counted --seed 1 --inputs 5000 held.kz > said; then
+        cat said
+        [ $rounds -gt 1 ] && echo "the first limit was too low"
+        break
+    fi
+    limit=$(($(sed -n 's/.*(\([0-9]*\) < [0-9]*)" at held.kz.*/\1/p' said) + 1))
+done
+rm said held.kz
+$ sh "sh rises.sh $KURZ"
+| test "held" ... ok (5000 inputs)
+| 1 test: 1 passed, 0 failed, 0 not run
+| the first limit was too low
+//// The events of a search count its inputs, and say of a test for which none could be made what stopped the last (FuzzTests)
+-- never.kz
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+
+test "says" (int n) {
+    print("n is {n}")
+}
+$ sh "$KURZ test --seed 1 --fuzz 300ms --format json never.kz > said; code=$?; sed -E 's/each of [0-9]+ crashed/each of <n> crashed/; s/-?[0-9]+ != -?[0-9]+/<n> != <n>/; s/\"inputs\":[1-9][0-9]*/\"inputs\":<n>/' said; rm said; exit $code"
+| {"type":"test","name":"never","result":"failed","ms":<n>,"seed":"1","output":"no input was made for the test: each of <n> crashed while its values were made, the last with\ncheck-failed \"n != n (<n> != <n>)\" at never.kz:6\n","inputs":0}
+| {"type":"test","name":"says","result":"passed","ms":<n>,"seed":"1","output":"","inputs":<n>}
+| {"type":"summary","name":"never.kz","result":"failed","ms":<n>,"seed":"1","output":"2 tests: 1 passed, 1 failed, 0 not run"}
+? 1
+//// The text of an input is its value in the source for every type that has a generator (InputsTests)
+-- a.kz
+data Box<T>(T Item)
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Json(string, double, bool, List<Json>, Map<string, Json>)
+
+static mut int seen0 = 0
+
+test "t0" (sbyte a, byte b, short c, ushort d, int e, uint f, long g, ulong h) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+    raw {
+        seen0 = seen0 + 1
+        check seen0 != 12
+    }
+}
+
+static mut int seen1 = 0
+
+test "t1" (float a, double b, decimal c, duration d, bool e, char f, string g) {
+    print("{a} {b} {c} {d} {e} {f} {g}")
+    raw {
+        seen1 = seen1 + 1
+        check seen1 != 12
+    }
+}
+
+static mut int seen2 = 0
+
+test "t2" (Color a, Color? b, int? c, int | string d, List<byte?> e, Map<string, List<Color>> f) {
+    print("{a} {b} {c} {d} {e} {f}".Replace("\u0000", "<NUL>"))
+    raw {
+        seen2 = seen2 + 1
+        check seen2 != 12
+    }
+}
+
+static mut int seen3 = 0
+
+test "t3" (Point a, Tree b, List<Tree> c, Two d, Json e, Map<int, float?> f, (sbyte | decimal)? g, Box<short> h) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+    raw {
+        seen3 = seen3 + 1
+        check seen3 != 6
+    }
+}
+
+-- project.kz
+allow raw
+$ kurz test --seed 1 --jobs 2 --inputs 12 .
+| test "t0" ... FAILED (seed 1)
+|     check-failed "seen0 != 12 (12 != 12)" at ./a.kz:14
+|     input: (12, 198, 7, 56675, 2147483647, 4294967295, 1940363, 2), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 1 --filter "t0" --inputs 12 .` repeats this run
+|     12 198 7 56675 2147483647 4294967295 1940363 2
+| test "t1" ... FAILED (seed 1)
+|     check-failed "seen1 != 12 (12 != 12)" at ./a.kz:24
+|     input: (1.804562, 5.399392969527048E-153, 478865882928251955742294.77149, 1s, false, '+', "MO\\^lT%$V/*R\U0003B3F6o}2\U000D65CF&g4\\j"), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 1 --filter "t1" --inputs 12 .` repeats this run
+|     1.804562 5.399392969527048E-153 478865882928251955742294.77149 1s false + MO\^lT%$V/*R𻏶o}2󖗏&g4\j
+| test "t2" ... FAILED (seed 1)
+|     check-failed "seen2 != 12 (12 != 12)" at ./a.kz:34
+|     input: (Color.Red, null, null, " \"zv=C\u00E9\"\U000A4B8CP", [byte(230), null], (() => { mut v1 = Map<string, List<Color>>() v1["\U000B23321+CZp}o\u0000!W< `kjlLO"] = [Color.Blue, Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Green, Color.Green, Color.Blue, Color.Red] v1["=x9\U0003687D$!\U00012A04Y\U000CD0ED\U0004D1E0A)~T8EUE)N\u0000'\{q1$\\\U00035978\"\nc\u0000w\U0007A79B.3T"] = [Color.Blue, Color.Red, Color.Red] v1[""] = [Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Red, Color.Green, Color.Green, Color.Red, Color.Red, Color.Green] v1[""] = [Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Red] v1["lcH0\"~\n}q\U000ECED7h-;\U00077106:"] = [Color.Green, Color.Green, Color.Red, Color.Red] v1["\U000B9165<9\u0000Pz"] = [Color.Green, Color.Red, Color.Red, Color.Green, Color.Green, Color.Red] return v1 })()), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 1 --filter "t2" --inputs 12 .` repeats this run
+|     Red null null  "zv=Cé"򤮌P [230, null] [򲌲1+CZp}o<NUL>!W< `kjlLO: [Blue, Green, Blue, Red, Blue, Green, Green, Blue, Red], =x9𶡽$!𒨄Y󍃭񍇠A)~T8EUE)N<NUL>'{q1$\𵥸"
+|     c<NUL>w񺞛.3T: [Blue, Red, Red], : [Blue, Blue, Blue, Blue, Red], lcH0"~
+|     }q󬻗h-;񷄆:: [Green, Green, Red, Red], 򹅥<9<NUL>Pz: [Green, Red, Red, Green, Green, Red]]
+| test "t3" ... FAILED (seed 1)
+|     check-failed "seen3 != 6 (6 != 6)" at ./a.kz:44
+|     input: (Point(1287913723, 12246117883), Tree(2, [Tree(-12, [Tree(-437984385, [Tree(1135355114, [Tree(2, [Tree(628362915, [Tree(0, [])])])])])])]), [Tree(24, [Tree(1, [Tree(-2, [Tree(-15, [Tree(0, [Tree(40, [Tree(0, [])])])])])])])], (() => { List<string> v1 = ["\u00E9"] return v1 })(), 1.0 / 0.0, (() => { mut v1 = Map<int, float?>() v1[11] = float(1.0 / 0.0) return v1 })(), sbyte(-97), Box<short>(0)), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 1 --filter "t3" --inputs 12 .` repeats this run
+|     Point { X = 1287913723, Y = 12246117883 } Tree { Value = 2, Kids = [Tree { Value = -12, Kids = [Tree { Value = -437984385, Kids = [Tree { Value = 1135355114, Kids = [Tree { Value = 2, Kids = [Tree { Value = 628362915, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] } [Tree { Value = 24, Kids = [Tree { Value = 1, Kids = [Tree { Value = -2, Kids = [Tree { Value = -15, Kids = [Tree { Value = 0, Kids = [Tree { Value = 40, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] }] [é] Infinity [11: Infinity] -97 Box { Item = 0 }
+| 4 tests: 0 passed, 4 failed, 0 not run
+? 1
+$ kurz test --seed 2 --jobs 2 --inputs 12 .
+| test "t0" ... FAILED (seed 2)
+|     check-failed "seen0 != 12 (12 != 12)" at ./a.kz:14
+|     input: (-25, 31, 5, 58979, -1060469506, 29, 9223372036854775807, 4805684218260), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 2 --filter "t0" --inputs 12 .` repeats this run
+|     -25 31 5 58979 -1060469506 29 9223372036854775807 4805684218260
+| test "t1" ... FAILED (seed 2)
+|     check-failed "seen1 != 12 (12 != 12)" at ./a.kz:24
+|     input: (3.0, 0.733147, 0.000000000014, 1h, true, 'Q', "7\U000A01909:dO\U000932D7"), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 2 --filter "t1" --inputs 12 .` repeats this run
+|     3 0.733147 0.000000000014 1h true Q 7򠆐9:dO򓋗
+| test "t2" ... FAILED (seed 2)
+|     check-failed "seen2 != 12 (12 != 12)" at ./a.kz:34
+|     input: (Color.Green, Color.Blue, 1, 1, [null], Map<string, List<Color>>()), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 2 --filter "t2" --inputs 12 .` repeats this run
+|     Green Blue 1 1 [null] []
+| test "t3" ... FAILED (seed 2)
+|     check-failed "seen3 != 6 (6 != 6)" at ./a.kz:44
+|     input: (Point(-6, 2), Tree(1, [Tree(0, [Tree(-11, [Tree(17, [Tree(6190477, [Tree(24, [Tree(0, [])])])])])])]), [Tree(0, [Tree(3, [Tree(1039473073, [Tree(20, [Tree(-14, [Tree(2, [Tree(0, [])])])])])])])], (() => { List<string> v1 = ["\u00E9"] return v1 })(), 1.0 / 0.0, (() => { mut v1 = Map<int, float?>() v1[21] = float(1.0 / 0.0) return v1 })(), sbyte(34), Box<short>(-123)), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 2 --filter "t3" --inputs 12 .` repeats this run
+|     Point { X = -6, Y = 2 } Tree { Value = 1, Kids = [Tree { Value = 0, Kids = [Tree { Value = -11, Kids = [Tree { Value = 17, Kids = [Tree { Value = 6190477, Kids = [Tree { Value = 24, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] } [Tree { Value = 0, Kids = [Tree { Value = 3, Kids = [Tree { Value = 1039473073, Kids = [Tree { Value = 20, Kids = [Tree { Value = -14, Kids = [Tree { Value = 2, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] }] [é] Infinity [21: Infinity] 34 Box { Item = -123 }
+| 4 tests: 0 passed, 4 failed, 0 not run
+? 1
+$ kurz test --seed 3 --jobs 2 --inputs 12 .
+| test "t0" ... FAILED (seed 3)
+|     check-failed "seen0 != 12 (12 != 12)" at ./a.kz:14
+|     input: (8, 11, 0, 300, 0, 18482755, -2, 25), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 3 --filter "t0" --inputs 12 .` repeats this run
+|     8 11 0 300 0 18482755 -2 25
+| test "t1" ... FAILED (seed 3)
+|     check-failed "seen1 != 12 (12 != 12)" at ./a.kz:24
+|     input: (89.0, -0.0, -0.0000000000486981712477960, 8953749519751132us, true, '\U000D5B12', "Di"), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 3 --filter "t1" --inputs 12 .` repeats this run
+|     89 -0 -0.0000000000486981712477960 103631days 8h 38min 39s 751ms 132us true 󕬒 Di
+| test "t2" ... FAILED (seed 3)
+|     check-failed "seen2 != 12 (12 != 12)" at ./a.kz:34
+|     input: (Color.Green, null, null, "\n\U0008057CT]syh", [byte(187)], (() => { mut v1 = Map<string, List<Color>>() v1["R"] = [Color.Green, Color.Red, Color.Red, Color.Green, Color.Red, Color.Blue, Color.Green, Color.Red, Color.Blue] v1["+aE\n^5]\nD"] = [Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Green, Color.Red, Color.Red, Color.Blue, Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Blue] v1["kc"] = [] v1["k'/ee\nn \U000DB4B35"] = [Color.Green, Color.Red, Color.Green] v1["\u00002CtEI<\U000DC126P"] = [Color.Green, Color.Green, Color.Blue, Color.Green] v1[""] = [Color.Blue, Color.Red, Color.Red, Color.Blue, Color.Red] v1["a|n\"k}4v\u0000\u0000(R"] = [Color.Green, Color.Blue] return v1 })()), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 3 --filter "t2" --inputs 12 .` repeats this run
+|     Green null null 
+|     򀕼T]syh [187] [R: [Green, Red, Red, Green, Red, Blue, Green, Red, Blue], +aE
+|     ^5]
+|     D: [Blue, Blue, Blue, Blue, Blue, Green, Red, Red, Blue, Green, Blue, Red, Blue, Blue], kc: [], k'/ee
+|     n 󛒳5: [Green, Red, Green], <NUL>2CtEI<󜄦P: [Green, Green, Blue, Green], : [Blue, Red, Red, Blue, Red], a|n"k}4v<NUL><NUL>(R: [Green, Blue]]
+| test "t3" ... FAILED (seed 3)
+|     check-failed "seen3 != 6 (6 != 6)" at ./a.kz:44
+|     input: (Point(-1, 13), Tree(0, [Tree(-4, [Tree(0, [Tree(-1646309781, [Tree(1, [Tree(33953408, [Tree(0, [])])])])])])]), [Tree(1734026285, [Tree(-2147483648, [Tree(1828564997, [Tree(1107461238, [Tree(0, [Tree(5, [Tree(0, [])])])])])])])], (() => { List<string> v1 = ["\u00E9"] return v1 })(), 1.0 / 0.0, (() => { mut v1 = Map<int, float?>() v1[3] = float(1.0 / 0.0) return v1 })(), sbyte(36), Box<short>(0)), the smallest found, at input <n> of 12
+|     note: run alone, this input passes: something outside the input decided it, such as a `static` or a file that an input before it left, or the time
+|     help: `kurz test --seed 3 --filter "t3" --inputs 12 .` repeats this run
+|     Point { X = -1, Y = 13 } Tree { Value = 0, Kids = [Tree { Value = -4, Kids = [Tree { Value = 0, Kids = [Tree { Value = -1646309781, Kids = [Tree { Value = 1, Kids = [Tree { Value = 33953408, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] } [Tree { Value = 1734026285, Kids = [Tree { Value = -2147483648, Kids = [Tree { Value = 1828564997, Kids = [Tree { Value = 1107461238, Kids = [Tree { Value = 0, Kids = [Tree { Value = 5, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] }] [é] Infinity [3: Infinity] 36 Box { Item = 0 }
+| 4 tests: 0 passed, 4 failed, 0 not run
+? 1
+//// The text of an input, written as a row of its test, is the same value (InputsTests)
+-- rows.kz
+data Box<T>(T Item)
+data Point(int X, long Y)
+data Tree(int Value, List<Tree> Kids)
+enum Color { Red, Green, Blue }
+union Two(List<int>, List<string>)
+union Json(string, double, bool, List<Json>, Map<string, Json>)
+
+test "t0" (sbyte a, byte b, short c, ushort d, int e, uint f, long g, ulong h) rows (12, 198, 7, 56675, 2147483647, 4294967295, 1940363, 2), (-25, 31, 5, 58979, -1060469506, 29, 9223372036854775807, 4805684218260), (8, 11, 0, 300, 0, 18482755, -2, 25) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+    check false
+}
+
+test "t1" (float a, double b, decimal c, duration d, bool e, char f, string g) rows (1.804562, 5.399392969527048E-153, 478865882928251955742294.77149, 1s, false, '+', "MO\\^lT%$V/*R\U0003B3F6o}2\U000D65CF&g4\\j"), (3.0, 0.733147, 0.000000000014, 1h, true, 'Q', "7\U000A01909:dO\U000932D7"), (89.0, -0.0, -0.0000000000486981712477960, 8953749519751132us, true, '\U000D5B12', "Di") {
+    print("{a} {b} {c} {d} {e} {f} {g}")
+    check false
+}
+
+test "t2" (Color a, Color? b, int? c, int | string d, List<byte?> e, Map<string, List<Color>> f) rows (Color.Red, null, null, " \"zv=C\u00E9\"\U000A4B8CP", [byte(230), null], (() => {
+mut v1 = Map<string, List<Color>>()
+v1["\U000B23321+CZp}o\u0000!W< `kjlLO"] = [Color.Blue, Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Green, Color.Green, Color.Blue, Color.Red]
+v1["=x9\U0003687D$!\U00012A04Y\U000CD0ED\U0004D1E0A)~T8EUE)N\u0000'\{q1$\\\U00035978\"\nc\u0000w\U0007A79B.3T"] = [Color.Blue, Color.Red, Color.Red]
+v1[""] = [Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Red, Color.Green, Color.Green, Color.Red, Color.Red, Color.Green]
+v1[""] = [Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Red]
+v1["lcH0\"~\n}q\U000ECED7h-;\U00077106:"] = [Color.Green, Color.Green, Color.Red, Color.Red]
+v1["\U000B9165<9\u0000Pz"] = [Color.Green, Color.Red, Color.Red, Color.Green, Color.Green, Color.Red]
+return v1
+})()), (Color.Green, Color.Blue, 1, 1, [null], Map<string, List<Color>>()), (Color.Green, null, null, "\n\U0008057CT]syh", [byte(187)], (() => {
+mut v1 = Map<string, List<Color>>()
+v1["R"] = [Color.Green, Color.Red, Color.Red, Color.Green, Color.Red, Color.Blue, Color.Green, Color.Red, Color.Blue]
+v1["+aE\n^5]\nD"] = [Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Green, Color.Red, Color.Red, Color.Blue, Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Blue]
+v1["kc"] = []
+v1["k'/ee\nn \U000DB4B35"] = [Color.Green, Color.Red, Color.Green]
+v1["\u00002CtEI<\U000DC126P"] = [Color.Green, Color.Green, Color.Blue, Color.Green]
+v1[""] = [Color.Blue, Color.Red, Color.Red, Color.Blue, Color.Red]
+v1["a|n\"k}4v\u0000\u0000(R"] = [Color.Green, Color.Blue]
+return v1
+})()) {
+    print("{a} {b} {c} {d} {e} {f}".Replace("\u0000", "<NUL>"))
+    check false
+}
+
+test "t3" (Point a, Tree b, List<Tree> c, Two d, Json e, Map<int, float?> f, (sbyte | decimal)? g, Box<short> h) rows (Point(1287913723, 12246117883), Tree(2, [Tree(-12, [Tree(-437984385, [Tree(1135355114, [Tree(2, [Tree(628362915, [Tree(0, [])])])])])])]), [Tree(24, [Tree(1, [Tree(-2, [Tree(-15, [Tree(0, [Tree(40, [Tree(0, [])])])])])])])], (() => {
+List<string> v1 = ["\u00E9"]
+return v1
+})(), 1.0 / 0.0, (() => {
+mut v1 = Map<int, float?>()
+v1[11] = float(1.0 / 0.0)
+return v1
+})(), sbyte(-97), Box<short>(0)), (Point(-6, 2), Tree(1, [Tree(0, [Tree(-11, [Tree(17, [Tree(6190477, [Tree(24, [Tree(0, [])])])])])])]), [Tree(0, [Tree(3, [Tree(1039473073, [Tree(20, [Tree(-14, [Tree(2, [Tree(0, [])])])])])])])], (() => {
+List<string> v1 = ["\u00E9"]
+return v1
+})(), 1.0 / 0.0, (() => {
+mut v1 = Map<int, float?>()
+v1[21] = float(1.0 / 0.0)
+return v1
+})(), sbyte(34), Box<short>(-123)), (Point(-1, 13), Tree(0, [Tree(-4, [Tree(0, [Tree(-1646309781, [Tree(1, [Tree(33953408, [Tree(0, [])])])])])])]), [Tree(1734026285, [Tree(-2147483648, [Tree(1828564997, [Tree(1107461238, [Tree(0, [Tree(5, [Tree(0, [])])])])])])])], (() => {
+List<string> v1 = ["\u00E9"]
+return v1
+})(), 1.0 / 0.0, (() => {
+mut v1 = Map<int, float?>()
+v1[3] = float(1.0 / 0.0)
+return v1
+})(), sbyte(36), Box<short>(0)) {
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+    check false
+}
+$ kurz test --seed 1 --jobs 1 rows.kz
+| test "t0" (12, 198, 7, 56675, 2147483647, 4294967295, 1940363, 2) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:10
+|     12 198 7 56675 2147483647 4294967295 1940363 2
+| test "t0" (-25, 31, 5, 58979, -1060469506, 29, 9223372036854775807, 4805684218260) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:10
+|     -25 31 5 58979 -1060469506 29 9223372036854775807 4805684218260
+| test "t0" (8, 11, 0, 300, 0, 18482755, -2, 25) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:10
+|     8 11 0 300 0 18482755 -2 25
+| test "t0" ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:10
+|     input: (0, 0, 0, 0, 0, 0, 0, 0), the smallest found, at input <n> of 100
+|     help: add `(0, 0, 0, 0, 0, 0, 0, 0)` to the rows of the test
+|     help: `kurz test --seed 1 --filter "t0" rows.kz` repeats this run
+|     0 0 0 0 0 0 0 0
+| test "t1" (1.804562, 5.399392969527048E-153, 478865882928251955742294.77149, 1s, false, '+', "MO\\^lT%$V/*R\U0003B3F6o}2\U000D65CF&g4\\j") ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:15
+|     1.804562 5.399392969527048E-153 478865882928251955742294.77149 1s false + MO\^lT%$V/*R𻏶o}2󖗏&g4\j
+| test "t1" (3.0, 0.733147, 0.000000000014, 1h, true, 'Q', "7\U000A01909:dO\U000932D7") ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:15
+|     3 0.733147 0.000000000014 1h true Q 7򠆐9:dO򓋗
+| test "t1" (89.0, -0.0, -0.0000000000486981712477960, 8953749519751132us, true, '\U000D5B12', "Di") ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:15
+|     89 -0 -0.0000000000486981712477960 103631days 8h 38min 39s 751ms 132us true 󕬒 Di
+| test "t1" ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:15
+|     input: (0.0, 0.0, 0, 0s, false, 'a', ""), the smallest found, at input <n> of 100
+|     help: add `(0.0, 0.0, 0, 0s, false, 'a', "")` to the rows of the test
+|     help: `kurz test --seed 1 --filter "t1" rows.kz` repeats this run
+|     0 0 0 0ms false a 
+| test "t2" (Color.Red, null, null, " \"zv=C\u00E9\"\U000A4B8CP", [byte(230), null], (() => { mut v1 = Map<string, List<Color>>() v1["\U000B23321+CZp}o\u0000!W< `kjlLO"] = [Color.Blue, Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Green, Color.Green, Color.Blue, Color.Red] v1["=x9\U0003687D$!\U00012A04Y\U000CD0ED\U0004D1E0A)~T8EUE)N\u0000'\{q1$\\\U00035978\"\nc\u0000w\U0007A79B.3T"] = [Color.Blue, Color.Red, Color.Red] v1[""] = [Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Red, Color.Green, Color.Green, Color.Red, Color.Red, Color.Green] v1[""] = [Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Red] v1["lcH0\"~\n}q\U000ECED7h-;\U00077106:"] = [Color.Green, Color.Green, Color.Red, Color.Red] v1["\U000B9165<9\u0000Pz"] = [Color.Green, Color.Red, Color.Red, Color.Green, Color.Green, Color.Red] return v1 })()) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:39
+|     Red null null  "zv=Cé"򤮌P [230, null] [򲌲1+CZp}o<NUL>!W< `kjlLO: [Blue, Green, Blue, Red, Blue, Green, Green, Blue, Red], =x9𶡽$!𒨄Y󍃭񍇠A)~T8EUE)N<NUL>'{q1$\𵥸"
+|     c<NUL>w񺞛.3T: [Blue, Red, Red], : [Blue, Blue, Blue, Blue, Red], lcH0"~
+|     }q󬻗h-;񷄆:: [Green, Green, Red, Red], 򹅥<9<NUL>Pz: [Green, Red, Red, Green, Green, Red]]
+| test "t2" (Color.Green, Color.Blue, 1, 1, [null], Map<string, List<Color>>()) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:39
+|     Green Blue 1 1 [null] []
+| test "t2" (Color.Green, null, null, "\n\U0008057CT]syh", [byte(187)], (() => { mut v1 = Map<string, List<Color>>() v1["R"] = [Color.Green, Color.Red, Color.Red, Color.Green, Color.Red, Color.Blue, Color.Green, Color.Red, Color.Blue] v1["+aE\n^5]\nD"] = [Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Blue, Color.Green, Color.Red, Color.Red, Color.Blue, Color.Green, Color.Blue, Color.Red, Color.Blue, Color.Blue] v1["kc"] = [] v1["k'/ee\nn \U000DB4B35"] = [Color.Green, Color.Red, Color.Green] v1["\u00002CtEI<\U000DC126P"] = [Color.Green, Color.Green, Color.Blue, Color.Green] v1[""] = [Color.Blue, Color.Red, Color.Red, Color.Blue, Color.Red] v1["a|n\"k}4v\u0000\u0000(R"] = [Color.Green, Color.Blue] return v1 })()) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:39
+|     Green null null 
+|     򀕼T]syh [187] [R: [Green, Red, Red, Green, Red, Blue, Green, Red, Blue], +aE
+|     ^5]
+|     D: [Blue, Blue, Blue, Blue, Blue, Green, Red, Red, Blue, Green, Blue, Red, Blue, Blue], kc: [], k'/ee
+|     n 󛒳5: [Green, Red, Green], <NUL>2CtEI<󜄦P: [Green, Green, Blue, Green], : [Blue, Red, Red, Blue, Red], a|n"k}4v<NUL><NUL>(R: [Green, Blue]]
+| test "t2" ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:39
+|     input: (Color.Red, null, null, 0, [], Map<string, List<Color>>()), the smallest found, at input <n> of 100
+|     help: add `(Color.Red, null, null, 0, [], Map<string, List<Color>>())` to the rows of the test
+|     help: `kurz test --seed 1 --filter "t2" rows.kz` repeats this run
+|     Red null null 0 [] []
+| test "t3" (Point(1287913723, 12246117883), Tree(2, [Tree(-12, [Tree(-437984385, [Tree(1135355114, [Tree(2, [Tree(628362915, [Tree(0, [])])])])])])]), [Tree(24, [Tree(1, [Tree(-2, [Tree(-15, [Tree(0, [Tree(40, [Tree(0, [])])])])])])])], (() => { List<string> v1 = ["\u00E9"] return v1 })(), 1.0 / 0.0, (() => { mut v1 = Map<int, float?>() v1[11] = float(1.0 / 0.0) return v1 })(), sbyte(-97), Box<short>(0)) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:65
+|     Point { X = 1287913723, Y = 12246117883 } Tree { Value = 2, Kids = [Tree { Value = -12, Kids = [Tree { Value = -437984385, Kids = [Tree { Value = 1135355114, Kids = [Tree { Value = 2, Kids = [Tree { Value = 628362915, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] } [Tree { Value = 24, Kids = [Tree { Value = 1, Kids = [Tree { Value = -2, Kids = [Tree { Value = -15, Kids = [Tree { Value = 0, Kids = [Tree { Value = 40, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] }] [é] Infinity [11: Infinity] -97 Box { Item = 0 }
+| test "t3" (Point(-6, 2), Tree(1, [Tree(0, [Tree(-11, [Tree(17, [Tree(6190477, [Tree(24, [Tree(0, [])])])])])])]), [Tree(0, [Tree(3, [Tree(1039473073, [Tree(20, [Tree(-14, [Tree(2, [Tree(0, [])])])])])])])], (() => { List<string> v1 = ["\u00E9"] return v1 })(), 1.0 / 0.0, (() => { mut v1 = Map<int, float?>() v1[21] = float(1.0 / 0.0) return v1 })(), sbyte(34), Box<short>(-123)) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:65
+|     Point { X = -6, Y = 2 } Tree { Value = 1, Kids = [Tree { Value = 0, Kids = [Tree { Value = -11, Kids = [Tree { Value = 17, Kids = [Tree { Value = 6190477, Kids = [Tree { Value = 24, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] } [Tree { Value = 0, Kids = [Tree { Value = 3, Kids = [Tree { Value = 1039473073, Kids = [Tree { Value = 20, Kids = [Tree { Value = -14, Kids = [Tree { Value = 2, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] }] [é] Infinity [21: Infinity] 34 Box { Item = -123 }
+| test "t3" (Point(-1, 13), Tree(0, [Tree(-4, [Tree(0, [Tree(-1646309781, [Tree(1, [Tree(33953408, [Tree(0, [])])])])])])]), [Tree(1734026285, [Tree(-2147483648, [Tree(1828564997, [Tree(1107461238, [Tree(0, [Tree(5, [Tree(0, [])])])])])])])], (() => { List<string> v1 = ["\u00E9"] return v1 })(), 1.0 / 0.0, (() => { mut v1 = Map<int, float?>() v1[3] = float(1.0 / 0.0) return v1 })(), sbyte(36), Box<short>(0)) ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:65
+|     Point { X = -1, Y = 13 } Tree { Value = 0, Kids = [Tree { Value = -4, Kids = [Tree { Value = 0, Kids = [Tree { Value = -1646309781, Kids = [Tree { Value = 1, Kids = [Tree { Value = 33953408, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] } [Tree { Value = 1734026285, Kids = [Tree { Value = -2147483648, Kids = [Tree { Value = 1828564997, Kids = [Tree { Value = 1107461238, Kids = [Tree { Value = 0, Kids = [Tree { Value = 5, Kids = [Tree { Value = 0, Kids = [] }] }] }] }] }] }] }] [é] Infinity [3: Infinity] 36 Box { Item = 0 }
+| test "t3" ... FAILED (seed 1)
+|     check-failed "false" at rows.kz:65
+|     input: (Point(0, 0), Tree(0, []), [], (() => { List<int> v1 = [] return v1 })(), "", Map<int, float?>(), null, Box<short>(0)), the smallest found, at input <n> of 100
+|     help: add `(Point(0, 0), Tree(0, []), [], (() => {
+|     List<int> v1 = []
+|     return v1
+|     })(), "", Map<int, float?>(), null, Box<short>(0))` to the rows of the test
+|     help: `kurz test --seed 1 --filter "t3" rows.kz` repeats this run
+|     Point { X = 0, Y = 0 } Tree { Value = 0, Kids = [] } [] []  [] null Box { Item = 0 }
+| 16 tests: 0 passed, 16 failed, 0 not run
+? 1
+//// The end of a test ends every actor that it made, a paused one, one that waits and one with a message among them, and the test after it starts with none (ActorTests)
+-- a.kz
+actor Printer {
+    pub void Say(string s) {
+        print(s)
+    }
+}
+
+actor Crasher {
+    pub void Fail() {
+        throw "down"
+    }
+
+    pub int Get() => 1
+}
+
+actor Asker {
+    pub void Ask(Crasher c) {
+        print("asked {c.Get()}")
+    }
+}
+
+actor Pinger {
+    pub int Ping() => 7
+}
+
+test "leaves actors behind" {
+    c = spawn Crasher() on crash restart after 30s
+    send c.Fail()
+    d = spawn Crasher() on crash (k) {
+        stop
+    }
+
+    send d.Fail()
+    a = spawn Asker()
+    send a.Ask(c)
+    q = spawn Pinger()
+    print(q.Ping())
+    p = spawn Printer()
+    send p.Say("never")
+    print("first")
+}
+
+test "deadlocks while it builds a message" {
+    w = spawn Crasher() on crash (k) {
+        restart
+    }
+
+    send w.Fail()
+    p = spawn Printer()
+    send p.Say("{w.Get()}")
+}
+
+test "starts with none" {
+    print("second")
+}
+
+test "kept" tags kept {
+    Command.New("sh").Args(["-c", "test -e kept || cp /proc/$PPID/exe kept"]).Status() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+}
+-- steady.sh
+# what the program said, with a word for each number of a chain and of a branch
+sed -E 's/(chain|branch) [0-9a-f]+/\1 <id>/g' said
+rm said
+$ kurz test --allocator fenced --only kept --seed 0 a.kz
+| test "kept" ... ok
+| 4 tests: 1 passed, 0 failed, 3 not run
++ kept
+$ sh "./kept > said; code=$?; sh steady.sh; exit $code"
+| 7
+| first
+| test "leaves actors behind" ... ok
+| test "deadlocks while it builds a message" ... FAILED (seed 0)
+|     deadlock "test#7 waits at a.kz:49 on Crasher#8 in chain <id>\nCrasher#8 waits for the decision of test#7 on its crash in chain <id> branch <id>" at a.kz:49
+| second
+| test "starts with none" ... ok
+| test "kept" ... ok
+| 4 tests: 3 passed, 1 failed
+! <time> Error Crasher{chain=<id> branch=<id>}: Kurz.Actor: Crasher#2 crashed: thrown "down" at a.kz:9
+? 1
+//// The message of a test has no deadline, so that a test calls on past the default bound of a call (ActorTests)
+-- a.kz
+actor Pinger {
+    pub int Ping() => 1
+}
+
+void Hold(duration d) {
+    instant start = instant.Now
+    while start.Elapsed < d {
+    }
+}
+
+test "outlasts the bound" {
+    p = spawn Pinger()
+    Hold(5200ms)
+    print(p.Ping())
+}
+$ kurz test --seed 7 a.kz
+| test "outlasts the bound" ... ok
+|     1
+| 1 test: 1 passed, 0 failed, 0 not run
+//// An interrupt of a run of the mutants counts what ended, catches nothing by it and leaves no place (MutationTests)
+-- a.kz
+int Turns() => 1
+
+void Wait(int turns) {
+    mut i = 0
+    while i < turns {
+        i = i + 1
+    }
+}
+
+test "waits" {
+    Wait(Turns())
+}
+-- ends.sh
+# an interrupt once the first change has its line: two of the seven never end, so that some did not run
+# the places stand in a folder of this session: other commands run beside it and have theirs in the one for all
+export XDG_CACHE_HOME=$PWD/own
+eval "exec env --default-signal=INT $KURZ test --mutate --seed 5 --jobs 2 a.kz" > out 2> err &
+while [ ! -s out ]; do sleep 0.1; done
+kill -INT $!
+wait $!
+echo "ended with $?"
+head -n 1 err | cut -d';' -f1
+tail -n 1 out | sed -E 's/[1-9][0-9]* not run/some not run/; s/[0-9]+ (caught|survived|refused|failed)/n \1/g'
+echo "$(grep 'taken out' out | grep -c caught) caught by the interrupt"
+echo "$(ls ${XDG_CACHE_HOME}/kurz | grep -c ^place-) places left"
+rm -r out err own
+$ sh "sh ends.sh"
+| ended with 130
+| 7 mutants
+| 7 mutants: n caught, n survived, n refused, n failed to run, some not run (seed 5)
+| 0 caught by the interrupt
+| 0 places left
+//// On a terminal a line waits for the keys: Enter runs every test, and q ends the watch by its state (WatchTests)
+-- watch.sh
+# A watch in the folder `w`: `start WORDS` begins it, `saw FILE TEXT` shows the new lines of `out` or of `err` once one of them holds TEXT and waits a second, `quiet` says that a
+# second brings none, `stop` ends the watch by an interrupt, and `put FILE` saves a file in one step.
+cd w
+start() {
+    o=0
+    e=0
+    : > ../out
+    : > ../err
+    eval "exec env -u CI --default-signal=INT,QUIT $KURZ test --watch $*" > ../out 2> ../err &
+}
+
+saw() {
+    from=$o
+    [ $1 = out ] || from=$e
+    i=0
+    until tail -n +$((from + 1)) ../$1 | grep -q -- "$2"; do
+        i=$((i + 1))
+        if [ $i = 900 ]; then
+            echo "NO LINE WITH $2"
+            break
+        fi
+        sleep 0.1
+    done
+    n=$(wc -l < ../$1)
+    tail -n +$((from + 1)) ../$1 | head -n $((n - from))
+    [ $1 = out ] && o=$n || e=$n
+    sleep 1
+}
+
+quiet() {
+    sleep 1
+    [ $(wc -l < ../out) = $o ] && [ $(wc -l < ../err) = $e ] && echo "quiet"
+}
+
+put() {
+    cat > ../new
+    mv ../new $1
+}
+
+stop() {
+    kill -INT $!
+    wait $!
+    echo "ended with $?"
+    quiet
+}
+-- w/a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- keys.sh
+. ./watch.sh
+mkfifo ../keys
+terminal() {
+    : > ../out
+    eval "exec env -u CI TERM=xterm script -qec \"$KURZ test --watch --seed 7 a.kz\" /dev/null" > ../out < ../keys &
+    exec 3> ../keys
+}
+# the line that waits, once it stands N times
+line() {
+    i=0
+    until [ $(grep -o "$2" ../out | wc -l) -ge $1 ] || [ $i = 900 ]; do
+        i=$((i + 1))
+        sleep 0.1
+    done
+    echo "$(grep -o "$2" ../out | wc -l) times: $2"
+}
+ended() {
+    printf q >&3
+    wait $!
+    echo "ended with $?"
+    exec 3>&-
+}
+terminal
+line 1 'watching a.kz: 0 failing; Enter runs all, q ends'
+printf '\n' >&3
+line 2 'watching a.kz: 0 failing; Enter runs all, q ends'
+sed 's/=> 2$/=> 3/' a.kz | put a.kz
+line 1 'watching a.kz: 1 failing; Enter runs all, q ends'
+ended
+sed 's/=> 3$/=> 2/' a.kz | put a.kz
+terminal
+line 1 'watching a.kz: 0 failing; Enter runs all, q ends'
+ended
+echo 'int One() =>' | put a.kz
+terminal
+line 1 'watching a.kz: no test ran'
+ended
+# the text on the screen: what a terminal needs beside it, and how many steps its clearing takes, is the word of the library that writes to it
+echo "$(grep -c "$(printf '\033\[H\033\[2J')" ../out) line behind a cleared screen"
+sed -E 's/\x1b(\[[?0-9;]*[A-Za-z]|=)//g; s/\r$//' ../out
+rm ../keys ../out
+$ sh "sh keys.sh"
+| 1 times: watching a.kz: 0 failing; Enter runs all, q ends
+| 2 times: watching a.kz: 0 failing; Enter runs all, q ends
+| 1 times: watching a.kz: 1 failing; Enter runs all, q ends
+| ended with 1
+| 1 times: watching a.kz: 0 failing; Enter runs all, q ends
+| ended with 0
+| 1 times: watching a.kz: no test ran
+| ended with 1
+| 1 line behind a cleared screen
+| a.kz:1: syntax: expected an expression, found end of file
+| watching a.kz: no test ran; Enter runs all, q ends
+++ w/a.kz
+int One() =>

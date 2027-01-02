@@ -80,10 +80,10 @@ ARM_FILTER = ("FullyQualifiedName~ActorTests|FullyQualifiedName~RuntimeTests|Ful
               "|FullyQualifiedName~CrossBuildTests"
               "|FullyQualifiedName~SignalTests|FullyQualifiedName~LinkTests|FullyQualifiedName~DirectoryWatchTests|FullyQualifiedName~TerminalTests"
               "|FullyQualifiedName~MathTests|(FullyQualifiedName~RunTests&DisplayName~types/math-)"
-              "|FullyQualifiedName~IntrinsicTests.On_an_arm|FullyQualifiedName~GcmTests|FullyQualifiedName~HashTests.Sha256_gives"
+              "|FullyQualifiedName~IntrinsicTests.On_an_arm|(FullyQualifiedName~RunTests&DisplayName~memory/intrinsic-arm-)|FullyQualifiedName~GcmTests|FullyQualifiedName~HashTests.Sha256_gives"
               "|FullyQualifiedName~HashTests.Hmac_gives|FullyQualifiedName~HashTests.Crc32_gives|(FullyQualifiedName~RunTests&DisplayName~hashing/)"
               "|FullyQualifiedName~SearchTests|FullyQualifiedName~SecretTests.A_comparison_in_fixed_time")
-ARM_FLOOR = 757  # 169 of ActorTests, 32 of RuntimeTests, 2 of EmitterTests, 15 of CrossBuildTests, 63 of the four of the system's calls, 14 of MathTests, 9 of IntrinsicTests, 10 of GcmTests, 3 of HashTests, 6 of SearchTests, 2 of SecretTests and 342, 36 and 54 rows of the actors' cases, those of mathematics and the hashes' of RunTests, each case run twice
+ARM_FLOOR = 759  # 169 of ActorTests, 32 of RuntimeTests, 2 of EmitterTests, 15 of CrossBuildTests, 63 of the four of the system's calls, 14 of MathTests, 9 of IntrinsicTests, 10 of GcmTests, 3 of HashTests, 6 of SearchTests, 2 of SecretTests and 342, 36, 54 and 2 rows of the actors' cases, those of mathematics, the hashes' and that of the settings of Arm's instructions of RunTests, each case run twice
 ARM_COMMAND = COMMAND + ["--filter", ARM_FILTER]
 # the parts the suite runs in on the forge, on runners beside one another (issue K1182), each by the starts of the full names it takes past
 # TESTS; the part without names takes every test no other part takes, so that a class nobody listed runs. SelfHostTests stays whole, since
@@ -596,10 +596,10 @@ def self_test():
     cases.append(("the Arm run holds CrossBuildTests, which runs a program linked as one from another machine is, as an alternative of its filter",
                   "FullyQualifiedName~CrossBuildTests" in ARM_FILTER.split("|"), ARM_FILTER))
     cases.append(("the Arm run holds what runs Arm's own instructions: the intrinsics' tests for it, the ciphers', the hashes', the searches' and the cases of the hashes",
-                  {"FullyQualifiedName~IntrinsicTests.On_an_arm", "FullyQualifiedName~GcmTests", "FullyQualifiedName~HashTests.Sha256_gives",
+                  {"FullyQualifiedName~IntrinsicTests.On_an_arm", "(FullyQualifiedName~RunTests&DisplayName~memory/intrinsic-arm-)", "FullyQualifiedName~GcmTests", "FullyQualifiedName~HashTests.Sha256_gives",
                    "FullyQualifiedName~HashTests.Hmac_gives", "FullyQualifiedName~HashTests.Crc32_gives", "(FullyQualifiedName~RunTests&DisplayName~hashing/)",
                    "FullyQualifiedName~SearchTests", "FullyQualifiedName~SecretTests.A_comparison_in_fixed_time"} <= set(ARM_FILTER.split("|")), ARM_FILTER))
-    cases.append(("the Arm floor is at least 757 tests", ARM_FLOOR >= 757, ARM_FLOOR))
+    cases.append(("the Arm floor is at least 759 tests", ARM_FLOOR >= 759, ARM_FLOOR))
     cases.append(("the Arm run holds the tests of signals, links, folder watches and terminals, whose system calls differ by architecture, as alternatives of its filter",
                   all(f"FullyQualifiedName~{name}" in ARM_FILTER.split("|") for name in ("SignalTests", "LinkTests", "DirectoryWatchTests", "TerminalTests")),
                   ARM_FILTER))

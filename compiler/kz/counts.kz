@@ -992,7 +992,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["list.add", "list.range", "list.insert", "list.remove", "list.clear", "list.reverse", "list.find", "list.run", "list.room", "list.own", "list.alone", "list.copy", "store.reached", "store.kept", "step.ended", "release.ends", "release.listed", "release.free", "table", "last", "less", "same", "upgrade", "alive", "unweak", "append.room", "builder.room", "equal", "ieee", "hash", "hashes", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "kept", "own", "drop", "bodies", "map.own", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.entry", "map.contains", "map.clear", "map.once", "map.put", "map.text"] {
+    for kind in ["list.add", "list.range", "list.spread", "list.insert", "list.remove", "list.clear", "list.reverse", "list.find", "list.run", "list.room", "list.own", "list.alone", "list.copy", "store.reached", "store.kept", "step.ended", "release.ends", "release.listed", "release.free", "table", "last", "less", "same", "upgrade", "alive", "unweak", "append.room", "builder.room", "equal", "ieee", "hash", "hashes", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "kept", "own", "drop", "bodies", "map.own", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.entry", "map.contains", "map.clear", "map.once", "map.put", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -1605,6 +1605,13 @@ Value Loose(Emit e, Value v) {
     }
 
     return v
+}
+
+// F12, U12: the values of the arguments of `move` parameters, which the statement held while the others were made, pass to the callee.
+void TakenOver(Emit e, List<Value> moved) {
+    for v in moved {
+        Owned(e, v)
+    }
 }
 
 // Whether a value is a loose value of an open region.

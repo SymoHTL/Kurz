@@ -873,6 +873,16 @@ bool HoldsName(string type, string held) {
     return false
 }
 
+// The copy that the call at the line of this one made first on the way to it, by its name with its type arguments, `Size<(int) => int>`.
+string FirstCopied(Emit e) {
+    mut copy = ThisCopy(e)
+    while copy.Parent >= 0 {
+        copy = e.Copies[copy.Parent]
+    }
+
+    return Written(WordType(Unnumbered(copy.Of.Id)))
+}
+
 // The function whose copy is read, as its declaration names it.
 string CopiedName(Emit e) => Unnumbered(e.Generics[TemplateOf(e, ThisCopy(e).Of)].Of.Id)
 

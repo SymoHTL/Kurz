@@ -61,7 +61,7 @@ test "a raw literal stands in a hole, a block does not, and an r is a name elsew
     check(Verdict("print(\"\{r\"a}b\"}\")\nr = 3\nprint(r)\nr1 = r\"a\"\nprint(\"\{r}\{r1}\")\n") == "ok true")
     check(Verdict("print(\"\{\"\"\"}\")\n") == "1 not supported")
     check(Verdict("test r\"\\d\" \{\n    check(true)\n}\n") == "ok true" && Verdict("test \"\"\"\n    a\n    \"\"\" \{\n    check(true)\n}\n") == "1 syntax")
-    check(Verdict("raw \{\n    asm(r\"nop\")\n}\n") == "2 not supported" && Verdict("raw \{\n    asm(\"\"\"\n        nop\n        \"\"\")\n}\n") == "ok true")
+    check(Verdict("raw \{\n    asm(r\"nop\")\n}\n") == "ok true" && Verdict("raw \{\n    asm(\"\"\"\n        nop\n        \"\"\")\n}\n") == "ok true")
 }
 
 test "a block stands in a keyword's template, without a hole and with one (J10)" {

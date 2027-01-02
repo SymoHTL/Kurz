@@ -1,0 +1,7471 @@
+//// 10 nullable-unchecked
+class Up(mut List<int> Xs)
+class Low(mut weak Up? U)
+up = Up([1])
+low = Low(up)
+if low.U != null {
+    n = int.Parse("1") else {
+        else => 0
+    }
+    print(n)
+    print(low.U.Xs.Count)
+}
+print(up.Xs.Count)
+//// 3 not supported
+data Cat
+
+union Pet(Cat, void)
+
+print(1)
+//// 3 not supported
+data Cat
+
+union Pet(Cat, int | string)
+
+print(1)
+//// 4 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog?)
+
+print(1)
+//// 1 not supported
+union Option<T>(T, int)
+
+print(1)
+//// 11 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+mut c = Find()
+c.Items = [2]
+//// 11 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+mut c = Find()
+Grow(mut c.Items)
+//// 11 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+mut c = Find()
+c.Items[0] = 3
+//// ok
+actor Worker {
+    pub int Get() => 7
+}
+
+parallel {
+    w = spawn Worker()
+    b = 2
+}
+print(w.Get() + b)
+//// 10 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+void F<const Mode M>() {
+}
+
+void F<const Color C>(int x) {
+}
+
+F<Color.Red>(1)
+//// 10 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+void F<T>(T x, int y) {
+}
+
+void F<const Mode M>(int x) {
+}
+
+F<Mode.Plain>(1)
+//// 4 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+data Box<const int N>(int X)
+
+b = Box<4>(1)
+print(b.X)
+//// 4 not supported | kz: 6 syntax, 10 syntax
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+data Box<const Mode M>(int X)
+
+void Show(Box<Mode.Plain> b) {
+    print(b.X)
+}
+
+data Outer(Box<Mode.Plain> B)
+
+print(1)
+//// 4 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+data Box<const Mode M>(int X)
+
+print(1)
+//// 10 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+void F<const Mode M>(int x) {
+}
+
+void F<T>(T x, int y) {
+}
+
+F<int>(1, 2)
+//// 8 not supported
+class Place {
+    pub string CurrentDirectory = "a"
+    pub string Other = "b"
+}
+
+class Site {
+    Place Environment = Place()
+    pub string Of() => Environment.CurrentDirectory
+}
+
+print(Site().Of())
+//// 7 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+bool Check(int x) => true
+
+n = 1
+const assert(Check(n), "x")
+//// 4 reference-cycle
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+print(Box<Shape>(null).Side())
+print(Box<Shape>(null).Side())
+print(Box<int>(3).Side())
+//// 4 reference-cycle
+interface Shape {
+    int Side()
+}
+class Box<T>(mut Box<T>? Peer, mut T? Held) : Shape {
+    pub int Side() => 1
+}
+print(Box<Shape>(null, null).Side())
+//// ok | kz: 1 not supported
+class Wrap<T>(T Value) {
+    pub int Size() {
+        w = Wrap<List<T>>([Value, Value])
+        return w.Value.Count
+    }
+}
+print(Wrap<int>(1).Size())
+//// 7 reference-cycle
+interface Shape {
+    int Side()
+}
+interface Named {
+    int Name()
+}
+class Box<T>(mut T? Held) : Shape, Named {
+    pub int Side() => 1
+    pub int Name() => 2
+}
+print(Box<Shape>(null).Side())
+print(Box<Named>(null).Side())
+//// 4 reference-cycle
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+Box<T> Keep<T>(T x) => Box<T>(x)
+print(Keep<Shape>(Box<int>(1)).Side())
+//// ok
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+int Keep<T>((Shape) => T made) {
+    b = Box<T>(null)
+    b.Held = made(b)
+    return b.Side()
+}
+print(Keep<int>(s => s.Side()))
+//// 4 reference-cycle
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+int Keep<T>((Shape) => T made) {
+    b = Box<T>(null)
+    b.Held = made(b)
+    return b.Side()
+}
+print(Keep<Shape>(s => s))
+//// ok
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+print(Box<int>(3).Side())
+//// 7 reference-cycle
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+class Holder(Shape? Inner) : Shape {
+    pub int Side() => 2
+}
+print(Box<Shape>(null).Side())
+//// ok
+actor Worker {
+    pub int Fail() {
+        throw "worker fails"
+    }
+}
+
+w = spawn Worker() on crash (c) {
+    print("never")
+    restart
+}
+print(w.Fail())
+//// 5 match-not-exhaustive
+closed data Shape
+data Dot(int N) : Shape
+data Many<T>(T R) : Shape
+data Ring(int R) : Shape
+int Of(Shape s) => match s {
+    Dot d => d.N
+    Many<int> m => m.R
+}
+print(Of(Many(1)))
+//// 6 match-not-exhaustive
+closed class Shape() { }
+class Dot(int N) : Shape() { }
+closed class Round() : Shape() { }
+class Ring(int R) : Round() { }
+class Disc(int R) : Round() { }
+int Of(Shape? s) => match s {
+    null => 0
+    Ring r => r.R
+}
+print(Of(Disc(1)))
+//// 6 match-not-exhaustive
+closed class Shape() { }
+class Dot(int N) : Shape() { }
+closed class Round() : Shape() { }
+class Ring(int R) : Round() { }
+class Disc(int R) : Round() { }
+int Of(Shape s) => match s {
+    Ring r => r.R
+}
+print(Of(Disc(1)))
+//// 1 type-mismatch
+x = List<int>("a")
+print(x.Count)
+//// 1 argument-mismatch
+x = Map<int, int>(room: 3)
+print(x.Count)
+//// 1 argument-mismatch
+x = List<int>(room: 3)
+print(x.Count)
+//// 1 type-mismatch
+x = Map<int, int>("a")
+print(x.Count)
+//// 1 argument-mismatch
+x = Map<Map<int, int>, int>(1, 2)
+print(x.Count)
+//// ok
+x = List<int>(3)
+print(x.Count)
+//// ok
+x = List<int>(byte(3))
+print(x.Count)
+//// 1 narrowing-conversion
+x = List<int>(3L)
+print(x.Count)
+//// ok
+x = List<string>(capacity: 3)
+print(x.Count)
+//// 1 argument-mismatch
+x = Map<int, int>(1, 2)
+print(x.Count)
+//// 1 argument-mismatch
+x = List<int>(1, 2)
+print(x.Count)
+//// ok
+x = Map<int, long>(3)
+print(x.Count)
+//// 1 argument-mismatch
+x = Bytes(3)
+print(x.Count)
+//// ok
+x = Map<string, int>(capacity: 3)
+print(x.Count)
+//// 1 not supported
+class Node<T>(T V) {
+    pub Node<List<T>>? Next() => null
+}
+
+print(Node(1).V)
+//// 9 argument-mismatch
+void Send<T: Crosses>(T x) {
+    print(1)
+}
+
+void Send(int a, int b) {
+    print(a + b)
+}
+
+Send(Sha256.New())
+//// 5 not supported
+void Send<T: Crosses>(T x) {
+    print(1)
+}
+
+Send(Sha256.New())
+//// 8 type-mismatch
+void Send<T: Crosses>(T x) {
+    print(1)
+}
+
+f = File.Open("a.txt") else {
+    IoError => throw
+}
+Send(f)
+//// ok
+int Seven() => 7
+
+class C(int V) {
+    pub static int X = Seven()
+    pub static int Y = X + 1
+}
+
+print(C.Y)
+//// 9 not supported
+int Distinct<K: Key>(List<K> items) {
+    mut seen = Map<K, bool>()
+    for item in items {
+        seen[item] = true
+    }
+    return seen.Count
+}
+
+print(Distinct([1.5m]))
+//// 5 not supported
+class C {
+    pub int One() => 1
+}
+
+n = C().One
+print(n)
+//// 5 not supported
+data Order(string Id, int Count)
+
+void Show<T>(T value) {
+    for f in T.Fields {
+        break
+    }
+}
+
+Show(Order("a", 1))
+//// 5 not supported
+data Order(string Id, int Count)
+
+void Show<T>(T value) {
+    for f in T.Fields {
+        continue
+    }
+}
+
+Show(Order("a", 1))
+//// 1 not supported
+interface Comparable<T> {
+    int CompareTo(T other)
+}
+
+T Max<T: Comparable<T>>(T a, T b) => a.CompareTo(b)
+
+print(Max(1, 2))
+//// ok
+data Pair<A>(A One) {
+    static int Kept(A x) => 1
+    pub int Other() => Pair.Kept<int>(3) + Kept(One)
+}
+print(Pair("a").Other())
+//// 1 not supported
+json.Value v = 1
+print(v)
+//// 5 not supported
+data Order(string Id, int Count)
+
+void Show<T>(T value) {
+    for f in T.Fields {
+        g.Type x = f.Get(value)
+        print(x)
+    }
+}
+
+Show(Order("a", 1))
+//// ok
+data Shape(string Name)
+data Dot(int N) : Shape
+class Home {
+    pub static Shape S = Shape("a")
+}
+print(Home.S.Name)
+//// ok
+actor Pinger {
+    pub int Ping() => 1
+}
+
+print("start")
+p = spawn Pinger()
+Environment.Sleep(5s)
+print(p.Ping())
+//// 2 unknown-name
+void F(File f, mut List<long> marks, mut List<string> names) {
+    f.WatchEnded(1) else {
+        else => print(marks.Count + names.Count)
+    }
+}
+
+print(1)
+//// 2 unknown-name
+void F(File f, mut List<long> marks, mut List<string> names) {
+    f.WatchTaken(mut marks, mut names, 1) else {
+        else => print(marks.Count + names.Count)
+    }
+}
+
+print(1)
+//// 2 unknown-name
+void F(File f, mut List<long> marks, mut List<string> names) {
+    f.WatchAdded("a", true, mut names) else {
+        else => print(marks.Count + names.Count)
+    }
+}
+
+print(1)
+//// 2 not supported
+class Counter(mut int Count) {
+    pub virtual void Add<T>() {
+        Count = Count + 1
+    }
+}
+
+c = Counter(0)
+c.Count = 2
+c.Add()
+print(c.Count)
+//// 10 not supported | kz: 8 not supported
+data User(string Name)
+data Fault(string Why)
+
+User? | Fault Find(int id) => User("a")
+
+(User | Fault)? Flat() => null
+
+Fault | T Turn<T>(T value) => value
+
+print(Turn(Find(1) else { Fault => null }))
+//// 7 not supported
+Crashed<RuntimeError>? Fell(Crashed<RuntimeError> c) => c
+
+int | Crashed<RuntimeError> x = attempt { 1 }
+match x {
+    int n => print(n)
+    Crashed<RuntimeError> c => {
+        y = attempt { Fell(c) } else { Crashed => throw "again" }
+        print([y].Count)
+    }
+}
+//// 7 not supported
+Crashed<RuntimeError> Fell(Crashed<RuntimeError> c) => c
+
+int | Crashed<RuntimeError> x = attempt { 1 }
+match x {
+    int n => print(n)
+    Crashed<RuntimeError> c => {
+        y = attempt { Fell(c) } else { Crashed => throw "again" }
+        print([y].Count)
+    }
+}
+//// 10 not supported | kz: 8 not supported
+data User(string Name)
+data Fault(string Why)
+
+User? | Fault Find(int id) => User("a")
+
+(User | Fault)? Flat() => null
+
+int Count<T>(Fault | T value) => 1
+
+print(Count(Find(1) else { Fault => null }))
+//// 8 not supported
+data User(string Name)
+data Fault(string Why)
+
+User? | Fault Find(int id) => User("a")
+
+(User | Fault)? Flat() => null
+
+x = attempt { Flat() } else { Crashed => null }
+print(1)
+//// 2 not supported
+v = Vector128.Create(1, 2, 3, 4)
+check v == v
+//// 1 redeclared, 2 argument-mismatch | kz: 1 redeclared
+int Map() => 1
+m = Map<int, int>(1, 2)
+print(m.Count)
+//// 1 not supported
+class Mine : HttpHeaders {
+    pub int Size() => 1
+}
+
+print(Mine().Size())
+//// 10 not supported
+void Say(move string s) {
+    print(s)
+}
+
+void Num(move int n) {
+    print(n)
+}
+
+for n in 0..<2 {
+    Num(move n)
+}
+//// 7 not supported
+class C {
+    pub int Count => 1
+}
+
+C? Find() => null
+
+print(Find()?.Count ?? 0)
+//// 2 not supported
+class C {
+    prot int Count => 1
+}
+
+print(1)
+//// 2 not supported
+class C {
+    pub virtual int Count => 1
+}
+
+print(1)
+//// 2 not supported
+class C {
+    pub extern "C" int Count => 1
+}
+
+print(1)
+//// 2 not supported
+class C {
+    pub void Say => print(1)
+}
+
+print(1)
+//// 2 not supported
+class C {
+    pub override int Count => 1
+}
+
+print(1)
+//// 2 not supported
+class C {
+    pub static int Count => 1
+}
+
+print(1)
+//// 2 not supported
+interface I {
+    int Count => 1
+}
+
+print(1)
+//// 2 not supported
+class C {
+    pub int | IoError Count => 1
+}
+
+print(1)
+//// 1 redeclared
+data FileKind(int A)
+print(1)
+//// 1 argument-mismatch
+File.CreateSymbolicLink("a") else { IoError e => print(e) }
+//// ok
+File.CreateSymbolicLink("a", "b") else { IoError e => print(e) }
+//// ok
+match File.GetUnixFileMode("a") {
+    UnixFileMode mode => print(mode.Has(UnixFileMode.StickyBit))
+    IoError e => print(e)
+}
+//// 1 match-not-exhaustive
+match File.Kind("a") {
+    FileKind.File => print(1)
+    IoError e => print(e)
+}
+//// ok
+match File.Kind("a") {
+    FileKind.File => print(1)
+    FileKind.Directory => print(2)
+    FileKind.Link => print(3)
+    FileKind.Other => print(4)
+    IoError e => print(e)
+}
+//// 1 type-mismatch
+File.SetUnixFileMode("a", 420) else { IoError e => print(e) }
+//// 1 redeclared
+flags UnixFileMode { Red }
+print(1)
+//// 1 unknown-name
+print(FileKind.Folder)
+//// ok
+File.SetUnixFileMode("a", UnixFileMode.UserRead | UnixFileMode.UserWrite) else { IoError e => print(e) }
+//// 1 nullable-unchecked
+string t = File.LinkTarget("a") else { IoError e => "" }
+print(t)
+//// ok
+match File.LinkTarget("a") {
+    string target => print(target)
+    null => print(1)
+    IoError e => print(e)
+}
+//// 1 unknown-name
+print(UnixFileMode.All)
+//// 1 enum-number
+print(FileKind.Link.Number)
+//// ok
+Directory.CreateSymbolicLink(path: "a", target: "b") else { IoError e => print(e) }
+//// 2 not supported
+data D(int X) {
+    pub bool Equals(D other) => true
+}
+
+print(D(1).Equals(D(1)))
+//// 1 redeclared
+data TcpReader
+//// 1 redeclared
+data TcpWriter
+//// 6 not supported
+interface Texty {
+    string Text()
+}
+
+void Show<T: Texty>(T item) {
+    Texty t = item
+    print(t)
+}
+
+Show(1)
+//// 7 not supported
+class Box(mut int N)
+
+int Take(move Box x) => x.N
+
+for b in [Box(1)] {
+    parallel {
+        v = Take(move b)
+        w = 1
+    }
+    print(v + w)
+}
+//// 4 not supported
+for i in [1, 2] {
+    parallel {
+        if i > 1 {
+            break
+        }
+        m = i
+    }
+    print(m)
+}
+//// 4 not supported
+int F(int n) {
+    parallel {
+        if n > 1 {
+            return n
+        }
+        m = 1
+    }
+
+    return m
+}
+
+print(F(1))
+//// 5 not supported
+class A {
+    pub virtual int Same(int x) => x
+}
+class B : A {
+    pub override T Same<T>(T x) => x
+}
+
+print(1)
+//// 11 not supported
+interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Sq(mut int N) : Shape equal by N {
+    pub int Area() => N
+}
+
+m = Map<Shape, int>()
+print(m.Count)
+//// 2 not supported
+class C {
+    pub C(int a, mut int n) { }
+}
+
+print(1)
+//// 2 not supported
+class C(int N) {
+    extern "C" long Twice(long x) {
+        return x * 2
+    }
+}
+
+print(1)
+//// 2 not supported | kz: ok
+class Owner(string Name)
+class Pet(mut (weak Owner?) => void Call)
+
+print(1)
+//// 2 not supported
+interface Shape {
+    pub int Area()
+}
+
+print(1)
+//// 3 not supported
+class Owner(string Name)
+
+void Keep<T>(weak T? w) {
+}
+
+print(1)
+//// 2 not supported | kz: 1 not supported
+class A : B
+class B : A
+
+print(1)
+//// 2 not supported
+class A(int N) {
+    pub static int Step = 1
+}
+class B(int N) : A
+
+print(1)
+//// 4 not supported
+class Owner(string Name)
+
+xs = List<weak Owner?>()
+print(xs.Contains(Owner("a")))
+//// 2 not supported
+class A {
+    virtual int Get() => 1
+}
+
+print(1)
+//// 1 not supported
+class Box<const int N>(int Item)
+
+print(1)
+//// 3 not supported
+class Box<T>(T Item)
+
+int F<T: Box>(T x) => 1
+
+print(1)
+//// 5 not supported
+class C(int N) {
+    pub static int Make() => 1
+}
+
+f = C.Make
+print(f())
+//// 4 not supported
+actor Cell<S: Crosses>(S start) {
+    S held = start
+
+    pub bool Reads<U: Crosses>(U other) => U.Kind == TypeKind.Int
+}
+
+print(1)
+//// 9 not supported
+interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+
+Shape s = Dot()
+f = s.Area
+print(f())
+//// 2 not supported
+class A(int Id)
+class B(int X) : A equal by X
+
+print(1)
+//// 2 not supported
+class C(int N) {
+    data Inner(int X)
+}
+
+print(C(1).N)
+//// 2 not supported
+class C {
+    prot static int Step = 1
+}
+
+print(1)
+//// 1 not supported
+interface Shape<T> {
+    T Area()
+}
+
+print(1)
+//// 2 not supported
+class A(int N) {
+    int m = 1
+}
+class B(int N) : A
+
+print(1)
+//// 4 not supported
+class Tag(int Id) equal by Id
+class Sub(mut string Name) : Tag equal by Name
+
+m = Map<Tag, int>()
+print(m.Count)
+//// 5 not supported
+class T(mut int N)
+class P(mut T At) {
+    pub T Now => At
+    pub void Go() {
+        this.Now.N = 1
+    }
+}
+
+P(T(0)).Go()
+//// 5 not supported
+interface Shape {
+    int Area()
+}
+class A
+class Dot : Shape, A {
+    pub int Area() => 1
+}
+
+print(1)
+//// 2 not supported
+interface Shape {
+    int N
+}
+
+print(1)
+//// 3 not supported
+class Box<T>(T Item)
+
+int F<T: Box<int>>(T x) => 1
+
+print(1)
+//// 2 not supported
+class C(int N) {
+    class D(int M)
+}
+
+print(C(1).N)
+//// 3 not supported
+class Owner(string Name)
+data Box<T>(T V)
+class Pet(Box<weak Owner?> B)
+
+print(1)
+//// 2 not supported
+class A {
+    pub static virtual int F() => 1
+}
+
+print(A.F())
+//// 2 not supported
+class A(string Name = "a")
+class B(string Name = "b", int L) : A
+
+print(1)
+//// 2 not supported
+data D(int X)
+class A : D
+
+print(1)
+//// 2 not supported
+class A {
+    pub static virtual int F() => 1
+}
+class B : A
+
+print(1)
+//// 5 not supported
+class A {
+    prot int Get() => 1
+}
+class B : A {
+    pub int Peek(A other) => other.Get()
+}
+
+print(1)
+//// 7 not supported
+class T(mut int N)
+class P(mut T At) {
+    pub T Now => At
+}
+
+p = P(T(0))
+p.Now.N = 1
+print(p.At.N)
+//// 2 not supported
+class A(string Name)
+class B(mut string Name, int L) : A(Name)
+
+print(1)
+//// 2 not supported
+class A(string Name)
+class B(mut string Name, int L) : A
+
+print(1)
+//// 5 not supported
+class A {
+    pub virtual int F() => 1
+}
+class B : A {
+    pub static int F() => 2
+}
+
+print(1)
+//// 2 not supported
+class C(int N) {
+    pub virtual T Same<T>(T x) => x
+}
+
+print(C(1).Same(2))
+//// 2 not supported
+class Box<T>(T Item) {
+    pub Box(T a, int n) : this(a) { }
+}
+
+print(1)
+//// 2 not supported
+class Box<T>(T Item) {
+    pub static int Make() => 1
+}
+
+print(1)
+//// 5 not supported
+interface Crosses {
+    int N()
+}
+
+int F<T: Crosses>(T x) => 1
+
+print(1)
+//// 2 not supported
+interface Shape {
+    data D(int X)
+}
+
+print(1)
+//// 3 not supported
+class A(int N)
+class B(int N)
+class Pet(weak (A | B)? Keeper)
+
+print(1)
+//// 2 not supported
+interface Shape {
+    T Same<T>(T x)
+}
+
+print(1)
+//// 2 not supported
+class C(int N) {
+    pub int Same<const int K>(int x) => x
+}
+
+print(1)
+//// 3 not supported
+class Tag(mut string Name) equal by Name
+
+m = Map<Tag?, int>()
+print(m.Count)
+//// 2 not supported
+class C(int N) {
+    prot C() : this(0) { }
+}
+
+print(1)
+//// 6 not supported
+class C(int N) {
+    pub int Get() => N
+}
+
+c = C(1)
+f = c.Get
+print(f())
+//// 5 not supported
+class A {
+    pub virtual int Get() => 1
+}
+class B : A {
+    pub virtual override int Get() => 2
+}
+
+print(1)
+//// 5 not supported
+interface Shape {
+    int Area()
+}
+
+print(Shape())
+//// 2 not supported
+class A {
+    pub static override int F() => 1
+}
+
+print(A.F())
+//// 2 not supported
+class C {
+    prot int n = 0
+}
+
+print(1)
+//// 2 not supported
+class Box<T>(T Item) {
+    pub bool Reads<U>(U other) => U.Kind == TypeKind.Int
+}
+
+print(1)
+//// 5 not supported
+class T(mut int N)
+class P(mut T At) {
+    pub T Now => At
+    pub void Go() {
+        Now.N = 1
+    }
+}
+
+P(T(0)).Go()
+//// 4 not supported
+class Owner(string Name)
+
+xs = List<weak Owner?>()
+print(xs.IndexOf(null) ?? -1)
+//// 2 not supported
+class Owner(string Name)
+class Pet(int | weak Owner? Keeper)
+
+print(1)
+//// 2 not supported
+class Base(int N)
+class Box<T>(int N, T Item) : Base
+
+print(1)
+//// 2 not supported
+class A
+class B : A()
+
+print(1)
+//// 4 not supported
+class Tag(mut string Name) equal by Name
+data K(Tag Item)
+
+m = Map<K, int>()
+print(m.Count)
+//// 2 not supported
+class Box<T>(T Item)
+class IntBox(int Item) : Box<int>
+
+print(1)
+//// 3 not supported
+class A
+class B
+class C : A, B
+
+print(1)
+//// 3 not supported
+class A(int N)
+class B(int N) : A {
+    pub static int Make() => 1
+}
+
+print(1)
+//// 4 not supported
+interface Shape {
+    int Area()
+}
+class Dot : Shape, Shape {
+    pub int Area() => 1
+}
+
+print(1)
+//// 1 not supported
+class A : A
+
+print(1)
+//// 3 not supported
+class A(int N)
+class B(int N) : A {
+    mut int m = 1
+}
+
+print(1)
+//// 4 not supported
+interface Shape {
+    int Area()
+}
+class C(weak Shape? S)
+
+print(1)
+//// 2 not supported
+class C {
+    mut n = 0
+}
+
+print(1)
+//// 5 not supported | kz: 5 static-mismatch
+interface Shape {
+    int Area()
+}
+
+print(Shape.Area)
+//// 2 not supported
+interface Shape {
+    int Area(int n = 1)
+}
+
+print(1)
+//// 5 not supported | kz: 5 syntax
+interface Shape {
+    int Area()
+}
+
+print(Shape)
+//// 3 not supported
+class Tag(mut string Name) equal by Name
+
+m = Map<List<Tag>, int>()
+print(m.Count)
+//// ok
+match double.Parse("1.5") {
+    double d => print(d)
+    ParseError e => print(e)
+}
+//// 9 not supported | kz: 9 no-text
+data N
+data Bad(void | N Item)
+int | N | Bad G() {
+    return 1
+}
+
+x = G() else {
+    Bad => 0
+    else => throw
+}
+print(x)
+//// 3 not supported
+class C(int V) {
+    pub static int Make() => 1
+    pub static int Bad() => Make
+}
+
+print(C.Bad())
+//// 3 not supported | kz: 3 unknown-name
+class C(int V) {
+    pub int Get() => V
+    pub int Bad() => Get
+}
+
+print(C(1).Bad())
+//// 5 not supported
+class C(int V) {
+    pub static int Make() => 1
+}
+
+print(C.Make)
+//// ok
+mut xs = [1]
+xs.Add(2)
+print(xs)
+//// 3 not supported
+Map<string, int> Make() => Map<string, int>()
+
+Make()["a"] = 1
+//// 8 not supported
+data Box(Map<string, List<int>> M)
+
+void Grow(mut List<int> xs) {
+    xs.Add(4)
+}
+
+mut b = Box(Map<string, List<int>>())
+Grow(mut b.M["k"])
+//// 2 not supported
+uint u = 1
+print(-u)
+//// 1 not supported
+m = Map<decimal, int>()
+print(m)
+//// 5 not supported
+data User(List<int> Items)
+
+User? Find() => null
+
+print(Find()?.Items[0])
+//// 1 not supported
+print(string(1))
+//// 3 not supported
+List<int>? Find() => null
+
+print(Find()?[0][1])
+//// 3 not supported
+void F<T>(T x) {
+    xs = List<T?>()
+    print(xs == xs)
+}
+
+F(1)
+//// 3 not supported
+void F<T>(T x) {
+    xs = List<T>()
+    print(xs.Contains(x))
+}
+
+F(1)
+//// 6 not supported
+void Bump(mut int n) {
+    n = n + 1
+}
+
+mut xs = List<short>()
+Bump(mut xs[0])
+//// 1 not supported
+void? F() {
+}
+
+print(1)
+//// 2 not supported
+Map<string, int>? m = null
+print(m?["a"] ?? -1)
+//// 10 not supported
+void Fill(mut List<int> xs) {
+    xs.Add(1)
+}
+
+class Box(mut List<int> Items)
+
+b = Box(List<int>())
+mut weak Box? w = b
+if w != null {
+    Fill(mut w.Items)
+}
+//// 9 not supported
+data Config(List<int> Items)
+data Box(List<Config> Cs)
+
+void Grow(mut List<int> xs) {
+    xs.Add(4)
+}
+
+mut b = Box(List<Config>())
+Grow(mut b.Cs[0].Items)
+//// 8 not supported
+void Fill(mut List<int> xs) {
+    xs.Add(1)
+}
+
+class Box(mut List<int> Items)
+
+b = Box(List<int>())
+Fill(mut b.Items)
+//// 2 not supported
+data Box<T>(T Item)
+data IntBox(int Extra) : Box<int>
+
+b = IntBox(1, 2)
+print(b.Item)
+//// 1 not supported
+m = Map<decimal?, int>()
+print(m)
+//// 4 not supported
+data User(string Name)
+
+mut u = User("a")
+u?.Name = "b"
+//// 5 not supported
+data Config(List<int> Items)
+
+mut groups = Map<string, Config>()
+key = "a"
+groups[key]?.Items.Add(2)
+//// 3 not supported
+List<int>? Find() => null
+
+print(Find()?[0..<1])
+//// 6 not supported | kz: ok
+class Cell {
+    pub int* At() => null
+}
+
+Cell? c = Cell()
+print(c?.At() == null)
+//// 5 not supported
+data Config(List<int> Items)
+
+Config? Find() => null
+
+Find()?.Items.Add(2)
+//// 2 not supported
+data Box<T>(T Item)
+data IntBox(int Extra) : Box<int>
+
+print(1)
+//// 2 not supported
+mut List<int>? xs = null
+xs?[0] = 1
+//// 2 not supported
+ulong u = 1
+print(-u)
+//// 11 not supported
+void Fill(mut List<int> xs) {
+    xs.Add(1)
+}
+
+class Box(mut List<int> Items)
+data Link(weak Box? To)
+
+b = Box(List<int>())
+mut l = Link(b)
+if l.To != null {
+    Fill(mut l.To.Items)
+}
+//// 3 type-mismatch
+class Bag {
+    pub int Count => 1
+    pub int Twice() => Count() * 2
+}
+print(Bag().Twice())
+//// 3 no-text
+class Bag(int N)
+data Box(List<Bag> Held)
+print([Box([Bag(1)])])
+//// 4 no-text
+class Bag(int N)
+data Shape(int N)
+data Dot(Bag Held) : Shape
+print([Shape(1)])
+//// 1 redeclared
+int Hex = 3
+print(Hex)
+//// 6 no-text
+class Bag(int N)
+data Shape(int N)
+data Dot(int X) : Shape
+data Spot(Bag Held) : Dot
+void Say(Shape s) {
+    print(s)
+}
+Say(Shape(1))
+//// 6 keyword-entry
+keyword note <string text> into notes {
+    text
+}
+List<string> notes
+void Add() {
+    note "a"
+}
+//// 8 no-text
+interface Face {
+    int Area()
+}
+class Dot : Face {
+    pub int Area() => 1
+}
+Face f = Dot()
+print(f)
+//// 2 syntax
+outer: for i in 1..3 {
+    continue outer 5
+}
+//// 3 syntax
+data Total(int Sum) {
+    pub int Plus(int n)
+    {
+        return Sum + n
+    }
+}
+print(1)
+//// 5 redeclared
+data A(int X) {
+    pub int Y = X
+}
+data B(int Z) : A {
+    pub int Y = Z
+}
+print(B(1, 2))
+//// 2 redeclared
+int F() => 1
+int F = 3
+print(F)
+//// 4 keyword-place
+keyword twin <block body> {
+    body
+}
+x = twin {
+    print(1)
+}
+print(x)
+//// 3 assign-immutable
+data Shelf(List<int> Items) {
+    pub void Set() {
+        Items[0] = 1
+    }
+}
+Shelf([1]).Set()
+//// 5 not supported
+outer: for i in [1, 2] {
+    parallel {
+        for j in [1, 2] {
+            if i > 1 {
+                continue outer
+            }
+        }
+        m = i
+    }
+    print(m)
+}
+//// 1 not supported
+test cluster 3 seed 42 {
+    a = spawn Store()
+    split 2 | 3
+    check a.Count() == 1
+}
+//// 1 not supported
+test cluster 3 seed 42 {
+}
+//// 3 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+print(X86.Avx2.IsSupported)
+print(v.GetElement(0) + b.GetElement(0))
+//// 7 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+data Shape(int N)
+data Dot(Vector128<int> Lanes) : Shape
+
+s = Shape(1)
+print(s)
+print(v.GetElement(0) + b.GetElement(0))
+//// 3 not supported | kz: 3 type-mismatch
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+T First<T>(Vector128<T> lanes) => lanes.GetElement(0)
+
+print(1)
+print(v.GetElement(0) + b.GetElement(0))
+//// 3 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+print([v])
+print(v.GetElement(0) + b.GetElement(0))
+//// 3 not supported | kz: 3 type-mismatch
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+print(v + v)
+print(v.GetElement(0) + b.GetElement(0))
+//// 3 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+print(v == v)
+print(v.GetElement(0) + b.GetElement(0))
+//// 5 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+mut i = 2
+if X86.Sse41.IsSupported {
+    print(X86.Sse41.Extract(v, i))
+}
+print(v.GetElement(0) + b.GetElement(0))
+//// 3 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+print(v)
+print(v.GetElement(0) + b.GetElement(0))
+//// 3 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+print("{v}")
+print(v.GetElement(0) + b.GetElement(0))
+//// 4 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+if X86.Sse41.IsSupported {
+    print(X86.Sse41.Min(v, v).GetElement(0))
+}
+print(v.GetElement(0) + b.GetElement(0))
+//// 3 not supported
+v = Vector128.Create(1, 2, 3, 4)
+b = Vector128.Create(byte(1))
+print(v.WithElement(0, 5).GetElement(0))
+print(v.GetElement(0) + b.GetElement(0))
+//// 2 unknown-name
+print(1)
+x = SameBuild
+print(2)
+//// 3 not supported
+data Thing(int A)
+data W<T>(T Value) : Thing {
+    pub T Get() => Value
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub bool Equals(D other) => true
+}
+
+print(1)
+//// 2 not supported
+data W<T>(T Value) {
+    pub T Now => Value
+}
+
+print(1)
+//// 6 not supported
+string NameOf<T>(T x) => match T.Kind {
+    else => "other"
+}
+
+data W<T>(T Value) {
+    pub string Text() => NameOf(Value)
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub static override int Get() => 1
+}
+
+print(D.Get())
+//// 2 not supported
+data D(int X) {
+    pub mut string Text() => "d"
+}
+
+print(1)
+//// 2 not supported
+data W<T>(T Value) {
+    pub int Same<const int N>(int v) => v
+}
+
+print(1)
+//// 2 not supported | kz: 2 field-unassigned
+data D {
+    pub int Y
+}
+
+print(1)
+//// 2 not supported
+data W<T>(T Value) {
+    pub int Y
+}
+
+print(1)
+//// 5 not supported
+data C(int N) {
+    pub int Get() => N
+}
+
+print(C(1).Get)
+//// 2 not supported
+data D(int X) {
+    internal int Y = 1
+}
+
+print(1)
+//// 5 not supported
+data C(int N) {
+    pub static int Get() => 1
+}
+
+print(C.Get)
+//// 2 not supported
+data D(int X) {
+    pub int Id<const int N>(int v) => v
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub D() : this(1) { }
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub static int Y
+}
+
+print(1)
+//// 2 not supported
+data D {
+    pub int Y = 1
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub static int Get() => 1
+}
+
+data E(int Y) : D
+
+print(D.Get())
+//// 4 not supported
+data D(int X)
+
+data E(int Y) : D {
+    pub static int Get() => 1
+}
+
+print(E.Get())
+//// 8 not supported
+data C(int N) {
+    pub mut void Inc() {
+        N = N + 1
+    }
+}
+
+mut List<C>? cs = [C(1)]
+cs?[0].Inc()
+//// 2 not supported
+data W<T>(T Value) {
+    pub int Y = 1
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub int GetHashCode() => 1
+}
+
+print(1)
+//// 2 not supported
+data W<T>(T Value) {
+    pub static U Id<U>(U v) => v
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub static int Y = 1
+}
+
+print(1)
+//// 2 not supported | kz: 2 syntax
+data D(int X) {
+    mut Y = 1
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    prot int Get() => X
+}
+
+print(1)
+//// 2 not supported
+data W<T>(T Value) {
+    pub string Text() => match T.Kind {
+        TypeKind.Int => "int"
+        else => "other"
+    }
+}
+
+print(1)
+//// 2 not supported
+data D(int X) {
+    pub int Twice => X * 2
+}
+
+print(D(1).X)
+//// 2 not supported
+data D(int X) {
+    pub static virtual int Get() => 1
+}
+
+print(D.Get())
+//// 1 syntax
+f = duration.FromSeconds
+print(1)
+//// 1 syntax
+f = File.Exists
+print(1)
+//// 1 syntax
+f = int.Parse
+print(1)
+//// 1 unknown-name
+f = int.Nope
+print(1)
+//// 1 syntax
+f = File.ReadAll
+print(1)
+//// 1 unknown-name
+f = Directory.Nope
+print(1)
+//// 1 syntax
+f = string.Join
+print(1)
+//// 1 unknown-name
+f = string.Nope
+print(1)
+//// 1 syntax
+f = Directory.List
+print(1)
+//// 1 syntax
+f = Path.Combine
+print(1)
+//// 1 unknown-name
+f = Path.Nope
+print(1)
+//// 1 unknown-name
+f = duration.Nope
+print(1)
+//// 1 unknown-name
+f = File.Nope
+print(1)
+//// ok
+text = "a,bcd,efghij"
+mut total = 0
+for piece in text.Split(',') {
+    total = total + "x{piece}".Bytes[0..<1].Count + piece.Trim().Bytes.Count
+}
+
+print("{total} {text.Replace(",", ", ")}")
+//// 7 not supported
+data Point(int X, int Y)
+data Named(string Name, long Size)
+data Empty
+data Box<T>(T Value)
+data NotFound
+
+T Bad<T>() => T.Make(f => {
+    return 0
+})
+
+print(Bad<Point>())
+//// 1 not supported
+data D(int X) : HttpHeaders
+
+print(D(1).X)
+//// 1 not supported
+extern "C" data Point(int X, int Y)
+print(Point(1, 2).X)
+//// 1 syntax
+static int Twice(int n) {
+    return "x"
+}
+
+print(Twice("a"))
+//// 1 syntax
+override string Sound() => "woof"
+print(Sound())
+//// 1 syntax | kz: 1 not supported
+static mut int F() => 1
+print(F())
+//// 1 syntax
+pub static int F() => 1
+print(F())
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    mut void Touch() {
+    }
+}
+
+Pet p = Cat
+p.Touch()
+print(p)
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    static int Make() => 1
+}
+
+print(1)
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    pub T Same<T>(T x) => x
+}
+
+print(1)
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    pub mut void Touch() {
+    }
+}
+
+print(1)
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    virtual override string Name() => "x"
+}
+
+print(1)
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    static int Make() => 1
+}
+
+Pet p = Cat
+print(p.Make())
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    string Text() => "t"
+}
+
+print(1)
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    pub string Text() => "t"
+}
+
+Pet p = Cat
+print(p.Text())
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    mut void Touch() {
+    }
+}
+
+print(1)
+//// 5 not supported
+data Cat
+data Dog
+
+union Pet(Cat, Dog) {
+    virtual mut void Touch() {
+    }
+}
+
+print(1)
+//// 7 not supported
+closed interface Shape {
+    int Area()
+}
+interface Named {
+    string Name()
+}
+interface Round : Shape, Named {
+    int Radius()
+}
+
+print(1)
+//// 7 not supported
+closed interface Shape {
+    int Area()
+}
+interface Round : Shape {
+    int Radius()
+}
+actor Disc : Shape, Round {
+    pub int Area() => 1
+    pub int Radius() => 2
+}
+
+print(1)
+//// 4 not supported
+closed interface Shape {
+    int Area()
+}
+closed interface Round : Shape {
+    int Radius()
+}
+
+print(1)
+//// 5 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot
+interface Round : Dot {
+    int Radius()
+}
+
+print(1)
+//// 4 not supported
+interface Shape {
+    int Area()
+}
+interface Round : Shape {
+    int Radius()
+}
+
+print(1)
+//// 1 argument-mismatch
+m = Map<Map<int, int>, int>(1, 2)
+print(m)
+//// 1 argument-mismatch
+m = Map<string, int>(1, 2)
+print(m)
+//// 1 unknown-name
+xs = List<Nope>(1, 2)
+print(xs)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs join y? in xs on x == y join z in m on x == z.Key count)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs join y in (from z in xs where z > 1) on x == y count)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs join y in 1L..<3L on y == x count)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs join y in xs on x == y count)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs join y in 1..3 on x == y count)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs from y in m order by x select x + y.Key)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs join y in xs.Parallel() on x == y count)
+//// ok
+xs = [1, 2]
+mut m = Map<int, int>()
+m[1] = 2
+print(from x in xs join y in m on x == y.Key count)
+//// 1 not supported
+bool Same<K: Key>(K a, K b) => [a] == [b]
+
+print(Same(1, 1))
+//// 3 not supported
+class A(int N)
+
+class B : A(1) {
+    pub B() { }
+}
+
+print(1)
+//// 2 not supported
+class P {
+    pub P(int n) : this(n) { }
+}
+
+print(1)
+//// 5 not supported
+class P {
+    mut int x
+
+    pub P() {
+        f = () => x
+        x = 1
+        print(f())
+    }
+}
+
+print(1)
+//// ok
+union Json(int, string, List<Json>)
+
+keyword count <type K> <List<K> keys> {
+    List<K> all = keys
+    print(all.Count)
+}
+
+Json j = [1, "a", [2]]
+count [j]
+//// 3 not supported
+class A(int N) {
+    pub A() : this(1) {
+        print(this.N)
+    }
+}
+
+class B(int N) : A
+
+print(1)
+//// 3 not supported
+class P {
+    int x
+    int y = x + 1
+
+    pub P() {
+        x = 1
+    }
+
+    pub int Y() => y
+}
+
+print(P().Y())
+//// 3 not supported | kz: 1 not supported
+actor A {
+    pub void Go() {
+        a = spawn A() on crash (c) {
+            throw c
+        }
+
+        send a.Go()
+    }
+}
+
+send spawn A().Go()
+//// 2 not supported | kz: ok
+actor A {
+    pub static int Get() => 1
+}
+//// 1 not supported
+actor A per Id {
+}
+//// 1 not supported | kz: ok
+internal actor A {
+}
+//// 1 not supported
+actor A<T> per node {
+}
+//// 1 not supported
+actor A per cluster {
+}
+//// 1 not supported
+actor A per node inbox drop {
+}
+//// 2 not supported
+actor A {
+    prot void Go() {
+    }
+}
+//// 1 not supported
+actor A per Id on crash stop {
+}
+//// 1 not supported
+actor A per Id on crash (c) {
+    restart
+} {
+}
+//// 1 not supported
+actor A per node per node {
+}
+//// 1 not supported
+actor A stack 8mb per Id {
+}
+//// 2 not supported | kz: ok
+actor A {
+    static int X = 1
+}
+//// 1 not supported
+actor A per node on crash (c) {
+    restart
+} {
+}
+//// ok
+actor A {
+    pub void Take(List<File> x) {
+        print(1)
+    }
+}
+
+void Give(A a, move List<File> x) {
+    send a.Take(move x)
+}
+//// 8 not supported
+actor A {
+    pub void Take(HttpRequest x) {
+        print(1)
+    }
+}
+
+void Give(A a, move HttpRequest x) {
+    send a.Take(move x)
+}
+//// 8 not supported
+actor A {
+    pub void Take(Sha256 h) {
+        print(1)
+    }
+}
+
+a = spawn A()
+send a.Take(Sha256.New())
+//// 8 not supported
+actor A {
+    pub void Take(ChildProcess x) {
+        print(1)
+    }
+}
+
+void Give(A a, move ChildProcess x) {
+    send a.Take(move x)
+}
+//// 8 not supported
+actor A {
+    pub void Take(HttpHeaders h) {
+        print(h.Get("a") ?? "")
+    }
+}
+
+a = spawn A()
+send a.Take(HttpHeaders())
+//// 8 not supported
+actor A {
+    pub void Take(Sha256 x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Sha256 x) {
+    send a.Take(move x)
+}
+//// 10 not supported
+interface I {
+}
+
+class Box(int N) : I
+
+void Keep(I x) {
+}
+
+I y = Box(1)
+Keep(copy y)
+//// 8 not supported
+actor A {
+    pub void Take(Wrap<Wrap<Sha256>> x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Wrap<Wrap<Sha256>> x) {
+    send a.Take(move x)
+}
+
+data Wrap<T>(T A)
+//// 8 not supported
+actor A {
+    pub void Take(Keeper x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Keeper x) {
+    send a.Take(move x)
+}
+
+class Keeper(Sha256 F)
+//// 5 not supported
+void Call(() => int f) {
+    print(f())
+}
+
+Call(copy () => 1)
+//// 10 not supported
+actor A {
+    pub void Run(() => int f) {
+        print(f())
+    }
+}
+
+int One<T>(T x) => 1
+
+void Give<T>(A a, move T x) {
+    send a.Run(move () => One(x))
+}
+//// 8 not supported
+actor A {
+    pub void Take(List<weak Keeper?> x) {
+        print(1)
+    }
+}
+
+void Give(A a, move List<weak Keeper?> x) {
+    send a.Take(move x)
+}
+
+class Keeper(Sha256 F)
+//// 8 not supported
+actor A {
+    pub void Run(() => string f) {
+        print(f())
+    }
+}
+
+void Give(A a, move Sha256 h) {
+    send a.Run(move () => "{h}")
+}
+//// 8 not supported
+actor A {
+    pub void Take(Command x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Command x) {
+    send a.Take(move x)
+}
+//// 8 not supported
+actor A {
+    pub void Take(Map<Keeper, int> x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Map<Keeper, int> x) {
+    send a.Take(move x)
+}
+
+class Keeper(mut Sha256 F)
+//// 8 not supported
+actor A {
+    pub void Take(Map<string, Sha256> x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Map<string, Sha256> x) {
+    send a.Take(move x)
+}
+//// 11 not supported
+actor A {
+    pub void Run(() => int f) {
+        print(f())
+    }
+}
+
+int One<T>(T x) => 1
+
+void Give<T>(A a, move T x) {
+    xs = [x]
+    send a.Run(move () => xs.Count)
+}
+//// 8 not supported
+actor A {
+    pub void Take(Holder x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Holder x) {
+    send a.Take(move x)
+}
+
+data Holder(Sha256 F)
+//// ok
+actor A {
+    pub void Take(File x) {
+        print(1)
+    }
+}
+
+void Give(A a, move File x) {
+    send a.Take(move x)
+}
+//// 8 not supported
+actor A {
+    pub void Take(Sha256? x) {
+        print(1)
+    }
+}
+
+void Give(A a, move Sha256? x) {
+    send a.Take(move x)
+}
+//// 8 not supported
+actor A {
+    pub void Take(List<Sha256> x) {
+        print(1)
+    }
+}
+
+void Give(A a, move List<Sha256> x) {
+    send a.Take(move x)
+}
+//// 2 not supported
+data Base<T>(T X)
+data Derived(List<int> Items) : Base<int>
+
+int Reset(mut Base<int> b) {
+    b = Base(2)
+    return 0
+}
+
+int Size(Base<int> b, int n) => n
+
+mut Base<int> p = Base(1)
+print(Size(p, Reset(mut p)))
+//// 1 not supported
+void F<T>(T* p) {
+}
+
+print(1)
+//// 1 not supported
+extern "C" long F(long x) {
+    return x
+}
+
+long F(int x) => 1
+
+print(1)
+//// 6 not supported
+extern "C" long Twice(long x) {
+    return x * 2
+}
+
+extern "C" (long) => long f = Twice
+print(f)
+//// 2 not supported
+thread static mut long t = 0
+q = &t
+print(q == null)
+//// 2 not supported
+raw {
+    asm("fldz", out("st(0)") _)
+}
+//// 4 not supported
+data B(long Next)
+
+B* b = null
+q = &(*b).Next
+print(q == null)
+//// 2 not supported
+raw {
+    asm("nop", x = in("rax") 1)
+}
+//// 2 not supported
+raw {
+    asm("nop", out("tmm0") _)
+}
+//// 3 not supported
+long m = 64
+p = Ptr<long>(m)
+q = &*p
+print(q == null)
+//// 5 not supported
+class Config {
+    pub static long Limit = 4
+}
+
+q = &Config.Limit
+print(q == null)
+//// 2 not supported
+long* p = null
+print(p)
+//// 4 not supported
+class Config {
+    static long limit = 4
+
+    pub static bool F() => &limit == null
+}
+
+print(Config.F())
+//// 2 not supported
+long* p = null
+print("at {p}")
+//// 2 not supported
+raw {
+    asm("nop", in("k1") 1)
+}
+//// 2 not supported
+raw {
+    asm("emms", out("mm0") _)
+}
+//// 8 not supported
+void G() {
+}
+
+void G(int n) {
+}
+
+raw {
+    asm("call {f}", f = sym G)
+}
+//// 3 not supported
+long m = 64
+p = Ptr<long>(m)
+q = &p[1]
+print(q == null)
+//// 1 not supported
+void Run(extern "C" (string) => long f) {
+}
+
+print(1)
+//// 2 not supported
+raw {
+    asm("nop", out("k0") _)
+}
+//// 5 not supported
+extern "C" {
+    int printf(byte* f, ...)
+}
+
+f = printf
+print(1)
+//// 1 not supported
+extern "C" long Inc(mut long x) {
+    return x
+}
+
+print(1)
+//// 1 not supported
+extern "C" long Id<T>(long x) {
+    return x
+}
+
+print(1)
+//// 2 not supported
+raw {
+    asm("nop", in("xmm16") 1.5)
+}
+//// 6 not supported | kz: 6 native-type
+extern "C" {
+    int printf(byte* f, ...)
+}
+
+raw {
+    print(printf(null, 1.5m))
+}
+//// 2 not supported
+raw {
+    asm("nop", in("ymm1") 1.5)
+}
+//// 2 not supported
+raw {
+    asm("{y}", y = in(ymm_reg) 1.5)
+}
+//// 4 not supported | kz: 3 not supported
+data Pair<T>(T First, T Second)
+
+void F(Pair<Pair<int*>> p) {
+    print("{p}")
+}
+
+print(1)
+//// 3 not supported
+data Block(long* Next)
+
+print(Block(null))
+//// 3 not supported
+mut long k = 0
+raw {
+    asm("{z}", z = out(kreg) k)
+}
+print(k)
+//// 3 match-not-exhaustive
+enum Tier { Free, Pro, Team, Max, Trial }
+void Of((Tier | string)? t) {
+    match t {
+        string s => print(s)
+        Tier.Max => print(0)
+        Tier.Pro => print(1)
+        Tier.Team => print(2)
+        Tier.Trial => print(3)
+    }
+}
+Of(Tier.Pro)
+//// 3 match-not-exhaustive
+enum Tier { Free, Pro, Team, Max, Trial }
+void Of((Tier | string)? t) {
+    match t {
+        string s => print(s)
+        null => print(0)
+        Tier.Pro => print(1)
+    }
+}
+Of(Tier.Pro)
+//// 3 match-not-exhaustive
+enum Tier { Free, Pro, Team, Max, Trial }
+void Of((Tier | string)? t) {
+    match t {
+        string s => print(s)
+        null => print(0)
+    }
+}
+Of(Tier.Pro)
+//// 9 not supported
+actor Worker {
+    pub int Get() => 1
+
+    pub void Fail() {
+        throw HttpHeaders()
+    }
+}
+
+w = spawn Worker() on crash (c) {
+    stop
+}
+print(w.Get())
+//// 6 not supported
+interface Shape {
+    int Area()
+}
+
+data B(int X)
+data A(int Y) : Shape, B
+
+print(A(1, 2).Y)
+//// 5 not supported
+interface Shape {
+    int Area()
+}
+
+data Circle(int R) : Shape
+
+c = Circle(1)
+print(c.R)
+//// 2 not supported
+data Box<T>(T Item)
+data IntBox(int Extra) : Box<int>
+data Big(int More) : IntBox
+
+b = Big(1, 2, 3)
+print(b.More)
+//// 1 not supported
+thread static void F() {
+}
+
+F()
+//// 5 not supported | kz: ok
+data Tag<U: Crosses>(int N)
+
+int M<T>(T item) {
+    print(T.Kind)
+    return List<Tag<List<T>>>().Count
+}
+
+print(M(1))
+//// 2 unlisted-case, 6 type-mismatch
+void Made() {
+    Directory.CreateNew("a")
+}
+
+Made() else {
+    IoError e => print(e.Kind)
+}
+//// 2 argument-mismatch
+void | IoError Made() {
+    Directory.CreateNew("a", true)
+}
+
+Made() else {
+    IoError e => print(e.Kind)
+}
+//// ok
+void | IoError Made() {
+    f = File.CreateNew("a")
+    f.Close()
+}
+
+Made() else {
+    IoError e => print(e.Kind)
+}
+//// 2 type-mismatch
+void | IoError Made() {
+    Directory.CreateNew(1)
+}
+
+Made() else {
+    IoError e => print(e.Kind)
+}
+//// ok
+void | IoError Made() {
+    Directory.CreateNew("a")
+}
+
+Made() else {
+    IoError e => print(e.Kind)
+}
+//// 2 unknown-name
+void | IoError Made() {
+    TcpListener.CreateNew("a")
+}
+
+Made() else {
+    IoError e => print(e.Kind)
+}
+//// 7 not supported
+void Deep<T>() {
+    match T.Kind {
+        else => Deep<List<T>>()
+    }
+}
+
+Deep<int>()
+//// 4 not supported
+data Fault(int Code)
+(int | Fault)? Maybe() => null
+
+v = attempt { Maybe() } else {
+    Crashed c => 0
+}
+print(v)
+//// 3 not supported
+mut long n = 1
+raw {
+    asm("{x}", x = out(kreg0) n)
+}
+print(n)
+//// 6 not supported
+actor A(() => int Gives) {
+    () => int own = () => 1
+
+    pub int Go() => Run()
+
+    int Run() => attempt { own() } else {
+        Crashed c => 0
+    }
+}
+
+k = 2
+print((spawn A(() => k + 1)).Go())
+//// ok
+actor A((() => int)? Gives = null) {
+    pub int Go() => Run()
+
+    int Run() => attempt { Gives == null ? 1 : 2 } else {
+        Crashed c => 0
+    }
+}
+
+k = 2
+print((spawn A(() => k + 1)).Go())
+//// 4 not supported
+actor A(mut () => int Gives) {
+    pub int Go() => Run()
+
+    int Run() => attempt { Gives() } else {
+        Crashed c => 0
+    }
+}
+
+k = 2
+print((spawn A(() => k + 1)).Go())
+//// ok
+actor A(() => int Gives) {
+    pub int Go() => Run()
+
+    int Run() => attempt { Gives() } else {
+        Crashed c => 0
+    }
+}
+
+k = 2
+print((spawn A(() => k + 1)).Go())
+//// ok
+actor A(() => int Gives) {
+    pub int Go() => attempt { Gives() } else { Crashed c => 0 }
+
+    int Run() => attempt { Gives() } else {
+        Crashed c => 0
+    }
+}
+
+k = 2
+print((spawn A(() => k + 1)).Go())
+//// 3 not supported
+class C(() => int Gives) {
+    pub int Go() {
+        v = attempt { Gives() } else {
+            Crashed c => 0
+        }
+        return v
+    }
+}
+
+print(C(() => 1).Go())
+//// 2 not supported | kz: 4 type-mismatch
+actor Store {
+    static int F() => 1
+
+    pub int Get() within 2 => 1
+}
+//// 1 match-not-exhaustive
+match Environment.NextSignal() {
+    Signal.Interrupt => print(1)
+}
+//// 1 redeclared
+data Signal(int A)
+print(1)
+//// 1 redeclared
+enum Signal { Red }
+print(1)
+//// 2 enum-number
+static mut int count = 1
+enum Plan { Free = count, Pro = 2 }
+print(Plan.Pro)
+//// 2 unknown-name
+static mut int count = 1
+flags Right { Read = count + missing, Write = 2 }
+print(Right.Write)
+//// 2 unknown-name
+static mut int count = 1
+enum Plan { Free = count + missing, Pro = 2 }
+print(Plan.Pro)
+//// 1 not supported
+closed data Box<T>(T V)
+
+print(1)
+//// 9 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => R
+}
+
+print(Disc(2).R)
+//// 5 not supported
+closed interface Shape {
+    int Area()
+}
+data Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+print(Disc(2).R)
+//// 8 not supported
+interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+print(Disc(2).R)
+//// 8 not supported | kz: 8 syntax
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+pub impl Shape for Disc {
+    pub int Area() => 3
+}
+
+print(Disc(2).R)
+//// 6 not supported
+closed interface Shape {
+    int Area()
+    int Sides()
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+print(Disc(2).R)
+//// 5 not supported
+closed interface Shape {
+    int Area()
+}
+class Disc<T>(T R)
+impl Shape for Disc<int> {
+    pub int Area() => 3
+}
+
+print(Disc(2).R)
+//// 7 not supported
+closed interface Shape {
+    int Area()
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+    pub int Area(int n) => n
+}
+
+print(Disc(2).R)
+//// 12 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+print(Disc(2).Area())
+//// 9 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => this.R
+}
+
+print(Disc(2).R)
+//// 6 not supported
+closed interface Shape {
+    int Area()
+}
+class Base
+class Disc(int R) : Base()
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+print(Disc(2).R)
+//// 7 not supported
+closed interface Shape {
+    int Area()
+}
+class Disc(int R) : Shape {
+    pub int Area() => 1
+}
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+print(Disc(2).R)
+//// 4 not supported | kz: ok
+data W<T>(T V)
+
+void Fall() {
+    throw W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(1))))))))))))))))))))))))))
+}
+
+attempt {
+    Fall()
+} else {
+    Crashed c => print(c.Reason)
+}
+//// 4 not supported | kz: ok
+data W<T>(T V)
+
+void Fall() {
+    throw W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(1)))))))))))))))))))))))))))))))))))))))))
+}
+
+attempt {
+    Fall()
+} else {
+    Crashed c => print(c.Reason)
+}
+//// 5 not supported
+class Bag {
+    pub int Count => 1
+}
+
+int Size<T: Bag>(T b) => b.Count
+
+print(1)
+//// 5 not supported
+class Maker {
+    pub static int Most = 2
+}
+
+int Size<T: Maker>() => T.Most
+
+print(1)
+//// 5 not supported
+class Maker {
+    pub static int Create() => 1
+}
+
+int Fresh<T: Maker>() => T.Create()
+
+print(1)
+//// 5 not supported
+class Animal(int Legs) {
+    pub string Sound() => "quiet"
+}
+
+int Legs<T: Animal>(T a) => a.Legs
+
+print(1)
+//// ok
+s = Signal.Quit
+print(s)
+//// ok
+m = UnixFileMode.UserRead
+print(m)
+//// 9 not supported
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+T Fresh<T: Shape>(T item) => T.Make(f => 0)
+
+Shape s = Square(4)
+print(Fresh(s).Area())
+//// 7 not supported
+class Unit(int V) {
+    pub static int From(int n) => n
+}
+
+int Of<T: Unit>(T unit) {
+    print(T.Kind)
+    return T.From(3)
+}
+
+print(Of(Unit(1)))
+//// ok
+print("start")
+actor Pinger {
+    pub int Ping() => 1
+}
+
+p = spawn Pinger()
+print(p.Ping())
+//// 2 not supported
+void Show<T>() {
+    print(T.Cases)
+}
+
+Show<int | string>()
+//// 2 syntax
+void Show<T>() {
+    print(T.Value)
+}
+
+Show<Map<string, int>>()
+//// 4 not supported | kz: 4 unknown-name
+enum Shape { Round }
+
+void Show<T>() {
+    print(T.Values)
+}
+
+Show<Shape>()
+//// 4 not supported
+data P(int X)
+
+void Show<T>() {
+    make = T.Make
+}
+
+Show<P>()
+//// 2 syntax
+void Show<T>() {
+    print(T.Item)
+}
+
+Show<List<int>>()
+//// 2 syntax
+void Show<T>() {
+    print(T.Key)
+}
+
+Show<Map<string, int>>()
+//// 4 not supported
+data P(int X)
+
+void Show<T>() {
+    fields = T.Fields
+}
+
+Show<P>()
+//// 2 syntax
+void Show<T>() {
+    print(T.Inner)
+}
+
+Show<int?>()
+//// 1 unknown-name
+print(SameBuild)
+//// 1 syntax
+w = Directory.Watch<int>("a") else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 argument-mismatch
+w = Directory.Watch() else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// ok
+w = Directory.Watch("a") else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 type-mismatch
+w = Directory.Watch("a", 100) else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 not-visible
+w = DirectoryWatcher.Watch("a") else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// ok
+w = Directory.Watch("a", inside: false, quiet: 0ms) else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 argument-mismatch
+w = Directory.Watch("a", inner: true) else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 type-mismatch
+w = Directory.Watch(1) else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// ok
+w = Directory.Watch("a", 1s, false) else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 unknown-name
+w = Directory.watch("a") else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 unknown-name
+w = File.Watch("a", true) else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 1 argument-mismatch
+w = Directory.Watch("a", 1s, true, 2) else {
+    IoError e => return
+}
+match w.WaitForChange() {
+    DirectoryChange c => print("{c.Names} {c.Missed}")
+    IoError e => print(e)
+}
+w.Close() else {
+    IoError e => print(e)
+}
+//// 2 not supported
+xs = [1, 2]
+xs.Parallel()?.ForEach(x => print(x))
+//// 1 not supported
+print([1, 2].Parallel())
+//// 1 not supported
+v = [1, 2].Parallel()
+print(1)
+//// 2 not supported
+List<int>? xs = [1, 2]
+print(from x in xs?.Parallel() count)
+//// 2 not supported
+xs = [1, 2]
+xs.Parallel()
+print(xs)
+//// 4 not supported
+actor A {
+    pub int Get() => 1
+
+    pub int Go() => from x in [1, 2].Parallel() sum x + Get()
+}
+
+a = spawn A()
+print(a.Go())
+//// 2 not supported
+List<int>? xs = [1, 2]
+xs?.Parallel().ForEach(x => print(x))
+//// 4 not supported
+actor B {
+    int n = 1
+
+    pub int Go() => from x in [1, 2].Parallel() sum x + n
+}
+
+b = spawn B()
+print(b.Go())
+//// 3 not supported
+int Count(List<int> xs) => xs.Count
+
+print(Count([1].Parallel()))
+//// 2 not supported
+int | ParseError Far(List<string> xs) {
+    ns = from x in xs.Parallel() from y in [1, 2] where (int.Parse(x) else { ParseError e => return e }) > y select x
+    return ns.Count
+}
+
+print(Far(["1"]) else { ParseError => -1 })
+//// 2 not supported
+outer: for i in 0..1 {
+    print(from x in ["1"].Parallel() select int.Parse(x) else { ParseError => break outer })
+}
+//// 2 not supported
+f = (int x) => print(x)
+[1, 2].Parallel().ForEach(f)
+//// 6 not supported
+class Box(mut int N)
+
+int Take(move Box x) => x.N
+
+bs = [Box(1)]
+print(from b in bs.Parallel() sum Take(move b))
+//// 1 redeclared
+MidpointRounding = 3
+print(MidpointRounding)
+//// 1 redeclared
+enum MidpointRounding { Near }
+print(1)
+//// 1 redeclared
+int MidpointRounding(int n) => n
+print(1)
+//// ok
+float a = float.Sin(1.5f) + float.Pi
+print(double.Round(a) + double.Round(a, 2) + double.Round(a, MidpointRounding.ToZero) + double.Round(a, 2, MidpointRounding.AwayFromZero))
+//// 1 unknown-name
+print(Maths.Max(1, 2))
+//// 1 syntax
+print(decimal.Floor)
+//// ok
+byte a = byte.Max(3, 7)
+int b = ulong.PopCount(5)
+long c = long.Clamp(a, high: 5, low: 1)
+bool d = float.IsNaN(1.5f)
+print("{a} {b} {c} {d} {decimal.Abs(-1.5m)}")
+//// 4 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+const assert([1, 2] == [1, 2], "x")
+//// 4 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+const assert(true, "{1.5}")
+//// 6 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+bool Check() => true
+
+const assert(Check(), "x")
+//// 4 not supported
+enum Mode { Plain, Loud }
+enum Color { Red }
+
+const assert(true, "{1:D3}")
+//// ok
+mut n = 1
+{
+    more = n + 1
+    n = more
+}
+{
+    more = "text"
+    print(more)
+}
+print(n)
+//// 1 argument-mismatch
+print(Stdin.ReadKey(1))
+//// 1 type-mismatch
+int n = Stdout.IsTerminal
+print(n)
+//// 1 unknown-name
+print(Stdout.Width)
+//// ok
+bool all = Stdin.IsTerminal && Stdout.IsTerminal && Stderr.IsTerminal
+Stdout.ClearScreen()
+print(all)
+//// 1 syntax
+x = Stdout.ClearScreen()
+print(x)
+//// 1 redeclared
+enum KeyKind { Red }
+print(1)
+//// 1 unknown-name
+print(KeyKind.F13)
+//// 1 unknown-name
+Stdout.Write("a")
+//// 1 unknown-name
+x = Stdout
+print(1)
+//// 1 redeclared
+void Stderr() { }
+print(1)
+//// ok
+KeyPress key = Stdin.ReadKey() else { IoError => KeyPress(KeyKind.Other, 'x') }
+print("{key.Kind} {key.Char ?? 'y'} {key}")
+//// 1 redeclared
+data KeyPress(int A)
+print(1)
+//// ok
+actor Worker {
+    pub int Get() => 7
+}
+
+w = attempt { spawn Worker() } else {
+    Crashed c => spawn Worker()
+}
+print(w.Get())
+//// 1 not supported
+naked void F<T>() {
+    asm("ret")
+}
+
+print(1)
+//// 2 not supported | kz: 2 native-type
+extern "C" {
+    int f(decimal d)
+}
+
+print(1)
+//// 1 not supported
+extern "C" long Len(string s) {
+    return 1
+}
+
+print(1)
+//// 1 not supported
+extern "C" long Len(string s) {
+    return 1
+}
+
+print(Len("a"))
+//// 3 not supported
+class Item(mut () => void F)
+class One(Item A)
+class Last : One { pub Last(Item x) : base(copy x) { } }
+print(1)
+//// 3 not supported
+class Item(mut () => void F)
+class One(Item A)
+class Last(Item x) : One(copy x)
+print(1)
+//// 4 not supported
+class Item(mut () => void F)
+class One(Item A)
+class Last : One { pub Last(Item x) : base(x) { }
+    pub Last(Item x, int n) : this(copy x) { print(n) } }
+print(1)
+//// 2 not supported
+mut List<List<int>>? ls = [[1]]
+ls?[0].Add(1)
+//// 4 reference-cycle
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+int Keep<T>((Shape) => T made) {
+    b = Box<T>(null)
+    b.Held = made(b)
+    return b.Side()
+}
+int Pass<V>((Shape) => V with_) => Keep<V>(with_)
+print(Pass<Shape>(s => s))
+//// ok
+actor Printer {
+    pub void Spam() {
+        mut i = 0
+        while i < 100000000 {
+            print("line")
+            i = i + 1
+        }
+    }
+
+    pub int Count() => 3
+}
+
+p = spawn Printer()
+send p.Spam()
+eprint(p.Count())
+print("again")
+//// 5 not supported
+class P {
+    int x
+
+    pub P() {
+        Go()
+        x = 1
+    }
+
+    pub void Go() {
+    }
+}
+
+print(1)
+//// 9 not supported
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+for cart in [Cart(1)] {
+    n = attempt { Grow(move cart) } else {
+        Crashed c => 0
+    }
+    print(n)
+}
+//// 12 not supported
+class Cart(mut int Items)
+
+int Grow(move Cart c) {
+    c.Items = c.Items + 1
+    return c.Items
+}
+
+actor Shop {
+    mut Cart box = Cart(1)
+
+    pub int Go() {
+        n = attempt { Grow(move box) } else {
+            Crashed c => 0
+        }
+
+        return n
+    }
+}
+
+s = spawn Shop()
+print(s.Go())
+//// 10 not supported | kz: 10 type-mismatch
+class Pairs {
+    pub int Count => 2
+
+    pub string NameAt(int i, int pad = 0) => "n"
+
+    pub string ValueAt(int i) => "v"
+}
+
+p = Pairs()
+for name, value in p {
+    int n = name
+    print("{n}={value}")
+}
+//// 13 not supported
+data Box(int A)
+data Wrap<T>(T A)
+
+void Deep<T>(T x, int n) {
+    for f in T.Fields {
+        match T.Kind {
+            TypeKind.Data => Deep(Wrap(x), n - 1)
+            else => print(n)
+        }
+    }
+}
+
+Deep(Box(1), 3)
+//// ok
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+void Fill(mut Config? c) {
+    if c != null {
+        c.Items = [2]
+    }
+    if c != null {
+        c.Items[0] = 3
+    }
+}
+
+print(1)
+//// 13 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+void Fill(mut Config? c) {
+    if c != null {
+        c.Items = [2]
+        c.Items[0] = 3
+    }
+}
+
+print(1)
+//// ok
+class Page(mut TextBuilder Text)
+
+words = "a bcd efghij".Split(' ')
+page = Page(TextBuilder())
+mut List<string> lines = []
+for a in words {
+    for b in words {
+        lines.Add("{a} {b}, {b} {a}")
+        page.Text.Append(a)
+    }
+}
+
+print("{lines} {page.Text.Bytes.Count}")
+//// 9 not supported | kz: 9 type-mismatch
+class Pairs {
+    pub int Count => 2
+
+    string NameAt(int i) => "n"
+
+    pub string ValueAt(int i) => "v"
+
+    pub void Show(Pairs p) {
+        for name, value in p {
+            print("{name}={value}")
+        }
+    }
+}
+
+Pairs().Show(Pairs())
+//// 10 not supported | kz: 10 type-mismatch
+class Pairs {
+    pub int Count = 2
+
+    pub string NameAt(int i) => "n"
+
+    pub string ValueAt(int i) => "v"
+}
+
+p = Pairs()
+for name, value in p {
+    int n = name
+    print("{n}={value}")
+}
+//// 9 not supported
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+interface Store<T: Shape> {
+    int Count()
+}
+
+print(1)
+//// ok
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+void Fill(mut Config? c) {
+    if c != null {
+        Grow(mut c.Items)
+    }
+    if c != null {
+        c.M["a"] = 1
+    }
+}
+
+print(1)
+//// 12 syntax
+int | string F(int n) {
+    if n > 1 {
+        return "big"
+    }
+    return n
+}
+int G(string s) => s.Bytes.Count
+
+x = F(5) else {
+    string s => {
+        print(1)
+        {
+            G(s)
+        }
+    }
+}
+print(x)
+//// ok
+int | string F(int n) {
+    if n > 1 {
+        return "big"
+    }
+    return n
+}
+int G(string s) => s.Bytes.Count
+
+x = attempt {
+    G("a")
+} else {
+    else => 4
+}
+print(x)
+//// 14 not supported
+actor A {
+    pub void Take(move DirectoryWatcher given) {
+        given.Close() else {
+            IoError => {
+            }
+        }
+    }
+}
+
+w = Directory.Watch("a") else {
+    IoError e => return
+}
+a = spawn A()
+a.Take(move w)
+//// 1 not supported
+actor Pool<T: Crosses>(T start) on crash (c) {
+    restart
+} {
+    mut T item = start
+
+    pub T Get(bool lost) {
+        if lost {
+            throw item
+        }
+
+        return item
+    }
+}
+
+print(spawn Pool(3).Get(false))
+//// 10 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+    pub int Side() => 2
+}
+
+print(Disc(2).R)
+//// 9 not supported
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+string Name<T: Shape>(T item) => match T.Kind {
+    TypeKind.Class => "class"
+    else => "other"
+}
+
+Shape s = Square(4)
+print(Name(s))
+//// ok
+actor Pool {
+    mut int asked = 0
+
+    pub string Ask(Worker other) {
+        Environment.Sleep(20ms)
+        return attempt { other.Say() } else {
+            Crashed c => "{c.Reason.Kind}"
+        }
+    }
+
+    pub void Free() {
+        asked = asked + 1
+    }
+}
+
+actor Worker(Pool pool) {
+    pub void Work() {
+        Environment.Sleep(5ms)
+        pool.Free()
+    }
+
+    pub string Say() => "here"
+}
+
+pool = spawn Pool()
+worker = spawn Worker(pool)
+send worker.Work()
+print(pool.Ask(worker))
+//// 12 not supported
+void Say(move string s) {
+    print(s)
+}
+
+void Num(move int n) {
+    print(n)
+}
+
+mut m = Map<string, string>()
+m["a"] = "b"
+for k, v in m {
+    Say(move k)
+}
+//// 13 not supported | kz: 13 unknown-name
+void Bump(mut int n) {
+    n = n + 1
+}
+
+class B(int X) {
+    int Count => X
+}
+
+class D(int Y) {
+    pub int Count(int y) => y + Y
+
+    pub void Run() {
+        Count.Add(1)
+    }
+}
+
+print(1)
+//// 13 not supported | kz: 13 unknown-name
+void Bump(mut int n) {
+    n = n + 1
+}
+
+class B(int X) {
+    int Count => X
+}
+
+class D(int Y) {
+    pub int Count(int y) => y + Y
+
+    pub void Run() {
+        Bump(mut Count)
+    }
+}
+
+print(1)
+//// ok
+void | IoError Written() {
+    f = File.Create("handed.tmp")
+    for i in 0..<4 {
+        f.Write("ab{i}".Bytes)
+    }
+
+    f.Close()
+}
+
+string | IoError Read() {
+    f = File.Open("handed.tmp")
+    mut into = Bytes()
+    for i in 0..<5 {
+        f.Read(mut into, 3)
+    }
+
+    f.Close()
+    text = string.FromUtf8(into) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+actor Files {
+    pub void Run() {
+        Written() else {
+            IoError e => print(e)
+        }
+
+        text = Read() else {
+            IoError e => "{e}"
+        }
+
+        print(text)
+    }
+}
+
+files = spawn Files()
+files.Run()
+//// ok
+// expect: output
+// | closed true
+// rules: U13
+
+// the block spawns the server, so that the end of the block ends it: the message that waits in `Accept` with no bound stops there, the
+// lines after it never run, and the port of the listener takes no connection any more
+actor Server {
+    mut TcpListener? held = null
+
+    pub int Open() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return -1
+        }
+
+        held = listener
+        return listener.Port
+    }
+
+    pub void Wait() {
+        listener = held
+        if listener != null {
+            match listener.Accept() {
+                TcpStream s => print("accepted")
+                IoError e => print("error {e.Kind}")
+            }
+        }
+
+        print("after the wait")
+    }
+}
+
+// whether the port refuses a connection, as one does whose listener is closed, asked for 10 seconds at most, since another thread may
+// make the end, and a connection that the listener had not taken is reset; Windows asks such a port three times in about 2 seconds
+bool Closed(int port) {
+    start = instant.Now
+    while start.Elapsed < 10s {
+        match TcpStream.Connect("127.0.0.1:{port}", 5s) {
+            TcpStream s => {
+                s.Close() else {
+                    IoError e => return false
+                }
+            }
+
+            IoError e => {
+                if e.Kind == IoKind.ConnectionRefused {
+                    return true
+                }
+            }
+        }
+
+        Environment.Sleep(5ms)
+    }
+
+    return false
+}
+
+open = attempt {
+    server = spawn Server()
+    bound = server.Open()
+    send server.Wait()
+    Environment.Sleep(50ms)
+    return bound
+} else {
+    Crashed c => -1
+}
+
+print("closed {Closed(open)}")
+//// ok
+class Page(mut TextBuilder Text, mut Bytes Row) {
+    pub void Put(string piece) {
+        Text.Append(piece)
+        Text.Append("<{piece}|{piece}>")
+        Row.AddRange(piece.Bytes)
+    }
+}
+
+string Piece(int count) {
+    mut row = Bytes()
+    for i in 0..<count {
+        row.Add(byte(97 + (i * 7 + count) % 26))
+    }
+
+    return string.FromUtf8(row) else {
+        InvalidUtf8 => ""
+    }
+}
+
+int Differ(Bytes held, int from, Bytes wanted) {
+    mut found = 0
+    for i in 0..<wanted.Count {
+        if held[from + i] != wanted[i] {
+            found = found + 1
+        }
+    }
+
+    return found
+}
+
+page = Page(TextBuilder(), Bytes())
+mut wrong = 0
+mut at = 0
+mut put = 0
+for count in 0..130 {
+    piece = Piece(count)
+    joined = "[{piece}]{piece}."
+    held = joined.Bytes
+    if held.Count != count * 2 + 3 || held[0] != 91 || held[count + 1] != 93 || held[count * 2 + 2] != 46 {
+        wrong = wrong + 1
+    }
+
+    wrong = wrong + Differ(held, 1, piece.Bytes) + Differ(held, count + 2, piece.Bytes)
+    page.Put(piece)
+    built = page.Text.Bytes
+    wrong = wrong + Differ(built, at, piece.Bytes) + Differ(built, at + count + 1, piece.Bytes) + Differ(built, at + count * 2 + 2, piece.Bytes)
+    if built.Count != at + count * 3 + 3 || built[at + count] != 60 || built[at + count * 2 + 1] != 124 || built[at + count * 3 + 2] != 62 {
+        wrong = wrong + 1
+    }
+
+    wrong = wrong + Differ(page.Row, put, piece.Bytes) + (page.Row.Count == put + count ? 0 : 1)
+    at = at + count * 3 + 3
+    put = put + count
+}
+
+print("{wrong} {page.Text.Bytes.Count} {page.Row.Count}")
+//// 12 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+void Fill(mut Config? c) {
+    if c != null {
+        c.Items[0] = Find()?.Items.Count ?? 0
+    }
+}
+
+print(1)
+//// 14 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+data Row(Config? Left)
+
+mut rows = [Row(Find())]
+if rows[0].Left != null {
+    rows[0].Left.Items = [2]
+}
+//// 14 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+data Row(Config? Left)
+
+mut rows = [Row(Find())]
+if rows[0].Left != null {
+    rows[0].Left.Items[0] = 2
+}
+//// 12 not supported
+void Say(move string s) {
+    print(s)
+}
+
+void Num(move int n) {
+    print(n)
+}
+
+mut m = Map<string, string>()
+m["a"] = "b"
+for k, v in m {
+    Say(move v)
+}
+//// 12 not supported
+void Say(move string s) {
+    print(s)
+}
+
+void Num(move int n) {
+    print(n)
+}
+
+void Each<T>(T a, (move T) => void f) {
+    xs = [a]
+    for x in xs {
+        f(move x)
+    }
+}
+
+Each("a", t => print(t))
+//// 10 not supported
+closed interface Shape {
+    int Area()
+}
+interface Round : Shape {
+    int Radius()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R) : Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+print(Disc(2).R)
+//// ok
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => Size()
+}
+
+int Size() => 7
+
+print(Disc(2).R)
+//// 19 unknown-name, 28 unknown-name, 43 unknown-name, 45 unknown-name, 47 unknown-name
+void Hold(duration d) {
+    instant start = instant.Now
+    while start.Elapsed < d {
+    }
+}
+actor Store {
+    mut int notes = 0
+
+    pub void Busy() {
+        Hold(300ms)
+    }
+
+    pub void Note(string s, List<int> xs) {
+        notes = notes + s.Bytes.Count + xs.Count
+    }
+
+    pub int Notes() => notes
+
+    pub long Live() => HttpServer.HeapLive()
+}
+
+actor Front(Store S) {
+    pub void Early(int r) {
+        send S.Busy()
+        send S.Note("note {r}", [r, 2])
+    }
+
+    pub long Live() => HttpServer.HeapLive()
+}
+
+long Round(Store s, Front f, int r) {
+    within 100ms {
+        f.Early(r)
+    }
+
+    return s.Live() + f.Live()
+}
+
+store = spawn Store()
+front = spawn Front(store)
+Round(store, front, 0)
+Round(store, front, 1)
+own = HttpServer.HeapLive()
+held = Round(store, front, 2)
+ownHeld = HttpServer.HeapLive() - own
+left = Round(store, front, 3) - held
+ownLeft = HttpServer.HeapLive() - own - ownHeld
+print("{left} {ownLeft} {store.Notes()}")
+//// 63 not supported
+class Cart(mut int Items)
+
+class Item(mut int N)
+
+class Big(int Size) : Item
+
+data Pair(Cart A, int K)
+
+actor Shop {
+    pub void Add(Cart c) {
+        print(c.Items)
+    }
+
+    pub void Two(Cart c, int n) {
+        print(c.Items + n)
+    }
+
+    pub void Name(string t) {
+        print(t)
+    }
+
+    pub void AddItem(Item i) {
+        print(i.N)
+    }
+
+    pub void AddPair(Pair p) {
+        print(p.K)
+    }
+
+    pub void Keep(move Cart c) {
+        print(c.Items)
+    }
+
+    pub void Count(move int k, mut int n) {
+        n = n + k
+    }
+
+    pub void TakeMut(Cart c, mut int n) {
+        n = n + c.Items
+    }
+
+    pub void GiveMut(mut int n, Cart c) {
+        n = n + c.Items
+    }
+}
+
+void Take(move Cart c) {
+    print(c.Items)
+}
+
+void Show(Cart c) {
+    print(c.Items)
+}
+
+void Keep(mut List<Cart> into, Cart k) {
+    into.Add(k)
+}
+
+shop = spawn Shop()
+mut m = Map<string, Cart>()
+m["a"] = Cart(1)
+for k, v in m {
+    Take(move v)
+}
+send shop.Name("x")
+//// 5 not supported
+actor A {
+    pub int Get() => 1
+
+    pub int Go() {
+        v = attempt { this.Get() } else {
+            Crashed c => 0
+        }
+
+        return v
+    }
+}
+
+a = spawn A()
+print(a.Go())
+//// 11 not supported | kz: ok
+string NameOf<T>(T x) => match T.Kind {
+    TypeKind.Int => "int"
+    else => "other"
+}
+
+data Cell<T>(T V) {
+    pub string Name() => NameOf(V)
+}
+
+class Box<T>(T item) {
+    pub string Name() => NameOf([item])
+}
+
+print(Box(1).Name())
+//// 12 not supported
+class Animal {
+    pub virtual string Sound() => "quiet"
+}
+
+class Dog : Animal {
+    pub override string Sound() => "woof"
+}
+
+class Plant {
+}
+
+string N<T: Animal + Plant>(T a) => a.Sound()
+
+print(1)
+//// 5 not supported
+class P {
+    int x
+
+    pub P() {
+        Show(this)
+        x = 1
+    }
+}
+
+void Show(P p) {
+}
+
+print(1)
+//// 13 not supported
+actor A {
+    pub void Run(() => int f) {
+        print(f())
+    }
+}
+
+int One<T>(T x) => 1
+
+actor B(() => int F) {
+}
+
+void Start<T>(move T x) {
+    b = spawn B(move () => One(x))
+    print(b)
+}
+//// 5 not supported
+actor A {
+    pub int Get() => 1
+
+    pub int Go() {
+        v = attempt { Get() } else {
+            Crashed c => 0
+        }
+
+        return v
+    }
+}
+
+a = spawn A()
+print(a.Go())
+//// ok
+int Slow() {
+    Environment.Sleep(50ms)
+    return 1
+}
+
+int Quick() => 2
+
+actor Both {
+    pub int Sum() {
+        parallel {
+            a = Slow()
+            b = Quick()
+        }
+
+        return a + b
+    }
+}
+
+both = spawn Both()
+print(both.Sum())
+//// ok
+actor Writer {
+    pub int Write() {
+        return attempt {
+            f = File.Create("outlasts.tmp") else {
+                IoError e => return 1
+            }
+
+            within 100ms {
+                f.Write("x".Bytes) else {
+                    IoError e => return 2
+                }
+
+                print("written")
+                Environment.Sleep(5s)
+            }
+
+            return 3
+        } else {
+            Crashed c => {
+                print("{c.Reason.Kind} at {c.Place.Line}")
+                4
+            }
+        }
+    }
+}
+
+print(spawn Writer().Write())
+//// 15 not supported
+void Other<T>() {
+    match T.Kind {
+        TypeKind.Data => print(1)
+    }
+}
+
+void Deep<T>() {
+    match T.Kind {
+        else => {
+            Deep<List<T>>()
+        }
+    }
+}
+
+Deep<int>()
+Deep<bool>()
+Deep<int>()
+//// 13 not supported
+class Animal {
+    pub virtual string Sound() => "quiet"
+}
+
+class Dog : Animal {
+    pub override string Sound() => "woof"
+}
+
+interface Named {
+    string Name()
+}
+
+string N<T: Named + Animal>(T a) => a.Sound()
+
+print(1)
+//// 13 syntax
+int | string F(int n) {
+    if n > 1 {
+        return "big"
+    }
+    return n
+}
+int G(string s) => s.Bytes.Count
+
+x = attempt {
+    {
+        G("a")
+    }
+} else {
+    else => 4
+}
+print(x)
+//// 14 match-not-exhaustive
+actor Cell<T: Crosses>(T V) {
+    pub T Get() => V
+}
+
+data Lost<T>(T Who)
+
+actor Desk {
+    pub void Fail(Cell<int> c) {
+        throw Lost<Cell<int>>(c)
+    }
+}
+
+d = spawn Desk() on crash (c) {
+    match c.Reason {
+        RuntimeError e => print(e.Kind)
+    }
+
+    stop
+}
+send d.Fail(spawn Cell(3))
+//// ok
+actor Cell<T: Crosses>(T V) {
+    pub T Get() => V
+}
+
+data Lost<T>(T Who)
+
+actor Desk {
+    pub void Fail(Cell<int> c) {
+        throw Lost<Cell<int>>(c)
+    }
+}
+
+d = spawn Desk() on crash (c) {
+    match c.Reason {
+        Lost<Cell<int>> l => print(l.Who.Get())
+        RuntimeError e => print(e.Kind)
+    }
+
+    stop
+}
+send d.Fail(spawn Cell(3))
+//// 10 not supported
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int Measure<T>(T item) {
+    print(T.Kind)
+    return 1
+}
+
+Shape s = Square(4)
+print(Measure(s))
+//// 10 not supported
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+void Walk<T: Shape>(T item) {
+    for f in T.Fields {
+        print(f.Name)
+    }
+}
+
+Shape s = Square(4)
+Walk(s)
+//// 1 redeclared, 2 redeclared, 3 redeclared, 4 redeclared, 11 redeclared, 12 redeclared, 13 redeclared, 14 redeclared, 15 redeclared, 16 redeclared, 17 redeclared, 18 redeclared, 19 redeclared, 20 redeclared, 21 redeclared, 22 redeclared, 23 redeclared, 27 redeclared, 28 redeclared, 29 redeclared, 30 redeclared, 31 redeclared, 32 redeclared, 36 redeclared, 40 redeclared, 41 redeclared, 42 redeclared | kz: 1 redeclared, 2 redeclared, 3 redeclared, 4 redeclared, 11 redeclared, 12 redeclared, 13 redeclared, 14 redeclared, 15 redeclared, 16 redeclared, 17 redeclared, 18 redeclared, 19 redeclared, 20 redeclared, 21 redeclared, 22 redeclared, 23 redeclared, 27 redeclared, 28 redeclared, 29 redeclared, 30 redeclared, 31 redeclared, 32 redeclared, 40 redeclared, 42 redeclared
+data InvalidUtf8(int At)
+data Invalid
+data OtherBuild
+enum IoKind {
+    NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem,
+    FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded,
+    FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock,
+    OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable,
+    HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, TooManyWatches, Other
+}
+data IoError(IoKind Kind, int Code, string Path)
+enum EnvKind { NotPresent, NotUnicode }
+data EnvError(EnvKind Kind, string Name)
+data Entry<K, V>(K Key, V Value)
+enum ParseKind { Empty, InvalidDigit, TooLarge, TooSmall }
+data ParseError(ParseKind Kind)
+enum HexKind { OddLength, InvalidDigit }
+data HexError(HexKind Kind, int At)
+enum Stdio { Inherit, Piped, Null }
+data ExitStatus(int Code, int? Signal, bool Success)
+data ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)
+data ExitError(string Program, ProcessOutput Output)
+enum TypeKind {
+    SByte, Byte, Short, UShort, Int, UInt, Long, ULong, Float, Double, Decimal, Bool, String, Char, Duration, Timestamp,
+    LongDuration, LongTimestamp, Instant, List, Map, Nullable, Data, Enum, Union, Class, Interface, Function, Pointer
+}
+enum MemoryOrder { Relaxed, Release, Acquire, AcqRel, SeqCst }
+data NotExchanged<T>(T Value)
+data DecimalBits(uint Low, uint Middle, uint High, uint Flags)
+enum Signal { HangUp = 1, Interrupt = 2, Quit = 3, Terminate = 15 }
+enum FileKind { File, Directory, Link, Other }
+flags UnixFileMode {
+    OtherExecute = 1, OtherWrite = 2, OtherRead = 4, GroupExecute = 8, GroupWrite = 16, GroupRead = 32,
+    UserExecute = 64, UserWrite = 128, UserRead = 256, StickyBit = 512, SetGroup = 1024, SetUser = 2048
+}
+enum KeyKind {
+    Character, Enter, Escape, Tab, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Up, Down, Left, Right,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, Other
+}
+data KeyPress(KeyKind Kind, char? Char)
+enum MidpointRounding { ToEven, AwayFromZero, ToZero, ToNegativeInfinity, ToPositiveInfinity }
+data Secret<T>(T Value)
+//// 15 not supported
+closed interface Shape {
+    int Area()
+}
+interface Round : Shape {
+    int Radius()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R) : Shape, Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+int B(Round r) => r.Area()
+
+print(B(Disc(2)))
+//// 16 not supported
+closed interface Shape {
+    int Area()
+}
+interface Round : Shape {
+    int Radius()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R) : Shape, Round {
+    pub int Area() => 3 * R * R
+    pub int Radius() => R
+}
+
+int A(Shape s) => s.Area()
+int B(Round r) => A(r)
+
+print(B(Disc(2)))
+//// 15 not supported
+data Box<T>(T A)
+
+void Deep<T>(T x, int n) {
+    for f in T.Fields {
+        if n > 0 {
+            Wrap(Box(x), n - 1)
+        }
+    }
+}
+
+void Wrap<U>(U y, int n) {
+    Deep(y, n)
+}
+
+Deep(Box(1), 3)
+//// 15 not supported
+actor Pool<T: Crosses>(T start) {
+    mut T item = start
+
+    pub T Get(bool lost) {
+        if lost {
+            throw item
+        }
+
+        return item
+    }
+}
+
+actor Desk {
+    pub int Ask<T: Crosses>(T x) {
+        pool = spawn Pool(x) on crash (c) {
+            restart
+        }
+        pool.Get(false)
+        return 4
+    }
+}
+
+print(spawn Desk().Ask("a"))
+//// 10 not supported | kz: 10 type-mismatch
+class Pairs {
+    pub int Count => 2
+
+    pub string NameAt(int i) => "n"
+
+    pub string ValueAt(int i) => "v"
+}
+
+p = Pairs()
+for name, value in p {
+    int n = name
+    print("{n}={value}")
+}
+//// 9 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R, int Size)
+impl Shape for Disc {
+    pub int Area() => Size()
+}
+
+int Size() => 7
+
+print(Disc(2, 4).R)
+//// 14 not supported
+actor Counter {
+    mut int count = 0
+
+    pub void Add(int n) {
+        count = count + n
+    }
+
+    pub int Get() => count
+
+    int Hidden() => count
+}
+
+c = spawn Counter()
+f = c.Get
+print(f())
+//// 12 not supported | kz: 12 unknown-name
+void Bump(mut int n) {
+    n = n + 1
+}
+
+class B(int X) {
+    int Count => X
+}
+
+class D(int Y) {
+    pub int Count(int y) => y + Y
+
+    pub int Run() => Count + 1
+}
+
+print(1)
+//// 12 assign-immutable
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+c = Find()
+if c != null {
+    c.Items = [2]
+}
+//// 4 reference-cycle
+interface Shape {
+    int Side()
+}
+class Box<T>(mut T? Held) : Shape {
+    pub int Side() => 1
+}
+class Outer<U>((Shape) => U As) {
+    pub int Go() {
+        b = Box<U>(null)
+        b.Held = As(b)
+        return b.Side()
+    }
+}
+print(Outer<Shape>(s => s).Go())
+//// ok
+actor Flaky {
+    pub void Fail() {
+        throw "flaky"
+    }
+
+    pub int Ping() => 1
+}
+
+actor Other {
+    pub int Ping() => 2
+}
+
+f = spawn Flaky() on crash stop
+o = spawn Other()
+print(f.Ping())
+send f.Fail()
+print(o.Ping())
+print(f.Ping())
+//// 6 not supported
+actor A {
+    pub int Get() => 1
+
+    pub int Go() {
+        parallel {
+            x = this.Get()
+            y = 1
+        }
+
+        return x + y
+    }
+}
+
+a = spawn A()
+print(a.Go())
+//// 6 not supported
+actor A {
+    pub int Get() => 1
+
+    pub int Go() {
+        parallel {
+            x = Get()
+            y = 1
+        }
+
+        return x + y
+    }
+}
+
+a = spawn A()
+print(a.Go())
+//// 14 not supported
+void Only<T>() {
+    match T.Kind {
+        else => print(1)
+    }
+}
+
+void Outer<U>(U x, int n) {
+    Only<U>()
+    if n > 0 {
+        Outer([x], n - 1)
+    }
+}
+
+Outer(1, 3)
+//// 9 not supported
+class P {
+    mut int x
+
+    pub P(bool b) {
+        if b {
+            x = 1
+        }
+
+        x = 2
+    }
+}
+
+print(1)
+//// 12 not supported | kz: 12 type-mismatch
+class Pairs {
+    pub int Count => 2
+
+    pub string NameAt(string s) => s
+
+    pub string NameAt(int i) => "n"
+
+    pub string ValueAt(int i) => "v"
+}
+
+p = Pairs()
+for name, value in p {
+    int n = name
+    print("{n}={value}")
+}
+//// 19 not supported
+data Seat(int N) {
+    pub mut void Up(int by1) {
+        N = N + by1
+    }
+}
+
+data Row(Seat? Left, List<int>? Ns, Seat Sure)
+
+data Pair(Row? In)
+
+class Desk(mut Row Both, mut List<Row> All, mut List<List<Seat?>> Lists, mut List<Pair> Pairs)
+
+int Said() => 0
+
+mut rows = [Row(Seat(1), [1], Seat(2))]
+mut pairs = [Pair(rows[0])]
+desk = Desk(rows[0], rows, [[Seat(2)]], pairs)
+Desk? maybe = desk
+maybe?.Both.Left = null
+print("{rows} {pairs} {desk.Both} {maybe?.Both}")
+//// 10 not supported | kz: 10 type-mismatch
+class Pairs {
+    pub int Count => 2
+
+    pub string NameAt(long i) => "n"
+
+    pub string ValueAt(int i) => "v"
+}
+
+p = Pairs()
+for name, value in p {
+    int n = name
+    print("{n}={value}")
+}
+//// 13 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+int Size(Disc | int v) => match v {
+    Shape s => s.Area()
+    int n => n
+}
+
+print(Size(1))
+//// 7 not supported
+interface Shape {
+    int Area()
+}
+
+void Show<T: Shape>(T item) {
+    print(item.Area())
+    print(T.From(1))
+    Tell(item)
+}
+
+void Tell<T>(T item) {
+    match T.Kind {
+        else => print(1)
+    }
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side
+}
+
+Shape s = Square(2)
+Show(s)
+//// 7 not supported
+data Rect(int Width, int Height = 2) {
+    pub int Area = Width * Height
+}
+
+void Show<T>(bool on) {
+    for f in T.Fields {
+        if f.HasDefault { const assert(f.Default > 1, "x") }
+    }
+
+    print(on)
+}
+
+Show<Rect>(true)
+//// 12 not supported | kz: 12 unknown-name
+void Bump(mut int n) {
+    n = n + 1
+}
+
+class B(int X) {
+    int Count => X
+}
+
+class D(int Y) : B {
+    pub int Count(int y) => y + Y
+
+    pub int Run() => Count + 1
+}
+
+print(1)
+//// ok
+actor Worker {
+    pub int Get() => 7
+}
+
+actor Keeper {
+    mut Worker? kept = null
+
+    pub void Keep(Worker w) {
+        kept = w
+    }
+
+    pub int Use() {
+        held = kept
+        if held != null {
+            return held.Get()
+        }
+
+        return -1
+    }
+}
+
+keeper = spawn Keeper()
+attempt {
+    w = spawn Worker()
+    keeper.Keep(w)
+    throw "fails"
+} else {
+    Crashed c => print("crashed")
+}
+print(keeper.Use())
+//// 11 nullable-unchecked
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+void Fill(mut Config? c) {
+    c.Items = [2]
+}
+
+print(1)
+//// ok
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+mut c = Find()
+if c != null {
+    c.Items = [2]
+    c.Items[0] = 3
+    c.M["a"] = 4
+    Grow(mut c.Items)
+}
+//// ok
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+mut b = Box(Find())
+if b.Cfg != null {
+    b.Cfg.Items = [2]
+    b.Cfg.Items[0] = 3
+    b.Cfg.M["a"] = 4
+    Grow(mut b.Cfg.Items)
+}
+//// ok
+actor Cell<T: Crosses>(T V) {
+    pub T Get() => V
+}
+
+data Lost<T>(T Who)
+
+actor Desk {
+    pub void Fail(Cell<int> c) {
+        throw c
+    }
+}
+
+d = spawn Desk() on crash (c) {
+    match c.Reason {
+        Cell<int> l => print(l.Get())
+        RuntimeError e => print(e.Kind)
+    }
+
+    stop
+}
+send d.Fail(spawn Cell(3))
+//// 10 not supported
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int Measure<T: Shape>(T item) {
+    print(T.Kind)
+    return item.Area()
+}
+
+Shape s = Square(4)
+print(Measure(s))
+//// ok
+long Guards() {
+    bytes = File.ReadAll("/proc/self/maps") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    mut long n = 0
+    for line in text.Split('\n') {
+        if line.Contains(" ---p ") {
+            n = n + 1
+        }
+    }
+
+    return n
+}
+
+long Threads() {
+    bytes = File.ReadAll("/proc/self/status") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    for line in text.Split('\n') {
+        if line.StartsWith("Threads:") {
+            return long.Parse(line.Replace("Threads:", "").Trim()) else {
+                ParseError => -1
+            }
+        }
+    }
+
+    return -1
+}
+
+long Resident() {
+    bytes = File.ReadAll("/proc/self/statm") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    return long.Parse(text.Split(' ')[1]) else {
+        ParseError => -1
+    }
+}
+
+actor Other {
+    pub int One() => 1
+}
+
+int Fails(int n) {
+    if n >= 0 {
+        throw "even"
+    }
+
+    return n
+}
+
+int Caught(int rounds) {
+    mut int n = 0
+    for i in 1..rounds {
+        n = n + (attempt { Fails(i) } else {
+            Crashed c => 1
+        })
+    }
+
+    return n
+}
+
+other = spawn Other()
+print(other.One())
+print(Threads())
+print(Caught(1000))
+before = Resident()
+print(Caught(100000))
+print(Resident() - before)
+//// ok
+long Guards() {
+    bytes = File.ReadAll("/proc/self/maps") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    mut long n = 0
+    for line in text.Split('\n') {
+        if line.Contains(" ---p ") {
+            n = n + 1
+        }
+    }
+
+    return n
+}
+
+long Threads() {
+    bytes = File.ReadAll("/proc/self/status") else {
+        IoError => List<byte>()
+    }
+
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => ""
+    }
+
+    for line in text.Split('\n') {
+        if line.StartsWith("Threads:") {
+            return long.Parse(line.Replace("Threads:", "").Trim()) else {
+                ParseError => -1
+            }
+        }
+    }
+
+    return -1
+}
+
+actor Worker {
+    pub void Fail() {
+        throw "worker fails"
+    }
+}
+
+long Settled(long start) {
+    mut long left = Guards() - Threads() - start
+    mut int reads = 1
+    while left > 500 && reads < 300 {
+        Environment.Sleep(10ms)
+        left = Guards() - Threads() - start
+        reads = reads + 1
+    }
+
+    return left
+}
+
+before = Guards() - Threads()
+for i in 1..1000 {
+    w = spawn Worker() on crash (c) {
+        stop
+    }
+    send w.Fail()
+    if i % 50 == 0 {
+        Environment.Sleep(1ms)
+    }
+}
+
+print(Settled(before))
+for i in 1..1000 {
+    w = spawn Worker() on crash (c) {
+        stop
+    }
+    send w.Fail()
+}
+
+mut long most = 0
+for i in 1..60 {
+    most = Guards() - Threads() - before
+}
+
+print(Settled(before))
+print(most)
+//// 391 not supported
+void R1<T>() {
+    match T.Kind {
+        else => R2<T>()
+    }
+}
+
+void R2<T>() {
+    match T.Kind {
+        else => R3<T>()
+    }
+}
+
+void R3<T>() {
+    match T.Kind {
+        else => R4<T>()
+    }
+}
+
+void R4<T>() {
+    match T.Kind {
+        else => R5<T>()
+    }
+}
+
+void R5<T>() {
+    match T.Kind {
+        else => R6<T>()
+    }
+}
+
+void R6<T>() {
+    match T.Kind {
+        else => R7<T>()
+    }
+}
+
+void R7<T>() {
+    match T.Kind {
+        else => R8<T>()
+    }
+}
+
+void R8<T>() {
+    match T.Kind {
+        else => R9<T>()
+    }
+}
+
+void R9<T>() {
+    match T.Kind {
+        else => R10<T>()
+    }
+}
+
+void R10<T>() {
+    match T.Kind {
+        else => R11<T>()
+    }
+}
+
+void R11<T>() {
+    match T.Kind {
+        else => R12<T>()
+    }
+}
+
+void R12<T>() {
+    match T.Kind {
+        else => R13<T>()
+    }
+}
+
+void R13<T>() {
+    match T.Kind {
+        else => R14<T>()
+    }
+}
+
+void R14<T>() {
+    match T.Kind {
+        else => R15<T>()
+    }
+}
+
+void R15<T>() {
+    match T.Kind {
+        else => R16<T>()
+    }
+}
+
+void R16<T>() {
+    match T.Kind {
+        else => R17<T>()
+    }
+}
+
+void R17<T>() {
+    match T.Kind {
+        else => R18<T>()
+    }
+}
+
+void R18<T>() {
+    match T.Kind {
+        else => R19<T>()
+    }
+}
+
+void R19<T>() {
+    match T.Kind {
+        else => R20<T>()
+    }
+}
+
+void R20<T>() {
+    match T.Kind {
+        else => R21<T>()
+    }
+}
+
+void R21<T>() {
+    match T.Kind {
+        else => R22<T>()
+    }
+}
+
+void R22<T>() {
+    match T.Kind {
+        else => R23<T>()
+    }
+}
+
+void R23<T>() {
+    match T.Kind {
+        else => R24<T>()
+    }
+}
+
+void R24<T>() {
+    match T.Kind {
+        else => R25<T>()
+    }
+}
+
+void R25<T>() {
+    match T.Kind {
+        else => R26<T>()
+    }
+}
+
+void R26<T>() {
+    match T.Kind {
+        else => R27<T>()
+    }
+}
+
+void R27<T>() {
+    match T.Kind {
+        else => R28<T>()
+    }
+}
+
+void R28<T>() {
+    match T.Kind {
+        else => R29<T>()
+    }
+}
+
+void R29<T>() {
+    match T.Kind {
+        else => R30<T>()
+    }
+}
+
+void R30<T>() {
+    match T.Kind {
+        else => R31<T>()
+    }
+}
+
+void R31<T>() {
+    match T.Kind {
+        else => R32<T>()
+    }
+}
+
+void R32<T>() {
+    match T.Kind {
+        else => R33<T>()
+    }
+}
+
+void R33<T>() {
+    match T.Kind {
+        else => R34<T>()
+    }
+}
+
+void R34<T>() {
+    match T.Kind {
+        else => R35<T>()
+    }
+}
+
+void R35<T>() {
+    match T.Kind {
+        else => R36<T>()
+    }
+}
+
+void R36<T>() {
+    match T.Kind {
+        else => R37<T>()
+    }
+}
+
+void R37<T>() {
+    match T.Kind {
+        else => R38<T>()
+    }
+}
+
+void R38<T>() {
+    match T.Kind {
+        else => R39<T>()
+    }
+}
+
+void R39<T>() {
+    match T.Kind {
+        else => R40<T>()
+    }
+}
+
+void R40<T>() {
+    match T.Kind {
+        else => R41<T>()
+    }
+}
+
+void R41<T>() {
+    match T.Kind {
+        else => R42<T>()
+    }
+}
+
+void R42<T>() {
+    match T.Kind {
+        else => R43<T>()
+    }
+}
+
+void R43<T>() {
+    match T.Kind {
+        else => R44<T>()
+    }
+}
+
+void R44<T>() {
+    match T.Kind {
+        else => R45<T>()
+    }
+}
+
+void R45<T>() {
+    match T.Kind {
+        else => R46<T>()
+    }
+}
+
+void R46<T>() {
+    match T.Kind {
+        else => R47<T>()
+    }
+}
+
+void R47<T>() {
+    match T.Kind {
+        else => R48<T>()
+    }
+}
+
+void R48<T>() {
+    match T.Kind {
+        else => R49<T>()
+    }
+}
+
+void R49<T>() {
+    match T.Kind {
+        else => R50<T>()
+    }
+}
+
+void R50<T>() {
+    match T.Kind {
+        else => R51<T>()
+    }
+}
+
+void R51<T>() {
+    match T.Kind {
+        else => R52<T>()
+    }
+}
+
+void R52<T>() {
+    match T.Kind {
+        else => R53<T>()
+    }
+}
+
+void R53<T>() {
+    match T.Kind {
+        else => R54<T>()
+    }
+}
+
+void R54<T>() {
+    match T.Kind {
+        else => R55<T>()
+    }
+}
+
+void R55<T>() {
+    match T.Kind {
+        else => R56<T>()
+    }
+}
+
+void R56<T>() {
+    match T.Kind {
+        else => R57<T>()
+    }
+}
+
+void R57<T>() {
+    match T.Kind {
+        else => R58<T>()
+    }
+}
+
+void R58<T>() {
+    match T.Kind {
+        else => R59<T>()
+    }
+}
+
+void R59<T>() {
+    match T.Kind {
+        else => R60<T>()
+    }
+}
+
+void R60<T>() {
+    match T.Kind {
+        else => R61<T>()
+    }
+}
+
+void R61<T>() {
+    match T.Kind {
+        else => R62<T>()
+    }
+}
+
+void R62<T>() {
+    match T.Kind {
+        else => R63<T>()
+    }
+}
+
+void R63<T>() {
+    match T.Kind {
+        else => R64<T>()
+    }
+}
+
+void R64<T>() {
+    match T.Kind {
+        else => R65<T>()
+    }
+}
+
+void R65<T>() {
+    match T.Kind {
+        else => print(1)
+    }
+}
+
+R1<int>()
+//// ok
+actor Printer {
+    mut int calls = 0
+
+    pub int Spam() {
+        calls = calls + 1
+        mut i = 0
+        while i < 100000000 {
+            print("line")
+            i = i + 1
+        }
+
+        return i
+    }
+
+    pub int Count() {
+        calls = calls + 1
+        return calls
+    }
+}
+
+actor Caller(Printer To) {
+    pub void Ask() {
+        eprint(To.Spam())
+    }
+
+    pub int Ping() => 7
+}
+
+p = spawn Printer()
+c = spawn Caller(p)
+send c.Ask()
+eprint(c.Ping())
+eprint(p.Count())
+//// 14 not supported
+data Slot(long* P)
+
+int Look(long* q) => 1
+
+int Peek(AtomicLong a) => 1
+
+int Use(Slot s) => 1
+
+long* Give() => null
+
+mut long word = 5
+ptr = &word
+parallel {
+    x = Look(ptr)
+    y = 1
+}
+print(x + y)
+//// 13 not supported
+data Slot(long* P)
+
+int Look(long* q) => 1
+
+int Peek(AtomicLong a) => 1
+
+int Use(Slot s) => 1
+
+long* Give() => null
+
+mut long word = 5
+ptr = &word
+print(from x in [1].Parallel() sum Look(ptr))
+//// 11 not supported | kz: ok
+string NameOf<T>(T x) => match T.Kind {
+    TypeKind.Int => "int"
+    else => "other"
+}
+
+data Cell<T>(T V) {
+    pub string Name() => NameOf(V)
+}
+
+class Box<T>(T item) {
+    pub string Name() => Cell(item).Name()
+}
+
+print(Box(1).Name())
+//// 11 not supported | kz: 8 not supported
+data User(string Name)
+data Fault(string Why)
+
+User? | Fault Find(int id) => User("a")
+
+(User | Fault)? Flat() => null
+
+data Box<T>(Fault | T Held)
+
+void Show(Box<User?> box) {
+    match box.Held {
+        User u => print(u.Name)
+        else => print(0)
+    }
+}
+
+print(1)
+//// 14 not supported
+actor Cache per node {
+    mut int hits = 0
+
+    pub int Get() => hits
+
+    pub void Add(int n) {
+        hits = hits + n
+    }
+
+    int Hidden() => hits
+}
+
+print(1)
+f = Cache.Get
+//// 14 not supported
+actor Cache per node {
+    mut int hits = 0
+
+    pub int Get() => hits
+
+    pub void Add(int n) {
+        hits = hits + n
+    }
+
+    int Hidden() => hits
+}
+
+print(1)
+Cache()
+//// 3 not supported
+class A {
+    pub A() {
+        Go()
+    }
+
+    pub virtual void Go() {
+    }
+}
+
+class B : A {
+    pub override void Go() {
+    }
+}
+
+print(1)
+//// 12 not supported
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => 3
+}
+
+impl Shape for Disc {
+    pub int Area() => 4
+}
+
+print(Disc(2).R)
+//// 9 not supported | kz: ok
+closed interface Shape {
+    int Area()
+}
+class Dot : Shape {
+    pub int Area() => 1
+}
+class Disc(int R)
+impl Shape for Disc {
+    pub int Area() => Area()
+}
+
+int Area() => 7
+
+print(Disc(2).R)
+//// ok
+cache numbers<int, int> for 60days
+
+int Slow() {
+    Environment.Sleep(300ms)
+    return 7
+}
+
+actor Back {
+    mut int got = 0
+
+    pub void Load() {
+        got = cached numbers[1] { Slow() }
+    }
+
+    pub int Got() => got
+}
+
+actor Middle {
+    mut int got = 0
+
+    pub void Read() {
+        got = cached numbers[1] { 8 }
+    }
+
+    pub int Got() => got
+}
+
+actor Front {
+    mut int got = 0
+
+    pub void Ask(Middle m, instant start) {
+        while start.Elapsed < 100ms {
+        }
+
+        Environment.Sleep(50ms)
+        got = m.Got()
+    }
+
+    pub int Got() => got
+}
+
+back = spawn Back()
+middle = spawn Middle()
+front = spawn Front()
+send front.Ask(middle, instant.Now)
+Environment.Sleep(20ms)
+send back.Load()
+Environment.Sleep(20ms)
+send middle.Read()
+print(front.Got())
+print(back.Got())
+//// 9 not supported
+class Place {
+    pub mut string CurrentDirectory = "a"
+    pub mut string Other = "b"
+}
+
+class Site {
+    Place Environment = Place()
+    pub void Set(string s) {
+        Environment.CurrentDirectory = s
+    }
+}
+
+Site().Set("c")
+//// ok
+int | string F(int n) {
+    if n > 1 {
+        return "big"
+    }
+    return n
+}
+int G(string s) => s.Bytes.Count
+
+x = F(5) else {
+    string s => {
+        print(1)
+        G(s)
+    }
+}
+print(x)
+//// ok
+actor Cache {
+    mut List<string> held = ["first"]
+
+    pub int Broken(int n) => 10 / n
+
+    pub int Held() => held.Count
+}
+
+int Round(int n) {
+    c = spawn Cache()
+    x = attempt { spawn Cache().Broken(n % 2) } else {
+        Crashed => 3
+    }
+
+    return x + c.Held()
+}
+
+mut total = 0
+for n in 0..<40 {
+    total = total + Round(n)
+}
+
+print(total)
+//// 12 not supported | kz: 12 type-mismatch
+class Base {
+    pub int Count => 2
+}
+
+class Pairs : Base {
+    pub string NameAt(int i) => "n"
+
+    pub string ValueAt(int i) => "v"
+}
+
+p = Pairs()
+for name, value in p {
+    int n = name
+    print("{n}={value}")
+}
+//// 10 not supported
+interface Shape {
+    int Area()
+}
+
+class Square(int Side) : Shape {
+    pub int Area() => Side * Side
+}
+
+int F<T: Shape>(T item) {
+    g = item.Area
+    return 1
+}
+
+print(1)
+//// 17 not supported
+data Wrap<T>(T A)
+
+void Deep<T>(T x, int n) {
+    match T.Kind {
+        TypeKind.Data => {
+            for f in T.Fields {
+                match T.Kind {
+                    TypeKind.Data => Deep(Wrap(x), n - 1)
+                    else => print(n)
+                }
+            }
+        }
+        else => print(n)
+    }
+}
+
+Deep(Wrap(1), 3)
+//// 9 not supported
+data User(string Name)
+data Fault(string Why)
+
+User? | Fault Find(int id) => User("a")
+
+(User | Fault)? Flat() => null
+
+string Name<T>(T value) {
+    Fault | T kept = value
+    print(kept)
+    return match T.Kind {
+        TypeKind.Int => "int"
+        else => "other"
+    }
+}
+
+print(Name(Find(1) else { Fault => null }))
+//// 7 not supported
+actor B {
+    int n = 1
+
+    pub int Go() {
+        parallel {
+            m = 2
+            x = n
+        }
+
+        return x + m
+    }
+}
+
+b = spawn B()
+print(b.Go())
+//// 10 not supported
+class Animal {
+    pub virtual string Sound() => "quiet"
+}
+
+class Dog : Animal {
+    pub override string Sound() => "woof"
+}
+
+string S<T: Animal>(T a) {
+    f = a.Sound
+    return "x"
+}
+
+print(1)
+//// 13 not supported | kz: 13 unknown-name
+void Bump(mut int n) {
+    n = n + 1
+}
+
+class B(int X) {
+    int Count => X
+}
+
+class D(int Y) : B {
+    pub int Count(int y) => y + Y
+
+    pub void Run() {
+        Bump(mut Count)
+    }
+}
+
+print(1)
+//// 13 not supported | kz: 13 unknown-name
+void Bump(mut int n) {
+    n = n + 1
+}
+
+class B(int X) {
+    int Count => X
+}
+
+class D(int Y) : B {
+    pub int Count(int y) => y + Y
+
+    pub void Run() {
+        Count.Add(1)
+    }
+}
+
+print(1)
+//// ok
+// whether the port refuses a connection: a reset, which one that the listener had not taken gets, is asked again
+bool Closed(int port) {
+    start = instant.Now
+    while start.Elapsed < 10s {
+        match TcpStream.Connect("127.0.0.1:{port}", 5s) {
+            TcpStream s => {
+                s.Close() else {
+                    IoError e => return false
+                }
+            }
+
+            IoError e => {
+                if e.Kind == IoKind.ConnectionRefused {
+                    return true
+                }
+            }
+        }
+
+        Environment.Sleep(5ms)
+    }
+
+    return false
+}
+
+void Sits() {
+    listener = TcpListener.Bind("127.0.0.1:0") else {
+        IoError e => return
+    }
+
+    match listener.Accept() {
+        TcpStream s => print("accepted")
+        IoError e => print("error {e.Kind}")
+    }
+}
+
+actor Server {
+    mut TcpListener? held = null
+
+    pub int Open() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return -1
+        }
+
+        held = listener
+        return listener.Port
+    }
+
+    pub void Block() {
+        attempt { Sits() } else {
+            Crashed c => print("the code around: {c.Reason.Kind}")
+        }
+
+        print("after the block")
+    }
+
+    pub void Statements() {
+        parallel {
+            Environment.Sleep(5ms)
+            Sits()
+        }
+
+        print("after the statements")
+    }
+
+    pub void Sleeps() {
+        Environment.Sleep(150ms)
+        print("slept")
+    }
+}
+
+open = attempt {
+    server = spawn Server()
+    bound = server.Open()
+    send server.Block()
+    Environment.Sleep(50ms)
+    return bound
+} else {
+    Crashed c => -1
+}
+
+print("closed {Closed(open)}")
+//// ok
+// whether the port refuses a connection: a reset, which one that the listener had not taken gets, is asked again
+bool Closed(int port) {
+    start = instant.Now
+    while start.Elapsed < 10s {
+        match TcpStream.Connect("127.0.0.1:{port}", 5s) {
+            TcpStream s => {
+                s.Close() else {
+                    IoError e => return false
+                }
+            }
+
+            IoError e => {
+                if e.Kind == IoKind.ConnectionRefused {
+                    return true
+                }
+            }
+        }
+
+        Environment.Sleep(5ms)
+    }
+
+    return false
+}
+
+void Sits() {
+    listener = TcpListener.Bind("127.0.0.1:0") else {
+        IoError e => return
+    }
+
+    match listener.Accept() {
+        TcpStream s => print("accepted")
+        IoError e => print("error {e.Kind}")
+    }
+}
+
+actor Server {
+    mut TcpListener? held = null
+
+    pub int Open() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return -1
+        }
+
+        held = listener
+        return listener.Port
+    }
+
+    pub void Block() {
+        attempt { Sits() } else {
+            Crashed c => print("the code around: {c.Reason.Kind}")
+        }
+
+        print("after the block")
+    }
+
+    pub void Statements() {
+        parallel {
+            Environment.Sleep(5ms)
+            Sits()
+        }
+
+        print("after the statements")
+    }
+
+    pub void Sleeps() {
+        Environment.Sleep(150ms)
+        print("slept")
+    }
+}
+
+open = attempt {
+    server = spawn Server()
+    bound = server.Open()
+    send server.Sleeps()
+    Environment.Sleep(50ms)
+    return bound
+} else {
+    Crashed c => -1
+}
+
+print("closed {Closed(open)}")
+//// ok
+// whether the port refuses a connection: a reset, which one that the listener had not taken gets, is asked again
+bool Closed(int port) {
+    start = instant.Now
+    while start.Elapsed < 10s {
+        match TcpStream.Connect("127.0.0.1:{port}", 5s) {
+            TcpStream s => {
+                s.Close() else {
+                    IoError e => return false
+                }
+            }
+
+            IoError e => {
+                if e.Kind == IoKind.ConnectionRefused {
+                    return true
+                }
+            }
+        }
+
+        Environment.Sleep(5ms)
+    }
+
+    return false
+}
+
+void Sits() {
+    listener = TcpListener.Bind("127.0.0.1:0") else {
+        IoError e => return
+    }
+
+    match listener.Accept() {
+        TcpStream s => print("accepted")
+        IoError e => print("error {e.Kind}")
+    }
+}
+
+actor Server {
+    mut TcpListener? held = null
+
+    pub int Open() {
+        listener = TcpListener.Bind("127.0.0.1:0") else {
+            IoError e => return -1
+        }
+
+        held = listener
+        return listener.Port
+    }
+
+    pub void Block() {
+        attempt { Sits() } else {
+            Crashed c => print("the code around: {c.Reason.Kind}")
+        }
+
+        print("after the block")
+    }
+
+    pub void Statements() {
+        parallel {
+            Environment.Sleep(5ms)
+            Sits()
+        }
+
+        print("after the statements")
+    }
+
+    pub void Sleeps() {
+        Environment.Sleep(150ms)
+        print("slept")
+    }
+}
+
+open = attempt {
+    server = spawn Server()
+    bound = server.Open()
+    send server.Statements()
+    Environment.Sleep(50ms)
+    return bound
+} else {
+    Crashed c => -1
+}
+
+print("closed {Closed(open)}")
+//// head
+actor Slow {
+    pub int Naps() {
+        Environment.Sleep(150ms)
+        return 1
+    }
+}
+
+actor Server(Slow Other, string Address) {
+    pub void Reads(move TcpStream s) {
+        print("read {Taken(s)}")
+    }
+
+    pub void Fills(move TcpStream s) {
+        print("filled {Filled(s)}")
+    }
+
+    // more than the system holds for a peer that reads none of it
+    pub void Writes(move TcpStream s) {
+        mut bytes = Bytes()
+        for i in 0..<20000000 {
+            bytes.Add(65)
+        }
+
+        s.Write(bytes) else {
+            IoError e => print(e)
+        }
+
+        print("written")
+    }
+
+    // a connection for which the listener's queue has no room
+    pub void Connects(move TcpStream s) {
+        match TcpStream.Connect(Address) {
+            TcpStream other => print("connected {Taken(other)}")
+            IoError e => print("error {e.Kind}")
+        }
+
+        print("read {Taken(s)}")
+    }
+
+    pub void SleepsAndReads(move TcpStream s) {
+        Environment.Sleep(150ms)
+        print("slept")
+        print("read {Taken(s)}")
+    }
+
+    pub void SleepsAndFills(move TcpStream s) {
+        Environment.Sleep(150ms)
+        print("slept")
+        print("filled {Filled(s)}")
+    }
+
+    pub void Calls(move TcpStream s) {
+        print("the call gave {Other.Naps()}")
+        print("read {Taken(s)}")
+    }
+
+    pub void Runs(move TcpStream s) {
+        match Command.New("sleep").Args(["0.15"]).Output() {
+            ProcessOutput o => print("the program ended")
+            else => print("no program")
+        }
+
+        print("read {Taken(s)}")
+    }
+}
+
+int Taken(TcpStream s) {
+    mut bytes = Bytes()
+    return s.Read(mut bytes, 100) else {
+        IoError e => -1
+    }
+}
+
+int Filled(TcpStream s) {
+    mut bytes = Bytes()
+    return s.Fill(mut bytes) else {
+        IoError e => -1
+    }
+}
+
+// the bytes that were on their way are read first, and the end is the end of the stream or a reset
+string Ended(TcpStream s) {
+    start = instant.Now
+    while start.Elapsed < 10s {
+        mut bytes = Bytes()
+        n = s.Read(mut bytes, 100000) else {
+            IoError e => e.Kind == IoKind.TimedOut ? -1 : 0
+        }
+
+        if n <= 0 {
+            return n == 0 ? "ended" : "open"
+        }
+    }
+
+    return "open"
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    address = "127.0.0.1:{listener.Port}"
+    near = TcpStream.Connect(address)
+    far = listener.Accept()
+    near.SetReadTimeout(10s)
+    mut waiting = List<TcpStream>()
+//// ok
+    mut room = false
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if true {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.Runs(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+    mut room = false
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if true {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.SleepsAndFills(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+    mut room = false
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if false {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.Fills(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+    mut room = false
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if false {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.Writes(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+    mut room = false
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if true {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.SleepsAndReads(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+    mut room = false
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if true {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.Calls(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+    mut room = false
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if false {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.Reads(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// ok
+    mut room = true
+    while room {
+        match TcpStream.Connect(address, 100ms) {
+            TcpStream s => waiting.Add(s)
+            IoError e => {
+                room = false
+            }
+        }
+    }
+
+    if true {
+        near.Write("abc".Bytes)
+    }
+
+    slow = spawn Slow()
+    attempt {
+        server = spawn Server(slow, address)
+        send server.Connects(move far)
+        Environment.Sleep(50ms)
+    } else {
+        Crashed c => print(c.Reason.Kind)
+    }
+
+    print(Ended(near))
+}
+
+Main() else {
+    IoError e => print(e)
+}
+//// head
+data Step(int N) {
+    pub mut void Up(int by1) {
+        N = N + by1
+    }
+}
+
+class Desk {
+    pub mut int Count = 0
+    pub mut Step At = Step(1)
+    pub mut Step? Maybe = Step(1)
+    pub mut List<int> Ns = [1]
+    pub int Fixed = 1
+    pub List<int> FixedNs = [1]
+    pub int Twice => Count * 2
+}
+
+class Room(mut Desk? In)
+
+class Pet(mut weak Desk? Keeper)
+
+int F() => 4
+
+Desk? Find(Desk of1) => of1
+
+of2 = Desk()
+room = Room(of2)
+pet = Pet(of2)
+held = Find(of2)
+weak Desk? near = of2
+//// 31 nullable-unchecked
+if pet.Keeper != null {
+    pet.Keeper.At = Step(3)
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if room.In != null {
+    room.In.Twice = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if near != null {
+    near.Ns[0] = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.Ns[0] = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.Count = of2.Count + 1
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.Ns[0] = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if pet.Keeper != null {
+    pet.Keeper.At.N = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 unknown-name
+if held != null {
+    held.Nope = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 32 nullable-unchecked
+if pet.Keeper != null {
+    pet.Keeper.Count = 1
+    pet.Keeper.Count = 2
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.At.Up(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.Ns.Add(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if near != null {
+    near.At.N = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.At = near2
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+held.Ns[0] = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.Count = of2.Count + 1
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+if near != null {
+    strong = near
+    strong.Count = F()
+    strong.At = Step(F())
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+pet.Keeper?.Maybe?.Up(F())
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.Maybe = null
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.At = near2
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.Count = of2.Count + 1
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 mut-required
+if pet.Keeper != null {
+    pet.Keeper.FixedNs[0] = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if near != null {
+    near.Count = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.At.N = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.Count = of2.Count + 1
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.Maybe = null
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+if held != null {
+    held.Count = F()
+    held.At = Step(F())
+    held.Ns[0] = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.Maybe = null
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+pet.Keeper.Ns[0] = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 unknown-name
+if room.In != null {
+    room.In.Nope = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if room.In != null {
+    room.In.At.N = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.Ns.Add(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if room.In != null {
+    room.In.At = Step(3)
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.At = near2
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.Ns.Add(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 mut-required
+if room.In != null {
+    room.In.FixedNs[0] = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.Ns = [1, 2]
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.Ns[0] = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if room.In != null {
+    room.In.Fixed = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if pet.Keeper != null {
+    pet.Keeper.Count = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+room.In.At.N = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+room.In.Count = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+near.Count = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.At.Up(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if pet.Keeper != null {
+    pet.Keeper.Fixed = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+pet.Keeper.Count = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 mut-required
+if near != null {
+    near.FixedNs[0] = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if held != null {
+    held.Twice = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if near != null {
+    near.At = Step(3)
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 32 nullable-unchecked
+if near != null {
+    near.Count = 1
+    near.Count = 2
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.Count = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+held.At.N = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.Maybe = null
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.At = near2
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.At.Up(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.Count = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if near != null {
+    near.Ns[F()] = 1
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if room.In != null {
+    room.In.Ns[0] = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+held.Count = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 unknown-name
+if near != null {
+    near.Nope = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 mut-required
+if held != null {
+    held.FixedNs[0] = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if pet.Keeper != null {
+    pet.Keeper.Twice = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.Ns = [1, 2]
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if room.In != null {
+    room.In.Count = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if pet.Keeper != null {
+    pet.Keeper.Ns[0] = F()
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if room.In != null {
+    room.In.Ns[F()] = 1
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+if pet.Keeper != null {
+    strong = pet.Keeper
+    strong.Count = F()
+    strong.At = Step(F())
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 not supported
+near?.Count = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.Ns = [1, 2]
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 nullable-unchecked
+if pet.Keeper != null {
+    pet.Keeper.Ns[F()] = 1
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.At.N = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.Count = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 unknown-name
+if pet.Keeper != null {
+    pet.Keeper.Nope = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+near.At.N = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+pet.Keeper.At.N = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.Ns = [1, 2]
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 32 nullable-unchecked
+if room.In != null {
+    room.In.Count = 1
+    room.In.Count = 2
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+if room.In != null {
+    strong = room.In
+    strong.Count = F()
+    strong.At = Step(F())
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.Ns.Add(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.Count = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if held != null {
+    held.Fixed = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+room.In.Ns[0] = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if near != null {
+    near.At.N = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if room.In != null {
+    room.In.At.N = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if held != null {
+    held.At.Up(1)
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 30 nullable-unchecked
+near.Ns[0] = 5
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if near != null {
+    near.Fixed = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near2 = Step(3)
+if pet.Keeper != null {
+    pet.Keeper.Ns[0] = 5
+}
+print(near2)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// 31 assign-immutable
+if near != null {
+    near.Twice = 5
+}
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// ok
+near?.At.Up(1)
+near?.Ns.Add(1)
+pet.Keeper?.Maybe?.Up(1)
+print("{room.In == null} {pet.Keeper == null} {held == null} {near == null}")
+//// head
+actor Writer(string Path) {
+    mut File? file = null
+
+    pub void Open() {
+        file = File.Create(Path) else {
+            IoError e => {
+                print(e)
+                return
+            }
+        }
+    }
+
+    pub void Write() {
+        if file == null {
+            return
+        }
+
+        file.Write("x".Bytes) else {
+            IoError e => print(e)
+        }
+    }
+
+    pub int Done() => 1
+}
+
+actor Quick {
+    mut int calls = 0
+
+    pub int Next() {
+        calls = calls + 1
+        return calls
+    }
+}
+
+//// ok
+void Round(int each, int round, Quick asked) {
+    mut writers = List<Writer>()
+    for i in 0..<each {
+        writers.Add(spawn Writer("rounds-{round}-{i}.tmp"))
+    }
+
+    for w in writers {
+        w.Open()
+    }
+
+    for w in writers {
+        send w.Write()
+    }
+
+    Environment.Sleep(20ms)
+    began = instant.Now
+    asked.Next()
+    print("answered {began.Elapsed < 500ms}")
+
+    // every write has ended then, and no thread was woken since
+    Environment.Sleep(1200ms)
+    mut done = 0
+    for w in writers {
+        done = done + w.Done()
+    }
+
+    print("written {done == each}")
+}
+
+count = 2
+quick = spawn Quick()
+quick.Next()
+Round(count, 1, quick)
+Round(count, 2, quick)
+//// ok
+void Round(int each, int round, Quick asked) {
+    mut writers = List<Writer>()
+    for i in 0..<each {
+        writers.Add(spawn Writer("rounds-{round}-{i}.tmp"))
+    }
+
+    for w in writers {
+        w.Open()
+    }
+
+    for w in writers {
+        send w.Write()
+    }
+
+    Environment.Sleep(20ms)
+    began = instant.Now
+    asked.Next()
+    print("answered {began.Elapsed < 500ms}")
+
+    // every write has ended then, and no thread was woken since
+    Environment.Sleep(1200ms)
+    mut done = 0
+    for w in writers {
+        done = done + w.Done()
+    }
+
+    print("written {done == each}")
+}
+
+count = 4
+quick = spawn Quick()
+quick.Next()
+Round(count, 1, quick)
+Round(count, 2, quick)
+//// ok
+count = 4
+mut writers = List<Writer>()
+for i in 0..<count {
+    writers.Add(spawn Writer("lasting-{i}.tmp"))
+}
+
+quick = spawn Quick()
+quick.Next()
+for w in writers {
+    w.Open()
+}
+
+for w in writers {
+    send w.Write()
+}
+
+Environment.Sleep(100ms)
+began = instant.Now
+mut worst = 0ms
+mut answers = 0
+while began.Elapsed < 500ms {
+    asked = instant.Now
+    answers = quick.Next()
+    if asked.Elapsed > worst {
+        worst = asked.Elapsed
+    }
+
+    Environment.Sleep(1ms)
+}
+
+print("answered {answers > 10} {worst < 400ms}")
+mut done = 0
+for w in writers {
+    done = done + w.Done()
+}
+
+print("written {done == count}")
+//// ok
+count = 2
+mut writers = List<Writer>()
+for i in 0..<count {
+    writers.Add(spawn Writer("lasting-{i}.tmp"))
+}
+
+quick = spawn Quick()
+quick.Next()
+for w in writers {
+    w.Open()
+}
+
+for w in writers {
+    send w.Write()
+}
+
+Environment.Sleep(100ms)
+began = instant.Now
+mut worst = 0ms
+mut answers = 0
+while began.Elapsed < 500ms {
+    asked = instant.Now
+    answers = quick.Next()
+    if asked.Elapsed > worst {
+        worst = asked.Elapsed
+    }
+
+    Environment.Sleep(1ms)
+}
+
+print("answered {answers > 10} {worst < 400ms}")
+mut done = 0
+for w in writers {
+    done = done + w.Done()
+}
+
+print("written {done == count}")
+//// head
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+int Drop(mut Config? x) {
+    x = null
+    return 9
+}
+
+mut c = Find()
+int Emptied(mut Box x) {
+    x.Cfg = null
+    return 9
+}
+
+void Two(mut List<int> xs, int plus) {
+    xs.Add(plus)
+}
+
+void Rev(int plus, mut List<int> xs) {
+    xs.Add(plus)
+}
+
+void Both(mut List<int> xs, mut Config? of) {
+    of = null
+    xs.Add(1)
+}
+
+int F() => 4
+
+mut b = Box(Find())
+//// 38 nullable-unchecked
+if c != null {
+    Rev(Drop(mut c), mut c.Items)
+}
+print("{b} {c}")
+//// 38 nullable-unchecked
+if c != null {
+    Two(mut c.Items, Drop(mut c))
+}
+print("{b} {c}")
+//// 38 mut-at-call
+if b.Cfg != null {
+    Both(mut b.Cfg.Items, mut b.Cfg)
+}
+print("{b} {c}")
+//// 38 nullable-unchecked
+if b.Cfg != null {
+    Rev(Drop(mut b.Cfg), mut b.Cfg.Items)
+}
+print("{b} {c}")
+//// ok
+if c != null {
+    Two(mut c.Items, F())
+}
+print("{b} {c}")
+//// 38 nullable-unchecked
+if b.Cfg != null {
+    Two(mut b.Cfg.Items, Emptied(mut b))
+}
+print("{b} {c}")
+//// 38 nullable-unchecked
+if b.Cfg != null {
+    Two(mut b.Cfg.Items, Drop(mut b.Cfg))
+}
+print("{b} {c}")
+//// 38 mut-at-call
+if c != null {
+    Both(mut c.Items, mut c)
+}
+print("{b} {c}")
+//// ok
+if b.Cfg != null {
+    Two(mut b.Cfg.Items, F())
+}
+print("{b} {c}")
+//// 38 nullable-unchecked
+if b.Cfg != null {
+    Rev(Emptied(mut b), mut b.Cfg.Items)
+}
+print("{b} {c}")
+//// head
+data Config(List<int> Items, Map<string, int> M)
+data Box(Config? Cfg)
+
+Config? Find() => null
+
+void Grow(mut List<int> xs) {
+    xs.Add(1)
+}
+
+int Drop(mut Config? x) {
+    x = null
+    return 9
+}
+
+mut c = Find()
+//// ok
+n = Drop(mut c)
+if c != null {
+    c.Items[0] = n
+}
+//// 17 nullable-unchecked
+if c != null {
+    c.Items = [Drop(mut c)]
+}
+//// 17 nullable-unchecked
+if c != null {
+    c.Items[Drop(mut c)] = 1
+}
+//// 17 nullable-unchecked
+if c != null {
+    c.Items[0] = Drop(mut c)
+}
+//// head
+data Full(int N)
+class Box(mut List<int>? L) {
+    pub int | Full Clear(int n) {
+        L = null
+        if n > 5 {
+            return Full(n)
+        }
+
+        return n
+    }
+}
+
+void | Full Empty(Box b, int n) {
+    b.L = null
+    if n > 5 {
+        return Full(n)
+    }
+}
+
+x = Box([1, 2, 3])
+if x.L != null {
+//// 26 nullable-unchecked
+    n = x.Clear(1) else {
+        else => 0
+    }
+    print(n)
+    print(x.L.Count)
+}
+//// ok
+    n = x.Clear(1) else {
+        else => 0
+    }
+    print(n)
+    if x.L != null {
+        print(x.L.Count)
+    }
+}
+//// 23 nullable-unchecked
+    n = x.Clear(9) else {
+        else => x.L.Count
+    }
+    print(n)
+}
+//// 23 nullable-unchecked
+    for i in 0..<2 {
+        print(x.L.Count)
+        n = x.Clear(1) else {
+            else => 0
+        }
+        print(n + i)
+    }
+}
+//// ok
+    n = int.Parse("1") else {
+        else => 0
+    }
+    print(n)
+    print(x.L.Count)
+}
+//// 25 nullable-unchecked
+    Empty(x, 1) else {
+        else => print(2)
+    }
+    print(x.L.Count)
+}
+//// 26 nullable-unchecked
+    n = x.Clear(1) else {
+        else => throw "no"
+    }
+    print(n)
+    print(x.L.Count)
+}

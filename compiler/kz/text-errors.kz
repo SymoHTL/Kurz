@@ -238,13 +238,23 @@ bool OfNames(List<Token> tokens, int at) => at > 0 && (IsWord(tokens[at - 1], "w
 // Tells the mistake of a file whose reading it ended, and takes the statement with it out of the tokens; where the declaration around it starts, from which
 // the file is read again, and -1 where nothing is left to read. The reading started at `start`, and the file ends at the line `last`.
 int WithoutWrong(Cursor c, Mistakes told, Fail met, int start, int last) {
-    words = from k in c.Words.All where k.Wrong.Line != 0 && k.Wrong.Id == met.Id && k.Wrong.Line == met.Line && k.Wrong.Text == met.Text select k.Word
-    if words.Count > 0 {
+    wrong = from k in c.Words.All where k.Wrong.Line != 0 && k.Wrong.Id == met.Id && k.Wrong.Line == met.Line && k.Wrong.Text == met.Text select k
+    if wrong.Count > 0 {
         if !told.Bad.ContainsKey(met.Line) && !(from f in told.All any f.Line == met.Line && f.Text == met.Text) {
             told.All.Add(met)
         }
 
-        return WithoutKeyword(c, words, start)
+        // the uses of one whose pattern is read have mistakes of their own alone (UseTokens)
+        mut words = List<string>()
+        for k in wrong {
+            if k.State == 2 {
+                k.State = 3
+            } else {
+                words.Add(k.Word)
+            }
+        }
+
+        return words.Count == 0 ? start : WithoutKeyword(c, words, start)
     }
 
     mut at = Max(start, FoundAt(c.Tokens, c.Pos, met))
@@ -313,7 +323,7 @@ int WithoutWrong(Cursor c, Mistakes told, Fail met, int start, int last) {
     return around.Top
 }
 
-// J1, J2: takes a keyword whose declaration has a mistake out of the tokens from a place on, with the statements that use it, by its words: what follows its pattern
+// J1, J2: takes a keyword whose pattern has a mistake out of the tokens from a place on, with the statements that use it, by its words: what follows its word
 // is not known. Where it starts, from which the file is read again, and -1 where no such token stands there.
 int WithoutKeyword(Cursor c, List<string> words, int start) {
     mut i = start

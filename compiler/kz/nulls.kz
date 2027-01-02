@@ -1578,6 +1578,7 @@ List<string> Wanted() {
     keys.Add("std.ListClear.")
     keys.Add("std.ListHasRoomFor.")
     keys.Add("std.ListReserve.")
+    keys.Add("std.ListAppend.")
     keys.Add("std.BytesEnd.")
     keys.Add("std.BytesAdded.")
     keys.Add("std.ListOf.")

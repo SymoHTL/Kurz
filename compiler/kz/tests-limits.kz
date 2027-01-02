@@ -158,7 +158,7 @@ test "a type parameter keys a map only where its limits name `Key` (M9, T19)" {
     check(Verdict("int Of<K: Key>(K item) => Map<List<K?>, int>().Count\nprint(Of(1))\n") == "ok true")
     held = "int Of<K>(K item) => Map<List<K>, int>().Count\nprint(Of(1))\n"
     check(Verdict(held) == "1 type-mismatch")
-    check(ErrorText(held).Contains("holds a `K`, whose limits do not name `Key`: write `K: Key` where it is declared"))
+    check(ErrorText(held).Contains("which `List<K>` does not take: its items: the limits of `K` do not name `Key`: write `K: Key` where it is declared (T19)"))
     // a `data` type with a field of a `K` is a key where the limit stands, and one that takes a `K` and holds none is a key without it
     check(Verdict("data Wrap<T: Key>(T V)\nint Of<K: Key>(K item) \{\n    mut rows = Map<Wrap<K>, int>()\n    rows[Wrap(item)] = 1\n    return rows.Count\n}\nprint(Of(\"a\"))\n") == "ok true")
     check(Verdict("data Wrap<T>(T V)\nint Of<K>(K item) => Map<Wrap<K>, int>().Count\nprint(Of(\"a\"))\n") == "2 type-mismatch")

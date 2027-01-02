@@ -235,3 +235,15 @@ test "`move` before a parameter's type in a function's type, whose call writes `
     check(Verdict("class Cart(mut int N)\n(move Cart) => int Made(int k) \{\n    return (move Cart c) => c.N + k\n}\nf = Made(3)\nprint(f(move Cart(4)))\n") == "ok true")
     check(Verdict("f = (mut int s) => s + 1\nprint(f(3))\n") == "1 not supported")
 }
+
+// Until the call is made the value belongs to the caller, which an argument behind it leaves (Arranged, CalledThrough).
+test "a new value moved into a call is let go of where a later argument leaves the function (F12, R1, O3)" {
+    declared = "data Missing\nclass Box(int N)\nint | Missing Lose() => Missing\nint Kept(move Box b, int n) => b.N + n\n"
+    let_go = "call void @\"stage1.release.Box\"("
+    tail = " else \{\n    Missing => 0\n}"
+    given = "{declared}int | Missing F() \{\n    return Kept(move Box(5), Lose())\n}\nprint(F(){tail})\n"
+    plain = given.Replace("Lose())\n}", "4)\n}")
+    check(TimesWritten(given, let_go) == TimesWritten(plain, let_go) + 1)
+    lent = "{declared}int | Missing F((move Box, int) => int f) \{\n    return f(move Box(5), Lose())\n}\nprint(F((move Box b, int n) => b.N + n){tail})\n"
+    check(TimesWritten(lent, let_go) == TimesWritten(lent.Replace("Lose())\n}", "4)\n}"), let_go) + 1)
+}

@@ -518,6 +518,21 @@ void | Fail Renamable(List<Token> library, StdPart p, Map<string, int> both, Map
     }
 }
 
+// W1: the types that the program declares by a name that starts with a small letter, as the library's variables and parameters do: these get names of
+// their own then, since a name before a `.` is a type's first.
+Map<string, int> SmallTypes(List<Token> program) {
+    mut small = Map<string, int>()
+    for i in 0..<program.Count - 1 {
+        named = program[i + 1]
+        if Has(["class", "data", "enum", "union", "interface", "actor", "flags"], program[i].Text) && program[i].Kind == Tk.Word && named.Kind == Tk.Word && !AfterDot(program, i) &&
+            named.Text.Bytes[0] >= 97 && named.Text.Bytes[0] <= 122 {
+            small[named.Text] = 1
+        }
+    }
+
+    return small
+}
+
 // The line on which the program names the word first, a string's hole among its places, which a refusal of the word names; `line` where it
 // names none.
 int | Fail NamedAt(List<Token> program, string id, int line) {
@@ -740,6 +755,7 @@ List<Token> | Fail StdReached(List<Token> library, List<Token> program, int line
         }
     }
 
+    shadowed = SmallTypes(program)
     mut kept = List<Token>()
     for k in 0..<pieces.Count {
         if !taken.ContainsKey(k) {
@@ -748,10 +764,14 @@ List<Token> | Fail StdReached(List<Token> library, List<Token> program, int line
 
         p = pieces[k]
         mut hides = Map<string, int>()
-        if both.Count > 0 {
+        if both.Count > 0 || shadowed.Count > 0 {
             hides = StdFields(library, p)
             Renamable(library, p, both, hides, program, line)
+            Renamable(library, p, shadowed, hides, program, line)
         }
+
+        // a variable of a function is none of its fields, with its type before its name too
+        fields = IsFunctionPart(library, p) ? Map<string, int>() : hides
 
         if types.Count > 0 {
             Renamable(library, p, types, Map<string, int>(), program, line)
@@ -767,7 +787,7 @@ List<Token> | Fail StdReached(List<Token> library, List<Token> program, int line
                 kept.Add(t with { Text = "sys" })
                 kept.Add(Token(Tk.Sign, ".", t.Line))
                 kept.Add(t with { Gap = false })
-            } else if t.Kind == Tk.Word && both.ContainsKey(t.Text) && !hides.ContainsKey(t.Text) && !AfterDot(library, i) {
+            } else if t.Kind == Tk.Word && !AfterDot(library, i) && ((both.ContainsKey(t.Text) && !hides.ContainsKey(t.Text)) || (shadowed.ContainsKey(t.Text) && !fields.ContainsKey(t.Text))) {
                 kept.Add(t with { Text = OwnName(t.Text) })
             } else if t.Kind == Tk.Word && types.ContainsKey(t.Text) && NamesOwnType(library, p, i) {
                 kept.Add(t with { Text = OwnName(t.Text) })

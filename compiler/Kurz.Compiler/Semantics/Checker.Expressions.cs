@@ -759,16 +759,18 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        if (classes.TryGetValue(n.Name, out var perNode) && perNode.PerNode)
+        if (classes.TryGetValue(n.Name, out var made) && made.PerNode)
         {
             // U51, T31 and T32 (assumed): the name of a `per node` actor stands before a call or a `send` alone
             Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` is declared `per node`, and its name stands before a call of its method, `{n.Name}.M(...)`, and no value stands here: inside it, `this` is its reference (U51, U10; E4)");
             return Typed.Error;
         }
 
-        if (classes.ContainsKey(n.Name))
+        if (made is not null)
         {
-            Report(ErrorIds.Syntax, n.Line, $"`{n.Name}` is a class, and no value stands here: an instance is made by `{n.Name}(...)` (K1; E4)");
+            Report(ErrorIds.Syntax, n.Line, made.IsActor
+                ? $"`{n.Name}` is an actor, and no value stands here: one is started by `spawn {n.Name}(...)`, which gives a reference to it (U2; E4)"
+                : $"`{n.Name}` is a class, and no value stands here: an instance is made by `{n.Name}(...)` (K1; E4)");
             return Typed.Error;
         }
 

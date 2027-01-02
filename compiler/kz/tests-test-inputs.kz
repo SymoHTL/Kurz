@@ -93,6 +93,16 @@ Bytes RecordBytes(int kind, long number, int draws, string text, string words) {
     return out
 }
 
+// The first `count` bytes of a record written over an older one.
+Bytes Over(Bytes record, int count, Bytes older) {
+    mut written = older
+    for i in 0..<count {
+        written[i] = record[i]
+    }
+
+    return written
+}
+
 test "the record of a search is read whole or not at all (Y17)" {
     whole = RecordBytes(102, 5, 2, "1000", "check-failed")
     match RecordRead(whole) {
@@ -105,6 +115,18 @@ test "the record of a search is read whole or not at all (Y17)" {
 
     for cut in [0, 7, 40, 47, whole.Count - 1] {
         check(RecordRead(whole[0..<cut]) == null)
+    }
+
+    // a record written over a longer one: what it ends with stands at its own place, and one cut off in between is none
+    longer = RecordBytes(105, 4, 20, "a longer text", "")
+    after = RecordBytes(102, 5, 1, "7", "words")
+    match RecordRead(Over(after, after.Count, longer)) {
+        InputRecord r => check(r.Kind == 102 && r.Number == 5 && r.Text == "7" && r.Words == "words")
+        null => check(false)
+    }
+
+    for cut in [40, 41, 50, after.Count - 1] {
+        check(RecordRead(Over(after, cut, longer)) == null)
     }
 
     mut other = whole
@@ -129,6 +151,9 @@ test "a failed input is a row to paste, and the command that repeats the run nam
     picked = Chosen("$x", ["net"], ["db"])
     check(PickedBy(Planned("a.kz", false, picked, 100), "a $x") == "--filter '$x' --only net --exclude db " && PickedBy(Planned("a.kz", false, plain, 100), "50%") == "")
     check(QuotedWord("it's $5", false) == "'it'\\''s $5'" && QuotedWord("a\\b\"c\\", true) == "\"a\\b\\\"c\\\\\"")
+    // a program for Windows reads a backslash before a quote as the quote's sign: one there is written twice, and at the end of the word too
+    check(QuotedWord("two words", true) == "\"two words\"" && QuotedWord("a\\b c", true) == "\"a\\b c\"" && QuotedWord("ends in \\", true) == "\"ends in \\\\\"")
+    check(QuotedWord("a \"b\"", true) == "\"a \\\"b\\\"\"" && QuotedWord("a \\\"b", true) == "\"a \\\\\\\"b\"")
     check(RunAgain(Planned("a\\b.kz", true, plain, 100)) == "a\\b.kz" && RunAgain(Planned("a\\b.kz", false, plain, 100)) == "'a\\b.kz'")
 }
 
@@ -139,6 +164,8 @@ test "the result of a search is that of its record, and its line and its event n
     check(TestBlock(one, good, 7) == "test \"t\" ... ok (100 inputs)" && TestBlock(one, good with { Inputs = 1 }, 7) == "test \"t\" ... ok (1 input)")
     check(TestEventOf(one, good, 7).EndsWith(",\"output\":\"\",\"inputs\":100}"))
     check(TestBlock(one, SearchRan(ended, InputRecord(101, 0, Bytes(), "", "why"), 5), 7) == "test \"t\" ... FAILED (seed 7)\n    no input was made for the test: each of 50 crashed while its values were made, the last with\n    why")
+    never = TestEventOf(one, SearchRan(ended, InputRecord(101, 0, Bytes(), "", "why", 8), 0), 7)
+    check(never.Contains("\"result\":\"failed\"") && never.EndsWith("\"output\":\"no input was made for the test: each of 8 crashed while its values were made, the last with\\nwhy\\n\",\"inputs\":0}"))
     check(SearchRan(ended, InputRecord(98, 5, Bytes(), "", ""), 9).Words == ["callee-crashed", "the values of input 5 of 9 were being made"])
     failed = SearchRan(ended, InputRecord(102, 5, Bytes(), "\"q\"", "check-failed"), 9)
     check(failed.Words == ["check-failed"] && failed.Input == "(\"q\")" && TestEventOf(one, failed, 7).EndsWith(",\"inputs\":5,\"input\":\"(\\\"q\\\")\"}"))

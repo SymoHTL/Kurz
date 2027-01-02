@@ -140,6 +140,15 @@ test "a tab and a carriage return separate as a space does (L13)" {
     check(Retrying("n = retry\t3 \{ 5 } else \{ 6 }\nprint(n)\n") == "ok")
 }
 
+test "a carriage return alone is white space outside a literal and a character inside one, but for those at the end of a line of a block (L13)" {
+    check(Verdict("a = 1\rb = 2\n") == "1 syntax" && ErrorText("a = 1\rb = 2\n") == "a statement ends where its line ends; found `b`")
+    check(Writes("print(\"a\rb\")\n", "c\"a\\0Db\""))
+    check(Writes("print(\"\"\"\n    a\rb\n    \"\"\")\n", "c\"a\\0Db\""))
+    for ends in ["\r\r", "\r\r\r"] {
+        check(Writes("print(\"\"\"\n    only{ends}\n    \"\"\")\n", "c\"only\""))
+    }
+}
+
 test "an order of two bools is type-mismatch, and their equality is none (T18, D3)" {
     for op in ["<", "<=", ">", ">="] {
         check(Verdict("x = true\nprint(x {op} false)\n") == "2 type-mismatch")

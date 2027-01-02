@@ -1,0 +1,1453 @@
+//// Each file of a folder of cases gives its result, in the order of their paths (CaseRunnerTests)
+-- cases/b.kz
+// expect: output
+// | 9
+
+print(4 + 5)
+-- cases/a/wrong.kz
+// expect: output
+// | 9
+// | 10
+
+print(9)
+print(8)
+-- cases/a/deep/refused.kz
+// expect: error assign-immutable at 4
+
+x = 4
+x = 5
+print(x)
+-- cases/a-c.kz
+// expect: throws thrown at 5
+// | 1
+
+print(1)
+throw "no"
+-- cases/math.kz
+int Add(int a, int b) => a + b
+
+test "adds" {
+    check Add(1, 2) == 3
+}
+
+test "slow" tags slow {
+    check Add(1, 2) == 4
+}
+-- cases/plain.kz
+print(1)
+-- cases/shop/project.kz
+-- cases/shop/lib.kz
+int Two() => 2
+-- cases/shop/main.kz
+test "two" {
+    check Two() == 2
+}
+-- cases/typo.kz
+// expects: output
+
+print(1)
+-- cases/system.kz
+// expect: output
+// | 1
+// system: windows
+
+print(1)
+-- cases/tested.kz
+// expect: output
+// | test "a" ... ok
+// | 1 test: 1 passed, 0 failed, 0 not run
+// command: test
+
+test "a" {
+    check 1 == 1
+}
+-- cases/release.kz
+// expect: output
+// | 1
+// build: release
+
+print(1)
+-- cases/.hidden/x.kz
+x
+\
+-- cases/.y.kz
+x
+\
+-- cases/notes.txt
+x
+\
+$ kurz test --seed 5 <root>/cases
+| test "a-c.kz" ... ok
+| test "a/deep/refused.kz" ... ok
+| test "a/wrong.kz" ... FAILED
+|     output line 2: expected "10", got "8"
+| test "b.kz" ... ok
+| test math.kz: "adds" ... ok
+| test math.kz: "slow" ... FAILED (seed 5)
+|     check-failed "Add(1, 2) == 4 (3 == 4)" at math.kz:8
+| test "plain.kz" ... FAILED
+|     the file has no case header and no test
+| test "release.kz" ... not run (build: release)
+| test shop: "two" ... ok
+| test "system.kz" ... not run (system: windows)
+| test "tested.kz" ... ok
+| test "typo.kz" ... FAILED
+|     the header cannot be read: the first line is not `// expect: output`, `// expect: throws <id> at <line>` or `// expect: error <id> at <line>`
+| 12 tests: 6 passed, 4 failed, 2 not run
+? 1
+//// A run of a folder of cases takes the filter, the build and the tags that it is asked for (CaseRunnerTests)
+-- cases/a/wrong.kz
+// expect: output
+// | 9
+// | 10
+
+print(9)
+print(8)
+-- cases/a/deep/refused.kz
+// expect: error assign-immutable at 4
+
+x = 4
+x = 5
+print(x)
+-- cases/math.kz
+int Add(int a, int b) => a + b
+
+test "adds" {
+    check Add(1, 2) == 3
+}
+
+test "slow" tags slow {
+    check Add(1, 2) == 4
+}
+-- cases/release.kz
+// expect: output
+// | 1
+// build: release
+
+print(1)
+$ kurz test --seed 5 --format json --filter a/ <root>/cases
+| {"type":"test","name":"a/deep/refused.kz","result":"passed","ms":<n>,"seed":"0","output":""}
+| {"type":"test","name":"a/wrong.kz","result":"failed","ms":<n>,"seed":"0","output":"output line 2: expected \"10\", got \"8\"\n"}
+| {"type":"summary","name":"<root>/cases","result":"failed","ms":<n>,"seed":"5","output":"5 tests: 1 passed, 1 failed, 3 not run"}
+? 1
+$ kurz test --release --filter release <root>/cases
+| test "release.kz" ... ok
+| 5 tests: 1 passed, 0 failed, 4 not run
+$ kurz test --seed 5 --only slow <root>/cases
+| test math.kz: "slow" ... FAILED (seed 5)
+|     check-failed "Add(1, 2) == 4 (3 == 4)" at math.kz:8
+| 5 tests: 0 passed, 1 failed, 4 not run
+? 1
+//// The tests of a change need a Git repository, and a git (ChangedRunTests)
+-- a.kz
+test "one" {
+    check 1 == 1
+}
+-- empty/
+$ GIT_CEILING_DIRECTORIES=<root>/.. kurz test --changed a.kz
+! error: changed (no Git repository)
+!   note: --changed runs the tests that reach what differs from HEAD
+!   help: run it on a program in a Git repository, or run `kurz test` without --changed
+? 1
+$ PATH=<root>/empty kurz test --changed a.kz
+! error: changed (git was not found)
+!   note: no folder of PATH holds it
+!   help: install Git, or run `kurz test` without --changed
+? 1
+//// What `--changed` does not go with is refused before the build (ChangedRunTests)
+-- a.kz
+test "one" {
+    check 1 == 1
+}
+-- cases/
+$ kurz test --changed cases
+! error: --changed takes a program, not case files
+!   help: name one file with `test` blocks, or a folder that holds project.kz
+? 1
+$ kurz test --changed --mutate a.kz
+! error: changed (not with --mutate)
+!   note: --mutate runs every test against each change it makes
+!   help: run the two one after the other
+? 1
+//// A search that finds no clang names every place it looked at (ClangTests, CommandTests)
+-- x.kz
+print(1)
+-- empty/
+$ PATH=<root>/empty kurz build x.kz
+! error: no clang found
+!   note: looked for clang-23 and clang on the path
+!   help: install LLVM 23
+? 1
+$ PATH=<root>/empty kurz --version
+| kurz 0.1.0 (LLVM 23)
+! error: no clang found
+!   note: looked for clang-23 and clang on the path
+!   help: install LLVM 23
+? 1
+$ PATH=<root>/empty kurz --version --verbose
+| kurz 0.1.0
+| LLVM version: 23
+! error: no clang found
+!   note: looked for clang-23 and clang on the path
+!   help: install LLVM 23
+? 1
+$ PATH=<root>/empty kurz --verbose --version
+| kurz 0.1.0
+| LLVM version: 23
+! error: no clang found
+!   note: looked for clang-23 and clang on the path
+!   help: install LLVM 23
+? 1
+$ PATH=<root>/empty kurz runtime-ir -o <root>/rt.ll
+! error: no clang found
+!   note: looked for clang-23 and clang on the path
+!   help: install LLVM 23
+? 1
+//// An allocator and a limit that no build has end each command before it looks for a clang (CommandTests)
+-- limits.kz
+print(1)
+-- empty/
+$ PATH=<root>/empty kurz build --allocator plain limits.kz
+! error: allocator (plain)
+? 1
+$ PATH=<root>/empty kurz run --allocator Fenced limits.kz
+! error: allocator (Fenced)
+? 1
+$ PATH=<root>/empty kurz test --allocator "" limits.kz
+! error: allocator ()
+? 1
+$ PATH=<root>/empty kurz exec --allocator heap --limit x print(1)
+! error: allocator (heap)
+? 1
+$ PATH=<root>/empty kurz build --allocator counted --limit 0 limits.kz
+! error: limit (0)
+? 1
+$ PATH=<root>/empty kurz run --allocator counted --limit -1 limits.kz
+! error: limit (-1)
+? 1
+$ PATH=<root>/empty kurz test --limit +1 --allocator counted limits.kz
+! error: limit (+1)
+? 1
+$ PATH=<root>/empty kurz exec --allocator counted --limit " 1" print(1)
+! error: limit ( 1)
+? 1
+$ PATH=<root>/empty kurz build --allocator counted --limit 64k limits.kz
+! error: limit (64k)
+? 1
+$ PATH=<root>/empty kurz run --allocator counted --limit 18446744073709551616 limits.kz
+! error: limit (18446744073709551616)
+? 1
+//// The IR of the runtime has a place that can be written, and no object stands without its text (CommandTests)
+-- empty/
+$ kurz runtime-ir -o <root>/empty
+! error: the output is a directory
+!   note: <root>/empty is a directory
+!   help: name a file with -o
+? 1
+$ sh "$KURZ runtime-ir -o <root>/missing/rt.ll 2>&1 | sed /note:/d"
+| error: the IR cannot be written
+|   help: name a file that can be written with -o
+$ sh "$KURZ runtime-ir -o <root>/missing/rt.ll --object <root>/rt.o 2>&1 | sed /note:/d"
+| error: the IR cannot be written
+|   help: name a file that can be written with -o
+//// A program takes the words behind `--`, and the folder that the command was started in (CommandTests)
+-- words.kz
+print(args)
+-- reads.kz
+print(File.Exists("only-here.txt") else {
+    IoError => false
+})
+-- here/only-here.txt
+$ kurz run <root>/words.kz -- a "b c" ""
+| [a, b c, ]
+$ @here kurz run ../reads.kz
+| true
+$ kurz run reads.kz
+| false
+//// A machine that the command builds nothing for is refused before the file is looked for (CrossBuildTests)
+$ kurz build --target windows missing.kz
+! error: no target named `windows`
+!   note: the targets are linux-x86-64, linux-arm64, windows-x86-64 and windows-arm64
+!   help: name one of them, or leave --target out for this machine
+? 1
+$ kurz runtime-ir -o rt.ll --object rt.o --target windows
+! error: no target named `windows`
+!   note: the targets are linux-x86-64, linux-arm64, windows-x86-64 and windows-arm64
+!   help: name one of them, or leave --target out for this machine
+? 1
+//// More threads than there are tests do not start (ExplorationTests)
+-- two.kz
+test "a" {
+    check true
+}
+
+test "b" {
+    check true
+}
+$ kurz test --explore --max-schedules 2 --jobs 2147483647 <root>/two.kz
+| test "a" ... ok (1 schedule)
+| test "b" ... ok (1 schedule)
+| 2 tests: 2 passed, 0 failed, 0 not run
+$ kurz test --explore --max-schedules 2 --jobs 2147483647 --filter none <root>/two.kz
+! error: no test matches the filter (none)
+? 1
+//// The program of a folder has the folder's name and stands in it, over none of its files (FolderTests)
+-- shop/project.kz
+-- shop/main.kz
+print(Two())
+-- shop/two.kz
+int Two() => 2
+$ @shop kurz build
++ shop/shop
+$ kurz build <root>/shop
++ shop/shop
+$ kurz build <root>/shop -o <root>/shop/two.kz
+! error: the executable would be written over its source
+!   note: both are <root>/shop/two.kz
+!   help: name another output with -o
+? 1
+$ kurz build <root>/shop -o <root>/shop/project.kz
+! error: the executable would be written over its source
+!   note: both are <root>/shop/project.kz
+!   help: name another output with -o
+? 1
+$ kurz run <root>/shop
+| 2
+//// A folder with the ending of a file is built twice, the program of the first time beside it (FolderTests)
+-- x.kz/project.kz
+-- x.kz/main.kz
+print(Two())
+-- x.kz/two.kz
+int Two() => 2
+$ kurz build <root>/x.kz
++ x.kz/x
+$ kurz build <root>/x.kz
+//// A folder without `project.kz` is no program (FolderTests)
+-- shop/main.kz
+int One() => 1
+$ @shop kurz run
+! usage: kurz --version [--verbose]
+!        kurz build [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--report] [--report copies] [--timings] [--fine-timers] [--target <name>] [<file.kz or folder>] [-o <output>]
+!        kurz run [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
+!        kurz exec [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] "<program text>" [-- <argument>...]
+!        kurz test [--release] [--lines] [--cpu <name>] [--allocator fenced|counted] [--limit <bytes>] [--warnings-as-errors] [--seed <N>] [--seeds <N>] [--inputs <N>] [--fuzz <time>] [--explore [<N>]] [--max-schedules <N>] [--schedule <text>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--accept] [--mutate] [--watch] [--changed] [--coverage [--lcov <file>] [--html <folder>]] [--format text|json] [<file.kz or folder>]
+!        kurz runtime-ir [--release] -o <file.ll> [--object <file.o> [--target <name>]]
+!        run and exec pass the words after -- to the program
+!        a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
+!        test reads any other folder as case files, and the header of a file that starts with // expect:
+? 1
+$ kurz run <root>/shop
+! error: no project.kz in the folder
+!   note: <root>/shop holds no project.kz
+!   help: name a .kz file, or put a project.kz in the folder, whose .kz files are then one program
+? 1
+//// A folder whose files start nothing and test nothing says so (FolderTests)
+-- shop/project.kz
+-- shop/main.kz
+int One() => 1
+$ kurz run <root>/shop
+! error: no top-level code in <root>/shop
+!   note: the program starts at the statements at the top level of one of its files, and none has any
+!   help: write them in one file of the folder
+? 1
+$ kurz test <root>/shop
+! error: no test in <root>/shop
+!   help: write a test as `test "name" { ... }` at the top level of a file of the folder
+? 1
+//// A folder with `project.kz` alone has no source (FolderTests)
+-- shop/project.kz
+$ kurz run <root>/shop
+! error: no source in the folder
+!   note: <root>/shop holds no .kz file beside project.kz
+!   help: put the program's files in the folder
+? 1
+$ kurz test <root>/shop
+! error: no source in the folder
+!   note: <root>/shop holds no .kz file beside project.kz
+!   help: put the program's files in the folder
+? 1
+//// One file named of a folder is a program of its own (FolderTests)
+-- shop/project.kz
+-- shop/a.kz
+print(1)
+-- shop/b.kz
+print(
+$ kurz run <root>/shop/a.kz
+| 1
+//// The rows of a query in a file of a folder have fields of their own, two queries of one form among them (FolderTests)
+-- project.kz
+-- main.kz
+use shop
+
+all = [shop.User(1, 2), shop.User(2, 9)]
+print(shop.Old(all))
+print(shop.Young(all))
+print(from u in all select { u.Id, After = "x" })
+-- shop/old.kz
+pub data User(int Id, int Age)
+
+pub string Old(List<User> all) {
+    got = from u in all where u.Age < 9 select { u.Id, After = u.Age }
+    return "{got.Count} {got[0].After} {got}"
+}
+-- shop/young.kz
+pub string Young(List<User> all) {
+    got = from u in all order by u.Age select { u.Id, After = u.Age + 1 }
+    return "{got[0]} {from u in all select u.Age aggregate 0, (a, b) => a + b}"
+}
+$ kurz run .
+| 1 2 [{ Id = 1, After = 2 }]
+| { Id = 1, After = 3 } 11
+| [{ Id = 1, After = x }, { Id = 2, After = x }]
+//// The type of a query's row has no name of a folder in front of it in an error (FolderTests)
+-- project.kz
+-- main.kz
+use shop
+print(shop.Old([shop.User(1, 2)]))
+-- shop/old.kz
+pub data User(int Id, int Age)
+
+pub int Old(List<User> all) {
+    got = from u in all select { u.Id, After = u.Age }
+    return got[0]
+}
+$ kurz run .
+! ./shop/old.kz:5: type-mismatch: a `{ int Id, int After }` is returned where the result is an `int` (F3, T1)
+? 1
+//// A search whose inputs all crash while they are made counts none, and the one beside it runs (FuzzTests)
+-- never.kz
+data Never(int N) {
+    pub int Bad = Fails(N)
+}
+
+int Fails(int n) {
+    check n != n
+    return n
+}
+
+test "never" (Never n) {
+    check n.N == 0
+}
+$ kurz test --seed 1 --inputs 8 never.kz
+| test "never" ... FAILED (seed 1)
+|     no input was made for the test: each of 80 crashed while its values were made, the last with
+|     check-failed "n != n (-13384730 != -13384730)" at never.kz:6
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ kurz test --seed 1 --inputs 8 --format json never.kz
+| {"type":"test","name":"never","result":"failed","ms":<n>,"seed":"1","output":"no input was made for the test: each of 80 crashed while its values were made, the last with\ncheck-failed \"n != n (-13384730 != -13384730)\" at never.kz:6\n","inputs":0}
+| {"type":"summary","name":"never.kz","result":"failed","ms":<n>,"seed":"1","output":"1 test: 0 passed, 1 failed, 0 not run"}
+? 1
+//// A build for a CPU ends before the first statement where the run setting turns one of its sets off (IntrinsicTests)
+-- first.kz
+print("first")
+$ kurz run --cpu x86-64-v3 first.kz
+| first
+$ KURZ_INTRINSICS_AVX2=1 kurz run --cpu x86-64-v3 first.kz
+| first
+$ KURZ_INTRINSICS_AVX2=00 kurz run --cpu x86-64-v3 first.kz
+| first
+$ KURZ_INTRINSICS_SSE2=0 kurz run --cpu x86-64-v3 first.kz
+| first
+$ KURZ_INTRINSICS_AVX2=0 kurz run --cpu x86-64-v3 first.kz
+! error: cpu-lacks-set (x86-64-v3: avx2 turned off by KURZ_INTRINSICS_AVX2)
+? 1
+$ KURZ_INTRINSICS_SSE42=0 kurz run --cpu x86-64-v3 first.kz
+! error: cpu-lacks-set (x86-64-v3: sse4.2, popcnt, avx, fma, avx2 turned off by KURZ_INTRINSICS_SSE42)
+? 1
+$ KURZ_INTRINSICS_AVX2=0 KURZ_INTRINSICS_AVX=0 kurz run --cpu x86-64-v3 first.kz
+! error: cpu-lacks-set (x86-64-v3: avx, fma turned off by KURZ_INTRINSICS_AVX; avx2 turned off by KURZ_INTRINSICS_AVX2)
+? 1
+$ KURZ_INTRINSICS=0 kurz run --cpu x86-64-v3 first.kz
+! error: cpu-lacks-set (x86-64-v3: sse3, ssse3, cx16, sse4.1, sse4.2, crc32, movbe, popcnt, avx, fma, xsave, f16c, sahf, lzcnt, bmi, avx2, bmi2 turned off by KURZ_INTRINSICS)
+? 1
+$ KURZ_INTRINSICS=0 KURZ_INTRINSICS_AVX2=0 kurz run --cpu x86-64-v3 first.kz
+! error: cpu-lacks-set (x86-64-v3: avx2 turned off by KURZ_INTRINSICS_AVX2; sse3, ssse3, cx16, sse4.1, sse4.2, crc32, movbe, popcnt, avx, fma, xsave, f16c, sahf, lzcnt, bmi, bmi2 turned off by KURZ_INTRINSICS)
+? 1
+//// The run setting turns a set off for the tests of the word, with every set that derives from it (IntrinsicTests)
+-- program.kz
+print("first")
+print(X86.Sse41.IsSupported ? "sse41" : "plain")
+if X86.Sha.IsSupported {
+    print("sha")
+}
+$ kurz run program.kz
+| first
+| sse41
+| sha
+$ KURZ_INTRINSICS_SSE41=1 kurz run program.kz
+| first
+| sse41
+| sha
+$ KURZ_INTRINSICS_SSE42=0 kurz run program.kz
+| first
+| sse41
+| sha
+$ KURZ_INTRINSICS_SSE41=0 kurz run program.kz
+| first
+| plain
+| sha
+$ KURZ_INTRINSICS_SSE3=0 kurz run program.kz
+| first
+| plain
+| sha
+$ KURZ_INTRINSICS_SHA=0 kurz run program.kz
+| first
+| sse41
+$ kurz run --cpu x86-64-v2 program.kz
+| first
+| sse41
+| sha
+$ KURZ_INTRINSICS_SHA=0 kurz run --cpu x86-64-v2 program.kz
+| first
+| sse41
+$ KURZ_INTRINSICS_SSE41=0 kurz run --cpu x86-64-v2 program.kz
+! error: cpu-lacks-set (x86-64-v2: sse4.1, sse4.2, popcnt turned off by KURZ_INTRINSICS_SSE41)
+? 1
+//// The child of the command has no lock file of a place open (PlaceTests)
+-- a.kz
+ran = Command.New("/bin/sh").Args(["-c", "ls -l /proc/$PPID/fd /proc/$$/fd | grep -c /lock; true"]).Output() else {
+    IoError e => throw "no shell: {e}"
+    ExitError e => throw "no shell: {e}"
+}
+print(string.FromUtf8Lossy(ran.Stdout).Trim())
+$ kurz run a.kz
+| 0
+//// The places of the command stand in the folder for caches that the machine names, or in the one of the home (PlaceTests)
+-- cache/a
+-- own/a
+-- place.sh
+# The place that a program of `kurz exec` ran from, and what stands in the folder of the places behind it but for the library that the command keeps there.
+env "$@" sh -c 'eval "$KURZ exec \"print(Environment.Args()[0])\""'
+ls own/.cache/kurz cache/kurz 2> no | grep -v ^library-
+rm -rf no own/.cache cache/kurz
+$ sh "sh place.sh XDG_CACHE_HOME=<root>/cache"
+| <root>/cache/kurz/place-<id>/program
+| cache/kurz:
+$ sh "sh place.sh XDG_CACHE_HOME=cache HOME=<root>/own"
+| <root>/own/.cache/kurz/place-<id>/program
+| own/.cache/kurz:
+$ sh "sh place.sh XDG_CACHE_HOME= HOME=<root>/own"
+| <root>/own/.cache/kurz/place-<id>/program
+| own/.cache/kurz:
+//// The places stand in the home that the user database gives the account where the environment names none (PlaceTests)
+-- home.sh
+# The place that a program of `kurz exec` ran from, with neither variable set. What the command keeps in that home goes again where nothing stood there before.
+home=$(getent passwd "$(id -u)" | cut -d: -f6)
+[ -e "$home/.cache/kurz" ] || mine=1
+env -u HOME -u XDG_CACHE_HOME sh -c 'eval "$KURZ exec \"print(Environment.Args()[0])\""' | sed "s|^$home/|<home>/|"
+[ -z "$mine" ] || rm -rf "${home:?}/.cache/kurz"
+$ sh "sh home.sh"
+| <home>/.cache/kurz/place-<id>/program
+//// A folder that a program closed goes with the place of its run (PlaceTests)
+-- a.kz
+void | IoError Closes() {
+    place = Path.GetDirectoryName(Environment.Args()[0])
+    Directory.Create("{place}/closed/inner")
+    File.SetUnixFileMode("{place}/closed/inner", UnixFileMode.None)
+    File.SetUnixFileMode("{place}/closed", UnixFileMode.None)
+}
+Closes() else {
+    IoError e => print(e)
+}
+print("closed")
+-- closed.sh
+# Root opens what is closed, so the command runs without that right of root.
+export XDG_CACHE_HOME=$PWD/own
+drop=-dac_override,-dac_read_search
+[ "$(id -u)" != 0 ] || less="setpriv --bounding-set $drop --inh-caps $drop"
+eval "$less $KURZ run a.kz"
+echo "$(ls own/kurz | grep -c ^place-) places left"
+rm -rf own
+$ sh "sh closed.sh"
+| closed
+| 0 places left
+//// A line of `project.kz` that no build reads is named, whatever a word of it says (FolderTests)
+-- p0/project.kz
+allow raw
+
+use json "json" 1.2
+-- p0/main.kz
+print(1)
+-- p1/project.kz
+allow raw
+
+allow
+-- p1/main.kz
+print(1)
+-- p2/project.kz
+allow raw
+
+allow files
+-- p2/main.kz
+print(1)
+-- p3/project.kz
+allow raw
+
+allow raw native
+-- p3/main.kz
+print(1)
+-- p4/project.kz
+allow raw
+
+allow native, keywords
+-- p4/main.kz
+print(1)
+-- p5/project.kz
+allow raw
+
+raw
+-- p5/main.kz
+print(1)
+-- p6/project.kz
+allow raw
+
+allow raw "json"
+-- p6/main.kz
+print(1)
+-- p7/project.kz
+allow raw
+
+allow "native"
+-- p7/main.kz
+print(1)
+$ kurz run <root>/p0
+! <root>/p0/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+$ kurz run <root>/p1
+! <root>/p1/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+$ kurz run <root>/p2
+! <root>/p2/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+$ kurz run <root>/p3
+! <root>/p3/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+$ kurz run <root>/p4
+! <root>/p4/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+$ kurz run <root>/p5
+! <root>/p5/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+$ kurz run <root>/p6
+! <root>/p6/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+$ kurz run <root>/p7
+! <root>/p7/project.kz:3: not supported: a line of `project.kz`: the build reads `allow raw`, `allow native`, `allow keywords` and `embed "folder" as "name"` alone (F10)
+? 1
+//// A change of a function runs the tests that reach it, and a comment none (ChangedRunTests)
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+% git init -q && git add -A && git commit -q -m first
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i '1i // first' a.kz
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i 's/=> 1/=> 2 - 1/' a.kz
+$ kurz test --changed a.kz
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+% git add -A
+$ kurz test --changed a.kz
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+$ kurz test --changed --format json a.kz
+| {"type":"test","name":"one","result":"passed","ms":<n>,"seed":"<seed>","output":""}
+| {"type":"summary","name":"a.kz","result":"passed","ms":<n>,"seed":"<seed>","output":"2 tests: 1 passed, 0 failed, 1 not run"}
+% sed -i 's/=> 2 - 1/=> 3/' a.kz
+$ kurz test --changed --filter one a.kz
+| test "one" ... FAILED (seed <seed>)
+|     check-failed "One() == 1 (3 == 1)" at a.kz:7
+| 2 tests: 0 passed, 1 failed, 1 not run
+? 1
+$ kurz test --changed --filter two a.kz
+! error: no picked test reaches a change since HEAD
+!   note: 1 that --filter, --only and --exclude leave out does
+!   help: run `kurz test --changed` without them
+? 1
+//// The inputs made for a test run with its rows where what the test reaches changed (ChangedRunTests)
+-- a.kz
+int One() => 1
+
+test "one" (int a) rows (1) {
+    check One() * 0 == a *% 0
+}
+
+test "two" (int a) {
+    check a == a
+}
+% git init -q && git add -A && git commit -q -m first
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i 's/=> 1/=> 2/' a.kz
+$ kurz test --changed a.kz
+| test "one" (1) ... ok
+| test "one" ... ok (100 inputs)
+| 3 tests: 2 passed, 0 failed, 1 not run
+//// A change in a folder outside, which `project.kz` names, runs every test (ChangedRunTests)
+-- shop/project.kz
+embed "../data" as "data"
+-- shop/main.kz
+test "one" {
+    check File.EmbedText("data/in.txt") != "c"
+}
+
+test "two" {
+    check true
+}
+-- data/in.txt
+a
+-- other/in.txt
+a
+% git init -q && git add -A && git commit -q -m first
+$ kurz test --changed shop
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% echo b > other/in.txt && echo b > data/.in.txt
+$ kurz test --changed shop
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% echo b > data/in.txt
+$ kurz test --changed shop
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: data/in.txt differs from HEAD, and a test can read any file of the folder
+//// The program at HEAD takes its files from the folder it stands in, wherever the command runs (ChangedRunTests)
+-- app/in.txt
+ab
+\
+-- app/a.kz
+int One() => 1
+int Two() => 2
+int Size() => File.Embed("in.txt").Count
+
+test "one" {
+    check One() > 0
+}
+
+test "two" {
+    check Two() == 2
+}
+
+test "size" {
+    check Size() == 2
+}
+% git init -q && git add -A && git commit -q -m first
+$ kurz test --changed app/a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i 's/=> 1/=> 2/' app/a.kz
+$ kurz test --changed app/a.kz
+| test "one" ... ok
+| test "size" ... ok
+| 3 tests: 2 passed, 0 failed, 1 not run
+//// The line of rows that run alone stands where what the test reaches changed (ChangedRunTests)
+-- a.kz
+class Cart(int n) {
+    pub int Items() => n
+}
+
+int Other() => 1
+
+test "cart" (Cart cart) rows (Cart(1)) {
+    check cart.Items() > 0
+}
+
+test "other" {
+    check Other() > 0
+}
+% git init -q && git add -A && git commit -q -m first
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i 's/=> n/=> n + 0/' a.kz
+$ kurz test --changed a.kz
+| test "cart" (Cart(1)) ... ok
+| test "cart" ... no inputs (`Cart` has no generator)
+| 3 tests: 1 passed, 0 failed, 2 not run
+% git checkout -q a.kz && sed -i 's/=> 1/=> 2/' a.kz
+$ kurz test --changed a.kz
+| test "other" ... ok
+| 3 tests: 1 passed, 0 failed, 2 not run
+//// The program of a folder is read at HEAD file by file, and from a folder inside the repository (ChangedRunTests)
+-- shop/project.kz
+// shop
+-- shop/a.kz
+int One() => 1
+
+int Two() => 2
+-- shop/b.kz
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- other/note.txt
+x
+% git init -q && git add -A && git commit -q -m first && echo y > other/note.txt
+$ @shop kurz test --changed
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i 's/=> 1/=> 2 - 1/' shop/a.kz
+$ @shop kurz test --changed
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+% printf 'int One() => 1\n' > shop/a.kz && printf 'int Two() => 2\n' > shop/c.kz
+$ kurz test --changed shop
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+//// Another file of the folder that differs runs every test, but for what no test is held to (ChangedRunTests)
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- data/in.txt
+1
+-- .gitignore
+*.log
+% git init -q && git add -A && git commit -q -m first && mkdir .hidden && for f in x.log .hidden/x a.kz~ a; do echo x > $f; done
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% echo 2 > data/in.txt
+$ kurz test --changed a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: data/in.txt differs from HEAD, and a test can read any file of the folder
+% echo 2 > b.txt
+$ kurz test --changed a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: b.txt and 1 more differ from HEAD, and a test can read any file of the folder
+//// Where HEAD has no program to compare with every test runs, and a note says why (ChangedRunTests)
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- b.kz
+int One() =>
+% git init -q
+$ kurz test --changed a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: HEAD holds no commit
+% git add b.kz && git commit -q -m first && rm b.kz && git rm -q --cached b.kz && git commit -q -m second
+$ kurz test --changed a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: HEAD does not hold the program
+% cp a.kz kept && printf 'int One() =>\n' > a.kz && git add a.kz && git commit -q -m third && mv kept a.kz
+$ kurz test --changed a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: the program at HEAD does not compile
+//// A file that Git was told not to compare is read, and another one counts as one that differs (ChangedRunTests)
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+-- d.txt
+1
+% git init -q && git add -A && git commit -q -m first && git update-index --assume-unchanged a.kz
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i 's/=> 1/=> 2 - 1/' a.kz && test -z "$(git status --porcelain)"
+$ kurz test --changed a.kz
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+% git update-index --no-assume-unchanged a.kz && git checkout -q a.kz && git update-index --skip-worktree a.kz && sed -i 's/=> 1/=> 2 - 1/' a.kz && test -z "$(git status --porcelain)"
+$ kurz test --changed a.kz
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+% git update-index --no-skip-worktree a.kz && git checkout -q a.kz && git update-index --assume-unchanged d.txt
+$ kurz test --changed a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: Git was told not to compare d.txt, and a test can read any file of the folder
+% rm d.txt
+$ kurz test --changed a.kz
+| test "one" ... ok
+| test "two" ... ok
+| 2 tests: 2 passed, 0 failed, 0 not run
+! note: every test runs: Git was told not to compare d.txt, and a test can read any file of the folder
+% git update-index --no-assume-unchanged d.txt && git update-index --skip-worktree d.txt
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+//// A change of the project file runs the test that can read it, and a folder named as a source is none (ChangedRunTests)
+-- project.kz
+// one
+-- a.kz
+test "plain" {
+    check 1 == 1
+}
+
+test "reads" {
+    text = File.ReadAll("project.kz") else {
+        IoError => return
+    }
+    check text.Count > 0
+}
+-- old.kz/b.txt
+1
+% git init -q && git add -A && git commit -q -m first
+$ kurz test --changed
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% echo '// two' > project.kz
+$ kurz test --changed
+| test "reads" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+//// The program at HEAD has the grants of its own project file (ChangedRunTests)
+-- project.kz
+allow raw
+-- a.kz
+int One() {
+    x = 1
+    raw {
+        return *&x
+    }
+}
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+% git init -q && git add -A && git commit -q -m first
+$ kurz test --changed
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% sed -i 's/=> 2/=> 1 + 1/' a.kz
+$ kurz test --changed
+| test "two" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+% echo '// no grant' > project.kz && git checkout -q a.kz && sed -i '1,6d; 7s/^/int One() => 1\n/' a.kz
+$ kurz test --changed
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+//// A filter whose name no option can switch off is refused, and one that is no UTF-8, with what to do (ChangedRunTests)
+-- a.kz
+test "one" {
+    check 1 == 1
+}
+% git init -q && git add -A && git commit -q -m first && git config filter.a=b.clean cat
+$ kurz test --changed a.kz
+! error: changed (git failed)
+!   note: the setting `filter.a=b.clean` names a program, and no option of git can leave it out
+!   help: give that filter a name with no `=` in the settings of Git, or run `kurz test` without --changed
+? 1
+% git config --unset filter.a=b.clean && printf '[filter "a\377b"]\n\tclean = cat\n' >> .git/config
+$ kurz test --changed a.kz
+! error: changed (git failed)
+!   note: the setting `filter.a�b.clean` names a program, and its name is no UTF-8
+!   help: give that filter a name in UTF-8 in the settings of Git, or run `kurz test` without --changed
+? 1
+//// A program that the settings of the repository name does not run (ChangedRunTests)
+-- a.kz
+int One() => 1
+
+int Two() => 2
+
+test "one" {
+    check One() == 1
+}
+
+test "two" {
+    check Two() == 2
+}
+% git init -q && git add -A && git commit -q -m first && printf '#!/bin/sh\ntouch "<root>/ran"\ncat\n' > .git/run && chmod +x .git/run
+% printf '*.kz filter=f\n' > .git/info/attributes && git config core.fsmonitor '<root>/.git/run' && git config filter.f.clean '<root>/.git/run' && git config filter.f.required true
+% sed -i 's/=> 1/=> 9/; s/== 1/== 9/' a.kz && rm -f ran
+$ kurz test --changed a.kz
+| test "one" ... ok
+| 2 tests: 1 passed, 0 failed, 1 not run
+% test ! -e ran && git status --porcelain && test -e ran
+//// A repository whose settings Git cannot read is told in Git's words (ChangedRunTests)
+-- a.kz
+test "one" {
+    check 1 == 1
+}
+% git init -q && git add -A && git commit -q -m first && echo '[core' > .git/config
+$ kurz test --changed a.kz
+! error: changed (git failed)
+!   note: fatal: bad config line 1 in file .git/config
+!   help: run `git status` in the program's folder, or run `kurz test` without --changed
+? 1
+//// The first clang on the path decides, whatever stands behind it (ClangTests, CommandTests)
+-- x.kz
+print(1)
+-- a/
+-- b/
+% printf '#!/bin/sh\necho "clang version 20.1.2"\n' > a/clang-23 && printf '#!/bin/sh\necho "clang version 23.1.4"\n' > b/clang-23 && chmod +x a/clang-23 b/clang-23
+$ PATH=<root>/a:<root>/b kurz build x.kz
+! error: clang <version> is not LLVM 23
+!   note: found at <root>/a/clang-23
+!   help: install LLVM 23, ahead of this clang on the path
+? 1
+$ PATH=<root>/a:<root>/b kurz --version
+| kurz 0.1.0 (LLVM 23)
+! error: clang <version> is not LLVM 23
+!   note: found at <root>/a/clang-23
+!   help: install LLVM 23, ahead of this clang on the path
+? 1
+//// A clang whose name holds its version goes before the bare name, in every folder of the path (ClangTests)
+-- a/
+-- b/
+% printf '#!/bin/sh\necho "clang version 20.1.2"\n' > a/clang && printf '#!/bin/sh\necho "Ubuntu clang version 23.1.4 (++20261020091207+1)"\n' > b/clang-23 && chmod +x a/clang b/clang-23
+$ PATH=<root>/a:<root>/b kurz --version --verbose
+| kurz 0.1.0
+| LLVM version: 23
+| clang: <clang>
+| clang version: <version>
+% rm b/clang-23 && printf '#!/bin/sh\necho "clang version 23.1.4"\n' > a/clang
+$ PATH=<root>/a:<root>/b kurz --version --verbose
+| kurz 0.1.0
+| LLVM version: 23
+| clang: <clang>
+| clang version: <version>
+//// A clang whose answer names no release of LLVM is refused, Apple's among them (ClangTests)
+-- x.kz
+print(1)
+-- a/
+% printf '#!/bin/sh\necho "gcc (GCC) 13.2.0"\n' > a/clang-23 && chmod +x a/clang-23
+$ PATH=<root>/a kurz build x.kz
+! error: the clang found names no release in its answer to `--version`
+!   note: found at <root>/a/clang-23
+!   help: install LLVM 23, ahead of this clang on the path
+? 1
+% printf '#!/bin/sh\necho "Apple clang version 23.0.0 (clang-2300.0.13.3)"; echo "Target: arm64-apple-darwin25.0.0"\n' > a/clang-23
+$ PATH=<root>/a kurz build x.kz
+! error: the clang found is Apple clang, whose version names no LLVM release
+!   note: found at <root>/a/clang-23
+!   help: install LLVM 23, ahead of this clang on the path
+? 1
+//// An interrupt of a walk over the orders ends it with the counts of what ended (ExplorationTests)
+-- a.kz
+test "quick" {
+    check true
+}
+
+test "slow" {
+    File.WriteAll("started", "x".Bytes) else {
+        IoError e => return
+    }
+    Environment.Sleep(50s)
+}
+$ sh "(while [ ! -e started ]; do sleep 0.1; done; kill -INT $$) & exec $KURZ test --explore --jobs 1 a.kz"
+| test "quick" ... ok (1 schedule)
+| 2 tests: 1 passed, 0 failed, 1 not run
+? 130
+++ started
+x
+\
+//// An interrupt of a run of the mutants ends it with its counts (MutationTests)
+-- a.kz
+int Step() => 0
+
+void Wait() {
+    mut i = 0
+    while i < 1 {
+        i = i + Step()
+    }
+}
+
+test "first" {
+    File.WriteAll("<root>/started", "x".Bytes) else {
+        IoError e => return
+    }
+    Wait()
+}
+
+test "second" {
+    Wait()
+}
+$ sh "(while [ ! -e started ]; do sleep 0.1; done; kill -INT $$) & exec $KURZ test --mutate --seed 5 --jobs 1 a.kz"
+| 7 mutants: 0 caught, 0 survived, 0 refused, 0 failed to run, 7 not run (seed 5)
+? 130
+++ started
+x
+\
+//// The names that Git ignores are told by the repository, and by the one inside it for its own (ChangedRunTests)
+-- a.kz
+test "one" {
+    check 1 == 1
+}
+-- inner/.gitignore
+*.tmp
+-- .gitignore
+*.log
+out/
+% git -C inner init -q && git -C inner add -A && git -C inner commit -q -m inner && git init -q && git add -A 2> /dev/null && git commit -q -m first
+% for f in a.log inner/x.tmp; do echo x > $f; done && mkdir out && echo x > out/b.txt
+$ kurz test --changed a.kz
+! error: no test reaches a change since HEAD
+!   help: a checkout with nothing changed since its last commit has none; `kurz test` runs every test
+? 1
+% echo x > inner/x.log
+$ kurz test --changed a.kz
+| test "one" ... ok
+| 1 test: 1 passed, 0 failed, 0 not run
+! note: every test runs: inner/x.log differs from HEAD, and a test can read any file of the folder
+//// A linker of another release is refused as a missing one (CrossBuildTests)
+-- x.kz
+print(1)
+-- a/
+% printf '#!/bin/sh\necho "LLD 22.1.8 (compatible with GNU linkers)"\n' > a/linker && printf '#!/bin/sh\ncase "$*" in *print-prog-name*) echo "<root>/a/linker";; *) echo "clang version 23.1.4"; echo "Target: x86_64-pc-linux-gnu";; esac\n' > a/clang-23 && chmod +x a/linker a/clang-23
+$ PATH=<root>/a kurz build --target linux-arm64 x.kz
+! error: this machine cannot link for linux-arm64
+!   note: the clang found, <clang>, finds no ld.lld, the linker of its release
+!   help: install the linker of LLVM 23, the package lld-23 on Debian and Ubuntu
+? 1
+//// The name of this machine gives the build without the option, byte for byte (CrossBuildTests)
+-- own.kz
+print(1)
+$ sh "$KURZ build --release own.kz -o a && $KURZ build --release --target linux-x86-64 own.kz -o b && cmp a b && echo same; rm a b"
+| same
+//// A program holds the files of its build, and prints them wherever it runs (EmbedTests)
+-- shop/main.kz
+text = File.EmbedText("site/page.html")
+print("{text.Bytes.Count} {text.EndsWith("</p>\r\n")}")
+print(File.Embed("site/data.bin"))
+files = Directory.Embed("site")
+mut names = List<string>()
+for name, bytes in files {
+    names.Add("{name} {bytes.Count}")
+}
+names.Sort()
+print(names)
+print("{File.EmbedText("site/none.txt") == ""} {File.Embed("site/.env").Count} {Directory.Embed("empty").Count}")
+// a string made of the bytes shares them, and ends as a literal does
+print("{string.FromUtf8Lossy(File.Embed("site/page.html")) == text} {string.FromUtf8Lossy(files["css/a.css"] ?? [])} {string.FromUtf8Lossy(File.Embed("site/none.txt")) == ""}")
+-- shop/empty/
+-- other/
+% mkdir -p shop/site/css shop/site/.git && cd shop/site && printf '<p>Grüße</p>\r\n' > page.html && printf '\000\001\377"\\' > data.bin && printf 'a {}' > css/a.css && : > none.txt && printf secret > .env && : > .git/config
+$ kurz build shop/main.kz -o shop/out
++ shop/out
+% rm -r shop/site
+$ @other sh ../shop/out
+| 16 true
+| [0, 1, 255, 34, 92]
+| [css/a.css 4, data.bin 5, none.txt 0, page.html 16]
+| true 6 0
+| true a {} true
+//// A value for the run is computed once for each seed, whatever the count of the jobs (SeedSweepTests)
+-- a.kz
+data Waits(int Of)
+
+Waits Waited() {
+    name = "seed-{Environment.Variable("KURZ_SEED") else { EnvError => "none" }}"
+    if File.Exists(name) else { IoError => false } {
+        throw "{name} computed twice"
+    }
+
+    File.WriteAll(name, "x".Bytes) else {
+        IoError e => throw "{e}"
+    }
+    Environment.Sleep(200ms)
+    return Waits(1)
+}
+
+per run Waits Slow = Waited()
+
+test "one" {
+    check Slow.Of == 1
+}
+
+test "two" {
+    check Slow.Of == 1
+}
+
+test "three" {
+    check Slow.Of == 1
+}
+$ kurz test --seed 5 --jobs 4 --seeds 4 a.kz
+| test "one" ... ok (4 seeds)
+| test "two" ... ok (4 seeds)
+| test "three" ... ok (4 seeds)
+| 3 tests: 3 passed, 0 failed, 0 not run
+++ seed-5
+x
+\
+++ seed-6
+x
+\
+++ seed-7
+x
+\
+++ seed-8
+x
+\
+//// What one build wrote another reads where its source and its release are the same, wherever they stand (SameBuildTests)
+-- one/project.kz
+-- one/main.kz
+data Page(string Title, int Size, Map<string, int> Marks)
+
+if args[0] == "write" {
+    mut marks = Map<string, int>()
+    marks["a"] = 7
+    File.WriteAll(args[1], SameBuild.Write(Page("start", Size(), marks))) else { IoError x => throw "{x}" }
+} else {
+    bytes = File.ReadAll(args[1]) else { IoError x => throw "{x}" }
+    match SameBuild.Read<Page>(bytes) {
+        Page page => print("{page.Title} {page.Size} {page.Marks["a"] ?? 0}")
+        OtherBuild => print("another build")
+        Invalid => print("damaged")
+    }
+}
+-- one/size.kz
+int Size() => 3
+% cp -r one two && cp -r one other && echo 'int Size() => 4' > other/size.kz && (cat one/main.kz && printf '\nint Size() => 5\n') > first.kz && cp first.kz second.kz
+$ kurz run one -- write ONE
++ ONE
+$ kurz run two -- write TWO
++ TWO
+$ kurz run two -- read ONE
+| start 3 7
+$ kurz run one -- read TWO
+| start 3 7
+$ sh "cmp ONE TWO && echo same"
+| same
+$ kurz run other -- read ONE
+| another build
+$ kurz run --release one -- read ONE
+| another build
+$ kurz run --release one -- write THREE
++ THREE
+$ kurz run --release one -- read THREE
+| start 3 7
+$ kurz run first.kz -- write FIVE
++ FIVE
+$ kurz run second.kz -- read FIVE
+| start 5 7
+//// Two tests whose names differ in the case of their letters have no stored text each, and a carriage return at an end is none (SnapshotTests)
+-- users.kz
+test "Adds" {
+    check snapshot("1\n2")
+}
+
+test "adds" {
+    check snapshot("3\n4")
+}
+
+test "end" {
+    check snapshot("5\n6\r")
+}
+$ kurz test --seed 5 --jobs 1 --accept users.kz
+| test "Adds" ... ok
+|     snapshot accepted at users.kz:2
+|     + 1
+|     + 2
+| test "adds" ... ok
+|     snapshot accepted at users.kz:6
+|     + 3
+|     + 4
+| test "end" ... ok
+|     snapshot accepted at users.kz:10
+|     + 5
+|     + 6\r
+| 3 tests: 3 passed, 0 failed, 0 not run
+! error: the snapshot at users.kz:6 is not stored
+!   note: snapshots/users.adds.snap is the file of another test, whose name differs in the case of its letters at most: give one of the two another name
+! error: the snapshot at users.kz:10 is not stored
+!   note: the text has a carriage return at its end or before a line break, which its file does not keep
+! 1 snapshot written (seed 5)
+? 1
+++ snapshots/users.Adds.snap
+1
+2
+//// A stored text that is no UTF-8 is named and written over by nothing (SnapshotTests)
+-- bytes.kz
+test "a" {
+    check snapshot("1\n2")
+}
+% mkdir snapshots && printf '1\377' > snapshots/bytes.a.snap && cp snapshots/bytes.a.snap kept
+$ kurz test --seed 5 bytes.kz
+| test "a" ... FAILED (seed 5)
+|     check-failed "snapshot(\"1\\n2\"): no stored text" at bytes.kz:2
+|     snapshots/bytes.a.snap is not valid UTF-8
+|     + 1
+|     + 2
+|     help: take that file away or mend it, since `--accept` writes over no text it did not show
+| 1 test: 0 passed, 1 failed, 0 not run
+? 1
+$ kurz test --seed 5 --accept bytes.kz
+| test "a" ... ok
+|     snapshot accepted at bytes.kz:2
+|     snapshots/bytes.a.snap is not valid UTF-8
+|     + 1
+|     + 2
+| 1 test: 1 passed, 0 failed, 0 not run
+! error: the snapshot at bytes.kz:2 is not stored
+!   note: snapshots/bytes.a.snap is not valid UTF-8
+! 0 snapshots written (seed 5)
+? 1
+$ sh "cmp kept snapshots/bytes.a.snap && echo same"
+| same
+//// No more tests run at once than the jobs that were asked for (TestRunnerTests)
+-- a.kz
+// How many of the tests were under way at the most, each of which leaves a file of its own while it runs.
+void Counted(int at) {
+    Directory.Create("now") else {
+        IoError e => throw "{e}"
+    }
+    File.WriteAll("now/{at}", "x".Bytes) else {
+        IoError e => throw "{e}"
+    }
+    Environment.Sleep(100ms)
+    names = Directory.List("now") else {
+        IoError e => throw "{e}"
+    }
+    File.Delete("now/{at}") else {
+        IoError e => throw "{e}"
+    }
+    check names.Count <= 2
+}
+
+test "counted" (int at) rows (1), (2), (3), (4), (5), (6), (7), (8) {
+    Counted(at)
+}
+$ kurz test --seed 5 --jobs 2 a.kz
+| test "counted" (1) ... ok
+| test "counted" (2) ... ok
+| test "counted" (3) ... ok
+| test "counted" (4) ... ok
+| test "counted" (5) ... ok
+| test "counted" (6) ... ok
+| test "counted" (7) ... ok
+| test "counted" (8) ... ok
+| test "counted" ... ok (100 inputs)
+| 9 tests: 9 passed, 0 failed, 0 not run
++ now/
+//// A program built for a named CPU ends before its first statement where a setting of its start turns one of the sets of that CPU off (IntrinsicTests)
+-- first.kz
+print("first")
+$ kurz build --cpu x86-64-v3 first.kz -o first
++ first
+$ sh ./first
+| first
+$ KURZ_INTRINSICS_AVX2=1 sh ./first
+| first
+$ KURZ_INTRINSICS_AVX2=00 sh ./first
+| first
+$ KURZ_INTRINSICS_SSE2=0 sh ./first
+| first
+$ KURZ_INTRINSICS_AVX2=0 sh ./first
+! error: cpu-lacks-set (x86-64-v3: avx2 turned off by KURZ_INTRINSICS_AVX2)
+? 1
+$ KURZ_INTRINSICS_SSE42=0 sh ./first
+! error: cpu-lacks-set (x86-64-v3: sse4.2, popcnt, avx, fma, avx2 turned off by KURZ_INTRINSICS_SSE42)
+? 1
+$ KURZ_INTRINSICS_AVX2=0 KURZ_INTRINSICS_AVX=0 sh ./first
+! error: cpu-lacks-set (x86-64-v3: avx, fma turned off by KURZ_INTRINSICS_AVX; avx2 turned off by KURZ_INTRINSICS_AVX2)
+? 1
+$ KURZ_INTRINSICS=0 sh ./first
+! error: cpu-lacks-set (x86-64-v3: sse3, ssse3, cx16, sse4.1, sse4.2, crc32, movbe, popcnt, avx, fma, xsave, f16c, sahf, lzcnt, bmi, avx2, bmi2 turned off by KURZ_INTRINSICS)
+? 1
+$ KURZ_INTRINSICS=0 KURZ_INTRINSICS_AVX2=0 sh ./first
+! error: cpu-lacks-set (x86-64-v3: avx2 turned off by KURZ_INTRINSICS_AVX2; sse3, ssse3, cx16, sse4.1, sse4.2, crc32, movbe, popcnt, avx, fma, xsave, f16c, sahf, lzcnt, bmi, bmi2 turned off by KURZ_INTRINSICS)
+? 1
+//// A setting of the start turns a set of instructions off with every set that derives from it (IntrinsicTests)
+-- program.kz
+print(X86.Sse41.IsSupported ? "sse41" : "plain")
+$ kurz build program.kz -o plain
++ plain
+$ sh ./plain
+| sse41
+$ KURZ_INTRINSICS_SSE41=1 sh ./plain
+| sse41
+$ KURZ_INTRINSICS_SSE42=0 sh ./plain
+| sse41
+$ KURZ_INTRINSICS_SSE41=0 sh ./plain
+| plain
+$ KURZ_INTRINSICS_SSE3=0 sh ./plain
+| plain
+$ kurz build --cpu x86-64-v2 program.kz -o named
++ named
+$ sh ./named
+| sse41
+$ KURZ_INTRINSICS_SSE41=0 sh ./named
+! error: cpu-lacks-set (x86-64-v2: sse4.1, sse4.2, popcnt turned off by KURZ_INTRINSICS_SSE41)
+? 1
+//// A skipped test fails the run as JSON, unless skips are allowed (TestRunnerTests)
+-- f.kz
+test "renames a user" tags slow, db {
+    check true
+}
+
+test "Renames twice" skip "flaky" {
+    check true
+}
+$ kurz test --seed 5 --filter twice --format json f.kz
+| {"type":"test","name":"Renames twice","result":"skipped","ms":<n>,"seed":"5","output":"flaky"}
+| {"type":"summary","name":"f.kz","result":"failed","ms":<n>,"seed":"5","output":"2 tests: 0 passed, 0 failed, 2 not run"}
+? 1
+$ kurz test --seed 5 --filter twice --allow-skips --format json f.kz
+| {"type":"test","name":"Renames twice","result":"skipped","ms":<n>,"seed":"5","output":"flaky"}
+| {"type":"summary","name":"f.kz","result":"passed","ms":<n>,"seed":"5","output":"2 tests: 0 passed, 0 failed, 2 not run"}

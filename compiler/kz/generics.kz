@@ -1568,7 +1568,7 @@ void | Fail NullsGive(Emit e, Call c, Generic g, List<int> places, mut Map<strin
 }
 
 // T27: two arguments that give one type parameter two types, which are `type-mismatch` for a type slot (J5).
-Fail TypesDiffer(Emit e, Call c, Generic g) => IsUse(g) ? TwoTypes(c.Line) : CannotInfer(e, c, g)
+Fail TypesDiffer(Emit e, Call c, Generic g) => IsUse(g) ? SlotDiffers(e, c, g) : CannotInfer(e, c, g)
 
 // T27: a call that infers no type arguments, `reason` saying what one of them is given.
 Fail NotInferable(int line, string reason) => Fail(line, "cannot-infer", "the type arguments are neither written nor inferable from the arguments{reason} (T27)")
@@ -2107,7 +2107,7 @@ void | Fail Draft(Emit e, Generic g, bool passing = false) {
     EmitFunction(draft, f) else {
         Fail x => {
             Drafted(e, draft, g)
-            return x.Id != "" && MayRead(e, g.Of.Id) ? OfReader(x) : x
+            return x.Id != "" && MayRead(e, g.Of.Id) ? OfReader(x) : OfSet(draft, x)
         }
     }
     Drafted(e, draft, g)
@@ -2411,8 +2411,17 @@ bool Copying(Emit e) => e.Drafting == "" && e.Bound.Count > 0
 // T19: the copies the program's calls name, those a copy names itself after them. An error of a body stands on its text (Drafts), so one that a
 // copy alone gives is not read.
 void | Fail CopiesOf(Emit e) {
-    mut at = 0
-    mut sets = 0
+    CopiesFrom(e, 0, 0)
+    TextCopies(e)
+    if e.CountAt.ContainsKey(KindsMark()) && e.Wrongs.Count > 0 {
+        return Fail(0, "", "") // (KindsRead)
+    }
+}
+
+// The copies behind the first so many.
+void | Fail CopiesFrom(Emit e, int first, int setsBefore) {
+    mut at = first
+    mut sets = setsBefore
     while at < e.Copies.Count || sets < e.SetCopies.Count {
         if at == e.Copies.Count {
             // R18: a copy for further sets can call a function that no code before it calls, a copy of a generic one among them
@@ -2444,7 +2453,8 @@ void | Fail CopiesOf(Emit e) {
         e.Bound["0 copy"] = copy.Of.Id
         CopyRead(e, copy) else {
             Fail x => {
-                if x.Id == "" || copy.Reads {
+                // R8: whether a field closes a ring is a matter of the type that the copy gives it
+                if x.Id == "" || x.Id == "reference-cycle" || copy.Reads {
                     return x
                 }
 
@@ -2453,10 +2463,5 @@ void | Fail CopiesOf(Emit e) {
         }
         e.Bound = Map<string, string>()
         at = at + 1
-    }
-
-    TextCopies(e)
-    if e.CountAt.ContainsKey(KindsMark()) && e.Wrongs.Count > 0 {
-        return Fail(0, "", "") // (KindsRead)
     }
 }

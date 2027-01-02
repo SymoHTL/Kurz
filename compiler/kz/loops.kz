@@ -244,7 +244,7 @@ void | Fail BreakValue(Emit e, Break b, int at) {
 
     mut value = Owned(e, Given(e, before.Spares ? AfterNull(b.Value) : b.Value, before.Want))
     if value.Type == VoidType() {
-        return Fail(b.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        return Unvalued(b.Value, b.Line)
     }
 
     spares = before.Spares && Assignable(e, value.Type, NonNull(e, before.Want))

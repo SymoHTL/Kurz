@@ -423,7 +423,7 @@ void FailRaised(Emit e, Function f, int line) {
 // whose calls inside the actor show one too (HandsOn), so that the value crosses again by the block its lambda made (CrossFunction).
 bool PassesOn(Emit e, Var v, int line) {
     here = e.CountAt["in function"] ?? 0
-    if !IsFunction(v.Type) || v.Kind != 1 || v.Mut || here == LambdaNode() || InAttempt(e) || InStatement(e) {
+    if !IsFunction(Present(e, v.Type)) || v.Kind != 1 || v.Mut || here == LambdaNode() || InAttempt(e) || InStatement(e) {
         return false
     }
 
@@ -468,7 +468,7 @@ bool BroughtBySpawn(Emit e, string id) {
 void | Fail HandsOn(Emit e, Function f, List<Expr> args, List<string> placed, int line) {
     mut takes = false
     for p in f.Params {
-        takes = takes || IsFunction(p.Type)
+        takes = takes || IsFunction(Present(e, p.Type))
     }
 
     if !takes || !f.Pub || !RunsByMessage(e, f) {
@@ -478,12 +478,12 @@ void | Fail HandsOn(Emit e, Function f, List<Expr> args, List<string> placed, in
     found = Matched(line, args, f.Params, 1)
     for i in 0..<found.Args.Count {
         k = found.Places[i]
-        if !IsFunction(f.Params[k].Type) {
+        if !IsFunction(Present(e, f.Params[k].Type)) || IsNull(found.Args[i]) {
             continue
         }
 
         at = LineOf(found.Args[i])
-        wrong = LambdaCrossing(e, f.Params[k].Type, found.Args[i], After(placed[k], 7), "", at)
+        wrong = LambdaCrossing(e, Present(e, f.Params[k].Type), found.Args[i], After(placed[k], 7), "", at)
         if wrong.Line > 0 {
             key = "hands on {UnitOf(f)} {k}"
             before = e.CountAt[key] ?? at

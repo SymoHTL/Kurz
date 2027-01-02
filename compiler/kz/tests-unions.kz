@@ -411,3 +411,19 @@ test "an arm with the type of a function that the union does not hold, or holds 
     check(Verdict(StepArm("(int) => int", "(int) => int f => f(1)\n    (int) => int g => g(1)")) == "4 unreachable-arm")
     check(Verdict("union Step((int) => int, string)\nint Of(Step s) => match s \{\n    string t => 1\n}\nprint(Of(\"a\"))\n") == "2 match-not-exhaustive")
 }
+
+test "a union of more than two cases has one layout in whatever order its cases stand (D7)" {
+    for written in ["int | string | byte", "int | byte | string", "int | string", "(int | string)?"] {
+        check(Writes("{written} a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+    }
+
+    check(Writes("byte | short a = byte(1)\nprint(a)\n", " = type \{ i8, [1 x i16] }"))
+    // one type, so a value of the first goes into a variable of the second
+    check(Verdict("int | string | byte a = 1\nint | byte | string b = a\nprint(b)\n") == "ok true")
+}
+
+test "a function value that may be null is the function value, its null one of no code (D9, F11)" {
+    text = "((int) => int)? f = null\nprint(f == null)\n"
+    check(Writes(text, "store %kz.fn zeroinitializer"))
+    check(!Writes(text, "\{ i1, %kz.fn }"))
+}

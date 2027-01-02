@@ -251,7 +251,7 @@ Value | Fail OperationOf(Emit e, Infix b, Value first, Value second, EndCounts l
 
     if ComparesMap(e, left.Type) {
         why = WhyUnequal(e, left.Type)
-        if why == "`{op}` takes no two values of the type `{Written(left.Type)}`" {
+        if why == "`==` takes no `{Written(left.Type)}`" {
             return Fail(b.Line, "type-mismatch", "`{op}` takes no `{Written(left.Type)}` and `{Written(right.Type)}` (T18, D3)")
         }
 

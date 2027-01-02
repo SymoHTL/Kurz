@@ -907,11 +907,26 @@ int ClangRun(string clang, List<string> words, Bytes ir) {
     return 0
 }
 
+string ClangHelp() => "check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect"
+
+// How long a call of clang may take for a text of so many bytes: two minutes and 15 seconds more for each MiB, since the time of the optimiser grows with it. The
+// bound ends a clang that hangs, and measures no speed (issue K1290).
+duration ClangBound(int bytes) => 2min + duration.FromMilliseconds(long(bytes) * 15000 / 1048576)
+
 // As ClangRun, its failure unwritten, null where clang ended with 0.
-LinkFailed? ClangFailed(string clang, List<string> words, Bytes ir) {
-    match Command.New(clang).Args(words).Input(ir).Output() {
+LinkFailed? ClangFailed(string clang, List<string> words, Bytes ir) => ClangFailedWithin(clang, words, ir, ClangBound(ir.Count))
+
+// The same with the time given after which the call is ended.
+LinkFailed? ClangFailedWithin(string clang, List<string> words, Bytes ir, duration bound) {
+    match Command.New(clang).Args(words).Input(ir).Timeout(bound).Output() {
         ProcessOutput => return null
-        IoError x => return LinkFailed("clang cannot be started", "{x}", "check that {clang} runs, or write the runtime's IR again where another clang is found")
+        IoError x => {
+            if x.Kind == IoKind.TimedOut {
+                return LinkFailed("clang did not build the program", "{clang} gave no answer within {bound.TotalSeconds} s and was ended", ClangHelp())
+            }
+
+            return LinkFailed("clang cannot be started", "{x}", "check that {clang} runs, or write the runtime's IR again where another clang is found")
+        }
         ExitError x => {
             said = string.FromUtf8Lossy(x.Output.Stderr)
             // the exit code of a process that `SIGKILL` ended, or what clang writes of the one it compiles in, which it starts for a call that links too
@@ -919,7 +934,7 @@ LinkFailed? ClangFailed(string clang, List<string> words, Bytes ir) {
                 return LinkFailed("clang did not build the program", "{clang} was killed, as the system ends a process where memory runs out", "give the build more memory, or fewer processors, or a lower `--jobs` where it takes one, since it runs at most one clang for each")
             }
 
-            mut help = "check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect"
+            mut help = ClangHelp()
             if RefusesAsm(said) {
                 help = "correct the `asm` its lines show: clang's assembler reads its text, which this compiler does not (R11)"
             }

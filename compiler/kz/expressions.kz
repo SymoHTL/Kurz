@@ -202,10 +202,42 @@ Value | Fail RestValue(Emit e, Expr x, Type want) {
     return v
 }
 
+// The error of the name of a class or an actor where a value stands, which says how one is made.
+Fail ClassNamed(Name n, bool spawned) {
+    if spawned {
+        return Fail(n.Line, "syntax", "`{n.Id}` is an actor, and no value stands here: one is started by `spawn {n.Id}(...)`, which gives a reference to it (U2; E4)")
+    }
+
+    return Fail(n.Line, "syntax", "`{n.Id}` is a class, and no value stands here: an instance is made by `{n.Id}(...)` (K1; E4)")
+}
+
+// The error of the name of a type of the program that is not generic where a value stands, as the C# checker words it for each kind of type.
+Fail TypeNamed(Emit e, Name n) {
+    if e.EnumAt.ContainsKey(n.Id) {
+        x = TheEnum(e, n.Id)
+        if x.Flags {
+            return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here: a set of it is written `{n.Id}.None` or with the name it holds, a dot before it (D13, D17; E4)")
+        }
+
+        example = x.Values.Count > 0 ? "`{n.Id}.{x.Values[0].Id}`" : "as its name, a dot and a value's name"
+        return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here: a value of it is written {example} (D12; E4)")
+    }
+
+    if TheRecord(e, n.Id).Class && !IsFace(e, n.Id) {
+        return ClassNamed(n, IsActor(e, n.Id))
+    }
+
+    return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2; E4)")
+}
+
 // F11, D2: the error of the name of a generic function or a generic type where a value stands.
 Fail GenericNamed(Emit e, Name n) {
     g = e.Generics[e.GenericAt[n.Id] ?? 0]
-    if g.Data || IsClassTemplate(g) {
+    if IsClassTemplate(g) {
+        return ClassNamed(n, g.Whole.Kin.Actor)
+    }
+
+    if g.Data {
         return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2; E4)")
     }
 
@@ -353,7 +385,7 @@ Value | Fail Load(Emit e, Name n) {
         }
 
         if e.RecordAt.ContainsKey(n.Id) || e.EnumAt.ContainsKey(n.Id) {
-            return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2; E4)")
+            return TypeNamed(e, n)
         }
 
         if n.Id == "Fence" {
@@ -656,6 +688,7 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         }
 
         // S25, T31: `instant.Now - t`, the reading taken first and the clock read after it, `overflow` in every build
+        Does(e, ReadsTheClock(m.Id)) // U69: the member the program wrote, before the one that the reading of the clock notes
         now = MonotonicNow(e)
         return Checked(e, "sub", now, target, DurationType(), m.Line)
     }

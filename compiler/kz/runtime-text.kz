@@ -321,13 +321,7 @@ RuntimeModule | Fail RuntimeJoined(List<RuntimeFile> sourceFiles, string head, b
         }
         free = made.Free
 
-        // a type, a constant and a helper of a unit are its own, named apart from the others'
-        mut text = string.FromUtf8Lossy(made.Ir)
-        for sign in ["@\"", "%\"", "@", "%"] {
-            text = text.Replace("{sign}stage1.", "{sign}stage1.{i}.")
-        }
-
-        TakeUnit(module, text.Split("\n"))
+        TakeUnit(module, NamedApart(string.FromUtf8Lossy(made.Ir), i).Split("\n"))
     }
 
     mut helpers = List<string>()
@@ -766,6 +760,27 @@ string JoinedWhole(string ir) {
     return string.Join("\n", out)
 }
 
+// The IR of the unit with the number `i`, its types, constants and helpers named apart from those of the others. So is its state (R13), since a program can have
+// a variable of the same name, and the text of the runtime stands in the program's own module where it has no object.
+string NamedApart(string ir, int i) {
+    mut text = ir
+    for sign in ["@\"", "%\"", "@", "%"] {
+        text = text.Replace("{sign}stage1.", "{sign}stage1.{i}.")
+    }
+
+    return text.Replace("@\"s.", "@\"stage1.{i}.s.")
+}
+
+// What clang optimises of a program: nothing in a test build, which keeps LLVM's alignment, and in a release build everything, with each function and loop at 64 bytes.
+string BuildOptions(bool release, RuntimeFor to) {
+    if !release {
+        return "-O0"
+    }
+
+    aligned = "-O2 -mllvm -align-all-functions=6"
+    return to.Windows && to.Arm ? aligned : "{aligned} -falign-loops=64" // issue K1053: LLVM 23 writes no unwind data of a function with an aligned loop there
+}
+
 // The runtime of a build compiled into the object and its text written, or with no object the whole module written: 0, or 1 with the failure written. `named` is the path of the object in the text,
 // another than `object` where the folder of both is moved afterwards (OwnLibrary), and `sources` the folder of the sources, "" for those the compiler holds.
 int RuntimeMade(bool release, string allocator, string? target, string output, string object, string named, string sources = "") {
@@ -804,19 +819,9 @@ int RuntimeMade(bool release, string allocator, string? target, string output, s
         }
     }
 
-    mut build = "test"
-    mut options = "-O0"
-    mut lines = " -g"
-    if release {
-        build = "release"
-        options = "-O2 -mllvm -align-all-functions=6"
-        if !to.Windows || !to.Arm {
-            options = "{options} -falign-loops=64" // issue K1053: LLVM 23 writes no unwind data of a function with an aligned loop there
-        }
-
-        lines = ""
-    }
-
+    mut build = release ? "release" : "test"
+    options = BuildOptions(release, to)
+    lines = release ? "" : " -g"
     if allocator != "" {
         build = "{build} {allocator}"
     }
@@ -920,16 +925,17 @@ bool IsFolderPath(string path) {
 // A clang by its full path and what it answers to `--version`; the path is "" where none is found.
 data FoundClang(string Path, string Answer)
 
-data ClangSearch(string Path, string Looked)
-
+// A clang that was looked for, "" where none is there, the places that were looked at, and whether it stands on the path, where another can stand ahead.
+data ClangSearch(string Path, string Looked, bool OnPath)
 // Whether the command runs on Windows, which sets this variable for every process.
 bool HostIsWindows() => EnvironmentText("OS") == "Windows_NT"
 
 // Section 2: the first `clang-23` of the path's directories, and where none holds one the first `clang`, on Windows each with `.exe`, and
 // after them the one where LLVM's installer puts it, "" where there is none; behind it where it was looked for.
-ClangSearch SearchClang() {
-    windows = HostIsWindows()
-    folders = EnvironmentText("PATH").Split(windows ? ";" : ":")
+ClangSearch SearchClang() => ClangAmong(EnvironmentText("PATH"), EnvironmentText("ProgramFiles"), HostIsWindows())
+
+ClangSearch ClangAmong(string path, string installed, bool windows) {
+    folders = path.Split(windows ? ";" : ":")
     mut found = ""
     for name in ["clang-{PinnedClang()}", "clang"] {
         for folder in folders {
@@ -940,17 +946,42 @@ ClangSearch SearchClang() {
         }
     }
 
-    mut looked = "clang-{PinnedClang()} and clang on the path"
-    installed = EnvironmentText("ProgramFiles")
+    onPath = found != ""
+    mut looked = windows ? "clang-{PinnedClang()}.exe and clang.exe on the path" : "clang-{PinnedClang()} and clang on the path"
     if windows && installed != "" {
-        at = ClangAt("{installed}\\LLVM\\bin", "clang", true)
-        looked = "clang-{PinnedClang()}.exe and clang.exe on the path, and {at}"
-        if found == "" && IsThere(at) {
-            found = at
+        beside = "{installed}\\LLVM\\bin"
+        looked = "{looked} and in the LLVM installer directory, {beside}"
+        if found == "" && IsThere(ClangAt(beside, "clang", true)) {
+            found = ClangAt(beside, "clang", true)
         }
     }
 
-    return ClangSearch(found, looked)
+    return ClangSearch(found, looked, onPath)
+}
+
+
+// Why the clang that the search found is refused by what it answered: that it gave no answer, which says nothing of its release, that it is Apple's, whose
+// number is its own, that it names no release or another than the pinned one; null for one that is taken.
+LinkFailed? ClangRefused(ClangSearch search, ClangAnswer answer) {
+    at = "found at {search.Path}"
+    if answer.Fault != "" || answer.Code != 0 {
+        wrote = (answer.Error == "" ? answer.Out : answer.Error).TrimEnd()
+        said = answer.Fault == "" ? "it ended with the exit code {answer.Code}" : answer.Fault
+        text = wrote == "" ? said : "{said} and wrote:\n{wrote}"
+        return LinkFailed("the clang found gave no answer to `--version`", "{at}\n  note: {Indented(text)}", "check that `{search.Path} --version` runs")
+    }
+
+    help = "install LLVM {PinnedClang()}{(search.OnPath ? ", ahead of this clang on the path" : "")}"
+    if answer.Out.StartsWith("Apple clang version ") || answer.Out.Contains("\nApple clang version ") {
+        return LinkFailed("the clang found is Apple clang, whose version names no LLVM release", at, help)
+    }
+
+    release = ReleaseIn(answer.Out)
+    if release.Split(".").Count != 3 {
+        return LinkFailed("the clang found names no release in its answer to `--version`", at, help)
+    }
+
+    return release.Split(".")[0] == PinnedClang() ? null : LinkFailed("clang {release} is not LLVM {PinnedClang()}", at, help)
 }
 
 // The clang of that search and its answer, with no path and the failure written where there is none and where it is of another major release.
@@ -962,18 +993,14 @@ FoundClang FindClang() {
         return FoundClang("", "")
     }
 
-    mut answer = ""
-    match Command.New(found).Args(["--version"]).Output() {
-        ProcessOutput done => answer = string.FromUtf8Lossy(done.Stdout)
-        else => answer = ""
-    }
-
-    if answer.StartsWith("Apple ") || answer.Contains("\nApple ") || !answer.Contains("clang version {PinnedClang()}.") {
-        Failure("the clang found is not of LLVM {PinnedClang()}", "found at {found}", "install LLVM {PinnedClang()}, ahead of this clang on the path")
+    answer = ClangAsked(found, ["--version"])
+    refused = ClangRefused(search, answer)
+    if refused != null {
+        Failure(refused.What, refused.Note, refused.Help)
         return FoundClang("", "")
     }
 
-    return FoundClang(found, answer)
+    return FoundClang(found, answer.Out)
 }
 
 // The path of a clang named so in a folder of the path, on Windows after a `\` and with `.exe`.

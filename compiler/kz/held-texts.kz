@@ -194,7 +194,7 @@ string HolderOfPart(Emit e, Type type, Type part) {
     }
 
     for x in e.Records {
-        if Beneath(x, TypeName(type)) && !OfTemplate(x) && HasType(TextsOf(e, OfRecord(e, x.Id), false), part) {
+        if MetBeneath(e, x, TypeName(type)) && HasType(TextsOf(e, OfRecord(e, x.Id), false), part) {
             return "its derived type `{Written(OfRecord(e, x.Id))}` holds"
         }
     }

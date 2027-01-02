@@ -27,6 +27,10 @@ test "each statement with an error is told, in the order of the lines, and a pro
     check(AllErrors("x = 1\nprint(x)\n") == "ok")
     check(AllErrors("x = nope\ny = nada\nprint(\"a\")\n") == "1 unknown-name, 2 unknown-name")
     check(AllErrors("x = 1\nx = 2\ny = 3\ny = 4\nprint(x + y)\n") == "2 assign-immutable, 4 assign-immutable")
+    // the names after `:` that are no type, in the order of the file whatever kind names them (V10), and no type that is there
+    check(AllErrors("data A(int N) : Base\ndata B(int N) : Other\nprint(1)\n") == "1 unknown-name, 2 unknown-name")
+    check(AllErrors("data A(int N) : Base<int>\ndata B(int N) : Other\ndata C(int N) : Third<A, B>\nprint(1)\n") == "1 unknown-name, 2 unknown-name, 3 unknown-name")
+    check(AllErrors("class A(int N) : Base \{\n}\nactor C : Fourth, Fifth \{\n    pub void Go() \{\n        print(1)\n    }\n}\ninterface D : Sixth \{\n    int Count()\n}\ndata E(int N)\ndata F(int N) : E\nprint(1)\n") == "1 unknown-name, 3 unknown-name, 8 unknown-name")
     check(AllErrors("int F() \{\n    return nope\n}\nint G() \{\n    return \"a\"\n}\nprint(F() + G())\n") == "2 unknown-name, 5 type-mismatch")
     check(AllErrors("void F(bool a) \{\n    if a \{\n        x = nope\n    } else \{\n        y = nada\n    }\n    print(gone)\n}\nF(true)\n") == "3 unknown-name, 5 unknown-name, 7 unknown-name")
     check(AllErrors("for i in 0..<3 \{\n    print(nope)\n    print(nada)\n}\nwhile true \{\n    print(gone)\n    break\n}\n") == "2 unknown-name, 3 unknown-name, 6 unknown-name")
@@ -412,6 +416,14 @@ test "an error in a lambda is told once and where it stands, whatever number of 
 
 test "a declaration without a stand-in has its error alone (E1, issue K1435)" {
     check(AllErrors("union Shape(Dot, Bra)\ndata Dot(int X)\nvoid Show(Shape s) \{\n    match s \{\n        Dot d => print(d.X)\n    }\n    print(nope)\n}\nShow(Dot(1))\n") == "1 unknown-name")
+}
+
+test "an error in the template of a keyword stands beside every other, and a use of that keyword says nothing (E1, J2, issue 97)" {
+    check(AllErrors("keyword a <int n> \{\n    print(nope)\n    print(nada + n)\n}\nkeyword b <type T> <T x> \{\n    print(other)\n    print(x)\n}\nint F() \{\n    a 3\n    return wrong\n}\nb F()\na \"text\"\nx = missing\n") == "2 unknown-name, 3 unknown-name, 6 unknown-name, 7 no-text, 11 unknown-name, 15 unknown-name")
+    check(AllErrors("keyword twice <block body> \{\n    none = gone\n    body\n    body\n}\nkeyword sum <int a> [plus <int b>] \{\n    a + b + lost\n}\nkeyword shows <int n> \{\n    print(n)\n}\ntwice \{\n    print(away)\n}\nprint(sum 1 plus 2)\nprint(sum far)\nshows far\n") == "2 unknown-name, 7 unknown-name, 7 unknown-name, 17 unknown-name")
+    check(AllErrors("keyword a <int n> \{\n    b n + gone\n}\nkeyword b <int n> \{\n    print(n + lost)\n}\na 3\nb away\n") == "2 unknown-name, 5 unknown-name")
+    // one without an error is read once, and its uses are judged
+    check(AllErrors("keyword shows <int n> \{\n    print(n)\n}\nshows far\nshows 3\n") == "4 unknown-name")
 }
 
 test "behind a call whose case nothing lists its value has the type of the success (E1, O9, issue K1440)" {

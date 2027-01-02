@@ -250,11 +250,11 @@ test "a ring of a generic class is one error, which names the declaration or the
     check(TextsSaid("{shape}{box}print(Box<int>(3).Side())\n") == "ok")
     // the type that a call gives a function's own parameter makes such a use
     check(TextsSaid("{shape}{box}Box<T> Keep<T>(T x) => Box<T>(x)\nprint(Keep<Shape>(Box<int>(1)).Side())\n") == held)
-    // generic code alone makes such a use, which is not read, and one that no call gives a list that closes the ring has none
+    // generic code alone makes such a use, which a copy of it closes, and one that no call gives a list that closes the ring has none
     kept = "int Keep<T>((Shape) => T made) \{\n    b = Box<T>(null)\n    b.Held = made(b)\n    return b.Side()\n}\n"
     outer = "class Outer<U>((Shape) => U As) \{\n    pub int Go() \{\n        b = Box<U>(null)\n        b.Held = As(b)\n        return b.Side()\n    }\n}\n"
     for made in ["{kept}print(Keep<Shape>(s => s))\n", "{outer}print(Outer<Shape>(s => s).Go())\n", "{kept}int Pass<V>((Shape) => V with_) => Keep<V>(with_)\nprint(Pass<Shape>(s => s))\n"] {
-        check(Verdict("{shape}{box}{made}").EndsWith(" not supported"))
+        check(TextsSaid("{shape}{box}{made}") == held)
     }
     check(TextsSaid("{shape}{box}{kept}print(Keep<int>(s => s.Side()))\n") == "ok")
     // the ring stands at a class without type parameters where one is on the way, before the generic class or behind it

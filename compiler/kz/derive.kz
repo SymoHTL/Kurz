@@ -584,7 +584,7 @@ void | Fail DataBase(Emit e, Record r) {
             return Unsupported(line, "a type of the standard library as the base of a `data` type (D6)")
         }
 
-        return Fail(line, "unknown-name", "no type `{id}` is visible here (V10)")
+        return Fail(line, "unknown-name", "no type named `{id}` is visible here (V10)")
     }
 
     b = TheRecord(e, id)

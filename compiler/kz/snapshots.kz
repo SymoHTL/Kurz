@@ -281,7 +281,7 @@ string SafeName(string name) {
     while at < bytes.Count {
         read = PointAt(bytes, at)
         point = int(read.Point)
-        if point < 128 ? IsDigit(bytes[at]) || IsLetter(bytes[at]) || point == 32 || point == 45 : InRanges(letters, point) {
+        if point < 128 ? IsDigit(bytes[at]) || (IsLetter(bytes[at]) && point != 1) || point == 32 || point == 45 : InRanges(letters, point) {
             out.Append(Cut(bytes, at, read.End))
         } else {
             for i in at..<read.End {

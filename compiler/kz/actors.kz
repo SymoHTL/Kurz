@@ -1193,7 +1193,7 @@ Value | Fail SendCall(Emit e, Call c) {
             return SentClause(clause[0])
         }
 
-        Hailed(e, 1, e.Class, UnitOf(f), call.Line, "this", Handing(e, f, args, 1, call.Line))
+        Hailed(e, 1, e.Class, UnitOf(f), call.Line, "this", Handing(e, f, args, 1, call.Line), "", MemberName(f))
         return Messaged(e, f, ReferenceTo(e, self.Type, self.Ir).Ir, values, true, "", call.Line)
     }
 

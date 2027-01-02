@@ -47,7 +47,7 @@ void | Fail ParseEntry(Cursor c) {
     if items.Count > 0 {
         match items[items.Count - 1] {
             Gives g => {
-                added = Expansion(word.Line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given, filled.Names, false, filled.Calls, Template: filled.Template, Word: filled.Word)
+                added = Expansion(word.Line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given, filled.Names, false, filled.Calls, Template: filled.Template, Word: filled.Word, Slots: filled.Slots)
                 c.Words.Entries.Add(ListEntry(k.Into, KeywordValue(word.Line, added, g.Value, Fresh(c.Words, "use"), g.Counted)))
                 return
             }

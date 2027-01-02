@@ -3162,6 +3162,47 @@ if Arm.AdvSimd.IsSupported {
 }
 ```
 
+Case: [memory/intrinsic-arm-settings.kz](../corpus/memory/intrinsic-arm-settings.kz)
+```kurz
+// `ArmBase` and `AdvSimd`, which every 64-bit Arm CPU has, are turned off by no setting; on x86-64 no test of a class under `Arm` holds.
+if args.Count == 1 {
+    print("ArmBase {Arm.ArmBase.IsSupported} AdvSimd {Arm.AdvSimd.IsSupported}")
+    print("Aes {Arm.Aes.IsSupported} Crc32 {Arm.Crc32.IsSupported} Dp {Arm.Dp.IsSupported} Rdm {Arm.Rdm.IsSupported} Sha1 {Arm.Sha1.IsSupported} Sha256 {Arm.Sha256.IsSupported}")
+    Environment.Exit(0)
+}
+
+// What a start of this program says with the settings of the words at 0.
+string Started(List<string> settings) {
+    mut command = Command.New(Environment.Args()[0]).Args(["says"])
+    for setting in settings {
+        command = command.Env("KURZ_INTRINSICS{setting}", "0")
+    }
+
+    done = command.Output() else {
+        IoError e => throw "{e}"
+        ExitError e => throw "{e}"
+    }
+    return string.FromUtf8Lossy(done.Stdout)
+}
+
+plain = Started([])
+sets = ["Aes", "Crc32", "Dp", "Rdm", "Sha1", "Sha256"]
+for s in sets {
+    check Started(["_{s.ToUpper()}"]) == plain.Replace("{s} true", "{s} false")
+}
+
+check Started(["_SHA256", "_CRC32"]) == plain.Replace("Sha256 true", "Sha256 false").Replace("Crc32 true", "Crc32 false")
+check Started(["_ADVSIMD"]) == plain
+mut none = plain
+for s in sets {
+    none = none.Replace("{s} true", "{s} false")
+}
+
+check Started([""]) == none
+check plain.Contains("ArmBase {Arm.AdvSimd.IsSupported} AdvSimd {Arm.AdvSimd.IsSupported}")
+print("each setting turns its own set off")
+```
+
 ### R8 (decided, §3) Fields of interface type
 
 A `mut` field of interface type can hold any implementer, so R2 is judged with the whole program

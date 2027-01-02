@@ -156,8 +156,22 @@ void | Fail NotDirect(Emit e, Function f, int line) {
 // U69: what a unit of code does besides reading, at the line where it does.
 data Deed(string From, int Line, string What)
 
-// What a message, a `send` and a `spawn` do, as the text of `when-effect` says it.
-string HailSays(int kind, string owner) => "{(kind == 1 ? "sends to" : kind == 2 ? "spawns" : "calls")} the actor `{owner}`"
+// What a message, a `send` and a `spawn` do, as the text of `when-effect` says it: the actor, and the call as the program names it, or the method of
+// the interface that the actor implements, `through` its name.
+string HailSays(int kind, string owner, string called, string through) {
+    if kind == 2 {
+        return "spawns an actor"
+    }
+
+    if through != "" {
+        return "calls `{through.Split(".")[1]}` of an interface that the actor `{owner}` implements, and waits for it"
+    }
+
+    return "{(kind == 1 ? "sends to" : "waits for")} the actor `{owner}` in `{called}`"
+}
+
+// U69: a reading of a clock by the member named.
+string ReadsTheClock(string member) => "reads the clock by `{member}`"
 
 // U69: the code read does what `what` names, noted in a program with a `when` alone, and for E9 in each (ReachesOut).
 void Does(Emit e, string what) {
@@ -205,7 +219,7 @@ void Changes(Emit e, string owner, Expr place, string field) {
 // that changes nothing but a value of the code's own. Every call of the system counts but the ones named here, so that a new one does.
 string Doing(string key) {
     if key == "rt.sys.MonotonicNow." || key == "rt.sys.Now." {
-        return "reads the clock"
+        return ReadsTheClock("Now")
     }
 
     if key == "rt.sys.Arguments." || key == "rt.sys.CloseFile." {
@@ -305,8 +319,9 @@ Deed DeedOf(Emit e, List<Passage> passages, List<Hail> hails, string unit) {
         }
 
         for h in hails {
-            if h.From == from && h.Kind != 4 {
-                return Deed(from, h.Line, HailSays(h.Kind, h.Actor))
+            // not the one of a `per node` actor's spawn, 3, behind which its message stands
+            if h.From == from && h.Kind != 3 && h.Kind != 4 {
+                return Deed(from, h.Line, HailSays(h.Kind, h.Actor, h.Called, h.Through))
             }
         }
 

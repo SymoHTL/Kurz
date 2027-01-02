@@ -1,0 +1,2572 @@
+//// head
+class Bag(mut List<int>? Items, mut Map<string, List<int>> M) {
+    pub int Size => 3
+
+    pub int Off(int m) {
+        Items = null
+        return m
+    }
+}
+
+class Note {
+    pub string Text() => "n"
+}
+
+class Low(weak Note? Up)
+data Far(Bag? B)
+
+List<int> All(Bag b) {
+    b.Items = null
+    return [1]
+}
+
+int Drop(Bag b, int m = 0) {
+    b.Items = null
+    return 5 + m
+}
+
+int Named(Bag b, string s, char k = 'a') => 1
+
+int Wait(Bag b, duration d) => 1
+
+int Maybe(Bag b, int? m) => 1
+
+int Two() => 2
+
+T Same<T>(T x) => x
+
+c = Bag([1], Map<string, List<int>>())
+n = 3
+xs = [1, 2, 3]
+note = Note()
+bags = [c]
+low = Low(note)
+mut many = 1
+cache kept<int, int> for 1h
+print(n + xs.Count + bags.Count + many)
+print(low.Up == null)
+print(note)
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop((c), n - (2 - 1)))
+}
+//// 49 nullable-unchecked
+far = Far(c)
+far.B?.Items?.Add(Drop(c))
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add("{Drop(c, 1)}{Drop(c, 0x1)}".Bytes.Count)
+}
+//// 51 nullable-unchecked
+if c.Items != null {
+    for i in 0..3 {
+        for k in 0..3 {
+            c.Items.Add(Drop(c))
+            break
+        }
+        c.Items = [i]
+    }
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, Two()))
+}
+//// 50 nullable-unchecked
+if c.Items != null {
+    for i in 0..3 {
+        c.Items.Add(Drop(c))
+        c.Items = [i]
+    }
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(xs.Contains(bags.Contains(c) ? 1 : 2) ? 1 : 2)
+}
+//// 50 nullable-unchecked
+T Kept<T>(T x, Bag b) {
+    if b.Items != null {
+        b.Items.Add(Drop((b)))
+    }
+    return x
+}
+print(Kept(1, c))
+print(Kept("a", c))
+//// 50 nullable-unchecked
+for i in 0..3 {
+    if c.Items != null {
+        c.Items.Add(Drop(c))
+    }
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, 0xFf))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(c.Size)
+}
+//// 50 unknown-name, 51 nullable-unchecked
+other = Bag([2], c.M)
+if other.Items != null {
+    print(Drop(c) + nope)
+    print(other.Items.Count)
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Wait(c, 1.5s))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, n >> 1 | ~n))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    (c).Items.Add(Drop(c))
+}
+//// 51 nullable-unchecked
+if c.Items != null {
+    for i in 0..3 {
+        if i > 1 {
+            c.Items.Add(Drop(c))
+            break
+        }
+    }
+}
+//// 51 nullable-unchecked
+other = Bag([1], Map<string, List<int>>())
+if c.Items != null && other.Items != null {
+    for i in 0..3 {
+        c.Items.Add(Drop(c))
+        other.Items = [i]
+    }
+}
+//// 51 nullable-unchecked
+if c.Items != null {
+    for i in 0..3 {
+        if i > 1 {
+            c.Items.Add(Drop(c))
+            c.Items = [i]
+        }
+    }
+}
+//// 50 unknown-name, 51 nullable-unchecked
+other = Bag([2], c.M)
+if other.Items != null {
+    print("{c.M.Count}" + nope)
+    other.Items.Add(Drop(other))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c) + Drop((c)))
+}
+//// 48 nullable-unchecked
+c.Items.Add(Drop(c))
+//// 50 nullable-unchecked
+if c.Items != null {
+    for i in 0..3 {
+        c.Items.Add(Drop(c))
+    }
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c,1+2))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(loop {
+        for x in All(c) {
+            print(x)
+        }
+        break 1
+    })
+}
+//// 48 nullable-unchecked
+c.M["k"]?.Add(Drop(c))
+//// 49 nullable-unchecked, 52 nullable-unchecked, 53 unknown-name
+if c.Items != null {
+    c.Items.Add(Drop(c))
+}
+int? gap = args.Count > 5 ? 1 : null
+print(gap + 1)
+print(nope)
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c,
+        2))
+}
+//// 51 nullable-unchecked, 53 nullable-unchecked
+other = Bag([1], c.M)
+if other.Items != null {
+    c.Items?.Add(other.Items.Count)
+    other.Items.Add(Drop(other))
+}
+c.Items.Add(1)
+//// 48 type-mismatch, 49 type-mismatch, 54 nullable-unchecked
+print(1 + "a")
+print(1 + "b")
+if c.Items != null {
+    v = loop {
+        for x in xs {
+            if c.Items != null {
+                c.Items.Add(Drop(c))
+            }
+        }
+        break 1
+    }
+    print(v)
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Bag(xs, c.M).M.Count)
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items[Drop(c)] = 1
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop((c)) + Drop(c))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(cached kept[1] { Drop(c) })
+}
+//// 52 nullable-unchecked
+if c.Items != null {
+    while many < 5 {
+        many = many + 1
+        if many > 2 {
+            c.Items.Add(Drop(c))
+            continue
+        }
+        c.Items = [many]
+    }
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add("{Drop(c)}".Bytes.Count)
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, xs.Count - 1))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, xs[n - 1]))
+}
+//// 51 nullable-unchecked
+if c.Items != null {
+    for i in 0..3 {
+        for k in 0..3 {
+            c.Items.Add(Drop(c))
+        }
+        c.Items = [i]
+    }
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add("{note}".Bytes.Count)
+}
+//// 48 nullable-unchecked
+c.M["{Drop(c)}"]?.Add(1)
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Named(c, "x y", 'b'))
+}
+//// 50 nullable-unchecked
+later = (int m) => () => Drop(c) + m
+if c.Items != null {
+    c.Items.Add(1 + later(2)())
+}
+//// 48 nullable-unchecked
+c.Items?.Add(Drop(c))
+//// 50 nullable-unchecked
+if c.Items != null {
+    while many < 3 {
+        c.Items.Add(Drop(c))
+        if c.Items == null {
+            break
+        }
+    }
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(bags.Contains(c) ? 1 : 2)
+}
+//// 49 nullable-unchecked
+far = Far(c)
+far.B?.Items.Add(Drop(c))
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, (1 + n) * 2))
+}
+//// 49 nullable-unchecked, 50 nullable-unchecked
+other = Bag([1], c.M)
+c.Items?.Add(other.Items.Count)
+c.Items.Add(1)
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, 1_000))
+}
+//// 50 nullable-unchecked
+List<() => int> fs = [() => Drop(c)]
+if c.Items != null {
+    c.Items[fs[0]()] = 1
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(1 + (Drop(c)) * 2)
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c) + (loop {
+        if low.Up != null {
+            many = 2
+        }
+        break many
+    }))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(xs.Contains(Drop(c)) ? 1 : 2)
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, xs.Count))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c) + (low.Up != null && xs.Contains(1) ? 1 : 2))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, n > 2 ? 1 : 2))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(c.Off(1))
+}
+//// 51 nullable-unchecked
+if c.Items != null {
+    while many < 5 {
+        many = many + 1
+        c.Items.Add(Drop(c))
+        if many > 2 {
+            c.Items = [many]
+        }
+    }
+}
+//// 48 nullable-unchecked
+c.Items[0] = nope
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Named(c, "{n}"))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Maybe(c, null))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, 0x1) + Drop(c, 1))
+}
+//// 48 nullable-unchecked
+print(Drop(c) + c.Items.Count)
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items[0] = Drop(c)
+}
+//// 48 nullable-unchecked
+c.Items[0] = Drop(c)
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    (c.Items).Add(Drop(c))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Named(c, "x\ny"))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c) + (xs.Contains(1) ? 1 : 2))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(b: c, m: -1))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, 0b101))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c, Same<int>(1)))
+}
+//// 49 nullable-unchecked
+if c.Items != null {
+    c.Items.Add(Drop(c) + Two())
+}
+//// head
+class Page {
+    mut int n = 0
+
+    pub int Next() {
+        n = n + 1
+        return n
+    }
+
+    pub string? Text => null
+}
+
+data Shelf(List<int> kept)
+
+actor Friend {
+    pub int One() => 1
+}
+
+actor Desk {
+    mut List<int>? kept = null
+    mut Page? page = null
+    mut Friend? friend = null
+    mut List<int> always = []
+    List<int>? fixed = null
+    mut int count = 0
+
+    pub int Keep() => attempt lend kept { 1 } else { Crashed => 0 }
+
+    pub int Turn() => attempt lend page { 1 } else { Crashed => 0 }
+
+//// 32 not supported
+    pub int Run((int) => int code) => attempt { code(1) } else { Crashed => 0 }
+
+    int Through((int) => int code) => Run(code) // not supported
+
+    int Again((int) => int code) => Run(code) // not supported
+
+    pub int Own() => Through(i => i) + Again(i => i)
+}
+//// 32 not supported
+    pub int Run((int) => int code) => attempt { code(1) } else { Crashed => 0 }
+
+    int Through((int) => int code) => Run(code) // not supported
+
+    pub int Own() => Through(i => i)
+}
+//// 30 not supported
+    pub int Ask() => attempt lend page { this.page?.Next() ?? 0 } else { Crashed => 0 } // not supported
+}
+//// 34 not supported
+    pub int Run((int) => int code) => attempt { code(1) } else { Crashed => 0 }
+
+    pub int Own() {
+        fresh = Page()
+        return Run(i => fresh.Next()) // not supported
+    }
+}
+//// head
+class Job(mut int N)
+class Box {
+    pub mut Job? Item = null
+    pub mut weak Job? Seen = null
+    pub void Clear() {
+        Item = null
+    }
+}
+class Holder(Job Item)
+class Made {
+    pub mut int N = 0
+    pub Made(Job job) {
+        N = job.N
+    }
+}
+data Card(string Name, Job Item)
+int Count(Job job) => job.N
+void Emptied(Box full) => full.Clear()
+actor Worker {
+    pub void Run(Job job) => print(job.N)
+}
+w = spawn Worker()
+one = Job(1)
+mut jobs = List<Job>()
+jobs.Add(one)
+//// ok
+w.Run(move one)
+//// ok
+jobs.Add(Job(2))
+jobs.Insert(0, Job(3))
+allow move-copies w.Run(move one)
+//// ok
+jobs = List<Job>()
+allow move-copies w.Run(move one)
+//// ok
+jobs.Clear()
+allow move-copies w.Run(move one)
+//// ok
+allow move-copies w.Run(move one)
+//// ok
+print(jobs.Count)
+allow move-copies w.Run(move one)
+//// ok
+jobs.Add(Job(2))
+jobs.Insert(0, Job(3))
+w.Run(move one)
+//// ok
+print(one.N)
+w.Run(move one)
+//// ok
+print(jobs.Count)
+w.Run(move one)
+//// ok
+print(one.N)
+allow move-copies w.Run(move one)
+//// ok
+jobs = List<Job>()
+w.Run(move one)
+//// ok
+jobs.Clear()
+w.Run(move one)
+//// head
+class Shelf(List<int> Items) {
+    pub List<int> All(int n) => Items
+}
+
+T Same<T>(T t) => t
+
+int Pair<A, B>(A a, B b) => 1
+
+int Later(() => List<int> giver, int more) => giver().Count + more
+
+int Twice(() => () => List<int> giver, int more) => giver()().Count + more
+
+int Before(int more, () => List<int> giver) => giver().Count + more
+
+data Held(List<int> Xs, int N)
+
+xs = [1, 2]
+f = (int one) => one * 2
+s = Shelf([1])
+octets = Bytes()
+List<int>? maybe = args.Count > 5 ? null : [1]
+List<List<int>>? deep = args.Count > 5 ? null : [[1]]
+k = f(1)
+held = Held(xs, k)
+print(xs.Count + s.Items.Count + octets.Count + Same(k) + held.N)
+print(maybe == null || deep == null)
+//// 27 unknown-name
+maybe?.ForEach(x => print(x))
+//// 27 unknown-name
+print(xs.Select(f))
+//// 27 unknown-name
+print(maybe?.Take<int>(2) == null)
+//// 27 unknown-name
+print(xs.Aggregate(0,
+    (a, b) => a + b))
+//// 27 unknown-name
+print(xs.Aggregate(seed: 0, (a, b) => { return a }))
+//// 27 unknown-name
+print([xs.Aggregate(0, (a, b) => a + b), 1])
+//// 27 unknown-name
+print((held with { N = 2, Xs = xs.OrderBy(x => x) }).N)
+//// 27 unknown-name
+print(xs.Distinct(1))
+//// 27 unknown-name
+print(k > 1 ? Same(t: xs.Sum()) : 1)
+//// 27 unknown-name
+print(xs.Select(x => maybe?[0] ?? x))
+//// 27 unknown-name
+print(xs.First<int>(1, 2, 3))
+//// 28 unknown-name
+r = 1 +
+    xs.Sum()
+print(r)
+//// 27 unknown-name
+print(xs.Any() ? 1 : 2)
+//// 28 unknown-name
+print(1)
+xs.ForEach(x => print(x))
+//// 27 unknown-name
+print(xs.Extend([1]))
+//// 27 unknown-name
+print(k > 1 && Same<List<int>>(xs).Any())
+//// 27 unknown-name
+print(xs.Select(x => x > 1 ? "{x:N2} a" : "b"))
+//// 27 unknown-name
+xs.ForEach(x => print(x))
+//// 27 unknown-name
+print(octets.Any())
+//// 27 unknown-name
+print((xs.Sum()) + 1)
+//// 27 unknown-name
+print(xs.FirstOrDefault(x => x > 1, 0))
+//// 27 unknown-name
+print(xs.Max() ?? 0)
+//// 27 unknown-name
+print(xs.Any(1, 2))
+//// 27 unknown-name
+print(xs.OrderBy(x => -x, "up"))
+//// 27 unknown-name
+print(xs[xs.Sum()])
+//// 27 unknown-name
+print([xs.OrderBy(x => x), xs])
+//// 27 unknown-name
+print(xs.Select(x => y => x + y))
+//// 27 unknown-name
+print(xs.GroupBy(x => x % 2, x => x))
+//// 27 unknown-name
+print(s.All(1).Any())
+//// 27 unknown-name
+print(xs.Select((x, i) => x + i))
+//// 27 unknown-name
+print(xs.Where())
+//// 27 unknown-name
+print(xs.Take((k + 1)))
+//// 27 unknown-name
+print(k > 1 ? 1 : xs.Sum())
+//// 27 unknown-name
+print(xs.Where(s.All(n: 1)))
+//// 27 unknown-name
+print(Pair(1, xs.OrderBy(x => x)))
+//// 27 unknown-name
+print(xs.FirstOrDefault(x => x > 1, 0) + 1)
+//// 27 unknown-name
+print(1 + xs.Count(x => x > 1))
+//// 27 unknown-name
+print(xs.Aggregate((x, y) => x + y))
+//// 27 unknown-name
+print(xs.Max(x => -x))
+//// 27 unknown-name
+print(xs.OrderByDescending(predicate: x => (x)))
+//// 27 unknown-name
+print(xs.All(x => x > 1))
+//// 27 unknown-name
+print(xs.Where(true))
+//// 27 unknown-name
+if xs.Any() {
+    print(1)
+}
+//// 27 unknown-name
+print(xs.Aggregate(Map<int, string>(), (a, x) => a))
+//// 27 unknown-name
+xs.ForEach<int>(x => print(x))
+//// 27 unknown-name
+print(!xs.Any())
+//// 27 unknown-name
+print(xs.Select(n => n + 1))
+//// 27 unknown-name
+print(nope.First<int>())
+//// 27 unknown-name
+print(xs.LastOrDefault(defaultValue: (k)))
+//// 27 unknown-name
+print(xs.Skip(1_000))
+//// 27 unknown-name
+print(xs.Parallel().Where(x => x > 1))
+//// 27 type-mismatch
+print(xs.Count())
+//// 27 unknown-name
+print(xs.Where(x => x > 1).Count)
+//// 28 unknown-name
+r = k > 1 ? k +
+    k : xs.Sum()
+print(r)
+//// 27 unknown-name
+print([xs.Sum(), 1])
+//// 27 unknown-name
+print(xs.Where(x => x > 1))
+//// 27 unknown-name
+print((held with { Xs = xs.OrderBy(x => x), N = 2 }).N)
+//// 27 unknown-name
+print((xs).Any())
+//// 27 unknown-name
+print(k > 1 ? xs.Sum() : 1)
+//// 27 unknown-name
+print(xs.Count<int>(x => x > 1))
+//// 27 unknown-name
+print(maybe?.Where(x => x > 1) == null)
+//// 27 unknown-name
+print("ab".Chars.Any())
+//// 27 unknown-name
+print(xs.Aggregate(Pair<int, List<int>>(1, xs), (a, x) => a))
+//// 27 unknown-name
+print(xs.Any())
+//// 27 unknown-name
+print(xs.Sum() + 1)
+//// 27 unknown-name
+print(xs.Where<int>(x => x > 1))
+//// 28 unknown-name
+print(xs
+    .Where(x => x > 1)
+    .Count)
+//// 28 unknown-name
+both = () => () => xs
+print(both()().Any())
+//// 27 unknown-name
+print([xs.Aggregate((a, b) => a + b), 1])
+//// 27 unknown-name
+print(xs.Where(x => x > 1)[0])
+//// 27 unknown-name
+print((maybe ?? [1]).Any())
+//// 27 unknown-name
+print(deep?[0].Any() == null)
+//// 27 unknown-name
+print(xs.Select(x => { return x }))
+//// 30 unknown-name
+x = 1
+item = 2
+row = 3
+print(xs.Sum())
+print(x + item + row)
+//// 27 unknown-name
+print("{xs.Sum()} rows")
+//// 27 unknown-name
+print(Later(() => xs.OrderBy(x => x), 2))
+//// 28 unknown-name
+made = (int one) => () => one > 0
+print(xs.Where(made(1)()))
+//// 27 unknown-name
+print(xs.Sum())
+//// 27 unknown-name
+print(xs.Where(Same<int>(1)))
+//// 27 unknown-name
+print(xs.Parallel().Count())
+//// 27 unknown-name
+print(s.Nope.First<int>())
+//// 27 unknown-name
+print(xs.GroupBy(x => x % 2))
+//// 27 unknown-name
+print(k > 1 ? Pair(a: xs.OrderByDescending(x => x), b: 1) : 1)
+//// 27 unknown-name
+print(xs.LastOrDefault(x => x > 0x1))
+//// 27 unknown-name
+print(xs.Where(predicate: x => x > 1))
+//// 27 unknown-name
+print(xs.Aggregate(func: (a, b) => a + b, seed: 0))
+//// 27 unknown-name
+print(xs.Parallel().Distinct())
+//// 27 unknown-name
+print(Pair(xs.Where(x => x > 1), 1))
+//// 27 unknown-name
+print(xs.Aggregate(0, (a, b) => a + b))
+//// 27 unknown-name
+print(Twice(() => () => xs.OrderBy(x => x), 2))
+//// 27 unknown-name
+print(Before(2, () => xs.OrderBy(x => x)))
+//// 27 unknown-name
+print(xs.OrderBy(x => -x))
+//// 27 unknown-name
+print(xs.Select(x => [x]))
+//// 27 unknown-name
+print(xs.Where((f)))
+//// 27 unknown-name
+print(k > 1 ? Pair<int, List<int>>(1, xs) : xs.Sum())
+//// 27 unknown-name
+xs.Where(x => x > 1).ForEach(x => print(x))
+//// 27 unknown-name
+for i in 0..<xs.Sum() { print(i) }
+//// 27 unknown-name
+print(xs.Parallel().ToList())
+//// 27 unknown-name
+print(xs.Take<int>(2))
+//// 28 unknown-name
+x = 1
+print(xs.Sum() + x)
+//// head
+class Job(mut int N)
+class Box {
+    pub mut Job? Item = null
+    pub mut weak Job? Seen = null
+    pub void Clear() {
+        Item = null
+    }
+}
+class Holder(Job Item)
+class Made {
+    pub mut int N = 0
+    pub Made(Job job) {
+        N = job.N
+    }
+}
+data Card(string Name, Job Item)
+int Count(Job job) => job.N
+void Emptied(Box full) => full.Clear()
+actor Worker {
+    pub void Run(Job job) => print(job.N)
+}
+w = spawn Worker()
+one = Job(1)
+actor Taker {
+    pub void Take(List<Job> held) => print("taken")
+}
+t = spawn Taker()
+w.Run(copy one)
+//// ok
+mut a = [one]
+mut b = [Job(2)]
+print(b.Count)
+a.Add(Job(2))
+b = a
+t.Take(move a)
+//// ok
+a = [one]
+mut outer = List<List<Job>>()
+outer.Add(a)
+print(a.Count)
+t.Take(move a)
+//// ok
+mut a = [one]
+mut outer = List<List<Job>>()
+outer.Add(a)
+a.Add(Job(2))
+t.Take(move a)
+//// ok
+a = [one]
+mut b = [Job(2)]
+print(b.Count)
+b = a
+b.Add(Job(2))
+t.Take(move a)
+//// ok
+mut a = [one]
+mut outer = List<List<Job>>()
+a.Add(Job(2))
+outer.Add(a)
+t.Take(move a)
+//// ok
+a = [one]
+mut b = [Job(2)]
+print(b.Count)
+b = a
+t.Take(move a)
+//// ok
+mut a = [one]
+mut b = [Job(2)]
+print(b.Count)
+b = a
+a[0] = Job(2)
+t.Take(move a)
+//// ok
+mut a = [one]
+mut b = [Job(2)]
+print(b.Count)
+b = a
+a.Add(Job(2))
+t.Take(move a)
+//// ok
+mut a = [one]
+mut b = [Job(2)]
+print(b.Count)
+b = a
+a.Clear()
+t.Take(move a)
+//// head
+int Both(pure (int) => int f) => f(1) + f(2)
+
+void Twice(pure () => void f) {
+    f()
+    f()
+}
+
+int Apply((int) => int f, int x) => f(x)
+
+class Total {
+    mut int count = 0
+
+    pub void Add(int more) {
+        count = count + more
+    }
+
+    pub int Count => count
+}
+
+class Holder(mut Total At) {
+    pub Total Own() => At
+}
+
+int Counted(Total of, int more) {
+    of.Add(more)
+    return of.Count
+}
+
+void Greets() {
+    print("hi")
+}
+
+int Square(int x) => x * x
+//// 35 not-pure
+print(Both(x => {
+    key = Stdin.ReadKey() else { // ! it calls `Stdin.ReadKey`
+        IoError => return 0
+    }
+    return key.Char == null ? x : 0
+}))
+//// 34 not-pure
+Twice(() => Stdout.ClearScreen()) // ! it calls `Stdout.ClearScreen`
+//// 34 not-pure
+bool Late(instant? start) => Both(x => (start?.Elapsed ?? 0ms) > 1ms ? x : 0) > 1 // ! it reads the clock
+print(Late(instant.Now))
+//// 34 not-pure
+print(Both(x => Stdout.IsTerminal ? x : 0)) // ! it reads `Stdout.IsTerminal`, which the start of the program decides
+//// 34 not-pure
+print(Both(x => Environment.NextSignal().Number + x)) // ! `Environment.NextSignal`
+//// ok
+print(Both(x => (SameBuild.Read<int>(SameBuild.Write(x)) else { else => 0 })))
+//// ok
+print(Both(x => int.Max(x, long.Sqrt(90L) > 9L ? 1 : 2) + int.PopCount(x) + (double.Cos(double.Round(1.25, 1)) < 1.0 ? x : 0)))
+//// 42 not-pure, 45 not-pure
+class Held(Total Of) {
+    pub (() => void) Handler => () => Of.Add(1)
+    pub pure void Run(Held? other) {
+        other?.Handler()
+    }
+}
+Held? outside = Held(Total())
+Twice(() => {
+    outside?.Handler() // ! `Held.Handler` calls `Total.Add`
+})
+Twice(() => {
+    Held(Total()).Run(outside) // ! `Held.Run`
+    fresh = Held(Total())
+    fresh.Run(Held(Total()))
+})
+//// 35 not-pure, 38 not-pure
+print(Both(x => {
+    w = Directory.Watch("a") else { // ! `Directory.Watch` reaches the disk
+        IoError => return 0
+    }
+    w.Close() else { // ! `DirectoryWatcher.Close` reaches the disk
+        IoError => return 0
+    }
+    return x
+}))
+//// head
+actor Counter {
+    mut int count = 0
+
+    pub int Add(int n) {
+        count = count + n
+        return count
+    }
+
+    pub void Note(int n) {
+        count = count + n
+    }
+}
+
+int Bump(Counter other) => other.Add(1)
+int Twice(Counter other) => Bump(other) + 1
+int Plain(int n) => n + 1
+
+c = spawn Counter()
+keyword twice <detached block job> {
+    retry 2 {
+        print(Ping())
+        job
+    } else {
+        print(0)
+    }
+}
+
+//// 21 not supported | kz: 20 not supported
+print(1)
+
+int Ping() {
+    d = spawn Counter()
+    return d.Add(1)
+}
+
+print(c.Add(1))
+//// 21 not supported | kz: 20 not supported
+keyword kk <detached block job> {
+    twice {
+        job
+    }
+}
+
+
+int Ping() {
+    d = spawn Counter()
+    return d.Add(1)
+}
+
+print(c.Add(1))
+//// 21 not supported | kz: 20 not supported
+keyword kk <detached block job> {
+    twice {
+        job
+    }
+}
+
+kk {
+    print(1)
+}
+
+int Ping() {
+    d = spawn Counter()
+    return d.Add(1)
+}
+
+print(c.Add(1))
+//// 21 not supported | kz: 20 not supported
+twice {
+    print(1)
+}
+
+twice {
+    print(2)
+}
+
+int Ping() {
+    d = spawn Counter()
+    return d.Add(1)
+}
+
+print(c.Add(1))
+//// head
+class Job(mut int N)
+class Box {
+    pub mut Job? Item = null
+    pub mut weak Job? Seen = null
+    pub void Clear() {
+        Item = null
+    }
+}
+class Holder(Job Item)
+class Made {
+    pub mut int N = 0
+    pub Made(Job job) {
+        N = job.N
+    }
+}
+data Card(string Name, Job Item)
+int Count(Job job) => job.N
+void Emptied(Box full) => full.Clear()
+actor Worker {
+    pub void Run(Job job) => print(job.N)
+}
+w = spawn Worker()
+one = Job(1)
+box = Box()
+box.Item = one
+//// ok
+allow move-copies w.Run(move one)
+//// ok
+print(one.N)
+w.Run(move one)
+//// ok
+print(one.N)
+allow move-copies w.Run(move one)
+//// ok
+w.Run(move one)
+//// ok
+box.Clear()
+w.Run(move one)
+//// ok
+box.Clear()
+allow move-copies w.Run(move one)
+//// head
+class Job(mut int N)
+class Box {
+    pub mut Job? Item = null
+    pub mut weak Job? Seen = null
+    pub void Clear() {
+        Item = null
+    }
+}
+class Holder(Job Item)
+class Made {
+    pub mut int N = 0
+    pub Made(Job job) {
+        N = job.N
+    }
+}
+data Card(string Name, Job Item)
+int Count(Job job) => job.N
+void Emptied(Box full) => full.Clear()
+actor Worker {
+    pub void Run(Job job) => print(job.N)
+}
+w = spawn Worker()
+one = Job(1)
+void Print(move Job job) => print(job.N)
+int Taken(move Job job) => job.N
+w.Run(copy one)
+mut jobs = List<Job>()
+jobs.Add(one)
+//// ok
+parallel {
+    Print(move one)
+    print(2)
+}
+//// ok
+n = attempt {
+    return Taken(move one)
+} else {
+    Crashed => 0
+}
+print(n)
+//// ok
+print(Taken(move one))
+//// ok
+actor Own(Job First) {
+    pub int Get() => First.N
+}
+print((spawn Own(move one)).Get())
+//// head
+data Ref<V>(V.FieldType<KeyAttribute> Key) {
+    pub static Ref<V> To(V.FieldType<KeyAttribute> id) => Ref<V>(id)
+    pub static Ref<V> To(V row) {
+        for f in V.Fields {
+            match f.Has<KeyAttribute>() {
+                true => return Ref<V>(f.Get(row))
+                false => { }
+            }
+        }
+        throw "no key"
+    }
+    pub static string Named() => "ref"
+}
+data KeyAttribute : Attribute
+data FirstKeyAttribute : KeyAttribute
+data User([Key] int Id, string Name)
+data Place([FirstKey] string Code)
+data Note(string Text)
+data Both([Key] int One, [Key] int Other)
+ann = User(1, "ann")
+print(ann)
+//// 22 not supported
+User.FieldType<KeyAttribute> key = 1
+print(key)
+//// 23 not supported
+actor Box<V: Crosses> {
+    Ref<V>? held = null
+    pub bool None() => held == null
+}
+//// 22 not supported
+print(Ref.Uses.Count(t => true))
+//// 24 not supported
+data Order([Key] int Id, Ref<User> Buyer)
+bool Never() => false
+int Falls<T>(T row) => Ref.Uses.Count(r => Never())
+print(Falls(1))
+//// 22 not supported
+int Falls<T>(T row) => Crashed.Uses.Count(c => true)
+print(Falls(1))
+//// 23 not supported
+data Far<V>(int N) {
+    pub static K Of<K>(K key) => key
+}
+//// 22 not supported
+print(Ref<User>.To(1))
+//// 23 not supported
+class Box<V> {
+    Ref<V>? held = null
+}
+//// 24 argument-mismatch
+data Far<V>(V.FieldType<KeyAttribute> Key) {
+    static Far<V> To(V.FieldType<KeyAttribute> id) => Far<V>(id)
+    pub static Far<V> To(V row) => To<V>(row.Id)
+}
+print(Far.To<User>(ann).Key)
+//// ok
+data Far<V>(V.FieldType<KeyAttribute> Key) {
+    static Far<V> To(V.FieldType<KeyAttribute> id) => Far<V>(id)
+    pub static Far<V> To(V row) => To(row.Id)
+}
+print(Far.To<User>(ann).Key)
+//// head
+actor Counter {
+    mut int count = 0
+
+    pub int Add(int n) {
+        count = count + n
+        return count
+    }
+
+    pub void Note(int n) {
+        count = count + n
+    }
+}
+
+int Bump(Counter other) => other.Add(1)
+int Twice(Counter other) => Bump(other) + 1
+int Plain(int n) => n + 1
+
+c = spawn Counter()
+//// 19 not supported
+(retry 2 { Bump(c) } else { 0 })[0] = 1
+//// 20 not supported
+mut xs = [1, 2]
+Set(mut xs[retry 2 { Bump(c) } else { 0 }])
+print(xs[0])
+
+void Set(mut int x) {
+    x = 1
+}
+//// 23 not supported
+data User(List<int> Items)
+
+User? Find() => null
+
+print(Find()?.Items[retry 2 { Bump(c) } else { 0 }])
+//// 22 not supported
+mut int v = 1
+raw {
+    int* q = &v
+    int* r = &(q + retry 2 { Bump(c) } else { 0 })[0]
+    print(*r)
+}
+//// 20 syntax
+if true {
+    class K {
+        int F() => retry 2 { Bump(c) } else { 0 }
+    }
+}
+//// 20 not supported
+retry 2 {
+    for x in from x in [1, 2] where x > 1 { print(c.Add(x)) }
+} else {
+    print(0)
+}
+//// 20 not supported
+retry 2 {
+    send c.Note(1)
+} else {
+    print(0)
+}
+//// 20 not supported
+x = retry 2 {
+    c.Add(1)
+} else {
+    0
+}
+print(x)
+//// 20 not supported | kz: 19 not supported
+retry 2 {
+    [1, 2].Parallel().ForEach(x => print(c.Add(x)))
+} else {
+    print(0)
+}
+//// 20 not supported
+retry 2 {
+    print(from x in [1, 2] aggregate 0, (a, b) => a + c.Add(b))
+} else {
+    print(0)
+}
+//// 20 not supported
+retry (attempt { 2 } else { Crashed => 1 }) {
+    print(c.Add(1))
+} else {
+    print(0)
+}
+//// 20 not supported | kz: 19 not supported
+x = retry 2 {
+    Twice(c)
+} else {
+    0
+}
+print(x)
+//// 20 not supported | kz: 19 not supported
+x = retry 2 {
+    Bump(c)
+} else {
+    0
+}
+print(x)
+//// 20 not supported
+retry 2 {
+    print(from x in [1, 2] select c.Add(x) count)
+} else {
+    print(0)
+}
+//// 26 not supported | kz: 25 not supported
+keyword k <block body> {
+    print(Ping())
+    body
+}
+
+keyword t <detached block job> {
+    retry 2 {
+        k {
+            job
+        }
+    } else {
+        print(0)
+    }
+}
+
+t {
+    print(1)
+}
+
+int Ping() {
+    d = spawn Counter()
+    return d.Add(1)
+}
+
+print(c.Add(1))
+//// 20 not supported
+retry 2 {
+    every 1h {
+        print(1)
+    }
+} else {
+    print(0)
+}
+
+print(c.Add(1))
+//// 21 not supported | kz: 19 not supported
+retry 2 {
+    retry 2 {
+        print(c.Add(1))
+    } else {
+        print(0)
+    }
+} else {
+    print(0)
+}
+//// 25 not supported | kz: 24 not supported
+keyword k <block body> {
+    print(Ping())
+    body
+}
+
+retry 2 {
+    k {
+        print(1)
+    }
+} else {
+    print(0)
+}
+
+int Ping() {
+    d = spawn Counter()
+    return d.Add(1)
+}
+
+print(c.Add(1))
+//// 21 not supported
+retry 2 {
+    f = () => 1
+    print(f())
+} else {
+    print(0)
+}
+
+int Run(() => int f) => f()
+
+void Keep(() => int f) {
+}
+
+print(c.Add(1))
+//// 26 not supported
+print(c.Add(1))
+
+int Show<T>(T value) {
+    for f in T.Fields {
+        print(f.Name)
+    }
+
+    return retry 2 { Bump(spawn Counter()) } else { 0 }
+}
+
+data P(int X)
+
+print(Show(P(1)))
+//// 28 not supported
+keyword twice <detached block job> {
+    retry 2 {
+        job
+    } else {
+        print(0)
+    }
+}
+
+twice {
+    print(c.Add(1))
+}
+//// 29 not supported | kz: 28 not supported
+keyword twice <detached block job> {
+    retry 2 {
+        job
+    } else {
+        print(0)
+    }
+}
+
+keyword kk <detached block job> {
+    twice {
+        print(Ping())
+        job
+    }
+}
+
+kk {
+    print(1)
+}
+
+int Ping() {
+    d = spawn Counter()
+    return d.Add(1)
+}
+
+print(c.Add(1))
+//// 20 not supported | kz: 19 not supported
+retry 2 {
+    print(Run(() => 1))
+} else {
+    print(0)
+}
+
+int Run(() => int f) => f()
+
+void Keep(() => int f) {
+}
+
+print(c.Add(1))
+//// 22 not supported
+retry 2 {
+    f = (int x) => x + 1
+    mut ys = [2, 1]
+    ys.SortBy(f)
+} else {
+    print(0)
+}
+
+int Run(() => int f) => f()
+
+void Keep(() => int f) {
+}
+
+print(c.Add(1))
+//// head
+data P(int V) {
+    pub mut int Up(int n) {
+        V = V + n
+        return V
+    }
+
+    pub mut int In(int n, mut P? x) {
+        x = null
+        return n
+    }
+}
+
+int Cleared(mut P? x) {
+    x = null
+    return 1
+}
+
+mut P? one = P(1)
+if one != null {
+//// 20 nullable-unchecked
+    print((one).Up(1) + one.Up(Cleared(mut one)) + Cleared(mut (one)))
+}
+//// 20 nullable-unchecked
+    print(one.Up(Cleared(mut one)))
+}
+//// 20 nullable-unchecked
+    print(one.In(x: mut (one), n: 1))
+}
+//// 20 nullable-unchecked
+    print(one.In(1, mut one))
+}
+//// head
+class Job(mut int N)
+class Box {
+    pub mut Job? Item = null
+    pub mut weak Job? Seen = null
+    pub void Clear() {
+        Item = null
+    }
+}
+class Holder(Job Item)
+class Made {
+    pub mut int N = 0
+    pub Made(Job job) {
+        N = job.N
+    }
+}
+data Card(string Name, Job Item)
+int Count(Job job) => job.N
+void Emptied(Box full) => full.Clear()
+actor Worker {
+    pub void Run(Job job) => print(job.N)
+}
+w = spawn Worker()
+one = Job(1)
+//// ok
+print(Count(one))
+w.Run(move one)
+//// ok
+print(Count(one))
+allow move-copies w.Run(move one)
+//// ok
+mut jobs = [Job(2)]
+jobs[0] = one
+allow move-copies w.Run(move one)
+//// ok
+mut jobs = [Job(2)]
+jobs[0] = one
+w.Run(move one)
+//// ok
+mut jobs = List<Job>()
+jobs.Insert(0, one)
+w.Run(move one)
+//// ok
+mut jobs = List<Job>()
+jobs.Insert(0, one)
+allow move-copies w.Run(move one)
+//// ok
+mut jobs = List<Job>()
+jobs.Add(copy one)
+w.Run(move one)
+//// ok
+mut jobs = List<Job>()
+jobs.Add(copy one)
+allow move-copies w.Run(move one)
+//// ok
+mut same = Job(2)
+print(same.N)
+same = one
+w.Run(move one)
+//// ok
+mut same = Job(2)
+print(same.N)
+same = one
+allow move-copies w.Run(move one)
+//// ok
+mut jobs = [Job(3)]
+print(jobs.Count)
+jobs = [Job(2), one]
+allow move-copies w.Run(move one)
+//// ok
+mut jobs = [Job(3)]
+print(jobs.Count)
+jobs = [Job(2), one]
+w.Run(move one)
+//// ok
+box = Box()
+same = box
+box.Item = one
+Emptied(same)
+allow move-copies w.Run(move one)
+//// ok
+box = Box()
+same = box
+box.Item = one
+Emptied(same)
+w.Run(move one)
+//// ok
+mut jobs = List<Job>()
+if one.N > 1 {
+    jobs.Add(one)
+}
+w.Run(move one)
+//// ok
+mut jobs = List<Job>()
+if one.N > 1 {
+    jobs.Add(one)
+}
+allow move-copies w.Run(move one)
+//// ok
+actor Taker {
+    pub void Take(Card held) => print("taken")
+}
+t = spawn Taker()
+w.Run(copy one)
+mut a = Card("a", one)
+mut b = Card("c", Job(2))
+print(b.Name)
+b = a
+a = a with { Name = "b" }
+t.Take(move a)
+//// ok
+actor Taker {
+    pub void Take(Card held) => print("taken")
+}
+t = spawn Taker()
+w.Run(copy one)
+mut a = Card("a", one)
+mut b = a
+print(a.Name)
+print(b.Name)
+a = Card("b", one)
+b = a
+t.Take(move a)
+//// ok
+if one.N > 0 {
+    mut jobs = List<Job>()
+    jobs.Add(one)
+}
+allow move-copies w.Run(move one)
+//// ok
+if one.N > 0 {
+    mut jobs = List<Job>()
+    jobs.Add(one)
+}
+w.Run(move one)
+//// ok
+box = Box()
+clear = () => box.Clear()
+box.Item = one
+clear()
+w.Run(move one)
+//// ok
+box = Box()
+clear = () => box.Clear()
+box.Item = one
+clear()
+allow move-copies w.Run(move one)
+//// ok
+mut cards = [Card("b", Job(2))]
+print(cards.Count)
+cards = [Card("a", one)]
+w.Run(move one)
+//// ok
+mut cards = [Card("b", Job(2))]
+print(cards.Count)
+cards = [Card("a", one)]
+allow move-copies w.Run(move one)
+//// ok
+mut jobs = Map<string, Job>()
+jobs["a"] = one
+allow move-copies w.Run(move one)
+//// ok
+mut jobs = Map<string, Job>()
+jobs["a"] = one
+w.Run(move one)
+//// ok
+mut held = Holder(Job(2))
+print(held.Item.N)
+held = Holder(one)
+w.Run(move one)
+//// ok
+mut held = Holder(Job(2))
+print(held.Item.N)
+held = Holder(one)
+allow move-copies w.Run(move one)
+//// ok
+void Renew(mut Job j) {
+    j = Job(j.N + 1)
+}
+w.Run(copy one)
+mut two = Job(2)
+mut jobs = List<Job>()
+jobs.Add(two)
+Renew(mut two)
+w.Run(move two)
+//// ok
+void Renew(mut Job j) {
+    j = Job(j.N + 1)
+}
+w.Run(copy one)
+mut two = Job(2)
+mut jobs = List<Job>()
+Renew(mut two)
+jobs.Add(two)
+w.Run(move two)
+//// ok
+mut made = Made(Job(2))
+print(made.N)
+made = Made(one)
+w.Run(move one)
+//// ok
+mut made = Made(Job(2))
+print(made.N)
+made = Made(one)
+allow move-copies w.Run(move one)
+//// ok
+mut card = Card("b", Job(2))
+print(card.Name)
+card = Card("a", one)
+w.Run(move one)
+//// ok
+mut card = Card("b", Job(2))
+print(card.Name)
+card = Card("a", one)
+allow move-copies w.Run(move one)
+//// ok
+box = Box()
+box.Seen = one
+w.Run(move one)
+//// ok
+box = Box()
+box.Seen = one
+allow move-copies w.Run(move one)
+//// ok
+actor Taker {
+    pub void Take(Map<string, Job> held) => print("taken")
+}
+t = spawn Taker()
+w.Run(copy one)
+mut a = Map<string, Job>()
+mut outer = List<Map<string, Job>>()
+outer.Add(a)
+a["x"] = one
+t.Take(move a)
+//// ok
+actor Taker {
+    pub void Take(Map<string, Job> held) => print("taken")
+}
+t = spawn Taker()
+w.Run(copy one)
+mut a = Map<string, Job>()
+mut outer = List<Map<string, Job>>()
+a["x"] = one
+outer.Add(a)
+t.Take(move a)
+//// head
+data In(List<int>? Items)
+data Out(In I)
+class Tray(mut List<int> Plain)
+class Shelf(mut List<int> Plain, mut Tray? Inner)
+class Box(mut Shelf? Next)
+
+int Drop(Box b) {
+    b.Next = null
+    return 5
+}
+
+int Empty(mut Out o) {
+    o.I.Items = null
+    return 2
+}
+
+box = Box(Shelf([1], Tray([1])))
+mut Out held = Out(In([1]))
+print(held.I.Items == null)
+print(box.Next == null)
+//// 21 nullable-unchecked
+box.Next.Plain[0] = Drop(box)
+//// 23 nullable-unchecked
+if box.Next != null {
+    if box.Next.Inner != null {
+        box.Next.Inner.Plain.Add(Drop(box))
+    }
+}
+//// 21 nullable-unchecked
+held.I.Items[0] = Empty(mut held)
+//// 21 nullable-unchecked
+box.Next?.Plain.Add(Drop(box))
+//// 21 nullable-unchecked
+box.Next?.Inner?.Plain.Add(Drop(box))
+//// 22 nullable-unchecked
+if box.Next != null {
+    box.Next.Plain.Add(Drop(box))
+}
+//// 22 nullable-unchecked
+if held.I.Items != null {
+    held.I.Items[0] = Empty(mut held)
+}
+//// head
+class Box(mut int N) {
+    pub mut List<int> Items = [1]
+}
+data Point(int X, int Y)
+int One() => 1
+box = Box(1)
+i = 1
+l = 5L
+mut p = Point(1, 2)
+mut xs = [1, 2, 3]
+mut names = Map<string, int>()
+mut s = "a"
+mut n = 1
+mut d = 1.5
+mut byte b = 250
+mut sbyte tiny = 1
+mut short w = 1
+//// 18 syntax
+k = n++
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+--n
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+n &&= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+k = ++n
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+n ??= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+n + 1 += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+int k += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+n >>>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+k = n += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+k = --n
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+n++
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+xs[n++] = 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+xs[0..1] += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+n--
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+n + = 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+++n
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 type-mismatch
+n += 1.5
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny += 127
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 constant-overflow
+w += 40000
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 sign-mix
+b += tiny
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 constant-divide-by-zero
+b %= 0
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b >>= tiny
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b += 255
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 constant-overflow
+b += 256
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w += b
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w += tiny
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 constant-overflow
+b += -1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 type-mismatch
+b += d
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b += b
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 narrowing-conversion
+n += l
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b <<= i
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 narrowing-conversion
+b += i
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] += 2 + 3
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b += 10
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny += -1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 type-mismatch
+b += 1.5
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n += b
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 constant-divide-by-zero
+b /= 0
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 narrowing-conversion
+b += l
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+d += n
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 sign-mix
+tiny += b
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+b -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny *%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+tiny ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N *= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[One()] &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+p.X >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] |= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[0] -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] /= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+i -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+w += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N %= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.Items[0] +%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i - 1] ^= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+xs[i] >>= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n -= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 syntax
+One() <<= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 assign-immutable
+Box(1).N &= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+box.N += 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// ok
+n -%= 2
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 type-mismatch
+xs["a"] += 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 unknown-name
+nope[0] += 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 unknown-name
+xs[nope] += 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 unknown-name
+n += nope
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 type-mismatch
+s += "b"
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 unknown-name
+box.Nope += 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 type-mismatch
+n += true
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 type-mismatch
+n += "b"
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 nullable-unchecked
+names["a"] += 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 unknown-name
+nope += 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// 18 unknown-name
+nope.N += 1
+print("{box.N} {i} {l} {p} {xs} {names} {s} {n} {d} {b} {tiny} {w} {One()}")
+//// head
+data Seat(int N) {
+    pub mut void Up(int n) {
+        N = N + n
+    }
+}
+data Row(Seat? Left, List<int>? Ns)
+class Desk(mut List<Row> All, mut Row One, mut Row? Two)
+
+int Emptied(Desk d) {
+    d.All[0] = Row(null, null)
+    d.One = Row(null, null)
+    d.Two = null
+    return 0
+}
+
+desk = Desk([Row(Seat(1), [1])], Row(Seat(2), [2]), Row(Seat(3), [3]))
+//// 18 nullable-unchecked
+if desk.Two != null && desk.Two.Left != null {
+    desk.Two.Left.Up(Emptied(desk))
+}
+//// 18 nullable-unchecked
+if desk.One.Ns != null {
+    desk.One.Ns[Emptied(desk)] = 2
+}
+//// 18 nullable-unchecked
+if desk.Two != null && desk.Two.Ns != null {
+    desk.Two.Ns[0] = Emptied(desk)
+}
+//// 18 nullable-unchecked
+if desk.All[0].Ns != null {
+    desk.All[0].Ns[0] = Emptied(desk)
+}
+//// 17 nullable-unchecked
+desk.All[0].Ns.Add(Emptied(desk))
+//// 18 nullable-unchecked
+if desk.All[0].Ns != null {
+    desk.All[0].Ns[Emptied(desk)] = 2
+}
+//// 18 nullable-unchecked
+if desk.One.Ns != null {
+    desk.One.Ns.Add(Emptied(desk))
+}
+//// 17 nullable-unchecked
+desk.One.Left.Up(Emptied(desk))
+//// 18 nullable-unchecked
+if desk.All[0].Ns != null {
+    desk.All[0].Ns.Add(Emptied(desk))
+}
+//// 18 nullable-unchecked
+if desk.One.Left != null {
+    desk.One.Left.Up(Emptied(desk))
+}
+//// 18 nullable-unchecked
+if desk.Two != null {
+    desk.Two.Left.Up(Emptied(desk))
+}
+//// 17 nullable-unchecked
+desk.One.Ns[0] = Emptied(desk)
+//// 18 nullable-unchecked
+if desk.All[0].Left != null {
+    desk.All[0].Left.Up(Emptied(desk))
+}
+//// head
+//// 2 not-visible
+h = HttpHeaders()
+h.Append("a", "b")
+//// ok
+h = HttpHeaders()
+h.Add("a", "b") else {
+    HttpError e => print(e.Detail)
+}
+//// 12 not supported
+data Box<T>(T A)
+
+void Deep<T>() {
+    match T.Kind {
+        else => {
+            Deep<List<T>>()
+            Deep<Box<T>>()
+        }
+    }
+}
+
+Deep<int>()
+//// 3 syntax | kz: 3 not supported
+data Word(string Text)
+word = Word("")
+print(spawn word.Text())

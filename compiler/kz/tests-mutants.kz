@@ -191,3 +191,71 @@ test "a place of a keyword's template is one change of the file that declares it
 
     check(places == ["0 `4` changed to `0`", "1 `m = n * 2` taken out", "1 `*` changed to `/`", "1 `2` changed to `0`", "1 `m` taken out", "1 `5` changed to `0`"])
 }
+
+// Every path in the folder, each after the folder it stands in, sorted.
+List<string> | IoError NamesUnder(string folder, string at) {
+    mut names = Directory.List(at == "" ? folder : "{folder}/{at}")
+    names.Sort()
+    mut all = List<string>()
+    for name in names {
+        path = at == "" ? name : "{at}/{name}"
+        all.Add(path)
+        if File.Kind("{folder}/{path}") == FileKind.Directory {
+            all.AddRange(NamesUnder(folder, path))
+        }
+    }
+
+    return all
+}
+
+string AllUnder(string folder) => string.Join(" ", NamesUnder(folder, "") else {
+    IoError e => throw "{e}"
+})
+
+// The text of a file of a test, `?` where it cannot be read.
+string TextIn(string path) => string.FromUtf8Lossy(File.ReadAll(path) else {
+    IoError => "?".Bytes
+})
+
+test "a copy of the folder leaves out what no program reads, and is put back to the folder before each program (Y21)" {
+    if HostIsWindows() {
+        return // the folder is made with links, a pipe and permissions of Unix
+    }
+
+    root = PlacesFolder("copied")
+    Directory.Create(root) else {
+        IoError e => throw "{e}"
+    }
+    InShell(root, "printf one > a.txt && : > empty.txt && mkdir -p sub .git target notes cache/place-1 && printf two > sub/b.txt && printf ref > .git/HEAD")
+    InShell(root, "echo 'gitdir: ../../elsewhere' > sub/.git && printf x > target/big.o && echo 'no tag' > notes/CACHEDIR.TAG")
+    InShell(root, "printf 'Signature: 8a477f597d28d172789f06886806bc55\\n# a cache\\n' > target/CACHEDIR.TAG && chmod 500 a.txt && mkfifo pipe")
+    InShell(root, "ln -s sub/b.txt in && ln -s \"$PWD/a.txt\" in-full && ln -s ../../elsewhere sub/out && ln -s .. up")
+    copies = FirstCopy(root, "{root}/cache/place-1", "{root}/cache", false, null) else {
+        IoError e => throw "{e}"
+    }
+    job = JobCopy(copies, 0)
+    copy = job.Path()
+    names = "a.txt empty.txt in in-full notes notes/CACHEDIR.TAG pipe sub sub/b.txt"
+    job.Fresh() else {
+        IoError e => throw "{e}"
+    }
+    check(AllUnder(copy) == names)
+    check(string.Join(" ", copies.Out) == "sub/out up")
+    check(TextIn("{copy}/in-full") == "one")
+
+    InShell(copy, "chmod 600 a.txt && printf ONE > in-full && chmod 0 notes && printf TWO > sub/b.txt && rm empty.txt && mkdir -p empty.txt/deep && printf x > left.txt")
+    check(TextIn("{root}/a.txt") == "one") // a whole path into the folder leads into the copy there
+    job.Fresh() else {
+        IoError e => throw "{e}"
+    }
+    check(AllUnder(copy) == names)
+    check(TextIn("{copy}/a.txt") == "one" && TextIn("{copy}/sub/b.txt") == "two" && TextIn("{copy}/empty.txt") == "")
+    InShell(copy, "test \"$(stat -c %a a.txt)\" = 500")
+
+    InShell(copy, "mv sub Sub")
+    job.Fresh() else {
+        IoError e => throw "{e}"
+    }
+    check(AllUnder(copy) == names && TextIn("{copy}/sub/b.txt") == "two")
+    FolderGone(root, false)
+}

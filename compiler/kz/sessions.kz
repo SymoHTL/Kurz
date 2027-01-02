@@ -6,12 +6,15 @@
 //   -- PATH                   a file that stands there, its text on the lines below; a line `\` at its end: the text ends without a new line, and a line of the
 //                             text that reads as a mark, or starts with `\`, stands behind a `\`
 //   -- PATH/                  an empty folder
+//   % LINE                    a line for `/bin/sh` in the folder of the session that makes what no file above can be, a repository, a right, a link, or takes one
+//                             away; it ends with 0 and is shown with nothing it wrote
 //   $ [NAME=VALUE ...] [@FOLDER] kurz WORDS   a command; a word with a space, a quote or a new line stands in quotes, with \n, \t, \r, \" and \\
+//   $ [NAME=VALUE ...] [@FOLDER] sh LINE      what a shell makes of LINE, one word in quotes where it has spaces, in which `$KURZ` is the command: one that is ended by a signal, or is asked twice
 //   < TEXT                    a line of its input
 //   | TEXT, ! TEXT            a line of its output, of its error stream; a line `|\` or `!\`: the last line ends without a new line
 //   ? N                       its exit code, where that is not 0
 //   ++ PATH                   a text file that it wrote, its text below; `+ PATH` any other file that it wrote, a page of the coverage among them, `- PATH` one that it took away
-// `<root>` stands for the folder of the session, and a text of more than LongText() lines ends with the count of the others.
+// `<root>` stands for the folder of the session, and a text of more than LongText() lines ends with the count of the others. What stands in a `.git` is not shown.
 
 data SessionText(int Line, string Name, List<string> Lines)
 
@@ -22,7 +25,7 @@ data Answer(string Output, string Error, int Code)
 
 // Whether a line of a session is one of its marks, and none of a file's text.
 bool IsMark(string line) {
-    starts = ["//// ", "-- ", "$ ", "| ", "! ", "? ", "++ ", "+ ", "- ", "< "]
+    starts = ["//// ", "-- ", "$ ", "% ", "| ", "! ", "? ", "++ ", "+ ", "- ", "< "]
     return (from x in starts any line.StartsWith(x)) || (from x in ["|", "!", "<", "|\\", "!\\"] any line == x)
 }
 
@@ -117,11 +120,14 @@ Map<string, Bytes> | IoError FilesBelow(string root, string below) {
     names.Sort()
     for name in names {
         path = "{below}{name}"
-        if File.Kind("{root}/{path}") == FileKind.Directory {
+        kind = File.Kind("{root}/{path}")
+        if kind == FileKind.Directory {
             found["{path}/"] = Bytes()
             for inner, bytes in FilesBelow(root, "{path}/") {
                 found[inner] = bytes
             }
+        } else if kind == FileKind.Other {
+            found[path] = Bytes() // a pipe with a name, whose reader waits for a writer
         } else {
             found[path] = File.ReadAll("{root}/{path}") else {
                 IoError => Bytes()
@@ -167,11 +173,56 @@ List<SteadyMask> SteadyMasks() => [
     SteadyMask("clang", Regex.New(r"(\bclang(?: version:)?) \d+\.\d+\.\d+"), "$1 <version>"),
 ]
 
+// The command as the words of a shell: what stands for `$KURZ` in a line of a session, and what a script of a session has as `KURZ`, which it reads by `eval`.
+string ShellWords(List<string> command) => string.Join(" ", from word in command select "'{word.Replace("'", "'\\''")}'")
+
+// A line of a session with the command's words in the place of `$KURZ`. A name that goes on behind it is another variable, `$KURZ_LOG`.
+string ShellLine(string line, List<string> command) {
+    parts = line.Split("$KURZ")
+    mut put = parts[0]
+    for part in parts[1..<parts.Count] {
+        put = "{put}{(part != "" && InName(part.Bytes[0]) ? "$KURZ" : ShellWords(command))}{part}"
+    }
+
+    return put
+}
+
+// The shell of a line of a session, which finds no setting of Git but the repository's own, and a name for what it commits.
+Command SessionShell(List<string> command, string line) {
+    mut cmd = Command.New("/bin/sh").Args(["-c", ShellLine(line, command)]).Env("KURZ", ShellWords(command)).Env("GIT_CONFIG_GLOBAL", "/dev/null").Env("GIT_CONFIG_NOSYSTEM", "1")
+    for who in ["GIT_AUTHOR", "GIT_COMMITTER"] {
+        cmd = cmd.Env("{who}_NAME", "session").Env("{who}_EMAIL", "session@example.com")
+    }
+
+    return cmd
+}
+
+// What a `%` line says where it does not end with 0, in lines that no session has, so that the session is red.
+List<string> | IoError Prepared(List<string> command, string root, string line) {
+    done = SessionShell(command, line.Replace("<root>", root)).Dir(root).Timeout(60s).Output() else {
+        ExitError e => return ["NOT PREPARED: {e.Output.Status}: {string.FromUtf8Lossy(e.Output.Stderr).Trim()}"]
+    }
+    return done.Status.Code == 0 ? List<string>() : ["NOT PREPARED: {done.Status}"]
+}
+
+// The place of the `sh` that a `$` line starts a shell by, -1 where it starts the command.
+int ShellAt(List<string> words) {
+    for i in 0..<words.Count {
+        if words[i] == "sh" || words[i] == "kurz" {
+            return words[i] == "sh" ? i : -1
+        }
+    }
+
+    return -1
+}
+
 Answer | IoError Answered(List<string> command, string root, List<string> words, string input) {
     mut at = 0
     mut folder = root
-    mut cmd = Command.New(command[0]).EnvRemove("CI") // a command line that means it says `CI=true` itself
-    while at < words.Count && words[at] != "kurz" {
+    shell = ShellAt(words) >= 0
+    made = shell ? SessionShell(command, words[words.Count - 1].Replace("<root>", root)) : Command.New(command[0])
+    mut cmd = made.EnvRemove("CI") // a command line that means it says `CI=true` itself
+    while at < words.Count && words[at] != "kurz" && words[at] != "sh" {
         if words[at].StartsWith("@") {
             folder = "{root}/{Behind(words[at], 1)}"
         } else {
@@ -182,12 +233,14 @@ Answer | IoError Answered(List<string> command, string root, List<string> words,
         at = at + 1
     }
 
-    for i in 1..<command.Count {
-        cmd = cmd.Arg(command[i])
-    }
+    if !shell {
+        for i in 1..<command.Count {
+            cmd = cmd.Arg(command[i])
+        }
 
-    for i in (at + 1)..<words.Count {
-        cmd = cmd.Arg(words[i].Replace("<root>", root))
+        for i in (at + 1)..<words.Count {
+            cmd = cmd.Arg(words[i].Replace("<root>", root))
+        }
     }
 
     done = cmd.Dir(folder).Input(input).Timeout(120s).Output() else {
@@ -232,10 +285,13 @@ List<string> | IoError Replayed(List<string> command, string root, SessionText s
             }
 
             PutFile(root, path, text.Count == 0 ? "" : "{string.Join("\n", text)}{(ended ? "\n" : "")}".Replace("<root>", root))
+        } else if line.StartsWith("% ") {
+            shown.Add(line)
+            shown.AddRange(Prepared(command, root, Behind(line, 2)))
         } else if line.StartsWith("$ ") {
             shown.Add(line)
             mut input = ""
-            while i < s.Lines.Count && !s.Lines[i].StartsWith("-- ") && !s.Lines[i].StartsWith("$ ") {
+            while i < s.Lines.Count && !s.Lines[i].StartsWith("-- ") && !s.Lines[i].StartsWith("$ ") && !s.Lines[i].StartsWith("% ") {
                 if s.Lines[i].StartsWith("< ") || s.Lines[i] == "<" {
                     shown.Add(s.Lines[i])
                     input = "{input}{(s.Lines[i] == "<" ? "" : Behind(s.Lines[i], 2))}\n"
@@ -245,7 +301,7 @@ List<string> | IoError Replayed(List<string> command, string root, SessionText s
             }
 
             for word in CommandWords(Behind(line, 2)) {
-                if word == "kurz" {
+                if word == "kurz" || word == "sh" {
                     break
                 }
 
@@ -255,7 +311,13 @@ List<string> | IoError Replayed(List<string> command, string root, SessionText s
             }
 
             before = FilesBelow(root, "")
-            seen = Answered(command, root, CommandWords(Behind(line, 2)), input)
+            words = CommandWords(Behind(line, 2))
+            if ShellAt(words) >= 0 && ShellAt(words) != words.Count - 2 {
+                shown.Add("NOT RUN: the line behind `sh` is one word, in quotes where it has spaces")
+                continue
+            }
+
+            seen = Answered(command, root, words, input)
             shown.AddRange(MarkedLines("|", seen.Output))
             shown.AddRange(MarkedLines("!", seen.Error))
             if seen.Code != 0 {
@@ -274,6 +336,10 @@ List<string> | IoError Replayed(List<string> command, string root, SessionText s
                 old = before[path]
                 if (old != null && old == bytes) || (path.EndsWith("/") && (from p, _ in after any p != path && p.StartsWith(path))) {
                     continue // a folder with something in it is shown by that
+                }
+
+                if path.StartsWith(".git/") || path.Contains("/.git/") {
+                    continue
                 }
 
                 text = string.FromUtf8Lossy(bytes)
